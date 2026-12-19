@@ -144,7 +144,7 @@ fn chosen(preview: Commit, message: &str, files: Option<&[&str]>, amend: bool) -
 fn settle(root: &str) {
     let Ok(names) = read(root, &["diff-tree", "--no-commit-id", "--root", "--name-only", "-r", "-z", "HEAD"]) else { return };
     let names: Vec<_> = names.split_terminator('\0').collect();
-    let mut git = command(root);
+    let Ok(mut git) = command(root) else { return };
     git.args(["reset", "-q", "--pathspec-file-nul"]).arg(listed_in("-".as_ref()));
     let _ = update(&mut git, Some(&patterns(&names)), 20, READ);
 }
@@ -159,7 +159,7 @@ fn known(root: &str, paths: &[&str]) -> Result<()> {
     }
     let names: String = paths.iter().map(|path| format!("HEAD:{path}\n")).collect();
     let answer = capture(
-        command(root).args(["cat-file", "--batch-check=%(objecttype)"]),
+        command(root)?.args(["cat-file", "--batch-check=%(objecttype)"]),
         Some(names.as_bytes()),
         Duration::from_secs(8),
         LIMIT,
@@ -175,7 +175,7 @@ fn announce(root: &str, files: &[&str]) -> Result<()> {
     if files.is_empty() {
         return Ok(());
     }
-    let mut git = command(root);
+    let mut git = command(root)?;
     git.args(["add", "--intent-to-add", "--pathspec-file-nul"]).arg(listed_in("-".as_ref()));
     update(&mut git, Some(&patterns(files)), 20, STALE).inspect_err(|_| withdraw(root, files))
 }
@@ -184,8 +184,10 @@ fn announce(root: &str, files: &[&str]) -> Result<()> {
 fn withdraw(root: &str, files: &[&str]) {
     let empty = read(root, &["diff-files", "--name-only", "-z", "--diff-filter=A", "--"]).unwrap_or_default();
     let names: String = empty.split_terminator('\0').filter(|name| files.contains(name)).flat_map(|name| [name, "\0"]).collect();
-    if !names.is_empty() {
-        let _ = update(command(root).args(["update-index", "--force-remove", "-z", "--stdin"]), Some(names.as_bytes()), 20, READ);
+    if !names.is_empty()
+        && let Ok(mut git) = command(root)
+    {
+        let _ = update(git.args(["update-index", "--force-remove", "-z", "--stdin"]), Some(names.as_bytes()), 20, READ);
     }
 }
 

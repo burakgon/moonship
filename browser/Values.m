@@ -119,7 +119,8 @@ NSMutableDictionary *elementEntry(id value) {
     @"name" : @121,
     @"path" : @400,
     @"url" : @2048,
-    @"title" : @201
+    @"title" : @201,
+    @"address" : @2049
   };
   for (NSString *name in lines)
     entry[name] = pageLine(given[name], [lines[name] unsignedIntegerValue]) ?: @"";
@@ -129,6 +130,8 @@ NSMutableDictionary *elementEntry(id value) {
   entry[@"rect"] = numbers(given[@"rect"], @[ @"x", @"y", @"width", @"height" ]);
   entry[@"scroll"] = numbers(given[@"scroll"], @[ @"x", @"y" ]);
   entry[@"viewport"] = numbers(given[@"viewport"], @[ @"width", @"height" ]);
+  // A frame Moonship could not enter: kept whole as one element.
+  entry[@"outside"] = @([given[@"outside"] isEqual:@YES]);
   return entry;
 }
 

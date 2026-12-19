@@ -124,8 +124,9 @@ enum Action {
     RemoveNote(u16),
     /// The note just deleted comes back.
     UndoNote,
-    /// The lines of a large file are counted again.
+    /// The lines of a large file are counted again; or no longer.
     CountAgain,
+    StopCount,
     SaveNote,
     CancelNote,
     NoteBody,
@@ -238,6 +239,8 @@ pub struct Files {
     /// What is said of kept edits of the file just read that did not come
     /// back, or of others that wait.
     kept_words: Option<&'static str>,
+    /// Edits typed here could not be kept, and it was said.
+    unkept: bool,
     /// An SVG's drawing while its source is shown: the same one comes
     /// back with its picture, so that a switch never starts another.
     drawn: Option<seen::Drawing>,
@@ -322,6 +325,7 @@ impl Files {
             holder: Arc::new(()),
             watch: unsaved::Watch::default(),
             kept_words: None,
+            unkept: false,
             drawn: None,
             seeing: None,
             on_disk: false,
@@ -1164,7 +1168,7 @@ impl Files {
             RemoveNote(at) => self.remove_note(usize::from(at)),
             UndoNote => self.undelete_note(),
             // Of a large file's head: taken there.
-            CountAgain => {}
+            CountAgain | StopCount => {}
             SaveNote => self.save_note(),
             CancelNote => self.leave_note(),
             NoteBody => {}

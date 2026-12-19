@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 mod back;
 pub use back::{Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
+#[cfg(test)]
+pub(crate) use back::copied;
 mod going_on;
 
 /// How long growth is gathered before it goes out.
@@ -44,6 +46,22 @@ const DRAFT_LINE: usize = 3 << 20;
 
 /// Why the queue is held after a person stopped the turn.
 pub const PAUSED: &str = "Paused since you stopped it.";
+/// Where an answer was cut short by a message sent into its turn (0.29).
+pub const CUT: &str = "Cut short by the message you sent.";
+
+/// A scheduled task's mark on the words of `request`, as its run tells
+/// them: never a program's in a Terminal.
+fn task_of(who: &Who, request: &J) -> Option<J> {
+    let task = request.get("task").filter(|_| !who.inside)?;
+    let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
+    let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
+    let mut marked = J::obj().with("id", id).with("name", name);
+    // The run's process, while its words wait.
+    if let Some(run) = task.num("run").filter(|n| *n >= 1.0 && *n <= f64::from(i32::MAX)) {
+        marked.set("run", run.floor());
+    }
+    Some(marked)
+}
 
 /// Who asks: a program in one of the person's Terminals, or the person
 /// from a window, a phone or a shell outside Moonship.
@@ -123,6 +141,11 @@ pub struct Talk {
     /// nowhere its epoch, too. The next one to follow it counts anew, and
     /// what a client keeps by an id, such as a picture, is not that one's.
     own: String,
+    /// What a chat of before could not type, taken in here: kept again, as
+    /// what is its own, while it is still not sent.
+    taken: Vec<String>,
+    /// The files it took them from, removed once it has them kept.
+    claims: Vec<std::path::PathBuf>,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -158,8 +181,20 @@ pub struct Talk {
     /// begin one is written as sending, and goes to the agent once they are.
     pub gate: bool,
     gated: Option<J>,
+    /// Whether the files are kept before a waiting message goes by itself
+    /// (0.29): the program sends it then (`send_next`), once they are, and
+    /// never while it takes in what the agent tells.
+    pub keeps_first: bool,
     /// Whether it goes on when its plan starts anew.
     going: going_on::GoingOn,
+    /// parity: how many messages went to the agent, and whether they wait
+    /// for the chat to go on in the conversation its Terminal form held.
+    sent_count: u64,
+    taking_up: bool,
+    /// Whether the folder is in a Git repository, as found at the start:
+    /// told in the hello where it is not, for a window to say why no
+    /// checkpoint was kept (0.29).
+    pub outside_git: bool,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -268,6 +303,8 @@ impl Talk {
             gone: Vec::new(),
             next_id: 1,
             own: "i".into(),
+            taken: Vec::new(),
+            claims: Vec::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -290,7 +327,11 @@ impl Talk {
             carrying: None,
             gate: false,
             gated: None,
+            keeps_first: false,
             going: going_on::GoingOn::default(),
+            sent_count: 0,
+            taking_up: false,
+            outside_git: false,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -472,14 +513,46 @@ impl Talk {
     }
 
     /// Messages wait while the agent's own program has the conversation,
-    /// unless it shares it with this one's: what is said here is there.
-    fn holds(&self, driver: &dyn Driver) -> bool {
-        self.in_terminal() && !driver.keeps()
+    /// whichever agent it is: it may hold another by the time the chat is
+    /// back (parity). And while the chat waits to go on in that one.
+    fn holds(&self) -> bool {
+        self.in_terminal() || self.taking_up
+    }
+
+    /// Why waiting messages wait, where the form holds them: in one line
+    /// with the turn under way where that holds them too, the nearer first.
+    /// Back from the Terminal they still wait for the turn; the chat goes
+    /// on in the conversation the Terminal began only once it is over.
+    fn held_by_form(&self) -> Option<&'static str> {
+        let turn = self.running.is_some();
+        match (self.in_terminal(), self.taking_up) {
+            (true, _) if turn => Some("They go once the chat is back from the Terminal and the turn under way is over."),
+            (true, _) => Some("They go once the chat is back from the Terminal."),
+            (false, true) if turn => Some("They go once the turn under way is over and the chat goes on in the conversation the Terminal began."),
+            (false, true) => Some("They go once the chat goes on in the conversation the Terminal began."),
+            (false, false) => None,
+        }
+    }
+
+    /// Messages wait for the chat to go on in the conversation its
+    /// Terminal form held, while its agent finishes in the one before.
+    pub fn taking_up(&mut self, on: bool) {
+        self.taking_up = on;
+    }
+
+    /// How many messages went to the agent.
+    pub fn sent(&self) -> u64 {
+        self.sent_count
     }
 
     /// Whether a turn runs.
     pub fn working(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// The turn that runs, by its id.
+    pub fn running_turn(&self) -> Option<&str> {
+        self.running.as_deref()
     }
 
     #[cfg(test)]
@@ -807,6 +880,43 @@ impl Talk {
         self.going_ended(&turn, end);
     }
 
+    /// The agent took up messages sent into the running turn as a turn of
+    /// their own, as its record has them (0.29): that turn ends there, and
+    /// says so under what it said where they cut it short; they stand as
+    /// messages sent while nothing ran, each where it can be gone back to,
+    /// and the turn they begin runs, its files as they were kept before
+    /// they went.
+    fn anew(&mut self, cut: bool, sent: &[String]) {
+        let Some(turn) = self.running.clone() else { return };
+        let moved: Vec<J> = sent.iter().filter_map(|id| self.memory(id).cloned()).filter(|i| i.str("kind") == Some("user") && i.str("turn") == Some(turn.as_str())).collect();
+        if moved.is_empty() {
+            return;
+        }
+        if cut {
+            self.put(J::obj().with("id", format!("cut-{turn}")).with("kind", "note").with("turn", turn.as_str()).with("tone", "plain").with("of", "cut").with("text", CUT));
+            // Its fold says so too: a field a reader of before passes by,
+            // which sees it stopped.
+            if let Some(item) = self.item(&turn) {
+                self.put(item.with("by", "message"));
+            }
+        }
+        for mut item in moved {
+            item.remove("turn");
+            // A scheduled task's note that it sent this goes with it, over it.
+            if let Some(mut over) = self.item(&format!("{}-task", item.str("id").unwrap_or_default())) {
+                let at = self.new_at();
+                over.set("at", at);
+                self.put(over);
+            }
+            let at = self.new_at();
+            item.set("at", at);
+            self.put(item);
+        }
+        self.settle(if cut { "stopped" } else { "done" });
+        let id = self.new_id();
+        self.put(J::obj().with("id", id).with("kind", "turn").with("began", js::now_ms()));
+    }
+
     /// Whether a step goes on in the background, or is inside one that
     /// does, however deep.
     fn behind(&self, step: &J) -> bool {
@@ -847,25 +957,43 @@ impl Talk {
     }
 
     /// The next waiting message goes, unless the queue is held or a turn
-    /// runs.
+    /// runs; where its files are kept first, the program sends it once they
+    /// are.
     pub fn next(&mut self, driver: &mut dyn Driver) {
         self.go_on_if_due(driver);
+        if !self.keeps_first {
+            self.send_next(driver);
+        }
+    }
+
+    /// The next waiting message goes now, unless the queue is held, a turn
+    /// runs or its files are being kept.
+    pub fn send_next(&mut self, driver: &mut dyn Driver) {
         // A message waits while the last agent process is not proven gone.
         if !self.next_goes(driver) || self.gate {
             return;
         }
-        if let Some(id) = self.queue().first().cloned() {
+        while let Some(id) = self.queue().first().cloned() {
             let Some(mut item) = self.memory(&id).cloned() else { return };
+            // The words of a scheduled run that is gone never go by
+            // themselves: the person may send them again.
+            if item.get("task").and_then(|task| task.num("run")).is_some_and(|run| crate::sys::process(run as i32).is_none()) {
+                item.set("state", "failed");
+                item.set("why", "Its scheduled run ended before its turn came, so it was not sent.");
+                self.put(item);
+                continue;
+            }
             let at = self.new_at();
             item.set("at", at);
             self.dispatch(item, false, driver);
+            return;
         }
     }
 
     /// Whether a waiting message would go now: none goes, and nothing
     /// holds the queue. The files are kept first.
     pub fn next_goes(&self, driver: &dyn Driver) -> bool {
-        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds(driver) && !driver.blocked() && !self.queue().is_empty()
+        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds() && !driver.blocked() && !self.queue().is_empty()
     }
 
     /// The files are kept: the message that waited for them goes, sent or
@@ -874,17 +1002,44 @@ impl Talk {
     pub fn open_gate(&mut self, driver: &mut dyn Driver) {
         self.gate = false;
         match self.gated.take() {
+            // One sent into a turn goes into the one that runs now, or
+            // begins its own where that ended meanwhile.
+            Some(mut item) if item.get("turn").is_some() => {
+                let was = item.clone();
+                let steer = match self.running.clone() {
+                    Some(turn) => {
+                        item.set("turn", turn);
+                        true
+                    }
+                    None => {
+                        item.remove("turn");
+                        false
+                    }
+                };
+                if item != was {
+                    self.put(item.clone());
+                }
+                self.deliver(item, steer, driver);
+            }
             Some(item) => self.deliver(item, false, driver),
-            None => self.next(driver),
+            None => self.send_next(driver),
         }
     }
 
     /// Writes a message as `sending`, on the disk before the agent has it,
     /// and gives it to the agent.
     fn dispatch(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
+        self.sent_count += 1;
         item.set("state", "sending");
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);
+        }
+        // A scheduled task's says so where it goes, over it.
+        if let Some(name) = item.get("task").and_then(|task| task.str("name")).map(str::to_owned) {
+            let note = format!("{}-task", item.str("id").unwrap_or_default());
+            self.put(J::obj().with("id", note).with("kind", "note").with("tone", "plain").with("text", format!("Scheduled task “{name}” sent this.")));
+            let at = self.new_at();
+            item.set("at", at);
         }
         // Written before it goes (rule 1): what is not on the disk does not
         // go to the agent at all.
@@ -892,7 +1047,9 @@ impl Talk {
             self.put(item.with("state", "failed").with("why", "Could not keep it on disk."));
             return;
         }
-        if self.gate && !steer {
+        // Its files are being kept: it goes once they are. One sent into a
+        // turn waits for them only where the program kept them for it.
+        if self.gate && self.gated.is_none() {
             self.gated = Some(item);
             return;
         }
@@ -939,7 +1096,14 @@ impl Talk {
     /// What a driver tells, taken in.
     pub fn apply(&mut self, event: Event, driver: &mut dyn Driver) {
         match event {
-            Event::Set(item) => {
+            Event::Set(mut item) => {
+                // A scheduled task's mark is the chat's own: a driver's
+                // copy of the message keeps it.
+                if item.get("task").is_none()
+                    && let Some(task) = item.str("id").and_then(|id| self.memory(id)).and_then(|old| old.get("task")).cloned()
+                {
+                    item.set("task", task);
+                }
                 self.put(item);
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
@@ -966,6 +1130,7 @@ impl Talk {
                 }
             }
             Event::Ended(end) => self.settle(end),
+            Event::Anew { cut, sent } => self.anew(cut, &sent),
             Event::State(change) => {
                 for (key, value) in change.members() {
                     match value {
@@ -1141,8 +1306,8 @@ impl Talk {
         let waiting = !queue.is_empty();
         state.set("queue", J::Arr(queue.into_iter().map(J::Str).collect()));
         // Held is told only while something waits to go.
-        if let Some(held) = self.held.as_ref().filter(|_| waiting) {
-            state.set("held", held.as_str());
+        if let Some(held) = self.held.as_deref().or_else(|| self.held_by_form()).filter(|_| waiting) {
+            state.set("held", held);
         }
         let mut can = self.told.arr("can").to_vec();
         if self.in_terminal() {
@@ -1164,6 +1329,10 @@ impl Talk {
         }
         // What this program does with the queue and the field (0.29).
         can.extend([J::from("move"), J::from("draft")]);
+        // It tells whether a copy can begin before its tab opens (0.29).
+        if can.iter().any(|c| matches!(c.as_str(), Some("fork" | "side"))) {
+            can.push(J::from("fork-check"));
+        }
         // What the chat's panels read from the agent's files, and what
         // every chat tells of itself (0.29, `asked`).
         can.push(J::from("status"));
@@ -1234,6 +1403,11 @@ impl Talk {
             {
                 head.set("draft", draft);
             }
+        }
+        // No checkpoint is kept outside Git: said, for the window to tell
+        // why (0.29).
+        if self.outside_git {
+            head.set("git", false);
         }
         let mut lines = vec![head.text()];
         let items: Vec<J> = match since {
@@ -1324,17 +1498,19 @@ impl Talk {
         let what = request.str("do").unwrap_or_default();
         let reads = matches!(what, "page" | "item" | "commands" | "picture" | "look");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
-            Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
+            Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
         } else {
             match what {
                 "send" => self.send(who, &key, request, driver),
-                "stop" => self.stop(request.flag("hard"), driver),
+                // A scheduled run that stops its own turn at its time limit
+                // leaves the queue to go on, as an ended turn does.
+                "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
                 "edit" => self.edit(who, request),
-                "drop" => self.drop_queued(request),
+                "drop" => self.drop_queued(request, driver),
                 "move" => self.move_queued(request),
                 "now" => self.send_now(request, driver),
                 "draft" => self.draft(who, request),
@@ -1370,6 +1546,9 @@ impl Talk {
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                // Nor is the chat's own program asked, which would start a
+                // second beside it (parity): what is read from files is.
+                what if super::asked::ours(what) && self.in_terminal() && super::asked::of_the_agent(request) => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 // What the chat's panels ask (0.29): later by its key, or now.
                 what if super::asked::ours(what) => {
                     if self.later.waits(&key) {
@@ -1431,24 +1610,33 @@ impl Talk {
             // The phones say whose a message is: this one nobody wrote.
             item.set("by", "Moonship at the reset");
         }
+        // A scheduled task's words wait their turn behind all else, and
+        // never go into one that runs.
+        let task = task_of(who, request);
+        let when = if task.is_some() { "after" } else { when };
+        let of_task = task.is_some();
+        if let Some(task) = task {
+            item.set("task", task);
+        }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
-        // The chat's own "continue" at its plan's reset is no person's.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() {
+        // The chat's own "continue" at its plan's reset is no person's, and
+        // a scheduled task's words are not the person's either.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() && !of_task {
             self.held = None;
-            if self.running.is_none() && waiting && !self.holds(driver) {
+            if self.running.is_none() && waiting && !self.holds() {
                 item.set("state", "waiting");
                 self.put(item);
                 self.next(driver);
                 return Ok(J::obj().with("id", id));
             }
         }
-        let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        let steer = when == "now" && self.steerable();
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.gated.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.gated.is_some() || self.holds() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
             if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
@@ -1466,7 +1654,7 @@ impl Talk {
         Ok(J::obj().with("id", id))
     }
 
-    fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
+    fn stop(&mut self, hard: bool, go_on: bool, driver: &mut dyn Driver) -> Result<J, String> {
         self.going_stopped();
         if self.running.is_none() {
             // A new workspace's setup under way, or a Terminal's program at
@@ -1482,7 +1670,7 @@ impl Talk {
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
-        if !self.queue().is_empty() && self.held.is_none() {
+        if !self.queue().is_empty() && self.held.is_none() && !go_on {
             self.held = Some(PAUSED.into());
         }
         Ok(J::obj())
@@ -1584,15 +1772,19 @@ impl Talk {
     /// What a chat that followed a Terminal ends with of the person's that
     /// did not reach the agent, kept by `session` for the next chat of that
     /// conversation on this computer: each message it took that failed, or
-    /// still waited, as not sent with its words. One on its way (`sending`)
+    /// still waited, as not sent with its words, and what it took in of a
+    /// chat before that is still not sent. One on its way (`sending`)
     /// the driver ends first; one that may have gone (`unsure`) is in the
     /// agent's own record if it did.
     pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
         let items: Vec<J> = self
             .entries
             .iter()
-            .filter(|e| e.kind == "user" && e.id.starts_with(&self.own))
+            .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || self.taken.contains(&e.id)))
             .filter_map(|e| self.item(&e.id))
+            // A scheduled task's words are its run's, never the person's to
+            // send again: they go with this chat.
+            .filter(|item| item.get("task").is_none())
             .filter_map(|item| {
                 let mut item = match item.str("state") {
                     Some("failed") => item,
@@ -1612,11 +1804,21 @@ impl Talk {
     /// sent, with its words, and kept here from now on.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
-        for item in super::unsent::take(&agent, &session) {
-            if item.str("id").is_some_and(|id| !self.ids.contains_key(id)) {
+        let (items, claims) = super::unsent::take(&agent, &session);
+        for item in items.into_iter().filter(|item| item.get("task").is_none()) {
+            if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
+                self.taken.push(id);
             }
         }
+        self.claims.extend(claims);
+    }
+
+    /// What it took in is kept: in its journal, or anew for the next chat
+    /// as a follower ends. Till then its file waits, for the next chat if
+    /// this one ends before.
+    pub fn let_go_unsent(&mut self) {
+        super::unsent::let_go(std::mem::take(&mut self.claims));
     }
 
     /// The program ends: files uploaded for a message that never went are
@@ -1661,7 +1863,7 @@ impl Talk {
         for id in ids {
             if let Some(path) = id.str("path") {
                 if who.inside {
-                    return Err("A program in a Terminal sends files it uploads.".into());
+                    return Err("Moonship cannot tell a person from a program inside a Terminal, so one there sends only files it uploads.".into());
                 }
                 let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or_else(|| format!("{} is no longer there.", id.str("name").unwrap_or(path)))?;
                 if meta.len() > FILE_MAX {
@@ -1728,16 +1930,41 @@ impl Talk {
         Ok(J::obj())
     }
 
+    /// Whether a message sent now goes into the turn that runs: the agent
+    /// reads one meanwhile, nothing holds the queue, and no other waits for
+    /// its files to be kept.
+    fn steerable(&self) -> bool {
+        self.running.is_some() && !self.holds() && self.gated.is_none() && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"))
+    }
+
+    /// Whether `request`, a client's, sends a message into the turn that
+    /// runs (0.29): for the program to keep its files first, where the
+    /// agent takes it up as a turn of its own.
+    pub fn steers(&self, who: &Who, request: &J) -> bool {
+        match request.str("do") {
+            Some("send") => request.str("when").unwrap_or("now") == "now" && task_of(who, request).is_none() && !request.str("key").is_some_and(|key| self.sends.contains_key(key)) && self.steerable(),
+            Some("now") => self.waiting(request).is_ok() && self.held_by_form().is_none() && self.steerable(),
+            _ => false,
+        }
+    }
+
     /// A waiting message goes now (0.29): into the turn that runs where the
     /// agent reads one meanwhile, else as the next turn, past a held queue.
     fn send_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
         let item = self.waiting(request)?;
         let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        if let Some(why) = self.held_by_form() {
+            return Err(why.replace("They go", "It goes"));
+        }
         if self.running.is_some() && !steer {
             return Err(format!("{name} reads no message while it works: this one goes next."));
         }
-        if self.running.is_none() && (self.holds(driver) || driver.blocked()) {
+        // Another goes once its files are kept, in a moment.
+        if self.gated.is_some() {
+            return Err("A moment: the files are being kept for the message before it.".into());
+        }
+        if self.running.is_none() && driver.blocked() {
             return Err(format!("{name} can't take it yet."));
         }
         let at = self.new_at();
@@ -1749,8 +1976,15 @@ impl Talk {
         Ok(J::obj())
     }
 
-    fn drop_queued(&mut self, request: &J) -> Result<J, String> {
-        let item = self.waiting(request)?;
+    fn drop_queued(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        // One given to the agent already and waiting there, as for an agent
+        // stopped in its shell, goes back if nothing of it was written.
+        let id = request.str("id").unwrap_or_default();
+        let given = self.memory(id).filter(|i| i.str("kind") == Some("user") && i.str("state") == Some("sending")).cloned();
+        let item = match given {
+            Some(item) if driver.withdraw(id) => item,
+            _ => self.waiting(request)?,
+        };
         if let Some(key) = item.str("key") {
             self.sends.remove(key);
         }
@@ -2033,6 +2267,22 @@ mod tests {
         let (mut one, mut next) = (begin(), begin());
         let ids = [one.new_id(), one.new_id(), next.new_id(), next.new_id()];
         assert!(ids.iter().all(|id| id.starts_with('i') && ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
+    }
+
+    /// Words a part of Moonship gives wait for the turn under way, also
+    /// where the agent could be steered: only the person's Send Now puts
+    /// them into it.
+    #[test]
+    fn words_given_by_a_part_wait_for_the_turn_under_way_and_are_never_steered_into_it() {
+        let (mut t, mut d) = (talk("given"), Taker { turns: true, ..Taker::default() });
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1}"#));
+        assert!(t.working() && t.told.arr("can").iter().any(|c| c.as_str() == Some("steer")));
+        let part = Who { inside: true, by: "Pull requests".into() };
+        let answer = t.request(&part, &super::super::giving("give-1", "The checks failed."), &mut d);
+        let id = J::parse(&answer).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_else(|| panic!("{answer}"));
+        let item = t.item(&id).unwrap();
+        assert_eq!((item.str("state"), item.str("by")), (Some("waiting"), Some("Pull requests")), "{}", item.text());
+        assert!(d.sent.is_empty(), "{:?}", d.sent);
     }
 
     #[test]
@@ -2375,6 +2625,70 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.open_gate(&mut d);
         assert_eq!(d.sent, ["first", "second", "third"]);
+    }
+
+    /// The real lab of 0.29 (F): Claude Code took a message sent into a
+    /// turn up as a turn of its own, after cutting the answer that streamed.
+    #[test]
+    fn a_message_the_agent_takes_up_as_a_turn_of_its_own_stands_as_one_sent_at_rest_under_the_answer_it_cut_short() {
+        let mut t = talk("anew");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(vec![J::from("steer")]));
+        let id = |answer: String| J::parse(&answer).unwrap().str("id").unwrap().to_owned();
+        id(t.request(&person(), &request(r#"{"key":"a","do":"send","text":"slow 25: counting"}"#), &mut d));
+        let turn = t.running_turn().unwrap().to_owned();
+        t.put(J::obj().with("id", "m1").with("kind", "text").with("text", "counting 1 2 3").with("open", true));
+        let steer = id(t.request(&person(), &request(r#"{"key":"b","do":"send","text":"say: second","when":"now"}"#), &mut d));
+        let third = id(t.request(&person(), &request(r#"{"key":"c","do":"send","text":"say: third","when":"after"}"#), &mut d));
+        assert_eq!((t.item(&steer).unwrap().str("turn"), d.sent.len()), (Some(turn.as_str()), 2));
+        t.take_marks();
+        t.apply(Event::Anew { cut: true, sent: vec![steer.clone()] }, &mut d);
+        // Where it was cut, it says so; its turn stopped for the message.
+        let note = t.item(&format!("cut-{turn}")).unwrap();
+        assert_eq!((note.str("text"), note.str("turn"), note.str("of")), (Some(CUT), Some(turn.as_str()), Some("cut")));
+        let cut = t.item(&turn).unwrap();
+        assert_eq!((cut.str("end"), cut.str("by")), (Some("stopped"), Some("message")));
+        assert!(t.item("m1").unwrap().get("open").is_none());
+        // The message stands after it as one sent while nothing ran, still
+        // on its way, and the turn it begins runs after it.
+        let message = t.item(&steer).unwrap();
+        assert!(message.get("turn").is_none() && message.str("state") == Some("sending"), "{message:?}");
+        assert!(message.num("at") > note.num("at"));
+        let began = t.running_turn().unwrap().to_owned();
+        assert!(began != turn && t.item(&began).unwrap().num("at") > message.num("at"));
+        assert_eq!(t.take_marks().iter().map(|m| matches!(m, Mark::Began { turn } if *turn == began)).collect::<Vec<_>>(), [false, true]);
+        // What waits goes once that one ends, as a turn of its own.
+        assert_eq!(t.item(&third).unwrap().str("state"), Some("waiting"));
+        t.apply(Event::Sent(steer.clone()), &mut d);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["slow 25: counting", "say: second", "say: third"]);
+        assert_eq!((t.item(&steer).unwrap().str("state"), t.item(&began).unwrap().str("end")), (Some("sent"), Some("done")));
+        // One that ended by itself as the message came is not said cut.
+        let fourth = id(t.request(&person(), &request(r#"{"key":"d","do":"send","text":"say: fourth","when":"now"}"#), &mut d));
+        let running = t.running_turn().unwrap().to_owned();
+        t.apply(Event::Anew { cut: false, sent: vec![fourth.clone()] }, &mut d);
+        assert!(t.item(&format!("cut-{running}")).is_none() && t.item(&running).unwrap().str("end") == Some("done"));
+        assert!(t.item(&fourth).unwrap().get("turn").is_none() && t.running_turn() != Some(running.as_str()));
+    }
+
+    /// Where the program keeps the files before a waiting message goes, the
+    /// end of a turn lets the next go only through it (0.29).
+    #[test]
+    fn a_waiting_message_goes_after_a_turn_only_once_its_files_are_kept_where_they_are() {
+        let mut t = talk("first");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.keeps_first = true;
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        t.request(&person(), &request(r#"{"key":"b","do":"send","text":"second"}"#), &mut d);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first"]);
+        // The program keeps them: the message waits, then goes.
+        t.gate = true;
+        t.send_next(&mut d);
+        assert_eq!(d.sent, ["first"]);
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
     }
 
     #[test]

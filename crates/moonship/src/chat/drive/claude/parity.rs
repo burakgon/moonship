@@ -241,8 +241,18 @@ impl Claude {
     /// Terminal holds since the person began it there ("" for one where
     /// nothing was said yet): from its next message on, as `/clear` does.
     pub(super) fn take_up_session(&mut self, session: &str) -> Result<(), String> {
-        if self.working || self.process.is_some() {
+        if self.working || self.background || self.parity.shell.is_some() || self.behind_now().is_some() {
             return Err("Claude Code is working: stop it first.".into());
+        }
+        // One at rest in the conversation before goes: the next message
+        // starts it in this one.
+        if let Some(mut process) = self.process.take() {
+            self.panels_lost();
+            process.rest();
+            self.stop_behind();
+            self.ready = false;
+            self.held.clear();
+            self.sent.clear();
         }
         self.session = if crate::resume::uuid(session) { session.to_owned() } else { super::uuid_of(&crate::chat::journal_id()) };
         self.begun = super::transcript(&self.session).is_some();
@@ -351,7 +361,9 @@ impl Claude {
 
     pub(super) fn shell_wake(&self) -> Option<Instant> {
         let shell = self.parity.shell.as_ref()?;
-        Some((shell.began + SHELL_TIME).min(shell.process.closed().map_or(Instant::now() + Duration::from_millis(250), |_| Instant::now() + Duration::from_millis(20))))
+        let look = shell.process.closed().map_or(Instant::now() + Duration::from_millis(250), |_| Instant::now() + Duration::from_millis(20));
+        // Once stopped, only its going is waited for.
+        Some(if shell.stopped { look } else { look.min(shell.began + SHELL_TIME) })
     }
 
     /// Ends the line run now once it is gone: its step says how, and what
@@ -481,9 +493,10 @@ fn context(answer: &J, folder: &str) -> J {
 /// since when, in seconds, where it says (parity): only the record of that
 /// very process, which names it and was written since it was started at
 /// `begun` (none another left behind with its number, which cannot be
-/// another's while the chat has not reaped it), in a version that writes
-/// the session down at all. Claude Code writes it anew within seconds of
-/// `/clear`, and takes it away as its process ends.
+/// another's while it runs), in a version that writes the session down at
+/// all. Claude Code writes it anew within seconds of `/clear`, and takes it
+/// away as its process ends. One that left its conversation to a job in
+/// the background holds none, as the Core reads it too.
 pub(super) fn own_record(pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::super::Said> {
     let file = crate::claude::home_of(pid)?.join("sessions").join(format!("{pid}.json"));
     let meta = std::fs::metadata(&file).ok()?;
@@ -497,13 +510,16 @@ pub(super) fn own_record(pid: crate::sys::Pid, begun: std::time::SystemTime) -> 
     if named != Some(f64::from(pid)) || record.str("kind") == Some("bg") {
         return None;
     }
+    if record.str("parkedJobId").is_some_and(|job| !job.is_empty()) {
+        return Some(super::super::Said::Away);
+    }
     let session = record.str("sessionId").filter(|id| crate::resume::uuid(id))?.to_owned();
     // Since the session changed, or else since the process began.
     let key = if record.get("sessionSince").is_some() { "sessionSince" } else { "startedAt" };
     // Milliseconds where it is that large, else seconds.
     let seconds = |at: f64| (at.is_finite() && at > 0.0).then(|| (if at > 1e11 { at / 1000.0 } else { at }) as u64);
     let since = record.num(key).and_then(seconds).or_else(|| record.str(key).filter(|at| at.ends_with('Z')).and_then(super::iso_ms).map(|ms| ms / 1000.0).and_then(seconds));
-    Some((session, since))
+    Some(super::super::Said::Holds(session, since))
 }
 
 #[cfg(test)]

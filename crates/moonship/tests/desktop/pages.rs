@@ -399,3 +399,53 @@ fn a_picture_handed_to_an_agent_outlives_its_page_and_one_never_handed_goes_with
     still(&handed);
     assert!(foreign.exists());
 }
+
+/// The numbers of a scene's line that starts with `prefix`, after it.
+fn rect_of(scene: &str, prefix: &str) -> [i32; 4] {
+    let line = scene.lines().find_map(|line| line.strip_prefix(prefix)).unwrap_or_else(|| panic!("no {prefix} in\n{scene}"));
+    let n: Vec<i32> = line.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+    [n[0], n[1], n[2], n[3]]
+}
+
+#[test]
+fn browser_elements_card_scrolls_its_rows_above_its_foot_and_offers_each_terminal_by_its_tabs_name() {
+    let host = Client::new();
+    // Two Terminals of one workspace that are alike: their tabs say `#1 cat`
+    // and `#2 cat`.
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    for _ in 0..2 {
+        assert!(host.command(&["open", "--", "cat"]).current_dir(host.0.join("Orbit")).output().unwrap().status.success());
+    }
+    host.ok(&["focus", "1"]);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("page on");
+    app.ask("resize 1200 700");
+    until(|| app.row("local.Orbit").is_some() && tabs(&mut app).0 == ["1", "2"]);
+    app.add_tab("Browser");
+    until(|| pages(&mut app).len() == 1);
+    let (_, number, _) = pages(&mut app).remove(0);
+    app.ask(&format!("page point {number} 20"));
+    until(|| app.scene().contains("\nbrowser-elements "));
+    // The rows have an area of their own, above the lines under it and the
+    // buttons, and scroll there.
+    let scene = app.scene();
+    let list = rect_of(&scene, "browser-elements-list ");
+    let says = rect_of(&scene, "browser-elements-says ");
+    let send = rect_of(&scene, "browser-elements-button send ");
+    assert!(list[1] + list[3] <= says[1] && says[1] + says[3] <= send[1], "{scene}");
+    assert!(scene.contains(" top=0 most=") && !scene.contains(" most=0\n"), "{scene}");
+    // Down to the last note: its row comes into the area, whole.
+    for _ in 0..19 {
+        app.ask("key down 7d 0 ef9c81 ef9c81 ef9c81");
+    }
+    let scene = app.scene();
+    let note = rect_of(&scene, "browser-elements-button note-19 ");
+    let list = rect_of(&scene, "browser-elements-list ");
+    assert!(scene.contains("browser-elements-button note-19 ") && scene.lines().any(|line| line.starts_with("browser-elements-button note-19 ") && line.ends_with(" focus")), "{scene}");
+    assert!(note[1] >= list[1] && note[1] + note[3] <= list[1] + list[3], "{scene}");
+    assert_eq!(rect_of(&scene, "browser-elements-button send "), send, "the foot moved");
+    // Where they can go: each Terminal of the workspace, named as its tab.
+    app.click("browser-elements-button to");
+    until(|| !app.menu().is_empty());
+    assert_eq!(app.menu(), ["#1 cat (Terminal)", "#2 cat (Terminal)"]);
+}

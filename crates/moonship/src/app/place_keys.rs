@@ -1,0 +1,729 @@
+//! The keys of each place: those a place takes for itself, which no menu
+//! command has, beside the commands' own table (`shortcuts::table`). The
+//! Shortcuts page shows them under the commands, and the clash test reads
+//! them. A place whose handler asks this table what a key means here is
+//! marked `Reads`; one whose keys were copied from its handler by hand
+//! says where (`Copied`), so that the two can be read side by side.
+
+use super::shortcuts::{self, Chord, Keymap};
+use desktop::window::Key as Pressed;
+use desktop::window::modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
+
+/// A key as a Mac's keyboard names it, as `Chord` does: a character in
+/// small letters, or one of AppKit's characters for a key that types none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct K(pub &'static str, pub usize);
+
+/// What Linux presses for a row's keys.
+#[derive(Clone, Copy, Debug)]
+pub enum Linux {
+    /// The same keys, Alt for Option.
+    Same,
+    /// Ctrl for Command, as a field's and a list's own keys have it.
+    Ctrl,
+    /// Keys of its own.
+    Keys(&'static [K]),
+    /// None: the row is a Mac's alone.
+    None,
+}
+
+/// Where a key of a place is also a command's or an action's of the menus
+/// (named as the clash test names them: a command by its name in the code,
+/// an action by its title). A menu has its keys first everywhere, so a
+/// place's key is never another command's: only the command's own, doing
+/// what the command does there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Over {
+    No,
+    /// It is the command's own key, and does what the command does there.
+    Same(&'static str),
+}
+
+/// One key of a place.
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    /// The keys on a Mac: any of them does it.
+    pub mac: &'static [K],
+    pub linux: Linux,
+    /// What it does, in the place's own words.
+    pub does: &'static str,
+    /// When it does it, where only then: "with rows chosen".
+    pub when: &'static str,
+    /// What the place's handler asks for, where it reads the table.
+    pub act: &'static str,
+    pub over: Over,
+}
+
+const fn row(mac: &'static [K], does: &'static str) -> Row {
+    Row { mac, linux: Linux::Same, does, when: "", act: "", over: Over::No }
+}
+
+impl Row {
+    const fn when(mut self, when: &'static str) -> Row {
+        self.when = when;
+        self
+    }
+    const fn ctrl(mut self) -> Row {
+        self.linux = Linux::Ctrl;
+        self
+    }
+    const fn linux(mut self, keys: &'static [K]) -> Row {
+        self.linux = Linux::Keys(keys);
+        self
+    }
+    const fn mac_only(mut self) -> Row {
+        self.linux = Linux::None;
+        self
+    }
+    const fn act(mut self, act: &'static str) -> Row {
+        self.act = act;
+        self
+    }
+    const fn over(mut self, over: Over) -> Row {
+        self.over = over;
+        self
+    }
+
+    /// The keys on this computer, as a menu names them: none where it has
+    /// none.
+    pub fn keys(&self) -> Vec<Chord> {
+        let chord = |k: &K| Chord { key: k.0.to_owned(), held: k.1 };
+        if !cfg!(target_os = "linux") {
+            return self.mac.iter().map(chord).collect();
+        }
+        match self.linux {
+            Linux::Same => self.mac.iter().map(chord).collect(),
+            Linux::Ctrl => self.mac.iter().map(|k| Chord { key: k.0.to_owned(), held: if k.1 & COMMAND != 0 { (k.1 & !COMMAND) | CONTROL } else { k.1 } }).collect(),
+            Linux::Keys(keys) => keys.iter().map(chord).collect(),
+            Linux::None => Vec::new(),
+        }
+    }
+
+    /// The keys as a Mac names them, whatever computer this is.
+    #[cfg(test)]
+    pub fn mac_keys(&self) -> Vec<Chord> {
+        self.mac.iter().map(|k| Chord { key: k.0.to_owned(), held: k.1 }).collect()
+    }
+
+    /// The condition, and which has the keys where a command of the menus
+    /// has them too, as the page says them under the row.
+    pub fn under(&self, map: &Keymap) -> String {
+        let mut said: Vec<String> = Vec::new();
+        if !self.when.is_empty() {
+            said.push(capital(self.when));
+        }
+        let menus = shortcuts::menu_keys(map, false);
+        said.extend(says(self, &shared(&self.keys(), &menus), Chord::label_as_held));
+        said.join(" · ")
+    }
+
+    /// Whether a key pressed is one of the row's on this computer.
+    pub fn is(&self, key: &Pressed) -> bool {
+        !key.composing && self.keys().iter().any(|chord| chord.is_pressed(key))
+    }
+}
+
+/// Where a place's keys come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Its handler asks the table what a key means there.
+    Reads,
+    /// Copied from its handler by hand, at these places of the code.
+    Copied(&'static str),
+}
+
+/// A place and its keys.
+#[derive(Debug)]
+pub struct Place {
+    /// Its word in `describe` lines and tests.
+    pub word: &'static str,
+    /// Its name, as the page shows it.
+    pub name: &'static str,
+    pub source: Source,
+    pub rows: &'static [Row],
+}
+
+impl Place {
+    /// What a key pressed asks of a place that reads the table: the act of
+    /// the first of its rows that has the key and whose condition `holds`.
+    pub fn act(&self, key: &Pressed, holds: impl Fn(&str) -> bool) -> Option<&'static str> {
+        self.rows.iter().find(|row| !row.act.is_empty() && row.is(key) && holds(row.act)).map(|row| row.act)
+    }
+}
+
+/// The place named `word`.
+pub fn place(word: &str) -> Option<&'static Place> {
+    PLACES.iter().find(|place| place.word == word)
+}
+
+/// Which of the keys are a command's or an action's of the menus too, of
+/// `menus` (as `shortcuts::menu_keys` gives them): each with the menus'
+/// name for it and its title.
+pub fn shared<'a>(keys: &[Chord], menus: &'a [(Chord, String, String)]) -> Vec<(Chord, &'a str, &'a str)> {
+    let mut found = Vec::new();
+    for key in keys {
+        for (chord, name, title) in menus {
+            if chord == key {
+                found.push((key.clone(), name.as_str(), title.as_str()));
+            }
+        }
+    }
+    found
+}
+
+/// What is said of keys a row shares with the menus: the command's own, as
+/// the row says it; or, where the person gave a command those keys, that
+/// the menus have them first.
+pub fn says(row: &Row, shared: &[(Chord, &str, &str)], label: impl Fn(&Chord) -> String) -> Vec<String> {
+    shared
+        .iter()
+        .map(|(key, name, title)| match row.over {
+            Over::Same(same) if same == *name => format!("{} is {title} here", label(key)),
+            _ => format!("{title} has {} first", label(key)),
+        })
+        .collect()
+}
+
+fn capital(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
+// Keys as `Chord` names them.
+const RETURN: &str = "\r";
+const ESCAPE: &str = "\u{1b}";
+const TAB: &str = "\t";
+const SPACE: &str = " ";
+const UP: &str = "\u{f700}";
+const DOWN: &str = "\u{f701}";
+const LEFT: &str = "\u{f702}";
+const RIGHT: &str = "\u{f703}";
+const BACKSPACE: &str = "\u{7f}";
+const DELETE: &str = "\u{f728}";
+const HOME: &str = "\u{f729}";
+const END: &str = "\u{f72b}";
+const PAGE_UP: &str = "\u{f72c}";
+const PAGE_DOWN: &str = "\u{f72d}";
+/// F2, as AppKit names it from U+F704.
+const F2: &str = "\u{f705}";
+
+const fn k(key: &'static str, held: usize) -> K {
+    K(key, held)
+}
+
+const RET: K = k(RETURN, 0);
+const ESC: K = k(ESCAPE, 0);
+const TABS: [K; 2] = [k(TAB, 0), k(TAB, SHIFT)];
+const ARROWS: [K; 2] = [k(UP, 0), k(DOWN, 0)];
+const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
+
+/// Every place, in the order the page shows them.
+pub static PLACES: [Place; 34] = [
+    Place {
+        word: "chat-field",
+        name: "The chat's field",
+        source: Source::Copied("app/talk/writing.rs:878 (Talk::key), app/talk/panels/mod.rs:178 (key)"),
+        rows: &[
+            row(&[RET], "Send; while the agent works, wait its turn or go at once, as Settings say"),
+            row(&[k(RETURN, SHIFT)], "Begin a new line"),
+            row(&[k(RETURN, COMMAND)], "Do the other of Return: go at once, or wait its turn").when("while the agent works").ctrl(),
+            row(&[ESC], "Close the menu, put back the message being changed or the one brought back"),
+            row(&[ESC], "Stop the agent").when("with nothing written, while it works"),
+            row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask First, Accept Edits, Plan First, Auto").when("where the agent has them"),
+            row(&ARROWS, "Bring back a message sent before, or after").when("on the field's first or last line"),
+            row(&[k("s", COMMAND)], "Put the draft aside in the project's list").ctrl(),
+            row(&[k("v", COMMAND | SHIFT)], "Paste words as they are, a long paste too").linux(&[k("v", CONTROL | OPTION)]),
+            row(&[k("t", OPTION)], "Turn thinking on or off").when("where the agent thinks"),
+            row(&[k("b", CONTROL)], "Put the command that runs into the background").when("while one runs, where the agent can"),
+            row(&[k("t", CONTROL)], "Show the to-dos, or put them away").when("where the agent keeps them"),
+        ],
+    },
+    Place {
+        word: "chat-menus",
+        name: "The field's menus and panels",
+        source: Source::Copied("app/talk/writing.rs:955, app/talk/panels/sheet.rs:572"),
+        rows: &[
+            row(&ARROWS, "Go through the menu's choices").when("with a menu of / or @ open"),
+            row(&[k(TAB, 0), RET], "Take the choice; a command that needs nothing more runs").when("with a menu of / or @ open"),
+            row(&[ESC], "Close the menu").when("with a menu of / or @ open"),
+            row(&ARROWS, "Go through a panel's rows").when("with a panel open"),
+            row(&[RET], "Do what the panel says: open a row, show its tools, review it").when("with a panel open"),
+            row(&[k(TAB, 0)], "Go to the panel's field").when("with a panel that has one"),
+            row(&[ESC], "Put the panel away").when("with a panel open"),
+        ],
+    },
+    Place {
+        word: "drafts",
+        name: "Drafts put aside",
+        source: Source::Copied("app/talk/drafts.rs:330 (key), app/talk/writing.rs:895"),
+        rows: &[
+            row(&ARROWS, "Go through the drafts"),
+            row(&[RET], "Take the chosen draft up into the field"),
+            row(&[RET], "Bring back the one just let go").when("on one let go"),
+            row(&[k(BACKSPACE, COMMAND), k(DELETE, COMMAND)], "Let the chosen draft go").when("while the field is empty").ctrl(),
+            row(&[ESC], "Put the list away"),
+        ],
+    },
+    Place {
+        word: "waiting",
+        name: "Waiting messages",
+        source: Source::Copied("app/talk/writing.rs:927, app/talk/writing.rs:963"),
+        rows: &[
+            row(&[k(RETURN, COMMAND)], "Send the first waiting message now").when("with nothing written, while the agent works").ctrl(),
+            row(&[k(UP, OPTION)], "Bring up the last waiting message to change it").when("with the field empty"),
+            row(&[k(UP, OPTION), k(DOWN, OPTION)], "Move the one being changed up or down the queue").when("while one is changed"),
+        ],
+    },
+    Place {
+        word: "run-line",
+        name: "A line to run",
+        source: Source::Copied("app/talk/panels/mod.rs:186, app/talk/panels/mod.rs:258 (begins)"),
+        rows: &[
+            row(&[k("!", 0)], "Make the field a line to run in the workspace").when("typed first in the empty field"),
+            row(&[RET], "Run the line"),
+            row(&[ESC], "Make it words again").when("before it runs"),
+            row(&[ESC], "Stop the line that runs").when("with nothing written, in Claude Code"),
+        ],
+    },
+    Place {
+        word: "asking",
+        name: "A card that asks",
+        source: Source::Copied("app/talk/asking.rs:415 (card_key), app/talk/question.rs:289 (question_key)"),
+        rows: &[
+            row(&[k(RETURN, COMMAND)], "Allow").when("when it asks to allow").ctrl(),
+            row(&[k(RETURN, COMMAND | OPTION)], "Always Allow").when("when it asks to allow").ctrl(),
+            row(&[ESC], "Don't Allow").when("when it asks to allow, with nothing written"),
+            row(&[RET], "Send the words written instead of an answer").when("when it asks to allow"),
+            row(&ARROWS, "Go through the choices").when("on a question"),
+            row(&[k(SPACE, 0)], "Choose the one in focus, or begin your own words").when("on a question"),
+            row(&[k("1", 0), k("2", 0), k("3", 0), k("4", 0)], "Choose by its number").when("on a question"),
+            row(&[RET], "Answer").when("on a question"),
+            row(&[k(RETURN, SHIFT)], "Begin a new line").when("in your own words"),
+            row(&[ESC], "Leave your own words, or skip the question").when("on a question"),
+        ],
+    },
+    Place {
+        word: "marking",
+        name: "A picture marked up",
+        source: Source::Copied("app/talk/marking.rs:852"),
+        rows: &[
+            row(&[k("b", 0)], "Box"),
+            row(&[k("a", 0)], "Arrow"),
+            row(&[k("p", 0)], "Pen"),
+            row(&[k("n", 0)], "Pin"),
+            row(&[k("t", 0)], "Words"),
+            row(&[k("c", 0)], "Cover"),
+            row(&[k("1", 0), k("2", 0), k("3", 0), k("4", 0), k("5", 0), k("6", 0)], "Choose an ink: red, yellow, green, blue, white, black"),
+            row(&[k("z", COMMAND)], "Take back the last mark").ctrl().over(Over::Same("Undo")),
+            row(&[k("z", COMMAND | SHIFT)], "Put it back").ctrl().over(Over::Same("Redo")),
+            row(&[RET], "Keep the marks"),
+            row(&[RET], "End the words").when("while typing words"),
+            row(&[ESC], "Leave; press Esc again to leave without the marks"),
+            row(&[ESC], "Leave the words").when("while typing words"),
+        ],
+    },
+    Place {
+        word: "conversation",
+        name: "The conversation",
+        source: Source::Copied("app/talk.rs:535, app/talk/looking.rs:162, app/talk/reading.rs:782"),
+        rows: &[
+            row(&[k(UP, OPTION), k(DOWN, OPTION)], "Go to your message before, or after").when("unless the field holds lines"),
+            row(&[ESC], "Close the conversation's details").when("with the details open"),
+            row(&[RET], "Keep the conversation's new name").when("while renaming it"),
+            row(&[ESC], "Leave the name as it was").when("while renaming it"),
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the picture before, or after").when("looking at a picture"),
+            row(&[ESC, k(SPACE, 0)], "Put the picture away").when("looking at a picture"),
+        ],
+    },
+    Place {
+        word: "find-bar",
+        name: "Find in a Terminal or a chat",
+        source: Source::Copied("app/window.rs:3918 (find_key)"),
+        rows: &[
+            row(&[RET], "Go to the match before"),
+            row(&[k(RETURN, SHIFT)], "Go to the match after"),
+            row(&[ESC], "Close the find bar"),
+        ],
+    },
+    Place {
+        word: "list",
+        name: "The list",
+        source: Source::Copied("app/window/tidying.rs:572, app/window.rs:2055, app/tidy.rs:414, app/tidy.rs:647"),
+        rows: &[
+            row(&[ESC], "Let go of the rows chosen").when("with rows chosen"),
+            row(&[ESC], "Stop a drag").when("while dragging"),
+            row(&[ESC], "Close the bell's list").when("with the list open"),
+            row(&[RET], "Snooze until the time written").when("in Snooze's field"),
+            row(&[ESC], "Leave Snooze").when("in Snooze's field"),
+        ],
+    },
+    Place {
+        word: "tabs",
+        name: "The tabs",
+        source: Source::Copied("app/window.rs:3515 (rename_key)"),
+        rows: &[
+            row(&[RET], "Keep a Terminal's new name").when("while renaming it"),
+            row(&[ESC], "Leave the name as it was").when("while renaming it"),
+        ],
+    },
+    Place {
+        word: "terminal",
+        name: "A Terminal",
+        source: Source::Copied("app/keys.rs:28 (in_line)"),
+        rows: &[
+            row(&[k(LEFT, COMMAND)], "Go to the line's start, as ⌃A").mac_only(),
+            row(&[k(RIGHT, COMMAND)], "Go to the line's end, as ⌃E").mac_only(),
+            row(&[k(BACKSPACE, COMMAND)], "Erase the line, as ⌃U").mac_only(),
+            row(&[k(DELETE, COMMAND)], "Erase the rest of the line, as ⌃K").mac_only(),
+            row(&[k(LEFT, OPTION), k(RIGHT, OPTION)], "Go a word back, or on").mac_only(),
+            row(&[k(DELETE, OPTION)], "Erase the word ahead").mac_only(),
+        ],
+    },
+    Place {
+        word: "copy-mode",
+        name: "Copy Mode",
+        source: Source::Copied("app/pane/copy_mode.rs:290 (key), app/pane/copy_mode.rs:385 (typed)"),
+        rows: &[
+            row(&[k("h", 0), k("j", 0), k("k", 0), k("l", 0)], "Go left, down, up, right; the arrows too"),
+            row(&[k("w", 0), k("b", 0), k("e", 0)], "Go a word on, back, to its end"),
+            row(&[k("0", 0), k("^", 0), k("$", 0)], "Go to the line's start, its first letter, its end"),
+            row(&[k("g", 0), k("g", SHIFT)], "Go to the top of what was kept, or its end"),
+            row(&[k("u", CONTROL), k("d", CONTROL)], "Go half a page up, or down"),
+            row(&[k("b", CONTROL), k("f", CONTROL)], "Go a page up, or down"),
+            row(&[k("v", 0), k("v", SHIFT)], "Choose letters, or whole lines"),
+            row(&[k("y", 0), RET], "Copy what is chosen"),
+            row(&[k("/", 0), k("?", 0)], "Find forward, or back"),
+            row(&[k("n", 0), k("n", SHIFT)], "Go to the next match, or the one before"),
+            row(&[k("q", 0), ESC], "Leave Copy Mode"),
+        ],
+    },
+    Place {
+        word: "changes",
+        name: "Changes and a diff",
+        source: Source::Copied("app/changes/input.rs:125 (key), app/changes/input.rs:192 (move_by)"),
+        rows: &[
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the file before, or after"),
+            row(&ARROWS, "Go a line up, or down"),
+            row(&[k(UP, SHIFT), k(DOWN, SHIFT)], "Choose more lines"),
+            row(&[k(UP, OPTION), k(DOWN, OPTION)], "Go to the change before, or after"),
+            row(&PAGES, "Go a page up or down, to the top, to the end"),
+            row(&[RET], "Write a note on the lines chosen").when("with lines chosen"),
+            row(&[k(RETURN, COMMAND)], "Quote the lines chosen in the chat").when("with lines chosen").ctrl(),
+            row(&[k(RETURN, COMMAND)], "Send the notes waiting to the agent").when("with notes waiting, no lines chosen").ctrl(),
+            row(&[k(BACKSPACE, COMMAND)], "Discard the file in view, after asking").ctrl(),
+            row(&[k(BACKSPACE, COMMAND | SHIFT)], "Discard every change, after asking").ctrl(),
+            row(&[ESC], "Go back"),
+            row(&[RET], "Save the note").when("while writing a note"),
+            row(&[ESC], "Leave the note").when("while writing a note"),
+            row(&[k(TAB, 0)], "Leave the find field").when("in the find field"),
+        ],
+    },
+    Place {
+        word: "commit",
+        name: "The commit message",
+        source: Source::Copied("app/shipping.rs:1540, app/shipping.rs:1569 (meant)"),
+        rows: &[
+            row(&[k(RETURN, COMMAND)], "Commit").ctrl(),
+            row(&[RET], "Begin a new line"),
+            row(&[ESC], "Leave without committing"),
+        ],
+    },
+    Place {
+        word: "pull-request",
+        name: "The pull request page",
+        source: Source::Copied("app/pull_page.rs:749"),
+        rows: &[
+            row(&[k(RETURN, COMMAND)], "Send the reply or the comment, or save the title and description").when("in a field").ctrl(),
+            row(&[RET], "Go on to the description").when("in the title"),
+            row(&TABS, "Go from field to field"),
+            row(&[k("r", 0)], "Read it again").when("where no field has the keys"),
+            row(&[k(UP, 0), k(DOWN, 0), k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Scroll").when("where no field has the keys"),
+            row(&[ESC], "Leave the field, then close the page"),
+        ],
+    },
+    Place {
+        word: "new-pull-request",
+        name: "A new pull request",
+        source: Source::Copied("app/pull_request.rs:548"),
+        rows: &[
+            row(&[k(RETURN, COMMAND)], "Open the pull request").ctrl(),
+            row(&TABS, "Go from field to field: the title, the description, Draft and Open"),
+            row(&[RET], "Go on to the description").when("in the title"),
+            row(&[RET, k(SPACE, 0)], "Press the chip or the button in focus"),
+            row(&[ESC], "Stop the agent writing it, then close the card"),
+        ],
+    },
+    Place {
+        word: "files",
+        name: "Files",
+        source: Source::Copied("app/window/explorer/manage.rs:576 (tree_key), app/window/explorer/manage.rs:700 (name_keys), app/window/explorer/filter.rs:277"),
+        rows: &[
+            row(&ARROWS, "Go from row to row"),
+            row(&[k(UP, SHIFT), k(DOWN, SHIFT)], "Choose the rows on the way"),
+            row(&PAGES, "Go a page up or down, to the first row, to the last"),
+            row(&[k(UP, COMMAND)], "Go to the folder it is in").ctrl(),
+            row(&[k(DOWN, COMMAND), k(SPACE, 0)], "Open the file, or open or close the folder").ctrl(),
+            row(&[k(LEFT, 0)], "Close the folder, or go to the one it is in"),
+            row(&[k(RIGHT, 0)], "Open the folder, or go into it"),
+            row(&[RET], "Rename").linux(&[RET, k(F2, 0)]),
+            row(&[k(BACKSPACE, COMMAND)], "Move to the Trash").linux(&[k(BACKSPACE, CONTROL), k(DELETE, 0)]),
+            // ⌘D is Split Right's on a Mac: Duplicate has a key on Linux alone.
+            row(&[], "Duplicate").linux(&[k("d", CONTROL)]),
+            row(&[k("c", COMMAND | OPTION)], "Copy the path").ctrl(),
+            row(&[k("c", COMMAND | OPTION | SHIFT)], "Copy the relative path").ctrl(),
+            row(&[k("z", COMMAND)], "Take back the last change made in the tree").ctrl().over(Over::Same("Undo")),
+            row(&[ESC], "Let go of the rows chosen, then leave the tree"),
+            row(&[RET], "Make it, or rename it").when("while naming"),
+            row(&[ESC], "Leave the name").when("while naming"),
+            row(&ARROWS, "Go through what was found").when("in the tree's find field"),
+            row(&[RET], "Open what was found").when("in the tree's find field"),
+            row(&[ESC], "Close the find field").when("in the tree's find field"),
+        ],
+    },
+    Place {
+        word: "file",
+        name: "A file",
+        source: Source::Copied("app/files/input.rs:147 (key), app/files/big.rs:1468 (big_key), app/files/table.rs:262 (key), app/files/seen.rs:846"),
+        rows: &[
+            row(&[k("g", CONTROL)], "Go to Line").mac_only(),
+            row(&[], "Go to Line").linux(&[k("g", CONTROL)]).when("while nothing is found"),
+            row(&[k(RETURN, COMMAND)], "Ask an agent about the lines chosen").ctrl(),
+            row(&[k(UP, COMMAND), k(DOWN, COMMAND)], "Go to the file's start, or its end").linux(&[k(HOME, CONTROL), k(END, CONTROL)]),
+            row(&[RET], "Begin a line as indented as this one"),
+            row(&[RET], "Go to the next match").when("in Find"),
+            row(&[k(RETURN, SHIFT)], "Go to the match before").when("in Find"),
+            row(&[k(TAB, 0)], "Go from what is found to what replaces it, then to the file").when("in Find and Replace"),
+            row(&[RET], "Replace the one chosen").when("in Replace with"),
+            row(&[k(RETURN, COMMAND)], "Replace them all").when("in Replace with").ctrl(),
+            row(&[RET], "Go to the line written").when("in Go to Line"),
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Go to the picture before, or after").when("on a picture"),
+            row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go to the page before, or after").when("in a PDF"),
+            row(&[ESC], "Close what is in front, then go back to the source"),
+        ],
+    },
+    Place {
+        word: "notes",
+        name: "Notes on lines",
+        source: Source::Copied("app/files/notes.rs:667"),
+        rows: &[
+            row(&[RET], "Keep the note"),
+            row(&[k(RETURN, SHIFT)], "Begin a new line"),
+            row(&[ESC], "Leave it; what was typed waits for the next time on the same lines"),
+        ],
+    },
+    Place {
+        word: "find-in-project",
+        name: "Find in Project",
+        source: Source::Reads,
+        rows: &[
+            row(&ARROWS, "Go to the line before, or after").act("step"),
+            row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of lines up, or down").act("page"),
+            row(&[RET], "Open the line at its place").act("open"),
+            row(&[k(RETURN, COMMAND)], "Open it in your editor").ctrl().act("editor"),
+            row(&[k(TAB, 0), k(TAB, SHIFT)], "Go from the words to the pattern of files, and back").act("files"),
+            row(&[k("c", COMMAND | OPTION)], "Turn Match Case on or off").linux(&[k("c", CONTROL | OPTION)]).act("case"),
+            row(&[k("w", COMMAND | OPTION)], "Turn Whole Word on or off").linux(&[k("w", CONTROL | OPTION)]).act("word"),
+            row(&[ESC], "Close it").act("close"),
+        ],
+    },
+    Place {
+        word: "search",
+        name: "Search",
+        source: Source::Reads,
+        rows: &[
+            row(&TABS, "Look in This Project, or Everything").when("looking in conversations").act("chips"),
+            row(&[k(RIGHT, 0)], "Open the chosen row's menu: as a chat, or in a Terminal").when("at the end of what is typed").act("menu"),
+            row(&[k(">", 0)], "Find commands and settings alone").when("typed first"),
+            row(&[k("@", 0)], "Find conversations alone, by title or by what was said").when("typed first"),
+            row(&[k("#", 0)], "Find a tab by its number").when("typed first"),
+            row(&[k(":", 0)], "Find a development server by its port").when("typed first"),
+            row(&[k("?", 0)], "List what can be typed first").when("typed first"),
+        ],
+    },
+    Place {
+        word: "lists",
+        name: "Every list",
+        source: Source::Copied("app/picker.rs:198"),
+        rows: &[
+            row(&ARROWS, "Go through the rows"),
+            row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of rows up, or down"),
+            row(&[k(UP, COMMAND), k(DOWN, COMMAND)], "Go to the first row, or the last").linux(&[k(HOME, CONTROL), k(END, CONTROL)]),
+            row(&[k(HOME, 0), k(END, 0)], "Go to the first row, or the last").when("with nothing typed"),
+            row(&TABS, "Go to the next row, or the one before"),
+            row(&[RET], "Take the chosen row"),
+            row(&[k(RETURN, COMMAND)], "Press the button at the foot").when("where there is one").ctrl(),
+            row(&[ESC], "Empty what is typed, then close"),
+            row(&[k(BACKSPACE, 0), k(LEFT, 0)], "Go back to the list before").when("with nothing typed"),
+        ],
+    },
+    Place {
+        word: "agent-picker",
+        name: "The agent picker",
+        source: Source::Copied("app/agent_picker.rs:1892"),
+        rows: &[
+            row(&ARROWS, "Go through the agents and their models"),
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Go from the agents to their models, and back"),
+            row(&[k(RIGHT, 0)], "Widen the picker onto the account's models").when("in the slim picker of +"),
+            row(&[RET], "Open the agent chosen, or take the choice"),
+            row(&[ESC], "Close it"),
+        ],
+    },
+    Place {
+        word: "new-workspace",
+        name: "New workspace",
+        source: Source::Copied("app/new_workspace.rs:1491"),
+        rows: &[
+            row(&[RET], "Start"),
+            row(&[k(RETURN, SHIFT), k(RETURN, OPTION)], "Begin a new line"),
+            row(&[k(TAB, 0)], "Go on from the words"),
+            row(&ARROWS, "Go through the menu of @").when("with the menu of @ open"),
+            row(&[RET, k(TAB, 0)], "Take the choice").when("with the menu of @ open"),
+            row(&[ESC], "Close the menu").when("with the menu of @ open"),
+            row(&[RET], "Keep the command that sets it up").when("while changing it"),
+            row(&[ESC], "Leave the command as it was").when("while changing it"),
+            row(&[ESC], "Close the page"),
+        ],
+    },
+    Place {
+        word: "projects",
+        name: "The Projects page",
+        source: Source::Copied("app/projects_page/page.rs:1458"),
+        rows: &[
+            row(&TABS, "Go to the next control, or the one before"),
+            row(&ARROWS, "Go from project to project").when("where no field has the keys"),
+            row(&[RET, k(SPACE, 0)], "Press the control in focus"),
+            row(&[RET], "Clone the project").when("in its address"),
+            row(&[RET], "Make the project").when("in its name"),
+            row(&[RET], "Go to the value, then keep it and go to the next row").when("in a variable"),
+            row(&[ESC], "Leave the field as it was, then the question, then the page"),
+        ],
+    },
+    Place {
+        word: "actions",
+        name: "A project's actions",
+        source: Source::Copied("app/actions/page.rs:395"),
+        rows: &[
+            row(&[RET], "Add the action, or keep what was changed").when("in a field"),
+            row(&[k(TAB, 0)], "Go from the name to the command, and back").when("in a field"),
+            row(&[ESC], "Leave the field, then the question, then the page"),
+        ],
+    },
+    Place {
+        word: "browser",
+        name: "The browser",
+        source: Source::Copied("app/browser_elements.rs:522, app/browser_page.rs:724"),
+        rows: &[
+            row(&[RET], "Send to the chat, or press To, More or Clear in focus").when("on elements pointed at"),
+            row(&[k(UP, 0), k(DOWN, 0), k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go to the note above or below, or a page of them").when("in an element's note"),
+            row(&TABS, "Go round the card's controls").when("on elements pointed at"),
+            row(&[k(SPACE, 0)], "Press the control in focus").when("on elements pointed at"),
+            row(&[ESC], "Close the card").when("on elements pointed at"),
+            row(&ARROWS, "Go from profile to profile").when("in Browser Profiles"),
+            row(&[RET], "Keep the profile's name").when("in a profile's name"),
+            row(&[ESC], "Leave the name as it was, then close").when("in Browser Profiles"),
+        ],
+    },
+    Place {
+        word: "talking",
+        name: "Talking",
+        source: Source::Copied("app/voice/mod.rs:915 (key)"),
+        rows: &[
+            row(&[k(SPACE, COMMAND | SHIFT)], "Hold to listen until let go; press to listen until pressed again").mac_only().over(Over::Same("Talk")),
+            row(&[RET], "Finish, and press Return once the words are in").when("while listening").mac_only(),
+            row(&[ESC], "Throw away what was said").when("while listening").mac_only(),
+        ],
+    },
+    Place {
+        word: "welcome",
+        name: "Welcome",
+        source: Source::Reads,
+        rows: &[
+            row(&ARROWS, "Go to the step before, or after").act("step"),
+            row(&TABS, "Go to the next control, or the one before").when("on a step with controls").act("tab"),
+            row(&[RET, k(SPACE, 0)], "Press the control in focus").when("with a control in focus").act("press"),
+            row(&[RET], "Go to the next step").when("with no control in focus").act("next"),
+            row(&[ESC], "Let go of the control").when("with a control in focus").act("let-go"),
+            row(&[ESC], "Close Welcome").act("close"),
+        ],
+    },
+    Place {
+        word: "settings",
+        name: "Settings",
+        source: Source::Copied("app/settings_screen.rs:1264"),
+        rows: &[
+            row(&TABS, "Go to the next control, or the one before"),
+            row(&[RET, k(SPACE, 0)], "Press the control in focus"),
+            row(&[k(DOWN, 0)], "Open the menu in focus"),
+            row(&[k(LEFT, 0), k(RIGHT, 0)], "Choose Auto, Light or Dark").when("on Theme"),
+            row(&[RET, k(TAB, 0)], "Keep what was written").when("in a field"),
+            row(&[ESC], "Leave the field as it was").when("in a field"),
+            row(&[ESC], "Close Settings"),
+        ],
+    },
+    Place {
+        word: "agents",
+        name: "The Agents page and a profile's form",
+        source: Source::Copied("app/agents/page.rs:1800"),
+        rows: &[
+            row(&TABS, "Go to the next control, or the one before"),
+            row(&ARROWS, "Go from profile to profile").when("where no field has the keys"),
+            row(&[k(RETURN, COMMAND)], "Add the profile").when("in the form").ctrl(),
+            row(&[RET], "Go to the next field; from the last, add the profile").when("in the form"),
+            row(&ARROWS, "Go between the ways to sign in").when("on a way to sign in"),
+            row(&[k(SPACE, 0)], "Choose the way to sign in").when("on a way to sign in"),
+            row(&[RET], "Go to the value, then keep it and go to the next row").when("in a variable"),
+            row(&[ESC], "Leave the field, then ask before the form goes, then close"),
+        ],
+    },
+    Place {
+        word: "dialogs",
+        name: "A question, Computers, What's New",
+        source: Source::Copied("app/question.rs:278, app/computers.rs:1001, app/window/notes.rs:126"),
+        rows: &[
+            row(&[RET], "Choose the answer in focus, or the safe one"),
+            row(&[k(TAB, 0), k(TAB, SHIFT), k(LEFT, 0), k(RIGHT, 0)], "Go from answer to answer"),
+            row(&[k(SPACE, 0)], "Press the one in focus"),
+            row(&[ESC], "Cancel, or go back"),
+            row(&ARROWS, "Go from computer to computer").when("in Computers"),
+            row(&[k(UP, COMMAND), k(DOWN, COMMAND)], "Go to the top, or the end").when("in What's New").ctrl(),
+        ],
+    },
+    Place {
+        word: "shortcuts",
+        name: "Keyboard Shortcuts",
+        source: Source::Reads,
+        rows: &[
+            row(&ARROWS, "Go from row to row, a command or a place").act("step"),
+            row(&[k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "Go a page of rows up, or down").act("page"),
+            row(&[RET], "Record new keys for the command").when("on a command").act("record"),
+            row(&[RET], "Show the place's keys, or fold them away").when("on a place").act("fold"),
+            row(&[ESC], "Say no more of Reset Every Key").when("after Reset All Keys").act("unsure"),
+            row(&[ESC], "Empty what is found, then the filter, then go back").act("back"),
+            row(&[RET], "Give the command the keys another has").when("while recording, on keys taken").act("give"),
+            row(&[ESC], "Leave the keys with the one that has them").when("while recording, on keys taken").act("keep"),
+            row(&[ESC], "Stop recording").when("while recording"),
+            row(&[k(BACKSPACE, 0)], "Take the keys being recorded away").when("while recording"),
+            row(&[ESC], "Stop finding by keys").when("while finding by keys").act("end-finding"),
+            row(&[k(BACKSPACE, 0), k(DELETE, 0)], "Forget the keys found").when("while finding by keys").act("forget"),
+        ],
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_place_has_a_word_of_its_own_and_says_where_its_keys_are() {
+        for (at, place) in PLACES.iter().enumerate() {
+            assert!(PLACES[at + 1..].iter().all(|other| other.word != place.word), "{}", place.word);
+            assert!(!place.rows.is_empty(), "{}", place.word);
+            if let Source::Copied(at) = place.source {
+                assert!(at.contains(".rs:"), "{}", place.word);
+            }
+            for row in place.rows {
+                assert!(!row.does.is_empty() && !row.does.contains(" - ") && !row.does.ends_with('.'), "{}: {}", place.word, row.does);
+            }
+        }
+    }
+}

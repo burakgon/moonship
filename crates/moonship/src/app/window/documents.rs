@@ -62,6 +62,13 @@ impl Editors {
         }
     }
 
+    /// The notes of this review an Agent was given come back (0.29).
+    pub fn bring_back(&mut self, origin: &Origin) {
+        for review in self.reviews.iter_mut().filter(|review| origin.is(review)) {
+            review.bring_back_notes();
+        }
+    }
+
     /// The reviews behind what is in front.
     pub fn reviews(&self) -> impl Iterator<Item = &Changes> {
         self.reviews.iter()

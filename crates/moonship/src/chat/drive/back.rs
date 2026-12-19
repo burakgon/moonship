@@ -36,7 +36,7 @@ fn id(id: &str) -> bool {
 }
 
 /// One record of a transcript: whose child it is, and what it is.
-struct Record {
+pub(crate) struct Record {
     uuid: String,
     parent: Option<String>,
     assistant: bool,
@@ -47,6 +47,11 @@ struct Record {
 fn records(session: &str) -> Option<Vec<Record>> {
     let path = super::claude::transcript(session)?;
     let bytes = std::fs::read(path).ok()?;
+    Some(parse(&bytes))
+}
+
+/// The records of a transcript's bytes on the main line.
+pub(crate) fn parse(bytes: &[u8]) -> Vec<Record> {
     let mut all = Vec::new();
     for line in bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
         let Some(record) = std::str::from_utf8(line).ok().and_then(J::parse) else { continue };
@@ -57,7 +62,7 @@ fn records(session: &str) -> Option<Vec<Record>> {
         let parent = record.str("parentUuid").or_else(|| record.str("logicalParentUuid")).map(str::to_owned);
         all.push(Record { uuid: uuid.to_owned(), parent, assistant: record.str("type") == Some("assistant") });
     }
-    Some(all)
+    all
 }
 
 /// The record to go on from so as to be just before message `uuid` of
@@ -80,14 +85,50 @@ fn above(records: &[Record], uuid: &str) -> Option<Option<String>> {
     Some(None)
 }
 
-/// The record to go on from so as to be right after a turn of `session`:
-/// just before the message `next` that began the turn after it, or, for
-/// the last turn, the last answer written.
-pub fn claude_after(session: &str, next: Option<&str>) -> Option<String> {
-    let records = records(session)?;
+/// Why a copy of a conversation of Claude Code's cannot begin where it
+/// was asked to.
+pub const NO_ANSWER: &str = "Claude Code has no record of that answer on this computer.";
+
+/// Where Claude Code goes on from for a copy of a conversation whose
+/// journal has head `head` and named `sessions`, that ends with the answer
+/// before message `next` (its record's id), or with the last answer.
+/// Looked up where it stands: after a going back no message went yet, the
+/// conversation is a copy not made yet of the one before (the head's
+/// `fork`, `begun` no) up to its record; a message's record is in every
+/// transcript of the conversation that has it, the copies too.
+pub fn claude_copy(head: &J, sessions: &[String], next: Option<&str>) -> Result<Fork, String> {
+    copy_in(head, sessions, next, &|session| records(session))
+}
+
+pub(crate) fn copy_in(head: &J, sessions: &[String], next: Option<&str>, records: &dyn Fn(&str) -> Option<Vec<Record>>) -> Result<Fork, String> {
+    let session = head.str("session").unwrap_or_default();
+    let pending = Fork::of(head.get("fork")).filter(|_| head.str("begun") == Some("no"));
+    let source = pending.as_ref().map_or(session, |fork| fork.from.as_str());
+    if !crate::resume::uuid(source) {
+        return Err("That conversation has not begun at Claude Code yet.".into());
+    }
     match next {
-        Some(next) => above(&records, next)?,
-        None => records.iter().rev().find(|r| r.assistant).map(|r| r.uuid.clone()),
+        Some(next) => {
+            let mut named: Vec<&str> = vec![source, session];
+            named.extend(sessions.iter().rev().map(String::as_str));
+            let mut tried = std::collections::HashSet::new();
+            for session in named.into_iter().filter(|s| crate::resume::uuid(s)) {
+                if !tried.insert(session) {
+                    continue;
+                }
+                // The message is there: the answer above it, or none.
+                if let Some(found) = records(session).and_then(|records| above(&records, next)) {
+                    return found.map(|at| Fork { from: session.to_owned(), at: Some(at) }).ok_or_else(|| NO_ANSWER.to_owned());
+                }
+            }
+            Err(NO_ANSWER.into())
+        }
+        // The last answer: the record the copy not made yet is cut at, or
+        // the last of the conversation's own transcript.
+        None => match pending {
+            Some(fork) => fork.at.map(|at| Fork { from: fork.from, at: Some(at) }).ok_or_else(|| NO_ANSWER.to_owned()),
+            None => records(session).and_then(|records| records.iter().rev().find(|r| r.assistant).map(|r| r.uuid.clone())).map(|at| Fork { from: session.to_owned(), at: Some(at) }).ok_or_else(|| NO_ANSWER.to_owned()),
+        },
     }
 }
 

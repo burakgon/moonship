@@ -259,6 +259,11 @@ pub enum Event {
     NotStarted,
     /// The running turn ended: done, stopped, failed or unknown.
     Ended(&'static str),
+    /// The agent took up the messages `sent` into the running turn (their
+    /// ids, oldest first) as a turn of their own, as its record has them
+    /// (0.29): the running turn ended there, cut short by them where `cut`,
+    /// else as they came.
+    Anew { cut: bool, sent: Vec<String> },
     /// What the driver knows of the state: `phase` (only starting,
     /// compacting or ended), `options`, `can`, `context`, `limit`,
     /// `signin`, `form`, `doing`. Merged into what it told before; a null
@@ -295,9 +300,20 @@ pub struct Message<'a> {
 /// in its Terminal.
 pub const ELSEWHERE: &str = "The Terminal shows something else now.";
 
-/// What an agent's own record says its program holds: the conversation,
-/// and since when, in seconds since 1970, where it says (parity).
-pub type Said = (String, Option<u64>);
+/// What an agent's own record says its program holds (parity).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    /// The conversation, and since when, in seconds since 1970, where it
+    /// says.
+    Holds(String, Option<u64>),
+    /// It left its conversation to the background, where a job of its own
+    /// goes on in it: none here holds it.
+    Away,
+}
+
+/// Reads what the agent's own record of program `pid`, started at `begun`,
+/// says it holds now: on a thread, away from the chat's loop.
+pub type Recorder = fn(crate::sys::Pid, std::time::SystemTime) -> Option<Said>;
 
 pub trait Driver {
     /// Whether the agent works, in a turn or in the background: a chat
@@ -321,6 +337,12 @@ pub trait Driver {
     fn keeps(&self) -> bool {
         false
     }
+    /// Whether a message sent into a turn begins a turn of its own in the
+    /// agent's record (0.29): its files are then kept before it goes, as
+    /// for one sent while nothing runs, and it can be gone back to.
+    fn steers_anew(&self) -> bool {
+        false
+    }
     /// Back from the Terminal: how to read what was said there since the
     /// message with key `after`, as items; it runs on a thread of its own.
     /// An item `{"unread":true}` among them says it could not be read.
@@ -333,11 +355,10 @@ pub trait Driver {
     fn tells(&self) -> Option<&'static str> {
         None
     }
-    /// The conversation the agent's own program `pid`, started at `begun`,
-    /// holds now, in its own record kept apart from what it tells (Claude
-    /// Code's `sessions/PID.json`), with since when where it says: read as
-    /// the chat tells that program to go, while it still runs.
-    fn says(&self, _pid: crate::sys::Pid, _begun: std::time::SystemTime) -> Option<Said> {
+    /// How the conversation the agent's own program holds is read in its
+    /// own record, kept apart from what it tells (Claude Code's
+    /// `sessions/PID.json`): read now and then while that program runs.
+    fn recorder(&self) -> Option<Recorder> {
         None
     }
     /// Back from the Terminal form, which holds another conversation than
@@ -372,6 +393,11 @@ pub trait Driver {
     /// next message.
     fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String>;
     fn stop(&mut self, hard: bool) -> Result<(), String>;
+    /// Takes back message `id` it was given, which waits and of which
+    /// nothing was written yet: whether it did.
+    fn withdraw(&mut self, _id: &str) -> bool {
+        false
+    }
     fn option(&mut self, id: &str, value: &J) -> Result<(), String>;
     fn act(&mut self, item: &J, action: &str) -> Result<(), String>;
     fn commands(&mut self) -> J {

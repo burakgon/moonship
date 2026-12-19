@@ -18,11 +18,13 @@ use std::rc::Rc;
 pub enum Body {
     /// What the person said; and a word under it when it may not have
     /// arrived; and the actions beside it, shown while the pointer is over.
-    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action> },
+    /// And why it waits where the agent is, where it does.
+    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action>, held: Option<Held> },
     /// The agent's words.
     Text { laid: Rc<Laid> },
-    /// A finished turn folded, or a run of steps: its words, open or not.
-    Fold { label: String, open: bool },
+    /// A finished turn folded, or a run of steps: its words, open or not;
+    /// in the warning tone, of a turn its plan stopped.
+    Fold { label: String, open: bool, warn: bool },
     /// A step: what it did, to what, and what it came to; and a Stop of its
     /// own at its end, where the agent lets it be stopped alone.
     Step { icon: Icon, ink: Ink, verb: String, what: String, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
@@ -57,6 +59,35 @@ pub enum Body {
     /// each picture, or the pictures of steps, where each is from the row's
     /// left and top.
     Files { chips: Vec<Chip> },
+}
+
+/// Why a message given to the agent waits there, as the chat tells it, laid
+/// out against its bubble's right; whether Show Terminal stands beside
+/// Don't Send under it.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub laid: Rc<Laid>,
+    pub terminal: bool,
+}
+
+impl Held {
+    fn of(why: &str, most: f64, terminal: bool) -> Held {
+        let mut lines = vec![];
+        let look = text::Look { style: Style::Message, line: 17., ink: Ink::Amber };
+        let height = text::paragraph(&text::plain(why), look, most, 0., 0., &mut lines);
+        let end = |line: &Line| line.runs.last().map_or(0., |r| r.x + r.width);
+        let widest = lines.iter().map(end).fold(0., f64::max);
+        for line in &mut lines {
+            line.x = widest - end(line);
+        }
+        Held { laid: Rc::new(Laid { lines, height, widest, ..Laid::default() }), terminal }
+    }
+
+    /// How much higher the bubble's row is for it: the words, and its
+    /// buttons' line under them.
+    pub fn high(&self) -> f64 {
+        self.laid.height + 32.
+    }
 }
 
 /// A file sent with a message, as a chip; or a picture, as itself.
@@ -361,6 +392,8 @@ pub enum Act {
     More(String),
     Note(String, String),
     SendAgain(String),
+    /// A message that waits where the agent is taken back into the field.
+    DontSend(String),
     /// A step's command into the clipboard.
     Copy(String),
     /// A step that goes on by itself stopped, and nothing else.
@@ -657,7 +690,14 @@ impl<'a> Builder<'a> {
         let opened = self.opened.turns.contains(&turn.id);
         if let Some(end) = end {
             let ms = turn.j.num("ms");
+            // One its plan stopped did not fail: it waits for its plan.
+            let warn = end == "failed" && turn.j.str("by") == Some("plan");
+            // One a message sent into it cut short (0.29).
+            let cut = end == "stopped" && turn.j.str("by") == Some("message");
             let label = match (end, ms) {
+                _ if warn => crate::plan_stop::fold(ms.filter(|ms| *ms >= 1000.).map(took)),
+                (_, Some(ms)) if cut && ms >= 1000. => format!("Cut short after {}", took(ms)),
+                _ if cut => "Cut short".into(),
                 ("done", Some(ms)) if ms >= 1000. => format!("Worked for {}", took(ms)),
                 ("stopped", Some(ms)) if ms >= 1000. => format!("Stopped after {}", took(ms)),
                 ("failed", Some(ms)) if ms >= 1000. => format!("Failed after {}", took(ms)),
@@ -676,7 +716,7 @@ impl<'a> Builder<'a> {
             // only messages show, a turn that went well has no line.
             let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i) || decided(i)));
             if !hidden || opened {
-                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened }, Some(Act::Turn(turn.id.clone())));
+                self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, Some(Act::Turn(turn.id.clone())));
             }
             if opened {
                 self.run_of(inside, false);
@@ -695,7 +735,7 @@ impl<'a> Builder<'a> {
                         "user" => true,
                         "ask" => decided(item),
                         "text" => Some(k) == last,
-                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || item.str("of") == "compact",
+                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut"),
                         "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
                     };
@@ -730,7 +770,7 @@ impl<'a> Builder<'a> {
                 if matches!(row.body, Body::Summary { .. }) {
                     let (y, x) = (row.y, row.width + 6.);
                     self.rows.push(Row { id: last.id.clone(), part: 6, y, height: 30., x, width: wide, body: Body::Foot { actions }, act: None, lay: None });
-                } else if row.id == last.id {
+                } else if row.id == last.id || cut && row.id == format!("cut-{}", turn.id) {
                     self.push(last, 6, Kind::Foot, 24., -6., wide, Body::Foot { actions }, None);
                 }
             }
@@ -789,7 +829,7 @@ impl<'a> Builder<'a> {
                     let open = self.opened.runs.contains(&first.id);
                     if run.len() > 1 {
                         let label = summary(run.iter().copied());
-                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open }, Some(Act::Run(run[0].id.clone())));
+                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open, warn: false }, Some(Act::Run(run[0].id.clone())));
                     }
                     if open || run.len() == 1 {
                         for step in &run {
@@ -819,7 +859,7 @@ impl<'a> Builder<'a> {
                     let mut kept = 0;
                     let label = summary(run.iter().filter(|i| !doing(i)).take(folded).copied());
                     let act = Act::Run(run[0].id.clone());
-                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false }, Some(act.clone()));
+                    self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: false, warn: false }, Some(act.clone()));
                     let away: Vec<&Item> = run.iter().copied().filter(|i| !doing(i)).take(folded).collect();
                     self.folded(run[0], &away, &act);
                     for step in &run {
@@ -832,7 +872,7 @@ impl<'a> Builder<'a> {
                 } else {
                     if folded > 1 {
                         let label = summary(run.iter().filter(|i| !doing(i)).take(folded).copied());
-                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: true }, Some(Act::Run(run[0].id.clone())));
+                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open: true, warn: false }, Some(Act::Run(run[0].id.clone())));
                     }
                     for step in &run {
                         self.item(step, 0);
@@ -940,18 +980,21 @@ impl<'a> Builder<'a> {
                 let bubble = (laid.widest + 28.).min(width * 0.8);
                 let state = item.str("state");
                 let (unsure, failed) = (state == "unsure", state == "failed");
-                let extra = if unsure || failed { 24. } else { 0. };
+                // One the agent has and holds says why, where the chat says.
+                let why = item.j.str("why").filter(|why| state == "sending" && !why.trim().is_empty());
+                let held = why.map(|why| Held::of(why, most, self.c.state.flag("follows")));
+                let extra = if unsure || failed { 24. } else { held.as_ref().map_or(0., Held::high) };
                 // A long message of one's own folds, with Show All.
                 let long = laid.height > LONG_SAID;
                 let whole = self.opened.whole.contains(&item.id);
                 let high = if long && !whole { FOLDED_SAID } else { laid.height };
-                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said) }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said), held }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
                 self.laid_by(Lay::Said(most));
                 if long {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
                     let wide = text::wide(Style::Fold, &label) + 20.;
                     self.y -= 12.;
-                    self.push(item, 7, Kind::Fold, 28., width - wide, wide, Body::Fold { label, open: whole }, Some(Act::Whole(item.id.clone())));
+                    self.push(item, 7, Kind::Fold, 28., width - wide, wide, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
                 }
             }
             "text" => {
@@ -968,7 +1011,7 @@ impl<'a> Builder<'a> {
                 self.laid_by(Lay::Markdown(room));
                 if long {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
-                    self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole }, Some(Act::Whole(item.id.clone())));
+                    self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
                 }
                 // The pictures an answer shows, of this computer: as tiles.
                 if self.cache.thumbs && !item.open() {
@@ -1480,7 +1523,7 @@ mod tests {
             .map(|r| match &r.body {
                 Body::Bubble { .. } => "bubble".into(),
                 Body::Text { .. } => "text".into(),
-                Body::Fold { label, open } => format!("fold {label}{}", if *open { " open" } else { "" }),
+                Body::Fold { label, open, warn } => format!("fold {label}{}{}", if *open { " open" } else { "" }, if *warn { " warn" } else { "" }),
                 Body::Step { verb, what, .. } => format!("step {verb} {what}"),
                 Body::Summary { files, .. } => format!("summary {files}"),
                 Body::Foot { .. } => "foot".into(),
@@ -1614,6 +1657,15 @@ mod tests {
         assert_eq!(ends("stopped", r#","ms":8000"#), ["fold Stopped after 8 s", "text", "foot"]);
         assert_eq!(ends("failed", r#","ms":8000"#), ["fold Failed after 8 s", "text", "foot"]);
         assert_eq!(ends("unknown", ""), ["fold Ended unseen", "text", "foot"]);
+        // One its plan stopped waits for its plan, in the warning tone; one
+        // that failed for anything else says so as before.
+        assert_eq!(ends("failed", r#","ms":312000,"by":"plan""#), ["fold Plan ran out after 5 m 12 s warn", "text", "foot"]);
+        assert_eq!(ends("failed", r#","by":"plan""#), ["fold Plan ran out warn", "text", "foot"]);
+        assert_eq!(ends("failed", ""), ["fold Failed", "text", "foot"]);
+        // One a message sent into it cut short says so under what it said
+        // (0.29); a reader of before sees it stopped.
+        let cut = r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":18000,"end":"stopped","by":"message"},{"id":"x","kind":"text","turn":"t","at":2,"text":"counting 1 2"},{"id":"cut-t","kind":"note","turn":"t","at":3,"tone":"plain","of":"cut","text":"Cut short by the message you sent."}]}"#;
+        assert_eq!(kinds(&build(&conversation(&[cut]), &mut Cache::default(), &Opened::default(), 600., 0.)), ["fold Cut short after 18 s", "text", "Note", "foot"]);
     }
 
     #[test]

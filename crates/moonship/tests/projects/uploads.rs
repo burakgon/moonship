@@ -31,6 +31,6 @@ fn another_computer_takes_a_file_in_parts_and_answers_its_path_there() {
     here.ok(&["open", "--", "/bin/sh", "-c", &line]);
     until(|| fs::read_to_string(&out).is_ok_and(|t| t.contains("exit")));
     let said = fs::read_to_string(&out).unwrap();
-    assert!(said.contains("cannot send files to another computer") && !said.contains("exit 0"), "{said}");
+    assert!(said.contains("nothing there can send files to another computer") && !said.contains("exit 0"), "{said}");
     assert_eq!(fs::read_dir(there.0.join("state/files")).unwrap().count(), 1);
 }

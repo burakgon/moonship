@@ -142,6 +142,8 @@ unsafe extern "C" {
     fn signal(sig: c_int, handler: usize) -> usize;
     fn sigprocmask(how: c_int, set: *const u32, old: *mut u32) -> c_int;
     fn waitpid(pid: Pid, status: *mut c_int, options: c_int) -> Pid;
+    fn waitid(idtype: c_int, id: u32, info: *mut c_void, options: c_int) -> c_int;
+    fn pthread_sigmask(how: c_int, set: *const u32, old: *mut u32) -> c_int;
     fn kill(pid: Pid, sig: c_int) -> c_int;
     fn flock(fd: c_int, operation: c_int) -> c_int;
     fn tcgetattr(fd: c_int, termios: *mut Termios) -> c_int;
@@ -760,6 +762,71 @@ pub fn in_front(command: &mut std::process::Command) -> io::Result<std::process:
     Ok(child)
 }
 
+// waitid(2): P_PID; WSTOPPED | WEXITED | WNOWAIT, and WSTOPPED | WNOHANG;
+// CLD_STOPPED in si_code.
+const P_PID: c_int = 1;
+#[cfg(target_os = "macos")]
+const STOPPED_OR_ENDED: c_int = 0x08 | 0x04 | 0x20;
+#[cfg(target_os = "linux")]
+const STOPPED_OR_ENDED: c_int = 0x02 | 0x04 | 0x0100_0000;
+#[cfg(target_os = "macos")]
+const STOPPED_NOW: c_int = 0x08 | 0x01;
+#[cfg(target_os = "linux")]
+const STOPPED_NOW: c_int = 0x02 | 0x01;
+const CLD_STOPPED: c_int = 5;
+#[cfg(target_os = "macos")]
+const SIG_BLOCK: c_int = 1;
+#[cfg(target_os = "linux")]
+const SIG_BLOCK: c_int = 0;
+
+/// Waits until child `pid` stops or ends: `true` once it is stopped, as
+/// Ctrl-Z stops a program, that stop told no more. Its end is left for
+/// its own wait to collect, and is `false`, as is a process that is no
+/// child of this one's.
+pub fn wait_stopped(pid: Pid) -> bool {
+    // A siginfo_t, of 104 bytes on Darwin and 128 on Linux; si_code is its
+    // third int on both.
+    #[repr(C, align(8))]
+    struct Info([c_int; 32]);
+    loop {
+        let mut info = Info([0; 32]);
+        // SAFETY: the kernel writes one siginfo_t, which the buffer holds.
+        let done = unsafe { waitid(P_PID, pid as u32, info.0.as_mut_ptr().cast(), STOPPED_OR_ENDED) };
+        if done == 0 {
+            let stopped = info.0[2] == CLD_STOPPED;
+            if stopped {
+                // Taken, so that the next wait is for the next stop, which
+                // can never collect an end, as WEXITED is not asked.
+                // SAFETY: as above.
+                unsafe { waitid(P_PID, pid as u32, info.0.as_mut_ptr().cast(), STOPPED_NOW) };
+            }
+            return stopped;
+        }
+        if io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
+            return false;
+        }
+    }
+}
+
+/// Brings process group `group` back to the front of the terminal on
+/// `fd` and lets it go on, as a shell's `fg` does. For a thread of its
+/// own: SIGTTOU stays held off in that thread from then on, as giving the
+/// terminal away from the background needs, where `foreground` would
+/// change what the whole process does with it under another thread.
+pub fn bring_back(fd: RawFd, group: Pid) -> io::Result<()> {
+    let mut held = [0u32; 32];
+    held[0] = 1 << (SIGTTOU - 1);
+    // SAFETY: the mask is a whole sigset_t of either system, and changes
+    // this thread's alone; tcgetpgrp and tcsetpgrp take no pointer.
+    unsafe {
+        pthread_sigmask(SIG_BLOCK, held.as_ptr(), ptr::null_mut());
+        if tcgetpgrp(fd) != group {
+            let _ = tcsetpgrp(fd, group);
+        }
+    }
+    signal_group(group, SIGCONT)
+}
+
 /// Starts the program `command` starts in a session of its own, with no
 /// terminal: a shell there that wants one is not stopped for it, and its
 /// group is all it starts.
@@ -911,6 +978,46 @@ pub fn hear_hangup() -> io::Result<io::PipeReader> {
 pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     // SAFETY: TIOCSWINSZ reads one `struct winsize`.
     check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
+}
+
+/// The C library's broken-down time, as macOS and glibc lay it out.
+#[repr(C)]
+struct Tm {
+    sec: c_int,
+    min: c_int,
+    hour: c_int,
+    mday: c_int,
+    mon: c_int,
+    year: c_int,
+    wday: c_int,
+    yday: c_int,
+    isdst: c_int,
+    gmtoff: std::ffi::c_long,
+    zone: *const std::ffi::c_char,
+}
+
+/// How far east of Greenwich this computer's clock is at `at` (seconds
+/// since 1970), as its time zone says: read with no program started, which
+/// the Core would wait for. 0 where it cannot be read.
+pub fn utc_offset(at: u64) -> i64 {
+    unsafe extern "C" {
+        fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+    }
+    let time = i64::try_from(at).unwrap_or(i64::MAX);
+    let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+    // SAFETY: localtime_r reads `time` and writes only the whole `tm` it is given.
+    let told = unsafe { localtime_r(&time, &mut tm) };
+    if told.is_null() { 0 } else { tm.gmtoff }
+}
+
+/// Reads the computer's time zone again, as it may have changed since this
+/// process started (a laptop that travelled).
+pub fn reread_time_zone() {
+    unsafe extern "C" {
+        fn tzset();
+    }
+    // SAFETY: tzset takes nothing and sets the C library's own zone.
+    unsafe { tzset() };
 }
 
 #[cfg(test)]

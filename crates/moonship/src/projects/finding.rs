@@ -110,9 +110,9 @@ pub(super) fn find(mut core: UnixStream, id: &str, args: &[&str]) -> Result<Stri
 /// Where the paths found begin: the checkout the folder is in, as the
 /// Files card has it, or the folder.
 fn root_of(folder: &Path) -> (PathBuf, bool) {
-    let shown = git(folder).args(["rev-parse", "--show-toplevel"]).stderr(Stdio::null()).output();
+    let shown = git(folder).map(|mut git| git.args(["rev-parse", "--show-toplevel"]).stderr(Stdio::null()).output());
     match shown {
-        Ok(out) if out.status.success() => {
+        Ok(Ok(out)) if out.status.success() => {
             let root = String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_owned();
             let root = PathBuf::from(root);
             if root.is_absolute() && folder.starts_with(&root) { (root, true) } else { (folder.to_owned(), false) }
@@ -133,7 +133,7 @@ fn search(root: &Path, git: bool, query: &Query, stop: &Stop, found: &mut Found)
     }
     if git {
         found.by = "git grep";
-        let ended = run(git_grep(root, query), stop, |line| match parse_git(line) {
+        let ended = run(git_grep(root, query)?, stop, |line| match parse_git(line) {
             Some((path, number, text)) => found.add(&path, number, &text, query, true),
             None => true,
         })?;
@@ -182,8 +182,8 @@ fn parse_ripgrep(line: &[u8]) -> Option<(String, usize, String)> {
     Some((path.strip_prefix("./").unwrap_or(path).to_owned(), number, String::from_utf8_lossy(&rest[colon + 1..]).into_owned()))
 }
 
-fn git_grep(root: &Path, query: &Query) -> Command {
-    let mut command = git(root);
+fn git_grep(root: &Path, query: &Query) -> Result<Command, String> {
+    let mut command = git(root)?;
     command.args(["grep", "--line-number", "-I", "--null", "--no-color", "--fixed-strings", "--untracked", "--exclude-standard"]);
     if !query.case {
         command.arg("--ignore-case");
@@ -202,7 +202,7 @@ fn git_grep(root: &Path, query: &Query) -> Command {
         let anywhere = if pattern.contains('/') { "" } else { "**/" };
         command.arg(format!("{magic}{anywhere}{pattern}")).arg(format!("{magic}{anywhere}{pattern}/**"));
     }
-    command
+    Ok(command)
 }
 
 /// `path NUL number NUL text`, as `git grep --null` writes.
@@ -213,18 +213,13 @@ fn parse_git(line: &[u8]) -> Option<(String, usize, String)> {
     Some((path, number, String::from_utf8_lossy(parts.next()?).into_owned()))
 }
 
-/// Git, as the rest of Moonship runs it: no pager, no hooks, no prompt, and
-/// none of the caller's `GIT_` variables.
-fn git(folder: &Path) -> Command {
-    let mut command = Command::new("/usr/bin/git");
-    command.current_dir(folder).args(["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false"]);
-    for (name, _) in std::env::vars_os() {
-        if name.as_encoded_bytes().starts_with(b"GIT_") {
-            command.env_remove(name);
-        }
-    }
-    command.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1");
-    command
+/// Git, as the rest of Moonship runs it: no pager, no hooks, no prompt,
+/// none of the caller's `GIT_` variables, and no program of the
+/// repository's own that a person did not allow.
+fn git(folder: &Path) -> Result<Command, String> {
+    let mut command = crate::review::ship::programs::git(folder)?;
+    command.args(["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false"]);
+    Ok(command)
 }
 
 /// Runs a tool, giving each line it writes to `each` until it says to

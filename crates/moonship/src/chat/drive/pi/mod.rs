@@ -916,6 +916,7 @@ impl Driver for Pi {
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
         self.ready = false;
+        self.booted = None;
         self.pending.clear();
         true
     }
@@ -929,6 +930,7 @@ impl Driver for Pi {
             process.rest();
         }
         self.ready = false;
+        self.booted = None;
         self.pending.clear();
         let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
         // Where its file stood: what is said there from now on comes back.
@@ -955,9 +957,12 @@ impl Driver for Pi {
     /// person began it there (parity): read from its start, and the next
     /// message goes on in it.
     fn take_up(&mut self, session: &str) -> Result<(), String> {
-        if self.turn || self.working || self.process.is_some() {
+        if self.turn || self.working || self.compacting {
             return Err("Pi is working: stop it first.".into());
         }
+        // One at rest in the conversation before goes: the next message
+        // starts it in this one.
+        self.rest();
         self.session = if crate::resume::uuid(session) { session.to_owned() } else { super::claude::uuid_of(&crate::chat::journal_id()) };
         self.file = None;
         self.handed = Some((None, 0));

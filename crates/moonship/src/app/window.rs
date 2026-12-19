@@ -25,6 +25,8 @@ mod finding;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
+mod tasks_page;
+mod issues_page;
 mod projects_page;
 mod usage_popover;
 mod resuming;
@@ -437,8 +439,9 @@ fn open(
         super::kept::tidy(kind);
     }
     // What was typed in files and the notes on them go by age only where
-    // their file is gone.
-    super::files::tidy_kept();
+    // their file is gone: looked at off the window's thread, as a disk
+    // that hangs never keeps the window from opening.
+    let _ = std::thread::Builder::new().name("kept-tidy".into()).spawn(super::files::tidy_kept);
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -516,6 +519,8 @@ fn open(
         project_find: None,
         agent_picker: None,
         agents_card: None,
+        tasks_page: None,
+        issues_page: None,
         projects_page: None,
         usage_popover: None,
         desk: Default::default(),
@@ -1160,6 +1165,8 @@ struct Viewer {
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    tasks_page: Option<super::tasks_page::TasksPage>,
+    issues_page: Option<super::issues_page::IssuesPage>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
@@ -1383,6 +1390,8 @@ impl Handler for Viewer {
             self.glyphs.empty();
             view.request_frame();
         }
+        // What the chats' answers ask of the window (0.29, taking back).
+        self.takeback_answered(view);
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
         if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
@@ -1625,9 +1634,9 @@ impl Viewer {
                 let notes = notes.then(|| changes.origin());
                 // The notes on lines of the project's files go with the
                 // diff's, in one message.
-                let files = notes.as_ref().and_then(|_| changes.files_place()).filter(|place| crate::app::files::notes::count(place) > 0);
+                let files = notes.as_ref().and_then(|_| changes.files_place()).and_then(crate::app::files::notes::InMessage::waiting);
                 let text = match &files {
-                    Some(place) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &crate::app::files::notes::waiting(place)),
+                    Some(message) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &message.notes),
                     None => Ok(text),
                 };
                 match text {
@@ -1718,7 +1727,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -1909,6 +1918,10 @@ impl Viewer {
                         Command::PullRequest => self.open_pull_page_in_front(view),
                         Command::PullRequests => self.search(view, super::finder::Scope::PullRequests),
                         Command::NewTabCard => self.open_agent_picker(view),
+                        Command::ScheduledTasks => self.open_tasks_page(view, None),
+                        Command::NewScheduledTask => self.open_tasks_page(view, Some(Default::default())),
+                        Command::Issues => self.open_issues_page(view, None),
+                        Command::NewIssue => self.open_issues_page(view, Some(Default::default())),
                         // A chat's own: nothing where none is in front.
                         Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
                         Command::ForkConversation | Command::AskOnTheSide | Command::ContinueConversation => self.takeback_command(view, command),
@@ -2698,15 +2711,15 @@ impl Viewer {
             return;
         }
         let sound_carrier = ids.iter().copied().find(|&id| bar.alert_sound(id) == Some(alert.sound)).or_else(|| ids.first().copied());
-        let sound_file = format!("{}.wav", alert.sound.name());
+        let sound_file = alert.sound.file();
         let resolved_sound = if !sounds {
             notify::Sound::None
-        } else if notify::bundle_has_resource(&sound_file) {
-            notify::Sound::Named(&sound_file)
+        } else if notify::bundle_has_resource(sound_file) {
+            notify::Sound::Named(sound_file)
         } else {
             notify::Sound::Default
         };
-        let items: Vec<(u32, String, String)> = ids.into_iter().map(|id| (id, bar.name(id).into_owned(), bar.message(id).to_owned())).collect();
+        let items: Vec<(u32, String, String)> = ids.into_iter().map(|id| (id, bar.name(id).into_owned(), bar.banner_words(id))).collect();
         for (id, title, body) in items {
             self.next_notification += 1;
             let identifier = format!("moonship-{id}-{}", self.next_notification);
@@ -2741,6 +2754,8 @@ impl Viewer {
             self.agents_card = None;
             self.desk.page = None;
             self.projects_page = None;
+            self.tasks_page = None;
+            self.issues_page = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3436,6 +3451,8 @@ impl Viewer {
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_tasks_page());
+        rows.push_str(&self.describe_issues_page());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
         rows.push_str(&self.describe_pull_marks());
@@ -3717,6 +3734,8 @@ impl Viewer {
         self.draw_project_find(view, &mut over);
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_tasks_page(view, &mut over);
+        self.draw_issues_page(view, &mut over);
         self.draw_actions_page(view, &mut over);
         self.draw_pull_page(view, &mut over);
         self.draw_agent_picker_over_page(view, &mut over);

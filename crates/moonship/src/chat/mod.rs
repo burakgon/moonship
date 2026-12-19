@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|gemini|… [--model M] [--effort E] [--mode M] [--resume SESSION] [--from CHAT --at ITEM [--as side|own|continue] [--draft TEXT]] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
+       moonship chat list | read ID [--json] | send ID TEXT|- | give TERMINAL [--by NAME] TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL
        moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID";
 
@@ -125,6 +125,9 @@ pub fn told(choice: &crate::models::Choice) -> Vec<String> {
             told.extend(["--effort".to_owned(), choice.effort.clone()]);
         }
     }
+    if crate::models::mode_told(&choice.mode) {
+        told.extend(["--mode".to_owned(), choice.mode.clone()]);
+    }
     told
 }
 
@@ -147,7 +150,7 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         return Some(Err(refused(agent)));
     }
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
-    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --resume and --first and the first words.", argv[0])));
+    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --mode, --resume and --first and the first words.", argv[0])));
     let mut rest = &argv[1..];
     let mut choice = crate::models::Choice::default();
     for (name, value) in [("--model", &mut choice.model), ("--effort", &mut choice.effort)] {
@@ -160,6 +163,14 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     }
     if choice != crate::models::Choice::default() && !crate::models::told(&choice.model, &choice.effort) {
         return wrong();
+    }
+    // The mode a scheduled run starts it in.
+    if let [flag, mode, more @ ..] = rest
+        && flag == "--mode"
+        && crate::models::mode_told(mode)
+    {
+        choice.mode.clone_from(mode);
+        rest = more;
     }
     program.extend(told(&choice));
     if let [flag, id, more @ ..] = rest
@@ -252,16 +263,17 @@ pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
     });
 }
 
-/// Whether the peer of socket `fd` speaks for a program in one of this
-/// computer's Terminals (`host::inside`), by this computer's Keeper. A peer
-/// that cannot be told counts as inside.
-pub fn inside_peer(fd: std::os::fd::RawFd) -> bool {
-    let keeper = std::fs::read_to_string(crate::runtime::Runtime::locate().keeper_pid_file()).ok().and_then(|t| t.trim().parse().ok());
-    match (keeper, crate::sys::peer_pid(fd)) {
-        (Some(keeper), Some(pid)) => host::inside(pid as crate::sys::Pid, keeper),
-        (Some(_), None) => true,
-        (None, _) => false,
-    }
+/// Whether the process `peer` of a socket speaks for a program, as this
+/// computer's Core told `who` it is (`host::inside_as`). A peer that cannot
+/// be told counts as inside.
+pub fn inside_as(peer: Option<u32>, who: crate::who::Who) -> bool {
+    host::inside_as(peer.map(|pid| pid as crate::sys::Pid), who)
+}
+
+/// Whether the process `peer` runs Moonship's own program, through which
+/// alone a person's windows, phones and commands speak.
+pub fn moonship_peer(peer: Option<u32>) -> bool {
+    peer.is_some_and(|pid| host::moonship(pid as crate::sys::Pid))
 }
 
 /// The Terminal whose program holds chat `chat`, asked of every chat's
@@ -343,6 +355,10 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["read", id] => read(id, false).map(|()| 0),
         ["read", id, "--json"] => read(id, true).map(|()| 0),
         ["send", id, text] => send(id, text),
+        // Words for the agent of a Terminal's conversation from a part of
+        // Moonship, and what became of them (0.29).
+        ["give", terminal, "--by", by, text] => give_from_cli(terminal, Some(by), text),
+        ["give", terminal, text] => give_from_cli(terminal, None, text),
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
         // What waits after a stop, or a failed turn, goes on (0.29).
         ["resume", id] => simple(id, J::obj().with("do", "go")),
@@ -841,6 +857,13 @@ fn tell(listener: &std::os::unix::net::UnixListener, path: &std::path::Path, why
     let _ = std::fs::remove_file(path);
 }
 
+/// The chat of Terminal `terminal` where one runs now: none is started
+/// for it.
+pub fn reach_running(terminal: u32) -> Option<UnixStream> {
+    let path = host::socket_path(&terminal.to_string());
+    UnixStream::connect(&path).ok().filter(|_| !gave_way(&path))
+}
+
 /// A connection to the chat of Terminal `terminal` on this computer: its
 /// own program's, else one that follows the Claude Code conversation that
 /// goes on there, started for it, in 3 seconds at most.
@@ -919,15 +942,28 @@ pub fn bridge(mut channel: UnixStream, terminal: u32, inside: bool) {
     });
 }
 
-/// Whether this command runs in a Terminal, or below an agent of a chat:
-/// both say so in what every process they start inherits.
+/// What tells a process that it runs in a Terminal, or below an agent of
+/// a chat: both say so in what every process they start inherits.
+const IN_TERMINAL: [&str; 3] = ["MOONSHIP_TERMINAL", drive::process::MARK, crate::codex::THREAD];
+
+/// Whether this command runs in a Terminal, or below an agent of a chat.
 fn in_terminal() -> bool {
-    [&"MOONSHIP_TERMINAL", &drive::process::MARK, &crate::codex::THREAD].into_iter().any(|name| std::env::var_os(name).is_some())
+    IN_TERMINAL.into_iter().any(|name| std::env::var_os(name).is_some())
+}
+
+/// `command` as a part of Moonship starts it, which gives words by itself
+/// under its own name (`moonship chat give TERMINAL --by NAME`): with
+/// nothing that would tell it it runs in a Terminal.
+pub(crate) fn as_a_part(command: &mut std::process::Command) -> &mut std::process::Command {
+    for name in IN_TERMINAL {
+        command.env_remove(name);
+    }
+    command
 }
 
 /// Answers, a change of form: a person's, never a program's in a Terminal.
 fn person() -> Result<(), String> {
-    if in_terminal() { Err("Only a person answers this, in a window or on a phone.".into()) } else { Ok(()) }
+    if in_terminal() { Err("Moonship cannot tell a person from a program inside a Terminal, so nothing there can answer this. Answer in a window or on a phone.".into()) } else { Ok(()) }
 }
 
 /// `moonship chat connect ID`: the chat's lines on standard input and output,
@@ -999,15 +1035,21 @@ fn stream(id: &str) -> Result<UnixStream, String> {
 }
 
 fn hello(stream: UnixStream, last: usize) -> Result<Line, String> {
-    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
-    let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
     let by = match crate::cli::terminal() {
         Some(terminal) => format!("Terminal {terminal}"),
         None => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
     };
+    hello_as(stream, last, &by, in_terminal())
+}
+
+/// The first part, read as `by`: who the chat says wrote what is sent,
+/// where it is a program's (`inside`), not the person's.
+fn hello_as(stream: UnixStream, last: usize, by: &str, inside: bool) -> Result<Line, String> {
+    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
     let hello = J::obj().with("hello", 1u64).with("app", format!("cli {}", env!("CARGO_PKG_VERSION"))).with("by", by).with("last", last);
     // In a Terminal it says so first: then it may read, send and stop only.
-    if in_terminal() {
+    if inside {
         writer.write_all(b"{\"inside\":true}\n").map_err(|e| e.to_string())?;
     }
     writer.write_all(format!("{}\n", hello.text()).as_bytes()).map_err(|e| e.to_string())?;
@@ -1179,6 +1221,169 @@ fn strip(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// What became of words given for the agent of a Terminal's conversation
+/// with [`give`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Given {
+    /// The agent has them: the conversation's item. Also where the chat says
+    /// "It may have arrived.", lost as they were typed: the person sees that
+    /// in the conversation, with Send Again.
+    Sent(String),
+    /// They are in the conversation and go by themselves once they can: the
+    /// item, and why they wait, as the chat tells the person. The person
+    /// sees them there, and may take them back (Don't Send).
+    Waiting(String, String),
+    /// They are not given, or were not sent, and why: no conversation the
+    /// chat can follow there, or the chat refused them.
+    Refused(String),
+}
+
+/// How long [`give`] watches what becomes of the words, past the chat's
+/// taking them.
+const GIVING: Duration = Duration::from_secs(3);
+
+/// Gives `words` for the agent of the conversation in Terminal `terminal`
+/// of this computer, as a message written by `by` (a part's name, which the
+/// person sees beside it), through the conversation's chat as a person's
+/// message goes: its own program's, or one that follows the agent's own
+/// program there, started for it as `moonship chat send` starts one. The
+/// chat types them only while that agent has its Terminal in front with
+/// nothing of the person's in its prompt, and keeps them in the
+/// conversation meanwhile; nothing is ever written into a Terminal any
+/// other way. They never go into a turn under way, even where the agent
+/// could be steered: they wait their turn in the conversation's queue,
+/// where the person sees them with the part's name and may send them at
+/// once (Send Now is the person's). An agent with no chat in Moonship yet
+/// (Claude Code, Codex, Antigravity and Pi have one) is not given them:
+/// `Refused`, and nothing is kept.
+///
+/// It waits for the chat, some seconds and never more than a minute: call
+/// it on a thread of its own, never on a window's or the Core's loop.
+pub fn give(terminal: u32, words: &str, by: &str) -> Given {
+    if words.trim().is_empty() {
+        return Given::Refused("There are no words to give.".into());
+    }
+    let none = || Given::Refused(format!("Terminal {terminal} has no agent Moonship can give words to: Claude Code, Codex, Antigravity and Pi can be given them, and nothing is typed into a Terminal by itself."));
+    let Ok(stream) = reach(terminal) else { return none() };
+    let by: String = by.chars().filter(|c| !c.is_control()).take(80).collect();
+    // A program's words, not the person's: they carry its name, and lift
+    // no pause the person's stop began.
+    let mut line = match hello_as(stream, 0, if by.trim().is_empty() { "Moonship" } else { &by }, true) {
+        Ok(line) => line,
+        Err(why) => return Given::Refused(why),
+    };
+    let named = line.hello.str("agent").unwrap_or_default();
+    let agent = title(named);
+    // Words for Claude Code or Pi that go on in a Terminal are typed there;
+    // a chat's own program and a server are sent them.
+    let typed = line.state.flag("follows") && matches!(agent_of(named), Some(crate::agents::Agent::Claude | crate::agents::Agent::Pi));
+    // Its item is told by the key it is sent with, also before the answer.
+    let Ok(key) = journal::new_id() else { return Given::Refused("The words could not be given a key.".into()) };
+    let request = giving(&key, words);
+    if line.writer.write_all(format!("{}\n", request.text()).as_bytes()).is_err() {
+        return Given::Refused("The chat ended the connection.".into());
+    }
+    let asked = Instant::now() + Duration::from_secs(30);
+    let (mut id, mut until, mut state, mut item) = (None::<String>, asked, line.state.clone(), None::<J>);
+    loop {
+        if let (Some(id), Some(item)) = (&id, &item) {
+            let why = item.str("why").filter(|why| !why.trim().is_empty()).map(str::to_owned);
+            match item.str("state").unwrap_or_default() {
+                "sent" | "unsure" => return Given::Sent(id.clone()),
+                "failed" => return Given::Refused(why.unwrap_or_else(|| "It was not sent.".into())),
+                "sending" if why.is_some() => return Given::Waiting(id.clone(), why.unwrap_or_default()),
+                "waiting" => return Given::Waiting(id.clone(), why.or_else(|| busy(agent, terminal, &state, typed)).unwrap_or_else(|| "It waits in the conversation's queue.".into())),
+                _ => {}
+            }
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || line.reader.get_ref().set_read_timeout(Some(left.max(Duration::from_millis(1)))).is_err() {
+            break;
+        }
+        let Ok(value) = line.next() else { break };
+        if value.str("re") == Some(key.as_str()) {
+            if let Some(error) = value.str("error") {
+                return Given::Refused(error.to_owned());
+            }
+            let Some(given) = value.str("id").filter(|given| !given.is_empty()) else { return Given::Refused("The chat did not say what it did with them.".into()) };
+            (id, until) = (Some(given.to_owned()), Instant::now() + GIVING);
+        }
+        if let Some(now) = value.get("state") {
+            state = now.clone();
+        }
+        if id.as_ref().is_some_and(|id| value.arr("gone").iter().any(|gone| gone.as_str() == Some(id.as_str()))) {
+            return Given::Refused("They were taken back.".into());
+        }
+        if let Some(told) = value.arr("set").iter().rfind(|told| told.str("key") == Some(key.as_str()) && told.str("kind") == Some("user")) {
+            item = Some(told.clone());
+        }
+    }
+    let Some(id) = id else { return Given::Refused("The chat did not answer.".into()) };
+    // Still on its way: why, as the chat's state tells it.
+    let why = busy(agent, terminal, &state, typed).unwrap_or_else(|| match typed {
+        true => format!("It is being typed into Terminal {terminal}."),
+        false => format!("It is on its way to {agent} in Terminal {terminal}."),
+    });
+    Given::Waiting(id, why)
+}
+
+/// Why words wait while the agent is busy, as the chat's `state` tells it,
+/// `typed` where they are typed into its Terminal: none where it is not.
+fn busy(agent: &str, terminal: u32, state: &J, typed: bool) -> Option<String> {
+    let goes = if typed { "typed" } else { "sent" };
+    match state.str("phase").unwrap_or_default() {
+        "asking" => Some(format!("{agent} in Terminal {terminal} asks something. It is {goes} once that is answered.")),
+        "working" | "compacting" => Some(format!("{agent} in Terminal {terminal} is working. It is {goes} once it can take it.")),
+        _ => None,
+    }
+}
+
+/// The request [`give`] sends with `key`: after what goes on, never into
+/// a turn under way.
+fn giving(key: &str, words: &str) -> J {
+    J::obj().with("key", key).with("do", "send").with("text", words).with("when", "after")
+}
+
+/// `moonship chat give TERMINAL [--by NAME] TEXT|-`: [`give`] for a
+/// program, told in one line: `sent ID`, `waiting ID WHY` or `refused WHY`.
+/// Ends 0 where the words are in the conversation, 1 where they are not.
+/// Run in a Terminal, the words are that Terminal's, as `chat send` says
+/// them, and `--by` is refused: a program there does not choose whose they
+/// are. Outside one, `--by` names them as given, and the computer does
+/// where there is none.
+fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, String> {
+    let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
+    // Who asked, as this computer's Core places this very process: the
+    // chat names a program's words by its Terminal again, whatever it says.
+    let who = crate::who::told(Some(std::process::id()));
+    if who == crate::who::Who::Older {
+        return Err(crate::who::OLDER.into());
+    }
+    let by = match (who.person(), by) {
+        (false, Some(_)) => return Err("Moonship cannot tell a person from a program inside a Terminal, so words given there are that Terminal's: --by is not for them.".into()),
+        (false, None) => who.terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
+        (true, Some(by)) => by.to_owned(),
+        (true, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
+    };
+    let text = if text == "-" {
+        let mut all = String::new();
+        std::io::stdin().take(talk::TEXT_MAX as u64 + 1).read_to_string(&mut all).map_err(|e| e.to_string())?;
+        all
+    } else {
+        text.to_owned()
+    };
+    let one = |words: &str| words.replace(['\n', '\r'], " ");
+    match give(terminal, &text, &by) {
+        Given::Sent(id) => println!("sent {id}"),
+        Given::Waiting(id, why) => println!("waiting {id} {}", one(&why)),
+        Given::Refused(why) => {
+            println!("refused {}", one(&why));
+            return Ok(1);
+        }
+    }
+    Ok(0)
 }
 
 fn send(id: &str, text: &str) -> Result<u8, String> {

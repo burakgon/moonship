@@ -35,7 +35,7 @@ const NEWER: &str = "A newer Moonship keeps the notes of this project. Write the
 const DELETED: &str = "Note deleted";
 const UNREADABLE: &str = "The notes of this project could not be read, so nothing is written over them.";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Note {
     pub path: String,
     /// Its lines, from 0, and their text as it was when it was written.
@@ -45,6 +45,40 @@ pub struct Note {
     pub body: String,
     /// Its lines are no longer in the file as they were.
     pub changed: bool,
+    /// Which note it is while the App runs, never kept: a message for an
+    /// agent takes off only the notes it holds.
+    pub id: u64,
+}
+
+/// Notes are alike by what they say and where, whoever they are.
+impl PartialEq for Note {
+    fn eq(&self, other: &Note) -> bool {
+        (&self.path, self.start, self.end, &self.lines, &self.body, self.changed) == (&other.path, other.start, other.end, &other.lines, &other.body, other.changed)
+    }
+}
+
+impl Eq for Note {}
+
+/// The next note's name for this run of the App.
+fn fresh() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The notes on lines of files a message for an agent holds, as they were
+/// when Send was pressed: only these leave their cards once it is in.
+#[derive(Clone, Debug)]
+pub struct InMessage {
+    pub place: PathBuf,
+    pub notes: Vec<Note>,
+}
+
+impl InMessage {
+    /// Those that wait at `place` now, if any do.
+    pub fn waiting(place: PathBuf) -> Option<InMessage> {
+        let notes = waiting(&place);
+        (!notes.is_empty()).then_some(InMessage { place, notes })
+    }
 }
 
 impl Note {
@@ -65,7 +99,7 @@ impl Note {
             1 => true,
             _ => return None,
         };
-        Some(Note { path, start, end, lines, body, changed })
+        Some(Note { path, start, end, lines, body, changed, id: fresh() })
     }
 
     /// The file and its lines, as they are counted where they are read.
@@ -197,12 +231,17 @@ fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
 
 /// Once, as a window opens: in a notes file nobody came back to for ninety
 /// days, the notes on files that are gone go, and the file with its last.
-/// Notes on a file that is there stay, and so do those of another computer.
+/// Notes on a file that is there stay, and so do those of another computer
+/// and of a project whose folder is not there (`kept::gone`).
 pub fn tidy() {
     let Some(folder) = kept::place(KIND) else { return };
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let file = entry.path();
-        if !entry.metadata().is_ok_and(|meta| meta.is_file() && kept::old(&meta)) {
+        if kept::left_partial(&entry) {
+            let _ = std::fs::remove_file(&file);
+            continue;
+        }
+        if kept::partial(&entry.file_name()) || !entry.metadata().is_ok_and(|meta| meta.is_file() && kept::old(&meta)) {
             continue;
         }
         let Ok(Some(bytes)) = kept::read(&file) else { continue };
@@ -211,9 +250,8 @@ pub fn tidy() {
         if computer != "local" || root.is_empty() {
             continue;
         }
-        let gone = |path: &Path| matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
         let before = notes.len();
-        notes.retain(|note| !gone(&Path::new(root).join(&note.path)));
+        notes.retain(|note| !kept::gone(root, &note.path));
         if notes.len() != before {
             let _ = kept::put(&file, &encode(&notes, &at));
         }
@@ -230,14 +268,28 @@ pub fn waiting(place: &Path) -> Vec<Note> {
     with(place, |book| book.notes.clone())
 }
 
-/// An agent has them in its prompt: they can be brought back. How many.
-pub fn given(place: &Path) -> usize {
-    with(place, |book| {
-        if !book.notes.is_empty() {
-            book.sent = book.notes.drain(..).enumerate().collect();
+/// An agent has the notes of `message` in its prompt: those of them still
+/// there as they were sent leave, and can be brought back. A note written
+/// or changed since Send was pressed stays. How many left: none leaves
+/// nothing to bring back but what was there to before.
+pub fn given(message: &InMessage) -> usize {
+    with(&message.place, |book| {
+        let sent = |note: &Note| message.notes.iter().any(|n| n.id == note.id && n.path == note.path && n.lines == note.lines && n.body == note.body);
+        let (mut left, mut kept) = (Vec::new(), Vec::with_capacity(book.notes.len()));
+        for (at, note) in book.notes.drain(..).enumerate() {
+            if sent(&note) {
+                left.push((at, note));
+            } else {
+                kept.push(note);
+            }
+        }
+        book.notes = kept;
+        let count = left.len();
+        if count > 0 {
+            book.sent = left;
             book.changed = true;
         }
-        book.sent.len()
+        count
     })
 }
 
@@ -541,7 +593,7 @@ impl Files {
                 // A note changed keeps the lines it was written on.
                 Some(old) => old.body = body,
                 None if full => return Err("That is as many notes as a project keeps. Send them first."),
-                None => notes.push(Note { path, start, end, lines, body, changed: false }),
+                None => notes.push(Note { path, start, end, lines, body, changed: false, id: fresh() }),
             }
             bundle(None, &notes)?;
             (book.notes, book.changed) = (notes, true);
@@ -715,7 +767,7 @@ mod tests {
 
     #[test]
     fn a_notes_file_of_rubbish_is_none_and_one_of_a_newer_moonship_is_left_alone() {
-        let note = |n: usize| Note { path: "src/a b.rs".into(), start: n, end: n + 1, lines: vec!["one".into(), "two ✓".into()], body: "Why?".into(), changed: n == 3 };
+        let note = |n: usize| Note { path: "src/a b.rs".into(), start: n, end: n + 1, lines: vec!["one".into(), "two ✓".into()], body: "Why?".into(), changed: n == 3, id: 0 };
         let at = ["local".to_owned(), "/tmp/orbit".to_owned()];
         let bytes = encode(&[note(0), note(3)], &at);
         assert_eq!(decode(&bytes), Kept::Notes(vec![note(0), note(3)], Some(at)));
@@ -752,7 +804,7 @@ mod tests {
         std::fs::write(&file, b"not notes").unwrap();
         assert_eq!(count(&file), 0);
         with(&file, |book| {
-            book.notes.push(Note { path: "a.rs".into(), start: 0, end: 0, lines: vec!["one".into()], body: "Why?".into(), changed: false });
+            book.notes.push(Note { path: "a.rs".into(), start: 0, end: 0, lines: vec!["one".into()], body: "Why?".into(), changed: false, id: 0 });
             book.changed = true;
         });
         let kept = std::fs::read(&file).unwrap();

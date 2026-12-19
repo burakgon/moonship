@@ -14,22 +14,14 @@ pub(crate) struct Said {
     pub err: String,
 }
 
-/// Git, with no hook, pager, colour or prompt, and none of the `GIT_`
-/// variables of whoever started Moonship.
-pub(crate) fn git_command(folder: &Path) -> Command {
-    let mut command = Command::new("/usr/bin/git");
-    command
-        .current_dir(folder)
-        .args(["--no-pager", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", "-c", "core.fsmonitor=false"])
-        .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0");
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"GIT_") && key != "GIT_TERMINAL_PROMPT" {
-            command.env_remove(key);
-        }
-    }
-    command.env("GIT_TERMINAL_PROMPT", "0");
-    command
+/// Git, with no hook, pager, colour or prompt, none of the `GIT_`
+/// variables of whoever started Moonship, and no program of the
+/// repository's own that a person did not allow: where its settings cannot
+/// be read, the reason.
+pub(crate) fn git_command(folder: &Path) -> Result<Command, &'static str> {
+    let mut command = crate::review::ship::programs::git(folder)?;
+    command.args(["--no-pager", "--no-optional-locks", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", "-c", "core.fsmonitor=false"]);
+    Ok(command)
 }
 
 /// Writes the file at `path` whole or not at all, for its user alone to
@@ -61,7 +53,7 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// What Git prints for `args` in `folder`, or none where it fails or takes
 /// longer than `limit`.
 pub(crate) fn git(folder: &Path, args: &[&str], limit: Duration) -> Option<String> {
-    let mut command = git_command(folder);
+    let mut command = git_command(folder).ok()?;
     command.args(args);
     let bytes = crate::review::capture(&mut command, None, limit, 4 << 20, false, "git").ok()?;
     String::from_utf8(bytes).ok()
@@ -69,7 +61,10 @@ pub(crate) fn git(folder: &Path, args: &[&str], limit: Duration) -> Option<Strin
 
 /// The same, with what it said on its error stream when it fails.
 pub(crate) fn git_said(folder: &Path, args: &[&str], limit: Duration) -> Said {
-    let mut command = git_command(folder);
+    let mut command = match git_command(folder) {
+        Ok(command) => command,
+        Err(reason) => return Said { ok: false, out: String::new(), err: reason.into() },
+    };
     command.args(args);
     run(&mut command, limit)
 }

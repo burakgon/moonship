@@ -86,6 +86,24 @@ impl Host {
         String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
     }
 
+    /// Keeps a person's Allow of the repository `repo`'s own Git programs,
+    /// as they are now, the way the window keeps it: no command line
+    /// allows them, and what is kept is a plain file of the person's.
+    fn allow_as_the_window(&self, id: &str, repo: &std::path::Path) {
+        use std::os::unix::fs::OpenOptionsExt;
+        let listed = self.ok(&["projects", "programs", id]);
+        let hash = field(&listed, "hash");
+        let body = format!(
+            "{{\"version\":1,\"projects\":{{\"{}\":{{\"actions\":[],\"allowed\":[],\"last\":\"\",\"seen\":[],\"programs\":[{{\"hash\":\"{hash}\",\"set\":[]}}]}}}}}}\n",
+            repo.display()
+        );
+        let store = self.0.join("state/restore.actions");
+        std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&store);
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&store).unwrap();
+        std::io::Write::write_all(&mut file, body.as_bytes()).unwrap();
+    }
+
     fn install(&self, name: &str, script: &str) {
         use std::os::unix::fs::PermissionsExt;
         let path = self.0.join(name);
@@ -182,9 +200,11 @@ impl Drop for Host {
             let _ = self.run(&["bridge", "disconnect", "studio"]);
         }
         let _ = self.run(&["shutdown"]);
+        let trips = trips::read(&[&self.0, &self.lab()], &self.lab());
         let _ = std::fs::remove_dir_all(&self.0);
         let _ = std::fs::remove_dir_all(self.lab());
         sealed::end(&self.lab());
+        trips::fail_on(&trips);
     }
 }
 
@@ -364,7 +384,16 @@ fn sidebar_of(frame: &[u8]) -> Told {
             at.row();
             at.u64();
         }
-        at.take(8 + 4 + 4);
+        // The notifications' revision and unread count; each plan's stop:
+        // its Terminal, case, time and limit; the flag again.
+        at.take(8 + 4);
+        for _ in 0..at.u32() {
+            at.u32();
+            at.str();
+            at.u64();
+            at.str();
+        }
+        at.take(4);
     }
     assert_eq!(at.1, frame.len(), "more in the Sidebar than it tells");
     Told { projects, named, since, clock, clock_end }
@@ -516,6 +545,9 @@ mod made_up;
 #[path = "projects/last_start.rs"]
 mod last_start;
 
+#[path = "projects/issues.rs"]
+mod issues;
+
 #[path = "projects/watching.rs"]
 mod watching;
 
@@ -524,6 +556,9 @@ mod actions;
 
 #[path = "projects/list.rs"]
 mod list;
+
+#[path = "projects/who.rs"]
+mod who;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]
@@ -531,3 +566,5 @@ mod stand_ins;
 
 #[path = "harness/sealed.rs"]
 mod sealed;
+#[path = "harness/trips.rs"]
+mod trips;

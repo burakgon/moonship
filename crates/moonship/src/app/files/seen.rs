@@ -64,26 +64,57 @@ pub(super) struct Picture {
     clear: bool,
 }
 
-/// Drawings of SVGs under way in the whole App: no more than two at once,
-/// the others wait their turn.
+/// Drawings of SVGs a view waits for, in the whole App: no more than two
+/// at once, the others wait their turn. A view that gives one up, as it
+/// goes or draws other text, gives its turn back: a drawing that never
+/// ends keeps none for good.
 static DRAWINGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const DRAWINGS_MOST: usize = 2;
-/// A drawing under way so long is said to take too long.
+/// Drawings still going, given up or not: past so many nothing more is
+/// handed to AppKit until some end.
+static GOING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const GOING_MOST: usize = 4;
+/// A drawing under way so long, or a turn waited for so long, is said to
+/// take too long.
 const SLOW: std::time::Duration = std::time::Duration::from_secs(4);
 
-/// A turn to draw, given back however the drawing ends.
-struct Turn;
+/// A turn to draw: given back once, by the drawing that ends or by the
+/// view that gives it up, whichever is first.
+#[derive(Clone)]
+struct Turn(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
-impl Turn {
-    fn take() -> Option<Turn> {
-        use std::sync::atomic::Ordering::SeqCst;
-        DRAWINGS.try_update(SeqCst, SeqCst, |n| (n < DRAWINGS_MOST).then_some(n + 1)).ok().map(|_| Turn)
-    }
+/// Why there is no turn now.
+#[derive(Debug, PartialEq, Eq)]
+enum NoTurn {
+    /// Two drawings are waited for.
+    Taken,
+    /// Drawings given up have not ended.
+    Stuck,
 }
 
-impl Drop for Turn {
-    fn drop(&mut self) {
-        DRAWINGS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+impl Turn {
+    fn take() -> Result<Turn, NoTurn> {
+        use std::sync::atomic::Ordering::SeqCst;
+        GOING.try_update(SeqCst, SeqCst, |n| (n < GOING_MOST).then_some(n + 1)).map_err(|_| NoTurn::Stuck)?;
+        if DRAWINGS.try_update(SeqCst, SeqCst, |n| (n < DRAWINGS_MOST).then_some(n + 1)).is_err() {
+            GOING.fetch_sub(1, SeqCst);
+            return Err(NoTurn::Taken);
+        }
+        Ok(Turn(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))))
+    }
+
+    /// The turn goes back, if it was not given back already.
+    fn give_back(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if !self.0.swap(true, SeqCst) {
+            DRAWINGS.fetch_sub(1, SeqCst);
+        }
+    }
+
+    /// The drawing ended.
+    fn ended(self) {
+        self.give_back();
+        GOING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -114,6 +145,19 @@ pub(super) struct Drawing {
     problem: Option<&'static str>,
     refused: bool,
     waiting: Option<(mpsc::Receiver<Result<Picture, String>>, std::time::Instant)>,
+    /// The turn of the drawing waited for.
+    turn: Option<Turn>,
+    /// Since when it waits for a turn, and why there is none.
+    queued: Option<(std::time::Instant, NoTurn)>,
+}
+
+impl Drop for Drawing {
+    /// A drawing given up gives its turn back, ended or not.
+    fn drop(&mut self) {
+        if let Some(turn) = self.turn.take() {
+            turn.give_back();
+        }
+    }
 }
 
 impl Drawing {
@@ -121,9 +165,21 @@ impl Drawing {
     /// drawn, unless a drawing is on its way or two are in the App.
     pub(super) fn keep_up(&mut self, view: desktop::window::View, text: &str) {
         use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        text.hash(&mut hasher);
+        let key = hasher.finish();
         if let Some((waiting, since)) = &self.waiting {
-            let drawn = match waiting.try_recv() {
-                Ok(drawn) => drawn,
+            match waiting.try_recv() {
+                Ok(drawn) => {
+                    (self.picture, self.problem, self.refused) = match drawn {
+                        Ok(picture) => (Some(picture), None, false),
+                        Err(why) => (None, Some(failed(&why)), false),
+                    };
+                }
+                Err(mpsc::TryRecvError::Disconnected) => (self.picture, self.problem, self.refused) = (None, Some(failed("the drawing stopped")), false),
+                // Other text over a drawing that takes long: that one is
+                // given up, with its turn, and this one is drawn.
+                Err(mpsc::TryRecvError::Empty) if since.elapsed() >= SLOW && self.from != Some(key) => {}
                 Err(mpsc::TryRecvError::Empty) => {
                     // Said once it is slow.
                     if let Some(left) = SLOW.checked_sub(since.elapsed()) {
@@ -131,17 +187,12 @@ impl Drawing {
                     }
                     return;
                 }
-                Err(mpsc::TryRecvError::Disconnected) => Err("the drawing stopped".to_owned()),
-            };
+            }
             self.waiting = None;
-            (self.picture, self.problem, self.refused) = match drawn {
-                Ok(picture) => (Some(picture), None, false),
-                Err(why) => (None, Some(failed(&why)), false),
-            };
+            if let Some(turn) = self.turn.take() {
+                turn.give_back();
+            }
         }
-        let mut hasher = std::hash::DefaultHasher::new();
-        text.hash(&mut hasher);
-        let key = hasher.finish();
         if self.from == Some(key) {
             return;
         }
@@ -150,19 +201,26 @@ impl Drawing {
             (self.picture, self.problem, self.refused) = (None, Some(refusal.why), true);
             return;
         }
-        let Some(turn) = Turn::take() else {
-            view.waker().wake_after(std::time::Duration::from_millis(250));
-            return;
+        let turn = match Turn::take() {
+            Ok(turn) => turn,
+            Err(why) => {
+                // Said once it waits long: the slow card and Show Source.
+                let since = self.queued.take().map_or_else(std::time::Instant::now, |(since, _)| since);
+                self.queued = Some((since, why));
+                view.waker().wake_after(std::time::Duration::from_millis(250));
+                return;
+            }
         };
+        self.queued = None;
         self.from = Some(key);
         let (tx, rx) = mpsc::channel();
-        let (bytes, waker) = (text.as_bytes().to_vec(), view.waker());
+        let (bytes, waker, drawing) = (text.as_bytes().to_vec(), view.waker(), turn.clone());
         let started = std::thread::Builder::new().name("svg-drawn".into()).spawn(move || {
             let drawn = desktop::svg::render(&bytes, PAGE_SCALE, PAGE_SIDE).map(|(width, height, pixels)| {
                 let clear = pixels.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
                 given(width, height, pixels, clear)
             });
-            drop(turn);
+            drawing.ended();
             // Gone unwanted: what it gave the screen goes too.
             if let Err(mpsc::SendError(drawn)) = tx.send(drawn) {
                 drop(drawn);
@@ -173,14 +231,27 @@ impl Drawing {
         match started {
             Ok(_) => {
                 self.waiting = Some((rx, std::time::Instant::now()));
+                self.turn = Some(turn);
                 view.waker().wake_after(SLOW + std::time::Duration::from_millis(20));
             }
-            Err(_) => (self.problem, self.refused) = (Some("There is no thread to draw it on now. Its text is under Source."), false),
+            Err(_) => {
+                turn.ended();
+                (self.problem, self.refused) = (Some("There is no thread to draw it on now. Its text is under Source."), false);
+            }
         }
     }
 
     fn slow(&self) -> bool {
-        self.waiting.as_ref().is_some_and(|(_, since)| since.elapsed() >= SLOW)
+        self.waiting.as_ref().is_some_and(|(_, since)| since.elapsed() >= SLOW) || self.queued.as_ref().is_some_and(|(since, _)| since.elapsed() >= SLOW)
+    }
+
+    /// What the slow card says: why it waits.
+    fn slow_words(&self) -> (&'static str, &'static str) {
+        match &self.queued {
+            Some((_, NoTurn::Taken)) if self.waiting.is_none() => ("Other SVGs are being drawn", "This one is drawn once one of them is done or closed. Its text is under Source."),
+            Some((_, NoTurn::Stuck)) if self.waiting.is_none() => ("Other SVGs never finished drawing", "Nothing more is drawn until Moonship opens again. Its text is under Source."),
+            _ => ("This SVG takes too long to draw", "Its text is under Source."),
+        }
     }
 
     /// The picture fitted in the view, no larger than it is; or why it is
@@ -198,7 +269,7 @@ impl Drawing {
             let (title, why) = match self.problem {
                 Some(why) if self.refused => ("This SVG isn’t drawn here", why),
                 Some(why) => ("This SVG can’t be drawn here", why),
-                None => ("This SVG takes too long to draw", "Its text is under Source."),
+                None => self.slow_words(),
             };
             let ch = &c.theme.chrome;
             let mid = body.y + body.height / 2;

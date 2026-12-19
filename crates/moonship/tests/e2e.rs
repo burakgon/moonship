@@ -138,6 +138,10 @@ impl Moonship {
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
+            // The clock of scheduled tasks runs in this Core, beside its own
+            // restore file, and looks a second after it starts.
+            .env("MOONSHIP_TASKS_CLOCK", "on")
+            .env("MOONSHIP_TASKS_SETTLE", "1")
             // The editors Open In finds: none but a test's stand-ins, never
             // those of whoever runs the tests.
             .env("MOONSHIP_EDITORS", self.dir.join("editors"))
@@ -562,8 +566,10 @@ impl Drop for Moonship {
         for pid in followers(&self.dir) {
             let _ = Command::new("kill").args(["-9", &pid]).status();
         }
+        let trips = trips::read(&[&self.dir], &self.dir);
         let _ = std::fs::remove_dir_all(&self.dir);
         sealed::end(&self.dir);
+        trips::fail_on(&trips);
     }
 }
 
@@ -7244,6 +7250,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "ring-done = sound system dock",
             "ring-asks = sound system dock",
             "ring-failed = sound system dock",
+            "ring-limit = sound system dock",
             "ring-checks = system",
             "ring-tasks = system",
             "sound-file =",
@@ -7288,6 +7295,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "ring-done = sound system dock",
             "ring-asks = sound system dock",
             "ring-failed = sound system dock",
+            "ring-limit = sound system dock",
             "ring-checks = system",
             "ring-tasks = system",
             "sound-file =",
@@ -7336,6 +7344,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "ring-done = sound system dock",
             "ring-asks = sound system dock",
             "ring-failed = sound system dock",
+            "ring-limit = sound system dock",
             "ring-checks = system",
             "ring-tasks = system",
             "sound-file =",
@@ -7751,7 +7760,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-limit = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
             VOICE_SETTINGS.iter().map(|line| format!("{line}\n")).collect::<String>()
         )
     );
@@ -16351,6 +16360,8 @@ mod consultations;
 mod sealed;
 #[path = "harness/started.rs"]
 mod started;
+#[path = "harness/trips.rs"]
+mod trips;
 mod usage;
 mod versions;
 

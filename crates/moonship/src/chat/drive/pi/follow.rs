@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, OUT_OF_REACH, Told, Watch};
+use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, Wrote, not_sent, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -46,10 +46,16 @@ struct Out {
     step: Step,
     at: Instant,
     until: Instant,
+    /// When it was given to this program.
+    since: Instant,
     /// Why it waits, told its client once: Pi is stopped in its shell, or
-    /// behind another program.
-    behind: Option<String>,
+    /// behind another program; and since when.
+    behind: Option<(String, Instant)>,
 }
+
+/// How long a line run with `!` may wait to be typed: a command never runs
+/// long after it was asked for.
+const LINE_MOST: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub struct Follow {
@@ -253,23 +259,62 @@ impl Follow {
     }
 
     /// What is being typed waits, as it stands, for Pi to have the Terminal
-    /// in front again: a message's client is told why once, a line run with
-    /// `!` by a note.
+    /// in front again: a message's client is told why once. A line run with
+    /// `!` waits no longer than [`LINE_MOST`] from its asking, and says so
+    /// only if it does not run.
     fn behind(&mut self, words: String, now: Instant) {
         let Some(out) = self.out.front_mut() else { return };
         out.at = now + BEHIND;
         out.until = out.until.max(now + SHOWS);
-        if out.behind.as_ref() == Some(&words) {
+        if out.behind.as_ref().is_some_and(|(told, _)| *told == words) {
             return;
         }
-        out.behind = Some(words.clone());
-        let event = if out.id.is_empty() {
-            self.notes += 1;
-            J::obj().with("id", format!("note-shell-{}-{}", std::process::id(), self.notes)).with("kind", "note").with("tone", "plain").with("text", format!("{} waits: {words}", out.text))
+        let since = out.behind.as_ref().map_or(now, |(_, since)| *since);
+        out.behind = Some((words.clone(), since));
+        if !out.id.is_empty() {
+            let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files.clone())).with("key", out.key.as_str()).with("state", "sending").with("why", words.as_str());
+            self.events.push(Event::Set(item));
+        }
+    }
+
+    /// The one being typed ends here if it waited too long: a line run with
+    /// `!` five seconds from its asking, while it is not typed yet or Pi is
+    /// not in front; a message that waits for Pi to be in front again once
+    /// nobody has had the chat open for a minute, or after ten minutes.
+    fn too_late(&mut self, now: Instant) -> bool {
+        let Some(out) = self.out.front() else { return false };
+        let pasted = out.step == Step::Pastes;
+        let why = if out.id.is_empty() && now >= out.since + LINE_MOST && (out.step == Step::Waits || out.behind.is_some()) {
+            match (out.behind.is_some(), pasted) {
+                (true, true) => "Pi was not in front, and it stands unsent in Pi's prompt.",
+                (true, false) => "Pi was not in front.",
+                (false, _) => "It could not be typed within five seconds.",
+            }
+            .to_owned()
+        } else if let Some(since) = out.behind.as_ref().filter(|_| !out.id.is_empty()).map(|(_, since)| *since) {
+            let alone = self.watch.left(now);
+            if !alone && now < since + HELD_MOST {
+                return false;
+            }
+            not_sent("Pi", alone, pasted)
         } else {
-            J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files.clone())).with("key", out.key.as_str()).with("state", "sending").with("why", words.as_str())
+            return false;
         };
-        self.events.push(Event::Set(event));
+        if let Some(out) = self.out.pop_front() {
+            self.failed(out, &why);
+        }
+        self.next_at(now);
+        true
+    }
+
+    /// When the one being typed is looked at again after waiting for the
+    /// Core: a line run with `!` no later than its five seconds.
+    fn again(&self, now: Instant) -> Instant {
+        let at = self.watch.after(now);
+        // Never a time gone by: past its five seconds a line that is typed
+        // already goes on at its own pace.
+        let bound = self.out.front().filter(|out| out.id.is_empty()).map(|out| out.since + LINE_MOST).filter(|bound| *bound > now);
+        bound.map_or(at, |bound| at.min(bound))
     }
 
     fn hear(&mut self, now: Instant) {
@@ -335,15 +380,42 @@ impl Follow {
         if now < out.at {
             return;
         }
+        let began = Instant::now();
         let (step, until) = (out.step, out.until);
+        if self.too_late(now) {
+            return;
+        }
         // Held while it asks: the answer is the person's. Looked at again
         // once the Core has told more.
         if step == Step::Waits && self.told.status == "blocked" {
-            self.out[0].at = self.watch.after(now);
+            self.out[0].at = self.again(now);
             return;
         }
+        // Stopped with Ctrl-Z, or behind another program, Pi leaves another
+        // screen in view: whether it has the Terminal in front is asked
+        // before the screen is judged, with nothing written, and what is
+        // not typed yet waits for it as what is refused as it is typed does.
+        if step == Step::Waits {
+            let pid = self.told.pid;
+            match self.watch.front(|told| told.pid == pid) {
+                Wrote::Yes => {}
+                Wrote::Behind(_) => return self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
+                Wrote::Elsewhere => {
+                    let out = self.out.pop_front();
+                    if let Some(out) = out {
+                        self.failed(out, ELSEWHERE);
+                    }
+                    return self.next_at(now);
+                }
+                // The Core is out of reach for a moment: asked again.
+                Wrote::Not => {
+                    self.out[0].at = self.again(worked(now, began));
+                    return;
+                }
+            }
+        }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = self.watch.after(now);
+            self.out[0].at = self.again(worked(now, began));
             return;
         };
         let draft = editor(&screen);
@@ -358,7 +430,7 @@ impl Follow {
                     self.told_of(id, Event::Unsure);
                     self.next_out(now);
                 } else {
-                    self.out[0].at = now + STEP;
+                    self.out[0].at = worked(now, began) + STEP;
                 }
             }
             Step::Waits => {
@@ -367,7 +439,7 @@ impl Follow {
                     // Brought back to the front, it draws its prompt and sets
                     // its modes again: a moment for that.
                     if self.out[0].behind.is_some() && now < self.out[0].until {
-                        self.out[0].at = now + STEP;
+                        self.out[0].at = worked(now, began) + STEP;
                         return;
                     }
                     let out = self.out.pop_front();
@@ -388,9 +460,9 @@ impl Follow {
                 match self.write(&modes.paste(&words)) {
                     Ok(()) => {
                         let out = &mut self.out[0];
-                        (out.step, out.until, out.at) = (Step::Pastes, now + SHOWS, now + STEP);
+                        (out.step, out.until, out.at, out.behind) = (Step::Pastes, now + SHOWS, worked(now, began) + STEP, None);
                     }
-                    Err(Fault::Behind(words)) => self.behind(words, now),
+                    Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
                     Err(Fault::Failed(why)) => {
                         let out = self.out.pop_front();
                         if let Some(out) = out {
@@ -406,9 +478,9 @@ impl Follow {
                     match self.write(b"\r") {
                         Ok(()) => {
                             let out = &mut self.out[0];
-                            (out.step, out.until, out.at) = (Step::Lands, now + LANDS, now + STEP);
+                            (out.step, out.until, out.at, out.behind) = (Step::Lands, now + LANDS, worked(now, began) + STEP, None);
                         }
-                        Err(Fault::Behind(words)) => self.behind(words, now),
+                        Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
                         Err(Fault::Failed(why)) => {
                             let out = self.out.pop_front();
                             if let Some(out) = out {
@@ -424,7 +496,7 @@ impl Follow {
                     }
                     self.next_at(now);
                 } else {
-                    self.out[0].at = now + STEP;
+                    self.out[0].at = worked(now, began) + STEP;
                 }
             }
         }
@@ -559,7 +631,7 @@ impl Driver for Follow {
         }
         let now = Instant::now();
         self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
-        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now, behind: None });
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now, since: now, behind: None });
         Ok(false)
     }
 
@@ -576,12 +648,26 @@ impl Driver for Follow {
         }
         let words: String = format!("{}{command}", if hidden { "!!" } else { "!" }).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
         let now = Instant::now();
-        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now, behind: None });
+        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now, since: now, behind: None });
         Ok(Some(J::obj()))
     }
 
     fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
         Err("Answer it in the Terminal.".into())
+    }
+
+    /// A message not typed yet at all goes back: none of its words was
+    /// written.
+    fn withdraw(&mut self, id: &str) -> bool {
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && out.step == Step::Waits) else { return false };
+        self.out.remove(at);
+        self.expected.retain(|(expected, _, _)| expected != id);
+        if at == 0
+            && let Some(next) = self.out.front_mut()
+        {
+            next.at = Instant::now();
+        }
+        true
     }
 
     /// One Esc into the Terminal, as a person stops Pi there; never a second
@@ -639,5 +725,64 @@ mod tests {
         assert_eq!(drawn(&[]), None);
         // A line of text that has a few lines in it is no rule.
         assert_eq!(drawn(&["── a heading of words that goes on and on ──".to_owned(), rule.clone(), "x".to_owned(), rule.clone()]).map(|d| d.join("")), Some("x".to_owned()));
+    }
+}
+
+/// A line run with `!` whose Pi is not in front, on a clock of the test's
+/// own and a stand-in Core.
+#[cfg(test)]
+mod line {
+    use super::super::super::{Driver, Event};
+    use super::super::super::watch::{Told, Watch};
+    use super::{Follow, Out, Step};
+    use crate::wire::{Reply, Request};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    fn told() -> Told {
+        Told { agent: "pi".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: "blocked".into(), kind: "auth".into(), message: String::new(), reports: 1 }
+    }
+
+    #[test]
+    fn a_line_run_with_a_bang_runs_within_five_seconds_or_never() {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        std::thread::spawn(move || {
+            while let Ok(frame) = crate::wire::receive(&mut theirs, crate::wire::MAX_FRAME) {
+                let reply = match Request::decode(&frame) {
+                    Some(Request::Talk { .. }) => {
+                        let t = told();
+                        Reply::Talk { session: t.session, folder: t.folder, pid: t.pid, status: t.status, kind: t.kind, message: t.message, reports: t.reports, agent: t.agent }
+                    }
+                    _ => Reply::Failed { reason: "Not in this test.".into() },
+                };
+                if crate::wire::send(&mut theirs, &reply.encode()).is_err() {
+                    return;
+                }
+            }
+        });
+        let start = Instant::now();
+        let mut follow = Follow::new(Watch::stand_in(7, ours, start), told());
+        follow.clients(1);
+        // Refused at its paste: Pi is stopped in its shell.
+        let behind = Some((crate::wire::held("Pi", 7), start));
+        follow.out.push_back(Out { id: String::new(), key: String::new(), text: "!make".into(), files: Vec::new(), words: "!make".into(), step: Step::Waits, at: start, until: start, since: start, behind });
+        let mut now = start;
+        let ran = loop {
+            follow.tick(now);
+            let said: Vec<String> = follow.events().iter().filter_map(|e| match e {
+                Event::Set(item) => item.str("text").map(str::to_owned),
+                _ => None,
+            }).collect();
+            if !said.is_empty() {
+                break (now, said);
+            }
+            assert!(now < start + Duration::from_secs(60), "it still waits");
+            let wake = follow.wake().unwrap();
+            assert!(wake > now);
+            now = wake;
+        };
+        assert_eq!(ran.1, ["!make did not run: Pi was not in front."]);
+        assert!(ran.0 >= start + Duration::from_secs(5) && ran.0 <= start + Duration::from_millis(5300), "{:?}", ran.0 - start);
+        assert!(follow.out.is_empty());
     }
 }

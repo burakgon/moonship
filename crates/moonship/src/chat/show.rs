@@ -129,7 +129,13 @@ impl Show {
         };
         let kind = if kind.is_empty() { String::new() } else { format!(":kind={kind}") };
         let msg = crate::resume::encoded(msg.chars().take(200).collect::<String>().as_bytes());
-        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}\x1b\\", self.app);
+        // That its plan stopped it is no failure: told beside the error a
+        // reader of before shows as it did (0.29).
+        let plan = match crate::plan_stop::PlanStop::of_state(state) {
+            Some(stop) if status == "error" => format!(":plan={}", stop.osc()),
+            _ => String::new(),
+        };
+        let report = format!("\x1b]7501;state={status}{kind}:app={}:msg={msg}{plan}\x1b\\", self.app);
         if report != self.status {
             let mut out = io::stdout().lock();
             let _ = out.write_all(report.as_bytes());
@@ -358,6 +364,7 @@ fn render_alone(item: &J) -> Option<String> {
         "turn" => {
             let ms = item.num("ms");
             let line = match (item.str("end")?, ms) {
+                ("failed", ms) if item.str("by") == Some("plan") => format!("  {}", crate::plan_stop::fold(ms.map(took))),
                 ("done", Some(ms)) => format!("  Worked for {}", took(ms)),
                 ("stopped", Some(ms)) => format!("  Stopped after {}", took(ms)),
                 ("failed", Some(ms)) => format!("  Failed after {}", took(ms)),

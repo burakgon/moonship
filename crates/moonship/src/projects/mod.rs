@@ -7,6 +7,8 @@ mod creation;
 mod deletion;
 pub(crate) mod finding;
 mod github;
+pub(crate) mod issues;
+mod github_issues;
 mod github_pull;
 pub(crate) mod host;
 mod names;
@@ -44,11 +46,17 @@ const REPLY_LIMIT: usize = 8 << 20;
 /// The verbs of 0.29 that go to the worker of a workspace's changes, as
 /// ship, commit, push and pr do.
 fn shipping_verb(verb: &str) -> bool {
-    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve")
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve" | "programs" | "allow-programs" | "forget-programs")
 }
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
-const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
+/// Since 0.29: what a repository's own Git programs may run is allowed, and
+/// stopped, in the Moonship window alone.
+pub(crate) const WINDOW_ONLY: &str = "Only the Moonship window allows a repository’s own Git programs, or stops allowing them: Allow for This Repository, or Stop Allowing, in the Changes panel of its project.";
+/// The last word of an Allow, or of its Stop, that another computer's
+/// window sends through its Bridge once its own Core knew it as the App.
+const FROM_THE_WINDOW: &str = "from-the-window";
+pub(crate) const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 pub(crate) const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
 const REMOVED: &str =
     "Bots, the Board and GitHub Tasks left Moonship in 0.17. A device that still shows them needs an update.";
@@ -316,11 +324,33 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
+    // Only the window allows what a repository's own Git settings and hooks
+    // run, and stops it. Here the Core knows the App by its process. Another
+    // computer's Core knows it by the word this one adds once its own Core
+    // knew the App, and by the Bridge that carries it, which only a person's
+    // ssh starts there.
+    if matches!(args.first(), Some(&("allow-programs" | "forget-programs"))) {
+        match route {
+            Route::Local => {
+                stream.try_clone().ok().is_some_and(|mut local| exchange(&mut local, false, &["app-access"]).is_ok()).then_some(()).ok_or(WINDOW_ONLY)?;
+            }
+            Route::Remote => {
+                let mut local = crate::cli::local_connection(false).ok().flatten().ok_or(WINDOW_ONLY)?;
+                exchange(&mut local, false, &["app-access"]).map_err(|_| WINDOW_ONLY)?;
+                return transact(&mut stream, route, &[args, &[FROM_THE_WINDOW]].concat());
+            }
+            Route::ServingBridge => {
+                let Some((&FROM_THE_WINDOW, args)) = args.split_last() else { return Err(WINDOW_ONLY.into()) };
+                stream.try_clone().ok().is_some_and(|mut local| exchange(&mut local, false, &["bridge-access"]).is_ok()).then_some(()).ok_or(WINDOW_ONLY)?;
+                return shipping::run(stream, args);
+            }
+        }
+    }
     if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command) || shipping_verb(command)) {
         if !remote {
             return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
@@ -363,6 +393,62 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             };
         }
     }
+    // Scheduled tasks are read and kept by the computer they are on.
+    if let ["tasks", rest @ ..] = args {
+        if !remote {
+            return crate::tasks::serve(stream, rest);
+        }
+        // The other end sees its Bridge as the caller: this one tells who,
+        // for a word that changes something; one it cannot tell of is a
+        // program's.
+        let reads = matches!(rest.first(), Some(&("list" | "show" | "history" | "when")));
+        let mut owned = args.to_vec();
+        if !reads {
+            let person = crate::cli::local_connection(false).ok().flatten().is_some_and(|mut local| access(&mut local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+            if !person && !owned.contains(&"--by-program") {
+                owned.push("--by-program");
+            }
+        }
+        return transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { crate::tasks::OLDER.into() } else { e });
+    }
+    // A project's GitHub issues are asked of the computer it is on.
+    // What goes to GitHub for all to read is a person's to send: a program
+    // in a Terminal drafts an issue for them and does nothing else there.
+    if let ["issues", rest @ ..] = args {
+        let program = rest.contains(&"--by-program");
+        let rest: Vec<&str> = rest.iter().copied().filter(|a| *a != "--by-program").collect();
+        let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label")));
+        // An issue a program reads comes with who wrote each of its words.
+        let viewed = rest.first() == Some(&"view");
+        // A draft is the person's to send or throw away.
+        let discards = rest.first() == Some(&"drop-draft");
+        let public = public || discards;
+        if !remote {
+            // A Core that cannot tell is taken to speak for a program.
+            let mut by = || match crate::tasks::caller(&mut stream, program) {
+                Ok(crate::tasks::Caller::Person) => None,
+                Ok(crate::tasks::Caller::Program(by)) => Some(by),
+                Err(_) => Some("A program in a Terminal".to_owned()),
+            };
+            if (public || viewed) && let Some(by) = by() {
+                if discards {
+                    return Err("A program in a Terminal cannot discard a draft: the person does, on the Issues page of the App.".into());
+                }
+                return if viewed { issues::serve(&rest).map(|text| issues::marked(&text)) } else { issues::by_program(&mut stream, &rest, &by) };
+            }
+            return issues::serve(&rest);
+        }
+        let mut owned = args.to_vec();
+        // The other end sees its Bridge as the caller: this one tells who.
+        let program = program
+            || (public || viewed) && !crate::cli::local_connection(false).ok().flatten().is_some_and(|mut local| access(&mut local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+        if public && program && !owned.contains(&"--by-program") {
+            owned.push("--by-program");
+        }
+        owned.retain(|a| public || *a != "--by-program");
+        let text = transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { ISSUES_OLDER.into() } else { e })?;
+        return Ok(if viewed && program { issues::marked(&text) } else { text });
+    }
     if let Some(answer) = asked::answer(&mut stream, route, args) {
         return answer;
     }
@@ -404,26 +490,20 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
 }
 
 /// A project's actions: listed, changed and run on the computer that has
-/// its folder. Who asks is looked at here: a program in one of the
-/// Terminals may list, keep and run them, and set nothing that runs by
-/// itself; another computer is told so by the first word.
+/// its folder. Who asks is looked at here, by this computer's Core: a
+/// program in one of the Terminals may list, keep and run them, and set
+/// nothing that runs by itself. On the way to another computer this
+/// computer's Bridge looks, and marks a program's change by the first word.
 fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &[&str]) -> Result<String, String> {
-    const BY_PROGRAM: &str = "by-program";
+    use actions::BY_PROGRAM;
     let (program, change) = match change {
         [BY_PROGRAM, rest @ ..] => (true, rest),
         rest => (false, rest),
     };
     let changes = !matches!(change, [] | ["run", ..]);
-    let person = !program
-        && (!changes
-            || route == Route::ServingBridge
-            || match route {
-                Route::Remote => crate::cli::local_connection(false).ok().flatten().is_none_or(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
-                _ => stream.try_clone().is_ok_and(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
-            });
     if route == Route::Remote {
         let mut words = vec!["actions", folder];
-        if changes && !person {
+        if changes && program {
             words.push(BY_PROGRAM);
         }
         words.extend_from_slice(change);
@@ -435,12 +515,24 @@ fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &
         let running = matches!(change, ["run", ..]);
         return transact(&mut stream, route, &words).map_err(|e| if running && e == CHECK { "The action may have started. Look at the computer.".into() } else { e });
     }
+    let who = if program {
+        Err(actions::PERSON.into())
+    } else if !changes || route == Route::ServingBridge {
+        Ok(())
+    } else {
+        let asked = |word: &str| stream.try_clone().map_err(|_| UPDATE.to_owned()).and_then(|mut local| exchange(&mut local, false, &[word]).map(drop));
+        match asked("actions-access") {
+            // A Core of before 0.29 knows the setup's word alone.
+            Err(why) if why == UNKNOWN => asked("setup-access").map_err(|_| actions::PERSON.to_owned()),
+            told => told,
+        }
+    };
     let root = setup_root(folder)?;
     match change {
         [] => Ok(actions::answer(&root)),
         ["run", name] => run_action(stream, folder, name, false),
         ["run", name, "--wait"] => run_action(stream, folder, name, true),
-        change => actions::change(&root, change, person),
+        change => actions::change(&root, change, who),
     }
 }
 
@@ -535,20 +627,33 @@ fn setup_root(folder: &str) -> Result<String, String> {
     Ok(checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root))
 }
 
+/// Asks this computer's Core who the caller is, as `setup-access` and the
+/// like tell it.
+/// What an older computer's issues are, as a window shows them.
+pub(crate) const ISSUES_OLDER: &str = "Update Moonship on that computer to see its issues here.";
+
+pub(crate) fn access(stream: &mut UnixStream, what: &str) -> Result<String, String> {
+    exchange(stream, false, &[what])
+}
+
+/// A word of this computer's own Core alone, with what it is about.
+pub(crate) fn access_with(stream: &mut UnixStream, args: &[&str]) -> Result<String, String> {
+    exchange(stream, false, args)
+}
+
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {
     exchange(stream, false, &["folder", id])
 }
 
 /// Whether this computer's Core grants `word` to the process that asks, by
-/// its Terminals: a person, for settings, setups and files; also for another
-/// computer's project, whose Core sees only its Bridge. Never left unasked:
-/// where no Core runs here, as for a window of another computer alone, one
-/// is started to tell, as any command starts it; where none can be, refused.
+/// `who` and its table: a person, for settings, setups and files. What goes
+/// to another computer is looked at by this computer's Bridge instead, by
+/// the same table, where a program cannot go round it by writing there.
 pub(super) fn granted_here(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
-    let local = if remote { crate::cli::local_connection(true).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-    let Some(mut local) = local else {
-        return Err("Moonship could not start on this computer, so it cannot tell who asks. Open Moonship, and do it there.".into());
-    };
+    if remote {
+        return Ok(());
+    }
+    let mut local = stream.try_clone().map_err(|_| UPDATE)?;
     exchange(&mut local, false, &[word]).map(drop)
 }
 
@@ -598,7 +703,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };

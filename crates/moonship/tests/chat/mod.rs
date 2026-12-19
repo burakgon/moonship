@@ -19,6 +19,7 @@ mod pictures;
 mod review;
 mod second;
 mod setup;
+mod tasks;
 mod trust;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
@@ -82,6 +83,63 @@ fn item<'a>(lines: &'a str, id: &str) -> Option<&'a str> {
 fn number(line: &str, name: &str) -> Option<u64> {
     let at = line.find(&format!("\"{name}\":"))? + name.len() + 3;
     line[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// A chat that follows Terminal `id`, started by the test with a minute
+/// of `minute_ms` (a test build takes it), and ended at the test's end
+/// whatever came.
+struct Follower(Child);
+
+impl Follower {
+    fn start(ms: &Moonship, id: &str, minute_ms: u64) -> Follower {
+        let child = ms.command(&["chat", "follow", id]).env("MOONSHIP_FOLLOW_MINUTE_MS", minute_ms.to_string()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        Follower(child)
+    }
+
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+
+    /// Waits until it has ended, for `most` at most: how long that took.
+    fn ended(&mut self, most: Duration) -> Duration {
+        let began = Instant::now();
+        while self.runs() {
+            assert!(began.elapsed() < most, "it still runs after {most:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        began.elapsed()
+    }
+
+    /// The processor time it uses in the next five seconds.
+    fn costs(&self) -> Duration {
+        let before = super::usage(self.0.id()).1;
+        std::thread::sleep(Duration::from_secs(5));
+        Duration::from_nanos(super::usage(self.0.id()).1 - before)
+    }
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What the chats of this test's computer kept of what they could not type.
+fn unsent(ms: &Moonship) -> Vec<String> {
+    let mut folders = vec![ms.dir.clone()];
+    let mut kept = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if path.parent().is_some_and(|p| p.ends_with("unsent")) {
+                kept.push(std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    kept
 }
 
 impl Client {
@@ -228,7 +286,7 @@ fn a_program_in_a_terminal_may_send_and_stop_but_never_answer() {
     let agent = ms.open(&["sh", "-c", &format!("'{exe}' chat answer {id} i4 allow; echo exit $?; env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i4 allow; echo done $?")]);
     ms.wait_for_screen(&agent, |rows| rows.iter().any(|r| r.starts_with("done ")));
     let screen = ms.ok(&["read", &agent]);
-    assert!(screen.contains("Only a person answers this, in a window or on a phone.") && screen.contains("exit 1"), "{screen}");
+    assert!(screen.contains("Answer in a window or on a phone.") && screen.contains("exit 1"), "{screen}");
     assert!(screen.contains("may read, send and stop") && screen.contains("done 1"), "{screen}");
     // It may send a message, which says who sent it.
     let sender = ms.open(&["sh", "-c", &format!("'{exe}' chat send {id} 'from a program'; echo exit $?")]);
@@ -285,7 +343,7 @@ fn an_orphan_of_a_terminal_may_not_answer_by_command_or_through_connect() {
     ms.open(&["sh", "-c", &script]);
     let read = |name: &str| std::fs::read_to_string(format!("{out}.{name}")).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !read("answer").contains("Only a person answers this") || !read("connect").contains(r#""re":"k1""#) {
+    while !read("answer").contains("so nothing there can answer this") || !read("connect").contains(r#""re":"k1""#) {
         assert!(Instant::now() < deadline, "{} {}", read("answer"), read("connect"));
         std::thread::sleep(Duration::from_millis(50));
     }

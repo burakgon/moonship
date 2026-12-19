@@ -1447,6 +1447,16 @@ pub fn run(args: &[&str]) -> Result<bool, String> {
     // A Core that runs is asked: the file is the one it reads, and who
     // lists this computer's agents hears of a change at once.
     let Some(told) = of_the_core(args)? else {
+        // Where no Core runs, the file is written here: by a person only,
+        // by the same check as the Core's.
+        let cannot = match args {
+            ["add" | "set" | "remove", ..] => Some("change a profile"),
+            ["always", _, _, ..] => Some("change what a project starts with"),
+            _ => None,
+        };
+        if let Some(cannot) = cannot.filter(|_| !remote) {
+            crate::who::told(Some(std::process::id())).refuse(cannot)?;
+        }
         return if remote {
             Err("That computer did not answer.".into())
         } else if let ["always", rest @ ..] = args {

@@ -11,9 +11,12 @@ use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my ($session, $resume) = ('', 0);
+# The mode it is in, as Claude Code tells it: its start flag's, then each it is set to.
+our $mode = 'default';
 for my $i (0 .. $#ARGV) {
     $session = $ARGV[$i + 1] if $ARGV[$i] eq '--session-id';
     ($session, $resume) = ($ARGV[$i + 1], 1) if $ARGV[$i] eq '--resume';
+    $mode = $ARGV[$i + 1] if $ARGV[$i] eq '--permission-mode';
 }
 my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
 my $file = "$home/projects/stand-in/$session.jsonl";
@@ -83,6 +86,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         close $to;
         rename "$home/sessions/.$pid", "$home/sessions/$pid.json";
     };
+    # Its own record, as Claude Code 2.1.353 keeps one for each process:
+    # which session it has, since when. Kept in a chat's Terminal form, as
+    # the tests of that form want it, unless told `no-record`; gone as it
+    # ends, by /exit or TERM.
+    my $recorded = ($ENV{MOONSHIP_CHAT} // '') =~ m{/terminal$} && !-e "$ENV{HOME}/no-record";
+    my $began = int(Time::HiRes::time() * 1000);
+    my $record = sub { $entry->($$, kind => 'interactive', sessionId => $session, startedAt => $began, @_) if $recorded };
+    my $unrecord = sub { unlink "$home/sessions/$$.json" if $recorded };
+    $record->();
     my $start = sub {
         my ($called, $from) = @_;
         my $me = $$;
@@ -303,7 +315,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         $draw->();
     };
-    $SIG{TERM} = sub { print "\e[r"; exit 0 };
+    $SIG{TERM} = sub { print "\e[r"; $unrecord->(); exit 0 };
     # Its Terminal got another size: it draws all anew.
     local $SIG{WINCH} = sub {
         local ($!, $?);
@@ -314,12 +326,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $draw->();
     };
     # Brought back with fg: its modes again, which its shell took back
-    # while it was stopped, as a program of the whole screen sets them.
+    # while it was stopped, as a program of the whole screen sets them. One
+    # that stopped itself gave its screen back: it draws all anew.
+    my $gone = 0;
     local $SIG{CONT} = sub {
         local ($!, $?);
         return unless $box;
         system('stty', '-icanon', '-echo', '-ixon') if -t STDIN;
         print "\e[?2004h";
+        if ($gone) { ($gone, $high) = (0, 0); print "\e[2J\e[1;" . ($rows - 12) . "r" }
         $draw->();
     };
     my $read = sub { my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n };
@@ -386,7 +401,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # Done a while later, as by someone else meanwhile. Another size of
         # the Terminal ends a sleep.
         if ($line =~ s/^in (\d+) //) { my $then = time + $1; sleep 1 while time < $then }
-        if ($line eq '/exit') { print "\e[r"; exit 0 }
+        if ($line eq '/exit') { print "\e[r"; $unrecord->(); exit 0 }
         if ($line eq 'box') { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->(); $say->('boxed'); next }
         # A new conversation, as /clear begins one: told the Terminal.
         # Told `slow`, the next /clear tells the Terminal only after the
@@ -441,9 +456,34 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
             $title->($name); $say->('named'); next;
         }
+        # Stopped as Claude Code stops itself on Ctrl+Z: its screen and modes
+        # given back, its one line, and then its whole group stopped, so that
+        # its shell's prompt is all that shows of it.
+        if ($line eq 'stop itself') {
+            $gone = 1;
+            system('stty', 'icanon', 'echo') if -t STDIN;
+            print "\e[?2004l\e[r\e[2J\e[H", "Claude Code is suspended. Run `fg` to bring it back\n";
+            logged('stopping');
+            kill 'TSTP', -getpgrp();
+            next;
+        }
         # Suspended and back: its Status goes, and comes again.
         if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
-        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; logged("session $session"); if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; logged("session $session"); $record->(sessionSince => int(Time::HiRes::time() * 1000)); if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        # `claude -p` run by its own Bash tool: below it, with the same
+        # secret, it tells of a session of its own while it runs.
+        if ($line eq 'nested') {
+            my $child = fork() // die "fork: $!";
+            if (!$child) {
+                $session = sprintf('%08x-5555-4555-8555-%012x', $$, time);
+                logged("nested $session");
+                $report->();
+                select undef, undef, undef, 1;
+                require POSIX; POSIX::_exit(0);
+            }
+            waitpid $child, 0;
+            $say->('nested'); next;
+        }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
         # Asks what the test wrote, as the tool AskUserQuestion is given it.
@@ -646,7 +686,7 @@ sub turn {
     state('running');
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'queued', common() });
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'started', common() });
-    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => 'default');
+    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => $mode);
     out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
     my $msg = 'msg_' . $messages;
     if ($word eq 'die') { exit 3 }
@@ -772,6 +812,8 @@ sub turn {
                 out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
                 begin_message("${msg}s");
                 stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
+                # Steered with "wait", the turn goes on until it is stopped.
+                if (($next->{message}{content}[-1]{text} // '') eq 'wait') { $uuid = $next->{uuid}; next; }
                 return finish($next->{uuid});
             }
             if (($next->{type} // '') eq 'user') {
@@ -789,6 +831,30 @@ sub turn {
             out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', idle => JSON::PP::true, common() });
             state('idle');
             return;
+        }
+        exit 0;
+    }
+    if ($word eq 'count') {
+        # As Claude Code 2.1.353 did in the real lab of 0.29: a message sent
+        # into the turn with priority now cuts the answer that streams; the
+        # part cut ends with a success that tells no reason to stop, and the
+        # message is taken up as a turn of its own, with a result of its own.
+        begin_message($msg);
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => 0, content_block => { type => 'text', text => '' } }, common() });
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => 'counting 1 2' } }, common() });
+        while (defined(my $next = take())) {
+            next unless ($next->{type} // '') eq 'user';
+            logged('steer', $next->{priority} // 'none', $next->{message}{content}[-1]{text});
+            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'queued', common() });
+            out({ type => 'assistant', parent_tool_use_id => undef, message => { id => $msg, role => 'assistant', content => [{ type => 'text', text => 'counting 1 2' }] }, common() });
+            out({ type => 'result', subtype => 'success', is_error => JSON::PP::false, stop_reason => undef, result => 'counting 1 2', user_message_uuids => [$uuid], common() });
+            out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
+            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
+            out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
+            open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $next->{uuid}, message => $next->{message} }), "\n"; close $t;
+            begin_message("${msg}s");
+            stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
+            return finish($next->{uuid}, user_message_uuids => [$next->{uuid}]);
         }
         exit 0;
     }
@@ -893,8 +959,9 @@ while (defined(my $in = take())) {
                 commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
                 models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
-                current_permission_mode => 'default', pid => $$ } } });
+                current_permission_mode => $mode, pid => $$ } } });
         } else {
+            $mode = $in->{request}{mode} if $sub eq 'set_permission_mode';
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });
         }
     } elsif ($type eq 'user') {

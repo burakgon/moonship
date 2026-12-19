@@ -78,7 +78,7 @@ From then on it stands beside the first wherever you choose an agent, each with 
 
 Moonship holds no key of yours and signs in nowhere. It asks each agent’s own program what the plan has left, which costs no message, keeps the answer for five minutes, asks once for profiles that share a sign-in and add the same variables, and never changes accounts by itself. **Refresh** asks at once. Claude Code and Codex can have a login of their own. Antigravity has one for the whole computer.
 
-A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** shows them, and `moonship profiles` reads and changes them:
+A profile can also name another program for its agent, and variables for its environment. It is a few lines of `~/.config/moonship/profiles` on the computer that runs the agent. **Open Profiles File** shows them, and `moonship profiles` reads and changes them. Only a person changes a profile, reads the values of its variables or sets what a project starts with, from the App or a shell outside Moonship: anything in a Terminal, an agent or a command typed at its prompt, reads the rest, as the [command line of projects](projects.md#from-the-command-line) tells.
 
 ```
 [claude]

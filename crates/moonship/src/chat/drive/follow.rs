@@ -10,7 +10,7 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
-use super::watch::{BEHIND, CLOSED, Fault, OUT_OF_REACH, Told, Watch};
+use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, Wrote, not_sent, worked};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -58,8 +58,8 @@ struct Out {
     at: Instant,
     until: Instant,
     /// Why it waits, as the client was told: Claude Code is stopped, or
-    /// behind another program.
-    behind: Option<String>,
+    /// behind another program; and since when.
+    behind: Option<(String, Instant)>,
 }
 
 
@@ -456,7 +456,7 @@ impl Follow {
         let Some(out) = self.out.front_mut() else { return };
         out.at = now + BEHIND;
         out.until = out.until.max(now + SHOWS);
-        if out.behind.as_ref() != Some(&words) {
+        if out.behind.as_ref().is_none_or(|(told, _)| *told != words) {
             let item = J::obj()
                 .with("id", out.id.as_str())
                 .with("kind", "user")
@@ -465,13 +465,15 @@ impl Follow {
                 .with("key", out.key.as_str())
                 .with("state", "sending")
                 .with("why", words.as_str());
-            out.behind = Some(words);
+            let since = out.behind.as_ref().map_or(now, |(_, since)| *since);
+            out.behind = Some((words, since));
             self.events.push(Event::Set(item));
         }
     }
 
     /// Asks the Core what goes on in the Terminal.
     fn hear(&mut self, now: Instant) {
+        let began = Instant::now();
         match self.watch.hear(now) {
             Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
@@ -486,7 +488,7 @@ impl Follow {
             None => return,
         }
         if self.held.is_some() {
-            self.watch.again(now + STEP);
+            self.watch.again(worked(now, began) + STEP);
         }
     }
 
@@ -513,7 +515,17 @@ impl Follow {
         if now < out.at {
             return;
         }
+        let began = Instant::now();
         let (step, until) = (out.step, out.until);
+        // What waits for Claude Code to be in front again goes only while
+        // somebody can see it go: never a minute after the last client
+        // left, nor after ten minutes.
+        if let Some((_, since)) = out.behind {
+            let alone = self.watch.left(now);
+            if alone || now >= since + HELD_MOST {
+                return self.fail(&not_sent("Claude Code", alone, step == Step::Pastes), now);
+            }
+        }
         if step == Step::Lands {
             // Taken once the prompt no longer shows it: empty, the words put
             // aside back, or something else drawn in its place. The
@@ -529,7 +541,7 @@ impl Follow {
                 self.events.push(Event::Unsure(id));
                 self.next_out(now);
             } else {
-                self.out[0].at = now + STEP;
+                self.out[0].at = worked(now, began) + STEP;
             }
             return;
         }
@@ -539,8 +551,26 @@ impl Follow {
             self.out[0].at = self.watch.after(now);
             return;
         }
+        // Stopped with Ctrl-Z, Claude Code leaves the shell's prompt in view,
+        // and behind another program that one's screen: whether it has the
+        // Terminal in front is asked before the screen is judged, with
+        // nothing written, and a message not typed yet waits for it as one
+        // refused as it is typed does.
+        if step == Step::Waits {
+            let pid = self.told.pid;
+            match self.watch.front(|told| told.pid == pid) {
+                Wrote::Yes => {}
+                Wrote::Behind(_) => return self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
+                Wrote::Elsewhere => return self.fail(ELSEWHERE, now),
+                // The Core is out of reach for a moment: asked again.
+                Wrote::Not => {
+                    self.out[0].at = self.watch.after(worked(now, began));
+                    return;
+                }
+            }
+        }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = self.watch.after(now);
+            self.out[0].at = self.watch.after(worked(now, began));
             return;
         };
         let modes = screen.modes();
@@ -548,7 +578,7 @@ impl Follow {
             // Brought back to the front, it draws its prompt and sets its
             // modes again: a moment for that.
             if self.out[0].behind.is_some() && now < self.out[0].until {
-                self.out[0].at = now + STEP;
+                self.out[0].at = worked(now, began) + STEP;
                 return;
             }
             self.fail(ELSEWHERE, now);
@@ -581,13 +611,17 @@ impl Follow {
             _ => Ok((step, until)),
         };
         match result {
-            Ok((step, until)) => {
+            Ok((next, until)) => {
                 let out = &mut self.out[0];
-                out.step = step;
+                // Written: it no longer waits for Claude Code to be in front.
+                if next != out.step {
+                    out.behind = None;
+                }
+                out.step = next;
                 out.until = until;
-                out.at = now + STEP;
+                out.at = worked(now, began) + STEP;
             }
-            Err(Fault::Behind(words)) => self.behind(words, now),
+            Err(Fault::Behind(_)) => self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
             Err(Fault::Failed(why)) => self.fail(&why, now),
         }
     }
@@ -872,6 +906,19 @@ impl Driver for Follow {
         self.say_after(ask, answer)
     }
 
+    /// A message not typed yet at all goes back: none of its words, nor a
+    /// Ctrl-S for what stood in the prompt, was written.
+    fn withdraw(&mut self, id: &str) -> bool {
+        let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && out.step == Step::Waits) else { return false };
+        self.out.remove(at);
+        if at == 0
+            && let Some(next) = self.out.front_mut()
+        {
+            next.at = Instant::now();
+        }
+        true
+    }
+
     /// One Esc into the Terminal, as a person stops Claude Code there; never
     /// a second in the same turn.
     fn stop(&mut self, hard: bool) -> Result<(), String> {
@@ -1144,5 +1191,45 @@ mod turns {
         let gaps: Vec<Duration> = served.windows(2).map(|w| w[1] - w[0]).collect();
         assert!(gaps.iter().skip(4).all(|gap| *gap >= SLOWEST / 2), "{gaps:?}");
         assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), OUT_OF_REACH.to_owned())]);
+    }
+
+    /// A message that waits for Claude Code to be in front again, as the
+    /// Core refused it since `since`.
+    fn held(follow: &mut Follow, id: &str, since: Instant) {
+        waits(follow, id, since);
+        if let Some(out) = follow.out.back_mut() {
+            out.behind = Some((crate::wire::held("Claude Code", 7), since));
+        }
+    }
+
+    #[test]
+    fn a_message_that_waits_for_claude_code_in_front_is_not_sent_after_ten_minutes_with_its_client_there() {
+        let core = Arc::new(Mutex::new(Core::Tells("blocked")));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        follow.clients(1);
+        held(&mut follow, "m1", start);
+        let before = turns(&mut follow, start, start + Duration::from_secs(599));
+        assert!(failed(&follow.events()).is_empty() && !follow.over());
+        let next = follow.wake().unwrap();
+        turns(&mut follow, next, start + Duration::from_secs(602));
+        assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), super::not_sent("Claude Code", false, false))]);
+        assert!(*before.last().unwrap() - start >= Duration::from_secs(598));
+    }
+
+    #[test]
+    fn a_message_that_waits_for_claude_code_in_front_is_not_sent_a_minute_after_its_last_client_went() {
+        let core = Arc::new(Mutex::new(Core::Tells("blocked")));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        // Nobody there since `start`.
+        held(&mut follow, "m1", start);
+        turns(&mut follow, start, start + Duration::from_secs(59));
+        assert!(failed(&follow.events()).is_empty() && !follow.over());
+        let next = follow.wake().unwrap();
+        let served = turns(&mut follow, next, start + Duration::from_secs(120));
+        assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), super::not_sent("Claude Code", true, false))]);
+        // Nothing waits any more: it ends.
+        assert!(follow.over() && *served.last().unwrap() - start <= Duration::from_secs(62), "{:?}", served.last().map(|at| *at - start));
     }
 }

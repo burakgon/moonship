@@ -75,6 +75,219 @@ fn a_conversation_begun_anew_in_its_terminal_is_the_chats_once_it_comes_back() {
     assert!(held, "no chat holds {new}");
 }
 
+/// The words a chat says where it cannot tell which conversation its
+/// Terminal form held.
+const UNTOLD: &str = "This agent does not say which conversation its Terminal holds";
+
+/// The chat in its Terminal form, with something said there: the
+/// conversation that form resumed.
+fn in_its_terminal(ms: &Moonship, id: &str, client: &mut Client) -> String {
+    send(client, "first in the chat");
+    quiet(client);
+    ms.ok(&["chat", "form", id, "terminal"]);
+    client.until(|l| l.contains(r#""form":"terminal""#));
+    ms.wait_for_screen(id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    let terminal = argvs(ms).pop().unwrap();
+    terminal.split("--resume ").nth(1).and_then(|rest| rest.split(' ').next()).unwrap_or_else(|| panic!("not resumed: {terminal}")).to_owned()
+}
+
+/// Waits until Claude Code's own record of its program in the Terminal is
+/// there, and the chat, which reads it each second, has read it.
+fn recorded(ms: &Moonship) {
+    let pid = log(ms).lines().rev().find_map(|l| l.strip_prefix("pid ")).unwrap().to_owned();
+    let file = ms.dir.join(format!("home/.claude/sessions/{pid}.json"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !file.exists() {
+        assert!(Instant::now() < deadline, "no record at {}", file.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(1300));
+}
+
+/// Back from Claude Code's own program, the chat goes on quietly in the
+/// conversation it knew where Claude Code's own record of that very
+/// process says it held it.
+#[test]
+fn the_same_conversation_is_the_one_claude_codes_own_record_of_its_program_names() {
+    let (ms, id, mut client) = claude_chat();
+    let knew = in_its_terminal(&ms, &id, &mut client);
+    ms.ok(&["write", &id, "said in the terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    recorded(&ms);
+    ms.ok(&["chat", "form", &id, "chat"]);
+    let back = client.until(|l| l.contains("Terminal answer to: said in the terminal")).join("\n");
+    assert!(!back.contains(UNTOLD) && !back.contains("A new conversation began"), "{back}");
+    send(&mut client, "on in the chat");
+    assert!(quiet(&mut client).contains("You said: on in the chat"));
+    let last = argvs(&ms).pop().unwrap();
+    assert!(last.contains(&format!("--resume {knew}")), "{last}");
+}
+
+/// Where only Claude Code's hook told which conversation it held, at its
+/// start, the report of a /clear since may have been lost: the chat says
+/// once that it cannot tell, and goes on in the one it knew.
+#[test]
+fn where_nothing_but_the_hook_says_it_is_the_same_the_chat_says_once_that_it_cannot_tell() {
+    let (ms, id, mut client) = claude_chat();
+    std::fs::write(ms.dir.join("home/no-record"), "").unwrap();
+    let knew = in_its_terminal(&ms, &id, &mut client);
+    ms.ok(&["write", &id, "said in the terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    ms.ok(&["chat", "form", &id, "chat"]);
+    let back = client.until(|l| l.contains("Terminal answer to: said in the terminal")).join("\n");
+    assert!(back.contains(UNTOLD) && !back.contains("A new conversation began"), "{back}");
+    send(&mut client, "on in the chat");
+    assert!(quiet(&mut client).contains("You said: on in the chat"));
+    let last = argvs(&ms).pop().unwrap();
+    assert!(last.contains(&format!("--resume {knew}")), "{last}");
+    let shown = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n");
+    assert_eq!(shown.matches(UNTOLD).count(), 1, "{shown}");
+}
+
+/// A Claude Code its own Bash tool runs in the Terminal form, `claude -p`
+/// with the same secret and hook, tells of a conversation of its own: that
+/// is not the one the agent's program holds, and the chat does not move.
+#[test]
+fn a_claude_code_run_inside_the_terminal_form_is_not_taken_for_the_agents_own() {
+    let (ms, id, mut client) = claude_chat();
+    let knew = in_its_terminal(&ms, &id, &mut client);
+    // As a `claude -p` of its Bash tool, later than the record says
+    // Claude Code began, by its own clock in whole seconds.
+    std::thread::sleep(Duration::from_millis(1100));
+    ms.ok(&["write", &id, "nested\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("nested")));
+    logged(&ms, "nested ");
+    ms.ok(&["write", &id, "said in the terminal\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    recorded(&ms);
+    ms.ok(&["chat", "form", &id, "chat"]);
+    let back = client.until(|l| l.contains("Terminal answer to: said in the terminal") || l.contains("A new conversation began")).join("\n");
+    assert!(!back.contains("A new conversation began") && !back.contains(UNTOLD), "{back}");
+    send(&mut client, "on in the chat");
+    assert!(quiet(&mut client).contains("You said: on in the chat"));
+    let last = argvs(&ms).pop().unwrap();
+    assert!(last.contains(&format!("--resume {knew}")), "{last}");
+}
+
+/// Ctrl-Z in the chat's own Terminal, which has no shell to type `fg` in:
+/// the program that stopped its own group goes on at once, the same one,
+/// each time, and what is typed after reaches it.
+#[test]
+fn a_program_that_stops_itself_in_the_chats_own_terminal_goes_on_at_once() {
+    let (ms, id, mut client) = claude_chat();
+    let session = in_its_terminal(&ms, &id, &mut client);
+    let transcript = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
+    let starts = argvs(&ms).len();
+    for (n, line) in [(1, "said after one stop"), (2, "said after two stops")] {
+        ms.ok(&["write", &id, "stop itself\r"]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while log(&ms).matches("stopping").count() < n {
+            assert!(Instant::now() < deadline, "it never stopped itself {n} times:\n{}", ms.ok(&["read", &id]));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ms.ok(&["write", &id, &format!("{line}\r")]);
+        let answer = format!("Terminal answer to: {line}");
+        while !std::fs::read_to_string(&transcript).unwrap_or_default().contains(&answer) {
+            assert!(Instant::now() < deadline, "it never went on after its stop:\n{}", ms.ok(&["read", &id]));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    assert_eq!(argvs(&ms).len(), starts, "another program started");
+    ms.ok(&["chat", "form", &id, "chat"]);
+    let back = client.until(|l| l.contains("Terminal answer to: said after two stops")).join("\n");
+    assert!(back.contains("Terminal answer to: said after one stop"), "{back}");
+}
+
+/// While Claude Code's own program has the conversation in the Terminal,
+/// a panel asks nothing of the chat's, which would start a second Claude
+/// Code beside it: what is read from files is still read.
+#[test]
+fn a_panel_asks_nothing_of_the_chats_claude_code_while_its_own_program_has_the_conversation() {
+    let (ms, id, mut client) = claude_chat();
+    in_its_terminal(&ms, &id, &mut client);
+    let starts = argvs(&ms).len();
+    let refused = client.ask(r#"{"do":"look","at":"context"}"#);
+    assert!(refused.contains("bring the chat back first"), "{refused}");
+    let read = client.ask(r#"{"do":"look","at":"memory"}"#);
+    assert!(read.contains(r#""ok":true"#), "{read}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(argvs(&ms).len(), starts, "a second Claude Code started:\n{}", log(&ms));
+}
+
+/// A Core of before 0.29 between the chat and this one: what the chat
+/// asks goes through, but `Held` (tag 66), which v0.28.0 answers as a
+/// request it does not know, keeping the connection.
+struct Older {
+    relay: Child,
+    runtime: std::path::PathBuf,
+}
+
+impl Older {
+    fn start(ms: &Moonship) -> Older {
+        use std::os::unix::fs::DirBuilderExt;
+        // This Core first, which makes its own folder private.
+        ms.ok(&["layout"]);
+        let private = |dir: &std::path::Path| std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).unwrap();
+        let runtime = ms.dir.join("older");
+        private(&ms.dir.join("run/chat"));
+        private(&runtime);
+        // Its chats' sockets are this Core's, where clients reach them.
+        std::os::unix::fs::symlink(ms.dir.join("run/chat"), runtime.join("chat")).unwrap();
+        let script = ms.dir.join("older-core.pl");
+        std::fs::write(&script, include_str!("older-core.pl")).unwrap();
+        let socket = runtime.join("core.sock");
+        let relay = Command::new("perl").arg(&script).arg(&socket).arg(ms.dir.join("run/core.sock")).spawn().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !socket.exists() {
+            assert!(Instant::now() < deadline, "the older Core did not listen");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Older { relay, runtime }
+    }
+}
+
+impl Drop for Older {
+    fn drop(&mut self) {
+        let _ = self.relay.kill();
+        let _ = self.relay.wait();
+    }
+}
+
+/// Against a Core of before 0.29 the chat says once that it cannot tell
+/// which conversation its Terminal holds until Moonship restarts, and gives
+/// its agent's own program no secret to tell that Core with.
+#[test]
+fn against_a_core_of_before_the_chat_says_once_that_it_cannot_tell_until_moonship_restarts() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    std::fs::write(ms.dir.join("home/no-record"), "").unwrap();
+    let older = Older::start(&ms);
+    let exe = ms.dir.join("moonship");
+    let runtime = format!("MOONSHIP_RUNTIME_DIR={}", older.runtime.display());
+    let id = ms.open(&["/usr/bin/env", &runtime, exe.to_str().unwrap(), "chat", "--agent", "claude"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""id":"model""#)) {
+        client.until(|l| l.contains(r#""id":"model""#));
+    }
+    const EARLIER: &str = "This computer's Moonship is still an earlier version";
+    for round in ["first", "second"] {
+        send(&mut client, &format!("{round} in the chat"));
+        quiet(&mut client);
+        ms.ok(&["chat", "form", &id, "terminal"]);
+        client.until(|l| l.contains(r#""form":"terminal""#));
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+        let told = log(&ms).lines().rev().find(|l| l.starts_with("mark ") && l.contains("/terminal")).unwrap().to_owned();
+        assert!(told.ends_with("token no"), "{told}");
+        ms.ok(&["write", &id, &format!("said {round} in the terminal\r")]);
+        ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+        ms.ok(&["chat", "form", &id, "chat"]);
+        client.until(|l| l.contains(&format!("Terminal answer to: said {round} in the terminal")));
+    }
+    let shown = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":200}"#).1.join("\n");
+    assert_eq!(shown.matches(EARLIER).count(), 1, "{shown}");
+    assert!(!shown.contains(UNTOLD), "{shown}");
+}
+
 #[test]
 fn the_arguments_a_start_was_given_go_with_its_conversation_into_each_of_its_forms() {
     let ms = agents();

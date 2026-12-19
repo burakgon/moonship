@@ -45,6 +45,11 @@ pub struct Record {
     pub title: Option<String>,
     /// One line, which means nothing to the terminal.
     pub msg: Option<String>,
+    /// Only for `Error`: that the program's plan stopped it, and is no
+    /// failure, as the program tells it; it means nothing to the terminal.
+    /// Moonship's own: a reader that does not know the key passes it by
+    /// and shows the error as before.
+    pub plan: Option<String>,
 }
 
 pub(crate) enum Report {
@@ -60,7 +65,7 @@ pub(crate) fn parse(pairs: &[u8], len: usize) -> Option<Report> {
     if len > 4096 {
         return None;
     }
-    let (mut state, mut id, mut kind, mut progress, mut app, mut title, mut msg) = (None, None, None, None, None, None, None);
+    let (mut state, mut id, mut kind, mut progress, mut app, mut title, mut msg, mut plan) = (None, None, None, None, None, None, None, None);
     for pair in pairs.split(|&b| b == b':') {
         let Some(eq) = pair.iter().position(|&b| b == b'=') else { continue };
         let (key, value) = (pair[..eq].trim_ascii(), pair[eq + 1..].trim_ascii());
@@ -81,6 +86,7 @@ pub(crate) fn parse(pairs: &[u8], len: usize) -> Option<Report> {
             b"app" => &mut app,
             b"title" => &mut title,
             b"msg" => &mut msg,
+            b"plan" => &mut plan,
             _ => continue,
         };
         *slot = Some(value);
@@ -119,6 +125,7 @@ pub(crate) fn parse(pairs: &[u8], len: usize) -> Option<Report> {
         app,
         title: text(title, 256, 192)?,
         msg: text(msg, 2732, MSG_MAX)?,
+        plan: plan.filter(|plan| status == Status::Error && !plan.is_empty() && plan.len() <= PLAN_MAX).map(|plan| String::from_utf8_lossy(plan).into_owned()),
     };
     Some(Report::Set(record))
 }
@@ -134,6 +141,9 @@ fn valid_id(id: Option<&[u8]>) -> Option<String> {
         });
     valid.then(|| String::from_utf8_lossy(id).into_owned())
 }
+
+/// The longest `plan` kept, in bytes.
+const PLAN_MAX: usize = 128;
 
 /// The longest message a program may give, in bytes.
 pub(crate) const MSG_MAX: usize = 2048;
@@ -231,6 +241,9 @@ pub(crate) fn write(out: &mut Vec<u8>, record: &Record) {
     }
     if let Some(msg) = &record.msg {
         report += &format!(":msg={}", encode(msg.as_bytes()));
+    }
+    if let Some(plan) = &record.plan {
+        report += &format!(":plan={plan}");
     }
     out.extend_from_slice(report.as_bytes());
     out.extend_from_slice(b"\x1b\\");

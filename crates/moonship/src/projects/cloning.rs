@@ -77,9 +77,13 @@ impl Job {
     }
 
     /// As a window is told it: no URL, which may hold a login.
+    /// What a list shows of it: `left` where a clone that did not end has
+    /// a folder at its place still, which the person removes or renames
+    /// before it is tried again.
     fn shown_json(&self) -> String {
+        let left = !matches!(self.state.as_str(), "running" | "done") && Path::new(&self.folder).symlink_metadata().is_ok();
         format!(
-            r#"{{"id":{},"address":{},"folder":{},"shown":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{}}}"#,
+            r#"{{"id":{},"address":{},"folder":{},"shown":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"left":{left}}}"#,
             quoted(&self.id), quoted(&self.shown), quoted(&self.folder), quoted(&tilde(Path::new(&self.folder))), quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started
         )
     }
@@ -293,8 +297,8 @@ fn settle(job: &mut Job, core: &mut UnixStream) {
         let added = if job.workspace.is_empty() { listed(core, &folder) } else { Some(true) };
         job.said = match added {
             Some(true) => String::new(),
-            Some(false) => format!("The clone is at {}, but Moonship could not add it as a project: Add Project… takes it.", tilde(&folder)),
-            None => format!("The clone is at {}. Where it is not among the projects, Add Project… takes it.", tilde(&folder)),
+            Some(false) => format!("The clone ended before Moonship noted it as a project. Its folder is at {}: Add Project… takes it.", tilde(&folder)),
+            None => format!("The clone ended before Moonship noted it as a project. Look in Projects; if it is not there, add its folder at {}.", tilde(&folder)),
         };
         job.save();
         return;
@@ -454,7 +458,7 @@ pub fn run(id: &str) -> Result<(), String> {
     // Git ended well, and that is on the disk before anything else is
     // done: a clone whose file still says Git runs is never a project.
     if !job.save() {
-        let said = format!("The clone is at {}, but Moonship could not record it: Add Project… takes it.", tilde(&folder));
+        let said = format!("Git ended, but Moonship could not note it, so the project was not added. Its folder is at {}: add it with Add Project…, or remove it and clone again.", tilde(&folder));
         finish_at_last(&mut job, "failed", &said);
         return Ok(());
     }
@@ -558,10 +562,15 @@ enum Outcome {
 
 fn clone_once(job: &mut Job, url: &str, parent: &Path, folder: &Path) -> Outcome {
     use std::os::unix::process::CommandExt;
-    let mut command = super::tools::git_command(parent);
+    let mut command = match super::tools::git_command(parent) {
+        Ok(command) => command,
+        Err(reason) => return Outcome::Failed(reason.into()),
+    };
     command
         .args(["clone", "--progress", "--", url])
         .arg(folder)
+        // The transports a clone has always had: never another program.
+        .env("GIT_ALLOW_PROTOCOL", "ssh:https:http:git:file")
         .env("GIT_PROGRESS_DELAY", "0")
         .env("LANGUAGE", "C")
         .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")

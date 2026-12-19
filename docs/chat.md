@@ -55,24 +55,47 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
+- Words a part of Moonship has for the agent of a Terminal (a pull request's news, a review to hand over) go only
+  through that conversation's chat, as a person's message goes (0.29): `chat::give(terminal, words, by)` in the
+  program, or `moonship chat give TERMINAL [--by NAME] TEXT|-` from another one, which prints `sent ID`, `waiting ID
+  WHY` or `refused WHY` and ends 1 for the last. They go as `"when":"after"`, never into a turn under way, also where
+  the agent could be steered: with a turn under way or others waiting they wait in the queue, why as the chat's phase
+  tells it ("Claude Code in Terminal 2 is working. It is sent once it can take it.", "typed" where Claude Code or Pi
+  goes on in its Terminal; else "It waits in the conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
+  in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
+  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run by a
+  program in a Terminal, as the Core tells it, `moonship chat give` says that Terminal ("Terminal 2") and refuses
+  `--by`, and the chat names the words of every such client so, whatever its hello says. A Terminal whose agent has no
+  chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
+  part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
+  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's. `moonship chat send ID TEXT|-`
+  is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
+  where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as
+  "Pull requests" (`moonship chat give TERMINAL --by "Pull requests" -`, started outside every Terminal), and counts
+  words that wait in the conversation as told. In the tree nothing else runs `chat send` but tests.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
   something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
 - A chat's agent in its terminal form tells how its conversation is resumed as any agent in a Terminal does (OSC 7577,
-  Claude Code through Moonship's hook) since 0.29. The Core keeps what each program other than the chat's own told in
-  a chat's Terminal aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in
-  what is saved for a restore or passed on at a handoff; it goes with the Terminal. Once the program is gone the chat
+  Claude Code through Moonship's hook) since 0.29. The chat's own program is the one the Core started in that
+  Terminal (or the one a restore's sh runs), never as a report says; what is told with its number counts only as how
+  a chat opens again, and its mark only while the chat has the terminal back. The Core keeps what each program below it told
+  aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in what is saved
+  for a restore or passed on at a handoff; it goes with the Terminal. What runs below a program that told already (a
+  `claude -p` the agent's Bash tool ran, with the same secret and hook) is dropped. Once the program is gone the chat
   tells its own report again with a pair `mark=N` (a Core of before leaves the key unread) and asks
   `Held { id, pid, mark }`, tag 66, answered `Text`: "waiting" until the Core heard that mark, and so all the program
-  wrote before it; then when it told it, in seconds since 1970 by its own clock, and its command, a line each; "clear"
-  where it took that back, which says nothing of which
-  conversation (Codex takes it back for one not written down yet, a sub-agent's or under Full Access) but where Pi
-  took it back before the chat ended it: a new one without a file; nothing where it told nothing.
+  wrote before it; then, of what was told since the mark before, by the program nearest to `pid` (it, or the first
+  below it, as under a launcher): when it told it, in seconds since 1970 by its own clock, and its command, a line
+  each; "clear" and when, where it took that back, which says nothing of which conversation (Codex takes it back for
+  one not written down yet, a sub-agent's or under Full Access) but where Pi took it back more than a second before
+  the chat ended it: a new one without a file; nothing where it told nothing.
   Only the chat program of Terminal `id` is told: any other caller hears nothing, and asking changes nothing. A Core
   of before answers `Failed`, and would take such a report for the Terminal's own agent: the chat asks `Held` with
-  pid 0 and mark 0 as it starts, and its agent's program is given `OSC7577_TOKEN` only once a Core answered it.
+  pid 0 and mark 0 as it starts and each time it goes to its Terminal form, and its agent's program is given
+  `OSC7577_TOKEN` only where the last answer was a Core's that keeps them.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, those installed
 there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23; from 0.29 `pi`, `opencode` and each agent of
@@ -128,8 +151,9 @@ ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads
 message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
 its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
 refused, not typed. Neither a message nor a `shell` line is typed while Pi is stopped (Ctrl-Z) or another
-program has the Terminal in front: a message stays `sending` with its `why`, a line gets a note that it waits, and
-each goes once Pi is in front again.
+program has the Terminal in front: a message stays `sending` with its `why` and goes once Pi is in front again,
+within the bounds Claude Code's has. A `shell` line runs within five seconds of its asking or never: a note says
+"… did not run: Pi was not in front."
 
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
 and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
@@ -157,11 +181,15 @@ chat begins a conversation there, as it does for its own program) and the words 
 not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
 once more. People answer it, as any approval.
 
-Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when its process descends
-from the Keeper; when its session was begun by a Terminal's program, or its controlling terminal is a Terminal's (a
-program put in the background with `&` or `nohup` keeps both); when it runs any program but Moonship's own (`moonship`,
-through which windows, phones over the Bridge and a person's commands speak); or when it says `{"inside":true}`, at any
-time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
+Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when the Core does not say a
+person asks, by the one road every person check of Moonship takes (its parents, its session and its terminal, see
+[the command line of projects](projects.md#from-the-command-line)): a program put in the background with `&` or `nohup`, or left behind by a
+parent that ended, is inside, and so is a command typed at a Terminal's prompt, as Moonship cannot tell a person from a
+program there, and one the Core cannot place (one the Core could not answer for, as between an update and its restart,
+is asked of it again at each request but a read or a stop, and, for one inside may not make, told "This computer's
+Moonship has not restarted since it was updated. Quit and reopen Moonship, then try again."); when it runs any program but Moonship's own
+(`moonship`, through which windows, phones over the Bridge and a person's commands speak); or when it says
+`{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
 `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
@@ -236,9 +264,10 @@ STATE:
      "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
                                           "move" and "draft": it takes the requests of 0.29 below;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
-                                          its Terminal at any time and comes back, a turn and all, and what is sent
-                                          meanwhile goes on to the agent (Codex, 0.23); without it a client stops a
-                                          turn first
+                                          its Terminal at any time and comes back, a turn and all (Codex, 0.23);
+                                          without it a client stops a turn first. What is sent while the form is
+                                          terminal waits for the chat to be back, for every agent (0.29), `held`
+                                          saying so, in one line with the turn under way where that holds it too
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
@@ -288,9 +317,15 @@ has no `turn`; a message sent into a running turn has it.
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
             else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
             or another program has the Terminal in front, nothing is typed there: the message stays `sending`
-            with `why` "Claude Code in Terminal 2 is stopped or behind another program: bring it to the front
-            and try again." and goes once Claude Code is in front again. The Core does that check as it writes
-            (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
+            with `why` "Claude Code in Terminal 2 is stopped or behind another program. It is typed once Claude
+            Code is in front again." and goes then by itself, only while somebody can see it go: a minute after
+            the last client left, or after ten minutes, it is `failed` ("It was not sent: …") with its words
+            kept, as any message that was not sent. An answer or a Stop given then is refused with
+            "… is stopped or behind another program: bring it to the front and try again." The Core does that check as it writes
+            (request `WriteFor`, 0.29), and a message not typed yet asks it first, with a `WriteFor` of no bytes that
+            writes nothing: stopped, the real program gives its screen back and the shell's prompt is all that
+            shows, so the message waits as above, and "The Terminal shows something else now." is said only while
+            the agent is in front and the screen is not its prompt. A Core of 0.28, met for the minutes of an update, does not know it: the
             chat then looks itself whether the agent's own process is stopped in its terminal, and else types
             as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a
             space before them, so that they stay words. Files go as their paths in its words, and stay on
@@ -371,6 +406,11 @@ has no `turn`; a message sent into a running turn has it.
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
             is back): stopped, joined and waited for like any other.
+            `"by":"message"` (0.29) on one `stopped`: a message sent into it cut it short, which Claude Code takes up
+            as a turn of its own. That message then has no `turn` any more and stands before the turn it begins, as
+            one sent while nothing ran, its files kept before it went; a note `"of":"cut"` in the turn it cut says
+            "Cut short by the message you sent." under what that turn said. Where the turn had ended by itself as
+            the message came, it is `done` and has neither.
             `"checkpoint":{"before","head"?,"after"?,"then"?,"base"?}` (0.29): the files of the chat's folder as Git
             trees, kept in the repository's own object store under `refs/moonship/checkpoints/CHAT` (never a branch,
             the person's index, HEAD or stash; never pushed), when the turn began (`before`, with the commit `head`
@@ -400,7 +440,10 @@ has no `turn`; a message sent into a running turn has it.
             program keeps one at its start, at each turn's end and after files are taken back). Else, and in a
             folder resting from slow checkpoints, it has no `before`, and its note `unrecorded-TURN` says why ("its
             files were not yet kept when it began." or "its files were not kept when it began, and some had changed
-            since they last were.").
+            since they last were."), also in its `why` (0.29), which a client's question before going back says. A
+            turn typed in the Terminal form comes in whole once the chat is back, with no `before` and a note that
+            says so ("it was typed in the Terminal, where its files are not kept as a turn begins."); the files are
+            kept then for the turns after it. Where the folder is in no Git repository, the hello has `"git":false`.
 
 ### What a client asks
 
@@ -436,7 +479,11 @@ other conversation there refuses the request (0.19.1). Versions before take it f
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
     {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
     {"key","do":"edit","id":"i44","text","files"?} {"do":"drop","id":"i44"} {"do":"go"}   the queue; go: send the held ones;
-                                                                     `files` (0.29) as in `send`, in place of its own
+                                                                     `files` (0.29) as in `send`, in place of its own;
+                                                                     drop also takes back (0.29) a `sending` message that
+                                                                     waits with a `why` for the agent to be in front again,
+                                                                     while nothing of it is typed: else "It is not waiting
+                                                                     any more."
     {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
                                                                      from 0; past the end it goes last
     {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that
@@ -509,14 +556,22 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      Terminal.", its items from the start and its
                                                                      `session`; the one before stays to resume.
                                                                      Claude Code's own record of that very process,
-                                                                     read as the chat tells it to go, counts as its
+                                                                     read each second while it runs, counts as its
                                                                      report does: where they differ, the later by its
-                                                                     own time. Where
+                                                                     own time; the same conversation only where the
+                                                                     record says so, and none where it left it to the
+                                                                     background. Where
                                                                      nothing tells, a note `untold-…` says so for that
                                                                      return and the chat goes on at no reset; an
-                                                                     answer within a minute still takes the other up.
-                                                                     Against a Core of before, the note
-                                                                     `untold-earlier` says so once
+                                                                     answer within a minute still takes the other up
+                                                                     while no message went since. While the chat's
+                                                                     agent still works in the one before, it goes on
+                                                                     in the other once quiet, and what is sent waits
+                                                                     with `held` saying so. Against a Core of before,
+                                                                     the note `untold-earlier` says so once. While the
+                                                                     form is terminal, a panel's request the agent's
+                                                                     own program would answer is refused: bring the
+                                                                     chat back first
     {"key","do":"rewind","id":MESSAGE,"files"?:true}                 (0.29, where `can` has "rewind") back to before a
                                                                      message that began a turn: it and all after it go
                                                                      (`gone`), the agent goes back too (Claude Code from
@@ -555,6 +610,17 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      continue` from this one, says so: a note
                                                                      `continued-CHAT` names its agent, once. Checked
                                                                      against CHAT's journal; any client may say it
+    {"key","do":"fork-check","at":ITEM,"as"?:"side"}                 (0.29, where `can` has "fork-check") whether a
+                                                                     chat can begin as a copy of this one after ITEM,
+                                                                     as `--from` would begin it with the same agent:
+                                                                     asked before its tab opens, so that one that
+                                                                     cannot opens none and the error says why. Claude
+                                                                     Code's answer is looked up where it stands: after
+                                                                     a going back, in the conversation the copy not
+                                                                     made yet comes from (the head's `fork`), else in
+                                                                     any the journal names that has the record of the
+                                                                     message after it (a message typed in the Terminal
+                                                                     by `u-RECORD`)
 
 The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory", "rules"
 and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", "shell", "background", "thinking",

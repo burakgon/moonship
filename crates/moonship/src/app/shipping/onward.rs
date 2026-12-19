@@ -8,7 +8,7 @@ use super::scene::capital;
 use super::state::{Operation, Paused, State, count, flag};
 use super::{Asked, Asking, Done, UPDATE, made};
 use crate::app::{connection::Connection, projects::{array, read, request, text}, text_field::visible};
-use crate::{projects, review::ship::{REFUSED, SLOW, UNREACHABLE}};
+use crate::{projects, review::ship::{OFFLINE, REFUSED, SLOW, UNREACHABLE}};
 
 /// A key from a preview's answer.
 fn key(body: &str) -> Result<String, String> {
@@ -98,23 +98,43 @@ pub fn go_on(connection: &Connection, id: &str) -> Done {
     };
     let Some(root) = read(&body) else { return Done::Failed(UPDATE.into()) };
     let Some(key) = text(&root, "key") else { return Done::Failed(UPDATE.into()) };
-    // A computer before 0.29's last builds sends no commands.
-    let commands: Vec<String> = array(&root, "commands").unwrap_or_default().iter().filter_map(text_of).collect();
+    let verb = text(&root, "operation").unwrap_or_else(|| "merge".into());
+    // Each command the rest of a rebase runs, once, with how often; and how
+    // many there are in all. A computer that cannot show them all says so.
+    let commands: Vec<(String, usize)> = array(&root, "commands")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| match item.as_str() {
+            // As the first builds of 0.29 told them.
+            Some(command) => Some((command.to_owned(), 1)),
+            None => Some((item.get("command")?.as_str()?.to_owned(), count(&body, item, "times").unwrap_or(1).max(1))),
+        })
+        .collect();
+    let runs = count(&body, &root, "runs");
+    if verb == "rebase" && flag(&body, &root, "whole") == Some(false) {
+        return Done::Failed("This rebase runs commands Moonship cannot show in full. Continue it in Terminal.".into());
+    }
     let hooks = flag(&body, &root, "hooks").unwrap_or(false);
-    if !hooks && commands.is_empty() {
+    // An earlier build of 0.29 tells no commands: a rebase may run some.
+    let untold = verb == "rebase" && runs.is_none() && commands.is_empty();
+    if !hooks && commands.is_empty() && !untold {
         return confirm(connection, id, "continue", &key, &[]);
     }
-    let verb = text(&root, "operation").unwrap_or_else(|| "merge".into());
     let what = if verb == "merge" { "Committing the merge" } else { "Going on" };
     let mut lines = Vec::new();
+    let mut block = Vec::new();
     if !commands.is_empty() {
-        const NAMED: usize = 3;
-        let mut named: Vec<String> = commands.iter().take(NAMED).map(|command| format!("“{}”", visible(command))).collect();
-        if commands.len() > NAMED {
-            named.push(format!("and {} more", commands.len() - NAMED));
+        let all = runs.unwrap_or_else(|| commands.iter().map(|(_, times)| times).sum());
+        let how_many = if all == 1 { "a command".to_owned() } else { format!("{all} commands") };
+        let them = if commands.len() == 1 { "It is" } else { "They are" };
+        lines.push((true, format!("Going on runs {how_many} this rebase was given to run between its commits. {them} shown whole, as Git runs {}:", if commands.len() == 1 { "it" } else { "them" })));
+        for (command, times) in &commands {
+            let shown = crate::review::ship::shown(command);
+            let shown = if *times > 1 { format!("{shown}   ×{times}") } else { shown };
+            block.extend(folded_code(&shown));
         }
-        let how_many = if commands.len() == 1 { "a command".to_owned() } else { format!("{} commands", commands.len()) };
-        lines.push((true, format!("Going on runs {how_many} this rebase was given to run between its commits: {}.", named.join(", "))));
+    } else if untold {
+        lines.push((true, "Going on may run commands this rebase was given to run between its commits. Its computer does not tell which: look at them in Terminal with git status first.".into()));
     }
     if hooks {
         lines.push((false, format!("{what} runs this repository’s hooks, as a commit does.")));
@@ -125,15 +145,31 @@ pub fn go_on(connection: &Connection, id: &str) -> Done {
         what: Asked::Continue,
         title: format!("Continue the {verb}?"),
         lines,
+        block,
         accept: format!("Continue {}", capital(&verb)),
         check: None,
         key,
     }))
 }
 
-/// A text of a list, where it shows as it is.
-fn text_of(value: &crate::json::Value) -> Option<String> {
-    value.as_str().filter(|text| !text.chars().any(char::is_control)).map(str::to_owned)
+/// A command in the lines of a question's block, never cut: where it is
+/// wider than the block, each line that goes on from the one above starts
+/// with a mark.
+pub fn folded_code(text: &str) -> Vec<String> {
+    use crate::app::glyphs::Style;
+    // The question's narrowest block, less the mark.
+    const ROOM: f64 = 320.;
+    // At a space where there is one, as the card of a repository's
+    // programs folds its values; a word too long for a line goes on in the
+    // next. Every character is kept.
+    crate::app::multiline::wrap(text, ROOM, |part| Style::Code.wide(part))
+        .into_iter()
+        .enumerate()
+        .map(|(at, range)| {
+            let line = text.get(range).unwrap_or_default().trim_end();
+            if at == 0 { line.to_owned() } else { format!("↪ {line}") }
+        })
+        .collect()
 }
 
 /// The words of the question before a discard, from the preview its key
@@ -151,13 +187,15 @@ pub fn discarding(mut asking: Asking, body: &str) -> Result<Asking, String> {
     if rows.is_empty() {
         return Err("The chosen files have no changes any more.".into());
     }
-    let name = |path: &str| format!("“{}”", visible(path.rsplit('/').next().unwrap_or(path)));
+    let short = |path: &str| format!("“{}”", visible(path.rsplit('/').next().unwrap_or(path)));
+    // A rename by both its names: the old comes back, the new leaves.
+    let name = |path: &str, from: &str| if from.is_empty() { short(path) } else { format!("{} → {}", short(from), short(path)) };
     // A deletion that is discarded brings the file back, as Orca and
     // VS Code call it.
     let restores = rows.iter().all(|(_, _, kind)| kind == "deleted");
     let (title, accept) = match rows.as_slice() {
-        [(path, _, _)] if restores => (format!("Restore {}?", name(path)), "Restore"),
-        [(path, _, _)] => (format!("Discard the changes to {}?", name(path)), "Discard"),
+        [(path, from, _)] if restores => (format!("Restore {}?", name(path, from)), "Restore"),
+        [(path, from, _)] => (format!("Discard the changes to {}?", name(path, from)), "Discard"),
         _ if rows.len() == listed.len() => (format!("Discard all changes to {}?", super::state::files(rows.len())), "Discard"),
         _ => (format!("Discard the changes to {}?", super::state::files(rows.len())), "Discard"),
     };
@@ -165,14 +203,15 @@ pub fn discarding(mut asking: Asking, body: &str) -> Result<Asking, String> {
     // The files by name, as GitHub Desktop lists them, up to a few.
     if rows.len() > 1 {
         const NAMED: usize = 8;
-        let mut named: Vec<String> = rows.iter().take(NAMED).map(|(path, _, _)| name(path)).collect();
+        let mut named: Vec<String> = rows.iter().take(NAMED).map(|(path, from, _)| name(path, from)).collect();
         if rows.len() > NAMED {
             named.push(format!("and {} more", rows.len() - NAMED));
         }
         lines.push((false, format!("{}.", named.join(", "))));
     }
     let mut back = if restores { "It comes back as the last commit has it.".to_owned() } else { "The files go back to how the last commit has them.".to_owned() };
-    if rows.iter().any(|(_, _, kind)| kind == "new") {
+    // The new name of a rename or a copy is a new file too.
+    if rows.iter().any(|(_, from, kind)| kind == "new" || !from.is_empty()) {
         back += " New files leave the folder.";
     }
     lines.push((false, back));
@@ -219,6 +258,25 @@ pub fn discard(connection: &Connection, id: &str, key: &str, files: &[String]) -
         _ => None,
     };
     Done::Discarded { stash, label, count: files.len(), state }
+}
+
+/// Allows the repository's own settings that run programs, as the card
+/// showed them: by their fingerprint, which a change of them changes.
+/// The panel then says it on the line that offers to stop.
+pub fn allow_programs(connection: &Connection, id: &str, hash: &str) -> Done {
+    match request(connection, &["allow-programs", id, hash]) {
+        Ok(_) => made(connection, id),
+        Err(reason) => Done::Failed(reason),
+    }
+}
+
+/// Forgets what was allowed of the repository's own settings: the card
+/// stands again, which says it.
+pub fn forget_programs(connection: &Connection, id: &str) -> Done {
+    match request(connection, &["forget-programs", id]) {
+        Ok(_) => made(connection, id),
+        Err(reason) => Done::Failed(reason),
+    }
 }
 
 pub fn restore(connection: &Connection, id: &str, stash: &str) -> Done {
@@ -283,6 +341,7 @@ pub fn fetch(connection: &Connection, id: &str, seconds: u64) -> Fetched {
         Ok(_) => Fetched::Looked,
         Err(reason) if reason == projects::UNKNOWN => Fetched::Never,
         Err(reason) if reason == SLOW => Fetched::Slow,
+        Err(reason) if reason == OFFLINE => Fetched::Offline,
         Err(reason) if reason == UNREACHABLE || reason.trim().is_empty() => Fetched::Refused,
         Err(reason) => Fetched::Failed(reason),
     }
@@ -295,6 +354,8 @@ pub enum Fetched {
     Slow,
     /// The remote did not answer without a password or a prompt.
     Refused,
+    /// The remote could not be reached, for a reason that can pass.
+    Offline,
     /// What else its computer said, such as a repository whose own settings
     /// name a program.
     Failed(String),
