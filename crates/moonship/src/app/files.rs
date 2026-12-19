@@ -701,7 +701,7 @@ impl Files {
     }
     /// A file seen came, or could not be read.
     fn seen_came(&mut self, view: View, recent: &mut Recent) -> Option<Outcome> {
-        if self.seen.as_mut().is_some_and(|s| s.turned()) || self.big_came(view) {
+        if self.seen.as_mut().is_some_and(|s| s.turned(view)) || self.big_came(view) {
             view.request_frame();
         }
         let result = self.seeing.as_ref()?.0.ready()?;

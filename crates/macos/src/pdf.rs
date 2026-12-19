@@ -23,21 +23,55 @@ fn document(bytes: &[u8]) -> Result<Cf, String> {
     }
 }
 
+/// A document read once, its pages drawn one at a time from any thread.
+pub struct Document(Cf);
+
+impl std::fmt::Debug for Document {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Document")
+    }
+}
+
+// SAFETY: a CGPDFDocument does not change once made; its pages are drawn
+// by one thread at a time, as the owner of this value does it.
+unsafe impl Send for Document {}
+unsafe impl Sync for Document {}
+
+impl Document {
+    /// The document in `bytes`, if it has pages.
+    pub fn open(bytes: &[u8]) -> Result<Document, String> {
+        let document = Document(document(bytes)?);
+        document.pages().map(|_| document)
+    }
+
+    /// How many pages it has.
+    pub fn pages(&self) -> Result<usize, String> {
+        let os = os()?;
+        // SAFETY: a live document.
+        let count = unsafe { (os.cg.CGPDFDocumentGetNumberOfPages)(self.0.as_ptr()) };
+        if count == 0 { Err("no pages".into()) } else { Ok(count) }
+    }
+
+    /// Its page `index`, as `page` draws it.
+    pub fn page(&self, index: usize, scale: f64, side: usize) -> Result<(usize, usize, Vec<u8>), String> {
+        draw(&self.0, index, scale, side)
+    }
+}
+
 /// How many pages the document in `bytes` has.
 pub fn pages(bytes: &[u8]) -> Result<usize, String> {
-    let os = os()?;
-    let document = document(bytes)?;
-    // SAFETY: a live document.
-    let count = unsafe { (os.cg.CGPDFDocumentGetNumberOfPages)(document.as_ptr()) };
-    if count == 0 { Err("no pages".into()) } else { Ok(count) }
+    Document::open(bytes)?.pages()
 }
 
 /// The page `index` (from 0) of the document in `bytes`, drawn on white at
 /// `scale` pixels a point, turned as the page says, no side longer than
 /// `side`: its width, height and pixels as `png::render` gives them.
 pub fn page(bytes: &[u8], index: usize, scale: f64, side: usize) -> Result<(usize, usize, Vec<u8>), String> {
+    draw(&document(bytes)?, index, scale, side)
+}
+
+fn draw(document: &Cf, index: usize, scale: f64, side: usize) -> Result<(usize, usize, Vec<u8>), String> {
     let os = os()?;
-    let document = document(bytes)?;
     // SAFETY: the page belongs to the live document and is not released;
     // the context draws into `pixels`, which holds its rows whole and
     // outlives it.

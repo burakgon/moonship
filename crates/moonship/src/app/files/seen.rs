@@ -66,14 +66,17 @@ impl Drop for Picture {
     }
 }
 
-/// A PDF's pages: one is drawn at a time, off the window's thread.
+/// A PDF's pages: the document read once, one page drawn at a time, off
+/// the window's thread.
 pub(super) struct Pages {
-    bytes: Arc<Vec<u8>>,
+    document: Arc<desktop::pdf::Document>,
     pub count: usize,
     /// The page shown, from 0.
     pub at: usize,
     /// A page being drawn, and where it comes.
     turning: Option<(usize, mpsc::Receiver<Option<Picture>>)>,
+    /// The page last asked for: drawn once the one being drawn is done.
+    wanted: Option<usize>,
     /// How far the wheel went past the end of the page.
     wheel: f64,
 }
@@ -184,10 +187,12 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str, waker: 
         data.extend_from_slice(&next.data);
     }
     if pdf {
-        seen.shown = Shown::Other(match desktop::pdf::pages(&data) {
-            Ok(count) => match page_picture(&data, 0) {
+        let document = desktop::pdf::Document::open(&data);
+        drop(data);
+        seen.shown = Shown::Other(match document.and_then(|d| d.pages().map(|count| (d, count))) {
+            Ok((document, count)) => match page_picture(&document, 0) {
                 Some(picture) => {
-                    seen.pages = Some(Pages { bytes: Arc::new(data), count, at: 0, turning: None, wheel: 0. });
+                    seen.pages = Some(Pages { document: Arc::new(document), count, at: 0, turning: None, wanted: None, wheel: 0. });
                     seen.shown = Shown::Picture(picture);
                     return Ok(seen);
                 }
@@ -228,8 +233,8 @@ fn given(width: usize, height: usize, pixels: Vec<u8>, clear: bool) -> Picture {
 }
 
 /// The page `index` of a PDF, drawn on white.
-fn page_picture(data: &[u8], index: usize) -> Option<Picture> {
-    let (width, height, pixels) = desktop::pdf::page(data, index, PAGE_SCALE, SIDE).ok()?;
+fn page_picture(document: &desktop::pdf::Document, index: usize) -> Option<Picture> {
+    let (width, height, pixels) = document.page(index, PAGE_SCALE, SIDE).ok()?;
     Some(given(width, height, pixels, false))
 }
 
@@ -345,18 +350,29 @@ impl Seen {
     }
 
     /// Another page of a PDF, `by` pages away, drawn while the page shown
-    /// stays.
+    /// stays. One page is drawn at a time: turned again meanwhile, the last
+    /// page asked for is drawn next, and those between never.
     pub(super) fn turn(&mut self, view: desktop::window::View, by: isize) {
         let Some(pages) = &mut self.pages else { return };
-        let to = pages.turning.as_ref().map_or(pages.at, |(to, _)| *to).saturating_add_signed(by).min(pages.count - 1);
-        if to == pages.at && pages.turning.is_none() || pages.turning.as_ref().is_some_and(|(t, _)| *t == to) {
+        let from = pages.wanted.or(pages.turning.as_ref().map(|(to, _)| *to)).unwrap_or(pages.at);
+        let to = from.saturating_add_signed(by).min(pages.count - 1);
+        if to == from {
             return;
         }
+        pages.wanted = Some(to);
+        Self::draw_wanted(pages, view.waker());
+    }
+
+    fn draw_wanted(pages: &mut Pages, waker: desktop::window::Waker) {
+        if pages.turning.is_some() {
+            return;
+        }
+        let Some(to) = pages.wanted.take().filter(|&to| to != pages.at) else { return };
         let (tx, rx) = mpsc::channel();
-        let (bytes, waker) = (Arc::clone(&pages.bytes), view.waker());
+        let document = Arc::clone(&pages.document);
         let spawned = std::thread::Builder::new().name("file-page".into()).spawn(move || {
             // A page no longer wanted takes its pixels with it.
-            if tx.send(page_picture(&bytes, to)).is_ok() {
+            if tx.send(page_picture(&document, to)).is_ok() {
                 waker.wake();
             }
         });
@@ -365,8 +381,9 @@ impl Seen {
         }
     }
 
-    /// The page drawn, if it came: then it is shown, from its top.
-    pub(super) fn turned(&mut self) -> bool {
+    /// The page drawn, if it came: then it is shown, from its top, and the
+    /// page asked for since is drawn.
+    pub(super) fn turned(&mut self, view: desktop::window::View) -> bool {
         let Some(pages) = &mut self.pages else { return false };
         let Some((to, rx)) = &pages.turning else { return false };
         let came = match rx.try_recv() {
@@ -376,6 +393,7 @@ impl Seen {
         };
         pages.turning = None;
         pages.wheel = 0.;
+        Self::draw_wanted(pages, view.waker());
         let Some((to, picture)) = came else { return false };
         pages.at = to;
         self.shown = Shown::Picture(picture);
