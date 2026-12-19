@@ -624,10 +624,10 @@ impl Transcript {
                     }
                     self.used = told.num("postTokens").or(self.used);
                     if let Some(from) = told.num("preTokens").filter(|n| *n > 0.) {
-                        note.set("from", from);
+                        note.set("before", from);
                     }
                     if let Some(to) = told.num("postTokens").filter(|n| *n > 0.) {
-                        note.set("to", to);
+                        note.set("after", to);
                     }
                 }
                 self.set(note);

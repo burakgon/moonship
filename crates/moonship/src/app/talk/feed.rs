@@ -1089,7 +1089,7 @@ impl<'a> Builder<'a> {
             // A compaction (0.29): a break, with the sizes it went between.
             "note" if item.str("of") == "compact" && depth == 0 => {
                 let n = |k: &str| item.j.num(k).filter(|n| n.is_finite() && *n > 0.);
-                let sizes = match (n("from"), n("to")) {
+                let sizes = match (n("before"), n("after")) {
                     (Some(from), Some(to)) => format!("{} → {} tokens", tokens(from), tokens(to)),
                     _ => String::new(),
                 };
@@ -1751,7 +1751,7 @@ mod tests {
 
     #[test]
     fn a_compaction_is_a_break_with_its_sizes_and_pictures_of_an_answer_are_its_folders() {
-        let c = conversation(&[r#"{"n":1,"set":[{"id":"n","kind":"note","at":1,"tone":"plain","text":"Context compacted.","of":"compact","from":152000,"to":9800}]}"#]);
+        let c = conversation(&[r#"{"n":1,"set":[{"id":"n","kind":"note","at":1,"tone":"plain","text":"Context compacted.","of":"compact","before":152000,"after":9800}]}"#]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
         assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Conversation compacted · 152K → 9.8K tokens"]);
         let text = "![shot](shots/a.png) ![b](/w/b.JPG) ![c](../c.png) ![d](https://x/d.png) ![e](notes.txt) ![a again](./shots/a.png)";

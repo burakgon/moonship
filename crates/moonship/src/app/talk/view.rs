@@ -53,13 +53,14 @@ impl Frame {
     /// asks, in points, for a column as wide as there is room for.
     /// `strip` is how high the strip of work that goes on by itself is, in
     /// points: nothing while there is none.
-    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64, strip: f64) -> Frame {
+    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64, strip: impl Fn(f64) -> f64) -> Frame {
         let px = |v: f64| (v * scale).round() as i32;
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
+        let strip = strip(width);
         let room = f64::from(area.height) / scale - DOCK_TOP - DOCK_BOTTOM - super::reading::HEAD - strip;
         let dock_height = px(DOCK_TOP + dock(width, room) + DOCK_BOTTOM);
         let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
@@ -1745,13 +1746,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         // sizes, and a short rule on each side that fades toward them.
         Body::Divider { label, sizes, running } => {
             let words = if sizes.is_empty() { label.clone() } else { format!("{label} · {sizes}") };
-            let wide = (px(Style::Note.wide(&words)) + px(22.)).min(w - px(80.)).max(0);
+            let lead = if *running { px(22.) } else { 0 };
+            let wide = (px(Style::Note.wide(&words) + 8.) + lead).min(w - px(80.)).max(0);
             let left = x + (w - wide) / 2;
             let mid = y + h / 2;
-            let ink = c.tertiary;
-            let icon = Rect { x: left, y: mid - px(8.), width: px(16.), height: px(16.) };
-            p.sized(icon, if *running { Icon::Spinner(spin) } else { Icon::Room(crate::app::icons::TURN / 5) }, 13., if *running { t.accent() } else { ink });
-            p.text(Rect { x: left + px(22.), y, width: wide - px(22.), height: h }, &words, Style::Note, Align::Start, if *running { c.secondary } else { ink });
+            if *running {
+                p.sized(Rect { x: left, y: mid - px(8.), width: px(16.), height: px(16.) }, Icon::Spinner(spin), 13., t.accent());
+            }
+            p.text(Rect { x: left + lead, y, width: wide - lead, height: h }, &words, Style::Note, Align::Center, if *running { c.secondary } else { c.tertiary });
             let rule = px(28.);
             for (k, from) in [(0, left - px(10.) - rule), (1, left + wide + px(10.))] {
                 for s in 0..7 {

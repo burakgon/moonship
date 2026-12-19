@@ -551,10 +551,10 @@ impl Claude {
                 if let Some(Event::Set(note)) = self.events.last_mut() {
                     note.set("of", "compact");
                     if let Some(pre) = pre.filter(|n| *n > 0.) {
-                        note.set("from", pre);
+                        note.set("before", pre);
                     }
                     if let Some(post) = post.filter(|n| *n > 0.) {
-                        note.set("to", post);
+                        note.set("after", post);
                     }
                 }
             }

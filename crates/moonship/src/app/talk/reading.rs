@@ -20,13 +20,19 @@ use std::fmt::Write as _;
 
 /// How high the line at the head is, in points.
 pub const HEAD: f64 = 40.;
-/// How high the strip is with the gap under it.
+/// How high the strip is with the gap under it; a row of it, and the gap
+/// between its two rows where it stacks them; the column's width under
+/// which it does.
 pub const STRIP: f64 = 38.;
 const STRIP_ROW: f64 = 30.;
+const STRIP_GAP: f64 = 6.;
+const NARROW: f64 = 560.;
 /// The rail's marks: how far apart at most and at least, how wide.
-const MARK_GAP: f64 = 8.;
+const MARK_GAP: f64 = 14.;
 const MARK_LEAST: f64 = 5.;
-const MARK_WIDE: f64 = 16.;
+const MARK_WIDE: f64 = 18.;
+/// How far from the rail a press still reaches it.
+const MARK_REACH: f64 = 10.;
 /// The cards: the one about the conversation, the rows of the strip's list.
 const ABOUT_WIDE: f64 = 360.;
 const WORK_ROW: f64 = 40.;
@@ -56,6 +62,8 @@ pub enum Spot {
     Mark(usize),
     /// The strip: the list of what goes on by itself.
     Strip,
+    /// The strip's part of the plan: its list.
+    Plan,
     /// A row of the list: its step, brought into view.
     Work(String),
     /// The Stop of a step that can be stopped alone.
@@ -110,6 +118,40 @@ pub struct Work {
     pub asks: bool,
 }
 
+/// The plan of the turn that runs: each step's words and state, and the
+/// step it is at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub steps: Vec<(String, String)>,
+    pub now: usize,
+}
+
+impl Plan {
+    fn of(conv: &Conversation) -> Option<Plan> {
+        let turn = conv.running()?.id.clone();
+        let plan = conv.items.iter().rev().find(|i| i.kind == "plan" && i.turn.as_deref() == Some(turn.as_str()))?;
+        let steps: Vec<(String, String)> = plan.j.arr("steps").iter().map(|s| (s.str("text").unwrap_or_default().to_owned(), s.str("state").unwrap_or_default().to_owned())).collect();
+        if steps.is_empty() {
+            return None;
+        }
+        let now = steps.iter().position(|s| s.1 == "doing").or_else(|| steps.iter().position(|s| s.1 != "done")).unwrap_or(steps.len() - 1);
+        Some(Plan { steps, now })
+    }
+
+    fn done(&self) -> bool {
+        self.steps.iter().all(|s| s.1 == "done")
+    }
+
+    /// "2 of 4".
+    fn count(&self) -> String {
+        format!("{} of {}", if self.done() { self.steps.len() } else { self.now + 1 }, self.steps.len())
+    }
+
+    fn words(&self) -> &str {
+        if self.done() { "All done" } else { self.steps.get(self.now).map_or("", |s| s.0.as_str()) }
+    }
+}
+
 #[derive(Default)]
 pub struct Reading {
     /// The conversation's name: its Terminal's, as the window last drew it.
@@ -122,6 +164,9 @@ pub struct Reading {
     pub unseen: bool,
     pub marks: Vec<Said>,
     pub works: Vec<Work>,
+    /// The plan of the turn that runs, and whether its list is open.
+    pub plan: Option<Plan>,
+    pub planned: bool,
     /// The name being written anew, in place of the name at the head.
     pub renaming: Option<TextField>,
     /// A step to bring into view once the feed's size is known.
@@ -140,23 +185,40 @@ impl Reading {
         if self.works.is_empty() {
             self.listed = false;
         }
+        self.plan = Plan::of(conv);
+        if self.plan.is_none() {
+            self.planned = false;
+        }
         self.unseen = !follow && !renewed;
     }
 
-    /// How high the strip is, in points.
-    pub fn strip_height(&self) -> f64 {
-        if self.works.is_empty() { 0. } else { STRIP }
+    /// How high the strip is, in points, in a column `width` points wide:
+    /// none with neither work nor a plan; one row, work at the left and the
+    /// plan at the right; two in a narrow column.
+    pub fn strip_height(&self, width: f64) -> f64 {
+        match (!self.works.is_empty(), self.plan.is_some()) {
+            (false, false) => 0.,
+            (true, true) if width < NARROW => STRIP + STRIP_ROW + STRIP_GAP,
+            _ => STRIP,
+        }
+    }
+
+    /// The plan of the turn that runs stands in the strip (0.29), not over
+    /// the field.
+    pub fn holds_plan(&self) -> bool {
+        true
     }
 
     /// Whether a card of its own is open: the one about the conversation,
-    /// or the strip's list.
+    /// or a list of the strip's.
     pub fn card_open(&self) -> bool {
-        self.about.is_some() || self.listed
+        self.about.is_some() || self.listed || self.planned
     }
 
     pub fn close(&mut self) {
         self.about = None;
         self.listed = false;
+        self.planned = false;
     }
 
     pub fn toggle_about(&mut self, anchor: Anchor) {
@@ -485,6 +547,42 @@ impl Talk {
         Some((card, places.into_iter().map(|r| Rect { x: card.x + r.x, y: card.y + r.y, ..r }).collect()))
     }
 
+    /// The strip's parts: what goes on by itself, and the plan; side by
+    /// side, or stacked where the strip has two rows.
+    fn strip_parts(&self, frame: &Frame) -> (Option<Rect>, Option<Rect>) {
+        if frame.strip.height == 0 {
+            return (None, None);
+        }
+        let row = Rect { height: frame.px(STRIP_ROW), ..frame.strip };
+        match (!self.reading.works.is_empty(), self.reading.plan.is_some()) {
+            (true, true) if frame.strip.height >= frame.px(STRIP + STRIP_ROW) => (Some(row), Some(Rect { y: row.y + row.height + frame.px(STRIP_GAP), ..row })),
+            (true, true) => {
+                // The work as wide as its words, within two fifths.
+                let said = counted(&self.reading.works);
+                let asks = if self.reading.works.iter().any(|w| w.asks) { 84. } else { 0. };
+                let natural = frame.px(34. + Style::Tab.wide(&said) + 64. + asks + 30.);
+                let left = natural.clamp(frame.px(180.), row.width * 2 / 5);
+                (Some(Rect { width: left, ..row }), Some(Rect { x: row.x + left, width: row.width - left, ..row }))
+            }
+            (true, false) => (Some(row), None),
+            (false, true) => (None, Some(row)),
+            (false, false) => (None, None),
+        }
+    }
+
+    /// The plan's list over the strip, and each step's row.
+    fn plan_place(&self, frame: &Frame) -> Option<(Rect, Vec<Rect>)> {
+        let plan = self.reading.plan.as_ref().filter(|_| self.reading.planned && frame.strip.height > 0)?;
+        let pad = frame.px(9.);
+        let each = frame.px(28.);
+        let room = (frame.strip.y - frame.feed.y - frame.px(16.) - 2 * pad).max(each);
+        let n = (plan.steps.len() as i32).min(room / each).max(1);
+        let height = each * n + 2 * pad;
+        let card = Rect { x: frame.column.x, y: frame.strip.y - height - frame.px(6.), width: frame.column.width, height };
+        let rows = (0..n).map(|k| Rect { x: card.x + frame.px(14.), y: card.y + pad + each * k, width: card.width - frame.px(28.), height: each }).collect();
+        Some((card, rows))
+    }
+
     /// The strip's list: its card, and each row with its Stop.
     fn list_place(&self, frame: &Frame) -> Option<(Rect, WorkRows, Option<Rect>)> {
         if !self.reading.listed || frame.strip.height == 0 {
@@ -576,8 +674,17 @@ impl Talk {
             }
             return Some(Spot::Card);
         }
-        if frame.strip.height > 0 && has(Rect { height: frame.px(STRIP_ROW), ..frame.strip }) {
+        if let Some((card, _)) = self.plan_place(frame)
+            && has(card)
+        {
+            return Some(Spot::Card);
+        }
+        let (work, plan) = self.strip_parts(frame);
+        if work.is_some_and(has) {
             return Some(Spot::Strip);
+        }
+        if plan.is_some_and(has) {
+            return Some(Spot::Plan);
         }
         if let Some((title, shows)) = self.head_place(frame) {
             if has(title) && self.reading.renaming.is_none() {
@@ -588,7 +695,7 @@ impl Talk {
             }
         }
         if let Some(rail) = rail(frame, self.reading.marks.len()) {
-            let reach = frame.px(6.);
+            let reach = frame.px(MARK_REACH);
             let wide = Rect { x: rail.rect.x - reach, y: rail.rect.y - reach, width: rail.rect.width + 2 * reach, height: rail.rect.height + 2 * reach };
             if has(wide) {
                 // The nearest mark, and the first message it stands for.
@@ -617,7 +724,13 @@ impl Talk {
             }
             Spot::Strip => {
                 self.reading.about = None;
+                self.reading.planned = false;
                 self.reading.listed = !self.reading.listed;
+            }
+            Spot::Plan => {
+                self.reading.about = None;
+                self.reading.listed = false;
+                self.reading.planned = !self.reading.planned;
             }
             Spot::Work(id) => {
                 self.reading.listed = false;
@@ -777,33 +890,70 @@ impl Talk {
         if let Some(rail) = rail(frame, self.reading.marks.len()) {
             self.paint_rail(frame, p, t, &rail);
         }
-        if frame.strip.height > 0 && !self.reading.works.is_empty() {
-            let r = Rect { height: p.px(STRIP_ROW), ..frame.strip };
-            let lit = hover == Some(Spot::Strip) || self.reading.listed;
+        let (work, plan) = self.strip_parts(frame);
+        // One slab for both parts side by side, a hairline between them.
+        let slab = |p: &mut Paint<'_, '_>, r: Rect| {
             p.fill(Rect { x: r.x - 1, y: r.y - 1, width: r.width + 2, height: r.height + 2 }, 10., c.edge);
             p.fill(r, 10., tint(super::view::composer_face(t), 0xff));
-            if lit {
+        };
+        match (work, plan) {
+            (Some(w), Some(l)) if w.y == l.y => {
+                slab(p, Rect { width: l.x + l.width - w.x, ..w });
+                p.fill(Rect { x: l.x, y: l.y + p.px(7.), width: p.px(1.).max(1), height: l.height - p.px(14.) }, 0., c.edge);
+            }
+            _ => {
+                for r in [work, plan].into_iter().flatten() {
+                    slab(p, r);
+                }
+            }
+        }
+        if let Some(r) = work {
+            if hover == Some(Spot::Strip) || self.reading.listed {
                 p.fill(r, 10., c.hover);
             }
             let icon = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
             p.sized(icon, Icon::Spinner(spin), 14., t.accent());
             let said = counted(&self.reading.works);
             let x = icon.x + p.px(24.);
-            p.text(Rect { x, width: r.width - p.px(120.), ..r }, &said, Style::Tab, Align::Start, c.label);
+            let right = r.x + r.width - p.px(30.);
+            p.text(Rect { x, width: (right - x).max(0), ..r }, &said, Style::Tab, Align::Start, c.label);
+            let mut x = x + p.px(Style::Tab.wide(&said) + 8.);
             let now = crate::chat::js::now_ms();
             if let Some(since) = self.reading.works.iter().filter_map(|w| w.since).reduce(f64::min).filter(|s| now - s >= 1000.) {
-                let x = x + p.px(Style::Tab.wide(&said) + 8.);
-                p.text(Rect { x, width: r.x + r.width - x - p.px(60.), ..r }, &took(now - since), Style::Note, Align::Start, c.tertiary);
+                let time = took(now - since);
+                p.text(Rect { x, width: (right - x).max(0), ..r }, &time, Style::Note, Align::Start, c.tertiary);
+                x += p.px(Style::Note.wide(&time) + 8.);
             }
             if self.reading.works.iter().any(|w| w.asks) {
                 let words = "Asks you";
                 let wide = p.px(Style::Note.wide(words) + 16.);
-                let badge = Rect { x: r.x + r.width - p.px(34.) - wide, y: r.y + (r.height - p.px(20.)) / 2, width: wide, height: p.px(20.) };
-                p.fill(badge, 10., tint(c.status[2], 0x30));
-                p.text(badge, words, Style::Note, Align::Center, c.status[2]);
+                if x + wide <= right {
+                    let badge = Rect { x: right - wide, y: r.y + (r.height - p.px(20.)) / 2, width: wide, height: p.px(20.) };
+                    p.fill(badge, 10., tint(c.status[2], 0x30));
+                    p.text(badge, words, Style::Note, Align::Center, c.status[2]);
+                }
             }
             let chevron = Rect { x: r.x + r.width - p.px(26.), y: icon.y, width: p.px(16.), height: p.px(16.) };
             p.sized(chevron, if self.reading.listed { Icon::Down } else { Icon::Up }, 12., c.tertiary);
+        }
+        if let (Some(r), Some(plan)) = (plan, &self.reading.plan) {
+            if hover == Some(Spot::Plan) || self.reading.planned {
+                p.fill(r, 10., c.hover);
+            }
+            let icon = Rect { x: r.x + p.px(12.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+            if plan.done() {
+                p.sized(icon, Icon::Complete, 14., c.tertiary);
+            } else {
+                p.sized(icon, Icon::Spinner(spin), 14., t.accent());
+            }
+            let count = plan.count();
+            let cw = p.px(Style::Figure.wide(&count) + 2.);
+            let right = r.x + r.width - p.px(30.);
+            let x = icon.x + p.px(24.);
+            p.text(Rect { x, width: (right - cw - p.px(10.) - x).max(0), ..r }, plan.words(), Style::Tab, Align::Start, c.label);
+            p.text(Rect { x: right - cw, width: cw, ..r }, &count, Style::Figure, Align::Start, c.tertiary);
+            let chevron = Rect { x: r.x + r.width - p.px(26.), y: icon.y, width: p.px(16.), height: p.px(16.) };
+            p.sized(chevron, if self.reading.planned { Icon::Down } else { Icon::Up }, 12., c.tertiary);
         }
     }
 
@@ -819,9 +969,8 @@ impl Talk {
             let near = hovered.map(|h| h.abs_diff(k));
             let wide = MARK_WIDE * match near {
                 Some(0) => 1.,
-                Some(1) => 0.667,
-                Some(2) => 0.417,
-                _ => 0.5,
+                Some(1) => 0.8,
+                _ => 0.6,
             };
             let in_view = said.iter().any(|s| s.y >= from - 4. && s.y <= to);
             let asked = said.iter().any(|s| s.asked);
@@ -829,9 +978,9 @@ impl Talk {
                 (true, ..) => tint(c.status[2], if near == Some(0) || in_view { 0xff } else { 0xb0 }),
                 (_, Some(0), _) => tint(c.label, 0xe0),
                 (_, _, true) => tint(c.label, 0x90),
-                _ => tint(c.label, 0x40),
+                _ => tint(c.label, 0x66),
             };
-            let height = if asked { p.px(3.) } else { p.px(2.) };
+            let height = if asked { p.px(3.5) } else { p.px(2.5) };
             let width = p.px(wide);
             p.fill(Rect { x: rail.rect.x + rail.rect.width - width, y: y - height / 2, width, height }, 1., color);
         }
@@ -894,6 +1043,18 @@ impl Talk {
                     p.fill(*stop, 12., tint(c.label, if lit { 0x26 } else { 0x14 }));
                     p.text(*stop, "Stop", Style::Note, Align::Center, c.label);
                 }
+            }
+        }
+        if let (Some((card, rows)), Some(plan)) = (self.plan_place(frame), &self.reading.plan) {
+            card::small(card, 12., scale, t, p.marks);
+            for (row, (words, state)) in rows.iter().zip(&plan.steps) {
+                let icon = Rect { x: row.x, y: row.y + (row.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
+                match state.as_str() {
+                    "done" => p.sized(icon, Icon::Complete, 15., c.tertiary),
+                    "doing" => p.sized(icon, Icon::Spinner(spin), 15., t.accent()),
+                    _ => p.sized(icon, Icon::Dot, 15., c.tertiary),
+                }
+                p.text(Rect { x: row.x + p.px(26.), width: row.width - p.px(26.), ..*row }, words, Style::Quiet, Align::Start, if state == "done" { c.tertiary } else { c.label });
             }
         }
         let lines = if self.reading.about.is_some() { self.about_lines() } else { Vec::new() };
@@ -1053,9 +1214,17 @@ impl Talk {
                 let _ = writeln!(out, "talk-mark {}/{first} {} {} {} {} {words}{asked}", said.id, rail.rect.x, y - frame.px(3.), rail.rect.width, frame.px(6.));
             }
         }
-        if frame.strip.height > 0 {
-            let r = frame.strip;
-            let _ = writeln!(out, "talk-strip {id} {} {} {} {} {}{}", r.x, r.y, r.width, frame.px(STRIP_ROW), counted(&self.reading.works), if self.reading.listed { " open" } else { "" });
+        let (work, plan) = self.strip_parts(frame);
+        if let Some(r) = work {
+            let _ = writeln!(out, "talk-strip {id} {} {} {} {} {}{}", r.x, r.y, r.width, r.height, counted(&self.reading.works), if self.reading.listed { " open" } else { "" });
+        }
+        if let (Some(r), Some(plan)) = (plan, &self.reading.plan) {
+            let _ = writeln!(out, "talk-plan {id} {} {} {} {} {} · {}{}", r.x, r.y, r.width, r.height, plan.words(), plan.count(), if self.reading.planned { " open" } else { "" });
+        }
+        if let (Some((_, rows)), Some(plan)) = (self.plan_place(frame), &self.reading.plan) {
+            for (k, (row, (words, state))) in rows.iter().zip(&plan.steps).enumerate() {
+                let _ = writeln!(out, "talk-plan-step {id}/{} {} {} {} {} {state} {words}", k + 1, row.x, row.y, row.width, row.height);
+            }
         }
         if let Some((_, rows, all)) = self.list_place(frame) {
             if let Some(a) = all {
@@ -1095,7 +1264,7 @@ impl Talk {
         if !self.reading.card_open() {
             return false;
         }
-        let inside = matches!(hit, Some(super::view::Hit::Read(spot)) if spot.in_card() || *spot == Spot::Strip || *spot == Spot::Title);
+        let inside = matches!(hit, Some(super::view::Hit::Read(spot)) if spot.in_card() || matches!(spot, Spot::Strip | Spot::Plan | Spot::Title));
         if inside {
             return false;
         }

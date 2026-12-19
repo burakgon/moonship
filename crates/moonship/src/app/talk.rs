@@ -90,7 +90,7 @@ impl Talks {
 
     /// Where a chat's parts are in its Pane, its foot as high as it needs.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
-        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), talk.reading.strip_height())
+        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), |width| talk.reading.strip_height(width))
     }
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
