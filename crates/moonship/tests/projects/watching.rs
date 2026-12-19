@@ -152,9 +152,9 @@ esac
 
 /// A turn of the agent's chat begins while the watcher reads a failed
 /// check's log, as when the person sends something meanwhile: what the
-/// watcher tells waits in the conversation under its own name, nothing goes
-/// into the turn under way, and the page says where the words are. They
-/// go once the turn is over.
+/// watcher tells waits in the conversation under its own name, where the
+/// person sees it, nothing goes into the turn under way, and the page holds
+/// no note of it. The words go once the turn is over.
 #[test]
 fn what_the_watcher_tells_during_a_turn_waits_in_the_conversation_and_nothing_is_steered_into_it() {
     let host = Host::new();
@@ -228,12 +228,14 @@ esac
     assert!(words.contains(r#""by":"Pull requests""#) && words.contains(r#""state":"waiting""#), "{words}");
     // Nothing went into the turn under way.
     assert!(!log().contains("steer") && !log().contains("Checks failed"), "{}", log());
-    // Told: in the conversation, where the page says they are, with no
-    // notification that the agent was not told.
+    // Told, as words in the conversation are: no note on the page, which
+    // would hand them over again, and no notification that the agent was
+    // not told.
     let after = std::fs::read_to_string(&note).unwrap();
-    let why = format!("Waiting in the agent's conversation: Claude Code in Terminal {terminal} is working. It is sent once it can take it.");
-    assert!(after.contains(r#""told":["checks:0123456789abcdef0123456789abcdef01234567:"#) && after.contains(&format!(r#""untold":"{why}""#)), "{after}");
+    assert!(after.contains(r#""told":["checks:0123456789abcdef0123456789abcdef01234567:"#) && after.contains(r#""untold":"""#), "{after}");
     assert!(after.contains(r#""missed":[]"#), "{after}");
+    let page = host.ok(&["projects", "pulls"]);
+    assert!(!page.contains("Waiting in") && !page.contains("not told"), "{page}");
     assert!(!host.ok(&["notifications"]).contains("not told"));
     // Words sent into the turn end it; the watcher's go after it.
     host.ok(&["chat", "send", &terminal, "now go on"]);

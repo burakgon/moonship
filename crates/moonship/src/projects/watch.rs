@@ -191,9 +191,10 @@ fn look() {
         let mut first = false;
         Note::change(&open.id, |note| {
             match &told {
-                // In the conversation, waiting there or not: told. The
-                // person sees the words there, and Don't Send is theirs.
-                Told::Yes | Told::Waiting(_) | Told::Unknown => {
+                // In the conversation, waiting there or not: told, with no
+                // note. The person sees the words there, under the
+                // watcher's name, and Don't Send is theirs.
+                Told::Yes | Told::Unknown => {
                     note.told.extend(keys);
                     let keep = note.told.len().saturating_sub(20);
                     note.told.drain(..keep);
@@ -201,8 +202,6 @@ fn look() {
                     note.missed.clear();
                     note.untold = match &told {
                         Told::Unknown => UNKNOWN.into(),
-                        Told::Waiting(why) if why.is_empty() => format!("{WAITING}."),
-                        Told::Waiting(why) => format!("{WAITING}: {why}"),
                         _ => String::new(),
                     };
                 }
@@ -223,10 +222,6 @@ fn look() {
 /// What the note says where the agent's chat took the message but did not
 /// answer in time: it may have heard, so it is not said again.
 const UNKNOWN: &str = "The agent may not have heard: its chat did not answer in time, and Moonship does not send anything twice.";
-
-/// What the note says where the words wait in the agent's conversation,
-/// before why, as its chat said it: where they are, never "not told".
-const WAITING: &str = "Waiting in the agent's conversation";
 
 /// A change, into the bell's list of this computer, which every window
 /// and phone rings as the person's settings say (`crate::notifications`);
@@ -328,11 +323,10 @@ fn waiting(page: &Page, note: &Note, everyone: bool) -> Vec<String> {
 
 /// What came of telling an agent.
 enum Told {
+    /// The words are in the agent's conversation: the agent has them, or
+    /// they wait there under the watcher's name, where the person sees why
+    /// and may take them back, and go by themselves once it can take them.
     Yes,
-    /// The words are in the agent's conversation, where the person sees
-    /// them with the watcher's name, and go by themselves once the agent can
-    /// take them: why they wait, as the chat said it.
-    Waiting(String),
     /// Its chat did not answer in time: it may have heard, so it is not
     /// said again.
     Unknown,
@@ -404,8 +398,7 @@ fn told(line: &str) -> Option<Told> {
     let line = line.trim_end_matches(['\n', '\r']);
     let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
     match word {
-        "sent" => Some(Told::Yes),
-        "waiting" => Some(Told::Waiting(rest.split_once(' ').map_or("", |(_, why)| why).trim().to_owned())),
+        "sent" | "waiting" => Some(Told::Yes),
         "refused" => Some(Told::No(rest.trim().to_owned())),
         _ => None,
     }
