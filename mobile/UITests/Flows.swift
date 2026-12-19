@@ -6040,7 +6040,13 @@ final class Flows: XCTestCase {
                 // A row says its icon, its name and its line: "›_, orbit sh, Idle".
                 let row = app.descendants(matching: .any).matching(NSPredicate(
                     format: "identifier BEGINSWITH 'tabs-row-' AND (label == %@ OR label ENDSWITH %@)", name, " " + name)).firstMatch
-                if row.waitForExistence(timeout: 8) {
+                // The idle tabs stand further down the sheet: up it goes until one is seen.
+                let sheet = element("workspace-tabs-sheet")
+                for _ in 0..<4 where !row.waitForExistence(timeout: 3) {
+                    if sheet.exists { sheet.swipeUp() } else { app.swipeUp() }
+                }
+                if row.exists {
+                    if !row.isHittable { app.swipeUp() }
                     row.tap()
                 } else {
                     print("MEASURE tabs sheet rows: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs-row-'")).allElementsBoundByIndex.map(\.label))")
