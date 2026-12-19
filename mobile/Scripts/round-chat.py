@@ -8,6 +8,9 @@
   limit FILE     a conversation whose plan ran out: the five-hour limit
                  until 40 minutes from now
   behind FILE    a message that waits to be written, with why
+  cut FILE       a turn a message sent into it cut short: its answer stops
+                 where the message came, its fold says so, and the message
+                 begins a turn of its own
   transcripts HOME FOLDER
                  three past conversations of a project, as Claude Code writes
                  them under HOME/.claude/projects, for the New Workspace's band
@@ -207,6 +210,34 @@ def behind():
     ]
 
 
+def cut():
+    """As the Core tells a turn Claude Code took a message sent into up as a
+    turn of its own (0.29): the turn stopped `by` the message, a note where
+    it was cut, and the message at rest after it."""
+    return [
+        {"agent": "claude", "name": "Claude Code", "session": "c41d9e27-stand-in"},
+        {"after": 0, "state": {
+            "options": [MODEL, MODES],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
+            "context": {"used": 56000, "of": 200000},
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Write the notes for the cover screen", "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -420000, "ms": 41000, "end": "stopped", "by": "message"},
+            {"id": "s1", "kind": "step", "turn": "t1", "verb": "read", "title": "Read", "what": "docs/cover.md",
+             "state": "done", "ms": 300},
+            {"id": "x1", "kind": "text", "turn": "t1", "text": "The cover screen keeps the list, the chat and"},
+            {"id": "cut-t1", "kind": "note", "turn": "t1", "tone": "plain", "of": "cut",
+             "text": "Cut short by the message you sent."},
+            {"id": "u2", "kind": "user", "text": "Start with the bar above the keyboard", "state": "sent"},
+            {"id": "t2", "kind": "turn", "began": -370000, "ms": 52000, "end": "done"},
+            {"id": "x2", "kind": "text", "turn": "t2",
+             "text": "The bar above the keyboard keeps every key in sight on the cover, the direction key too."},
+        ]},
+    ]
+
+
 PAST = [
     ("4b1d6a52-0f3e-4c3a-9d6b-1e2f3a4b5c6d", "Fold the field's row on the cover screen", "Cover screen field"),
     ("8e2c7f10-5a6b-4d3c-8e9f-0a1b2c3d4e5f", "Measure how many chat lines the cover shows", "Chat lines on the cover"),
@@ -241,6 +272,6 @@ if __name__ == "__main__":
         transcripts(sys.argv[2], sys.argv[3])
         sys.exit(0)
     which, path = sys.argv[1], sys.argv[2]
-    lines = {"waiting": waiting, "limit": limit, "behind": behind}[which]()
+    lines = {"waiting": waiting, "limit": limit, "behind": behind, "cut": cut}[which]()
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(json.dumps(line) for line in lines) + "\n")

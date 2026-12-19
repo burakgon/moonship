@@ -5703,7 +5703,7 @@ final class Flows: XCTestCase {
         }
         // A Duo's cover keeps a bar's buttons in its side bar, outside the
         // navigation bar.
-        for name in ["Close", "Cancel", "Done"] {
+        for name in ["Close", "Cancel", "Done", "Kapat", "Vazgeç", "Bitti"] {
             let found = app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex
             if let close = found.last(where: { $0.isHittable }) {
                 close.tap()
@@ -6158,14 +6158,17 @@ final class Flows: XCTestCase {
     /// marks, filters and bell; a chat at work, its panels, its queue, what
     /// it may do, going back; a plan that ran out; a project's actions.
     /// MS_TEST_PARTS (list, chat, work, terminal; all by default) names the
-    /// parts.
+    /// parts; those of 2b are tasks (MS_TEST_TASKS=1), issues and pull
+    /// (MS_TEST_GH=lab), cut and behind. MS_TEST_TURKISH=1 shows them in
+    /// Turkish.
     func testThePhonesOf029InPictures() throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_CHAT_PLAY"] == "round" else {
             throw XCTSkip("Use MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round MS_TEST_STAND_INS=1.")
         }
         let parts = Set((environment["MS_TEST_PARTS"] ?? "list,chat,work,terminal").components(separatedBy: ","))
-        try start(list: true)
+        let turkish = environment["MS_TEST_TURKISH"] == "1"
+        try start(turkish: turkish, list: true)
         continueAfterFailure = true
         let orbit = app.buttons["workspace-row-orbit"].firstMatch
         XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
@@ -6174,6 +6177,127 @@ final class Flows: XCTestCase {
         if parts.contains("chat") { chatPictures() }
         if parts.contains("work") { workPictures() }
         if parts.contains("terminal") { terminalPictures() }
+        if parts.contains("tasks") { taskPictures(turkish ? ", Turkish" : "") }
+        if parts.contains("issues") { issuePictures() }
+        if parts.contains("pull") { pullPictures(turkish ? ", Turkish" : "") }
+        if parts.contains("cut") { cutPictures() }
+        if parts.contains("behind") { behindPictures(turkish ? ", Turkish" : "") }
+    }
+
+    /// Scheduled Tasks (2b): every task of the computer with its next run
+    /// and last result; a task's page with its schedule, its limits and its
+    /// history, a run its plan stopped among them.
+    private func taskPictures(_ said: String) {
+        backToList()
+        let tasks = app.buttons["list-tasks"].firstMatch
+        guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
+        tasks.tap()
+        let nightly = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'task-' AND label CONTAINS 'Nightly tests'")
+        ).firstMatch
+        guard nightly.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
+        sleep(2)
+        capture("Scheduled tasks" + said, fold: false)
+        nightly.tap()
+        let page = element("task-page")
+        XCTAssertTrue(page.waitForExistence(timeout: 10), app.debugDescription)
+        // Its history and what it runs with come in after the page.
+        sleep(4)
+        capture("A task" + said, fold: false)
+        for _ in 0..<2 { page.swipeUp() }
+        sleep(1)
+        capture("A task's history" + said, fold: false)
+        putAway()
+        if element("tasks-page").exists { putAway() }
+    }
+
+    /// Issues (2b), of shop: its list, and an issue's page with its words,
+    /// its comments and Start a Workspace. GitHub is the lab's stand-in.
+    private func issuePictures() {
+        guard openWorkspace("workspace-row-shop") else { return }
+        guard let issues = menuItem("workspace-issues", "Issues") else { return XCTFail(app.debugDescription) }
+        issues.tap()
+        let row = app.descendants(matching: .any)["issue-41"].firstMatch
+        guard row.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
+        sleep(2)
+        capture("Issues", fold: false)
+        row.tap()
+        let page = element("issue-page")
+        XCTAssertTrue(page.waitForExistence(timeout: 15), app.debugDescription)
+        sleep(3)
+        capture("An issue", fold: false)
+        for _ in 0..<2 { page.swipeUp() }
+        sleep(1)
+        capture("An issue, its comments", fold: false)
+        putAway()
+        if element("issues-page").exists { putAway() }
+    }
+
+    /// The pull request of shop's branch from its Changes (2b): a check that
+    /// failed and a reviewer's question.
+    private func pullPictures(_ said: String) {
+        guard openWorkspace("workspace-row-shop") else { return }
+        guard openChanges() else { return XCTFail(app.debugDescription) }
+        let line = app.buttons["changes-pull-request"].firstMatch
+        guard line.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
+        sleep(2)
+        capture("Changes, a pull request" + said, fold: false)
+        line.tap()
+        let page = element("pull-page")
+        XCTAssertTrue(page.waitForExistence(timeout: 15), app.debugDescription)
+        sleep(4)
+        capture("The pull request page" + said, fold: false)
+        for _ in 0..<2 { page.swipeUp() }
+        sleep(1)
+        capture("The pull request page, further" + said, fold: false)
+        putAway()
+    }
+
+    /// A turn a message sent into it cut short (2b): its fold says so.
+    private func cutPictures() {
+        openPlayed("Cover notes")
+        keyboardDown()
+        toEnd()
+        XCTAssertTrue(said("Cut short").waitForExistence(timeout: 15), app.debugDescription)
+        sleep(1)
+        capture("A turn cut short by a message", fold: false)
+    }
+
+    /// A message that waits to be written, with why.
+    private func behindPictures(_ said: String) {
+        openPlayed("Waits to be written")
+        keyboardDown()
+        toEnd()
+        XCTAssertTrue(element("chat-message-waits").waitForExistence(timeout: 15), app.debugDescription)
+        sleep(1)
+        capture("A message that waits to be written" + said, fold: false)
+    }
+
+    /// A workspace of the list in front, its tabs in sight.
+    private func openWorkspace(_ id: String) -> Bool {
+        backToList()
+        let row = app.buttons[id].firstMatch
+        guard row.waitForExistence(timeout: 8) else {
+            XCTFail(app.debugDescription)
+            return false
+        }
+        row.tap()
+        _ = element("workspace-tabs").waitForExistence(timeout: 10)
+        sleep(2)
+        return true
+    }
+
+    /// Changes of the workspace in front, by its pill or its button.
+    private func openChanges() -> Bool {
+        let pills = app.buttons.matching(identifier: "changes-pill")
+        _ = pills.firstMatch.waitForExistence(timeout: 10)
+        let window = app.windows.firstMatch.frame
+        guard
+            let pill = pills.allElementsBoundByIndex.first(where: { $0.isHittable })
+                ?? pills.allElementsBoundByIndex.first(where: { !$0.frame.isEmpty && window.contains($0.frame) })
+        else { return false }
+        pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        return true
     }
 
     /// A plain Terminal with the keyboard up: the bar above the keyboard
@@ -6283,6 +6407,16 @@ final class Flows: XCTestCase {
             }
         }
         backToList()
+        // A conversation its plan stopped, in its row.
+        let stopped = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'agent-row-' AND label CONTAINS 'Plan ran out'")
+        ).firstMatch
+        if stopped.waitForExistence(timeout: 4) {
+            for _ in 0..<4 where !stopped.isHittable { app.swipeUp() }
+            sleep(1)
+            capture("List, a plan's stop", fold: false)
+            for _ in 0..<4 { app.swipeDown() }
+        }
         let bell = app.buttons["list-bell"].firstMatch
         if bell.waitForExistence(timeout: 4) {
             bell.tap()
@@ -6585,6 +6719,15 @@ final class Flows: XCTestCase {
             pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             sleep(3)
             capture("Changes", fold: false)
+            putAway()
+        }
+        // A repository with no remote and nothing to commit (2b): Commit is
+        // off, and says why; a pill shows only where there is something.
+        if openWorkspace("workspace-row-atlas"), openChanges() {
+            if element("next-step-off").waitForExistence(timeout: 10) {
+                sleep(1)
+                capture("Changes, no remote", fold: false)
+            }
             putAway()
         }
         showList()
