@@ -3,7 +3,7 @@
 use crate::review::Patch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub enum Kind {
     Hunk,
     Add,
     Remove,
@@ -12,7 +12,7 @@ pub(super) enum Kind {
 }
 
 #[derive(Debug)]
-pub(super) struct Line {
+pub struct Line {
     pub kind: Kind,
     pub old: Option<u32>,
     pub new: Option<u32>,
@@ -39,7 +39,7 @@ impl Line {
 }
 
 #[derive(Debug)]
-pub(super) struct Diff {
+pub struct Diff {
     pub patch: Patch,
     pub lines: Vec<Line>,
     pub plus: usize,
@@ -220,34 +220,44 @@ pub(super) struct Row {
     pub to: usize,
 }
 
-pub(super) fn wrap(lines: &[Line], width: usize) -> Vec<Row> {
+/// Rows of lines `width` cells wide. Broken, a line breaks after its last
+/// space that fits, and only where it has none in the row, in a word; not
+/// broken, a line is one row however long it is.
+pub(super) fn wrap(lines: &[Line], width: usize, broken: bool) -> Vec<Row> {
     let width = width.max(2);
     let mut rows = Vec::with_capacity(lines.len());
     for (line, part) in lines.iter().enumerate() {
-        if part.kind == Kind::Hunk {
+        if part.kind == Kind::Hunk || !broken {
             rows.push(Row { line, from: 0, to: part.text.len() });
             continue;
         }
+        // The row begins at `start`; `space` is the end of its last space.
         let (mut start, mut n, mut cells) = (0, 0, 0);
+        let mut space: Option<(usize, usize)> = None;
         for segment in vt::graphemes(&part.text) {
             let w = vt::cluster_width(segment).max(1);
             if cells + w > width {
-                rows.push(Row {
-                    line,
-                    from: start,
-                    to: n,
-                });
-                start = n;
-                cells = 0;
+                match space.filter(|&(at, _)| at > start) {
+                    Some((at, before)) => {
+                        rows.push(Row { line, from: start, to: at });
+                        start = at;
+                        cells -= before;
+                    }
+                    None => {
+                        rows.push(Row { line, from: start, to: n });
+                        start = n;
+                        cells = 0;
+                    }
+                }
+                space = None;
             }
             cells += w;
             n += segment.len();
+            if segment == " " || segment == "\t" {
+                space = Some((n, cells));
+            }
         }
-        rows.push(Row {
-            line,
-            from: start,
-            to: n,
-        });
+        rows.push(Row { line, from: start, to: n });
     }
     rows
 }
@@ -269,10 +279,16 @@ mod tests {
         assert_eq!((diff.plus, diff.minus, diff.digits()), (2, 2, 2));
         assert_eq!((diff.lines[1].old, diff.lines[3].new, diff.lines[6].new), (Some(3), Some(4), Some(18)));
         assert_eq!((diff.lines[0].heading(), diff.lines[4].heading()), ("fn main() {", ""));
-        let rows = wrap(&diff.lines, 5);
+        let rows = wrap(&diff.lines, 5, true);
         let combined = rows.iter().filter(|r| r.line == 2).map(|r| &diff.lines[2].text[r.from..r.to]).collect::<String>();
         assert_eq!(combined, "new 你好 ✏️");
         assert!(!visible("x\u{202e}\n").contains('\u{202e}'));
+        // Broken at a space, never in a word that has room on the next row.
+        let words = diff("@@ -1 +1 @@\n+the orbits of moons\n");
+        let rows = wrap(&words.lines, 12, true);
+        let parts: Vec<&str> = rows.iter().filter(|r| r.line == 1).map(|r| &words.lines[1].text[r.from..r.to]).collect();
+        assert_eq!(parts, ["the orbits ", "of moons"]);
+        assert_eq!(wrap(&words.lines, 12, false).len(), 2);
     }
 
     #[test]

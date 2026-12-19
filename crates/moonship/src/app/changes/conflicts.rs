@@ -1,0 +1,1198 @@
+//! The conflict view of a paused merge, rebase, cherry-pick or revert: each
+//! file in conflict with its blocks, each block with Take ours, Take theirs,
+//! Take both, or lines typed in and marked resolved; a block resolved folds
+//! to a line that says what was done, with Undo. A file is resolved once no
+//! block is left in it. Its text is read and written through the Core of
+//! the computer it is on, each write only over the text that was read.
+use super::{Connection, Home, scene::{bottom, cut, end}};
+use crate::app::{
+    card::{Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    look::{self, Kind as Look, State},
+    multiline,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    theme::Theme,
+};
+use crate::review::{self, Answer, Ask, Call, File};
+use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
+use std::fmt::Write as _;
+use std::sync::{Arc, mpsc};
+
+/// How a block was resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum How {
+    Ours,
+    Theirs,
+    Both,
+    Written(String),
+}
+
+impl How {
+    fn words(&self) -> &'static str {
+        match self {
+            How::Ours => "took ours",
+            How::Theirs => "took theirs",
+            How::Both => "took both",
+            How::Written(_) => "written by you",
+        }
+    }
+}
+
+/// A piece of a file in conflict: text both sides agree on, or a block.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Segment {
+    Plain(String),
+    Block(Block),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Block {
+    /// The block as Git wrote it, markers and all.
+    pub original: String,
+    pub ours: String,
+    pub theirs: String,
+    pub resolved: Option<How>,
+}
+
+impl Block {
+    fn result(&self) -> String {
+        match &self.resolved {
+            None => self.original.clone(),
+            Some(How::Ours) => self.ours.clone(),
+            Some(How::Theirs) => self.theirs.clone(),
+            Some(How::Both) => format!("{}{}", self.ours, self.theirs),
+            Some(How::Written(text)) => text.clone(),
+        }
+    }
+}
+
+/// Whether a line is a marker of `mark` repeated seven times, alone or
+/// followed by a space and a name.
+fn marker(line: &str, mark: char) -> bool {
+    let body = line.strip_suffix('\n').unwrap_or(line);
+    let count = body.chars().take_while(|c| *c == mark).count();
+    count == 7 && (body.len() == 7 || body[7..].starts_with(' '))
+}
+
+/// A file's text cut into what both agree on and its blocks. A block that
+/// does not end, or a line that only looks like a marker, is left as text.
+pub(super) fn parse(text: &str) -> Vec<Segment> {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut segments = Vec::new();
+    let mut plain = String::new();
+    let mut at = 0;
+    while at < lines.len() {
+        if marker(lines[at], '<') {
+            // Ours, then perhaps the base, then theirs, then the end.
+            let (mut ours, mut theirs) = (String::new(), String::new());
+            let mut part = 0;
+            let mut end = None;
+            for (n, line) in lines.iter().enumerate().skip(at + 1) {
+                if marker(line, '<') {
+                    break;
+                }
+                match part {
+                    0 if marker(line, '|') => part = 1,
+                    0 | 1 if marker(line, '=') => part = 2,
+                    0 => ours.push_str(line),
+                    1 => {}
+                    2 if marker(line, '>') => {
+                        end = Some(n);
+                        break;
+                    }
+                    _ => theirs.push_str(line),
+                }
+            }
+            if let Some(end) = end {
+                if !plain.is_empty() {
+                    segments.push(Segment::Plain(std::mem::take(&mut plain)));
+                }
+                segments.push(Segment::Block(Block { original: lines[at..=end].concat(), ours, theirs, resolved: None }));
+                at = end + 1;
+                continue;
+            }
+        }
+        plain.push_str(lines[at]);
+        at += 1;
+    }
+    if !plain.is_empty() {
+        segments.push(Segment::Plain(plain));
+    }
+    segments
+}
+
+/// The file's text with each block as it is resolved, or as Git wrote it.
+pub(super) fn render(segments: &[Segment]) -> String {
+    segments.iter().map(|segment| match segment {
+        Segment::Plain(text) => text.clone(),
+        Segment::Block(block) => block.result(),
+    }).collect()
+}
+
+/// What the two sides did to a file in conflict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    BothChanged,
+    /// The other side deleted it; this one changed it.
+    DeletedThere,
+    /// This side deleted it; the other changed it.
+    DeletedHere,
+    BothDeleted,
+}
+
+/// A file in conflict as the panel tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToldFile {
+    pub path: String,
+    pub kind: Kind,
+    /// Settled already: how, in the panel's words, and whether Undo can put
+    /// it back.
+    pub settled: Option<(String, bool)>,
+}
+
+/// The paused operation as the panel tells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Told {
+    /// What it does now, as the panel says it: "Merging origin/main".
+    pub doing: String,
+    /// What the tab is called: "Merge of origin/main".
+    pub title: String,
+    /// The step that ends it: "Continue merge".
+    pub continues: String,
+    pub ours: String,
+    pub theirs: String,
+    pub files: Vec<ToldFile>,
+    pub agent: Option<String>,
+}
+
+/// What the window does for the view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// A file is settled as a whole: `ours`, `theirs`, `keep`, `delete`,
+    /// `undo`; or marked resolved, no block being left in it.
+    Settle { path: String, how: &'static str },
+    Resolved(String),
+    Continue,
+}
+
+pub(super) enum Done {
+    Stay,
+    Close,
+    Step(Step),
+    Ask(String),
+    File(String),
+}
+
+enum Read {
+    Waiting,
+    Text { segments: Vec<Segment>, revision: [u8; 32] },
+    /// Why it cannot be merged by blocks.
+    Not(&'static str),
+}
+
+struct Conflicted {
+    told: ToldFile,
+    read: Read,
+    /// A write on its way, and what the text will be.
+    writing: bool,
+    problem: Option<&'static str>,
+}
+
+impl Conflicted {
+    fn blocks(&self) -> impl Iterator<Item = &Block> {
+        let segments: &[Segment] = match &self.read {
+            Read::Text { segments, .. } => segments,
+            _ => &[],
+        };
+        segments.iter().filter_map(|segment| match segment {
+            Segment::Block(block) => Some(block),
+            Segment::Plain(_) => None,
+        })
+    }
+
+    /// Blocks left, of how many.
+    fn left(&self) -> (usize, usize) {
+        if self.told.settled.is_some() {
+            let all = self.blocks().count().max(1);
+            return (0, all);
+        }
+        match &self.read {
+            Read::Text { .. } => (self.blocks().filter(|block| block.resolved.is_none()).count(), self.blocks().count()),
+            _ => (1, 1),
+        }
+    }
+}
+
+enum Came {
+    Read(String, Result<review::Text, &'static str>),
+    Wrote(String, Result<review::Text, &'static str>),
+    Clean(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    Previous,
+    Next,
+    AskAgent,
+    Continue,
+    File(usize),
+    Open(usize),
+    /// A block: its file, and which block of it.
+    Ours(usize, usize),
+    Theirs(usize, usize),
+    Both(usize, usize),
+    Edit(usize, usize, bool),
+    Mark(usize, usize),
+    Undo(usize, usize),
+    Keep(usize),
+    Delete(usize),
+    WholeOurs(usize),
+    WholeTheirs(usize),
+    UndoFile(usize),
+    Body,
+}
+
+/// Sizes, in points.
+const BAR: f64 = 40.;
+const LIST: f64 = 220.;
+const LINE: f64 = 18.;
+const HEAD: f64 = 34.;
+const DONE: f64 = 34.;
+const ROW: f64 = 26.;
+
+pub struct Merge {
+    told: Told,
+    files: Vec<Conflicted>,
+    /// The file and the block the keys are at.
+    at: (usize, usize),
+    /// A block whose lines are typed in.
+    editing: Option<(usize, usize, multiline::Editor)>,
+    rx: Option<mpsc::Receiver<Came>>,
+    tx: Option<mpsc::Sender<Came>>,
+    clean: Option<usize>,
+    top: f64,
+    hovering: Option<Action>,
+    pressed: Option<Action>,
+    /// What the layout put where, in points from the view's top.
+    heights: std::cell::RefCell<Vec<(usize, Option<usize>, f64)>>,
+    /// Steps for the window, in order.
+    pending: Vec<Step>,
+}
+
+impl Merge {
+    pub fn new(told: Told) -> Self {
+        let files = told.files.iter().cloned().map(|told| Conflicted { told, read: Read::Waiting, writing: false, problem: None }).collect();
+        Merge { told, files, at: (0, 0), editing: None, rx: None, tx: None, clean: None, top: 0., hovering: None, pressed: None, heights: Default::default(), pending: Vec::new() }
+    }
+
+    pub fn title(&self) -> String {
+        self.told.title.clone()
+    }
+
+    /// Reads every file in conflict, and how many merged without one.
+    pub(super) fn start(&mut self, view: View, connection: &Connection, home: &Home, path: Option<String>) {
+        let (tx, rx) = mpsc::channel();
+        (self.tx, self.rx) = (Some(tx), Some(rx));
+        if let Some(path) = path
+            && let Some(at) = self.files.iter().position(|file| file.told.path == path)
+        {
+            self.at = (at, 0);
+        }
+        for at in 0..self.files.len() {
+            self.read(view, connection, home, at);
+        }
+        self.count_clean(view, connection, home);
+    }
+
+    fn sender(&self) -> Option<mpsc::Sender<Came>> {
+        self.tx.clone()
+    }
+
+    fn count_clean(&self, view: View, connection: &Connection, home: &Home) {
+        let (Some(tx), connection, call, wake) = (self.sender(), connection.clone(), home.call.clone(), view.waker()) else { return };
+        let _ = std::thread::Builder::new().name("conflicts-clean".into()).spawn(move || {
+            if let Ok(Answer::Files(list)) = ask(&connection, call) {
+                let clean = list.files.iter().filter(|file| file.status != 'U').count();
+                if tx.send(Came::Clean(clean)).is_ok() {
+                    wake.wake();
+                }
+            }
+        });
+    }
+
+    /// Reads a file's text as it is in the folder.
+    fn read(&mut self, view: View, connection: &Connection, home: &Home, at: usize) {
+        let Some(file) = self.files.get_mut(at) else { return };
+        if file.told.kind != Kind::BothChanged || file.told.settled.is_some() {
+            file.read = Read::Not("");
+            return;
+        }
+        file.read = Read::Waiting;
+        let (Some(tx), connection, call, wake, path) = (self.tx.clone(), connection.clone(), home.call.clone(), view.waker(), file.told.path.clone()) else { return };
+        let _ = std::thread::Builder::new().name("conflicts-read".into()).spawn(move || {
+            let text = chosen(&connection, call, &path, Ask::Text);
+            if tx.send(Came::Read(path, text)).is_ok() {
+                wake.wake();
+            }
+        });
+    }
+
+    /// Writes a file as its blocks now are, over the text that was read.
+    fn write(&mut self, view: View, connection: &Connection, home: &Home, at: usize) {
+        let Some(file) = self.files.get_mut(at) else { return };
+        let Read::Text { segments, revision } = &file.read else { return };
+        let text = render(segments);
+        file.writing = true;
+        file.problem = None;
+        let (Some(tx), connection, call, wake, path, revision) = (self.tx.clone(), connection.clone(), home.call.clone(), view.waker(), file.told.path.clone(), *revision) else { return };
+        let _ = std::thread::Builder::new().name("conflicts-write".into()).spawn(move || {
+            let wrote = chosen(&connection, call, &path, Ask::Write { revision, text: Arc::from(text) });
+            if tx.send(Came::Wrote(path, wrote)).is_ok() {
+                wake.wake();
+            }
+        });
+    }
+
+    /// The panel told the operation again: files settled or gone since.
+    pub(super) fn told(&mut self, view: View, told: Told, connection: &Connection, home: &Home) {
+        if told == self.told {
+            return;
+        }
+        let mut files: Vec<Conflicted> = Vec::new();
+        for one in &told.files {
+            match self.files.iter().position(|file| file.told.path == one.path) {
+                Some(at) => {
+                    let mut file = self.files.remove(at);
+                    let unsettled = file.told.settled.is_some() && one.settled.is_none();
+                    file.told = one.clone();
+                    if unsettled {
+                        file.read = Read::Waiting;
+                    }
+                    files.push(file);
+                }
+                None => files.push(Conflicted { told: one.clone(), read: Read::Waiting, writing: false, problem: None }),
+            }
+        }
+        self.files = files;
+        self.told = told;
+        for at in 0..self.files.len() {
+            if matches!(self.files[at].read, Read::Waiting) {
+                self.read(view, connection, home, at);
+            }
+        }
+        self.at.0 = self.at.0.min(self.files.len().saturating_sub(1));
+        view.request_frame();
+    }
+
+    pub(super) fn renew(&mut self, view: View, connection: &Connection, home: &Home) {
+        for at in 0..self.files.len() {
+            if !self.files[at].writing && self.editing.as_ref().is_none_or(|(f, _, _)| *f != at) {
+                self.read(view, connection, home, at);
+            }
+        }
+    }
+
+    pub(super) fn wake(&mut self, view: View, connection: &Connection, home: &Home) {
+        let mut came = Vec::new();
+        if let Some(rx) = &self.rx {
+            while let Ok(one) = rx.try_recv() {
+                came.push(one);
+            }
+        }
+        for one in came {
+            match one {
+                Came::Clean(count) => self.clean = Some(count),
+                Came::Read(path, text) => {
+                    let Some(file) = self.files.iter_mut().find(|file| file.told.path == path) else { continue };
+                    file.read = match text {
+                        Ok(text) => Read::Text { segments: parse(&text.text), revision: text.revision },
+                        Err(reason) => Read::Not(words(reason)),
+                    };
+                }
+                Came::Wrote(path, wrote) => {
+                    let Some(at) = self.files.iter().position(|file| file.told.path == path) else { continue };
+                    let file = &mut self.files[at];
+                    file.writing = false;
+                    match wrote {
+                        Ok(text) => {
+                            if let Read::Text { revision, .. } = &mut file.read {
+                                *revision = text.revision;
+                            }
+                            // No block left: the file is resolved.
+                            if file.left().0 == 0 && file.blocks().count() > 0 {
+                                self.pending.push(Step::Resolved(path));
+                            }
+                        }
+                        Err(reason) => {
+                            // What was done is not there: the file is read
+                            // again as it is.
+                            file.problem = Some(words(reason));
+                            self.read(view, connection, home, at);
+                        }
+                    }
+                }
+            }
+        }
+        view.request_frame();
+    }
+
+    pub fn typing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    /// Blocks left of each file, of how many, for the panel's rows.
+    #[allow(dead_code, reason = "the changes part's panel rows read the counts so")]
+    pub fn counts(&self) -> Vec<(String, usize, usize)> {
+        self.files.iter().map(|file| {
+            let (left, all) = file.left();
+            (file.told.path.clone(), left, all)
+        }).collect()
+    }
+
+    fn left(&self) -> (usize, usize) {
+        self.files.iter().map(Conflicted::left).fold((0, 0), |(a, b), (c, d)| (a + c, b + d))
+    }
+}
+
+/// A file's text, read or written.
+fn chosen(connection: &Connection, call: Call, path: &str, ask_for: Ask) -> Result<review::Text, &'static str> {
+    let list = match ask(connection, call.clone())? {
+        Answer::Files(list) => list,
+        _ => return Err(super::LOST),
+    };
+    let file: File = list.files.iter().find(|file| file.path == path).cloned().ok_or("This file is not in conflict any more.")?;
+    match ask(connection, call.select(&list, &file).asking(ask_for))? {
+        Answer::Text(text) => Ok(text),
+        _ => Err(super::LOST),
+    }
+}
+
+fn ask(connection: &Connection, call: Call) -> Result<Answer, &'static str> {
+    if connection.stale() || connection.retired() {
+        return Err(super::LOST);
+    }
+    review::run(connection.stream(false).map_err(|_| super::LOST)?, connection.remote(), call)
+}
+
+fn words(reason: &'static str) -> &'static str {
+    if review::older(reason) {
+        "Update Moonship on that computer to resolve blocks here. Each file can still be taken whole from the panel."
+    } else {
+        review::in_words(reason)
+    }
+}
+
+impl Merge {
+    /// The text of a side of a block, line by line.
+    fn lines(text: &str) -> Vec<&str> {
+        text.split_inclusive('\n').map(|line| line.strip_suffix('\n').unwrap_or(line)).collect()
+    }
+
+    /// Where a block begins in its file, as lines from 1, and where it
+    /// ends: as the file is now.
+    fn span(file: &Conflicted, which: usize) -> (usize, usize) {
+        let Read::Text { segments, .. } = &file.read else { return (0, 0) };
+        let mut line = 1;
+        let mut seen = 0;
+        for segment in segments {
+            let text = match segment {
+                Segment::Plain(text) => text.clone(),
+                Segment::Block(block) => block.result(),
+            };
+            let count = text.matches('\n').count() + usize::from(!text.is_empty() && !text.ends_with('\n'));
+            if let Segment::Block(_) = segment {
+                if seen == which {
+                    return (line, line + count.max(1) - 1);
+                }
+                seen += 1;
+            }
+            line += count;
+        }
+        (line, line)
+    }
+
+    fn block_mut(&mut self, at: usize, which: usize) -> Option<&mut Block> {
+        let Read::Text { segments, .. } = &mut self.files.get_mut(at)?.read else { return None };
+        segments.iter_mut().filter_map(|segment| match segment {
+            Segment::Block(block) => Some(block),
+            Segment::Plain(_) => None,
+        }).nth(which)
+    }
+
+    /// Resolves a block, or puts it back, and writes the file.
+    fn resolve(&mut self, view: View, connection: &Connection, home: &Home, at: usize, which: usize, how: Option<How>) {
+        if self.files.get(at).is_some_and(|file| file.writing) {
+            return;
+        }
+        let undo_settled = how.is_none() && self.files.get(at).is_some_and(|file| file.told.settled.is_some());
+        let Some(block) = self.block_mut(at, which) else { return };
+        block.resolved = how;
+        self.editing = None;
+        if undo_settled {
+            // The file was marked resolved: it is in conflict again first.
+            let path = self.files[at].told.path.clone();
+            self.pending.push(Step::Settle { path, how: "undo" });
+        }
+        self.write(view, connection, home, at);
+        self.go_on();
+    }
+
+    /// The next block left, after the one the keys are at.
+    fn go_on(&mut self) {
+        let order = self.order();
+        let here = order.iter().position(|&spot| spot == self.at).unwrap_or(0);
+        if let Some(&next) = order.iter().cycle().skip(here).take(order.len()).find(|&&(f, b)| self.unresolved(f, b)) {
+            self.at = next;
+        }
+    }
+
+    /// Every block, file by file.
+    fn order(&self) -> Vec<(usize, usize)> {
+        self.files.iter().enumerate().flat_map(|(at, file)| {
+            let count = file.blocks().count();
+            if count == 0 { vec![(at, 0)] } else { (0..count).map(|b| (at, b)).collect() }
+        }).collect()
+    }
+
+    fn unresolved(&self, at: usize, which: usize) -> bool {
+        let Some(file) = self.files.get(at) else { return false };
+        if file.told.settled.is_some() {
+            return false;
+        }
+        match &file.read {
+            Read::Text { .. } => file.blocks().nth(which).is_some_and(|block| block.resolved.is_none()),
+            _ => true,
+        }
+    }
+
+    /// The words for an agent: what is left, and only that.
+    fn ask_words(&self) -> String {
+        let mut out = format!("{}: resolve the conflicts that are left, and leave the ones I resolved as they are.\n", self.told.doing);
+        for (at, file) in self.files.iter().enumerate() {
+            if file.told.settled.is_some() {
+                continue;
+            }
+            match (&file.read, file.told.kind) {
+                (Read::Text { .. }, _) => {
+                    for (which, block) in file.blocks().enumerate() {
+                        if block.resolved.is_none() {
+                            let (from, to) = Self::span(file, which);
+                            let _ = writeln!(out, "- {}: conflict {} at lines {from}–{to}", file.told.path, which + 1);
+                        }
+                    }
+                }
+                (_, Kind::DeletedThere) => _ = writeln!(out, "- {}: deleted on {}, changed on {}", file.told.path, self.told.theirs, self.told.ours),
+                (_, Kind::DeletedHere) => _ = writeln!(out, "- {}: deleted on {}, changed on {}", file.told.path, self.told.ours, self.told.theirs),
+                _ => _ = writeln!(out, "- {}", file.told.path),
+            }
+            let _ = at;
+        }
+        out.push_str("Then mark each file resolved with git add. Do not continue or abort the operation: I will.");
+        out
+    }
+}
+
+/// The view's pieces, laid out.
+struct Laid {
+    bar: Rect,
+    list: Option<Rect>,
+    body: Rect,
+}
+
+impl Merge {
+    fn laid(&self, area: Rect, scale: f64) -> Laid {
+        let px = |n: f64| (n * scale).round() as i32;
+        let bar = Rect { height: px(BAR).min(area.height), ..area };
+        let below = Rect { y: bottom(bar), height: (bottom(area) - bottom(bar)).max(0), ..area };
+        let list = (area.width >= px(640.)).then_some(Rect { width: px(LIST), ..below });
+        let body = match list {
+            Some(list) => Rect { x: end(list) + px(10.), width: below.width - list.width - px(20.), ..below },
+            None => Rect { x: below.x + px(10.), width: below.width - px(20.), ..below },
+        };
+        Laid { bar, list, body }
+    }
+
+    pub(super) fn draw(&mut self, view: View, area: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'_>>) {
+        let scene = self.scene(area, scale, theme, keys, false);
+        if let Some(caret) = scene.caret.filter(|_| keys) {
+            view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
+        }
+        marks.extend(scene.marks);
+    }
+
+    pub(super) fn describe(&self, area: Rect, scale: f64, theme: &Theme) -> String {
+        self.scene(area, scale, theme, true, true).words.unwrap_or_default()
+    }
+
+    pub(super) fn scene(&self, area: Rect, scale: f64, theme: &Theme, keys: bool, words: bool) -> MergeScene {
+        let mut scene = MergeScene { words: words.then(String::new), ..MergeScene::default() };
+        let laid = self.laid(area, scale);
+        let mut d = Draw { p: Paint { marks: &mut scene.marks, scale }, theme, hits: &mut scene.hits, words: &mut scene.words, hover: self.hovering };
+        d.p.fill(area, 0., tint(theme.background, 255));
+        d.say(format_args!("merge {}", self.told.title), area, &self.told.doing);
+        scene.caret = self.body(&mut d, laid.body, keys);
+        if let Some(list) = laid.list {
+            self.list(&mut d, list);
+        }
+        self.bar(&mut d, laid.bar);
+        scene
+    }
+
+    fn bar(&self, d: &mut Draw<'_>, bar: Rect) {
+        let c = d.theme.chrome;
+        d.p.fill(bar, 0., tint(d.theme.background, 255));
+        d.p.fill(Rect { y: bottom(bar) - d.px(1.).max(1), height: d.px(1.).max(1), ..bar }, 0., d.theme.edge());
+        let mid = bar.y + bar.height / 2;
+        let high = d.px(26.);
+        let at = |x: i32, width: i32| Rect { x, y: mid - high / 2, width, height: high };
+        let (left, all) = self.left();
+        let mut x = bar.x + d.px(12.);
+        let width = d.wide(Style::Strong, &self.told.doing);
+        d.p.text(Rect { x, width, ..bar }, &self.told.doing, Style::Strong, Align::Start, c.label);
+        x += width + d.px(10.);
+        let (pill, ink, face) = if left == 0 && all > 0 {
+            (format!("All {all} resolved"), c.status[3], tint(c.status[3], 0x24))
+        } else {
+            (format!("{left} of {all} left"), [0xf5, 0xb9, 0x61], tint([0xf0, 0xa0, 0x30], 0x24))
+        };
+        let pw = d.wide(Style::Count, &pill) + d.px(18.);
+        let pill_rect = Rect { x, y: mid - d.px(11.), width: pw, height: d.px(22.) };
+        d.p.fill(pill_rect, 11., face);
+        d.p.text(pill_rect, &pill, Style::Count, Align::Center, ink);
+        d.say(format_args!("merge left"), pill_rect, &pill);
+        let mut right = end(bar) - d.px(10.);
+        if left == 0 && all > 0 {
+            let width = look::button_wide(&self.told.continues, false, d.p.scale);
+            right -= width;
+            d.button(Action::Continue, "continue", at(right, width), &self.told.continues, None, None, Look::Primary);
+            return;
+        }
+        let agent = self.told.agent.as_deref().unwrap_or("the agent");
+        let ask = format!("Ask {agent} to resolve the rest");
+        let width = look::button_wide(&ask, true, d.p.scale);
+        right -= width;
+        d.button(Action::AskAgent, "ask", at(right, width), &ask, Some(Icon::Agent), None, Look::Plain);
+        for (action, what, label, key, icon) in [(Action::Next, "next", "Next", "⌥↓", Icon::Down), (Action::Previous, "previous", "Previous", "⌥↑", Icon::Up)] {
+            let width = look::button_wide(label, true, d.p.scale) + look::caps_wide(&[key], look::Cap::Small, d.p.scale) + d.px(6.);
+            right -= width + d.px(6.);
+            d.button(action, what, at(right, width), label, Some(icon), Some(key), Look::Plain);
+        }
+    }
+
+    fn list(&self, d: &mut Draw<'_>, list: Rect) {
+        let c = d.theme.chrome;
+        d.p.fill(list, 0., tint(d.theme.plane(0), 0xff));
+        d.p.fill(Rect { x: end(list) - d.px(1.).max(1), width: d.px(1.).max(1), ..list }, 0., d.theme.edge());
+        let mut y = list.y + d.px(10.);
+        let groups: [(&str, bool); 2] = [("In conflict", false), ("Resolved", true)];
+        for (title, resolved) in groups {
+            let rows: Vec<usize> = (0..self.files.len()).filter(|&at| (self.files[at].left().0 == 0) == resolved).collect();
+            let head = Rect { x: list.x + d.px(12.), y, width: list.width - d.px(24.), height: d.px(22.) };
+            let tw = d.wide(Style::Strong, title);
+            d.p.text(Rect { width: tw, ..head }, title, Style::Strong, Align::Start, c.label);
+            d.p.text(Rect { x: head.x + tw + d.px(6.), width: d.px(40.), ..head }, &rows.len().to_string(), Style::Message, Align::Start, c.tertiary);
+            y += d.px(26.);
+            for at in rows {
+                let file = &self.files[at];
+                let row = Rect { x: list.x + d.px(6.), y, width: list.width - d.px(12.), height: d.px(ROW) };
+                if self.at.0 == at {
+                    d.p.fill(row, 6., tint(c.label, 0x16));
+                } else if d.hover == Some(Action::File(at)) {
+                    d.p.fill(row, 6., d.theme.over());
+                }
+                let (mark, ink) = if resolved { ("✓", c.status[3]) } else { ("U", c.status[4]) };
+                d.p.text(Rect { x: row.x + d.px(6.), width: d.px(12.), ..row }, mark, Style::Letter, Align::Center, ink);
+                let (left, all) = file.left();
+                let end_words = if resolved {
+                    file.told.settled.as_ref().map(|(how, _)| how.to_lowercase()).unwrap_or_else(|| "resolved".into())
+                } else if all > 1 {
+                    format!("{left} of {all} left")
+                } else {
+                    format!("{left} left")
+                };
+                let ew = d.wide(Style::Message, &end_words);
+                d.p.text(Rect { x: end(row) - ew - d.px(6.), width: ew, ..row }, &end_words, Style::Message, Align::Start, if resolved { c.tertiary } else { [0xf5, 0xb9, 0x61] });
+                let name = file.told.path.rsplit('/').next().unwrap_or(&file.told.path);
+                let room = (end(row) - ew - d.px(12.) - (row.x + d.px(24.))).max(0);
+                let name = cut(Style::Message, name, f64::from(room) / d.p.scale);
+                d.p.text(Rect { x: row.x + d.px(24.), width: room, ..row }, &name, Style::Message, Align::Start, c.label);
+                d.say(format_args!("merge file {at}"), row, &format!("{} {} | {end_words}", mark, file.told.path));
+                d.hit(Action::File(at), row);
+                y += d.px(ROW);
+            }
+            y += d.px(10.);
+        }
+        if let Some(clean) = self.clean {
+            let words = if clean == 1 { "Merged without a conflict: 1 file.".to_owned() } else { format!("Merged without a conflict: {clean} files.") };
+            let rect = Rect { x: list.x + d.px(12.), y: y + d.px(4.), width: list.width - d.px(24.), height: d.px(18.) };
+            d.p.text(rect, &words, Style::Message, Align::Start, c.tertiary);
+            d.say(format_args!("merge clean"), rect, &words);
+        }
+    }
+
+    /// Every file in conflict, one under the other.
+    fn body(&self, d: &mut Draw<'_>, body: Rect, keys: bool) -> Option<Rect> {
+        let c = d.theme.chrome;
+        d.p.marks.push(Mark::Clip(Some(body)));
+        let mut y = body.y + d.px(10.) - (self.top * d.p.scale).round() as i32;
+        let mut caret = None;
+        let mut heights = Vec::new();
+        let (left, all) = self.left();
+        if left == 0 && all > 0 {
+            let rect = Rect { x: body.x, y, width: body.width, height: d.px(44.) };
+            d.p.fill(rect, 8., tint(c.status[3], 0x14));
+            look::edge(&mut d.p, rect, 8., tint(c.status[3], 0x40));
+            let words = format!("Every conflict has a result. {} to commit it.", self.told.continues);
+            d.p.text(Rect { x: rect.x + d.px(14.), width: rect.width - d.px(28.), ..rect }, &words, Style::Message, Align::Start, c.label);
+            d.say(format_args!("merge done"), rect, &words);
+            y += d.px(54.);
+        }
+        for (at, file) in self.files.iter().enumerate() {
+            let top = y;
+            let head = Rect { x: body.x, y, width: body.width, height: d.px(HEAD) - d.px(4.) };
+            d.p.fill(head, 7., tint(d.theme.plane(1), 0xff));
+            look::edge(&mut d.p, head, 7., d.theme.edge());
+            let (left, blocks) = file.left();
+            let mut x = head.x + d.px(10.);
+            let (mark, ink) = if left == 0 { ("✓", c.status[3]) } else { ("U", c.status[4]) };
+            d.p.text(Rect { x, width: d.px(12.), ..head }, mark, Style::Letter, Align::Center, ink);
+            x += d.px(20.);
+            let path = crate::app::text_field::visible(&file.told.path);
+            let pw = d.wide(Style::Code, &path).min(head.width / 2);
+            d.p.text(Rect { x, width: pw, ..head }, &path, Style::Code, Align::Start, c.label);
+            x += pw + d.px(10.);
+            let state = match (&file.told.settled, file.told.kind, &file.read) {
+                (Some((how, _)), _, _) => how.clone(),
+                (_, Kind::DeletedThere, _) => format!("deleted on {}", self.told.theirs),
+                (_, Kind::DeletedHere, _) => format!("deleted on {}", self.told.ours),
+                (_, Kind::BothDeleted, _) => "deleted on both sides".into(),
+                (_, _, Read::Text { .. }) if blocks > 1 => format!("{left} of {blocks} left"),
+                (_, _, Read::Text { .. }) => format!("{left} left"),
+                (_, _, Read::Waiting) => "Reading…".into(),
+                (_, _, Read::Not(_)) => "cannot be merged by blocks".into(),
+            };
+            let sw = d.wide(Style::Message, &state);
+            d.p.text(Rect { x, width: sw, ..head }, &state, Style::Message, Align::Start, if left == 0 { c.tertiary } else { [0xf5, 0xb9, 0x61] });
+            let mut right = end(head) - d.px(8.);
+            let (bh, by) = (d.px(22.), head.y + (head.height - d.px(22.)) / 2);
+            let small = move |x: i32, width: i32| Rect { x, y: by, width, height: bh };
+            let mut buttons: Vec<(Action, String, String)> = Vec::new();
+            match (&file.told.settled, file.told.kind, &file.read) {
+                (Some((_, true)), _, _) => buttons.push((Action::UndoFile(at), format!("undo-file {at}"), "Undo".into())),
+                (Some(_), _, _) => {}
+                (None, Kind::DeletedThere | Kind::DeletedHere, _) => {
+                    buttons.push((Action::Delete(at), format!("delete {at}"), "Delete it".into()));
+                    buttons.push((Action::Keep(at), format!("keep {at}"), "Keep the file".into()));
+                }
+                (None, Kind::BothDeleted, _) => buttons.push((Action::Delete(at), format!("delete {at}"), "Keep it deleted".into())),
+                (None, _, Read::Not(_)) => {
+                    buttons.push((Action::WholeTheirs(at), format!("whole-theirs {at}"), format!("Take whole file from {}", cut(Style::Quiet, &self.told.theirs, 140.))));
+                    buttons.push((Action::WholeOurs(at), format!("whole-ours {at}"), format!("Take whole file from {}", cut(Style::Quiet, &self.told.ours, 140.))));
+                }
+                _ => {}
+            }
+            if file.told.kind != Kind::DeletedHere && file.told.kind != Kind::BothDeleted {
+                buttons.push((Action::Open(at), format!("open-file {at}"), "Open file".into()));
+            }
+            for (action, what, label) in buttons.iter().rev().rev() {
+                let width = look::button_wide(label, false, d.p.scale) - d.px(6.);
+                right -= width;
+                let kind = if matches!(action, Action::Open(_)) { Look::Quiet } else { Look::Plain };
+                d.button(*action, what, small(right, width), label, None, None, kind);
+                right -= d.px(6.);
+            }
+            d.say(format_args!("merge head {at}"), head, &format!("{} {state}", file.told.path));
+            y += d.px(HEAD);
+            if let Some(problem) = file.problem {
+                let rect = Rect { x: body.x + d.px(10.), y, width: body.width - d.px(20.), height: d.px(22.) };
+                d.p.text(rect, problem, Style::Message, Align::Start, d.theme.status_label("error"));
+                d.say(format_args!("merge problem {at}"), rect, problem);
+                y += d.px(26.);
+            }
+            if let Read::Not(why) = &file.read
+                && !why.is_empty()
+            {
+                let rect = Rect { x: body.x + d.px(10.), y, width: body.width - d.px(20.), height: d.px(22.) };
+                d.p.text(rect, why, Style::Message, Align::Start, c.tertiary);
+                d.say(format_args!("merge not {at}"), rect, why);
+                y += d.px(28.);
+            }
+            if file.told.settled.is_none()
+                && let Read::Text { .. } = &file.read
+            {
+                for (which, block) in file.blocks().enumerate() {
+                    let (from, to) = Self::span(file, which);
+                    let place = if from == to { format!("line {from}") } else { format!("lines {from}–{to}") };
+                    match &block.resolved {
+                        Some(how) => {
+                            let row = Rect { x: body.x, y, width: body.width, height: d.px(DONE) - d.px(6.) };
+                            look::edge(&mut d.p, row, 7., d.theme.edge());
+                            d.p.sized(Rect { x: row.x + d.px(10.), width: d.px(14.), ..row }, Icon::Check, 12., c.status[3]);
+                            let words = format!("Conflict {} · {place} · {}", which + 1, how.words());
+                            d.p.text(Rect { x: row.x + d.px(30.), width: row.width - d.px(100.), ..row }, &words, Style::Message, Align::Start, c.secondary);
+                            let width = look::button_wide("Undo", false, d.p.scale) - d.px(6.);
+                            let undo = Rect { x: end(row) - width - d.px(6.), y: row.y + (row.height - d.px(22.)) / 2, width, height: d.px(22.) };
+                            d.button(Action::Undo(at, which), &format!("undo {at} {which}"), undo, "Undo", None, None, Look::Quiet);
+                            d.say(format_args!("merge done-block {at} {which}"), row, &words);
+                            heights.push((at, Some(which), f64::from(y - body.y) / d.p.scale + self.top));
+                            y += d.px(DONE);
+                        }
+                        None => {
+                            heights.push((at, Some(which), f64::from(y - body.y) / d.p.scale + self.top));
+                            let (height, at_caret) = self.block(d, body, y, at, which, block, &place, keys);
+                            if at_caret.is_some() {
+                                caret = at_caret;
+                            }
+                            y += height + d.px(8.);
+                        }
+                    }
+                }
+            }
+            heights.push((at, None, f64::from(top - body.y) / d.p.scale + self.top));
+            y += d.px(10.);
+        }
+        heights.push((usize::MAX, None, f64::from(y - body.y) / d.p.scale + self.top));
+        *self.heights.borrow_mut() = heights;
+        d.p.marks.push(Mark::Clip(None));
+        caret
+    }
+
+    /// An open block: its head with the three ways, the two sides, and the
+    /// foot with Mark resolved. Gives back its height, and the caret.
+    #[allow(clippy::too_many_arguments)]
+    fn block(&self, d: &mut Draw<'_>, body: Rect, y: i32, at: usize, which: usize, block: &Block, place: &str, keys: bool) -> (i32, Option<Rect>) {
+        let c = d.theme.chrome;
+        let current = self.at == (at, which);
+        let editing = self.editing.as_ref().filter(|(f, b, _)| (*f, *b) == (at, which));
+        let ours = Self::lines(&block.ours);
+        let theirs = Self::lines(&block.theirs);
+        let line = d.px(LINE);
+        let label = d.px(24.);
+        let field_height = editing.map(|(_, _, editor)| editor.height(body.width - d.px(60.), d.p.scale).clamp(line * 2, line * 14));
+        let sides_height = match field_height {
+            Some(height) => label + height + d.px(8.),
+            None => 2 * label + line * (ours.len().max(1) + theirs.len().max(1)) as i32,
+        };
+        let height = d.px(32.) + sides_height + d.px(34.);
+        let card = Rect { x: body.x, y, width: body.width, height };
+        d.p.fill(card, 8., tint(d.theme.plane(1), 0xff));
+        look::edge(&mut d.p, card, 8., if current { tint(d.theme.accent(), 0xa0) } else { d.theme.strong_edge() });
+        // Its head.
+        let head = Rect { height: d.px(32.), ..card };
+        let title = format!("Conflict {}", which + 1);
+        let tw = d.wide(Style::Strong, &title);
+        d.p.text(Rect { x: head.x + d.px(10.), width: tw, ..head }, &title, Style::Strong, Align::Start, c.label);
+        d.p.text(Rect { x: head.x + d.px(16.) + tw, width: d.px(160.), ..head }, &format!("· {place}"), Style::Message, Align::Start, c.tertiary);
+        let mut right = end(head) - d.px(8.);
+        let (bh, by) = (d.px(22.), head.y + (head.height - d.px(22.)) / 2);
+        let small = move |x: i32, width: i32| Rect { x, y: by, width, height: bh };
+        for (action, what, label) in [(Action::Both(at, which), "both", "Take both"), (Action::Theirs(at, which), "theirs", "Take theirs"), (Action::Ours(at, which), "ours", "Take ours")] {
+            let width = look::button_wide(label, false, d.p.scale) - d.px(6.);
+            right -= width;
+            d.button(action, &format!("{what} {at} {which}"), small(right, width), label, None, None, Look::Plain);
+            right -= d.px(6.);
+        }
+        d.say(format_args!("merge block {at} {which}"), head, &format!("{title} · {place}{}", if current { " | current" } else { "" }));
+        let mut y = bottom(head);
+        let mut caret = None;
+        let blue = d.theme.accent();
+        let teal = [0x2f, 0xb5, 0xa0];
+        if let Some((_, _, editor)) = editing {
+            let rect = Rect { x: card.x + d.px(1.), y, width: card.width - d.px(2.), height: label };
+            d.p.text(Rect { x: rect.x + d.px(10.), ..rect }, "Your lines", Style::Message, Align::Start, c.secondary);
+            y += label;
+            let field = Rect { x: card.x + d.px(10.), y, width: card.width - d.px(20.), height: field_height.unwrap_or(line * 2) };
+            d.p.fill(field, 6., tint(d.theme.plane(0), 0xff));
+            look::edge(&mut d.p, field, 6., tint(d.theme.accent(), 0xff));
+            let inner = Rect { x: field.x + d.px(6.), width: field.width - d.px(12.), ..field };
+            let at_caret = editor.draw_focused(&mut d.p, inner, d.theme, "Write the lines this block becomes", keys);
+            caret = keys.then_some(at_caret);
+            d.say(format_args!("merge field {at} {which}"), field, &crate::app::text_field::visible(&editor.field.value.replace('\n', "⏎")));
+            d.hit(Action::Body, field);
+            y += field.height + d.px(8.);
+        } else {
+            for (theirs, lines, name, ink) in [(false, &ours, &self.told.ours, blue), (true, &theirs, &self.told.theirs, teal)] {
+                let count = lines.len().max(1) as i32;
+                let side = Rect { x: card.x + d.px(1.), y, width: card.width - d.px(2.), height: label + line * count };
+                d.p.fill(side, 0., tint(ink, 0x1a));
+                d.p.fill(Rect { width: d.px(3.), ..side }, 0., tint(ink, 0xff));
+                let words = format!("{} · {}", if theirs { "Theirs" } else { "Ours" }, crate::app::text_field::visible(name));
+                d.p.text(Rect { x: side.x + d.px(12.), height: label, ..side }, &words, Style::Message, Align::Start, ink);
+                for (n, text) in lines.iter().enumerate() {
+                    let row = Rect { x: side.x + d.px(12.), y: side.y + label + n as i32 * line, width: side.width - d.px(24.), height: line };
+                    crate::app::files::syntax::draw(&mut d.p, d.theme, row, text, crate::app::files::syntax::language(&self.files[at].told.path));
+                }
+                if lines.is_empty() {
+                    let row = Rect { x: side.x + d.px(12.), y: side.y + label, width: side.width - d.px(24.), height: line };
+                    d.p.text(row, "(no lines)", Style::Message, Align::Start, c.tertiary);
+                }
+                d.say(format_args!("merge side {at} {which} {}", if theirs { "theirs" } else { "ours" }), side, &format!("{words} | {}", lines.join("⏎")));
+                d.hit(Action::Edit(at, which, theirs), side);
+                y += side.height;
+            }
+        }
+        // Its foot.
+        let foot = Rect { x: card.x, y, width: card.width, height: d.px(34.) };
+        d.p.fill(Rect { height: d.px(1.).max(1), ..foot }, 0., d.theme.edge());
+        let words = if editing.is_some() { "Esc puts the block back as it was." } else { "The lines can be typed in: write your own, then mark it." };
+        let label = "Mark resolved";
+        let width = look::button_wide(label, false, d.p.scale);
+        let mark = Rect { x: end(foot) - width - d.px(8.), y: foot.y + (foot.height - d.px(24.)) / 2, width, height: d.px(24.) };
+        d.p.text(Rect { x: foot.x + d.px(10.), width: mark.x - foot.x - d.px(20.), ..foot }, words, Style::Message, Align::Start, c.tertiary);
+        let ready = editing.is_some();
+        look::button(&mut d.p, mark, label, None, if ready { Look::Primary } else { Look::Plain }, State { hover: d.hover == Some(Action::Mark(at, which)), off: !ready, ..State::REST }, d.theme);
+        d.say(format_args!("merge {} {at} {which}", if ready { "mark" } else { "mark-off" }), mark, label);
+        if ready {
+            d.hit(Action::Mark(at, which), mark);
+        }
+        (height, caret)
+    }
+
+    pub(super) fn input(&mut self, view: View, event: &Event, area: Rect, scale: f64, theme: &Theme, connection: &Connection, home: &Home) -> Done {
+        if let Some(step) = self.pending() {
+            view.request_frame();
+            return Done::Step(step);
+        }
+        let laid = self.laid(area, scale);
+        match event {
+            Event::Scroll(scroll) if laid.body.contains(scroll.x, scroll.y) => {
+                self.top = (self.top - if scroll.precise { scroll.dy } else { scroll.dy * 54. }).max(0.);
+                let most = self.heights.borrow().last().map_or(0., |&(_, _, y)| y) - f64::from(laid.body.height) / scale + 40.;
+                self.top = self.top.min(most.max(0.));
+                view.request_frame();
+                Done::Stay
+            }
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => {
+                let held = key.modifiers;
+                if let Some((_, _, editor)) = &mut self.editing {
+                    if key.code == 0x35 && !key.composing {
+                        self.editing = None;
+                    } else {
+                        let field = Rect { width: laid.body.width - (60. * scale) as i32, ..laid.body };
+                        editor.key(view, key, field, scale);
+                    }
+                    view.request_frame();
+                    return Done::Stay;
+                }
+                if held & modifiers::OPTION != 0 && matches!(key.code, 0x7d | 0x7e) {
+                    self.step(key.code == 0x7e);
+                    view.request_frame();
+                    return Done::Stay;
+                }
+                if key.code == 0x35 {
+                    return Done::Close;
+                }
+                Done::Stay
+            }
+            Event::Text(text) | Event::Paste(text) => {
+                if let Some((_, _, editor)) = &mut self.editing {
+                    editor.insert(text);
+                    view.request_frame();
+                }
+                Done::Stay
+            }
+            Event::Marked { text, selected } => {
+                if let Some((_, _, editor)) = &mut self.editing {
+                    editor.field.composing.clone_from(text);
+                    editor.field.composing_cursor = *selected;
+                }
+                Done::Stay
+            }
+            Event::Mouse(mouse) => {
+                let scene = self.scene(area, scale, theme, true, false);
+                let hit = scene.hits.iter().rev().find(|(_, rect)| rect.contains(mouse.x, mouse.y)).map(|&(action, _)| action);
+                match mouse.kind {
+                    MouseKind::Moved => {
+                        window::set_pointer(match hit {
+                            Some(Action::Body | Action::Edit(..)) => Pointer::Text,
+                            Some(_) => Pointer::Link,
+                            None => Pointer::Arrow,
+                        });
+                        if std::mem::replace(&mut self.hovering, hit) != hit {
+                            view.request_frame();
+                        }
+                        Done::Stay
+                    }
+                    MouseKind::Down if mouse.button == 0 => {
+                        self.pressed = hit;
+                        if let (Some(Action::Body), Some((_, _, editor))) = (hit, &mut self.editing)
+                            && let Some(&(_, field)) = scene.hits.iter().find(|(action, _)| *action == Action::Body)
+                        {
+                            editor.mouse(mouse, Rect { x: field.x + (6. * scale) as i32, width: field.width - (12. * scale) as i32, ..field }, scale);
+                        }
+                        Done::Stay
+                    }
+                    MouseKind::Up if mouse.button == 0 => {
+                        let same = self.pressed.take() == hit;
+                        view.request_frame();
+                        match hit.filter(|_| same) {
+                            Some(action) => self.act(view, action, connection, home),
+                            None => Done::Stay,
+                        }
+                    }
+                    _ => Done::Stay,
+                }
+            }
+            Event::Left => {
+                self.hovering = None;
+                Done::Stay
+            }
+            _ => Done::Stay,
+        }
+    }
+
+    /// The next block left, or the one before.
+    fn step(&mut self, back: bool) {
+        let order: Vec<(usize, usize)> = self.order().into_iter().filter(|&(f, b)| self.unresolved(f, b)).collect();
+        if order.is_empty() {
+            return;
+        }
+        let here = order.iter().position(|&spot| spot == self.at);
+        let next = match (here, back) {
+            (Some(at), false) => order[(at + 1) % order.len()],
+            (Some(at), true) => order[(at + order.len() - 1) % order.len()],
+            (None, _) => order[0],
+        };
+        self.at = next;
+        let empty = self.files.get(next.0).is_some_and(|file| file.blocks().count() == 0);
+        let y = self.heights.borrow().iter().find(|&&(f, b, _)| f == next.0 && (b == Some(next.1) || empty && b.is_none())).map(|&(_, _, y)| y);
+        if let Some(y) = y {
+            self.top = (y - 60.).max(0.);
+        }
+    }
+
+    fn act(&mut self, view: View, action: Action, connection: &Connection, home: &Home) -> Done {
+        let path = |me: &Self, at: usize| me.files.get(at).map(|file| file.told.path.clone()).unwrap_or_default();
+        match action {
+            Action::Previous | Action::Next => self.step(action == Action::Previous),
+            Action::AskAgent => return Done::Ask(self.ask_words()),
+            Action::Continue => return Done::Step(Step::Continue),
+            Action::File(at) => {
+                self.at = (at, 0);
+                let y = self.heights.borrow().iter().find(|&&(f, b, _)| f == at && b.is_none()).map(|&(_, _, y)| y);
+                if let Some(y) = y {
+                    self.top = y.max(0.);
+                }
+            }
+            Action::Open(at) => return Done::File(path(self, at)),
+            Action::Ours(at, which) => self.resolve(view, connection, home, at, which, Some(How::Ours)),
+            Action::Theirs(at, which) => self.resolve(view, connection, home, at, which, Some(How::Theirs)),
+            Action::Both(at, which) => self.resolve(view, connection, home, at, which, Some(How::Both)),
+            Action::Edit(at, which, theirs) => {
+                let text = self.files.get(at).and_then(|file| file.blocks().nth(which)).map(|block| if theirs { block.theirs.clone() } else { block.ours.clone() }).unwrap_or_default();
+                self.editing = Some((at, which, multiline::Editor::new(text.strip_suffix('\n').unwrap_or(&text).to_owned())));
+                self.at = (at, which);
+            }
+            Action::Mark(at, which) => {
+                let Some((_, _, editor)) = self.editing.take() else { return Done::Stay };
+                let mut text = editor.field.value;
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push('\n');
+                }
+                self.resolve(view, connection, home, at, which, Some(How::Written(text)));
+            }
+            Action::Undo(at, which) => self.resolve(view, connection, home, at, which, None),
+            Action::Keep(at) => return Done::Step(Step::Settle { path: path(self, at), how: "keep" }),
+            Action::Delete(at) => return Done::Step(Step::Settle { path: path(self, at), how: "delete" }),
+            Action::WholeOurs(at) => return Done::Step(Step::Settle { path: path(self, at), how: "ours" }),
+            Action::WholeTheirs(at) => return Done::Step(Step::Settle { path: path(self, at), how: "theirs" }),
+            Action::UndoFile(at) => return Done::Step(Step::Settle { path: path(self, at), how: "undo" }),
+            Action::Body => {}
+        }
+        if let Some(step) = self.pending() {
+            return Done::Step(step);
+        }
+        Done::Stay
+    }
+}
+
+#[derive(Default)]
+pub(super) struct MergeScene {
+    hits: Vec<(Action, Rect)>,
+    marks: Vec<Mark<'static>>,
+    words: Option<String>,
+    caret: Option<Rect>,
+}
+
+struct Draw<'a> {
+    p: Paint<'a, 'static>,
+    theme: &'a Theme,
+    hits: &'a mut Vec<(Action, Rect)>,
+    words: &'a mut Option<String>,
+    hover: Option<Action>,
+}
+
+impl Draw<'_> {
+    fn px(&self, points: f64) -> i32 {
+        self.p.px(points)
+    }
+
+    fn wide(&self, style: Style, text: &str) -> i32 {
+        (style.wide(text) * self.p.scale).ceil() as i32 + 1
+    }
+
+    fn hit(&mut self, action: Action, rect: Rect) {
+        if rect.width > 0 && rect.height > 0 {
+            self.hits.push((action, rect));
+        }
+    }
+
+    fn say(&mut self, what: std::fmt::Arguments<'_>, rect: Rect, words: &str) {
+        if let Some(out) = self.words {
+            let _ = writeln!(out, "{what} {rect} {words}");
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn button(&mut self, action: Action, what: &str, rect: Rect, label: &str, icon: Option<Icon>, key: Option<&str>, kind: Look) {
+        let state = State { hover: self.hover == Some(action), ..State::REST };
+        match key {
+            None => look::button(&mut self.p, rect, label, icon, kind, state, self.theme),
+            Some(key) => {
+                look::button(&mut self.p, rect, "", None, kind, state, self.theme);
+                let c = self.theme.chrome;
+                let caps = look::caps_wide(&[key], look::Cap::Small, self.p.scale);
+                let words = self.wide(Style::Quiet, label);
+                let icon_w = if icon.is_some() { self.px(18.) } else { 0 };
+                let x = rect.x + (rect.width - icon_w - words - self.px(6.) - caps) / 2;
+                if let Some(icon) = icon {
+                    self.p.sized(Rect { x, width: self.px(14.), ..rect }, icon, 13., c.secondary);
+                }
+                self.p.text(Rect { x: x + icon_w, width: words, ..rect }, label, Style::Quiet, Align::Start, c.label);
+                let at = x + icon_w + words + self.px(6.) + caps;
+                look::caps(&mut self.p, at, rect.y + rect.height / 2, &[key], self.theme);
+            }
+        }
+        self.say(format_args!("merge {what}"), rect, label);
+        self.hit(action, rect);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_are_read_and_written_back_byte_for_byte() {
+        let text = "one\n<<<<<<< HEAD\nours a\nours b\n||||||| base\nbase\n=======\ntheirs\n>>>>>>> topic\ntwo\n<<<<<<< HEAD\nx\n=======\n>>>>>>> topic\n";
+        let segments = parse(text);
+        assert_eq!(render(&segments), text, "untouched, nothing moves");
+        let blocks: Vec<&Block> = segments.iter().filter_map(|s| if let Segment::Block(b) = s { Some(b) } else { None }).collect();
+        assert_eq!((blocks[0].ours.as_str(), blocks[0].theirs.as_str()), ("ours a\nours b\n", "theirs\n"));
+        assert_eq!((blocks[1].ours.as_str(), blocks[1].theirs.as_str()), ("x\n", ""));
+        // A block that never ends, and a line that only looks like a
+        // marker, are text.
+        for plain in ["a\n<<<<<<< HEAD\nb\n=======\nc\n", "<<<<<<<< not\n=======\n", "<<<<<<< HEAD\na\n>>>>>>> b\n"] {
+            assert_eq!(parse(plain), vec![Segment::Plain(plain.into())], "{plain}");
+        }
+    }
+}
+
+impl Merge {
+    /// Steps to hand to the window, in order.
+    pub(super) fn pending(&mut self) -> Option<Step> {
+        (!self.pending.is_empty()).then(|| self.pending.remove(0))
+    }
+}

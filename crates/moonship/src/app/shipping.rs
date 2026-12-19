@@ -1413,6 +1413,77 @@ impl Shipping {
         Outcome::Stay
     }
 
+    /// Marks a file resolved whose blocks the conflict view resolved, no
+    /// marker being left in it (0.31, the diff part's hook): no question,
+    /// as there is nothing of Git's in it to commit by mistake.
+    pub fn settle_resolved(&mut self, view: View, path: String) -> Outcome {
+        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+        if !work.state.as_ref().and_then(|state| state.paused.as_ref()).is_some_and(|paused| paused.conflicts.contains(&path)) {
+            return Outcome::Stay;
+        }
+        work.run(view, Some(Doing::Settle), move |connection, id| onward::resolve(connection, id, "keep", &path));
+        Outcome::Stay
+    }
+
+    /// Stages a file, or one change of it (0.31, the diff part's hook): the
+    /// changes part gives the Core's step; until it is joined, the panel
+    /// says so.
+    pub fn stage(&mut self, _view: View, staging: super::changes::Staging) -> Outcome {
+        let Some(work) = self.work_mut() else { return Outcome::Stay };
+        let _ = staging;
+        work.notice = Some(("Staging from the diff comes with the panel’s staging steps.".into(), None));
+        Outcome::Stay
+    }
+
+    /// Which files of the workspace in front have nothing staged yet (0.31,
+    /// for the diff's "Stage this change").
+    pub fn staging(&self) -> Vec<(String, bool)> {
+        let Some(state) = self.work().and_then(|work| work.state.as_ref()) else { return Vec::new() };
+        state.files.iter().map(|row| (row.path.clone(), !row.staged)).collect()
+    }
+
+    /// A paused merge, rebase, cherry-pick or revert as the conflict view
+    /// shows it (0.31, the diff part's hook).
+    pub fn merge_told(&self, agent: Option<String>) -> Option<super::changes::MergeTold> {
+        use super::changes::{ConflictKind, MergeTold, ToldFile};
+        use state::{Conflict, Operation};
+        let state = self.work().and_then(|work| work.state.as_ref())?;
+        let paused = state.paused.as_ref()?;
+        let [(first, first_theirs), (second, _)] = scene::sides(state, paused);
+        let (ours, theirs) = if first_theirs { (second, first) } else { (first, second) };
+        let onto = visible(&paused.onto);
+        let title = match paused.operation {
+            Operation::Merge => format!("Merge of {onto}"),
+            Operation::Rebase => format!("Rebase onto {onto}"),
+            Operation::CherryPick => format!("Cherry-pick of “{onto}”"),
+            Operation::Revert => format!("Revert of “{onto}”"),
+        };
+        let continues = format!("Continue {}", paused.operation.word());
+        let mut paths: Vec<&String> = paused.conflicts.iter().collect();
+        for settled in &paused.settled {
+            if !paths.contains(&&settled.path) {
+                paths.push(&settled.path);
+            }
+        }
+        let files = paths
+            .into_iter()
+            .map(|path| {
+                let settled = paused.settled(path);
+                let kind = settled.map_or_else(|| paused.kind(path), |settled| settled.kind);
+                // Ours is what is checked out: a rebase's is the other side.
+                let kind = match kind {
+                    Conflict::DeletedByThem => ConflictKind::DeletedThere,
+                    Conflict::DeletedByUs => ConflictKind::DeletedHere,
+                    Conflict::BothDeleted => ConflictKind::BothDeleted,
+                    _ => ConflictKind::BothChanged,
+                };
+                let settled = settled.map(|settled| (scene::took(state, paused, settled), settled.undo));
+                ToldFile { path: path.clone(), kind, settled }
+            })
+            .collect();
+        Some(MergeTold { doing: paused.title(), title, continues, ours, theirs, files, agent })
+    }
+
     /// The person said yes: the step is taken, if the workspace it was asked
     /// for is still the one in front. `checked` is the box of the question.
     pub fn answered(&mut self, view: View, asking: Asking, checked: bool) {

@@ -491,9 +491,10 @@ impl Changes {
         !self.review.notes.is_empty()
     }
 
-    pub(super) fn notes_here(&self) -> impl Iterator<Item = (usize, &super::notes::Note)> {
-        let place = self.place();
-        self.review.notes.iter().enumerate().filter(move |(_, note)| Some(&note.place) == place.as_ref())
+    /// Where file `at` of the page is, as notes know it.
+    pub(super) fn place_of(&self, at: usize) -> Option<Place> {
+        let file = &self.sections.get(at)?.diff()?.patch.file;
+        Some(Place { from: From::of(self.seen.as_ref()), path: file.path.clone(), staged: file.staged })
     }
 
     /// The note that is written, if its file is in view.
@@ -570,4 +571,157 @@ mod kept_tests {
         assert_eq!(kept_at(Some(&path)), Ok(bytes));
         let _ = std::fs::remove_dir_all(&folder);
     }
+}
+
+/// The key of the gap a note is written in.
+pub(super) const EDITOR: u64 = u64::MAX;
+/// How many rows of a long note are in sight.
+const NOTE_ROWS: usize = 6;
+
+impl Changes {
+    /// The notes' gaps under lines of file `at`: each note under its last
+    /// line, and the note written under the chosen lines (seam 3 of
+    /// `road-0310/w2/diff/SEAMS.md`). `width` is the file's, in points.
+    pub(super) fn note_gaps(&self, at: usize, width: f64) -> Vec<super::Gap> {
+        let Some(place) = self.place_of(at) else { return Vec::new() };
+        let room = (width - 140.).max(60.);
+        let line = super::scene::LINE;
+        let mut gaps: Vec<super::Gap> = self
+            .review
+            .notes
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.place == place)
+            .filter(|(i, _)| self.review.editor.as_ref().is_none_or(|editor| editor.index != Some(*i) || editor.note.place != place))
+            .map(|(i, note)| {
+                let rows = note_rows(&note.body, room).len();
+                super::Gap { key: i as u64, who: super::Who::Notes, after: if note.lost { 0 } else { note.end as u32 }, height: rows as f64 * line + 22. }
+            })
+            .collect();
+        if let Some(editor) = self.review.editor.as_ref().filter(|editor| editor.note.place == place) {
+            let width = (room * 1.).min(560.);
+            let text = f64::from(editor.body.height((width * 2.) as i32, 2.)) / 2.;
+            let after = if editor.note.lost { 0 } else { editor.note.end as u32 };
+            gaps.push(super::Gap { key: EDITOR, who: super::Who::Notes, after, height: text.clamp(20., 93.) + 64. });
+        }
+        gaps
+    }
+
+    /// The note written: its card in the gap, and its text in the card.
+    pub(super) fn sheet(&self, g: &super::scene::Geometry, gap: crate::app::sidebar::Rect) -> (crate::app::sidebar::Rect, crate::app::sidebar::Rect) {
+        use crate::app::sidebar::Rect;
+        let left = g.number * 2 + g.px(16.);
+        let width = (gap.width - left - g.px(16.)).min(g.px(560.)).max(g.px(120.));
+        let sheet = Rect { x: gap.x + left, y: gap.y + g.px(6.), width, height: gap.height - g.px(12.) };
+        let field = Rect { x: sheet.x + g.px(4.), y: sheet.y + g.px(2.), width: sheet.width - g.px(8.), height: sheet.height - g.px(42.) };
+        (sheet, field)
+    }
+
+    /// Draws a note's gap: the note, or the note written.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn note_gap(&self, c: &mut super::scene::Canvas<'_>, g: &super::scene::Geometry, _at: usize, key: u64, rect: crate::app::sidebar::Rect, clip: crate::app::sidebar::Rect, keys: bool) -> Option<crate::app::sidebar::Rect> {
+        use super::{Action, scene::{end, flat}};
+        use crate::app::{card::tint, glyphs::Style, icons::Icon, look, renderer::Align, sidebar::Rect};
+        let chrome = c.theme.chrome;
+        let accent = c.theme.accent();
+        if key == EDITOR {
+            let editor = self.writing()?;
+            let (sheet, field) = self.sheet(g, rect);
+            look::surface(&mut c.p, sheet, 8., c.theme.plane(2), false, c.theme);
+            look::edge(&mut c.p, sheet, 8., tint(accent, 0x90));
+            let caret = editor.body.draw_focused(&mut c.p, field, c.theme, "What should the agent know about this?", keys);
+            c.say(format_args!("change body"), field, &flat(&editor.body.field.value));
+            c.hit(Action::Body, sheet);
+            let row = Rect { x: sheet.x + c.px(8.), y: sheet.y + sheet.height - c.px(34.), width: sheet.width - c.px(16.), height: c.px(26.) };
+            let lines = if editor.note.lost { "Its lines changed".to_owned() } else { lines_words(editor.note.start, editor.note.end, self.diff.as_deref()) };
+            let save = if editor.index.is_some() { "Save" } else { "Add note" };
+            let ready = !editor.body.field.value.trim().is_empty();
+            let width = look::button_wide(save, false, c.p.scale);
+            let main = Rect { x: end(row) - width, width, ..row };
+            let state = look::State::hover(c.hover_is(Action::Save)).off(!ready);
+            look::button(&mut c.p, main, save, None, look::Kind::Primary, state, c.theme);
+            c.say(format_args!("change {}", if ready { "save" } else { "save-off" }), main, save);
+            if ready {
+                c.hit(Action::Save, main);
+            }
+            let width = look::button_wide("Cancel", false, c.p.scale);
+            let cancel = Rect { x: main.x - c.px(6.) - width, width, ..row };
+            let state = look::State::hover(c.hover_is(Action::Cancel));
+            look::button(&mut c.p, cancel, "Cancel", None, look::Kind::Quiet, state, c.theme);
+            c.say(format_args!("change cancel"), cancel, "Cancel");
+            c.hit(Action::Cancel, cancel);
+            let mut left = row.x;
+            if editor.index.is_some() {
+                let width = look::button_wide("Delete", false, c.p.scale);
+                let delete = Rect { x: cancel.x - c.px(6.) - width, width, ..row };
+                let state = look::State::hover(c.hover_is(Action::Delete));
+                look::button(&mut c.p, delete, "Delete", None, look::Kind::Quiet, state, c.theme);
+                c.say(format_args!("change delete"), delete, "Delete");
+                c.hit(Action::Delete, delete);
+            }
+            let words = editor.problem.map_or(format!("{lines} · ⏎ adds it"), str::to_owned);
+            let ink = if editor.problem.is_some() { c.theme.status_label("error") } else { chrome.tertiary };
+            let room = cancel.x - c.px(8.) - left - if editor.index.is_some() { c.px(80.) } else { 0 };
+            c.p.text(Rect { x: left, width: room.max(0), ..row }, &words, Style::Message, Align::Start, ink);
+            left += 0;
+            let _ = left;
+            c.say(format_args!("change note-lines"), row, &words);
+            return keys.then_some(caret);
+        }
+        let note = self.review.notes.get(key as usize)?;
+        let lines = note_rows(&note.body, f64::from(rect.width) / g.scale - 140.);
+        let left = g.number * 2 + c.px(16.);
+        let card = Rect { x: rect.x + left, y: rect.y + c.px(4.), width: (rect.width - left - c.px(16.)).min(c.px(560.)), height: rect.height - c.px(8.) };
+        let over = matches!(c_hover(c), Some(Action::Note(i) | Action::Remove(i)) if i == key as usize);
+        c.p.fill(card, 8., tint(accent, if over { 0x26 } else { 0x16 }));
+        look::edge(&mut c.p, card, 8., tint(accent, 0x50));
+        c.p.sized(Rect { x: card.x + c.px(8.), y: card.y + c.px(3.), width: c.px(14.), height: c.px(18.) }, Icon::Pencil, 12., accent);
+        for (n, text) in lines.iter().enumerate() {
+            let row = Rect { x: card.x + c.px(28.), y: card.y + c.px(2.) + n as i32 * c.px(super::scene::LINE), width: card.width - c.px(60.), height: c.px(super::scene::LINE) };
+            c.p.text(row, &super::visible(text), Style::Message, Align::Start, chrome.label);
+        }
+        let gone = if note.lost { " | its lines changed" } else { "" };
+        c.say(format_args!("change-note {key}"), clip, &format!("{}{gone}", flat(&note.body)));
+        c.hit(Action::Note(key as usize), Rect { y: clip.y.max(card.y), height: (clip.y + clip.height).min(card.y + card.height) - clip.y.max(card.y), ..card });
+        if note.lost {
+            let words = "Its lines changed";
+            let width = c.wide(Style::Message, words);
+            c.p.text(Rect { x: end(card) - width - c.px(36.), width, y: card.y + c.px(2.), height: c.px(super::scene::LINE) }, words, Style::Message, Align::Start, chrome.tertiary);
+        }
+        if over {
+            let cross = Rect { x: end(card) - c.px(28.), y: card.y + c.px(2.), width: c.px(22.), height: c.px(18.) };
+            c.p.sized(cross, Icon::Close, 12., if c.hover_is(Action::Remove(key as usize)) { chrome.label } else { chrome.secondary });
+            c.say(format_args!("change-remove {key}"), cross, "");
+            c.hit(Action::Remove(key as usize), cross);
+        }
+        None
+    }
+}
+
+fn c_hover(c: &super::scene::Canvas<'_>) -> Option<super::Action> {
+    c.hover()
+}
+
+/// "Lines 13–15", by the file's own numbers.
+fn lines_words(start: usize, end: usize, diff: Option<&Diff>) -> String {
+    let number = |at: usize| diff.and_then(|diff| diff.lines.get(at)).and_then(|line| line.new.or(line.old));
+    match (number(start), number(end)) {
+        (Some(a), Some(b)) if a != b => format!("Lines {a}–{b}"),
+        (Some(a), _) => format!("Line {a}"),
+        _ => "These lines".into(),
+    }
+}
+
+/// A note's text in rows of `room` points, at most `NOTE_ROWS`.
+fn note_rows(body: &str, room: f64) -> Vec<String> {
+    use crate::app::{glyphs::Style, multiline::wrap};
+    let mut lines: Vec<String> = wrap(body, room.max(40.), |text| Style::Message.wide(text)).into_iter().map(|row| body[row].trim_end().to_owned()).collect();
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    if lines.len() > NOTE_ROWS {
+        lines.truncate(NOTE_ROWS);
+        lines[NOTE_ROWS - 1].push('…');
+    }
+    lines
 }

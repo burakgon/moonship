@@ -23,6 +23,7 @@ pub enum Icon {
     Panel,
     /// A window divided across, and text in two columns.
     PaneRight,
+    #[allow(dead_code, reason = "the diff's two columns are in its menu since 0.31")]
     Columns,
     /// A Terminal running a shell, or any program but an Agent.
     Prompt,

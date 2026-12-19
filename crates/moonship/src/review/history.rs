@@ -225,6 +225,24 @@ pub(crate) fn recent(root: &str, head: &str) -> Result<Vec<Commit>> {
     Ok(commits(root, OWN, "HEAD")?.into_iter().map(|v| Commit { key: v.label.key, subject: v.label.name, time: v.time }).collect())
 }
 
+/// What a saved workspace's branch can be compared with (0.31): every
+/// other branch, remote ones too, and its last commits, each as a base:
+/// what changed since the two parted.
+pub(super) fn bases(root: &str) -> Result<Catalog> {
+    let known = commits(root, MAX_COMMITS, "HEAD")?;
+    let head = known.first().ok_or(NO_HISTORY)?.head.clone();
+    let branches = references(root, &head, &["refs/heads", "refs/remotes"])?;
+    let mut menu = Catalog::default();
+    menu.branches = branches.into_iter().take(MAX_REFS).map(|v| v.label).collect();
+    menu.commits = commit_bases(root, &head, &known).into_iter().map(|v| v.label).collect();
+    Ok(menu)
+}
+
+/// Commits as bases to compare the branch with.
+fn commit_bases(root: &str, head: &str, known: &[Version]) -> Vec<Version> {
+    known.iter().skip(1).take(MAX_COMMITS).map(|v| Version::new(root, head, Some(&v.head), &v.label.name, "Commit", true)).collect()
+}
+
 pub(super) fn catalog(root: &str) -> Result<Catalog> {
     let mut menu = Catalog::default();
     for v in revisions(root)? {
@@ -324,6 +342,8 @@ impl Comparison {
     pub fn of_workspace(root: &str, key: [u8; 32]) -> Result<Self> {
         let mut known = commits(root, FAR, "HEAD")?;
         let head = known.first().ok_or(NO_HISTORY)?.head.clone();
+        let bases = commit_bases(root, &head, &known[..known.len().min(MAX_COMMITS)]);
+        known.extend(bases);
         known.extend(references(root, &head, &["refs/heads", "refs/remotes"])?);
         Self::find(root, known, key)
     }
@@ -375,6 +395,17 @@ impl Comparison {
         let data = git(Path::new(root), &comparison.args(false), None, FAILED)?;
         comparison.list = changed(root, String::new(), &data)?;
         Ok(comparison)
+    }
+    /// A picture as the change found it, or left it (0.31): nothing where
+    /// that side has no such file.
+    pub fn blob(&self, file: &File, after: bool) -> Result<Vec<u8>> {
+        let (gone, rev, path) = if after {
+            (file.status == 'D', Some(self.head.as_str()), file.path.as_str())
+        } else {
+            (file.status == 'A', self.parent.as_deref(), file.from.as_deref().unwrap_or(&file.path))
+        };
+        let Some(rev) = rev.filter(|_| !gone) else { return Ok(Vec::new()) };
+        super::changed::blob(Path::new(&self.list.root), rev, path)
     }
     pub fn preview(&self, file: &File, shape: u8) -> Result<Patch> {
         let mut args = self.args(true);
