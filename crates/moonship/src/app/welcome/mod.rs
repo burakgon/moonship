@@ -897,6 +897,109 @@ impl<'a> Pen<'_, '_, 'a> {
     }
 }
 
+/// What is said under the install rows of `missing`: how an install runs,
+/// and what their lines need that not every computer has; or, of another
+/// computer, `place`, that its installs are not run from here.
+pub fn install_note(missing: &[Agent], here: bool, place: &str) -> String {
+    let needing: Vec<(Agent, Option<u8>)> = missing.iter().filter_map(|agent| Some((*agent, catalogue::entry(*agent)?.needs()?.1))).collect();
+    let titles: Vec<&str> = needing.iter().map(|(agent, _)| agent.title()).collect();
+    let mut needs = match titles.as_slice() {
+        [] => String::new(),
+        [one] => format!(" {one}'s line needs npm, which comes with Node.js."),
+        [first @ .., last] => format!(" The lines of {} and {last} need npm, which comes with Node.js.", first.join(", ")),
+    };
+    for (agent, node) in &needing {
+        if let Some(version) = node {
+            needs.push_str(&format!(" {}'s line needs Node.js {version} or later.", agent.title()));
+        }
+    }
+    if here {
+        format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{needs}")
+    } else {
+        let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+        format!("Installs run on {here} only. On {place}, run an agent's line in a terminal of its own.")
+    }
+}
+
+/// The button of an install row, and how wide it is.
+pub const INSTALL_BUTTON: &str = "Install in a Terminal";
+
+pub fn install_button_wide(scale: f64) -> i32 {
+    the::button_wide(INSTALL_BUTTON, false, scale) + (6. * scale).round() as i32
+}
+
+/// Where the parts of an agent's install row lie: Welcome's first step
+/// has one for each agent missing, and the Agents page the same.
+pub struct InstallRow {
+    pub row: Rect,
+    tile: Rect,
+    name: Rect,
+    lines: Vec<(Rect, String)>,
+    /// Copy, after the end of the line; the row's button, where it has one.
+    pub copy: Rect,
+    pub button: Option<Rect>,
+}
+
+/// An install row from the top of `at`: the agent's tile and name, its
+/// makers' line whole under it, Copy after the line, and a button
+/// `button_w` wide at its end, none where that is 0.
+pub fn install_row_at(at: Rect, line: &str, button_w: i32, scale: f64) -> InstallRow {
+    let px = move |points: f64| (points * scale).round() as i32;
+    let text_x = at.x + px(13. + 34. + 12.);
+    let beside = at.x + at.width - px(14.) - button_w - px(if button_w > 0 { 12. } else { 0. }) - text_x;
+    let whole = |lines: &[String], room: i32| lines.iter().all(|line| (Style::Code.wide(line) * scale).ceil() as i32 <= room);
+    let next_to = wrap(line, Style::Code, beside - px(COPY), scale, 2);
+    let (under, room, lines) = match whole(&next_to, beside - px(COPY)) {
+        true => (false, beside - px(COPY), next_to),
+        // Under the title and the button, whole however long it is.
+        false => {
+            let room = at.x + at.width - px(14. + COPY) - text_x;
+            (true, room, wrap_code(line, room, scale))
+        }
+    };
+    // The name level with the button; its line directly under the name,
+    // or, as wide as the row, under both.
+    let name_y = px(if under { 14. } else { 11. });
+    let top = px(if under { 42. } else { 31. });
+    let row = Rect { height: (top + lines.len() as i32 * px(17.) + px(12.)).max(px(ROW)), ..at };
+    let tile = Rect { x: row.x + px(13.), y: row.y + px((ROW - 34.) / 2.).min(px(13.)), width: px(34.), height: px(34.) };
+    let name = Rect { x: text_x, y: row.y + name_y, width: beside, height: px(18.) };
+    let last = lines.last().map_or(line, String::as_str);
+    let line_w = ((Style::Code.wide(last) * scale).ceil() as i32).min(room);
+    let copy = Rect { x: text_x + line_w.max(0) + px(4.), y: row.y + top - px(2.) + lines.len().saturating_sub(1) as i32 * px(17.), width: px(22.), height: px(20.) };
+    let button = (button_w > 0).then(|| {
+        let y = row.y + if under { name_y + px(9.) - px(BUTTON / 2.) } else { px((ROW - BUTTON) / 2.) };
+        Rect { x: row.x + row.width - px(14.) - button_w, y, width: button_w, height: px(BUTTON) }
+    });
+    let lines = lines.into_iter().enumerate().map(|(n, words)| (Rect { x: text_x, y: row.y + top + n as i32 * px(17.), width: room, height: px(17.) }, words)).collect();
+    InstallRow { row, tile, name, lines, copy, button }
+}
+
+/// The row as it is drawn, but for its button, which is the window's:
+/// its group, the agent's tile dimmed, its name and line, and Copy, lit
+/// where `lit`, a tick for a while once it copied.
+pub fn paint_install_row(p: &mut Paint<'_, '_>, row: &InstallRow, agent: Agent, copied: bool, lit: bool, theme: &Theme) {
+    let c = &theme.chrome;
+    the::group(p, row.row, theme);
+    let from = p.marks.len();
+    marks::tile(p, row.tile, Some(agent), theme);
+    for mark in &mut p.marks[from..] {
+        match mark {
+            Mark::Rect { color, .. } => color[3] = (u16::from(color[3]) * 6 / 10) as u8,
+            Mark::Icon { color, .. } => color[3] = 0x99,
+            _ => {}
+        }
+    }
+    p.text(row.name, agent.title(), Style::Name, Align::Start, c.label);
+    for (r, words) in &row.lines {
+        p.text(*r, words, Style::Code, Align::Start, c.secondary);
+    }
+    if lit {
+        p.fill(row.copy, scale::CONTROL, theme.over());
+    }
+    p.sized(row.copy, if copied { Icon::Check } else { Icon::Copy }, 14., if lit { c.label } else { c.secondary });
+}
+
 fn style_line(style: Style) -> f64 {
     (style.font().0 * 1.45).round()
 }
@@ -1201,44 +1304,19 @@ impl Welcome {
     /// what installs it. The line goes beside the button where it fits
     /// there whole, else under the name and the button, as wide as the row.
     fn install_row(pen: &mut Pen<'_, '_, '_>, at: Rect, agent: Agent, line: &str, button: Button<'_>, copied: bool) -> i32 {
-        let scale = pen.scale;
-        let px = move |points: f64| (points * scale).round() as i32;
         let button_w = button.as_ref().map_or(0, |(_, words, _)| pen.button_wide(words));
-        let text_x = at.x + px(13. + 34. + 12.);
-        let beside = at.x + at.width - px(14.) - button_w - px(if button_w > 0 { 12. } else { 0. }) - text_x;
-        let whole = |lines: &[String], room: i32| lines.iter().all(|line| (Style::Code.wide(line) * scale).ceil() as i32 <= room);
-        let next_to = wrap(line, Style::Code, beside - px(COPY), scale, 2);
-        let (under, room, lines) = match whole(&next_to, beside - px(COPY)) {
-            true => (false, beside - px(COPY), next_to),
-            // Under the title and the button, whole however long it is.
-            false => {
-                let room = at.x + at.width - px(14. + COPY) - text_x;
-                (true, room, wrap_code(line, room, scale))
-            }
-        };
-        // The name level with the button; its line directly under the name,
-        // or, as wide as the row, under both.
-        let name_y = px(if under { 14. } else { 11. });
-        let top = px(if under { 42. } else { 31. });
-        let r = Rect { height: (top + lines.len() as i32 * px(17.) + px(12.)).max(px(ROW)), ..at };
-        Self::group(pen, r);
-        let tile = Rect { x: r.x + px(13.), y: r.y + px((ROW - 34.) / 2.).min(px(13.)), width: px(34.), height: px(34.) };
-        pen.tile(tile, Some(agent), true);
-        pen.text(Rect { x: text_x, y: r.y + name_y, width: beside, height: px(18.) }, agent.title(), Style::Name, Align::Start, |t| t.chrome.label);
-        for (n, words) in lines.iter().enumerate() {
-            pen.text(Rect { x: text_x, y: r.y + top + n as i32 * px(17.), width: room, height: px(17.) }, words, Style::Code, Align::Start, |t| t.chrome.secondary);
+        let row = install_row_at(at, line, button_w, pen.scale);
+        let lit = pen.hover.as_ref() == Some(&Part::CopyLine(agent)) || pen.focus.as_ref() == Some(&Part::CopyLine(agent));
+        if let Some((theme, p)) = &mut pen.paint {
+            paint_install_row(p, &row, agent, copied, lit, theme);
         }
         pen.said(&format!("{}: {line}", agent.title()));
-        // Copy, after the end of the line.
-        let last = lines.last().map_or(line, String::as_str);
-        let line_w = ((Style::Code.wide(last) * scale).ceil() as i32).min(room);
-        let copy = Rect { x: text_x + line_w.max(0) + px(4.), y: r.y + top - px(2.) + lines.len().saturating_sub(1) as i32 * px(17.), width: px(22.), height: px(20.) };
-        pen.icon_button(copy, Part::CopyLine(agent), if copied { Icon::Check } else { Icon::Copy }, if copied { "Copied" } else { "Copy" });
-        if let Some((part, words, face)) = button {
-            let y = r.y + if under { name_y + px(9.) - px(BUTTON / 2.) } else { px((ROW - BUTTON) / 2.) };
-            pen.button(Rect { x: r.x + r.width - px(14.) - button_w, y, width: button_w, height: px(BUTTON) }, part, words, face);
+        pen.layout.words.push((Part::CopyLine(agent), (if copied { "Copied" } else { "Copy" }).to_owned()));
+        pen.layout.parts.push((Part::CopyLine(agent), row.copy));
+        if let (Some((part, words, face)), Some(r)) = (button, row.button) {
+            pen.button(r, part, words, face);
         }
-        r.y + r.height
+        row.row.y + row.row.height
     }
 
     /// The fold of more agents: what they are, how many are here, and a
@@ -1318,7 +1396,7 @@ impl Welcome {
             let known = |found: &Found| [found.version.as_str(), found.plan.as_str(), found.at.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
             y = match found.is {
                 Is::Missing => {
-                    let install = now.here.then_some((Part::Install(found.agent), "Install in a Terminal", Face::Plain));
+                    let install = now.here.then_some((Part::Install(found.agent), INSTALL_BUTTON, Face::Plain));
                     let copied = self.copied.as_ref().is_some_and(|(part, _)| *part == Part::CopyLine(found.agent));
                     Self::install_row(pen, r, found.agent, &entry.line(), install, copied)
                 }
@@ -1341,29 +1419,8 @@ impl Welcome {
         }
         y += px(4.);
         // What the lines in sight need that not every computer has.
-        let missing: Vec<(&Found, (&str, Option<u8>))> = now
-            .agents
-            .iter()
-            .filter(|found| found.is == Is::Missing && (open || !more(found.agent)))
-            .filter_map(|found| Some((found, catalogue::entry(found.agent)?.needs()?)))
-            .collect();
-        let titles: Vec<&str> = missing.iter().map(|(found, _)| found.agent.title()).collect();
-        let mut needs = match titles.as_slice() {
-            [] => String::new(),
-            [one] => format!(" {one}'s line needs npm, which comes with Node.js."),
-            [first @ .., last] => format!(" The lines of {} and {last} need npm, which comes with Node.js.", first.join(", ")),
-        };
-        for (found, (_, node)) in &missing {
-            if let Some(version) = node {
-                needs.push_str(&format!(" {}'s line needs Node.js {version} or later.", found.agent.title()));
-            }
-        }
-        let note = if now.here {
-            format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{needs}")
-        } else {
-            let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
-            format!("Installs run on {here} only. On {}, run an agent's line in a terminal of its own.", now.place)
-        };
+        let missing: Vec<Agent> = now.agents.iter().filter(|found| found.is == Is::Missing && (open || !more(found.agent))).map(|found| found.agent).collect();
+        let note = install_note(&missing, now.here, &now.place);
         y += pen.lines(Rect { y, ..at }, &note, Style::Note, |t| t.chrome.tertiary, 5);
         y += px(12.);
         let wide = pen.button_wide("Agents Page…");

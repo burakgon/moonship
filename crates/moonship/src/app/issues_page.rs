@@ -1090,7 +1090,8 @@ impl IssuesPage {
                 (t, 0) => format!("{t} comments"),
                 (t, e) => format!("{t} comments; the first {e} are on GitHub"),
             };
-            l.parts.push((Part::Caption(words), Rect { x, y, width: room, height: p(18.) }));
+            // A list's caption, in the third ink.
+            l.parts.push((Part::Words(words, Tone::Tertiary, Style::Caption), Rect { x, y, width: room, height: p(18.) }));
             y += p(26.);
         }
         for comment in comments {
@@ -1653,7 +1654,8 @@ impl IssuesPage {
             match part {
                 Part::Words(words, t, style) => p.text(r, words, *style, Align::Start, tone(*t, theme)),
                 Part::Title(words) => p.text(r, words, Style::Dialog, Align::Start, c.label),
-                Part::Caption(words) => p.text(r, words, Style::Caption, Align::Start, c.tertiary),
+                // A field's label: as written, in the second ink.
+                Part::Caption(words) => p.text(r, words, Style::Caption, Align::Start, c.secondary),
                 Part::Pills(pills) => self.paint_pills(&mut p, r, pills, theme),
                 Part::Rule => p.fill(r, 0., theme.edge()),
                 Part::Button(spot, words, look) => {
