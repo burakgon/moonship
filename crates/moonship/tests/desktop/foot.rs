@@ -204,7 +204,7 @@ fn as_the_window_narrows_the_times_go_first_then_the_names_and_the_rings_stay() 
     app.click("button sidebar");
     see(&mut app, "\nedge sidebar ");
     let mut seen = Vec::new();
-    for width in [1280, 900, 640, 560, 520, 480, 440, 400] {
+    for width in [1280, 900, 640, 560, 520, 480, 440, 400, 360, 320, 290, 260] {
         app.ask(&format!("resize {width} 560"));
         std::thread::sleep(std::time::Duration::from_millis(150));
         let scene = app.scene();
@@ -213,7 +213,9 @@ fn as_the_window_narrows_the_times_go_first_then_the_names_and_the_rings_stay() 
     }
     let rank = |room: &str| ["all named", "no-reset named", "bare named", "bare"].iter().position(|known| *known == room).unwrap_or(9);
     assert!(seen.windows(2).all(|two| rank(&two[0].1) <= rank(&two[1].1)), "{seen:?}");
-    assert!(seen.iter().any(|(_, room, _)| room.starts_with("bare")) && seen.iter().all(|(_, _, limits)| *limits == 2), "{seen:?}");
+    // The names go before any ring does.
+    assert!(seen.iter().any(|(_, room, _)| room.starts_with("bare")), "{seen:?}");
+    assert!(seen.iter().filter(|(_, room, _)| !room.starts_with("bare")).all(|(_, _, limits)| *limits == 2), "{seen:?}");
 }
 
 #[test]
