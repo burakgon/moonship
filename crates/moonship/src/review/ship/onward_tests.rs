@@ -225,6 +225,12 @@ fn each_file_of_a_conflict_is_settled_by_one_side_as_it_is_or_by_its_deletion() 
         let old = resume_preview(root).unwrap();
         settle(resume_preview(root).unwrap(), "a", Settle::Theirs).unwrap();
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "theirs\n");
+        // Written to after it was settled, it is not put back: that would
+        // lose what was written.
+        repo.save("a", "theirs, and more\n");
+        assert!(settle(resume_preview(root).unwrap(), "a", Settle::Undo).is_err());
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "theirs, and more\n");
+        repo.save("a", "theirs\n");
         assert!(settle(old, "b", Settle::Keep).is_err());
         settle(resume_preview(root).unwrap(), "b", Settle::Keep).unwrap();
         let resume = resume_preview(root).unwrap();

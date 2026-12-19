@@ -45,6 +45,9 @@ pub(crate) struct Paused {
     /// The files whose conflict was settled since Git stopped, here or in
     /// Terminal: how each ended, and what the two sides had done to it.
     pub settled: Vec<(String, Took, Kind)>,
+    /// Of each of `settled`, whether Undo can put it back without losing
+    /// what someone wrote: it was settled here, or as one side had it.
+    pub undoable: Vec<bool>,
 }
 
 /// How a file whose conflict was settled ended.
@@ -119,6 +122,7 @@ impl Kind {
     }
 }
 
+const HAND: &str = "That file was changed after it was settled. Put it back in Terminal if you mean to.";
 const NOT_PAUSED: &str = "Git is not in the middle of a merge, a rebase, a cherry-pick or a revert here.";
 const STILL: &str = "Resolve the files still in conflict first, or hand them to the agent.";
 const ON_FAILED: &str = "Git did not go on. Look at the files and the hooks in Terminal.";
@@ -186,7 +190,7 @@ pub(crate) fn paused(root: &str) -> Paused {
     }
     if paused.operation.is_some() {
         (paused.conflicts, paused.unresolved, paused.kinds) = conflicts(root).unwrap_or_default();
-        paused.settled = settled(root, &paused.conflicts);
+        (paused.settled, paused.undoable) = settled(root, &paused.conflicts).into_iter().unzip();
         if paused.branch.is_empty() {
             let head = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
             paused.branch = head.trim().to_owned();
@@ -260,7 +264,7 @@ impl Kind {
 /// keeps them to undo (`ls-files --resolve-undo`, which a Git before 2.40
 /// does not know: it lists none), and how each ended by what the index
 /// holds of it now.
-fn settled(root: &str, open: &[String]) -> Vec<(String, Took, Kind)> {
+fn settled(root: &str, open: &[String]) -> Vec<((String, Took, Kind), bool)> {
     let Ok(data) = super::super::git(Path::new(root), &["ls-files", "-z", "--resolve-undo"], None, READ) else { return Vec::new() };
     let mut kept = staged(&data);
     kept.retain(|(path, _)| !open.contains(path));
@@ -272,6 +276,7 @@ fn settled(root: &str, open: &[String]) -> Vec<(String, Took, Kind)> {
     args.extend(kept.iter().map(|(path, _)| path.as_str()));
     let Ok(now) = super::super::git(Path::new(root), &args, None, READ) else { return Vec::new() };
     let now = staged(&now);
+    let notes = noted(root);
     kept.into_iter()
         .map(|(path, stages)| {
             let held = now.iter().find(|(name, _)| *name == path).and_then(|(_, now)| now[0].as_ref().map(|(_, object)| object.clone()));
@@ -283,7 +288,9 @@ fn settled(root: &str, open: &[String]) -> Vec<(String, Took, Kind)> {
                 Some(_) => Took::Edited,
             };
             let kind = Kind::kept(&stages);
-            (path, took, kind)
+            let stamp = stamp(&stages);
+            let noted = notes.iter().any(|line| line[0] == path && line[1..4] == stamp);
+            ((path, took, kind), noted || took != Took::Edited)
         })
         .collect()
 }
@@ -351,8 +358,20 @@ fn remember(root: &str, path: &str) -> Result<()> {
 /// the file had before, or Git's markers where that was not kept.
 fn unsettle(preview: &Resume, path: &str) -> Result<String> {
     let root = preview.root.as_str();
-    if !preview.settled.iter().any(|(file, _, _)| file == path) {
-        return Err("That file is not settled any more.");
+    let Some(at) = preview.settled.iter().position(|(file, _, _)| file == path) else { return Err("That file is not settled any more.") };
+    // What someone wrote since, or wrote to settle it in Terminal, is never
+    // put under Git's markers.
+    if !preview.undoable.get(at).copied().unwrap_or(false) {
+        return Err(HAND);
+    }
+    let there = fs::symlink_metadata(Path::new(root).join(path)).is_ok();
+    let took = preview.settled.get(at).map_or(Took::Edited, |(_, took, _)| *took);
+    let same = match took {
+        Took::Deleted => !there,
+        _ => there && read(root, &["diff", "--quiet", "--no-ext-diff", "--", &format!(":(literal){path}")]).is_ok(),
+    };
+    if !same {
+        return Err(HAND);
     }
     update(command(root).args(["update-index", "--unresolve", "--", path]), None, 30, ON_FAILED)?;
     let stages = stages(root, path)?;
@@ -427,6 +446,7 @@ pub(crate) struct Resume {
     pub kinds: Vec<(String, Kind)>,
     /// The files settled since Git stopped, which can be put back.
     pub settled: Vec<(String, Took, Kind)>,
+    pub undoable: Vec<bool>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -456,6 +476,7 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
     Ok(Resume {
         kinds: paused.conflicts.iter().cloned().zip(paused.kinds.iter().copied()).collect(),
         settled: paused.settled,
+        undoable: paused.undoable,
         operation,
         onto: paused.onto,
         branch: paused.branch,

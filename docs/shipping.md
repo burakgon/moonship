@@ -49,8 +49,9 @@ Git waits in: `operation`, `onto`, `branch`, `at` and `of` for a rebase's
 place, `conflicts`, `unresolved` (those still needing a word), `kinds`
 (what the two sides did to each of `conflicts`, such as `both-changed` or
 `deleted-by-them`) and `settled`, the files settled since Git stopped,
-each with `path`, `took` (`ours`, `theirs`, `deleted` or `edited`) and
-`kind`. `kept` is the stash a switch of branch left on this branch, with
+each with `path`, `took` (`ours`, `theirs`, `deleted` or `edited`),
+`kind`, and `undo`: whether it can be put back without losing what
+someone wrote. `kept` is the stash a switch of branch left on this branch, with
 `stash` and `to`, or `null`. `recent` lists the newest commits of a branch
 with none of its own. A computer before 0.29 leaves all of these out.
 
@@ -126,7 +127,8 @@ its files. `resolve` takes `ours` or `theirs` (that side's whole file, as
 Git's `checkout --ours` and `--theirs` name the sides), `keep` (the file as
 it is in the folder) or `delete`. `undo` puts a settled file back in
 conflict with the text it had just before, hand edits included, until the
-operation goes on. `continue` stages the files whose markers are gone and
+operation goes on. It refuses a file written to since it was settled, and
+one settled by hand elsewhere. `continue` stages the files whose markers are gone and
 lets Git finish; a rebase can stop again at its next commit. `refused`
 gives what a hook printed when it refused a commit.
 

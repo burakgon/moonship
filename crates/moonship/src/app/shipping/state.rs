@@ -87,6 +87,8 @@ pub struct Settled {
     pub took: Took,
     /// What the two sides had done to it.
     pub kind: Conflict,
+    /// Whether Undo can put it back without losing what someone wrote.
+    pub undo: bool,
 }
 
 /// How a settled file ended: one side's whole text, by Git's sides, no
@@ -100,17 +102,19 @@ pub enum Took {
 }
 
 impl Settled {
-    fn read(value: &Value) -> Option<Self> {
+    fn read(body: &str, value: &Value) -> Option<Self> {
+        let took = match text(value, "took")?.as_str() {
+            "ours" => Took::Ours,
+            "theirs" => Took::Theirs,
+            "deleted" => Took::Deleted,
+            "edited" => Took::Edited,
+            _ => return None,
+        };
         Some(Self {
             path: text(value, "path")?,
-            took: match text(value, "took")?.as_str() {
-                "ours" => Took::Ours,
-                "theirs" => Took::Theirs,
-                "deleted" => Took::Deleted,
-                "edited" => Took::Edited,
-                _ => return None,
-            },
+            took,
             kind: Conflict::read(&text(value, "kind").unwrap_or_default()),
+            undo: flag(body, value, "undo").unwrap_or(took != Took::Edited),
         })
     }
 }
@@ -187,7 +191,7 @@ impl Paused {
             conflicts: list("conflicts")?,
             unresolved: list("unresolved")?,
             kinds: array(value, "kinds").map(|kinds| kinds.iter().map(|kind| Conflict::read(kind.as_str().unwrap_or_default())).collect()).unwrap_or_default(),
-            settled: array(value, "settled").map(|settled| settled.iter().filter_map(Settled::read).collect()).unwrap_or_default(),
+            settled: array(value, "settled").map(|settled| settled.iter().filter_map(|one| Settled::read(body, one)).collect()).unwrap_or_default(),
         })
     }
 

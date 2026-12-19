@@ -193,7 +193,7 @@ fn held(paused: &ship::Paused) -> String {
         r#"{{"operation":"{}","onto":{},"branch":{},"at":{at},"of":{of},"conflicts":[{}],"unresolved":[{}],"kinds":[{}],"settled":[{}]}}"#,
         operation.word(), quoted(&paused.onto), quoted(&paused.branch), list(&paused.conflicts), list(&paused.unresolved),
         paused.kinds.iter().map(|kind| format!("\"{}\"", kind.word())).collect::<Vec<_>>().join(","),
-        paused.settled.iter().map(|(path, took, kind)| format!(r#"{{"path":{},"took":"{}","kind":"{}"}}"#, quoted(path), took.word(), kind.word())).collect::<Vec<_>>().join(","),
+        paused.settled.iter().zip(paused.undoable.iter().chain(std::iter::repeat(&false))).map(|((path, took, kind), undo)| format!(r#"{{"path":{},"took":"{}","kind":"{}","undo":{undo}}}"#, quoted(path), took.word(), kind.word())).collect::<Vec<_>>().join(","),
     )
 }
 

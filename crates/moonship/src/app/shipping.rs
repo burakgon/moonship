@@ -1142,8 +1142,8 @@ impl Shipping {
         let Some(work) = self.work().filter(|work| !work.offline() && work.doing().is_none()) else { return Vec::new() };
         let Some(state) = work.state.as_ref().filter(|state| state.onward) else { return Vec::new() };
         let Some(paused) = &state.paused else { return Vec::new() };
-        if paused.settled(path).is_some() {
-            return vec![("Undo Resolution".into(), "undo")];
+        if let Some(settled) = paused.settled(path) {
+            return if settled.undo { vec![("Undo Resolution".into(), "undo")] } else { Vec::new() };
         }
         if !paused.conflicts.iter().any(|file| file == path) {
             return Vec::new();
@@ -1180,7 +1180,7 @@ impl Shipping {
             return Outcome::Show(Shown::Side(path, theirs), format!("What {name} changed"));
         }
         if how == "undo" {
-            if paused.settled(&path).is_none() {
+            if !paused.settled(&path).is_some_and(|settled| settled.undo) {
                 return Outcome::Stay;
             }
             work.run(view, Some(Doing::Unsettle), move |connection, id| onward::resolve(connection, id, "undo", &path));

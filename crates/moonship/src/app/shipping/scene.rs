@@ -993,16 +993,19 @@ fn file(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, fro
         (end, counts) = (right - d.px(2.), said.join(" | "));
     }
     if let (Some(settled), Some(paused)) = (settled, paused) {
-        let link = "Undo";
-        let width = d.wide(Style::Note, link) + d.px(8.);
+        // Where Undo would lose what someone wrote, there is none.
+        let link = if settled.undo { "Undo" } else { "" };
+        let width = if settled.undo { d.wide(Style::Note, link) + d.px(8.) } else { 0 };
         let undo = Rect { x: end - width, y: row.y + (row.height - d.px(22.)) / 2, width, height: d.px(22.) };
         let action = Action::Unsettle(at);
-        if d.over(action) {
-            d.p.fill(undo, 5., c.hover);
+        if settled.undo {
+            if d.over(action) {
+                d.p.fill(undo, 5., c.hover);
+            }
+            d.p.text(undo, link, Style::Note, Align::Center, c.status[1]);
+            d.say(format_args!("ship-unsettle {at}"), undo, link);
+            chips.push((action, undo));
         }
-        d.p.text(undo, link, Style::Note, Align::Center, c.status[1]);
-        d.say(format_args!("ship-unsettle {at}"), undo, link);
-        chips.push((action, undo));
         let words = took(state, paused, settled);
         let room = undo.x - d.px(8.) - x - d.px(60.);
         let shown = cut(Style::Note, &words, f64::from(room.max(0)) / d.p.scale).into_owned();
