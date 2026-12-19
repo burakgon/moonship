@@ -129,7 +129,7 @@ impl Viewer {
     }
 
     /// What can be chosen on a computer, as its list tells it.
-    fn offers_of(&self, connection: &Connection) -> Offers {
+    pub(super) fn offers_of(&self, connection: &Connection) -> Offers {
         let bar = if self.connection.same(connection) { self.bar.as_ref() } else { self.fleet.bar(connection) };
         let Some(projects) = bar.map(|bar| &bar.projects) else { return Offers { profiles: Some(vec![]), ..Offers::default() } };
         let agents: Vec<agents::Agent> = agents::OFFERED.into_iter().filter(|agent| connection.available(*agent)).collect();
@@ -229,6 +229,7 @@ impl Viewer {
             Outcome::Close => self.close_agent_picker(view),
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.fallback_of().is_some()) => self.fallback_chosen(view, &chosen),
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.always_of().is_some()) => self.always_chosen(view, &chosen),
+            Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.carried().is_some()) => self.carry_chosen(view, &chosen),
             Outcome::Always(profile) => self.page_always(view, profile),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
             Outcome::Open(start) => self.start_from_picker(view, start),
@@ -260,7 +261,7 @@ impl Viewer {
     /// Starts a profile on the computer in front, in the workspace in
     /// front, as an agent in a new tab is started: the picker goes, and
     /// what the computer refuses is said where the tab was to be.
-    fn start_from_picker(&mut self, view: View, start: Start) {
+    pub(super) fn start_from_picker(&mut self, view: View, start: Start) {
         // A profile whose plan is used up starts its fallback, and says so.
         let start = self.fall_back(&self.connection.clone(), start);
         let Some(bar) = &self.bar else { return };

@@ -232,12 +232,14 @@ pub enum Outcome {
 }
 
 /// What it chooses in place of a start, since 0.29: the fallback of a
-/// profile, by its id; or what a project always starts with, by its root
-/// and name.
+/// profile, by its id; what a project always starts with, by its root and
+/// name; or the profile a chat its plan stopped goes on with now, by the
+/// profile it ran in and the words it hands over.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     Fallback(String),
     Always { root: String, project: String },
+    Carry { from: String, words: String },
 }
 
 /// The project a page's picker starts in: its root, its name, and the
@@ -666,6 +668,26 @@ impl AgentPicker {
         }
     }
 
+    /// Opens in *choose* for the profile a chat that ran in `from` goes on
+    /// with now, given `words`: every profile but that one, and no shell.
+    pub fn choose_carry(view: View, connection: Connection, offers: Offers, under: Rect, from: &str, words: String) -> Self {
+        let mut this = Self::new(connection, offers, Use::Choose, under);
+        this.setting = Some(Setting::Carry { from: from.to_owned(), words });
+        this.at = this.accounts().first().copied().unwrap_or(Row::Shell);
+        this.ask_profiles(view);
+        this.ask(view);
+        this
+    }
+
+    /// The words a chat hands over to the profile it chooses, where it
+    /// chooses one to go on with.
+    pub fn carried(&self) -> Option<&str> {
+        match &self.setting {
+            Some(Setting::Carry { words, .. }) => Some(words),
+            _ => None,
+        }
+    }
+
     /// The project the page that opened it starts in: its foot offers to
     /// start it always with the profile lit.
     pub fn for_project(&mut self, project: ForProject) {
@@ -953,7 +975,11 @@ impl AgentPicker {
     /// Whether a profile has a row: not one hidden from pickers, nor, for
     /// a fallback, the profile it is one of.
     fn offered(&self, profile: &Profile) -> bool {
-        !profile.hidden && self.fallback_of() != Some(profile.id.as_str())
+        let from = match &self.setting {
+            Some(Setting::Carry { from, .. }) => Some(from.as_str()),
+            _ => self.fallback_of(),
+        };
+        !profile.hidden && from != Some(profile.id.as_str())
     }
 
     /// What a new tab can be besides an agent, under "+".
@@ -968,6 +994,7 @@ impl AgentPicker {
         let accounts: Vec<Line> = self.accounts().into_iter().map(Line::Row).collect();
         let missing = self.missing().map(|_| Line::Missing);
         match self.use_ {
+            Use::Choose if self.carried().is_some() => accounts.into_iter().chain(missing).collect(),
             Use::Choose => accounts.into_iter().chain(missing).chain([Line::Rule, Line::Row(Row::Shell)]).collect(),
             Use::Open { .. } => {
                 let rule = (!accounts.is_empty() || missing.is_some()).then_some(Line::Rule);
@@ -2498,6 +2525,7 @@ impl AgentPicker {
         match &self.setting {
             Some(Setting::Fallback(of)) => out += &format!("profiles picker-fallback-of {of}\n"),
             Some(Setting::Always { root, .. }) => out += &format!("profiles picker-always {root}\n"),
+            Some(Setting::Carry { from, .. }) => out += &format!("profiles picker-carry {from}\n"),
             None => {}
         }
         if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {

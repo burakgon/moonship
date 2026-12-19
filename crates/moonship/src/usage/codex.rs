@@ -179,6 +179,29 @@ fn usage(limits: &J) -> Usage {
     Usage { plan: super::plan(main.str("planType").unwrap_or_default()), windows }
 }
 
+/// Of an `account/rateLimits/updated`, whether Codex's own plan is used
+/// up: `{"until": ms}` with the latest reset of its windows at 100%, `{}`
+/// where none tells one; none while something is left.
+pub fn used_up(params: &J) -> Option<J> {
+    let usage = usage(params);
+    let full: Vec<&Window> = usage.windows.iter().filter(|window| window.scope.is_empty() && window.used >= 100.0).collect();
+    if full.is_empty() {
+        return None;
+    }
+    let until = full.iter().filter_map(|window| window.resets).max();
+    Some(until.map_or_else(J::obj, |until| J::obj().with("until", until as f64 * 1000.0)))
+}
+
+/// Whether a turn ended because its plan is used up, as T3 Code classes
+/// Codex's errors (`apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts`
+/// `codexUsageLimitError`): `usageLimitExceeded` or `rateLimitExceeded`, or
+/// too many attempts answered 429.
+pub fn stopped_by_plan(turn: &J) -> bool {
+    let Some(info) = turn.get("error").and_then(|error| error.get("codexErrorInfo")) else { return false };
+    matches!(info.as_str(), Some("usageLimitExceeded" | "rateLimitExceeded"))
+        || info.get("responseTooManyFailedAttempts").and_then(|failed| failed.num("httpStatusCode")) == Some(429.0)
+}
+
 /// The windows of one limit: by how long each is, never by whether Codex
 /// calls it primary or secondary.
 fn of(limit: &J, scope: &str) -> Vec<Window> {

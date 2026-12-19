@@ -1609,6 +1609,7 @@ impl Viewer {
                     }
                     super::talk::Want::Clipboard(_) => {}
                     super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
+                    super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {

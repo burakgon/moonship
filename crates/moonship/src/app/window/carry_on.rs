@@ -68,6 +68,51 @@ impl Viewer {
         Some((fall, to))
     }
 
+    /// Continue With, of the chat in Terminal `id` that its plan stopped:
+    /// its profile's fallback starts beside it, handed `words` in its
+    /// field; where it names none that can, the one picker under `under`
+    /// chooses the profile.
+    pub(super) fn carry_on_now(&mut self, view: View, id: u32, under: Rect, words: String) {
+        let connection = self.connection.clone();
+        let profiles = self.listed_profiles(&connection);
+        let Some(from) = self.bar.as_ref().and_then(|bar| bar.profile_of(id)).cloned() else { return };
+        let to = new_tab::fallback_for(&profiles, &from.id, |id| connection.reading(id), new_tab::now());
+        match to.and_then(|to| profiles.iter().find(|profile| profile.id == to)) {
+            Some(to) => {
+                let chat = self.offers_of(&connection).chats(to.agent);
+                let start = Start { profile: to.id.clone(), title: to.title.clone(), argv: new_tab::start_words(to, chat, &to.model, &to.effort) };
+                self.hand_off(view, start, words);
+            }
+            None => {
+                view.request_frame();
+                let offers = self.offers_of(&connection);
+                self.finding = None;
+                self.agent_picker = Some(crate::app::agent_picker::AgentPicker::choose_carry(view, connection, offers, under, &from.id, words));
+                self.pressed = None;
+                self.forget_pointer(view);
+            }
+        }
+    }
+
+    /// The picker of Continue With took a profile: it starts, handed the
+    /// words, with the model it was chosen with.
+    pub(super) fn carry_chosen(&mut self, view: View, chosen: &crate::app::agent_picker::Chosen) {
+        let words = self.agent_picker.as_ref().and_then(|picker| picker.carried()).map(str::to_owned).unwrap_or_default();
+        self.close_agent_picker(view);
+        let profiles = self.listed_profiles(&self.connection.clone());
+        let Some(to) = chosen.profile.as_deref().and_then(|id| profiles.iter().find(|profile| profile.id == id)) else { return };
+        let chat = self.offers_of(&self.connection.clone()).chats(to.agent);
+        let start = Start { profile: to.id.clone(), title: to.title.clone(), argv: new_tab::start_words(to, chat, &chosen.model, &chosen.effort) };
+        self.hand_off(view, start, words);
+    }
+
+    /// Starts in the workspace in front, the chat's, and holds the words
+    /// for its field.
+    fn hand_off(&mut self, view: View, start: Start, words: String) {
+        self.start_from_picker(view, start);
+        self.hold_pasted(view, words);
+    }
+
     /// The profiles a computer lists, as the window knows them now.
     pub(super) fn listed_profiles(&self, connection: &Connection) -> Vec<Profile> {
         let bar = if self.connection.same(connection) { self.bar.as_ref() } else { self.fleet.bar(connection) };

@@ -9,6 +9,7 @@ pub(crate) mod composer;
 mod feed;
 mod find;
 mod forms;
+mod going_on;
 pub(crate) mod pictures;
 mod line;
 mod looking;
@@ -255,6 +256,11 @@ impl Talks {
                 if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
                     focus = Some(shown.id);
                 }
+                // The line over the field of a chat its plan stopped.
+                if talk.going_input(view, m) {
+                    self.wants.append(&mut talk.wants);
+                    return Some(focus);
+                }
                 let in_dock = talk.dock_at(m.x, m.y).is_some() || talk.card_at(m.x, m.y).is_some() || talk.dock.card.contains(m.x, m.y);
                 if m.kind == MouseKind::Moved {
                     let card = talk.card_at(m.x, m.y);
@@ -482,6 +488,7 @@ impl Talks {
             if let Some(talk) = self.talks.borrow_mut().iter_mut().find(|t| t.terminal == s.id && t.route.same(route)) {
                 talk.focused = keys && bar.selection() == Some(s.id);
                 talk.held_by = held_by(route, bar, s.id);
+                talk.going.plan = going_on::plan_of(route, bar, s.id);
                 let frame = Self::frame(talk, &s, p.scale);
                 talk.paint(&frame, p, theme, spin);
                 talk.older(&frame);

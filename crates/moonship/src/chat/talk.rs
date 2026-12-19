@@ -11,6 +11,8 @@ use super::pictures::{self, Shelf};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod going_on;
+
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
 /// After a stop is asked, how long before `can` offers a hard one.
@@ -118,6 +120,8 @@ pub struct Talk {
     /// Items as they became whole, for the transcript in the Terminal.
     shown: Vec<J>,
     pictures: Shelf,
+    /// Whether it goes on when its plan starts anew.
+    going: going_on::GoingOn,
 }
 
 fn io(e: std::io::Error) -> String {
@@ -227,6 +231,7 @@ impl Talk {
             files: None,
             shown: Vec::new(),
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
+            going: going_on::GoingOn::default(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -254,6 +259,7 @@ impl Talk {
                 }
             }
         }
+        talk.going_kept();
         talk
     }
 
@@ -702,6 +708,7 @@ impl Talk {
     /// The next waiting message goes, unless the queue is held or a turn
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
+        self.go_on_if_due(driver);
         // A message waits while the last agent process is not proven gone.
         if self.running.is_some() || self.held.is_some() || self.holds(driver) || driver.blocked() {
             return;
@@ -782,6 +789,7 @@ impl Talk {
                         value => self.told.set(key, value.clone()),
                     }
                 }
+                self.limit_told();
             }
             Event::Session(session) => {
                 if self.head.str("session") != Some(&session) {
@@ -880,7 +888,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).min()
+        grow.into_iter().chain(stop).chain(self.going_wake()).min()
     }
 
     pub fn tick(&mut self, now: Instant) {
@@ -939,6 +947,7 @@ impl Talk {
         if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) && !can.iter().any(|c| c.as_str() == Some("stop")) {
             can.push(J::from("stop"));
         }
+        self.tell_going(&mut state, &mut can);
         state.set("can", J::Arr(can));
         for key in ["context", "limit", "signin", "setup", "background", "follows"] {
             if let Some(value) = self.told.get(key) {
@@ -1067,6 +1076,8 @@ impl Talk {
                 "commands" => Ok(J::obj().with("commands", driver.commands())),
                 "file" => self.file(request),
                 "part" => self.part(request),
+                "go-on" => self.go_on(request),
+                "act" if request.str("action") == Some("continue-at-reset") => self.go_on(&J::obj()),
                 "act" => match request.str("id").and_then(|id| self.item(id)) {
                     Some(item) => driver.act(&item, request.str("action").unwrap_or_default()).map(|()| J::obj()),
                     None => Err("There is no such item.".into()),

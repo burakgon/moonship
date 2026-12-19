@@ -314,14 +314,25 @@ impl Fall {
 /// computer lists and whose plan is not used up too. A fallback's own
 /// fallback is followed, a few steps at most and never back.
 pub fn fallen(profiles: &[Profile], id: &str, reading: impl Fn(&str) -> Option<Told>, now: u64) -> Option<Fall> {
+    let until = reading(id).as_ref().and_then(|told| used_up(told, now))?;
+    let to = fallback_for(profiles, id, reading, now)?;
+    Some(Fall { from: id.to_owned(), until, to })
+}
+
+/// The profile that goes on in the place of `id`: its fallback, or that
+/// one's own where it cannot, a few steps at most and never back; none
+/// where none can.
+pub fn fallback_for(profiles: &[Profile], id: &str, reading: impl Fn(&str) -> Option<Told>, now: u64) -> Option<String> {
     let used = |id: &str| reading(id).as_ref().and_then(|told| used_up(told, now));
-    let until = used(id)?;
     let mut seen = vec![id.to_owned()];
     let mut at = profiles.iter().find(|profile| profile.id == id)?;
     for _ in 0..4 {
         let next = profiles.iter().find(|profile| profile.id == at.fallback && !seen.contains(&profile.id))?;
-        if used(&next.id).is_none() {
-            return Some(Fall { from: id.to_owned(), until, to: next.id.clone() });
+        // As T3 Code's fallback model: never one signed out, never one
+        // whose own plan is used up (`packages/shared/src/usageLimits.ts`).
+        let signed_out = matches!(reading(&next.id), Some(Told::Problem(crate::usage::Problem::SignedOut)));
+        if used(&next.id).is_none() && !signed_out {
+            return Some(next.id.clone());
         }
         seen.push(next.id.clone());
         at = next;

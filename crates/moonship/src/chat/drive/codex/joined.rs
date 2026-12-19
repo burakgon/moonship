@@ -188,6 +188,9 @@ pub struct Joined {
     state: J,
     over: bool,
     notes: u64,
+    /// Its plan used up, and until when where Codex told it, as last told
+    /// the chat.
+    limit: Option<J>,
 }
 
 impl Joined {
@@ -277,6 +280,7 @@ impl Joined {
             state: J::obj(),
             over: false,
             notes: 0,
+            limit: None,
         }
     }
 
@@ -819,6 +823,7 @@ impl Joined {
                 self.set(J::obj().with("id", format!("plan-{}", items::id(turn))).with("kind", "plan").with("steps", J::Arr(steps)).with("turn", named(turn)));
             }
             "turn/completed" => self.completed(params.get("turn").cloned().unwrap_or_default()),
+            "account/rateLimits/updated" => self.tell_limit(crate::usage::codex::used_up(params)),
             "thread/tokenUsage/updated" => self.context = items::context(params).or(self.context.take()),
             "thread/name/updated" => self.called(params.str("threadName")),
             "thread/settings/updated" => {
@@ -924,6 +929,11 @@ impl Joined {
         }
         self.behind(Some(&id));
         self.open.retain(|_, open| open.item.flag("behind"));
+        if crate::usage::codex::stopped_by_plan(&turn) {
+            self.tell_limit(self.limit.clone().or_else(|| Some(J::obj())));
+        } else if how == "done" {
+            self.tell_limit(None);
+        }
         if let Some(why) = why {
             self.note(&id, "bad", &why);
         }
@@ -940,6 +950,15 @@ impl Joined {
             self.offer_plan();
         }
         self.give(Instant::now());
+    }
+
+    /// Its plan used up, and until when, or not: told the chat when it
+    /// changed.
+    fn tell_limit(&mut self, limit: Option<J>) {
+        if limit != self.limit {
+            self.events.push(Event::State(J::obj().with("limit", limit.clone().unwrap_or(J::Null))));
+            self.limit = limit;
+        }
     }
 
     /// What Codex works with now, as its server tells it.

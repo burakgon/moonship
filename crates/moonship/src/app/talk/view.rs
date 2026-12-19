@@ -205,6 +205,8 @@ pub struct Talk {
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
     pub(super) waker: desktop::window::Waker,
+    /// The line over the field while its plan is used up.
+    pub(super) going: super::going_on::Line,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -230,6 +232,9 @@ pub enum Want {
     /// A picture of the conversation, by its name, to be opened as the
     /// system opens one.
     Picture(String, std::sync::Arc<Vec<u8>>),
+    /// A chat its plan stopped goes on now with another profile, chosen
+    /// under a place where it names none, handed these words.
+    Carry(u32, Rect, String),
 }
 
 impl Talk {
@@ -302,6 +307,7 @@ impl Talk {
             look_hover: None,
             look_pressed: None,
             waker: view.waker(),
+            going: Default::default(),
             files: None,
             files_coming: None,
             files_at: None,

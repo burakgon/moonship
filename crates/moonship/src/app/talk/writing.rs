@@ -50,7 +50,7 @@ impl Talk {
                 // A question takes the composer's place.
                 cards - cut - 8. + held
             } else {
-                self.composer.height(width, queue, rows, scale) + held + cards - cut
+                self.composer.height(width, queue, rows, scale) + held + self.going_height() + cards - cut
             }
         };
         self.card_full.set(card);
@@ -180,8 +180,9 @@ impl Talk {
         let (dock, hits, caret) = self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused);
         self.dock = dock;
         self.dock_hits = hits;
-        self.cards_place = Some((frame.column, self.dock.top + frame.px(6.)));
-        let (mut cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
+        let top = self.paint_going(p, t, frame.column, self.dock.top);
+        self.cards_place = Some((frame.column, top + frame.px(6.)));
+        let (mut cards, _) = self.paint_cards(p, t, frame.column, top + frame.px(6.), false);
         if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, self.dock.top) {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
@@ -247,6 +248,7 @@ impl Talk {
         if let Some(why) = &self.composer.warning {
             let _ = writeln!(out, "talk-warning {} 0 0 0 0 {why}", self.terminal);
         }
+        self.describe_going(out);
     }
 
     /// What in the dock is at a point, in pixels.
@@ -283,7 +285,7 @@ impl Talk {
                 }
                 true
             }
-            "send" | "edit" | "drop" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" => {
+            "send" | "edit" | "drop" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "go-on" => {
                 if let Some(error) = error {
                     self.composer.warning = Some(error);
                     // Words that did not go are where they were written.
