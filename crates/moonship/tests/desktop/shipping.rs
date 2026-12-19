@@ -572,7 +572,7 @@ fn the_button_follows_the_pull_request_on_github() {
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
     ship.app.click("ship more");
     let menu = ship.app.menu();
-    assert!(menu.iter().any(|item| item == "View #128") && menu.last().is_some_and(|last| last == "Refresh"), "{menu:?}");
+    assert!(menu.contains(&"View #128".to_owned()) && menu.last().is_some_and(|last| last == "Refresh"), "{menu:?}");
     ship.git(&["checkout", "-q", "README.md"]);
     ship.stir();
     ship.see(" View #128\n");
