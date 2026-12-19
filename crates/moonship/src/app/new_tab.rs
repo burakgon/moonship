@@ -621,7 +621,7 @@ mod tests {
     }
 
     fn usage(windows: &[(Kind, &str, f32, Option<u64>)]) -> Usage {
-        Usage { plan: "Max".into(), windows: windows.iter().map(|&(kind, scope, used, resets)| Window { kind, scope: scope.into(), used, resets, binds: false }).collect() }
+        Usage { plan: "Max".into(), windows: windows.iter().map(|&(kind, scope, used, resets)| Window { kind, scope: scope.into(), used, resets, binds: false }).collect(), ..Default::default() }
     }
 
     #[test]

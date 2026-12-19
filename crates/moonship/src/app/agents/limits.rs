@@ -144,10 +144,25 @@ pub fn lay_out(r: Rect, columns: Columns, scale: f64) -> [Option<Rect>; 4] {
 }
 
 /// Draws a window as a row in `r`.
-pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (now, offset): (u64, i64), theme: &Theme) {
+pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, clock: (u64, i64), theme: &Theme) {
+    draw_as(p, r, window, columns, clock, false, theme);
+}
+
+/// What is left of it, or with `used` what is used, in words, and its
+/// tone: `30% used`; used up is said so either way (0.31).
+pub fn said(window: &Window, used: bool) -> (String, Tone) {
+    let (words, tone) = left(window);
+    if !used || window.used >= 100.0 {
+        return (words, tone);
+    }
+    (format!("{}% used", 100 - new_tab::left_of(window).0.round() as i32), tone)
+}
+
+/// Draws a window as a row in `r`, saying what is used where `used`.
+pub fn draw_as(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (now, offset): (u64, i64), used: bool, theme: &Theme) {
     let c = &theme.chrome;
     let [name_at, left_at, bar_at, resets_at] = lay_out(r, columns, p.scale);
-    let (words, tone) = left(window);
+    let (words, tone) = said(window, used);
     let ink = if tone == Tone::Plain { c.label } else { new_tab::ink(tone, theme) };
     if let Some(at) = name_at {
         p.text(at, &name(window), Style::Entry, Align::Start, c.secondary);
@@ -177,8 +192,13 @@ pub fn draw(p: &mut Paint<'_, '_>, r: Rect, window: &Window, columns: Columns, (
 
 /// A window as the seam says it: its tone, the pace where it has one, its
 /// name, what is left and when it starts anew.
-pub fn describe(window: &Window, (now, offset): (u64, i64)) -> String {
-    let (words, tone) = left(window);
+pub fn describe(window: &Window, clock: (u64, i64)) -> String {
+    describe_as(window, clock, false)
+}
+
+/// The same, saying what is used where `used`.
+pub fn describe_as(window: &Window, (now, offset): (u64, i64), used: bool) -> String {
+    let (words, tone) = said(window, used);
     let tone = match tone {
         _ if window.used >= 100.0 => "out",
         Tone::Plain => "plain",

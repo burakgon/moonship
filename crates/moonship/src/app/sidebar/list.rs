@@ -1325,10 +1325,10 @@ impl Bar {
         // reach, the list shown or not.
         if let Some(piece) = self.foot.at(x, y) {
             return match piece {
-                // The word opens the Agents page at its first account; a
-                // chip, what each plan has left, over it.
-                // The account in front, or one of its limits: the card.
+                // The account in front, one of its limits, or its banked
+                // reset's last day: the card.
                 Piece::Plan(at) => Some(Action::Usage(Some(at))),
+                Piece::ResetEnds => Some(Action::Usage(self.foot.front_plan())),
                 // The account that can work: whether to go on with it.
                 Piece::CanWork(_) => Some(Action::CanWork),
                 Piece::Updates => Some(Action::Agents),

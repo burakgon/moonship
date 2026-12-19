@@ -3005,7 +3005,7 @@ mod tests {
     fn lab() -> Agents {
         let now = limits::now();
         let window = |kind, scope: &str, used, resets| Window { kind, scope: scope.into(), used, resets: Some(now + resets), binds: false };
-        let usage = |plan: &str, used: f32| Told::Left(Usage { plan: plan.into(), windows: vec![window(Kind::FiveHours, "", 10., 10_000), window(Kind::Week, "", used, 300_000), window(Kind::Week, "Opus", 6., 300_000)] }, Some(1));
+        let usage = |plan: &str, used: f32| Told::Left(Usage { plan: plan.into(), windows: vec![window(Kind::FiveHours, "", 10., 10_000), window(Kind::Week, "", used, 300_000), window(Kind::Week, "Opus", 6., 300_000)], ..Default::default() }, Some(1));
         let connection = Connection::default();
         connection.keep("claude", Some(usage("Max", 88.)), Some(version("2.1.352", "2.1.352", "current", "/opt/homebrew/bin/claude", "", false)));
         connection.keep("claude@work", Some(usage("Max", 19.)), Some(version("2.1.352", "2.1.352", "current", "/opt/homebrew/bin/claude", "", false)));
@@ -3149,8 +3149,10 @@ mod tests {
         let (connection, profiles) = (section.connection.clone(), section.profiles.clone().unwrap_or_default());
         let mut chips = Foot::default();
         chips.tell("local", foot::plans(&profiles, |id| connection.reading(id)));
+        chips.tell_front(Some(("claude@work".into(), false)));
         chips.lay_out((2720, 1700), 2., None);
-        let popover = super::super::usage::Popover::new("local".into(), "This Mac".into(), connection.clone(), profiles.clone(), None, Rect { x: 600, y: 1640, width: 200, height: 40 }, 1630);
+        let place = super::super::usage::Place { computer: "local".into(), title: "This Mac".into(), connection: connection.clone(), profiles: Some(profiles.clone()), online: true };
+        let popover = super::super::usage::Popover::new(vec![place], 0, None, false, Rect { x: 600, y: 1640, width: 200, height: 40 }, 1630);
         let picker = AgentPicker::lab(connection.clone(), Offers { profiles: Some(profiles.clone()), ..Offers::default() });
         // Each account that tells what it has left: Claude Code, Work, Codex.
         let left = vec![12, 81, 59];
@@ -3160,11 +3162,13 @@ mod tests {
                 draw(&mut marks);
                 super::super::rings_and_tiles(&marks, theme, 2.)
             };
+            // The bar: the account in front alone, a ring for each limit.
             let (rings, tiles) = drawn(&|marks| chips.marks(None, theme, marks, 2.));
-            assert_eq!((rings, tiles), (left.clone(), vec![Agent::Claude, Agent::Claude, Agent::Codex]), "the chips");
+            assert!(!rings.is_empty() && tiles == [Agent::Claude], "the bar: {rings:?} {tiles:?}");
             // The popover's blocks: a tile each; their limits are bars.
             // And the row of the one signed out, with its Sign In… (0.30).
-            assert_eq!(drawn(&|marks| popover.draw((2720, 1700), 2., theme, marks)).1, [Agent::Claude, Agent::Claude, Agent::Codex, Agent::Antigravity], "the popover");
+            let tiles = drawn(&|marks| popover.draw((2720, 1700), 2., theme, marks)).1;
+            assert!(tiles.starts_with(&[Agent::Claude, Agent::Claude, Agent::Codex]) && tiles.contains(&Agent::Antigravity), "the popover: {tiles:?}");
             // A ring on each row of the list, a tile on each row and atop the
             // chosen account.
             let (rings, tiles) = drawn(&|marks| {

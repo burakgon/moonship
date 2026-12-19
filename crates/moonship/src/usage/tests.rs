@@ -6,7 +6,7 @@ fn window(kind: Kind, scope: &str, used: f32, resets: Option<u64>, binds: bool) 
 
 #[test]
 fn usage_is_one_compact_object_that_reads_back_the_same() {
-    let usage = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), false)] };
+    let usage = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), false)], ..Default::default() };
     assert_eq!(usage.json(), r#"{"plan":"Max","windows":[{"kind":"week","scope":"","used":76,"resets":1797627600,"binds":false}]}"#);
     let odd = Usage {
         plan: "Pro \"lite\" ğ".into(),
@@ -15,7 +15,7 @@ fn usage_is_one_compact_object_that_reads_back_the_same() {
             window(Kind::Month, "Claude and GPT models", 0.1, Some(0), false),
             window(Kind::Other, "a\nb\\c", 100.0, Some(u64::from(u32::MAX) * 4), false),
             window(Kind::Week, "Fable", 33.3, Some(1), false),
-        ],
+        ], ..Default::default()
     };
     assert!(odd.json().contains(r#""used":75.3,"resets":null,"binds":true"#), "{}", odd.json());
     assert_eq!(Usage::parse(&odd.json()), Some(odd));
@@ -34,7 +34,7 @@ fn usage_is_one_compact_object_that_reads_back_the_same() {
 
 #[test]
 fn the_tightest_window_is_the_one_that_binds_else_the_one_with_least_left() {
-    let mut usage = Usage { plan: String::new(), windows: vec![window(Kind::Week, "", 76.0, None, false), window(Kind::Week, "Fable", 86.0, None, false), window(Kind::FiveHours, "", 86.0, None, false)] };
+    let mut usage = Usage { plan: String::new(), windows: vec![window(Kind::Week, "", 76.0, None, false), window(Kind::Week, "Fable", 86.0, None, false), window(Kind::FiveHours, "", 86.0, None, false)], ..Default::default() };
     assert_eq!(usage.tightest(), Some(&usage.windows[1]));
     usage.windows[0].binds = true;
     assert_eq!(usage.tightest(), Some(&usage.windows[0]));
@@ -72,14 +72,14 @@ fn times_are_short_and_in_the_clocks_own_zone() {
 #[test]
 fn a_line_tells_the_tightest_window_first_and_a_reset_once() {
     let now = 1_797_595_200;
-    let claude = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "Fable", 86.0, Some(1_797_627_600), false), window(Kind::Week, "", 75.3, Some(1_797_627_600), true)] };
+    let claude = Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "Fable", 86.0, Some(1_797_627_600), false), window(Kind::Week, "", 75.3, Some(1_797_627_600), true)], ..Default::default() };
     assert_eq!(line(&claude, now, 3 * 3600), "Max  week 24% left, resets Sat 00:00  ·  Fable week 14% left");
-    let codex = Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_933_492), false)] };
+    let codex = Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_933_492), false)], ..Default::default() };
     assert_eq!(line(&codex, now, 3 * 3600), "Pro  week used up, resets Tue 12:58");
-    let agy = Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false), window(Kind::FiveHours, "Gemini Models", 0.0, None, false), window(Kind::Week, "Claude and GPT models", 1.0, Some(1_797_737_865), false)] };
+    let agy = Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false), window(Kind::FiveHours, "Gemini Models", 0.0, None, false), window(Kind::Week, "Claude and GPT models", 1.0, Some(1_797_737_865), false)], ..Default::default() };
     assert_eq!(line(&agy, now, 3 * 3600), "Gemini Models week 98% left, resets Sun 06:37  ·  Gemini Models 5 hours 100% left  ·  Claude and GPT models week 99% left");
     assert_eq!(line(&Usage::default(), now, 0), "no limits");
-    assert_eq!(line(&Usage { plan: "Team".into(), windows: Vec::new() }, now, 0), "Team  no limits");
+    assert_eq!(line(&Usage { plan: "Team".into(), windows: Vec::new(), ..Default::default() }, now, 0), "Team  no limits");
 }
 
 /// The programs that stand in for the agents, each a small shell script told
@@ -214,7 +214,7 @@ fn claude_code_is_asked_in_an_empty_folder_and_leaves_with_its_input() {
     let mut claude = lab.program("claude", CLAUDE);
     claude.env("ANSWER", CLAUDE_ANSWER);
     let (answer, took) = lab.ask(Agent::Claude, claude, Duration::from_secs(10));
-    assert_eq!(answer, Ok(Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), true)] }));
+    assert_eq!(answer, Ok(Usage { plan: "Max".into(), windows: vec![window(Kind::Week, "", 76.0, Some(1_797_627_600), true)], ..Default::default() }));
     assert!(took < Duration::from_secs(5), "{took:?}");
     assert_eq!(lab.said("args"), "-p --input-format stream-json --output-format stream-json --verbose --no-session-persistence --setting-sources  --strict-mcp-config\ninput ended\n");
     let folder = lab.said("cwd");
@@ -264,7 +264,7 @@ fn codex_is_asked_on_a_server_of_its_own_where_none_runs() {
     let limits = r#"{"id":2,"result":{"rateLimits":{"limitId":"codex","planType":"pro","primary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1797887892},"secondary":null},"accountId":"x"}}"#;
     let mut codex = lab.program("codex", CODEX);
     codex.env("ANSWER", limits);
-    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Ok(Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_887_892), false)] }));
+    assert_eq!(lab.ask(Agent::Codex, codex, Duration::from_secs(10)).0, Ok(Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 100.0, Some(1_797_887_892), false)], ..Default::default() }));
     let heard = lab.said("heard");
     assert!(heard.contains(r#""method":"initialize""#) && heard.contains(r#"{"method":"initialized"}"#) && heard.contains(r#""method":"account/rateLimits/read""#), "{heard}");
     lab.all_gone();
@@ -340,7 +340,7 @@ fn antigravity_is_asked_with_its_own_command_and_not_updated_meanwhile() {
     let told = r#"{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.98,"reset_time":"2026-12-20T03:37:45Z"}]}]}}}"#;
     let mut agy = lab.program("agy", AGY);
     agy.env("OUT", told);
-    assert_eq!(lab.ask(Agent::Antigravity, agy, Duration::from_secs(10)).0, Ok(Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false)] }));
+    assert_eq!(lab.ask(Agent::Antigravity, agy, Duration::from_secs(10)).0, Ok(Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, Some(1_797_737_865), false)], ..Default::default() }));
     lab.all_gone();
     let mut agy = lab.program("agy", AGY);
     agy.env("ERR", "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n").env("CODE", "1");
@@ -355,17 +355,17 @@ fn antigravity_is_asked_with_its_own_command_and_not_updated_meanwhile() {
 
 #[test]
 fn the_window_shown_beside_a_start_is_the_fullest_of_those_that_count_its_model() {
-    let claude = Usage { plan: "Max".into(), windows: vec![window(Kind::FiveHours, "", 12.5, None, false), window(Kind::Week, "", 40.0, Some(9), true), window(Kind::Week, "Fable", 55.0, None, false)] };
+    let claude = Usage { plan: "Max".into(), windows: vec![window(Kind::FiveHours, "", 12.5, None, false), window(Kind::Week, "", 40.0, Some(9), true), window(Kind::Week, "Fable", 55.0, None, false)], ..Default::default() };
     // With no model named, the one the agent says holds it back.
     assert_eq!(claude.shown(""), Some(1));
     assert_eq!((claude.shown("fable"), claude.shown("claude-fable-5-2"), claude.shown("Fable")), (Some(2), Some(2), Some(2)));
     // Another model is not held back by Fable's week; a word is a whole word.
     assert_eq!((claude.shown("opus"), claude.shown("fabled")), (Some(1), Some(1)));
-    let codex = Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 20.0, None, false), window(Kind::Week, "GPT-6 Spark", 40.0, None, false), window(Kind::Month, "unnamed", 90.0, None, false)] };
+    let codex = Usage { plan: "Pro".into(), windows: vec![window(Kind::Week, "", 20.0, None, false), window(Kind::Week, "GPT-6 Spark", 40.0, None, false), window(Kind::Month, "unnamed", 90.0, None, false)], ..Default::default() };
     assert_eq!((codex.shown("gpt-6-spark"), codex.shown("gpt-6"), codex.shown("")), (Some(1), Some(0), Some(2)));
     // A scope of several counts each of them; where none counts the model
     // by its name, as with none named.
-    let agy = Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, None, false), window(Kind::FiveHours, "Gemini Models", 0.0, None, false), window(Kind::Week, "Claude and GPT models", 61.0, None, false)] };
+    let agy = Usage { plan: String::new(), windows: vec![window(Kind::Week, "Gemini Models", 2.0, None, false), window(Kind::FiveHours, "Gemini Models", 0.0, None, false), window(Kind::Week, "Claude and GPT models", 61.0, None, false)], ..Default::default() };
     // As Antigravity names its models, with and without their level.
     assert_eq!((agy.shown("gemini-neon"), agy.shown("gemini-4-neon-xhigh"), agy.shown("claude-sonnet-5"), agy.shown("gpt-6"), agy.shown("pro")), (Some(0), Some(0), Some(2), Some(2), Some(2)));
     assert_eq!(Usage::default().shown("fable"), None);
@@ -463,4 +463,41 @@ fn a_reading_is_kept_by_the_folder_and_every_other_variable_whatever_program_run
     // An agent with no folder of its own: its HOME, and the same rule.
     assert_ne!(kept_as(Agent::Antigravity, &env(&[("KEY", "a")]), ""), kept_as(Agent::Antigravity, &env(&[("KEY", "b")]), ""));
     assert_ne!(kept_as(Agent::Antigravity, &env(&[("HOME", "/a")]), ""), kept_as(Agent::Antigravity, &env(&[("HOME", "/b")]), ""));
+}
+
+#[test]
+fn extra_usage_credits_and_banked_resets_read_back_and_an_older_cores_reading_has_none() {
+    let usage = Usage {
+        plan: "Max".into(),
+        windows: vec![window(Kind::Week, "", 40.0, Some(1_797_627_600), true)],
+        extra: Some(Extra { used: 18.4, limit: Some(50.0), currency: "USD".into() }),
+        credits: Some(820.0),
+        banked: Some(Banked { count: 3, ends: vec![1_797_600_000, 1_797_700_000] }),
+    };
+    assert_eq!(Usage::parse(&usage.json()), Some(usage.clone()));
+    // An older Core writes none of them: the reading is as before.
+    let older = r#"{"plan":"Max","windows":[{"kind":"week","scope":"","used":40,"resets":1797627600,"binds":true}]}"#;
+    assert_eq!(Usage::parse(older), Some(Usage { extra: None, credits: None, banked: None, ..usage.clone() }));
+    // What is not as written is none, and the windows still stand.
+    let odd = r#"{"plan":"Max","windows":[],"extra":{"used":"lots"},"credits":-4,"banked":{"count":"three","ends":[]}}"#;
+    assert_eq!(Usage::parse(odd), Some(Usage { plan: "Max".into(), ..Usage::default() }));
+    let odd = r#"{"plan":"Max","windows":[],"extra":{"used":3,"currency":"dollars","limit":0},"banked":{"count":2,"ends":["soon",5,1]}}"#;
+    let read = Usage::parse(odd).unwrap();
+    assert_eq!(read.extra, Some(Extra { used: 3.0, limit: None, currency: "USD".into() }));
+    assert_eq!(read.banked, Some(Banked { count: 2, ends: vec![1, 5] }));
+    // Those that ended are no longer counted.
+    let banked = Banked { count: 3, ends: vec![100, 200] };
+    assert_eq!((banked.at(50), banked.at(150), banked.at(250)), ((3, Some(100)), (2, Some(200)), (1, None)));
+}
+
+#[test]
+fn claude_codes_extra_usage_is_read_in_minor_units_and_codex_tells_credits_and_banked_resets() {
+    use crate::chat::js::J;
+    // As AI Usage's recorded answers have them.
+    let extra = |text: &str| Extra::of_claude(&J::parse(text).unwrap());
+    assert_eq!(extra(r#"{"is_enabled":false}"#), None);
+    assert_eq!(extra(r#"{"is_enabled":true,"used_credits":1840,"monthly_limit":5000,"currency":"usd"}"#), Some(Extra { used: 18.4, limit: Some(50.0), currency: "USD".into() }));
+    assert_eq!(extra(r#"{"is_enabled":true,"used_credits":1840,"decimal_places":0,"currency":"JPY"}"#), Some(Extra { used: 1840.0, limit: None, currency: "JPY".into() }));
+    assert_eq!(extra(r#"{"is_enabled":true,"used_credits":0}"#), None);
+    assert_eq!(extra(r#"{"is_enabled":true,"used_credits":"x","monthly_limit":5000}"#), None);
 }

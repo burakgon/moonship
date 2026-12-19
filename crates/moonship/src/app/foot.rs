@@ -159,6 +159,10 @@ pub struct Laid {
     pub room: Room,
     /// The account that can work, where the one in front is used up.
     pub can_work: Option<(Rect, usize)>,
+    /// The minute it was laid out at: the times it says change with it.
+    pub minute: u64,
+    /// A banked reset of the account in front in its last day (0.31).
+    pub reset_ends: Option<Rect>,
     /// At its end: how many updates, how many servers, and kept awake.
     pub updates: Option<Rect>,
     pub servers: Option<Rect>,
@@ -175,6 +179,8 @@ pub enum Piece {
     Updates,
     Servers,
     Awake,
+    /// The red mark of a banked reset in its last day.
+    ResetEnds,
 }
 
 /// How long until `at`, short, as AI Usage says it: "6d 1h", "2h 9m",
@@ -220,11 +226,34 @@ impl Plan {
         }
     }
 
+    /// When its next banked reset ends, where that is within a day of
+    /// `now`.
+    pub fn reset_ends(&self, now: u64) -> Option<u64> {
+        match &self.told {
+            Told::Left(usage, _) => crate::app::agents::usage::last_day(usage, now),
+            Told::Problem(_) => None,
+        }
+    }
+
     /// The window that holds it back, used up: its plan's shown one where
     /// nothing is left of it.
     pub fn used_up(&self) -> Option<&crate::usage::Window> {
         new_tab::shown_window(&self.told).filter(|window| window.used >= 100.0)
     }
+}
+
+/// The sentence of a banked reset in its last day: "Codex: a banked reset
+/// ends today, in 18h. Use it or it is gone.", or "ends tomorrow at 09:20"
+/// where that is the truth, by this computer's clock.
+pub fn reset_ends_words(account: &str, ends: u64, now: u64) -> String {
+    let day = |at: u64| (at as i64 + crate::sys::utc_offset(at)).div_euclid(86_400);
+    let when = if day(ends) == day(now) {
+        format!("today, in {}", until(ends, now))
+    } else {
+        let local = (ends as i64 + crate::sys::utc_offset(ends)).rem_euclid(86_400) / 60;
+        format!("tomorrow at {:02}:{:02}", local / 60, local % 60)
+    };
+    format!("{account}: a banked reset ends {when}. Use it or it is gone.")
 }
 
 /// What a limit says in the bar: its percent, of what is left or of what
@@ -368,7 +397,7 @@ impl Foot {
         let bar = Rect { x: 0, y: (height - px(HEIGHT)).max(0), width, height: px(HEIGHT).min(height) };
         let square = px(SQUARE);
         let y = bar.y + (bar.height - square) / 2;
-        let mut laid = Laid { bar, ..Laid::default() };
+        let mut laid = Laid { bar, minute: crate::core::seconds() / 60, ..Laid::default() };
         let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
         let start = px(AIR);
         // From the window's edge back: kept awake, the servers, then the
@@ -436,10 +465,25 @@ impl Foot {
                 let r = Rect { x: x + px(GAP) - px(PAD), y, width: wide(&words) + px(2. * PAD), height: square };
                 if r.x + r.width - px(PAD) <= end {
                     laid.can_work = Some((r, at));
+                    x = r.x + r.width - px(PAD);
+                }
+            }
+            // A banked reset in its last day: after its limits, in red.
+            if let Some(ends) = plan.reset_ends(now) {
+                let words = until(ends, now);
+                let r = Rect { x: x + px(GAP) - px(PAD), y, width: px(CLOCK + 3.) + wide(&words) + px(2. * PAD), height: square };
+                if r.x + r.width - px(PAD) <= end {
+                    laid.reset_ends = Some(r);
                 }
             }
         }
         self.laid = laid;
+    }
+
+    /// Whether the times it says have moved on since it was laid out:
+    /// "2d" is "1d 23h" a minute later, and wider.
+    pub fn stale(&self) -> bool {
+        self.front.is_some() && self.laid.minute != crate::core::seconds() / 60
     }
 
     #[cfg(test)]
@@ -468,6 +512,9 @@ impl Foot {
         {
             return Some(Piece::CanWork(at));
         }
+        if laid.reset_ends.is_some_and(|r| r.contains(x, y)) {
+            return Some(Piece::ResetEnds);
+        }
         [(laid.updates, Piece::Updates), (laid.servers, Piece::Servers), (laid.awake, Piece::Awake)].into_iter().find_map(|(r, piece)| r.filter(|r| r.contains(x, y)).map(|_| piece))
     }
 
@@ -493,6 +540,11 @@ impl Foot {
                 Some(format!("{head}\n{limits}\nPress for every account"))
             }
             Piece::CanWork(at) => Some(format!("Ask whether to go on with {}", self.plans.get(at)?.title)),
+            Piece::ResetEnds => {
+                let plan = self.plans.get(self.front_plan()?)?;
+                let now = crate::core::seconds();
+                Some(reset_ends_words(&plan.title, plan.reset_ends(now)?, now))
+            }
             Piece::Updates => Some(self.updates_tip()),
             Piece::Servers => Some(self.servers.iter().map(|(tool, port)| format!("{tool} on {port}")).collect::<Vec<_>>().join(", ")),
             Piece::Awake if self.awake_here() => Some("Kept awake while agents work".into()),
@@ -559,6 +611,15 @@ impl Foot {
                     let time = until(at, now);
                     p.text(Rect { x, width: note(&time) + 1, ..r }, &time, Style::Note, Align::Start, c.tertiary);
                 }
+            }
+            if let Some(r) = laid.reset_ends
+                && let Some(ends) = plan.reset_ends(now)
+            {
+                let red = new_tab::ink(Tone::Error, theme);
+                let x = r.x + p.px(PAD);
+                p.sized(Rect { x, y: r.y + (r.height - p.px(CLOCK)) / 2, width: p.px(CLOCK), height: p.px(CLOCK) }, Icon::Refresh, CLOCK, red);
+                let words = until(ends, now);
+                p.text(Rect { x: x + p.px(CLOCK + 3.), width: note(&words) + 1, ..r }, &words, Style::Note, Align::Start, red);
             }
             if let Some((r, at)) = laid.can_work {
                 let lit = over == Some(Piece::CanWork(at));
@@ -632,6 +693,9 @@ impl Foot {
             }
             if let Some((r, at)) = laid.can_work {
                 let _ = writeln!(out, "foot-can-work {}.{} {r} {} can work", self.computer, self.plans[at].id, self.plans[at].called());
+            }
+            if let (Some(r), Some(ends)) = (laid.reset_ends, plan.reset_ends(now)) {
+                let _ = writeln!(out, "foot-reset-ends {}.{} {r} red {}", self.computer, plan.id, until(ends, now));
             }
         }
         if let Some(r) = laid.updates {
@@ -831,7 +895,7 @@ mod tests {
 
     fn left(windows: &[(Kind, &str, f32)], show: Option<usize>) -> Told {
         let windows = windows.iter().map(|&(kind, scope, used)| Window { kind, scope: scope.into(), used, resets: None, binds: false }).collect();
-        Told::Left(Usage { plan: "Max".into(), windows }, show)
+        Told::Left(Usage { plan: "Max".into(), windows, ..Default::default() }, show)
     }
 
     #[test]

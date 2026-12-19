@@ -41,10 +41,13 @@ impl Viewer {
     /// changes.
     pub(super) fn tend_front_account(&mut self) {
         let front = self.front_account();
-        if let Some(bar) = &mut self.bar
-            && bar.foot.tell_front(front)
-        {
-            bar.lay_out_foot_now();
+        let used = self.settings.usage_used;
+        if let Some(bar) = &mut self.bar {
+            let shows = bar.foot.used != used;
+            bar.foot.used = used;
+            if bar.foot.tell_front(front) || shows || bar.foot.stale() {
+                bar.lay_out_foot_now();
+            }
         }
     }
 }

@@ -35,6 +35,84 @@ pub struct Usage {
     /// Every window the agent told of; none where the plan has none (an API
     /// key).
     pub windows: Vec<Window>,
+    /// What was bought beyond the plan and is spent as it runs out, where
+    /// the agent tells it (0.31): none where it tells none, or an older
+    /// Core.
+    pub extra: Option<Extra>,
+    /// Credits the account holds, as Codex counts them.
+    pub credits: Option<f64>,
+    /// Resets kept in the bank to start a used-up window anew.
+    pub banked: Option<Banked>,
+}
+
+/// Usage bought beyond the plan, in the currency's whole units.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Extra {
+    pub used: f64,
+    /// The month's limit, where one is set.
+    pub limit: Option<f64>,
+    /// As ISO 4217 writes it: "USD".
+    pub currency: String,
+}
+
+/// Banked resets: how many, and when each that has an end ends, in seconds
+/// since 1970, the soonest first.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Banked {
+    pub count: u32,
+    pub ends: Vec<u64>,
+}
+
+impl Extra {
+    fn to_j(&self) -> J {
+        let mut j = J::obj().with("used", self.used).with("currency", self.currency.as_str());
+        if let Some(limit) = self.limit {
+            j.set("limit", limit);
+        }
+        j
+    }
+
+    fn of(j: &J) -> Option<Extra> {
+        let used = j.num("used").filter(|used| used.is_finite() && *used >= 0.0)?;
+        let limit = j.num("limit").filter(|limit| limit.is_finite() && *limit > 0.0);
+        let currency = j.str("currency").filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic())).unwrap_or("USD").to_uppercase();
+        Some(Extra { used, limit, currency })
+    }
+
+    /// Claude Code's `extra_usage`, as AI Usage reads it: in minor units of
+    /// the currency (cents for USD unless `decimal_places` says otherwise);
+    /// none where it is off, or nothing is spent and no limit is set.
+    pub(crate) fn of_claude(j: &J) -> Option<Extra> {
+        if !j.flag("is_enabled") {
+            return None;
+        }
+        let used = j.num("used_credits").filter(|used| used.is_finite() && *used >= 0.0)?;
+        let places = j.num("decimal_places").filter(|n| n.is_finite()).map_or(2.0, |n| n.round().clamp(0.0, 4.0));
+        let divisor = 10f64.powf(places);
+        let currency = j.str("currency").filter(|c| c.len() == 3 && c.bytes().all(|b| b.is_ascii_alphabetic())).unwrap_or("USD").to_uppercase();
+        let limit = j.num("monthly_limit").filter(|limit| limit.is_finite() && *limit > 0.0).map(|limit| limit.round() / divisor);
+        let used = used.round() / divisor;
+        (limit.is_some() || used > 0.0).then_some(Extra { used, limit, currency })
+    }
+}
+
+impl Banked {
+    fn to_j(&self) -> J {
+        J::obj().with("count", u64::from(self.count)).with("ends", self.ends.iter().map(|&at| J::from(at)).collect::<Vec<_>>())
+    }
+
+    fn of(j: &J) -> Option<Banked> {
+        let count = j.num("count").filter(|n| n.is_finite() && *n >= 0.0 && *n < f64::from(u32::MAX))? as u32;
+        let mut ends: Vec<u64> = j.arr("ends").iter().filter_map(J::as_num).filter(|at| at.is_finite() && *at > 0.0).map(|at| at as u64).collect();
+        ends.sort_unstable();
+        Some(Banked { count, ends })
+    }
+
+    /// Those not ended at `now`: how many, and the end of the soonest.
+    pub fn at(&self, now: u64) -> (u32, Option<u64>) {
+        let gone = self.ends.iter().filter(|&&at| at <= now).count() as u32;
+        (self.count.saturating_sub(gone), self.ends.iter().copied().find(|&at| at > now))
+    }
 }
 
 /// A span of time in which a plan allows so much.
@@ -153,14 +231,29 @@ impl Usage {
     }
 
     fn to_j(&self) -> J {
-        J::obj().with("plan", self.plan.as_str()).with("windows", self.windows.iter().map(Window::to_j).collect::<Vec<_>>())
+        let mut j = J::obj().with("plan", self.plan.as_str()).with("windows", self.windows.iter().map(Window::to_j).collect::<Vec<_>>());
+        // Written only where told: an older window reads what it knows.
+        if let Some(extra) = &self.extra {
+            j.set("extra", extra.to_j());
+        }
+        if let Some(credits) = self.credits {
+            j.set("credits", credits);
+        }
+        if let Some(banked) = &self.banked {
+            j.set("banked", banked.to_j());
+        }
+        j
     }
 
-    /// What `json` wrote. A window of a kind not known yet is `Other`.
+    /// What `json` wrote. A window of a kind not known yet is `Other`; what
+    /// an older Core leaves out is none, and so is what is not as written.
     pub fn parse(text: &str) -> Option<Usage> {
         let usage = J::parse(text)?;
         let windows = usage.get("windows")?.as_arr().iter().map(Window::of).collect::<Option<Vec<_>>>()?;
-        Some(Usage { plan: usage.str("plan")?.to_owned(), windows })
+        let extra = usage.get("extra").and_then(Extra::of);
+        let credits = usage.num("credits").filter(|n| n.is_finite() && *n >= 0.0);
+        let banked = usage.get("banked").and_then(Banked::of);
+        Some(Usage { plan: usage.str("plan")?.to_owned(), windows, extra, credits, banked })
     }
 }
 

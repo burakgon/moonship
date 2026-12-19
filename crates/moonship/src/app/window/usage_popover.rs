@@ -1,38 +1,52 @@
-//! The usage popover in the window: opened by a chip of the bar at the
-//! window's bottom, or by its last one, `+N`, over the bar.
+//! The usage card in the window: opened by the bar's account at the
+//! window's bottom, over the bar, on the computer in front (0.31).
 use super::*;
 use crate::app::agents::Show;
-use crate::app::agents::usage::{Outcome, Popover};
+use crate::app::agents::usage::{Outcome, Place, Popover};
+
+/// The computer as the list calls it.
+fn title_of(connection: &Connection) -> String {
+    let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+    if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() }
+}
 
 impl Viewer {
-    /// Opens the popover over the chip of the plan at `at` among the bar's,
-    /// or over `+N`: open, it points at that chip.
+    /// The computers the card can show: the one in front first, then the
+    /// others as the list has them.
+    fn usage_places(&self) -> Vec<Place> {
+        let mut places = Vec::new();
+        if let Some(bar) = &self.bar {
+            let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
+            places.push(Place { computer: self.connection.name().to_owned(), title: title_of(&self.connection), connection: self.connection.clone(), profiles: Some(profiles.unwrap_or_default()), online: true });
+        }
+        for (name, connection, bar, online) in self.fleet.every_bar() {
+            if name == self.connection.name() {
+                continue;
+            }
+            // A Core of before 0.25 tells no profiles.
+            let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready);
+            places.push(Place { computer: name.to_owned(), title: title_of(connection), connection: connection.clone(), profiles, online });
+        }
+        places
+    }
+
+    /// Opens the card over the bar's account, lit on the account of the
+    /// plan at `at`: open, it points at it.
     pub(super) fn open_usage(&mut self, view: View, at: Option<usize>) {
         let Some(bar) = &self.bar else { return };
         let foot = &bar.foot;
-        let Some(anchor) = (match at {
-            Some(at) => foot.chip(at),
-            None => foot.more_chip(),
-        }) else {
-            return;
-        };
-        let pressed = match at {
-            Some(at) => foot.plan_id(at),
-            None => None,
-        };
+        let Some(anchor) = foot.more_chip().or_else(|| at.and_then(|at| foot.chip(at))) else { return };
+        let pressed = at.and_then(|at| foot.plan_id(at));
         let (size, scale) = (self.size, self.glyphs.scale);
+        let chips = foot.chips();
         view.request_frame();
         if let Some(popover) = &mut self.usage_popover {
             popover.point(pressed, anchor, size, scale);
-            popover.chips = foot.chips();
+            popover.chips = chips;
             return;
         }
-        let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
-        let computer = self.connection.name().to_owned();
-        let title = if computer == "local" { here.to_owned() } else { computer.clone() };
-        let profiles = bar.projects.profiles.clone().filter(|_| bar.projects.ready).unwrap_or_default();
-        let mut popover = Popover::new(computer, title, self.connection.clone(), profiles, pressed, anchor, foot.top());
-        popover.chips = foot.chips();
+        let mut popover = Popover::new(self.usage_places(), 0, pressed, self.settings.usage_used, anchor, foot.top());
+        popover.chips = chips;
         popover.reveal(size, scale);
         self.usage_popover = Some(popover);
     }
@@ -49,6 +63,7 @@ impl Viewer {
             _ => return false,
         }
         let taken = !matches!(event, Event::Key(_)) || matches!(event, Event::Key(key) if key.code == 0x35);
+        let ids = |popover: &Popover| -> Vec<String> { popover.place().profiles.as_deref().unwrap_or_default().iter().map(|profile| profile.id.clone()).collect() };
         match popover.input(event, self.size, self.glyphs.scale, view) {
             Outcome::Stay => taken,
             Outcome::Through => false,
@@ -59,8 +74,21 @@ impl Viewer {
                 true
             }
             Outcome::Refresh => {
-                let ids: Vec<String> = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()).map(|profiles| profiles.iter().map(|profile| profile.id.clone()).collect()).unwrap_or_default();
-                popover.connection.ask_usage(&ids, &view.waker(), true);
+                popover.connection().ask_usage(&ids(popover), &view.waker(), true);
+                view.request_frame();
+                true
+            }
+            // Another computer: its accounts, as its Core reads them.
+            Outcome::Chose => {
+                if popover.place().online {
+                    popover.connection().ask_usage(&ids(popover), &view.waker(), false);
+                }
+                view.request_frame();
+                true
+            }
+            // Left or Used: the bar says the same, and it is kept.
+            Outcome::Shows(used) => {
+                let _ = self.write_setting(view, "usage-shows", if used { "used" } else { "left" });
                 view.request_frame();
                 true
             }
@@ -75,8 +103,8 @@ impl Viewer {
             // In a Terminal on its computer, where it signs in as it does by
             // itself, as Sign In… on the Agents page.
             Outcome::SignIn(id) => {
-                let computer = popover.computer.clone();
-                let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()).and_then(|profiles| profiles.iter().find(|profile| profile.id == id)).cloned();
+                let computer = popover.computer().to_owned();
+                let profile = popover.place().profiles.as_deref().unwrap_or_default().iter().find(|profile| profile.id == id).cloned();
                 self.usage_popover = None;
                 if let Some(profile) = profile {
                     self.sign_in_on(view, &computer, &profile);
@@ -87,13 +115,15 @@ impl Viewer {
         }
     }
 
-    /// Puts it away where the computer in front is another.
+    /// Puts it away where the computer in front is another than the one it
+    /// opened on.
     pub(super) fn tend_usage(&mut self) {
-        if self.usage_popover.as_ref().is_some_and(|popover| popover.computer != self.connection.name()) {
+        if self.usage_popover.as_ref().is_some_and(|popover| popover.places.first().is_none_or(|first| first.computer != self.connection.name())) {
             self.usage_popover = None;
         }
         let (size, scale) = (self.size, self.glyphs.scale);
         if let Some(popover) = &mut self.usage_popover {
+            popover.used = self.settings.usage_used;
             popover.keep(size, scale);
         }
     }

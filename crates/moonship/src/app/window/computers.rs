@@ -177,6 +177,14 @@ impl Fleet {
         self.others.values().map(|parked| parked.connection.clone()).collect()
     }
 
+    /// Every other computer the list has, in its order, with the way to
+    /// it, its list as last told, and whether it answers now (0.31).
+    pub(super) fn every_bar(&self) -> impl Iterator<Item = (&str, &Connection, &Bar, bool)> {
+        std::iter::once("local")
+            .chain(self.hosts.iter().map(|host| host.name.as_str()))
+            .filter_map(|name| self.others.get(name).filter(|parked| parked.told).map(|parked| (name, &parked.connection, &parked.bar, parked.ready())))
+    }
+
     /// The other computers that answer, in the order of the list.
     pub(super) fn ready_bars(&self) -> impl Iterator<Item = (&str, &Bar)> {
         std::iter::once("local")

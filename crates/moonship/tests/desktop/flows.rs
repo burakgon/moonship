@@ -61,6 +61,8 @@ mod shipping;
 mod new_tab;
 #[path = "tabs.rs"]
 mod tabs;
+#[path = "usage_card.rs"]
+mod usage_card;
 #[path = "talking.rs"]
 mod talking;
 #[path = "upkeep.rs"]
