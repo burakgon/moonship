@@ -34,6 +34,26 @@ fn thousands(n: u64) -> String {
     if n >= 1000 { format!("{}k", (n + 500) / 1000) } else { n.to_string() }
 }
 
+/// What Pi's own prompt runs of a text it is given (interactive-mode.js,
+/// `onSubmit`): trimmed, one that begins with `!!` runs what follows without
+/// giving its output to the model, one that begins with `!` runs it with;
+/// whether its output is kept from the model, and the command.
+pub(super) fn runs(text: &str) -> Option<(bool, &str)> {
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let (hidden, rest) = match text.strip_prefix("!!") {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('!')?),
+    };
+    let command = rest.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    (!command.is_empty()).then_some((hidden, command))
+}
+
+/// A message that runs as a command in a chat with Pi, on either road: one
+/// line that Pi's prompt runs (`runs`). More lines are words here.
+pub(super) fn bang(text: &str) -> Option<(bool, &str)> {
+    runs(text).filter(|_| !text.trim().contains(['\n', '\r']))
+}
+
 fn level_name(level: &str) -> String {
     match level {
         "off" => "Off".into(),
@@ -976,32 +996,27 @@ impl Driver for Pi {
     }
 
     fn send(&mut self, message: &Message) -> Result<bool, String> {
-        // A line that begins with `!` runs as a command, as in Pi's own
-        // prompt; `!!` keeps its output from the model (rpc-commands.md, bash).
-        if let Some(line) = message.text.strip_prefix('!').filter(|_| message.files.is_empty()) {
-            let (hidden, command) = match line.strip_prefix('!') {
-                Some(rest) => (true, rest.trim()),
-                None => (false, line.trim()),
-            };
-            if !command.is_empty() {
-                if self.turn {
-                    return Err("Pi runs a command once it is quiet. Send it again then.".into());
-                }
-                self.start()?;
-                // In sight as it runs and once done, not folded into a turn:
-                // the turn it begins is there for Stop alone.
-                let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command), &self.folder).with("turn", J::Null);
-                let id = self.call(J::obj().with("type", "bash").with("command", command).with("excludeFromContext", hidden), "bash", false);
-                self.events.push(Event::Set(step.clone()));
-                self.events.push(Event::Sent(message.id.to_owned()));
-                self.bash = Some((id, step));
-                self.turn = true;
-                self.end = None;
-                if let Some(p) = self.process.as_mut() {
-                    p.turn(true);
-                }
-                return Ok(true);
+        // One line that begins with `!`, with nothing attached, runs as a
+        // command, as in Pi's own prompt; `!!` keeps its output from the
+        // model (rpc-commands.md, bash). All else is words.
+        if let Some((hidden, command)) = bang(message.text).filter(|_| message.files.is_empty()) {
+            if self.turn {
+                return Err("Pi runs a command once it is quiet. Send it again then.".into());
             }
+            self.start()?;
+            // In sight as it runs and once done, not folded into a turn:
+            // the turn it begins is there for Stop alone.
+            let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command), &self.folder).with("turn", J::Null);
+            let id = self.call(J::obj().with("type", "bash").with("command", command).with("excludeFromContext", hidden), "bash", false);
+            self.events.push(Event::Set(step.clone()));
+            self.events.push(Event::Sent(message.id.to_owned()));
+            self.bash = Some((id, step));
+            self.turn = true;
+            self.end = None;
+            if let Some(p) = self.process.as_mut() {
+                p.turn(true);
+            }
+            return Ok(true);
         }
         // Each picture is looked at before Pi is started for it.
         let mut text = message.text.to_owned();
