@@ -15,19 +15,49 @@ class EngineWordsTest {
 
     @Test fun everyLineOfTheTableIsSaidInTurkish() {
         assertTrue("the table has its lines", rows.size > 10)
+        val numbered = Regex("%(\\d)\\\$s")
         for ((english, turkish) in rows) {
             val places = english.split("%s").size - 1
-            when (places) {
-                0 -> assertEquals(english, turkish, words.say(english))
-                1 -> {
+            val named = numbered.findAll(english).count()
+            when {
+                named > 0 -> {
+                    // Two places or more, named in the English's order; the Turkish says each once, in its own order.
+                    assertEquals(english, 0, places)
+                    assertTrue(english, named >= 2)
+                    assertEquals(english, (1..named).toList(), numbered.findAll(english).map { it.groupValues[1].toInt() }.toList())
+                    assertEquals(english, (1..named).toList(), numbered.findAll(turkish).map { it.groupValues[1].toInt() }.toList().sorted())
+                    for (filled in listOf(listOf("Codex", "exit 2", "x"), listOf("src/render.rs", "origin/main", "y"), listOf("İçerik.md", "3 commits", "z"))) {
+                        val fill = { text: String -> numbered.replace(text) { filled[it.groupValues[1].toInt() - 1] } }
+                        assertEquals(english, fill(turkish), words.say(fill(english)))
+                    }
+                }
+                places == 0 -> assertEquals(english, turkish, words.say(english))
+                places == 1 -> {
                     // A place filled in with words of its own, even ones that look like the table's.
                     for (filled in listOf("cargo bench idle_frames", "src/render.rs", "İçerik.md")) {
                         assertEquals(english, turkish.replace("%s", filled), words.say(english.replace("%s", filled)))
                     }
                 }
-                else -> Unit // More than one place is not taken: it stays as it came.
+                else -> throw AssertionError("$english: two places are named %1\$s and %2\$s")
             }
         }
+    }
+
+    /** The form of rows of two places (road-0290's TURKISH-REVIEW.md): the Turkish may turn the places round, and a row
+     * that does not hold each place once is not read. */
+    @Test fun aRowOfTwoPlacesTakesEachInItsOrder() {
+        assertEquals("Git dosya ağacında olması gereken 12 dosyanın yalnızca 9 tanesi vardı, bu yüzden tutulmadı.",
+            words.say("Git's tree of the files held 9 of the 12 it should, so it was not kept."))
+        assertEquals("3 commits, origin/main kaynağından çekildi.", words.say("Pulled 3 commits from origin/main."))
+        // The first place takes the least it can, the last the rest: a colon in what an agent said stays its own.
+        assertEquals("Codex başlamadı: exit 2: not found", words.say("Codex did not start: exit 2: not found"))
+        // A whole sentence goes before one with places.
+        assertEquals("Bu bilgisayardaki Moonship zamanlanmış görevleri çalıştırmıyor: saati başlamadı. Çalıştırmak için Moonship’i yeniden başlatın.",
+            words.sentences("This computer's Moonship does not run scheduled tasks: its clock has not started. Restart Moonship to run them."))
+        val odd = EngineWords("Took %1\$s as %2\$s has it.\t%1\$s alındı.\nMoved %2\$s to %1\$s.\t%1\$s %2\$s.\nSaid %s and %1\$s.\t%s %1\$s.\n" +
+            "Kept %1\$s from %2\$s.\t%2\$s içinden %1\$s tutuldu.\n")
+        for (text in listOf("Took a.rs as main has it.", "Moved b to a.", "Said x and y.")) assertEquals(text, odd.say(text))
+        assertEquals("main içinden a.rs tutuldu.", odd.say("Kept a.rs from main."))
     }
 
     @Test fun aStepIsTitledByItsVerbAndStateWhereItsTitleIsNotInTheTable() {

@@ -6,13 +6,23 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 
 /** The fixed words the engine sends in a chat ("Run this command?", "Allow", "Edited", "It was not sent."), in the
- * phone's language, from `engine-words.tsv`: English, a tab, the translation; `%s` a place filled in. Whole sentences
- * and those with one place; what is not in the table stays as it came. */
+ * phone's language, from `engine-words.tsv`: English, a tab, the translation; `%s` a place filled in, and where a key has
+ * two or more, `%1$s`, `%2$s`, … in the order the English says them, which the translation may turn round. What is not in
+ * the table stays as it came. */
 internal class EngineWords(table: String) {
+    /** A key with its places: its words with a place between each two, and the translation with its places marked. */
+    private class Placed(val key: Regex, val said: String, val places: Int, val words: Int = 0) {
+        /** The translation with each place filled by what [found] took there. */
+        fun fill(found: MatchResult): String {
+            if (places == 1) return said.replace("%s", found.groupValues[1])
+            return PLACE.replace(said) { place -> found.groupValues.getOrNull(place.groupValues[1].toInt()) ?: place.value }
+        }
+    }
+
     private val whole = HashMap<String, String>()
-    private val placed = ArrayList<Pair<Regex, String>>()
+    private val placed = ArrayList<Placed>()
     /** The keys with a place that are more than one sentence: "%s was not started. Its folder is not trusted." */
-    private val across = ArrayList<Pair<Regex, String>>()
+    private val across = ArrayList<Placed>()
 
     init {
         for (line in table.lineSequence()) {
@@ -22,26 +32,26 @@ internal class EngineWords(table: String) {
             val english = line.substring(0, tab)
             val said = line.substring(tab + 1).trimEnd('\r')
             if (said.isEmpty()) continue
-            val parts = english.split("%s")
-            if (parts.size == 1) whole[english] = said
-            else if (parts.size == 2) {
-                val key = Regex(Regex.escape(parts[0]) + "(.+)" + Regex.escape(parts[1]), RegexOption.DOT_MATCHES_ALL) to said
+            val key = read(english, said) ?: continue
+            if (key.places == 0) whole[english] = said
+            else {
                 placed += key
                 if (BREAK.containsMatchIn(english)) across += key
             }
         }
-        // The longest first: "Searching the web for %s" before "Searching %s".
-        placed.sortByDescending { it.first.pattern.length }
-        across.sortByDescending { it.first.pattern.length }
+        // The most words first: "Searching the web for %s" before "Searching %s", "It did not start (%s)." before
+        // "%1$s did not start (%2$s).".
+        placed.sortByDescending { it.words }
+        across.sortByDescending { it.words }
     }
 
     /** [text] in the table's language, or as it came. */
     fun say(text: String): String {
         if (text.isEmpty()) return text
         whole[text]?.let { return it }
-        for ((english, said) in placed) {
-            val found = english.matchEntire(text) ?: continue
-            return said.replace("%s", found.groupValues[1])
+        for (key in placed) {
+            val found = key.key.matchEntire(text) ?: continue
+            return key.fill(found)
         }
         return text
     }
@@ -56,9 +66,9 @@ internal class EngineWords(table: String) {
         whole[text]?.let { return it }
         val parts = text.split(BREAK)
         if (parts.size == 1) return say(text)
-        for ((english, said) in across) {
-            val found = english.matchEntire(text) ?: continue
-            return said.replace("%s", found.groupValues[1])
+        for (key in across) {
+            val found = key.key.matchEntire(text) ?: continue
+            return key.fill(found)
         }
         return parts.joinToString("") { part ->
             val lead = part.takeWhile { it == ' ' }
@@ -87,6 +97,34 @@ internal class EngineWords(table: String) {
     companion object {
         /** Where one sentence ends and the next begins: after its stop, before the spaces and a capital, a digit or a quote. */
         private val BREAK = Regex("(?<=[.!?])(?= +[\\p{Lu}\\d“\"])")
+        /** A place of a key of two or more: `%1$s`. */
+        private val PLACE = Regex("%(\\d)\\\$s")
+        private val NONE = Regex("")
+
+        /** A row of the table as the reader takes it: none of no place, one `%s`, or `%1$s` … `%n$s` in order, each once in
+         * its translation; any other is not read, and its sentence stays as it came. */
+        private fun read(english: String, said: String): Placed? {
+            val plain = english.split("%s")
+            if (plain.size > 2) return null
+            if (plain.size == 2) {
+                if (PLACE.containsMatchIn(english) || said.split("%s").size != 2 || PLACE.containsMatchIn(said)) return null
+                return Placed(Regex(Regex.escape(plain[0]) + "(.+)" + Regex.escape(plain[1]), RegexOption.DOT_MATCHES_ALL), said, 1,
+                    plain[0].length + plain[1].length)
+            }
+            val places = PLACE.findAll(english).map { it.groupValues[1].toInt() }.toList()
+            if (places.isEmpty()) return if (PLACE.containsMatchIn(said) || "%s" in said) null else Placed(NONE, said, 0)
+            if (places.size < 2 || places != (1..places.size).toList() || "%s" in said) return null
+            val told = PLACE.findAll(said).map { it.groupValues[1].toInt() }.toList()
+            if (told.sorted() != places) return null
+            val words = PLACE.split(english)
+            val pattern = buildString {
+                for ((at, part) in words.withIndex()) {
+                    append(Regex.escape(part))
+                    if (at < places.size) append(if (at == places.size - 1) "(.+)" else "(.+?)")
+                }
+            }
+            return Placed(Regex(pattern, RegexOption.DOT_MATCHES_ALL), said, places.size, words.sumOf { it.length })
+        }
 
         @Volatile private var turkish: EngineWords? = null
 
