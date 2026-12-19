@@ -501,14 +501,13 @@ impl Changes {
         };
         let same = self.source == source && self.side == side && self.list.is_some();
         self.side = side;
+        if !same {
+            self.source = source;
+            self.begin(view);
+        }
         if let Some(path) = goal {
             self.go_to(view, &path, None);
         }
-        if same {
-            return;
-        }
-        self.source = source;
-        self.begin(view);
     }
 
     /// Another source: its page begins at its top.
@@ -518,6 +517,7 @@ impl Changes {
         (self.list, self.seen) = (None, self.source.clone());
         self.sections.clear();
         self.clear_choice();
+        (self.goal, self.reveal, self.keep) = (None, None, None);
         (self.top, self.left, self.list_top, self.stale) = (0., 0., 0., 0);
         self.trouble.clear();
         self.dirty = true;
