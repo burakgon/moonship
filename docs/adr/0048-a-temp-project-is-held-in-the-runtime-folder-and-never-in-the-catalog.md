@@ -9,6 +9,7 @@ Moonship therefore has **temp projects** from this version:
 - **Nothing of it comes back after a restart of the computer.** Its Terminals are left out of what Restore writes; one brought back without its workspace would save its folder as a project, which is the very thing it was made to avoid.
 - **The list tells of temp projects under a key of their own**, `temps`, beside `workspaces` and never in it, and only to a worker that asks with `with-temps`. A window, a phone or a script written before them reads the list it always read.
 - **Keep saves the record under the id it has.** Where no saved workspace has the project's folder, it becomes that project; where one has, it becomes a workspace that shares the project's folder. No Terminal changes its workspace, so nothing running is touched.
+- **Its Terminals open in its folder; its work is read at the repository.** Changes, a commit and a pull request need the root of the repository the folder is in, so the Core answers them with that root. Nothing else of the repository is taken for the temp project's.
 - **What only a saved workspace can do is refused** with "Keep this temp project first.": sharing its folder with a new workspace, branching from it.
 
 ## Considered options
@@ -21,7 +22,9 @@ Moonship therefore has **temp projects** from this version:
 
 ## Consequences
 
-- `moonship projects list` gains `"tempProjects":true` and `"temps":[…]` at its end. Each row is as a workspace's, with `"temp":true` and, where Keep would make it a workspace of a saved project, `"keepIn"` with that project's workspace.
+- `moonship projects list` gains `"tempProjects":true` and `"temps":[…]` at its end. Each row is as a workspace's, with `"temp":true`, with `"named":true` once a person gave it a name and, where Keep would make it a workspace of a saved project, `"keepIn"` with that project's workspace.
+- A project goes by the name its settings give it, and only a person changes a project's settings. So Keep saves the project without a name, and the window that keeps a named temp project gives the name to the project's settings as the person it is. `moonship projects keep` on a command line keeps it under its folder's name.
+- The word a worker asks its list with (`with-temps`, as `with-tasks` before it) is read off before a request is judged as a person's or a program's, so nothing a person alone may ask passes behind it.
 - New words: `projects temp [FOLDER]`, which answers the Terminal and the id, and `projects keep ID`, which answers the list. `projects rename` takes a temp project's id. All travel in the one tag every project command has, so nothing is added to the wire; a Moonship before this version answers that it does not know them.
 - At most 64 temp projects are open on one computer.
 - The phones show none of this yet: a temp project's Terminals are reached there as Terminals, without a row of their project.

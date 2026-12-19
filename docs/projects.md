@@ -34,15 +34,17 @@ with nothing open, in the folder new Terminals start in. In Files,
 A temp project is a project of its own at the end of the list, named after
 its folder and marked **Temp**; a second one in the same folder is “api 2”.
 It has what a workspace has: tabs, splits, agents, chats, Files and Changes.
-It is gone from the list when its last tab closes, and after the computer
-restarts. Closing the window or updating Moonship does not end it. Nothing of
+Where its folder is inside a Git repository, Changes is the repository’s, and
+Files shows the repository opened at the folder. It is gone from the list
+when its last tab closes, and after the computer restarts. Closing the window or updating Moonship does not end it. Nothing of
 it is saved, and its folder is never changed or deleted.
 
 To keep one, choose **Keep as Project** in its menu: it is saved with its
 tabs as they are. Where its folder is inside a project you already have, the
 menu says **Keep as Workspace in** that project instead, and it becomes a
-workspace there that shares the project’s folder. **Rename…** gives it a name
-of its own. A temp project is not offered where saved ones are chosen: not in
+workspace there that shares the project’s folder. **Rename…**, or a second
+click on its name, gives it a name of its own; kept as a project of its own
+folder, the project takes that name. A temp project is not offered where saved ones are chosen: not in
 Settings, for a scheduled task, in Clean Up Workspaces or as the place of a
 new workspace.
 
@@ -579,9 +581,10 @@ it is unknown, as an earlier Moonship tells them.
 readable by you alone. They go after 30 days, as a chat’s files do.
 
 A temp project is in none of these files. `list` tells of the open ones under
-`temps`, beside `workspaces` and never in it, each with `"temp":true` and,
-where **Keep** would make it a workspace of a saved project, that project’s
-workspace as `keepIn`; `tempProjects` says that the computer has them. The
+`temps`, beside `workspaces` and never in it, each with `"temp":true`, with
+`"named":true` once you gave it a name and, where **Keep** would make it a
+workspace of a saved project, that project’s workspace as `keepIn`;
+`tempProjects` says that the computer has them. The
 Core that follows an update learns of them from `temps` in Moonship’s runtime
 folder, which the system empties when the computer restarts. A computer with
 a Moonship before this one answers that it does not know the command, and the
