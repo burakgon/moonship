@@ -67,6 +67,7 @@ impl Files {
         if self.on_disk {
             return;
         }
+        self.margin.close();
         if let Some(e) = &mut self.editor {
             self.notice = e.replace(t).err().map(|said| (said, std::time::Instant::now()));
         }
@@ -136,7 +137,17 @@ impl Files {
         let ctrl = k.modifiers & CONTROL != 0;
         let primary = cmd || ctrl && cfg!(target_os = "linux");
         let word = k.modifiers & OPTION != 0 || ctrl && cfg!(target_os = "linux");
-        // Escape puts away the bar that has the keys before the file.
+        // Escape puts away a card, then the bar that has the keys, before
+        // the file.
+        if k.code == 0x35 && !k.repeat && self.margin.shows() {
+            self.margin.close();
+            return None;
+        }
+        // Next and previous change: ⌥F5 and ⇧⌥F5, as Monaco has them;
+        // the menu's on a Mac, here on Linux.
+        if k.code == 0x60 && k.modifiers & OPTION != 0 && !cmd {
+            return Some(if shift { PrevChange } else { NextChange });
+        }
         if k.code == 0x35 && !k.repeat && self.going.take().is_some() {
             return None;
         }
@@ -346,7 +357,12 @@ impl Files {
                         preview.selection_anchor=Some(anchor);
                         e.select_lines(anchor-1,line-1);
                     }
+                } else if at == Some(Code) && let Some(i) = self.change_at(b, m.x, m.y) {
+                    // A press on a change in the margin shows what was there.
+                    self.margin.open = if self.margin.open == Some(i) { None } else { Some(i) };
+                    self.pressed = None;
                 }else if at == Some(Code) {
+                    self.margin.close();
                     if let Some(e) = self.current_mut() {
                         e.locate(b, m.x, m.y, false, shift, m.clicks)
                     }
@@ -471,6 +487,9 @@ impl Files {
                         Some(Command::FindNext) => a = Some(Next),
                         Some(Command::GoToLine) => a = Some(OpenGoing),
                         Some(Command::FindAndReplace) => a = Some(OpenReplace),
+                        Some(Command::BlameLine) => a = Some(Blame),
+                        Some(Command::NextChange) => a = Some(NextChange),
+                        Some(Command::PreviousChange) => a = Some(PrevChange),
                         Some(Command::SelectAll) => self.select_all(),
                         Some(cmd @ (Command::PageUp|Command::PageDown|Command::ScrollToTop|Command::ScrollToBottom)) if self.previewing()=>{
                             let d=match cmd{Command::PageUp=>-b.body.height as f64,Command::PageDown=>b.body.height as f64,Command::ScrollToTop=>f64::NEG_INFINITY,_=>f64::INFINITY};
@@ -508,6 +527,7 @@ impl Files {
             return Outcome::Menu(under);
         }
         let result = a.map_or(Outcome::Stay, |a| self.activate(view, a));
+        self.refresh_hunks();
         self.wake_for_notice(view);
         view.request_frame();
         result

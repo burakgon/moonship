@@ -9,6 +9,7 @@ mod preview;
 mod search;
 mod seen;
 mod unsaved;
+mod margin;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
@@ -84,6 +85,15 @@ enum Action {
     ReplaceOne,
     ReplaceAll,
     OpenReplace,
+    /// Who last changed the line; the next and the previous change against
+    /// Git; a change put back as committed; the card of either, and its
+    /// close.
+    Blame,
+    NextChange,
+    PrevChange,
+    Revert,
+    Card,
+    CloseCard,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -93,6 +103,7 @@ pub enum Item {
     Preview,
     Source,
     Both,
+    Blame,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
@@ -163,6 +174,8 @@ pub struct Files {
     following: Option<String>,
     /// Go to Line's field, while it is open.
     going: Option<TextField>,
+    /// What changed since the last commit, beside the lines.
+    margin: margin::Margin,
     /// What was last kept of its edits, and the look at its file on disk.
     unsaved: Option<unsaved::Kept>,
     watch: unsaved::Watch,
@@ -230,6 +243,7 @@ impl Files {
             seen: None,
             following: None,
             going: None,
+            margin: margin::Margin::default(),
             unsaved: None,
             watch: unsaved::Watch::default(),
             seeing: None,
@@ -821,6 +835,9 @@ impl Files {
     /// words: to read it again, and Markdown read or its source.
     pub fn items(&self) -> Vec<(&'static str, Item)> {
         let mut items = vec![("Reload from Disk", Item::Reload)];
+        if self.catalog.as_ref().is_some_and(|c| c.whole) && self.editor.is_some() {
+            items.push(("Who Changed This Line", Item::Blame));
+        }
         if self.markdown() {
             let alone = self.preview.as_ref().is_some_and(|p| !p.both);
             if self.preview.is_some() {
@@ -841,6 +858,7 @@ impl Files {
             Item::Preview => Action::Preview,
             Item::Source => Action::Source,
             Item::Both => Action::Both,
+            Item::Blame => Action::Blame,
         };
         self.activate(view, action)
     }
@@ -947,6 +965,18 @@ impl Files {
                 }
             }
             ReplaceOne | ReplaceAll => {}
+            Blame => {
+                self.show_source(None);
+                self.going = None;
+                self.blame(view);
+            }
+            NextChange | PrevChange => {
+                self.show_source(None);
+                self.step_change(a == PrevChange);
+            }
+            Revert if !self.on_disk && self.outside.is_none() => self.revert(),
+            CloseCard => self.margin.close(),
+            Revert | Card => {}
             Save => self.request(view, Job::Save(None)),
             Check => self.request(view, Job::Check),
             Find if self.outside.is_some() => {}

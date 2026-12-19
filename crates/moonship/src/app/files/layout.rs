@@ -579,8 +579,12 @@ impl Files {
                 if focused {
                     cursor = caret
                 }
+                self.draw_margin(&mut c, b);
             }
             self.ask(&mut c, b);
+            if !self.previewing() {
+                self.draw_margin_card(&mut c, b);
+            }
         }
         if let Some((question, _)) = &self.question {
             cursor = None;
@@ -621,6 +625,7 @@ impl Files {
         } else if let Some(e) = self.current() {
             let (a, z) = e.line_span();
             let _ = writeln!(out, "files-lines {} {} {} {}", a + 1, z + 1, e.lines.len(), e.dirty());
+            self.describe_margin(&mut out);
             if self.markdown() {
                 let shown = match &self.preview {
                     None => "source",

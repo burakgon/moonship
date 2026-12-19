@@ -136,6 +136,7 @@ impl Files {
     /// Looks at the file in front on its computer, every two seconds while
     /// the window is in front; a change there reads it again.
     pub fn watch(&mut self, view: View, key: bool) {
+        self.tend_margin(view, key);
         if let Some(reply) = &self.watch.reply {
             let answer = match reply.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
