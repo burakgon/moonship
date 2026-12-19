@@ -169,6 +169,9 @@ struct State {
     title: RefCell<String>,
     badge: RefCell<String>,
     option: Cell<OptionKey>,
+    /// Every key is the window's, and none the menus': while a shortcut is
+    /// being recorded.
+    every_key: Cell<bool>,
     layout: RefCell<Option<String>>,
     cursor: Cell<[usize; 4]>,
     marked: RefCell<String>,
@@ -475,6 +478,7 @@ impl Window {
                 texture: RefCell::default(),
                 frame: Cell::new(false),
                 option: Cell::default(),
+                every_key: Cell::new(false),
                 layout: RefCell::new(None),
                 cursor: Cell::default(),
                 marked: RefCell::default(),
@@ -676,6 +680,11 @@ impl View {
     }
     pub fn option(self) -> OptionKey {
         state().option.get()
+    }
+    /// Has the window take every key pressed before the menus do, or no
+    /// longer: so that a key a command has can be recorded for another.
+    pub fn take_every_key(self, all: bool) {
+        state().every_key.set(all);
     }
     pub fn surfaces(self) -> usize {
         2
@@ -1011,4 +1020,4 @@ pub fn serve_through(_: &str, _: &str, uri: &str) -> Result<(), String> {
 }
 
 mod menus;
-pub use menus::{choose_in_dock, dock_titles, shortcut_label};
+pub use menus::{choose_in_dock, dock_titles, linux_keys, shortcut_label};

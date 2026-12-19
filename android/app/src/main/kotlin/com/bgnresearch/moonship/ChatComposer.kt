@@ -148,16 +148,14 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
     Column(Modifier.fillMaxWidth()) {
         Queue(room)
         Suggestions(room, session, field) { value -> field = value; room.write(value.text) }
-        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).fillMaxWidth()
-            // In light, white with its edge and a soft shadow, as on the desktop.
-            .then(if (ink.dark) Modifier else Modifier.shadow(6.dp, RoundedCornerShape(26.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f)))
-            .clip(RoundedCornerShape(26.dp))
-            .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
-            .padding(start = 17.dp, end = 8.dp, top = 13.dp, bottom = 8.dp).testTag("chat-composer")) {
-            if (room.files.isNotEmpty()) Files(room)
+        // A short window keeps one row while it holds one line: "+", the field, the model as its mark with its ring, send.
+        // It grows to five lines; the mode is in "+".
+        val oneRow = shortWindow()
+        val options = chat?.let { it.option("model") != null || it.option("mode") != null || it.option("effort") != null } == true
+        @Composable fun Field(modifier: Modifier) {
             BasicTextField(
                 field, { value -> field = value; room.write(value.text) },
-                Modifier.fillMaxWidth().heightIn(min = 24.dp, max = 160.dp).testTag("chat-field")
+                modifier.heightIn(min = 24.dp, max = if (oneRow) 117.dp else 160.dp).testTag("chat-field")
                     .semantics { contentDescription = hint }
                     .onPreviewKeyEvent { key ->
                         // A keyboard's keys: Return sends, ⌘/Ctrl-Return queues, Shift-Return breaks the line,
@@ -189,47 +187,73 @@ internal fun ChatComposer(state: WorkspaceState, session: Session, room: ChatRoo
                     inner()
                 }
             }
-            Row(Modifier.padding(top = 8.dp).offset(x = (-9).dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    val label = t(R.string.chat_add)
-                    Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { keyboard?.hide(); adding = true }
-                        .semantics { contentDescription = label }.testTag("chat-add"), contentAlignment = Alignment.Center) {
-                        Sign(S.Plus, tint = ink.muted, size = 19.dp)
+        }
+        @Composable fun Add() {
+            Box {
+                val label = t(R.string.chat_add)
+                Box(Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) { keyboard?.hide(); adding = true }
+                    .semantics { contentDescription = label }.testTag("chat-add"), contentAlignment = Alignment.Center) {
+                    Sign(S.Plus, tint = ink.muted, size = 19.dp)
+                }
+                Menu(adding, { adding = false }) {
+                    if (chat?.can?.contains("images") != false) {
+                        Choice(G.Image, R.string.key_photo, "chat-photo") {
+                            adding = false; pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                        Choice(G.Camera, R.string.chat_camera, "chat-camera") { adding = false; photograph() }
                     }
-                    Menu(adding, { adding = false }) {
-                        if (chat?.can?.contains("images") != false) {
-                            Choice(G.Image, R.string.key_photo, "chat-photo") {
-                                adding = false; pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
-                            Choice(G.Camera, R.string.chat_camera, "chat-camera") { adding = false; photograph() }
-                        }
-                        Choice(G.File, R.string.key_file, "chat-file") { adding = false; pickFile.launch(arrayOf("*/*")) }
-                        Choice(G.ClipboardPaste, R.string.paste, "chat-paste") { adding = false; paste() }
-                        // Every option, also where the mode has no room beside the model's chip.
-                        if (chat?.option("mode") != null) Choice(G.SlidersHorizontal, R.string.chat_options, "chat-add-options") {
-                            adding = false; sheet = true
-                        }
+                    Choice(G.File, R.string.key_file, "chat-file") { adding = false; pickFile.launch(arrayOf("*/*")) }
+                    Choice(G.ClipboardPaste, R.string.paste, "chat-paste") { adding = false; paste() }
+                    // Every option, also where the mode has no room beside the model's chip, and in one row, which has only its mark.
+                    if (chat?.option("mode") != null || oneRow && options) Choice(G.SlidersHorizontal, R.string.chat_options, "chat-add-options") {
+                        adding = false; sheet = true
                     }
                 }
-                // The options give way to Send at the largest text, never the other way round.
-                Box(Modifier.weight(1f)) { Options(room, { keyboard?.hide(); startsWith = true }) { keyboard?.hide(); sheet = true } }
-                ChatFullness(chat)
-                val stop = working && empty
-                val label = t(if (stop) R.string.chat_stop else R.string.chat_send)
-                Box {
-                    Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
-                        .combinedClickable(enabled = stop || !empty, role = Role.Button,
-                            onLongClick = { if (!empty && working && queue) sendMenu = true }) {
-                            if (stop) room.stop() else send(!beforehand && (asking || !working || steer))
-                        }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
-                        contentAlignment = Alignment.Center) {
-                        if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
-                        else Glyph(G.ArrowUp, tint = ink.base, size = 18.dp)
-                    }
-                    Menu(sendMenu, { sendMenu = false }) {
-                        if (steer) Choice(G.Send, R.string.chat_send_now, "chat-send-now") { sendMenu = false; send(true) }
-                        Choice(G.ListOrdered, R.string.chat_queue, "chat-queue") { sendMenu = false; send(false) }
-                    }
+            }
+        }
+        @Composable fun Send() {
+            val stop = working && empty
+            val label = t(if (stop) R.string.chat_stop else R.string.chat_send)
+            Box {
+                Box(Modifier.size(38.dp).clip(CircleShape).background(ink.text.copy(alpha = if (stop || !empty) 1f else .28f))
+                    .combinedClickable(enabled = stop || !empty, role = Role.Button,
+                        onLongClick = { if (!empty && working && queue) sendMenu = true }) {
+                        if (stop) room.stop() else send(!beforehand && (asking || !working || steer))
+                    }.semantics { contentDescription = label }.testTag(if (stop) "chat-stop" else "chat-send"),
+                    contentAlignment = Alignment.Center) {
+                    if (stop) Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(ink.base))
+                    else Glyph(G.ArrowUp, tint = ink.base, size = 18.dp)
+                }
+                Menu(sendMenu, { sendMenu = false }) {
+                    if (steer) Choice(G.Send, R.string.chat_send_now, "chat-send-now") { sendMenu = false; send(true) }
+                    Choice(G.ListOrdered, R.string.chat_queue, "chat-queue") { sendMenu = false; send(false) }
+                }
+            }
+        }
+        Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 8.dp).fillMaxWidth()
+            // In light, white with its edge and a soft shadow, as on the desktop.
+            .then(if (ink.dark) Modifier else Modifier.shadow(6.dp, RoundedCornerShape(26.dp), ambientColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f), spotColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = .10f)))
+            .clip(RoundedCornerShape(26.dp))
+            .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(26.dp))
+            .then(if (oneRow) Modifier.padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                else Modifier.padding(start = 17.dp, end = 8.dp, top = 13.dp, bottom = 8.dp))
+            .testTag("chat-composer")) {
+            if (room.files.isNotEmpty()) Box(Modifier.padding(start = if (oneRow) 13.dp else 0.dp, top = if (oneRow) 7.dp else 0.dp)) { Files(room) }
+            if (oneRow) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Add()
+                Field(Modifier.weight(1f).padding(vertical = 7.dp))
+                chat?.option("model")?.let { model ->
+                    ChatModelChip(room, model, chat.option("effort"), mark = true) { keyboard?.hide(); startsWith = true }
+                }
+                Send()
+            } else {
+                Field(Modifier.fillMaxWidth())
+                Row(Modifier.padding(top = 8.dp).offset(x = (-9).dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Add()
+                    // The options give way to Send at the largest text, never the other way round.
+                    Box(Modifier.weight(1f)) { Options(room, { keyboard?.hide(); startsWith = true }) { keyboard?.hide(); sheet = true } }
+                    ChatFullness(chat)
+                    Send()
                 }
             }
         }
@@ -271,7 +295,7 @@ private fun Options(room: ChatRoom, startsWith: () -> Unit, open: () -> Unit) {
     SubcomposeLayout { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val chip = if (model == null) emptyList() else subcompose("chip") {
-            Box(Modifier.padding(start = 4.dp)) { ChatModelChip(room, model, effort, startsWith) }
+            Box(Modifier.padding(start = 4.dp)) { ChatModelChip(room, model, effort, open = startsWith) }
         }.map { it.measure(loose) }
         val chipWidth = chip.maxOfOrNull { it.width } ?: 0
         val gap = if (chip.isEmpty()) 0 else 4.dp.roundToPx()

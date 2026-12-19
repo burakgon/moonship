@@ -344,19 +344,8 @@ fn describe(root: &str, home: &Path) -> Result<Project> {
         .and_then(|n| n.to_str())
         .ok_or(Issue::Broken)?
         .to_string();
-    let label = slug(&name);
-    let tag = sys::sha256(primary.as_bytes());
-    let folder = format!(
-        "{}-{:02x}{:02x}{:02x}{:02x}",
-        if label.is_empty() { "project" } else { &label },
-        tag[0],
-        tag[1],
-        tag[2],
-        tag[3]
-    );
-    let destination = home
-        .join(FOLDER)
-        .join(folder)
+    let destination = base(&primary, home)
+        .join(destination_name(&primary))
         .to_str()
         .ok_or(Issue::NoAccess)?
         .to_string();
@@ -403,6 +392,26 @@ fn describe(root: &str, home: &Path) -> Result<Project> {
     })
 }
 
+/// The folder of the project at `primary` among the folders of all
+/// projects' workspaces: its name and a tag of its place.
+pub(crate) fn destination_name(primary: &str) -> String {
+    let name = Path::new(primary).file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let label = slug(name);
+    let tag = sys::sha256(primary.as_bytes());
+    format!("{}-{:02x}{:02x}{:02x}{:02x}", if label.is_empty() { "project" } else { &label }, tag[0], tag[1], tag[2], tag[3])
+}
+
+/// Where the workspaces of all projects go: Moonship Workspaces in the
+/// home folder, or since 0.29 the folder the project's settings name, as
+/// its real path.
+fn base(primary: &str, home: &Path) -> PathBuf {
+    let own = home.join(FOLDER);
+    match crate::projects::settings::workspaces_folder(primary) {
+        Some(chosen) if chosen != own => chosen.canonicalize().unwrap_or(chosen),
+        _ => own,
+    }
+}
+
 /// What a base says instead of where it is, when a separate task starts
 /// there whatever is checked out.
 pub const DEFAULT: &str = "Default branch";
@@ -416,7 +425,9 @@ fn mark_default(root: &str, bases: &mut [Base]) {
     let cloned = ask(&["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
         .and_then(|out| String::from_utf8(out).ok())
         .and_then(|name| name.trim().strip_prefix("refs/remotes/origin/").map(str::to_owned));
-    let names = cloned.as_deref().into_iter().chain(["main", "master"]);
+    // The branch the project's settings start new work from, first.
+    let chosen = crate::projects::settings::load().projects.get(root).map(|p| p.start.clone()).filter(|start| !start.is_empty());
+    let names = chosen.as_deref().into_iter().chain(cloned.as_deref()).chain(["main", "master"]);
     let place = |name: &str, remote: bool| {
         bases.iter().position(|b| (b.detail == "Remote branch") == remote && b.name == name)
     };
@@ -448,13 +459,19 @@ fn mark_default(root: &str, bases: &mut [Base]) {
 fn ensure_parent(project: &Project, home: &Path) -> Result<()> {
     let path = Path::new(&project.destination);
     let parent = path.parent().ok_or(Issue::NoAccess)?;
-    if parent != home.join(FOLDER) || !home.is_absolute() {
+    let primary = project.checkouts.iter().find(|c| c.main).map_or("", |c| c.path.as_str());
+    if parent != home.join(FOLDER) && parent != base(primary, home) || !home.is_absolute() || !parent.is_absolute() {
         return Err(Issue::NoAccess);
     }
     for c in &project.checkouts {
         if path.starts_with(&c.path) {
             return Err(Issue::InProject);
         }
+    }
+    // A folder the settings chose is made where it is not yet, as Moonship
+    // Workspaces is.
+    if parent != home.join(FOLDER) && !parent.exists() {
+        let _ = fs::DirBuilder::new().recursive(true).mode(0o700).create(parent);
     }
     for dir in [parent, path] {
         if let Err(e) = fs::DirBuilder::new().mode(0o700).create(dir)
@@ -561,13 +578,19 @@ fn create(
     }
     let target = Path::new(&project.destination).join(&label);
     let path = target.to_str().ok_or(Issue::NoAccess)?;
-    let branch = format!("ms/{label}");
+    let primary = project.checkouts.iter().find(|c| c.main).map_or(root, |c| c.path.as_str());
+    let branch = crate::projects::settings::branch_for(primary, &label);
     let dir = Path::new(root);
     // A branch such as ms/logs/research occupies ms/logs as well.
     // Check for both before reserving a directory or refreshing a base.
     let reference = format!("refs/heads/{branch}");
     let refs = ["for-each-ref", "--count=1", "--format=%(refname)", "--ignore-case", &reference];
+    // And ms/logs occupies ms/logs/research: each folder of the name.
+    let above = branch.match_indices('/').map(|(at, _)| format!("refs/heads/{}", &branch[..at])).any(|name| {
+        git(dir, &["show-ref", "--verify", "--quiet", &name], None, super::FAILED).is_ok()
+    });
     if target.symlink_metadata().is_ok()
+        || above
         || !git(dir, &refs, None, super::FAILED).map_err(|_| Issue::Broken)?.is_empty()
     {
         return Err(Issue::Conflict);
@@ -622,11 +645,14 @@ fn create(
         Some(base.name.as_str())
     };
     if let Some(name) = name.filter(|name| *name != "HEAD") {
-        for (field, value) in [("moonshipBase", name), ("moonshipStart", &head)] {
-            let key = format!("branch.{branch}.{field}");
-            let _ = git(dir, &["config", "--local", &key, value], None, super::FAILED);
-        }
+        let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipBase"), name], None, super::FAILED);
     }
+    // Where it began, whatever from: its cleanup tells commits of its own
+    // by it.
+    let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipStart"), &head], None, super::FAILED);
+    // Which folder the branch was made with: its Delete takes the branch
+    // along, whatever it is called.
+    let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipFolder"), path], None, super::FAILED);
     let (_, after) = checkouts(root).map_err(|_| Issue::Check)?;
     after
         .into_iter()

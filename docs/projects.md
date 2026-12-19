@@ -234,11 +234,30 @@ moonship projects setup FOLDER
 moonship projects setup FOLDER --on
 moonship projects setup FOLDER --set 'pnpm install && pnpm db:migrate'
 moonship projects setup FOLDER --clear
+moonship projects actions FOLDER
+moonship projects actions FOLDER add Test 'pnpm test' --icon test --key 2
+moonship projects actions FOLDER add Dev 'pnpm dev' --opens --shared
+moonship projects actions FOLDER edit test --when made
+moonship projects actions FOLDER remove test
+moonship projects actions FOLDER allow dev --shown HASH
+moonship projects actions FOLDER run test --wait
 moonship projects files WORKSPACE [KEY]
 moonship projects upload NAME BYTES
 moonship projects upload-part ID OFFSET BASE64
 moonship projects conversations
 moonship projects resume AGENT ID [chat]
+moonship projects settings FOLDER|all [KEY VALUE]
+moonship projects value FOLDER NAME
+moonship projects about FOLDER
+moonship projects clone owner/name '~/Developer' [--by-owner] [--ssh|--https]
+moonship projects clones
+moonship projects repositories
+moonship projects new "Weather Station" '~/Developer' --ignore node --github private
+moonship projects publish FOLDER private|public [NAME]
+moonship projects cleanup FOLDER|all
+moonship projects locate FOLDER
+moonship projects relocate FOLDER NEW [--anyway]
+moonship projects remove FOLDER
 ```
 
 - `bases` lists the branches to start from, each with a key, and the agents
@@ -266,6 +285,49 @@ moonship projects resume AGENT ID [chat]
   own command ticked, and `--clear` goes back to what the project proposes.
   `list` has the same as `setup` on the row of a project’s own folder, and
   `"setups":true` where the computer runs them.
+- `actions` lists the project’s actions and what its files propose:
+  `{"version":1,"root","actions":[…],"last","proposed":[…],"file":".moonship/actions.json"}`.
+  Each action has `id`, `name`, `command`, `icon` (`play`, `test`, `lint`,
+  `build`, `configure` or `debug`), `key` (1 to 9, left out for none),
+  `"opens":true` where its address opens once it is up, `when` (`made` or
+  `deleting`, left out for when pressed), `source` (`own`, `repository` or
+  setup`) and `on`, whether it runs at its moment. A repository’s action has
+  `hash`, what a press on it says it saw, and `unseen` while its key is one
+  you have not seen in Edit Actions: until then the key runs nothing. The
+  project’s setup comes first, with the id `setup`. `last` is the id run
+  last. A proposal has `from`, the file it came from; nothing proposed runs
+  before you keep it. `"broken":true` comes last where
+  `.moonship/actions.json` is there but can’t be read: its actions are left
+  out and nothing is written over it.
+- An action is named by its `id`. A name serves too where no id is that
+  word and one action alone has that name; otherwise the answer says which
+  ids have it.
+- `add` keeps an action on this computer, or with `--shared` in the
+  repository’s `.moonship/actions.json`. Moonship writes that file anew
+  with what it held that it does not read, as it was: other members, and
+  entries it leaves out, such as one with too long a name, a second of the
+  same name or one past the 50th. The file goes once nothing is left in it.
+  An action of yours wins over the repository’s of the same name, and your
+  key over the repository’s. `edit` changes one; `--shared` and `--own` move
+  it. `remove` takes it away. Up to 50 to a project, a name up to 40
+  characters.
+- `--when made` runs it by itself in each new workspace, and `--when
+  deleting` before one is deleted: if it fails, nothing is deleted. Only a
+  person sets a moment for an action of their own, and only a person
+  `allow`s the repository’s to run at its moment; `deny` takes that back.
+  With `--shown HASH`, the `hash` it was listed with, `allow` lets it run
+  only if the file still says what was shown; `edit` takes `--shown HASH`
+  after the id too. A program in a terminal can list, add and run actions
+  that run when pressed.
+- `run` opens the action in a tab of the workspace in FOLDER, named after it,
+  and answers `{"version":1,"terminal","name"}`. With `--wait` it answers once
+  it ended, with `"exit"`, or `"stopped":true` where Control-C ended it, and
+  `"output"`, the end of what it printed. Its tab runs `moonship act`, which
+  prints the command first and how it ended last, and ends with its code.
+- `list` has the project’s actions on the row of its own folder,
+  `"actions":{"list":[…],"last"}`, and `"actions":true` where the computer
+  keeps them. A terminal opened for an action says `action:ID` as its
+  program, for every window and phone.
 - `list` says on the row of a project’s own folder what it was last
   started with: `"lastStart":{"profile":"claude@work","place":"branch"}`,
   the profile’s id (`""` for a Terminal only) and, for a new workspace,
@@ -281,11 +343,13 @@ moonship projects resume AGENT ID [chat]
   answers its ID. `upload-part` adds its next part in base64, at most 600 KB
   at a time from where it got to, and answers `got BYTES` or, at the end,
   `done PATH`. A window of another computer sends a file so before it writes
-  the path there. Only a person sends one, never a program in a Terminal.
+  the path there. Only a person sends one, never a program in a Terminal,
+  checked as a change of settings is.
   `list` says `"uploads":true` where the computer takes them.
 - `conversations` lists the conversations of the agents on that computer,
   newest first, at most 400: `{"agent","id","title","folder","used"}`, where
-  `agent` is `claude`, `codex` or `antigravity` and `used` is in milliseconds
+  `agent` is `claude`, `codex`, `antigravity`, `pi` or `opencode` (the last
+  two from 0.29) and `used` is in milliseconds
   since 1970. `"chat":true` is on one that can go on as a chat there,
   `"running":true` on one that a program has open, and
   `"terminal"` on one open in a Terminal there. `resume` opens it in its own
@@ -293,6 +357,106 @@ moonship projects resume AGENT ID [chat]
   the Terminal as `open` does, with `"open":true` where it was open already.
   It refuses one that runs elsewhere. `list` says `"conversations":true` where
   the computer has them.
+- `settings` says a project's own settings with what all projects follow
+  (`all`) and Moonship's own (`defaults`), or with `all` those of every
+  project on the computer, and changes one: `name`, `color`, `mark`,
+  `workspaces`, `branch` (a pattern such as `{user}/{name}`), `start`,
+  `share PATH copy|link|off`, `variable NAME=value`, `variable NAME` to
+  take one away, `rename-variable OLD NEW`, `cleanup-merged on|off`,
+  `cleanup-days N|never` and `cleanup-auto on|off`; for all projects
+  also `projects` and `by-owner`. `--follow` (or `follow`, or empty)
+  leaves a setting to the one above. A value whose name says it is a
+  secret, such as `STRIPE_SECRET_KEY`, comes back as `"hidden":true`;
+  `value` says it. Only a person changes settings, reads a value with
+  `value`, moves or removes a project: a program in a Terminal, an agent
+  too, reads the rest. Moonship tells a program in a Terminal by its
+  parents, by the session and the terminal it began in (one sent to the
+  background too), and takes a process it cannot place for a program.
+  Where a parent cannot be read, as root's `sshd` is where `/proc` hides
+  others' processes, it goes by the session and the terminal alone. A
+  process with tmux, tmate, screen, zellij, dtach, abduco or WezTerm's
+  `wezterm-mux-server` among its parents is a program wherever that server
+  began, as its panes have sessions and
+  terminals of their own: a shell inside tmux or screen counts as a
+  program here, so use the App, or a shell outside it. A change, a setup
+  or a file asked of another computer is checked by this computer's
+  Moonship, which is started for it where none runs, and refused where it
+  cannot start. Shipping and `publish` ask for no person, as before:
+  agents ship their own work, and `publish` makes the repository with
+  your own `gh`, which a program in a Terminal can run itself. This keeps an agent's own
+  commands in a Terminal from changing what every Terminal of the project
+  is given. It is no wall against a program of your account that means to
+  pass it: such a program can write the settings file itself.
+- A settings file that does not read (another mode than 600, another
+  owner, a link, larger than 4 MB, or text Moonship did not write) is
+  left exactly as it is: every change is refused until it reads again,
+  and `settings` says why in `"trouble"`, naming the file. A change that
+  would make the file larger than 4 MB is refused. Two changes at once
+  both stay: each reads, changes and writes the file under one lock. On
+  a disk that keeps no locks a change goes on without one.
+- A new workspace brings along each folder `share` names, which is never
+  put in place of one already there. A link that `.gitignore` does not
+  leave out gets a line in the repository's own `info/exclude`, added to
+  what is there and never in its place; where that file does not read, the
+  workspace's `warning` says the link may show as a new file. Copies the
+  disk cannot make by sharing its blocks, more than 256 MB together, are
+  refused before anything is made, with words that say to bring them as a
+  Link: so a workspace from another computer never goes on being made
+  after it was told as failed. A phone that asks the way of before 0.16 is
+  refused the same, told only that the project could not be read; the
+  project's page says why.
+- `about` says a project's remote, its default and other branches, the
+  folders Git ignores that a new workspace could bring along with their
+  size, and whether this disk copies them sharing its blocks
+  (`"copying":"cheap"`) or whole (`"plain"`); for a folder that is gone,
+  `"missing":true`, the folder where its repository was `found`, with
+  `"moved":true` where it is the very folder that moved and not a copy
+  (Git's own folder on the same disk with the same number), or the
+  `copies` among which it cannot tell.
+- `clone` takes an HTTPS or SSH address, or `owner/name` for GitHub, and
+  clones it in the background into a folder named after it, or after its
+  host, owner and name with `--by-owner`. `clones` tells how far each is:
+  `{"id","address","folder","state","stage","percent","said"}`, where
+  `state` is `running`, `done`, `failed` or `stopped` and `said` is what
+  Git said last. A refused SSH address is tried again over HTTPS.
+  `clone-stop` ends one and takes away the very folder its Git made, by
+  its disk, number and birth, while Git has not ended well; a folder
+  there that Git did not make stays, as does one on a disk that tells no
+  birth, and `said` names it. A clone is added as a project only once its
+  file says Git ended well: where that cannot be written, it fails, and
+  its folder stays for Add Project…;
+  `clone-dismiss` forgets one that ended. The project is added once it is
+  there. `repositories` lists yours on GitHub through `gh`, last pushed
+  first.
+- `new` makes a folder with Git, a README, a `.gitignore` of a kind
+  (`general`, `node`, `python`, `rust`, `go`, `swift` or `none`) and a
+  first commit, adds it, and with `--github` makes its repository there
+  and pushes. `publish` does the same later for a project with no remote.
+- `cleanup` lists the workspaces of a project, or of all, with what each
+  holds, when it last changed, whether its branch is merged here or on
+  GitHub, its size and `"safe":true` for one that is proposed and holds
+  nothing found nowhere else. Each has the key `delete` takes:
+  `delete ID KEY` deletes it as **Delete…** does. `cleanup-auto` deletes
+  the merged ones that hold nothing, have no Terminal open and in which
+  nothing changed for a day (no file Git sees, no commit, no agent's
+  conversation; `"whole":true` where every file was looked at,
+  `"talking":true` where an agent's program has one open), for the
+  projects whose rule says so, and nothing else. A workspace counts as
+  merged only by commits of its own, after where Moonship noted its branch
+  began: one made before 0.29 never does.
+- `locate` looks for a moved project's folder around where it was, in the
+  folder for projects and in the home folder: only one with the same first
+  commit and the same origin (without an origin, the same branch tips, or
+  Git's own folder that moved with it), never one that is a project or
+  has settings already, and never by name alone. `relocate` moves the
+  project, its settings and its workspaces to the new folder and joins the
+  workspaces to it where Git can. It refuses a folder that is a project or
+  has settings of its own, and one whose Git keeps a workspace of the same
+  name for another folder. Where the folder may hold another repository
+  (another origin, a copy, nothing noted to tell) it answers how it
+  differs as `"differs"` and does nothing; `--anyway` goes on. `remove`
+  takes it out of the list with its settings; its folder and its
+  workspaces stay on the disk.
 - After a lost connection look at `list` before you repeat a command.
 
 A computer with an earlier Moonship starts from the branch that is checked
@@ -309,6 +473,27 @@ or `~/.local/state/moonship`. `restore.projects` holds up to 1,024 workspaces
 within 1 MiB. `restore.projects.names` holds the names you gave workspaces, and
 the workspaces that share a folder. `restore.setup` holds each project’s setup
 command, whether it is ticked, and the SHA-256 of what it was proposed from.
+`restore.actions` holds each project’s own actions, the SHA-256 of each
+repository action you allowed to run at its moment, and the one run last.
+`restore.projects.settings` holds each project's own settings and
+those of all projects, its variables too, readable by you alone; they
+never go into the repository or to a phone. `restore.projects.clones`
+holds the clones in the making and those that ended, one file each, and
+`restore.projects.cleaned` what the last cleanup by itself deleted. Each
+is written whole under a name of its own and then put in place. A clone
+whose process ended while its Git still runs has its Git ended and the
+folder Git began taken away, so that it can be tried again: only the very
+Git it started, by its number, its start to the second and its group, and
+never the group of the Core, the Keeper or the one that looks; only the
+very folder Git made, by its disk, number and birth; and never a folder
+that Moonship lists as a project or a workspace, inside one or holding
+one, nor any where Moonship's list does not answer. Where Git had ended
+too, as after a restart, the folder stays and `said` names it. A clone
+Git finished stays whatever became of its process; where that ended
+before the project was added, `said` says so and Add Project… takes the
+folder. A command of these with too few or too many words after it says
+how it goes on the command line; another computer and the App are told
+it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 

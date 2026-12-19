@@ -347,7 +347,7 @@ pub fn items(step: &J, id: &str, folder: &str) -> Vec<J> {
         }
         ("NOTIFY_USER", _) => Some(J::obj().with("kind", "text").with("text", words("notifyUser", "notificationContent"))),
         ("SYSTEM_MESSAGE", _) => heard(step),
-        ("CHECKPOINT", _) if state(step) == "done" => Some(J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.")),
+        ("CHECKPOINT", _) if state(step) == "done" => Some(J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact")),
         ("ERROR_MESSAGE", _) => trouble(step),
         ("MCP_TOOL" | "GENERIC", _) => called(step),
         _ => None,
@@ -393,10 +393,12 @@ pub fn compacts(step: &J) -> bool {
 /// What is sent for a message's words and files: pictures as such, others
 /// by where they are. `command` is the server's own the words begin with.
 pub fn message(text: &str, files: &[J], command: Option<&J>) -> J {
-    let picture = |file: &&J| file.str("type").is_some_and(|kind| kind.starts_with("image/"));
+    // A picture given whole Antigravity reads by its address; every other
+    // file goes by its path in the words.
+    let picture = |file: &&J| crate::chat::drive::whole(file);
     let mut words = text.to_owned();
     for file in files.iter().filter(|file| !picture(file)) {
-        words += &format!("\n\n[Attached file: {}]", file.str("path").unwrap_or_default());
+        words += &crate::chat::drive::path_words(file);
     }
     let mut items = Vec::new();
     if let Some(info) = command {
@@ -648,9 +650,21 @@ mod tests {
 
     #[test]
     fn a_message_goes_with_its_pictures_and_comes_back_as_it_was_said() {
-        let file = |name: &str, kind: &str| J::obj().with("name", name).with("type", kind).with("path", format!("/tmp/up/{name}"));
-        let sent = message(" look here ", &[file("my shot.png", "image/png"), file("log.txt", "text/plain")], None);
-        assert_eq!(sent.text(), r#"{"items":[{"text":"look here \n\n[Attached file: /tmp/up/log.txt]"}],"media":[{"mimeType":"image/png","displayName":"my shot.png","uri":"file:///tmp/up/my%20shot.png"}]}"#);
+        // A picture of at most 5 MB goes by its address, a larger one and
+        // any other file by its path in the words.
+        let dir = std::env::temp_dir().join(format!("ms-agy-message-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str, kind: &str, size: u64| {
+            let path = dir.join(name);
+            std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+            J::obj().with("name", name).with("type", kind).with("path", path.display().to_string())
+        };
+        let files = [file("my shot.png", "image/png", 812), file("log.txt", "text/plain", 3), file("big.png", "image/png", 6 << 20)];
+        let (at, uri) = (dir.display().to_string(), address(&dir.display().to_string()));
+        let sent = message(" look here ", &files, None);
+        assert_eq!(sent.text(), format!(r#"{{"items":[{{"text":"look here \n\n[Attached file: {at}/log.txt]\n\n[Attached file: {at}/big.png]\nbig.png, 6.0 MB, is given by its path."}}],"media":[{{"mimeType":"image/png","displayName":"my shot.png","uri":"{uri}/my%20shot.png"}}]}}"#));
+        let _ = std::fs::remove_dir_all(&dir);
         let goal = J::obj().with("name", "goal");
         assert_eq!(message("/goal ten  tests", &[], Some(&goal)).text(), r#"{"items":[{"item":{"slashCommand":{"info":{"name":"goal"}}}},{"text":" ten  tests"}]}"#);
         let said = |input: &str| user(&step("USER_INPUT", "DONE", &format!(r#""userInput":{{{input}}}"#)));

@@ -1,0 +1,288 @@
+//! Taking an agent's work back, in the window (0.29): the question before
+//! a chat goes back to a message, a fork in a tab of its own, a side
+//! question in a Split beside its chat, what one turn changed in Changes,
+//! a side question's answer into the field of its chat, and another agent
+//! that continues a chat, chosen with the one agent picker.
+//!
+//! The chat's program does the work (`chat/host/takeback.rs`); a new chat
+//! that goes on from another is a chat program started with `--from CHAT
+//! --at ITEM [--as side|continue]` (`docs/chat.md`), in the same workspace.
+use super::confirm::Matter;
+use super::menu::{Menu, Offer};
+use super::*;
+use crate::app::question::{Question, Tone, Words};
+use crate::app::talk::takeback::{Ask, From};
+use crate::app::talk::{Fill, Quote};
+
+/// How a new chat goes on from the chat it comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Way {
+    /// The same agent, in a tab of its own, from an answer.
+    Fork,
+    /// The same agent beside it, for a question that does not go into it.
+    Side,
+    /// Another agent, or another account, with what was said.
+    Continue,
+}
+
+/// What the window keeps of taking back between two events.
+#[derive(Default)]
+pub(super) struct Taking {
+    /// The chat "Continue with Another Agent…" continues, by its computer
+    /// and Terminal, while the agent picker is open for it.
+    continuing: Option<(Connection, u32)>,
+}
+
+impl Viewer {
+    /// What a press under a message of a chat asks.
+    pub(super) fn takeback(&mut self, view: View, ask: Ask) {
+        match ask {
+            Ask::Edit { terminal, item } => self.ask_edit(view, terminal, item),
+            Ask::Fork { terminal, item } => self.go_on_from(view, terminal, Some(&item), Way::Fork, None),
+            Ask::Turn { terminal, from, to, n } => self.show_turn(view, terminal, &from, &to, n),
+            Ask::Add { terminal, chat, text } => match self.talks.terminal_of_chat(&self.connection, &chat) {
+                Some(main) => {
+                    self.talks.fill(&self.connection, main, Fill::quote(Quote { from: "Side question".into(), text, code: None }));
+                    self.look_at(view, main);
+                }
+                None => self.talks.takeback_refused(&self.connection, terminal, "The chat this was asked beside is not open in this window."),
+            },
+        }
+        view.request_frame();
+    }
+
+    /// The menu of a chat's tab: what can go on from it.
+    pub(super) fn takeback_items(&self, menu: &mut Menu, id: u32) {
+        let route = &self.connection;
+        if !self.talks.has_answer(route, id) || self.talks.is_side(route, id) {
+            return;
+        }
+        menu.rule();
+        if self.talks.can(route, id, "fork") {
+            menu.add("Fork Conversation", Offer::Takeback(id, Command::ForkConversation));
+        }
+        if self.talks.can(route, id, "side") {
+            menu.add("Ask on the Side", Offer::Takeback(id, Command::AskOnTheSide));
+        }
+        menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));
+    }
+
+    /// A command of the menus, for the chat in front.
+    pub(super) fn takeback_command(&mut self, view: View, command: Command) {
+        let Some(bar) = &self.bar else { return };
+        let Some(id) = bar.focus().filter(|&id| self.talks.shows(&self.connection, bar, id) == Some(true)) else {
+            self.opening_failed(view, "Show a chat first: this goes on from its last answer.");
+            return;
+        };
+        self.takeback_for(view, id, command);
+    }
+
+    /// A command for the chat of Terminal `id`.
+    pub(super) fn takeback_for(&mut self, view: View, id: u32, command: Command) {
+        match command {
+            Command::ForkConversation => self.go_on_from(view, id, None, Way::Fork, None),
+            Command::AskOnTheSide => {
+                // What is selected comes along, quoted, in the field of the
+                // side question, for the question to be written after it.
+                let quote = self.talks.selected(&self.connection, id).filter(|text| !text.trim().is_empty()).map(|text| format!("{}\n", crate::app::talk::takeback::quoted("", &text)));
+                self.go_on_from(view, id, None, Way::Side, quote.map(Begin::Draft));
+            }
+            Command::ContinueConversation => self.choose_continuation(view, id),
+            _ => {}
+        }
+    }
+
+    /// `/btw` and `/side` with the question after it: asked at once, beside
+    /// the chat. With none, the side question opens for it to be written.
+    pub(super) fn side_question(&mut self, view: View, terminal: u32, question: &str) {
+        let first = Some(question.trim()).filter(|q| !q.is_empty()).map(|q| Begin::First(q.to_owned()));
+        self.go_on_from(view, terminal, None, Way::Side, first);
+    }
+
+    /// `/fork`: a fork from the last answer.
+    pub(super) fn fork_conversation(&mut self, view: View, terminal: u32) {
+        self.go_on_from(view, terminal, None, Way::Fork, None);
+    }
+
+    /// The question before going back to message `item`.
+    fn ask_edit(&mut self, view: View, terminal: u32, item: String) {
+        let Some(edit) = self.talks.edit_of(&self.connection, terminal, &item) else { return };
+        let message = if edit.words.is_empty() { "The message".to_owned() } else { format!("“{}”", short(&edit.words, 60)) };
+        let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."))];
+        lines.push(match &edit.files {
+            Ok(()) => (Tone::Plain, "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are.".to_owned()),
+            Err(why) => (Tone::Plain, why.clone()),
+        });
+        let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
+        let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Keep the Files");
+        if edit.files.is_ok() {
+            question = question.with_other("Take the Files Back Too", "files");
+        }
+        // The question is answered before a file or a review has the keys.
+        self.set_aside();
+        self.ask(view, Matter::Rewind { route: self.connection.clone(), terminal, item, files: false }, question);
+        self.place();
+    }
+
+    /// The answer to the question: back, with the files or without.
+    pub(super) fn rewind_now(&mut self, route: &Connection, terminal: u32, item: &str, files: bool) {
+        self.talks.rewind(route, terminal, item, files);
+    }
+
+    /// What turn `n` of the chat of `terminal` changed, in Changes.
+    fn show_turn(&mut self, view: View, terminal: u32, from: &str, to: &str, n: usize) {
+        let Some(trees) = crate::review::Trees::of(from, to) else { return };
+        if self.bar.as_ref().and_then(Bar::focus) != Some(terminal) {
+            self.look_at(view, terminal);
+        }
+        self.open_review(view, Some(super::super::changes::Shown::Turn(trees)), &format!("Turn {n} of this chat"));
+    }
+
+    /// The picker, for the agent that continues the chat of `id`.
+    fn choose_continuation(&mut self, view: View, id: u32) {
+        if let Err(why) = self.talks.start_of(&self.connection, id, None) {
+            self.talks.takeback_refused(&self.connection, id, &why);
+            return;
+        }
+        if self.bar.as_ref().and_then(Bar::focus) != Some(id) {
+            self.look_at(view, id);
+        }
+        if self.agent_picker.is_some() {
+            self.close_agent_picker(view);
+        }
+        self.open_agent_picker(view);
+        if let Some(picker) = self.agent_picker.take() {
+            self.agent_picker = Some(picker.continuing());
+            self.takeback.continuing = Some((self.connection.clone(), id));
+        }
+    }
+
+    /// The picker closed: what it was open for is over.
+    pub(super) fn picker_closed(&mut self) {
+        self.takeback.continuing = None;
+    }
+
+    /// What the picker started, if it was open to continue a chat: the
+    /// agent chosen goes on with it, in its workspace. Whether it did.
+    /// A continuation started with a profile whose plan is used up goes on
+    /// with its fallback, as a new start does and as the picker's row says,
+    /// where that picker offers the fallback: one shown, whose agent has a
+    /// chat here. Else it goes on with the profile chosen, whose chat tells
+    /// its limit.
+    pub(super) fn continuation_falls_back(&mut self, start: crate::app::agent_picker::Start) -> crate::app::agent_picker::Start {
+        let connection = self.connection.clone();
+        if !self.takeback.continuing.as_ref().is_some_and(|(route, _)| route.same(&connection)) {
+            return start;
+        }
+        match self.falls_to(&connection, &start.profile) {
+            Some(to) if !to.hidden && self.offers_of(&connection).chats(to.agent) => self.fall_back(&connection, start),
+            _ => start,
+        }
+    }
+
+    pub(super) fn start_continuation(&mut self, view: View, start: &crate::app::agent_picker::Start) -> bool {
+        let Some((route, id)) = self.takeback.continuing.take() else { return false };
+        if !route.same(&self.connection) {
+            return false;
+        }
+        let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()?.iter().find(|p| p.id == start.profile).cloned());
+        let argv = match (&profile, start.argv.first()) {
+            (_, Some(word)) if word.starts_with("chat:") => start.argv.clone(),
+            (Some(profile), _) if self.bar.as_ref().is_some_and(|bar| bar.projects.chat_agents.iter().any(|name| name == profile.agent.chat_name())) => crate::app::new_tab::start_words(profile, true, "", ""),
+            (Some(profile), _) => {
+                self.close_agent_picker(view);
+                self.talks.takeback_refused(&self.connection, id, &format!("{} has no chat here yet: choose an agent that has one.", profile.agent.title()));
+                return true;
+            }
+            (None, _) => {
+                self.close_agent_picker(view);
+                self.talks.takeback_refused(&self.connection, id, "Choose an agent to continue with.");
+                return true;
+            }
+        };
+        self.close_agent_picker(view);
+        self.launch_from(view, id, argv, None, Way::Continue, None);
+        true
+    }
+
+    /// A new chat that goes on from the chat of `terminal`: from `item`, or
+    /// from its last whole turn.
+    fn go_on_from(&mut self, view: View, terminal: u32, item: Option<&str>, way: Way, words: Option<Begin>) {
+        if way == Way::Side && self.talks.is_side(&self.connection, terminal) {
+            self.talks.takeback_refused(&self.connection, terminal, "A side question cannot have a side question of its own.");
+            return;
+        }
+        // Antigravity forks nothing, nor an agent that never began this
+        // conversation: another agent can go on with it.
+        let needs = if way == Way::Side { "side" } else { "fork" };
+        if way != Way::Continue && !self.talks.can(&self.connection, terminal, needs) {
+            self.talks.takeback_refused(&self.connection, terminal, "This chat's agent cannot go on from a copy of it: Continue with Another Agent can.");
+            return;
+        }
+        let Some(bar) = &self.bar else { return };
+        let profile = bar.profile_of(terminal).cloned();
+        let from = match self.talks.start_of(&self.connection, terminal, item) {
+            Ok(from) => from,
+            Err(why) => {
+                self.talks.takeback_refused(&self.connection, terminal, &why);
+                return;
+            }
+        };
+        // The same agent, the account it runs with as well.
+        let argv = match &profile {
+            Some(profile) if profile.agent.chat_name() == from.agent => crate::app::new_tab::start_words(profile, true, "", ""),
+            _ => vec![format!("chat:{}", from.agent)],
+        };
+        self.launch_from(view, terminal, argv, Some(from), way, words);
+    }
+
+    /// Starts chat words `argv` as a copy of the chat of `terminal`, in its
+    /// workspace: a side question in a Split to its right.
+    fn launch_from(&mut self, view: View, terminal: u32, mut argv: Vec<String>, from: Option<From>, way: Way, words: Option<Begin>) {
+        let from = match from.map_or_else(|| self.talks.start_of(&self.connection, terminal, None), Ok) {
+            Ok(from) => from,
+            Err(why) => {
+                self.talks.takeback_refused(&self.connection, terminal, &why);
+                return;
+            }
+        };
+        argv.extend(["--from".to_owned(), from.chat.clone(), "--at".to_owned(), from.at.clone()]);
+        match way {
+            Way::Fork => {}
+            Way::Side => argv.extend(["--as".to_owned(), "side".to_owned()]),
+            Way::Continue => argv.extend(["--as".to_owned(), "continue".to_owned()]),
+        }
+        match words {
+            Some(Begin::First(text)) => argv.extend(["--first".to_owned(), text]),
+            Some(Begin::Draft(text)) => argv.extend(["--draft".to_owned(), text]),
+            None => {}
+        }
+        let Some(bar) = &self.bar else { return };
+        let (_, start, env) = self.connection.shell(&self.settings);
+        if way == Way::Side {
+            let cwd = bar.works_in(terminal).map(str::to_owned).unwrap_or(start);
+            self.start_terminal(view, Request::Beside { id: terminal, side: 1, argv, cwd, env }, Some("side question"));
+            return;
+        }
+        let workspace = bar.projects.workspace(terminal).filter(|_| bar.projects.ready).cloned();
+        let Some(request) = self.agent_request(workspace, argv, start, env) else { return };
+        self.set_aside();
+        self.start_terminal(view, request, Some(if way == Way::Fork { "fork" } else { "continuation" }));
+    }
+}
+
+/// Words a new chat begins with: its first message, sent at once, or words
+/// in its field, unsent.
+enum Begin {
+    First(String),
+    Draft(String),
+}
+
+/// Words cut to `most` characters, with an ellipsis where they were.
+fn short(words: &str, most: usize) -> String {
+    if words.chars().count() <= most {
+        return words.to_owned();
+    }
+    let cut: String = words.chars().take(most).collect();
+    format!("{}…", cut.trim_end())
+}

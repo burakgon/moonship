@@ -88,10 +88,13 @@ impl Viewer {
             || self.agents_card.is_some()
             || self.tasks_page.is_some()
             || self.issues_page.is_some()
+            || self.projects_page.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
             || self.notes.is_some()
             || self.confirmation.is_some()
+            || self.welcome_in_front()
+            || self.browser_card_open()
     }
 
     pub(super) fn has_dialog(&self) -> bool {
@@ -128,6 +131,9 @@ impl Viewer {
                     Command::WhatsNew
                         | Command::CheckForUpdates
                         | Command::OpenFolder
+                        | Command::AddProject
+                        | Command::Projects
+                        | Command::CleanUpWorkspaces
                         | Command::Settings
                         | Command::Review
                         | Command::NewWorkspace
@@ -235,7 +241,11 @@ impl Viewer {
                 return;
             }
             Button::Close(id) => return self.close(view, id),
-            Button::Add | Button::More | Button::PageMenu(_) => return,
+            Button::Add | Button::More | Button::PageMenu(_) | Button::PageErrors(_) => return,
+            Button::PageSound(_) => return self.press_page_mark(view, button),
+            Button::Run => return self.run_button(view),
+            Button::OpenIn => return self.open_in_button(view),
+            Button::Actions | Button::Editors | Button::Folded => return,
         };
         self.handle(view, Event::Command(command as isize));
     }

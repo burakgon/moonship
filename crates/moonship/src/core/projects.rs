@@ -45,33 +45,36 @@ impl Core {
             ["ship-access"] => Ok(Reply::Text { text: String::new() }),
             // A project's setup runs in every new workspace: only a person
             // sets or ticks it, never a program in one of the Terminals.
-            ["setup-access"] => match sys::peer_pid(client) {
-                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
-                _ => Err("A program in a Terminal cannot change a project's setup. Change it in the App.".into()),
-            },
+            ["setup-access"] => self.as_person(sys::peer_pid(client), "change a project's setup", "Change it in the App.").map(|()| Reply::Text { text: String::new() }),
             // Files go to another computer from a person, as setups change.
-            ["upload-access"] => match sys::peer_pid(client) {
-                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
-                _ => Err("A program in a Terminal cannot send files to another computer. Drop them in the App.".into()),
-            },
+            ["upload-access"] => self.as_person(sys::peer_pid(client), "send files to another computer", "Drop them in the App.").map(|()| Reply::Text { text: String::new() }),
+            // Since 0.29 a project's settings and variables go to every
+            // Terminal of it: only a person changes them, as its setup.
+            ["settings-access"] => self.as_person(sys::peer_pid(client), "change a project's settings or read its variables", "Use the App.").map(|()| Reply::Text { text: String::new() }),
             // Who makes or changes a scheduled task: a person, or a program
             // in one of the Terminals, which may give it less.
+            // Told as the shared check tells a person from a program (0.29):
+            // one inside tmux or screen, or one it cannot place, is a
+            // program's.
             ["tasks-access"] => Ok(Reply::Text {
-                text: match sys::peer_pid(client).map(|pid| self.owner_of(pid as Pid)) {
-                    Some(None) => r#"{"person":true}"#.into(),
+                text: match sys::peer_pid(client).map(|pid| (pid as Pid, self.requester(pid as Pid))) {
+                    Some((_, super::conversations::Requester::Person)) => r#"{"person":true}"#.into(),
                     // The agent at work there, by the name a person knows it by.
-                    Some(Some(terminal)) => {
-                        let app = self.terminals.get(&terminal).map(|t| facts(terminal, t, &self.layout).app).unwrap_or_default();
-                        let agent = Agent::offered(&app).map_or_else(String::new, |agent| format!(r#","agent":"{}""#, agent.title()));
-                        format!(r#"{{"terminal":{terminal}{agent}}}"#)
-                    }
+                    Some((pid, _)) => match self.owner_of(pid) {
+                        Some(terminal) => {
+                            let app = self.terminals.get(&terminal).map(|t| facts(terminal, t, &self.layout).app).unwrap_or_default();
+                            let agent = Agent::offered(&app).map_or_else(String::new, |agent| format!(r#","agent":"{}""#, agent.title()));
+                            format!(r#"{{"terminal":{terminal}{agent}}}"#)
+                        }
+                        None => r#"{"terminal":0}"#.into(),
+                    },
                     None => r#"{"terminal":0}"#.into(),
                 },
             }),
             // A run takes the token its clock gave it, once: never a program
             // in one of the Terminals.
-            ["tasks-take", task, token] => match sys::peer_pid(client).map(|pid| self.owner_of(pid as Pid)) {
-                Some(None) => crate::tasks::clock::take(task, token).map(|(slot, how)| Reply::Text { text: format!("{slot} {how}") }).ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
+            ["tasks-take", task, token] => match sys::peer_pid(client).map(|pid| self.requester(pid as Pid)) {
+                Some(super::conversations::Requester::Person) => crate::tasks::clock::take(task, token).map(|(slot, how)| Reply::Text { text: format!("{slot} {how}") }).ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
                 _ => Err(crate::tasks::run::ONLY_THE_CLOCK.into()),
             },
             // Whether this Core runs the scheduled tasks, and why not.
@@ -219,12 +222,32 @@ impl Core {
         let setup = crate::projects::setup::root_of(&folder)
             .filter(|root| *root != folder)
             .and_then(|root| crate::projects::setup::runs(&root).map(|command| (command, root)));
-        let Some((command, root)) = setup else { return self.open_workspace(id, program) };
+        let Some((command, root)) = setup else {
+            let opened = self.open_workspace(id, program);
+            self.open_made_actions(id, &folder);
+            return opened;
+        };
         let name = if title.is_empty() { Path::new(&folder).file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned() } else { title.to_owned() };
-        self.begin = Some([command, root, folder, name]);
+        self.begin = Some([command, root, folder.clone(), name]);
         let opened = self.open_workspace(id, program);
         self.begin = None;
+        self.open_made_actions(id, &folder);
         opened
+    }
+
+    /// The actions a person said run when a workspace is made, each in a
+    /// tab of its own after the agent's, without waiting for its setup.
+    fn open_made_actions(&mut self, id: &str, folder: &str) {
+        let actions = crate::projects::actions::made(folder);
+        if actions.is_empty() {
+            return;
+        }
+        let Ok((_, env)) = startup("", "", None, &Default::default()) else { return };
+        // One that no longer runs by itself leaves the others to.
+        for argv in actions {
+            let _ = self.open_in(&argv, folder, &env, None, Some(id), None);
+        }
+        self.keep_layout_now();
     }
 
     /// Which conversation each Terminal holds: in an agent's own program,

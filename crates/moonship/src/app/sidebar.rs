@@ -5,7 +5,11 @@
 pub(super) mod documents;
 pub(super) mod list;
 pub(super) mod panel;
+pub(super) mod tidy;
+pub mod foot_row;
 mod tabs;
+mod actions;
+mod page_marks;
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -25,7 +29,8 @@ use super::starts;
 use super::browser_pane::{Dock, Place};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Group, Notice, State};
+pub use list::{Action, Group, How, Notice, State};
+pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;
 
@@ -79,6 +84,19 @@ pub enum Button {
     Form(bool),
     NewWorkspace,
     OpenFolder,
+    /// The project's action used last, and the caret for the others.
+    Run,
+    Actions,
+    /// Open In: the editor used last, and the caret for the others.
+    OpenIn,
+    Editors,
+    /// Both of them in one, where even their icons would leave a tab no
+    /// room: how the action stands on it, both menus in its one.
+    Folded,
+    /// A page's sound: pressed, it is muted or plays again.
+    PageSound(u32),
+    /// A page's errors since it loaded: pressed, they are shown.
+    PageErrors(u32),
 }
 
 impl Button {
@@ -96,6 +114,12 @@ impl Button {
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) => Icon::Close,
             Button::OpenFolder => Icon::Folder,
+            Button::Run => Icon::Play,
+            Button::OpenIn => Icon::OpenOut,
+            Button::Actions | Button::Editors => Icon::Down,
+            Button::Folded => Icon::More,
+            Button::PageSound(_) => Icon::Speaker,
+            Button::PageErrors(_) => Icon::Warn,
         }
     }
 
@@ -114,31 +138,41 @@ impl Button {
             Button::Form(false) => "show-terminal".into(),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
+            Button::Run => "actions.run".into(),
+            Button::Actions => "actions.menu".into(),
+            Button::OpenIn => "actions.open-in".into(),
+            Button::Editors => "actions.editors".into(),
+            Button::Folded => "actions.folded".into(),
+            Button::PageSound(id) => format!("{id}.page-sound"),
+            Button::PageErrors(id) => format!("{id}.page-errors"),
         }
     }
 
-    fn tip(self) -> &'static str {
-        let linux = cfg!(target_os = "linux");
-        match self {
-            Button::Sidebar if linux => "Show the sidebar (Ctrl+Alt+Shift+B)",
-            Button::Sidebar => "Show the sidebar (⌘B)",
-            Button::Add if linux => "New tab: a terminal (Ctrl+Shift+T), an agent or a browser",
-            Button::Add => "New tab: a terminal (⌘T), an agent or a browser",
+    fn tip(self) -> Cow<'static, str> {
+        use super::{menus::Command, shortcuts::hint};
+        Cow::Borrowed(match self {
+            Button::Sidebar => return hint("Show the sidebar", Command::ToggleSidebar).into(),
+            Button::Add => {
+                let keys = super::shortcuts::label(Command::NewTerminal);
+                let terminal = if keys.is_empty() { "a terminal".to_owned() } else { format!("a terminal ({keys})") };
+                return format!("New tab: {terminal}, an agent or a browser").into();
+            }
             Button::More => "Show the other tabs",
-            Button::Split if linux => "Split to the right (Ctrl+Shift+D) · Right-click to split down",
-            Button::Split => "Split to the right (⌘D) · Right-click to split down",
+            Button::Split => return format!("{} · Right-click to split down", hint("Split to the right", Command::NewPaneRight)).into(),
             Button::Panel => "Show or hide changes and files",
-            Button::Section(panel) => panel.tip(),
-            Button::Close(_) if linux => "Close (Ctrl+Shift+W)",
-            Button::Close(_) => "Close (⌘W)",
+            Button::Section(panel) => return panel.tip(),
+            Button::Close(_) => return hint("Close", Command::CloseTerminal).into(),
             Button::PageMenu(_) => "Point at an element, mark up, record, sizes and tools",
-            Button::Form(true) if linux => "Show the conversation as a chat (Ctrl+Alt+Shift+T)",
-            Button::Form(true) => "Show the conversation as a chat (⌥⌘T)",
-            Button::Form(false) if linux => "Show the agent in its terminal (Ctrl+Alt+Shift+T)",
-            Button::Form(false) => "Show the agent in its terminal (⌥⌘T)",
+            Button::Form(true) => return hint("Show the conversation as a chat", Command::SwitchForm).into(),
+            Button::Form(false) => return hint("Show the agent in its terminal", Command::SwitchForm).into(),
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
-        }
+            Button::Run | Button::Actions => "Run an action of this project",
+            Button::OpenIn | Button::Editors => "Open in an editor",
+            Button::Folded => "Actions and Open In",
+            Button::PageSound(_) => "Mute this page, or let it play sound again",
+            Button::PageErrors(_) => "Errors on this page since it loaded: press to see them",
+        })
     }
 }
 
@@ -400,6 +434,9 @@ pub struct Bar {
     pub panel_width: f64,
     /// What is told of the changes while the panel is closed.
     pub pill: Option<super::shipping::Pill>,
+    /// The workspace in front whose Git waits in the middle of a merge, a
+    /// rebase or a conflict, and the word its row says that in.
+    pub held: Option<(String, String)>,
     pub projects: super::projects::Projects,
     tabs: tabs::Strip,
     documents: Vec<documents::Document>,
@@ -478,6 +515,11 @@ pub struct Bar {
     update: Option<(&'static str, String, bool)>,
     /// The bar at the window's bottom.
     pub foot: super::foot::Foot,
+    /// The editor Open In opens the workspace in front with: none where
+    /// none is found that reaches it.
+    pub editor: Option<&'static str>,
+    /// The pull request of each workspace, as its computer last saw it.
+    pub pulls: super::pull_marks::Marks,
 }
 
 impl Bar {
@@ -493,6 +535,7 @@ impl Bar {
             panel_peeking: false,
             panel_width: panel::WIDTH,
             pill: None,
+            held: None,
             projects: Default::default(),
             tabs: Default::default(),
             documents: Vec::new(),
@@ -534,6 +577,8 @@ impl Bar {
             measured: false,
             update: None,
             foot: Default::default(),
+            editor: None,
+            pulls: Default::default(),
         }
     }
 
@@ -614,7 +659,7 @@ impl Bar {
 
     /// Whether the window shows a working Agent's arc, which turns.
     pub fn spinning(&self) -> bool {
-        self.list_turns() || self.tabs_turn()
+        self.list_turns() || self.tabs_turn() || self.actions_turn()
     }
 
     /// Whether the window is too narrow for the list and the work beside it.
@@ -764,6 +809,7 @@ impl Bar {
         }
         found(&self.tabs.actions)
             .or_else(|| found(&self.sections()))
+            .or_else(|| self.page_mark_at(x, y))
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
             .or_else(|| self.shown.iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
@@ -864,7 +910,10 @@ impl Bar {
             return None;
         }
         if let Some(button) = self.button_at(x, y) {
-            return Some(Cow::Borrowed(button.tip()));
+            if let Some(tip) = self.action_tip(button) {
+                return Some(Cow::Owned(tip));
+            }
+            return Some(button.tip());
         }
         if self.browsers.slots.iter().any(|slot| slot.grabbed(x, y, self.scale)) {
             return Some(Cow::Borrowed("Drag to resize · Double-click to balance"));
@@ -1092,6 +1141,11 @@ impl Bar {
                 .is_some_and(|id| self.sidebar.contains(id));
         let projects_changed=self.sidebar.projects_revision!=told.sidebar.projects_revision;
         self.sidebar.clone_from(&told.sidebar);
+        // A Terminal stands in its workspace as the Core told it with the
+        // Terminal, until a listing asked since tells it again.
+        for (id, workspace) in &self.sidebar.workspaces {
+            self.projects.opened(*id, workspace, true);
+        }
         let sidebar = &self.sidebar;
         self.projects.showing(|id| sidebar.contains(id));
         self.reading.retain(|id, _| self.sidebar.contains(*id));
@@ -2017,6 +2071,17 @@ impl Bar {
         }
     }
 
+    /// The colour of the profile a Terminal's agent runs in, where it has
+    /// one.
+    pub fn profile_hue(&self, id: u32) -> Option<usize> {
+        self.profile_of(id)?.colour
+    }
+
+    /// Where the name of a workspace's row of the computer in front stands.
+    pub fn workspace_row(&self, id: &str) -> Option<Rect> {
+        self.row_or_heading(id)
+    }
+
     /// The agent a Terminal runs, where it says which.
     pub fn agent_in(&self, id: u32) -> Option<crate::agents::Agent> {
         crate::agents::Agent::offered(self.facts.get(&id)?.agent())
@@ -2118,7 +2183,7 @@ impl Bar {
             p.fill(dot, 4., tint(theme.chrome.status[4], 255));
         } else if !self.browsers.agents(key).is_empty() {
             p.sized(r, Icon::Agent, points - 1., theme.accent());
-        } else {
+        } else if !self.page_profile_mark(key, r, points, theme, p.marks) {
             p.sized(r, Icon::Browser, points, theme.chrome.secondary);
         }
     }
@@ -2162,7 +2227,7 @@ impl Bar {
         self.page_icon(key, Rect { x: line.x + self.px(12.), width: self.px(13.), ..line }, 13., theme, marks);
         let front = self.selection() == Some(key);
         let x = line.x + self.px(32.);
-        let end = more.x - self.px(6.);
+        let end = self.draw_page_marks(key, line, more.x - self.px(4.), theme, marks).min(more.x - self.px(6.));
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
         let mut p = Paint { marks, scale: self.scale };
         let title = self.name(key);
@@ -2295,6 +2360,7 @@ impl Bar {
         if let Some(page) = self.browsers.active {
             let _ = writeln!(text, "browser-focus {page}");
         }
+        self.describe_page_marks(&mut text);
         for key in self.browsers.keys() {
             let (page, dock) = (self.browsers.page(key).unwrap_or_default(), self.browsers.dock_of(key));
             let place = match dock {

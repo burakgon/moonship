@@ -183,7 +183,8 @@ fn reply(host: &Client, folder: &Path, row: &str) -> String {
 #[test]
 fn the_panel_follows_the_branch_the_files_and_the_commits() {
     let mut ship = Ship::new();
-    assert_eq!(ship.panel(), ["branch topic from main", "empty No changes"]);
+    // Nothing to do: the step that would come is dim, with why.
+    assert_eq!(ship.panel(), ["branch topic from main", "next Commit off", "more Other steps", "reason Nothing to commit.", "empty No changes"]);
     ship.write("src/draw.rs", "one\nTWO\nthree\n");
     ship.write("notes.txt", "new\n");
     ship.stir();
@@ -199,7 +200,7 @@ fn the_panel_follows_the_branch_the_files_and_the_commits() {
     // Another branch is another answer, told by the computer itself.
     ship.git(&["switch", "-q", "main"]);
     ship.see("\nship empty ");
-    assert_eq!(ship.panel(), ["branch main", "empty No changes"]);
+    assert_eq!(ship.panel(), ["branch main", "next Commit off", "more Other steps", "reason Nothing to commit. Everything is pushed.", "empty No changes"]);
 }
 
 #[test]
@@ -236,14 +237,14 @@ fn a_right_click_on_a_file_offers_its_diff_itself_and_its_path() {
         std::fs::remove_file(folder.join("src/pane.rs")).unwrap();
     });
     ship.see("\nship-file 1 ");
-    assert_eq!(ship.app.menu_of("ship-file 0"), ["Open Diff", "Open File", "Copy Path"]);
+    assert_eq!(ship.app.menu_of("ship-file 0"), ["Open Diff", "Open File", "Copy Path", "Discard Changes…"]);
     ship.app.choose("Copy Path");
     assert!(ship.app.ask("pasteboard").contains("/Orbit/README.md"));
     ship.app.right_click("ship-file 0");
     ship.app.choose("Open File");
     ship.see("\nfile-tab README.md ");
     // One that is gone can only be compared.
-    assert_eq!(ship.app.menu_of("ship-file 1"), ["Open Diff", "Copy Path"]);
+    assert_eq!(ship.app.menu_of("ship-file 1"), ["Open Diff", "Copy Path", "Restore File…"]);
     ship.app.choose("Open Diff");
     ship.see(" D src/pane.rs −1 front\n");
 }
@@ -516,7 +517,8 @@ fn a_push_is_made_with_one_press_and_one_refused_says_why() {
     let head = ship.git(&["rev-parse", "HEAD"]);
     until(|| std::fs::read_to_string(ship.host.0.join("server.git/refs/heads/topic")).is_ok_and(|tip| tip.trim() == head));
     ship.see(" Open the pull request on your Git server in a browser.\n");
-    assert!(!ship.app.scene().contains("\nship next "), "{}", ship.app.scene());
+    // What would come is dim: this computer opens none there.
+    assert!(ship.panel().contains(&"next Open pull request off".to_owned()), "{:?}", ship.panel());
     // The server does not take the next one.
     install_in(&ship.host, "server.git/hooks/pre-receive", "#!/bin/sh\nsleep 0.3\nexit 1\n");
     ship.write("README.md", "three\n");
@@ -554,20 +556,28 @@ fn the_button_follows_the_pull_request_on_github() {
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(ship.asked(), 1);
     ship.app.click("ship more");
-    assert_eq!(ship.app.menu(), ["Refresh"]);
+    // The other steps of the branch are there, Refresh last; no pull request.
+    let menu = ship.app.menu();
+    assert!(menu.last().is_some_and(|last| last == "Refresh") && !menu.iter().any(|item| item.starts_with("View")), "{menu:?}");
     ship.app.choose("Refresh");
     ship.see(" View #128\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
-    ship.app.click("ship next");
-    ship.app.click("ship pull");
-    assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 2);
+    // View, and the number, open its page in the window, not in a browser.
+    for opens in ["ship next", "ship pull"] {
+        ship.app.click(opens);
+        see(&mut ship.app, "\npr page ");
+        ship.app.ask(ESCAPE);
+        until(|| !ship.app.scene().contains("\npr page "));
+    }
+    assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 0);
     // A file to commit comes first. The pull request stays in the menu.
     ship.write("README.md", "two\n");
     ship.stir();
     ship.see(" Commit 1 file…\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
     ship.app.click("ship more");
-    assert_eq!(ship.app.menu(), ["View #128", "Refresh"]);
+    let menu = ship.app.menu();
+    assert!(menu.contains(&"View #128".to_owned()) && menu.last().is_some_and(|last| last == "Refresh"), "{menu:?}");
     ship.git(&["checkout", "-q", "README.md"]);
     ship.stir();
     ship.see(" View #128\n");
@@ -584,7 +594,7 @@ fn a_merged_workspace_is_deleted_from_the_button() {
     let mut ship = Ship::at_github("MERGED SUCCESS");
     // The project's own folder is nothing to delete.
     see(&mut ship.app, "\nship pull ");
-    assert!(!ship.panel().iter().any(|line| line.starts_with("next ")), "{:?}", ship.panel());
+    assert!(!ship.panel().iter().any(|line| line.starts_with("next Delete")), "{:?}", ship.panel());
     let home = ship.host.0.clone();
     ship.git(&["switch", "-q", "main"]);
     let id = first_workspace(&ship.host.ok(&["projects", "list"])).to_owned();
@@ -733,7 +743,7 @@ fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
     ship.stir();
     see(&mut ship.app, " +more\n");
     ship.app.click("change more");
-    assert_eq!(ship.app.menu(), ["Copy Patch", "Copy Path", "Open File", "README.md#3   Three of what?", "Delete Note"]);
+    assert_eq!(ship.app.menu(), ["Copy Patch", "Copy Path", "Open File", "Next Change", "Previous Change", "Hide Whitespace", "Show Whole File", "README.md#3   Three of what?", "Delete Note"]);
     ship.app.choose("Delete Note");
     assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
     ship.app.click("change more");
@@ -820,11 +830,12 @@ fn the_letters_in_the_tree_follow_what_happens_in_the_workspace() {
     ship.write("notes.txt", "new\n");
     ship.git(&["commit", "-qm", "Two"]);
     ship.stir();
-    until(|| told(&mut ship).is_empty());
+    // The tree lists the folder again: a file never added shows as new.
+    until(|| told(&mut ship) == ["notes.txt ?"]);
     ship.write("src/draw.rs", "two\n");
     ship.stir();
     ship.app.click("explorer-folder src");
-    until(|| told(&mut ship) == ["src/draw.rs M"]);
+    until(|| told(&mut ship) == ["src/draw.rs M", "notes.txt ?"]);
 }
 
 /// What the card for a pull request says of itself, a line each.
@@ -1020,4 +1031,30 @@ fn a_form_that_cannot_be_had_says_why_and_is_asked_for_again() {
     // A press beside it puts it away, and a diff that was open is back.
     ship.app.click("button settings");
     assert!(!ship.app.scene().contains("\nrequest "), "{}", ship.app.scene());
+}
+
+#[test]
+fn a_replace_takes_no_commit_that_came_while_it_was_asked_about() {
+    let mut ship = Ship::new();
+    ship.write("README.md", "two\n");
+    ship.git(&["commit", "-qam", "Two"]);
+    ship.git(&["push", "-q", "-u", "origin", "topic"]);
+    ship.git(&["commit", "--amend", "-qm", "Two, better"]);
+    ship.stir();
+    ship.see(" Push (replaces the remote branch)…\n");
+    ship.app.click("ship next");
+    ship.see("\nship question ");
+    // Somebody pushes meanwhile, and a fetch sees it before the press.
+    let server = ship.host.0.join("server.git");
+    git_in(&ship.host.0, &ship.host.0, &["clone", "-q", "-b", "topic", server.to_str().unwrap(), "teammate"]);
+    let teammate = ship.host.0.join("teammate");
+    std::fs::write(teammate.join("theirs.txt"), "theirs\n").unwrap();
+    git_in(&teammate, &ship.host.0, &["add", "theirs.txt"]);
+    git_in(&teammate, &ship.host.0, &["commit", "-qm", "Theirs"]);
+    git_in(&teammate, &ship.host.0, &["push", "-q", "origin", "topic"]);
+    let theirs = git_in(&teammate, &ship.host.0, &["rev-parse", "HEAD"]);
+    ship.git(&["fetch", "-q", "origin"]);
+    ship.app.click("ship confirm");
+    ship.see("changed while you were asked");
+    assert_eq!(git_in(&server, &ship.host.0, &["rev-parse", "topic"]), theirs);
 }

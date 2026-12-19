@@ -1,0 +1,2262 @@
+//! The page of a workspace's pull request, over the window as the Agents
+//! page is: where it stands and what stands in the way of its merge, its
+//! checks with the end of a failed one's log, its review threads and
+//! comments, each with Reply and Resolve, and what can be done to it. Its
+//! files are the panel's own diff of the branch, a press away. All of it is
+//! read and done by the computer that holds the workspace, beside the
+//! window: what was read last shows at once, and a look runs again.
+use super::{
+    card::{Paint, tint},
+    connection::Connection,
+    glyphs::Style,
+    icons::Icon,
+    multiline::{Editor, wrap},
+    projects::request,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    text_field::visible,
+    theme::{Rgb, Theme},
+};
+use crate::chat::js::J;
+use crate::projects::host::{Log as Read, Method, Page};
+use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
+
+/// Sizes, in points.
+const WIDE: f64 = 980.;
+const HIGH: f64 = 760.;
+const MARGIN: f64 = 24.;
+const RADIUS: f64 = 14.;
+const PAD: f64 = 24.;
+const HEAD: f64 = 86.;
+const STRIP: f64 = 64.;
+const TABS: f64 = 46.;
+const ROW: f64 = 36.;
+const LINE: f64 = 19.;
+const LOG_LINE: f64 = 16.;
+const BUTTON: f64 = 30.;
+/// How long a merge or a close waits for its second press.
+const ARMED: Duration = Duration::from_secs(8);
+/// How soon an open page looks again: while checks run, and else.
+const RUNNING: Duration = Duration::from_secs(15);
+const RESTING: Duration = Duration::from_secs(60);
+/// How long nothing is said while a first look is taken.
+const PATIENCE: Duration = Duration::from_millis(300);
+const UPDATE: &str = "Update Moonship on this computer to see its pull requests here.";
+const MERGED: Rgb = [0xa3, 0x71, 0xf7];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Checks,
+    Conversation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Spot {
+    Close,
+    Refresh,
+    Site,
+    Watch,
+    Tab(Tab),
+    Files,
+    Merge,
+    Methods,
+    Auto,
+    AutoOff,
+    Ready,
+    Shut,
+    Reopen,
+    Disarm,
+    Fix,
+    Answer,
+    Check(usize),
+    Fold(usize),
+    Resolve(usize),
+    Reply(usize),
+    Field(usize),
+    Comment,
+    CommentField,
+    More,
+    /// Runs its checks again: the failed, or all.
+    Rerun(bool),
+    Enqueue,
+    Dequeue,
+    Update,
+    Conflicts,
+    /// One thread to the agent, and to GitHub.
+    Hand(usize),
+    ThreadSite(usize),
+    Edit,
+    Save,
+    Unedit,
+    TitleField,
+    BodyField,
+    Request,
+    Unrequest(usize),
+    CopyLog(usize),
+    LogSite(usize),
+    DeleteBranch,
+    /// Hands over what the watcher did not tell, or did not tell by
+    /// itself: never sent without the person.
+    Untold,
+}
+
+impl Spot {
+    fn field(self) -> bool {
+        matches!(self, Spot::Field(_) | Spot::CommentField | Spot::TitleField | Spot::BodyField)
+    }
+}
+
+/// What the window is to do after an event.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Stay,
+    Close,
+    Url(String),
+    /// The diff of the branch, as the panel shows it.
+    Files,
+    /// The menu of merge methods, under the button.
+    Methods(Rect),
+    /// Words for the workspace's agent.
+    Tell(String),
+    /// Its menu, and the menu of who may be asked for a review, under a
+    /// button.
+    More(Rect),
+    People(Rect),
+}
+
+enum Log {
+    Reading,
+    Text(Read),
+    Failed(String),
+}
+
+enum Done {
+    Read(Result<Seen, String>),
+    Log(String, Result<Read, String>),
+    Acted(Spot, Result<Page, String>),
+    Asked(Result<String, String>),
+    Watch(Result<bool, String>),
+}
+
+pub struct PullPage {
+    pub connection: Connection,
+    /// The workspace.
+    pub id: String,
+    pub number: u64,
+    url: String,
+    page: Option<Page>,
+    watch: bool,
+    /// What the watcher could not tell, and the comments it does not tell
+    /// by itself, as the computer said last.
+    untold: String,
+    outside: u64,
+    tab: Tab,
+    /// The person chose the tab: the page no more chooses it for them.
+    chosen: bool,
+    tx: mpsc::Sender<Done>,
+    rx: mpsc::Receiver<Done>,
+    reading: Option<Instant>,
+    read: Option<Instant>,
+    /// Why the last look found nothing to show.
+    unread: Option<String>,
+    logs: HashMap<String, Log>,
+    /// The failed checks whose log shows, by name.
+    open: HashSet<String>,
+    /// Resolved threads shown whole, by id.
+    unfolded: HashSet<String>,
+    replies: HashMap<String, Editor>,
+    comment: Editor,
+    focus: Option<Spot>,
+    hover: Option<Spot>,
+    held: Option<Spot>,
+    scroll: f64,
+    acting: Option<Spot>,
+    asking: bool,
+    watching: bool,
+    armed: Option<(Spot, Instant)>,
+    method: Option<Method>,
+    says: Option<(String, bool)>,
+    /// When the next look was asked to wake the window.
+    alarm: Option<Instant>,
+    /// Who the words of Fix and Answer go to; none where no agent runs.
+    pub agent: Option<String>,
+    wraps: RefCell<HashMap<(String, i32), Vec<String>>>,
+    /// Its title and description being changed.
+    editing: Option<(Editor, Editor)>,
+    /// Where its menu opened, for the menu of people that follows.
+    menu_at: Option<Rect>,
+}
+
+/// Where a pull request stands: its icon and ink, a sentence and a second,
+/// and the buttons for what can be done.
+type Standing = (Icon, Rgb, String, String, Vec<(Spot, String, Look)>);
+
+/// One pass of the page: what it draws, where a press lands, and the
+/// page in words for the seam, so that the three never differ.
+struct Scene {
+    marks: Vec<Mark<'static>>,
+    hits: Vec<(Spot, Rect)>,
+    words: String,
+    caret: Option<Rect>,
+    sheet: Rect,
+    body: Rect,
+    most: f64,
+}
+
+impl Scene {
+    fn at(&self, x: f64, y: f64) -> Option<Spot> {
+        self.hits.iter().rev().find(|(spot, rect)| rect.contains(x, y) && (self.body.contains(x, y) || !in_body(*spot))).map(|(spot, _)| *spot)
+    }
+
+    fn place(&self, spot: Spot) -> Option<Rect> {
+        self.hits.iter().find(|(hit, _)| *hit == spot).map(|(_, rect)| *rect)
+    }
+}
+
+/// Whether a spot scrolls with the page's body.
+fn in_body(spot: Spot) -> bool {
+    matches!(
+        spot,
+        Spot::Check(_)
+            | Spot::Fold(_)
+            | Spot::Resolve(_)
+            | Spot::Reply(_)
+            | Spot::Field(_)
+            | Spot::Comment
+            | Spot::CommentField
+            | Spot::Rerun(_)
+            | Spot::Hand(_)
+            | Spot::ThreadSite(_)
+            | Spot::Edit
+            | Spot::Save
+            | Spot::Unedit
+            | Spot::TitleField
+            | Spot::BodyField
+            | Spot::Request
+            | Spot::Unrequest(_)
+            | Spot::CopyLog(_)
+            | Spot::LogSite(_)
+            | Spot::Untold
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Primary,
+    Plain,
+    Quiet,
+    Danger,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+/// A computer's answer to `pull-page`.
+struct Seen {
+    /// The pull request, if there is one.
+    page: Option<Page>,
+    /// Whether its agent is told of it without a press.
+    watch: bool,
+    /// Why the agent was not told what waits, where it was not.
+    untold: String,
+    /// How many comments of people outside the repository it is not told
+    /// of by itself.
+    outside: u64,
+}
+
+fn parse_read(body: &str) -> Option<Seen> {
+    let root = J::parse(body)?;
+    if root.num("version") != Some(1.) {
+        return None;
+    }
+    let page = match root.get("pull")? {
+        J::Null => None,
+        pull => Some(Page::read(pull)?),
+    };
+    let outside = root.num("outside").filter(|n| *n >= 0. && *n < 1e6).unwrap_or(0.) as u64;
+    Some(Seen { page, watch: root.flag("watch"), untold: visible(root.str("untold").unwrap_or_default()), outside })
+}
+
+fn failed(reason: String) -> String {
+    if reason == crate::projects::UNKNOWN { UPDATE.into() } else { reason }
+}
+
+fn method_words(method: Method) -> &'static str {
+    match method {
+        Method::Squash => "Squash and Merge",
+        Method::Merge => "Merge",
+        Method::Rebase => "Rebase and Merge",
+    }
+}
+
+fn plural(count: usize, one: &str) -> String {
+    if count == 1 { format!("1 {one}") } else { format!("{count} {one}s") }
+}
+
+fn duration(seconds: u64) -> String {
+    match seconds {
+        0 => String::new(),
+        1..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// The order checks are read in: what failed first, what is left last.
+fn rank(state: &str) -> u8 {
+    match state {
+        "failing" => 0,
+        "running" => 1,
+        "waiting" | "approval" => 2,
+        "passing" => 3,
+        _ => 4,
+    }
+}
+
+/// How long ago, in a word and a number.
+fn ago(now: u64, then: u64) -> String {
+    let seconds = now.saturating_sub(then);
+    match seconds {
+        0..60 => "just now".into(),
+        60..3600 => format!("{}m ago", seconds / 60),
+        3600..86_400 => format!("{}h ago", seconds / 3600),
+        _ => format!("{}d ago", seconds / 86_400),
+    }
+}
+
+impl PullPage {
+    pub fn open(view: View, connection: Connection, id: String, number: u64, url: String) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let mut page = Self {
+            connection,
+            id,
+            number,
+            url,
+            page: None,
+            watch: false,
+            untold: String::new(),
+            outside: 0,
+            tab: Tab::Checks,
+            chosen: false,
+            tx,
+            rx,
+            reading: None,
+            read: None,
+            unread: None,
+            logs: HashMap::new(),
+            open: HashSet::new(),
+            unfolded: HashSet::new(),
+            replies: HashMap::new(),
+            comment: Editor::commit(String::new()),
+            focus: None,
+            hover: None,
+            held: None,
+            scroll: 0.,
+            acting: None,
+            asking: false,
+            watching: false,
+            armed: None,
+            method: None,
+            says: None,
+            alarm: None,
+            agent: None,
+            wraps: RefCell::default(),
+            editing: None,
+            menu_at: None,
+        };
+        page.refresh(view);
+        page
+    }
+
+    /// Shown again: what it showed stays, and it looks anew.
+    pub fn again(&mut self, view: View, number: u64) {
+        if number != self.number {
+            self.number = number;
+            self.page = None;
+        }
+        (self.hover, self.held, self.armed, self.says) = (None, None, None, None);
+        self.refresh(view);
+    }
+
+    fn work(&self, view: View, run: impl FnOnce(&Connection, &str) -> Done + Send + 'static) -> bool {
+        let (tx, connection, id, waker) = (self.tx.clone(), self.connection.clone(), self.id.clone(), view.waker());
+        std::thread::Builder::new()
+            .name("pull-page".into())
+            .spawn(move || {
+                if tx.send(run(&connection, &id)).is_ok() {
+                    waker.wake();
+                }
+            })
+            .is_ok()
+    }
+
+    pub fn refresh(&mut self, view: View) {
+        if self.reading.is_some() {
+            return;
+        }
+        // Of none yet, the one of its branch.
+        let number = (self.number > 0).then(|| self.number.to_string());
+        if self.work(view, move |connection, id| {
+            let mut args = vec!["pull-page", id];
+            args.extend(number.as_deref());
+            Done::Read(request(connection, &args).map_err(failed).and_then(|body| parse_read(&body).ok_or_else(|| UPDATE.into())))
+        }) {
+            self.reading = Some(Instant::now());
+            view.waker().wake_after(PATIENCE + Duration::from_millis(2));
+        }
+    }
+
+    fn read_log(&mut self, view: View, job: String) {
+        if job.is_empty() || matches!(self.logs.get(&job), Some(Log::Reading | Log::Text(_))) {
+            return;
+        }
+        let asked = job.clone();
+        if self.work(view, move |connection, id| {
+            let log = request(connection, &["pull-log", id, &asked]).map_err(failed).and_then(|body| {
+                let root = J::parse(&body).ok_or(UPDATE)?;
+                Read::read(&root).ok_or_else(|| UPDATE.into())
+            });
+            Done::Log(asked, log)
+        }) {
+            self.logs.insert(job, Log::Reading);
+        }
+    }
+
+    fn act(&mut self, view: View, spot: Spot, words: Vec<String>) {
+        if self.acting.is_some() || self.page.is_none() {
+            return;
+        }
+        let number = self.number.to_string();
+        if self.work(view, move |connection, id| {
+            let mut args = vec!["pull-do", id, &number];
+            args.extend(words.iter().map(String::as_str));
+            let page = request(connection, &args).map_err(failed).and_then(|body| {
+                let root = J::parse(&body).ok_or(UPDATE)?;
+                root.get("pull").and_then(Page::read).ok_or_else(|| UPDATE.into())
+            });
+            Done::Acted(spot, page)
+        }) {
+            self.acting = Some(spot);
+            self.says = None;
+        }
+    }
+
+    /// Asks the computer for the words the agent is to read: of the failed
+    /// checks, the review, the conflicts or one thread.
+    fn ask(&mut self, view: View, what: Vec<String>) {
+        if self.asking {
+            return;
+        }
+        let number = self.number.to_string();
+        if self.work(view, move |connection, id| {
+            let mut args = vec!["pull-ask", id, &number];
+            args.extend(what.iter().map(String::as_str));
+            Done::Asked(request(connection, &args).map_err(failed).and_then(|body| {
+                let root = J::parse(&body).ok_or(UPDATE)?;
+                root.str("text").map(str::to_owned).ok_or_else(|| UPDATE.into())
+            }))
+        }) {
+            self.asking = true;
+            self.says = None;
+        }
+    }
+
+    fn turn_watch(&mut self, view: View) {
+        if self.watching {
+            return;
+        }
+        let on = if self.watch { "off" } else { "on" };
+        if self.work(view, move |connection, id| {
+            Done::Watch(request(connection, &["pull-watch", id, on]).map_err(failed).and_then(|body| {
+                let root = J::parse(&body).ok_or(UPDATE)?;
+                Ok(root.flag("watch"))
+            }))
+        }) {
+            self.watching = true;
+        }
+    }
+
+    /// Takes what the computer answered, and looks again when it is due.
+    /// Words for the agent, once they came.
+    pub fn wake(&mut self, view: View) -> Option<Outcome> {
+        let mut told = None;
+        while let Ok(done) = self.rx.try_recv() {
+            view.request_frame();
+            match done {
+                Done::Read(answer) => {
+                    (self.reading, self.read) = (None, Some(Instant::now()));
+                    match answer {
+                        Ok(Seen { page, watch, untold, outside }) => {
+                            (self.watch, self.untold, self.outside) = (watch, untold, outside);
+                            // What a press did is said until the page is read anew.
+                            if self.says.as_ref().is_some_and(|(_, wrong)| !wrong) {
+                                self.says = None;
+                            }
+                            let none = if self.number == 0 { "This branch has no pull request on GitHub yet. Changes opens one." } else { "This branch has no pull request any more." };
+                            self.unread = page.is_none().then(|| none.into());
+                            if let Some(page) = page {
+                                self.take(page);
+                            }
+                        }
+                        Err(reason) => self.unread = Some(reason),
+                    }
+                }
+                Done::Log(job, log) => {
+                    self.logs.insert(job, log.map_or_else(Log::Failed, Log::Text));
+                }
+                Done::Acted(spot, answer) => {
+                    self.acting = None;
+                    match answer {
+                        Ok(page) => {
+                            if let Spot::Reply(at) = spot
+                                && let Some(thread) = self.page.as_ref().and_then(|page| page.threads.get(at))
+                            {
+                                self.replies.remove(&thread.id);
+                                self.focus = None;
+                            }
+                            if spot == Spot::Comment {
+                                self.comment = Editor::commit(String::new());
+                                self.focus = None;
+                            }
+                            if spot == Spot::Save {
+                                self.editing = None;
+                                self.focus = None;
+                            }
+                            self.says = match spot {
+                                Spot::Rerun(_) => Some(("Its checks run again. The page follows them.".into(), false)),
+                                Spot::Request => Some(("Asked.".into(), false)),
+                                Spot::Update => Some(("Its branch has the base's commits now; its checks run again.".into(), false)),
+                                Spot::DeleteBranch => Some(("Its branch is deleted on GitHub.".into(), false)),
+                                _ => None,
+                            };
+                            self.take(page);
+                        }
+                        Err(reason) => self.says = Some((reason, true)),
+                    }
+                }
+                Done::Asked(answer) => {
+                    self.asking = false;
+                    match answer {
+                        Ok(text) => {
+                            told = Some(Outcome::Tell(text));
+                            // What was handed over is no more waiting.
+                            if !self.untold.is_empty() || self.outside > 0 {
+                                self.refresh(view);
+                            }
+                        }
+                        Err(reason) => self.says = Some((reason, true)),
+                    }
+                }
+                Done::Watch(answer) => {
+                    self.watching = false;
+                    match answer {
+                        Ok(watch) => self.watch = watch,
+                        Err(reason) => self.says = Some((reason, true)),
+                    }
+                }
+            }
+        }
+        if self.armed.is_some_and(|(_, at)| at.elapsed() >= ARMED) {
+            self.armed = None;
+            view.request_frame();
+        }
+        let due = if self.page.as_ref().is_some_and(|page| page.checks_state() == "running") { RUNNING } else { RESTING };
+        match self.read {
+            Some(read) if self.reading.is_none() && read.elapsed() >= due => self.refresh(view),
+            Some(read) if self.reading.is_none() && self.alarm != Some(read + due) => {
+                self.alarm = Some(read + due);
+                view.waker().wake_after(due.saturating_sub(read.elapsed()) + Duration::from_millis(5));
+            }
+            _ => {}
+        }
+        told
+    }
+
+    fn take(&mut self, page: Page) {
+        // The tab the page would choose: what fails, else what waits.
+        if !self.chosen {
+            let review = page.open_threads().next().is_some() || page.review == "changes";
+            self.tab = if page.checks.iter().any(|check| check.failed()) || !review { Tab::Checks } else { Tab::Conversation };
+        }
+        if self.method.is_none_or(|method| !page.methods.contains(&method)) {
+            self.method = page.methods.first().copied();
+        }
+        self.number = page.number;
+        self.url.clone_from(&page.url);
+        // What a person wrote for a thread that went stays with it.
+        self.open.retain(|name| page.checks.iter().any(|check| check.name == *name && check.failed()));
+        let threads: HashSet<&str> = page.threads.iter().map(|thread| thread.id.as_str()).collect();
+        self.replies.retain(|id, editor| threads.contains(id.as_str()) || !editor.field.value.trim().is_empty());
+        self.page = Some(page);
+        self.unread = None;
+    }
+
+    /// It takes long enough for an arc to turn.
+    pub fn turns(&self) -> bool {
+        self.reading.is_some_and(|at| at.elapsed() >= PATIENCE) || self.acting.is_some() || self.asking || self.watching || self.logs.values().any(|log| matches!(log, Log::Reading))
+    }
+
+    /// Whether keys go to a field.
+    fn typing(&self) -> bool {
+        self.focus.is_some_and(Spot::field)
+    }
+
+    fn editor(&mut self, spot: Spot) -> Option<&mut Editor> {
+        match spot {
+            Spot::CommentField => Some(&mut self.comment),
+            Spot::TitleField => self.editing.as_mut().map(|(title, _)| title),
+            Spot::BodyField => self.editing.as_mut().map(|(_, body)| body),
+            Spot::Field(at) => {
+                let id = self.page.as_ref()?.threads.get(at)?.id.clone();
+                Some(self.replies.entry(id).or_insert_with(|| Editor::commit(String::new())))
+            }
+            _ => None,
+        }
+    }
+
+    fn reply_text(&self, at: usize) -> &str {
+        let id = self.page.as_ref().and_then(|page| page.threads.get(at)).map(|thread| thread.id.as_str()).unwrap_or_default();
+        self.replies.get(id).map_or("", |editor| editor.field.value.as_str())
+    }
+
+    pub fn select_all(&mut self) {
+        if let Some(editor) = self.focus.and_then(|spot| self.editor(spot)) {
+            editor.select_all();
+        }
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, theme: &Theme) -> Outcome {
+        let scene = self.scene(size, scale, theme, 0);
+        match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => {
+                view.request_frame();
+                let primary = key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
+                let enter = matches!(key.code, 0x24 | 0x4c);
+                if !key.composing {
+                    match key.code {
+                        0x35 if self.armed.take().is_some() => return Outcome::Stay,
+                        0x35 if self.typing() => {
+                            self.focus = None;
+                            return Outcome::Stay;
+                        }
+                        0x35 => return if key.repeat { Outcome::Stay } else { Outcome::Close },
+                        _ if enter && primary && !key.repeat => {
+                            match self.focus {
+                                Some(Spot::Field(at)) => return self.press(view, Spot::Reply(at), &scene),
+                                Some(Spot::CommentField) => return self.press(view, Spot::Comment, &scene),
+                                Some(Spot::TitleField | Spot::BodyField) => return self.press(view, Spot::Save, &scene),
+                                _ => {}
+                            }
+                            return Outcome::Stay;
+                        }
+                        // A title is one line: Return goes on to the
+                        // description.
+                        _ if enter && self.focus == Some(Spot::TitleField) => {
+                            self.focus = Some(Spot::BodyField);
+                            return Outcome::Stay;
+                        }
+                        // R reads it again, where no field has the keys.
+                        _ if !self.typing() && key.base.eq_ignore_ascii_case("r") && (primary || key.modifiers == 0) => {
+                            self.refresh(view);
+                            return Outcome::Stay;
+                        }
+                        0x30 => {
+                            // From field to field, as they stand.
+                            let fields: Vec<Spot> = scene.hits.iter().map(|(spot, _)| *spot).filter(|spot| spot.field()).collect();
+                            if !fields.is_empty() {
+                                let at = self.focus.and_then(|focus| fields.iter().position(|spot| *spot == focus));
+                                let back = key.modifiers & modifiers::SHIFT != 0;
+                                let next = match at {
+                                    None if back => fields.len() - 1,
+                                    None => 0,
+                                    Some(at) if back => (at + fields.len() - 1) % fields.len(),
+                                    Some(at) => (at + 1) % fields.len(),
+                                };
+                                self.focus = Some(fields[next]);
+                                self.reveal(&scene, fields[next]);
+                            }
+                            return Outcome::Stay;
+                        }
+                        0x7d | 0x7e | 0x79 | 0x74 if !self.typing() => {
+                            let by = match key.code {
+                                0x7d => 60.,
+                                0x7e => -60.,
+                                0x79 => f64::from(scene.body.height) / scale * 0.9,
+                                _ => -f64::from(scene.body.height) / scale * 0.9,
+                            };
+                            self.scroll = (self.scroll + by * scale).clamp(0., scene.most);
+                            return Outcome::Stay;
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(spot) = self.focus.filter(|spot| spot.field()) else { return Outcome::Stay };
+                let Some(rect) = scene.place(spot) else { return Outcome::Stay };
+                if enter && !key.composing {
+                    if let Some(editor) = self.editor(spot) {
+                        editor.insert("\n");
+                    }
+                    return Outcome::Stay;
+                }
+                if let Some(editor) = self.editor(spot) {
+                    editor.key(view, key, rect, scale);
+                }
+            }
+            Event::Text(words) | Event::Paste(words) => {
+                if let Some(editor) = self.focus.and_then(|spot| self.editor(spot))
+                    && !editor.insert(words)
+                {
+                    self.says = Some(("A comment holds up to 24 KB.".into(), true));
+                }
+                view.request_frame();
+            }
+            Event::Marked { text, selected } => {
+                if let Some(editor) = self.focus.and_then(|spot| self.editor(spot)) {
+                    editor.field.composing.clone_from(text);
+                    editor.field.composing_cursor = *selected;
+                }
+                view.request_frame();
+            }
+            Event::Copy => {
+                if let Some(words) = self.focus.and_then(|spot| self.editor(spot)).and_then(|editor| editor.field.selected_text().map(str::to_owned)) {
+                    let _ = view.set_pasteboard_text(&words);
+                }
+            }
+            Event::Scroll(scroll) => {
+                let by = if scroll.precise { scroll.dy * scale } else { scroll.dy * 30. * scale };
+                self.scroll = (self.scroll - by).clamp(0., scene.most);
+                self.hover = None;
+                view.request_frame();
+            }
+            Event::Left => {
+                (self.hover, self.held) = (None, None);
+                view.request_frame();
+            }
+            Event::Mouse(mouse) => {
+                // A field takes its own presses and drags.
+                for (spot, rect) in scene.hits.iter().filter(|(spot, _)| spot.field()) {
+                    if !(scene.body.contains(mouse.x, mouse.y) || mouse.kind != MouseKind::Down) {
+                        continue;
+                    }
+                    let (spot, rect) = (*spot, *rect);
+                    if self.editor(spot).is_some_and(|editor| editor.mouse(mouse, rect, scale)) {
+                        self.focus = Some(spot);
+                        view.request_frame();
+                        return Outcome::Stay;
+                    }
+                }
+                let at = scene.at(mouse.x, mouse.y);
+                match mouse.kind {
+                    MouseKind::Moved => {
+                        if std::mem::replace(&mut self.hover, at) != at {
+                            view.request_frame();
+                        }
+                        window::set_pointer(match at {
+                            Some(spot) if spot.field() => Pointer::Text,
+                            Some(_) => Pointer::Link,
+                            None => Pointer::Arrow,
+                        });
+                        view.tool_tip(at.and_then(|spot| self.tip(spot)).as_deref());
+                    }
+                    MouseKind::Down if mouse.button == 0 => {
+                        if !scene.sheet.contains(mouse.x, mouse.y) {
+                            return Outcome::Close;
+                        }
+                        if !at.is_some_and(Spot::field) {
+                            self.focus = None;
+                        }
+                        self.held = at;
+                        view.request_frame();
+                        // A menu opens on the press, as everywhere.
+                        if let Some(spot @ (Spot::Methods | Spot::More | Spot::Request)) = at {
+                            self.held = None;
+                            return self.press(view, spot, &scene);
+                        }
+                    }
+                    MouseKind::Up => {
+                        let held = self.held.take();
+                        view.request_frame();
+                        if held.is_some() && held == at && mouse.clicks <= 1 && let Some(spot) = at {
+                            return self.press(view, spot, &scene);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Outcome::Stay
+    }
+
+    /// Scrolls the body so that `spot` is in sight.
+    fn reveal(&mut self, scene: &Scene, spot: Spot) {
+        let Some(rect) = scene.place(spot) else { return };
+        let (top, bottom) = (scene.body.y, scene.body.y + scene.body.height);
+        if rect.y < top {
+            self.scroll = (self.scroll - f64::from(top - rect.y)).clamp(0., scene.most);
+        } else if rect.y + rect.height > bottom {
+            self.scroll = (self.scroll + f64::from(rect.y + rect.height - bottom)).clamp(0., scene.most);
+        }
+    }
+
+    fn tip(&self, spot: Spot) -> Option<String> {
+        let page = self.page.as_ref()?;
+        let agent = self.agent.as_deref().unwrap_or("the agent");
+        Some(match spot {
+            Spot::Watch => format!("When a check fails or a comment comes, {agent} hears of it without a press: once for each change, and never while it works or asks you something."),
+            Spot::Fix => format!("Puts the failed checks, their failed steps and the end of their logs before {agent}, with a request to fix what this branch caused. You read it and send it."),
+            Spot::Answer => format!("Puts the open comments with their files and lines before {agent}, with a request to answer them. You read it and send it."),
+            Spot::Conflicts => format!("Puts a request to bring {} in and resolve the conflicts before {agent}. You read it and send it.", page.base),
+            Spot::Hand(_) => format!("Puts this thread before {agent}. You read it and send it."),
+            Spot::Untold => format!("Puts what waits, with who wrote each comment, before {agent}. You read it and send it."),
+            Spot::ThreadSite(_) => format!("Open this thread on {}", page.host),
+            Spot::LogSite(_) => format!("Open its whole log on {}", page.host),
+            Spot::CopyLog(_) => "Copy what is shown of its log".into(),
+            Spot::More => "More".into(),
+            Spot::Rerun(true) => "Runs the checks that failed or were cancelled again".into(),
+            Spot::Rerun(false) => "Runs every check again".into(),
+            Spot::Update => format!("Merges {} into {} on {}", page.base, page.branch, page.host),
+            Spot::Enqueue => format!("{} merges it once the checks of the queue pass", page.host),
+            Spot::Site => format!("Open #{} on {}", page.number, page.host),
+            Spot::Refresh => "Read it again (R)".into(),
+            Spot::Files => "The diff of this branch, in the window".into(),
+            Spot::Auto => "The host merges it once every required check passed.".into(),
+            Spot::Methods => "How it is merged".into(),
+            _ => return None,
+        })
+    }
+
+    fn press(&mut self, view: View, spot: Spot, scene: &Scene) -> Outcome {
+        let Some(page) = self.page.clone() else {
+            return match spot {
+                Spot::Close => Outcome::Close,
+                Spot::Refresh => {
+                    self.refresh(view);
+                    Outcome::Stay
+                }
+                Spot::Site if !self.url.is_empty() => Outcome::Url(self.url.clone()),
+                _ => Outcome::Stay,
+            };
+        };
+        if !matches!(spot, Spot::Merge | Spot::Shut) {
+            self.armed = None;
+        }
+        let method = self.method.unwrap_or(Method::Merge).word().to_owned();
+        match spot {
+            Spot::Close => return Outcome::Close,
+            Spot::Refresh => self.refresh(view),
+            Spot::Site => return Outcome::Url(page.url.clone()),
+            Spot::Watch => self.turn_watch(view),
+            Spot::Tab(tab) => {
+                (self.tab, self.chosen, self.scroll) = (tab, true, 0.);
+            }
+            Spot::Files => return Outcome::Files,
+            Spot::Methods => return scene.place(Spot::Merge).map_or(Outcome::Stay, Outcome::Methods),
+            // A merge, and a close, ask for a second press.
+            Spot::Merge | Spot::Shut => {
+                if self.armed.is_some_and(|(armed, _)| armed == spot) {
+                    self.armed = None;
+                    let words = if spot == Spot::Merge { vec!["merge".into(), method, page.head.clone()] } else { vec!["close".into()] };
+                    self.act(view, spot, words);
+                } else {
+                    self.armed = Some((spot, Instant::now()));
+                    view.waker().wake_after(ARMED + Duration::from_millis(5));
+                }
+            }
+            Spot::Disarm => self.armed = None,
+            Spot::Auto => self.act(view, spot, vec!["auto".into(), method, page.head.clone()]),
+            Spot::AutoOff => self.act(view, spot, vec!["auto-off".into()]),
+            Spot::Ready => self.act(view, spot, vec!["ready".into()]),
+            Spot::Reopen => self.act(view, spot, vec!["reopen".into()]),
+            Spot::Fix => self.ask(view, vec!["checks".into()]),
+            Spot::Untold => self.ask(view, vec!["news".into()]),
+            Spot::Answer => self.ask(view, vec!["review".into()]),
+            Spot::Conflicts => self.ask(view, vec!["conflicts".into()]),
+            Spot::Hand(at) => {
+                if let Some(thread) = page.threads.get(at) {
+                    self.ask(view, vec!["thread".into(), thread.id.clone()]);
+                }
+            }
+            Spot::ThreadSite(at) => {
+                if let Some(url) = page.threads.get(at).and_then(|thread| thread.comments.first()).map(|comment| comment.url.clone()).filter(|url| url.starts_with("https://")) {
+                    return Outcome::Url(url);
+                }
+            }
+            Spot::More | Spot::Request => {
+                let Some(under) = scene.place(spot) else { return Outcome::Stay };
+                self.menu_at = Some(under);
+                return if spot == Spot::More { Outcome::More(under) } else { Outcome::People(under) };
+            }
+            Spot::Rerun(failed) => self.act(view, spot, vec!["rerun".into(), if failed { "failed" } else { "all" }.into()]),
+            Spot::Enqueue => self.act(view, spot, vec!["queue".into(), page.head.clone()]),
+            Spot::Dequeue => self.act(view, spot, vec!["unqueue".into()]),
+            Spot::DeleteBranch => self.act(view, spot, vec!["delete-branch".into()]),
+            Spot::Update => self.act(view, spot, vec!["update".into(), "merge".into(), page.head.clone()]),
+            Spot::Edit => self.edit(&page),
+            Spot::Unedit => (self.editing, self.focus) = (None, None),
+            Spot::Save => {
+                if let Some((title, body)) = &self.editing {
+                    let (title, body) = (title.field.value.trim().to_owned(), body.field.value.trim_end().to_owned());
+                    if title.is_empty() {
+                        self.says = Some(("A pull request needs a title.".into(), true));
+                    } else {
+                        self.act(view, spot, vec!["edit".into(), title, body]);
+                    }
+                }
+            }
+            Spot::Unrequest(at) => {
+                if let Some(reviewer) = page.reviewers.get(at) {
+                    self.act(view, spot, vec!["unrequest".into(), reviewer.name.clone()]);
+                }
+            }
+            Spot::CopyLog(at) => {
+                let job = self.checks(&page).get(at).map(|check| check.job.clone()).unwrap_or_default();
+                if let Some(Log::Text(log)) = self.logs.get(&job) {
+                    let _ = view.set_pasteboard_text(&log.text);
+                    self.says = Some(("Copied what is shown of its log.".into(), false));
+                }
+            }
+            Spot::LogSite(at) => {
+                if let Some(url) = self.checks(&page).get(at).map(|check| check.url.clone()).filter(|url| !url.is_empty()) {
+                    return Outcome::Url(url);
+                }
+            }
+            Spot::Check(at) => {
+                let Some(check) = self.checks(&page).get(at).cloned() else { return Outcome::Stay };
+                if check.failed() && !check.job.is_empty() {
+                    if !self.open.remove(&check.name) {
+                        self.open.insert(check.name.clone());
+                        self.read_log(view, check.job.clone());
+                    }
+                } else if !check.url.is_empty() {
+                    return Outcome::Url(check.url);
+                }
+            }
+            Spot::Fold(at) => {
+                if let Some(thread) = page.threads.get(at)
+                    && !self.unfolded.remove(&thread.id)
+                {
+                    self.unfolded.insert(thread.id.clone());
+                }
+            }
+            Spot::Resolve(at) => {
+                if let Some(thread) = page.threads.get(at) {
+                    let word = if thread.resolved { "unresolve" } else { "resolve" };
+                    self.act(view, spot, vec![word.into(), thread.id.clone()]);
+                }
+            }
+            Spot::Reply(at) => {
+                let text = self.reply_text(at).trim_end().to_owned();
+                if let Some(thread) = page.threads.get(at)
+                    && !text.trim().is_empty()
+                {
+                    self.act(view, spot, vec!["reply".into(), thread.id.clone(), text]);
+                }
+            }
+            Spot::Comment => {
+                let text = self.comment.field.value.trim_end().to_owned();
+                if !text.trim().is_empty() {
+                    self.act(view, spot, vec!["comment".into(), text]);
+                }
+            }
+            Spot::Field(_) | Spot::CommentField | Spot::TitleField | Spot::BodyField => self.focus = Some(spot),
+        }
+        view.request_frame();
+        Outcome::Stay
+    }
+
+    /// What its menu offers now: a title and the word `pick` takes, or a
+    /// rule between groups.
+    pub fn more(&self) -> Vec<Option<(&'static str, &'static str)>> {
+        let Some(page) = &self.page else { return vec![Some(("Open on GitHub", "site"))] };
+        let live = matches!(page.state, "open" | "draft");
+        let mut items = vec![Some(("Copy Link", "copy-link")), Some(("Open on GitHub", "site")), None];
+        if live && (page.write || page.author == page.viewer) {
+            items.push(Some(("Edit Title and Description", "edit")));
+        }
+        if page.write && page.state == "open" {
+            items.push(Some(("Convert to Draft", "draft")));
+        }
+        if page.write && page.state == "draft" {
+            items.push(Some(("Mark Ready for Review", "ready")));
+        }
+        if live && page.behind && page.can_update {
+            items.push(Some(("Update Branch With a Merge", "update-merge")));
+            items.push(Some(("Update Branch With a Rebase", "update-rebase")));
+        }
+        if live && page.write && page.checks.iter().any(|check| !check.run.is_empty() || !check.job.is_empty()) {
+            if page.checks.iter().any(|check| check.failed() || check.state == "cancelled") {
+                items.push(Some(("Rerun Failed Checks", "rerun-failed")));
+            }
+            items.push(Some(("Rerun All Checks", "rerun-all")));
+        }
+        if live && page.write && !page.people.is_empty() {
+            items.push(Some(("Request a Review…", "request")));
+        }
+        let mut last = Vec::new();
+        if !page.branch_ref.is_empty() && matches!(page.state, "merged" | "closed") {
+            last.push(Some(("Delete Branch", "delete-branch")));
+        }
+        if page.write && live {
+            last.push(Some(("Close Pull Request", "close")));
+        }
+        if page.write && page.state == "closed" {
+            last.push(Some(("Reopen Pull Request", "reopen")));
+        }
+        if !last.is_empty() {
+            items.push(None);
+            items.extend(last);
+        }
+        while items.last().is_some_and(Option::is_none) {
+            items.pop();
+        }
+        items
+    }
+
+    /// Its title and description in fields, on the Conversation tab.
+    fn edit(&mut self, page: &Page) {
+        self.editing = Some((Editor::commit(page.title.clone()), Editor::commit(page.body.clone())));
+        (self.tab, self.chosen, self.scroll, self.focus, self.says) = (Tab::Conversation, true, 0., Some(Spot::TitleField), None);
+    }
+
+    /// Who may be asked for a review, each with whether they are asked.
+    pub fn people(&self) -> Vec<(String, bool)> {
+        let Some(page) = &self.page else { return Vec::new() };
+        page.people.iter().take(40).map(|name| (name.clone(), page.reviewers.iter().any(|r| r.name == *name && r.state == "requested"))).collect()
+    }
+
+    /// Does what its menu offered.
+    pub fn pick(&mut self, view: View, word: &str) -> Outcome {
+        let Some(page) = self.page.clone() else {
+            return if word == "site" && !self.url.is_empty() { Outcome::Url(self.url.clone()) } else { Outcome::Stay };
+        };
+        view.request_frame();
+        let head = page.head.clone();
+        let act = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<String>>();
+        match word {
+            "copy-link" => {
+                let _ = view.set_pasteboard_text(&page.url);
+                self.says = Some(("Copied its link.".into(), false));
+            }
+            "site" => return Outcome::Url(page.url),
+            "edit" => self.edit(&page),
+            "draft" => self.act(view, Spot::Ready, act(&["draft"])),
+            "ready" => self.act(view, Spot::Ready, act(&["ready"])),
+            "update-merge" => self.act(view, Spot::Update, act(&["update", "merge", &head])),
+            "update-rebase" => self.act(view, Spot::Update, act(&["update", "rebase", &head])),
+            "rerun-failed" => self.act(view, Spot::Rerun(true), act(&["rerun", "failed"])),
+            "rerun-all" => self.act(view, Spot::Rerun(false), act(&["rerun", "all"])),
+            "request" => return self.menu_at.map_or(Outcome::Stay, Outcome::People),
+            "delete-branch" => self.act(view, Spot::DeleteBranch, act(&["delete-branch"])),
+            "close" => {
+                self.armed = Some((Spot::Shut, Instant::now()));
+                view.waker().wake_after(ARMED + Duration::from_millis(5));
+            }
+            "reopen" => self.act(view, Spot::Reopen, act(&["reopen"])),
+            _ => {
+                if let Some(name) = word.strip_prefix("request:") {
+                    self.act(view, Spot::Request, act(&["request", name]));
+                } else if let Some(name) = word.strip_prefix("unrequest:") {
+                    self.act(view, Spot::Unrequest(usize::MAX), act(&["unrequest", name]));
+                } else if let Some(method) = word.strip_prefix("method:") {
+                    self.choose(method);
+                }
+            }
+        }
+        Outcome::Stay
+    }
+
+    /// The method chosen in the menu under Merge.
+    pub fn choose(&mut self, word: &str) {
+        if let Some(method) = Method::named(word) {
+            self.method = Some(method);
+            self.armed = None;
+        }
+    }
+
+    /// The methods the menu offers, each with whether it is the one.
+    pub fn methods(&self) -> Vec<(&'static str, bool, &'static str)> {
+        let methods = self.page.as_ref().map(|page| page.methods.clone()).unwrap_or_default();
+        methods.into_iter().map(|method| (method_words(method), Some(method) == self.method, method.word())).collect()
+    }
+
+    /// The checks in the order the page lists them.
+    fn checks(&self, page: &Page) -> Vec<crate::projects::host::Check> {
+        let mut checks = page.checks.clone();
+        checks.sort_by_key(|check| rank(check.state));
+        checks
+    }
+
+    /// A text broken into lines that fit `room` pixels, as `style` draws it.
+    fn lines(&self, text: &str, style: Style, room: i32, scale: f64) -> Vec<String> {
+        let key = (format!("{style:?}\u{0}{text}"), room);
+        if let Some(lines) = self.wraps.borrow().get(&key) {
+            return lines.clone();
+        }
+        let points = f64::from(room.max(1)) / scale;
+        let text = text.replace('\r', "");
+        let lines: Vec<String> = wrap(&text, points, |part| style.wide(part)).into_iter().map(|range| text.get(range).unwrap_or_default().to_owned()).collect();
+        let mut wraps = self.wraps.borrow_mut();
+        if wraps.len() > 512 {
+            wraps.clear();
+        }
+        wraps.insert(key, lines.clone());
+        lines
+    }
+
+    /// Where it stands, as one sentence and a second, the icon and ink that
+    /// go with it, and what can be done.
+    fn standing(&self, page: &Page, theme: &Theme) -> Standing {
+        let c = &theme.chrome;
+        let ok = theme.status_label("done");
+        let bad = theme.status_label("error");
+        let waiting = theme.status_label("blocked");
+        let counted: Vec<_> = page.checks.iter().filter(|check| !matches!(check.state, "skipped" | "neutral" | "cancelled")).collect();
+        let failing = counted.iter().filter(|check| check.failed()).count();
+        let done = counted.iter().filter(|check| matches!(check.state, "passing" | "failing")).count();
+        let checks = match (counted.len(), failing) {
+            (0, _) => "No checks ran.".to_owned(),
+            (all, 0) if done == all => format!("{} passed.", if all == 1 { "Its one check".into() } else { format!("All {all} checks") }),
+            (all, 0) => format!("{done} of {all} checks finished."),
+            (all, failed) => format!("{failed} of {all} checks failed."),
+        };
+        let reviewers = |state: &str| page.reviewers.iter().filter(|r| r.state == state).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+        let armed = self.armed.map(|(spot, _)| spot);
+        let mut buttons = Vec::new();
+        let method = self.method.unwrap_or(Method::Merge);
+        let merge = |look: Look| match armed {
+            Some(Spot::Merge) => (Spot::Merge, format!("Confirm {}", method_words(method)), Look::Primary),
+            _ => (Spot::Merge, method_words(method).to_owned(), look),
+        };
+        let shut = match armed {
+            Some(Spot::Shut) => (Spot::Shut, "Confirm Close".to_owned(), Look::Danger),
+            _ => (Spot::Shut, "Close".to_owned(), Look::Quiet),
+        };
+        // Its branch, once it served, is deleted as on GitHub.
+        if matches!(page.state, "merged" | "closed") && !page.branch_ref.is_empty() {
+            buttons.push((Spot::DeleteBranch, "Delete Branch".to_owned(), Look::Plain));
+        }
+        let (icon, ink, first, mut second) = match page.state {
+            "merged" => (Icon::PullRequest, MERGED, format!("Merged into {}.", page.base), checks),
+            "closed" => {
+                if page.write {
+                    buttons.push((Spot::Reopen, "Reopen".to_owned(), Look::Plain));
+                }
+                (Icon::Close, c.secondary, "Closed without being merged.".to_owned(), String::new())
+            }
+            "draft" => {
+                if page.write {
+                    buttons.extend([shut, (Spot::Ready, "Mark Ready for Review".to_owned(), Look::Primary)]);
+                }
+                (Icon::Pencil, c.secondary, "A draft: not ready for a review yet.".to_owned(), checks)
+            }
+            _ => {
+                let running = page.checks_state() == "running";
+                let approval = page.checks.iter().any(|check| check.state == "approval");
+                let (icon, ink, first, merge_look) = if page.queue > 0 {
+                    (Icon::Spinner(0), theme.accent(), format!("In the merge queue, place {}.", page.queue), Look::Plain)
+                } else if let Some(auto) = page.auto {
+                    (Icon::Spinner(0), theme.accent(), format!("Merges itself once its checks pass ({}).", method_words(auto).to_lowercase()), Look::Plain)
+                } else if page.mergeable == "no" {
+                    (Icon::Warn, bad, format!("Conflicts with {}.", page.base), Look::Plain)
+                } else if failing > 0 {
+                    (Icon::Close, bad, checks.clone(), Look::Plain)
+                } else if running {
+                    (Icon::Spinner(0), theme.status_label("working"), "Checks are running.".to_owned(), Look::Plain)
+                } else if approval {
+                    (Icon::Warn, waiting, "Its workflows wait for a maintainer to approve them on GitHub.".to_owned(), Look::Plain)
+                } else if page.behind {
+                    (Icon::Warn, waiting, format!("Behind {}, which has commits this branch lacks.", page.base), Look::Plain)
+                } else if page.review == "changes" {
+                    (Icon::Warn, waiting, format!("Changes asked for by {}.", reviewers("changes")), Look::Plain)
+                } else if page.review == "required" {
+                    let who = reviewers("requested");
+                    (Icon::Eye, waiting, if who.is_empty() { "Waiting for a review.".to_owned() } else { format!("Waiting for a review from {who}.") }, Look::Plain)
+                } else {
+                    let who = reviewers("approved");
+                    (Icon::Check, ok, if who.is_empty() { "Ready to merge.".to_owned() } else { format!("Approved by {who}. Ready to merge.") }, Look::Primary)
+                };
+                // The next thing that stands in the way, after the first.
+                let review = match page.review {
+                    "changes" => format!("Changes asked for by {}.", reviewers("changes")),
+                    "required" if !reviewers("requested").is_empty() => format!("Waiting for a review from {}.", reviewers("requested")),
+                    "required" => "Waiting for a review.".to_owned(),
+                    "approved" => format!("Approved by {}.", reviewers("approved")),
+                    _ => String::new(),
+                };
+                let second = if page.mergeable == "no" {
+                    format!("Bring {} into {} first, or ask the agent to.", page.base, page.branch)
+                } else if failing > 0 || running || page.behind && !review.is_empty() {
+                    review
+                } else {
+                    checks.clone()
+                };
+                if page.write {
+                    if page.queue > 0 {
+                        buttons.push((Spot::Dequeue, "Remove from Queue".to_owned(), Look::Plain));
+                    } else if page.auto.is_some() {
+                        buttons.push((Spot::AutoOff, "Cancel Auto-Merge".to_owned(), Look::Plain));
+                    } else {
+                        buttons.push(shut);
+                        let behind = page.behind && page.can_update && page.mergeable != "no";
+                        if behind {
+                            buttons.push((Spot::Update, "Update Branch".to_owned(), if failing == 0 && !running { Look::Primary } else { Look::Plain }));
+                        }
+                        // A base that merges through a queue takes it there,
+                        // once its checks may run again.
+                        if running && page.auto_allowed && armed != Some(Spot::Merge) {
+                            buttons.push((Spot::Auto, "Merge When Checks Pass".to_owned(), Look::Primary));
+                        } else if page.queue_required && page.mergeable != "no" && !behind {
+                            buttons.push((Spot::Enqueue, "Add to Merge Queue".to_owned(), merge_look));
+                        } else if page.mergeable != "no" && !behind {
+                            buttons.push(merge(merge_look));
+                        }
+                    }
+                }
+                (icon, ink, first, second)
+            }
+        };
+        if second.is_empty() && !page.blocked.is_empty() && matches!(page.state, "open" | "draft") && page.mergeable != "no" {
+            second.clone_from(&page.blocked);
+        }
+        if !page.write && matches!(page.state, "open" | "draft") {
+            second = "Only people who may write to this repository merge it.".into();
+        }
+        // A press that waits for its second has Cancel beside it, and
+        // nothing else.
+        if let Some(armed) = armed
+            && let Some(at) = buttons.iter().position(|(spot, ..)| *spot == armed)
+        {
+            let confirm = buttons.swap_remove(at);
+            buttons = vec![(Spot::Disarm, "Cancel".to_owned(), Look::Quiet), confirm];
+        }
+        (icon, ink, first, second, buttons)
+    }
+
+    fn scene(&self, size: (usize, usize), scale: f64, theme: &Theme, step: u8) -> Scene {
+        let px = |n: f64| (n * scale).round() as i32;
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        let width = if w - 2 * px(MARGIN) >= px(560.) { (w - 2 * px(MARGIN)).min(px(WIDE)) } else { (w - 2 * px(8.)).max(0) };
+        let height = if h - 2 * px(MARGIN) >= px(420.) { (h - 2 * px(MARGIN)).min(px(HIGH)) } else { (h - 2 * px(8.)).max(0) };
+        let x = (w - width) / 2;
+        let mut y = ((h - height) / 2 - px(20.)).max(((h - height) / 2).min(px(MARGIN)));
+        // Clear of the window's own buttons.
+        if cfg!(target_os = "macos") && x < px(84.) {
+            y = y.max(px(44.)).min((h - height).max(0));
+        }
+        let sheet = Rect { x, y, width, height };
+        let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held };
+        let c = theme.chrome;
+        d.marks.push(super::card::filled(Rect { x: 0, y: 0, width: w, height: h }, 0., 1., scrim(theme)));
+        frame(sheet, scale, theme, &mut d.marks);
+        let _ = writeln!(d.words, "pr page {sheet} #{} {}", self.number, self.page.as_ref().map_or("unread", |page| page.state));
+        let (left, right) = (sheet.x + px(PAD), sheet.x + sheet.width - px(PAD));
+        let head = Rect { height: px(HEAD), ..sheet };
+        let strip = Rect { y: head.y + head.height, height: px(STRIP), ..sheet };
+        let tabs = Rect { y: strip.y + strip.height, height: px(TABS), ..sheet };
+        let body_top = tabs.y + tabs.height;
+        let body = Rect { x: sheet.x, y: body_top, width: sheet.width, height: (sheet.y + sheet.height - px(10.) - body_top).max(0) };
+        let mut caret = None;
+        let mut most = 0.;
+        if let Some(page) = &self.page {
+            d.marks.push(Mark::Clip(Some(body)));
+            let top = body.y + px(14.) - self.scroll.round() as i32;
+            let end = match self.tab {
+                Tab::Checks => self.checks_body(&mut d, page, Rect { x: left, y: top, width: right - left, height: 0 }, body, step),
+                Tab::Conversation => {
+                    let (end, at) = self.conversation_body(&mut d, page, Rect { x: left, y: top, width: right - left, height: 0 }, body);
+                    caret = at;
+                    end
+                }
+            };
+            d.marks.push(Mark::Clip(None));
+            most = f64::from(end + px(24.) - top - body.height).max(0.);
+        }
+        self.head(&mut d, head, left, right, step);
+        match &self.page {
+            Some(page) => {
+                self.strip(&mut d, page, strip, left, right, step);
+                self.tabs(&mut d, page, tabs, left, right, step);
+            }
+            None => {
+                let says = match (&self.unread, self.reading) {
+                    (Some(reason), _) => reason.clone(),
+                    (None, Some(at)) if at.elapsed() >= PATIENCE && self.number == 0 => "Looking for this branch's pull request on GitHub…".into(),
+                    (None, Some(at)) if at.elapsed() >= PATIENCE => format!("Reading #{} on GitHub…", self.number),
+                    _ => String::new(),
+                };
+                let r = Rect { x: left, y: strip.y + px(18.), width: right - left, height: px(20.) };
+                let ink = if self.unread.is_some() { theme.status_label("error") } else { c.secondary };
+                d.text(r, &says, Style::Quiet, Align::Start, ink);
+                let _ = writeln!(d.words, "pr unread {r} {says}");
+            }
+        }
+        let hair = px(1.).max(1);
+        for at in [head.y + head.height, strip.y + strip.height, tabs.y + tabs.height] {
+            if self.page.is_some() || at == head.y + head.height {
+                d.fill(Rect { x: sheet.x, y: at - hair, width: sheet.width, height: hair }, 0., c.rule);
+            }
+        }
+        // The body's scroll bar.
+        if most > 0. && body.height > px(40.) {
+            let all = f64::from(body.height) + most;
+            let bar = (f64::from(body.height) * f64::from(body.height) / all).max(f64::from(px(24.)));
+            let at = (f64::from(body.height) - bar) * self.scroll.min(most) / most;
+            d.fill(Rect { x: sheet.x + sheet.width - px(9.), y: body.y + at.round() as i32, width: px(4.), height: bar.round() as i32 }, 2., tint(c.secondary, 0x70));
+        }
+        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, most }
+    }
+
+    fn head(&self, d: &mut Draw<'_>, head: Rect, left: i32, right: i32, step: u8) {
+        let c = d.theme.chrome;
+        let row = Rect { x: left, y: head.y + d.px(16.), width: right - left, height: d.px(30.) };
+        let mut end = right + d.px(6.);
+        // esc, Refresh, GitHub: from the end back.
+        if head.width >= d.px(420.) {
+            let w = d.wide(Style::Age, "esc") + d.px(10.);
+            let r = Rect { x: end - w, y: row.y + (row.height - d.px(18.)) / 2, width: w, height: d.px(18.) };
+            d.fill(r, 5., c.rule);
+            d.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 4., tint(c.card, 0xff));
+            d.text(r, "esc", Style::Age, Align::Center, c.tertiary);
+            d.hit(Spot::Close, r);
+            let _ = writeln!(d.words, "pr close {r}");
+            end = r.x - d.px(10.);
+        }
+        let refresh = Rect { x: end - d.px(30.), y: row.y, width: d.px(30.), height: row.height };
+        if d.lit(Spot::Refresh) {
+            d.fill(refresh, 8., c.hover);
+        }
+        let turning = self.reading.is_some_and(|at| at.elapsed() >= PATIENCE);
+        d.icon(refresh, if turning { Icon::Spinner(step) } else { Icon::Refresh }, 14., if d.lit(Spot::Refresh) { c.label } else { c.secondary });
+        d.hit(Spot::Refresh, refresh);
+        let _ = writeln!(d.words, "pr refresh {refresh}{}", if turning { " reading" } else { "" });
+        end = refresh.x - d.px(4.);
+        let more = Rect { x: end - d.px(30.), y: row.y, width: d.px(30.), height: row.height };
+        if d.lit(Spot::More) {
+            d.fill(more, 8., c.hover);
+        }
+        d.icon(more, Icon::More, 14., if d.lit(Spot::More) { c.label } else { c.secondary });
+        d.hit(Spot::More, more);
+        let _ = writeln!(d.words, "pr more {more}");
+        end = more.x - d.px(6.);
+        let host = self.page.as_ref().map_or("GitHub", |page| page.host);
+        if !self.url.is_empty() {
+            let words = if head.width >= d.px(600.) { host } else { "" };
+            let w = d.px(30.) + if words.is_empty() { 0 } else { d.wide(Style::Entry, words) + d.px(8.) };
+            let site = Rect { x: end - w, y: row.y, width: w, height: row.height };
+            let lit = d.lit(Spot::Site);
+            if lit {
+                d.fill(site, 8., c.hover);
+            }
+            let ink = if lit { c.label } else { c.secondary };
+            d.icon(Rect { x: site.x + d.px(8.), width: d.px(14.), ..site }, Icon::Browser, 14., ink);
+            d.text(Rect { x: site.x + d.px(28.), width: site.width - d.px(30.), ..site }, words, Style::Entry, Align::Start, ink);
+            d.hit(Spot::Site, site);
+            let _ = writeln!(d.words, "pr site {site} {}", self.url);
+            end = site.x - d.px(10.);
+        }
+        // Its tile, number and title.
+        let state = self.page.as_ref().map_or("open", |page| page.state);
+        let ink = state_ink(state, d.theme);
+        let tile = Rect { x: left, y: row.y, width: d.px(30.), height: d.px(30.) };
+        d.fill(tile, 8., tint(ink, 0x26));
+        d.icon(tile, if state == "closed" { Icon::Close } else { Icon::PullRequest }, 15., ink);
+        let x = tile.x + tile.width + d.px(12.);
+        let number = if self.number == 0 { String::new() } else { format!("#{}", self.number) };
+        let title = self.page.as_ref().map_or_else(String::new, |page| visible(&page.title));
+        let number_w = d.wide(Style::Dialog, &number);
+        let title_room = (end - x - number_w - d.px(10.)).max(0);
+        let title_w = d.wide(Style::Dialog, &title).min(title_room);
+        d.text(Rect { x, width: title_w + 1, ..row }, &title, Style::Dialog, Align::Start, c.label);
+        let nx = x + title_w + if title.is_empty() { 0 } else { d.px(10.) };
+        d.text(Rect { x: nx, width: (end - nx).max(0), ..row }, &number, Style::Dialog, Align::Start, c.tertiary);
+        let _ = writeln!(d.words, "pr title {} {number} {title}", Rect { x, width: end - x, ..row });
+        let Some(page) = &self.page else { return };
+        // Under it: its state, its branch and what it changes, and the eye.
+        let line = Rect { x: left, y: row.y + row.height + d.px(10.), width: right - left, height: d.px(22.) };
+        let word = match page.state {
+            "draft" => "Draft",
+            "merged" => "Merged",
+            "closed" => "Closed",
+            _ => "Open",
+        };
+        let badge = Rect { x: left, width: d.wide(Style::Note, word) + d.px(18.), ..line };
+        d.fill(badge, 11., tint(ink, 0x24));
+        d.text(badge, word, Style::Note, Align::Center, ink);
+        let mut eye_x = right;
+        if matches!(page.state, "open" | "draft") {
+            let words = "Tell the agent";
+            let w = d.px(22.) + d.wide(Style::Entry, words) + d.px(10.) + d.px(28.) + d.px(8.);
+            let eye = Rect { x: right - w + d.px(6.), y: line.y - d.px(4.), width: w, height: d.px(30.) };
+            if d.lit(Spot::Watch) {
+                d.fill(eye, 8., c.hover);
+            }
+            let on = self.watch;
+            d.icon(Rect { x: eye.x + d.px(8.), width: d.px(14.), ..eye }, Icon::Eye, 14., if on { d.theme.accent() } else { c.secondary });
+            d.text(Rect { x: eye.x + d.px(28.), width: d.wide(Style::Entry, words) + d.px(2.), ..eye }, words, Style::Entry, Align::Start, if on { c.label } else { c.secondary });
+            let track = Rect { x: eye.x + eye.width - d.px(8. + 28.), y: eye.y + (eye.height - d.px(16.)) / 2, width: d.px(28.), height: d.px(16.) };
+            d.fill(track, 8., if on { tint(d.theme.accent(), 0xff) } else { tint(c.label, 0x2e) });
+            let knob = d.px(12.);
+            let kx = if on { track.x + track.width - knob - d.px(2.) } else { track.x + d.px(2.) };
+            d.fill(Rect { x: kx, y: track.y + d.px(2.), width: knob, height: knob }, 6., [0xff; 4]);
+            d.hit(Spot::Watch, eye);
+            let _ = writeln!(d.words, "pr watch {eye} {}{}", if on { "on" } else { "off" }, if self.watching { " turning" } else { "" });
+            eye_x = eye.x - d.px(12.);
+        }
+        let mut x = badge.x + badge.width + d.px(12.);
+        let room = |x: i32| (eye_x - x).max(0);
+        d.icon(Rect { x, width: d.px(14.), ..line }, Icon::Branch, 13., c.tertiary);
+        x += d.px(20.);
+        for (text, style, ink) in [(page.branch.as_str(), Style::Code, c.secondary), (" into ", Style::Note, c.tertiary), (page.base.as_str(), Style::Code, c.secondary)] {
+            let w = d.wide(style, text).min(room(x));
+            d.text(Rect { x, width: w + 1, ..line }, text, style, Align::Start, ink);
+            x += w;
+        }
+        let mut rest = format!("   +{} −{}   {}", page.added, page.removed, plural(page.files as usize, "file"));
+        if !page.author.is_empty() {
+            rest += &format!("   by {}", page.author);
+        }
+        if page.updated > 0 {
+            rest += &format!("   updated {}", ago(now(), page.updated));
+        }
+        d.text(Rect { x, width: room(x), ..line }, &rest, Style::Note, Align::Start, c.tertiary);
+        let _ = writeln!(d.words, "pr state {line} {} {} into {} +{} -{} {} checks {}", page.state, page.branch, page.base, page.added, page.removed, page.files, page.checks_state());
+    }
+
+    fn strip(&self, d: &mut Draw<'_>, page: &Page, strip: Rect, left: i32, right: i32, step: u8) {
+        let c = d.theme.chrome;
+        d.fill(Rect { y: strip.y, height: strip.height, ..strip }, 0., tint(c.label, if d.theme.is_dark() { 0x07 } else { 0x05 }));
+        let (icon, ink, first, second, buttons) = self.standing(page, d.theme);
+        // The buttons from the end back.
+        let mut end = right;
+        let mid = strip.y + (strip.height - d.px(BUTTON)) / 2;
+        let mut placed = Vec::new();
+        for (spot, words, look) in buttons.iter().rev() {
+            let split = *spot == Spot::Merge && page.methods.len() > 1 && !self.armed.is_some_and(|(armed, _)| armed == Spot::Merge);
+            let more = if split { d.px(28.) } else { 0 };
+            let w = d.wide(Style::Tab, words) + d.px(26.) + more;
+            let r = Rect { x: end - w, y: mid, width: w, height: d.px(BUTTON) };
+            if r.x < left + d.px(180.) {
+                break;
+            }
+            placed.push((*spot, r, words.clone(), *look, more));
+            end = r.x - d.px(8.);
+        }
+        for (spot, r, words, look, more) in &placed {
+            let busy = self.acting == Some(*spot);
+            let main = Rect { width: r.width - more, ..*r };
+            d.button(*spot, main, if busy { "Working…" } else { words }, *look, self.acting.is_none());
+            if *more > 0 {
+                let chevron = Rect { x: main.x + main.width, width: *more, ..*r };
+                d.button(Spot::Methods, chevron, "", *look, self.acting.is_none());
+                d.icon(chevron, Icon::Down, 11., if *look == Look::Primary { [0xff; 3] } else { c.label });
+                d.fill(Rect { x: chevron.x, y: chevron.y + d.px(7.), width: d.px(1.).max(1), height: chevron.height - d.px(14.) }, 0., tint(if *look == Look::Primary { [0xff; 3] } else { c.secondary }, 0x60));
+                let _ = writeln!(d.words, "pr methods {chevron} {}", self.method.map_or("", Method::word));
+            }
+        }
+        let tile = Rect { x: left, y: strip.y + (strip.height - d.px(28.)) / 2, width: d.px(28.), height: d.px(28.) };
+        d.fill(tile, 14., tint(ink, 0x22));
+        let icon = if matches!(icon, Icon::Spinner(_)) { Icon::Spinner(step) } else { icon };
+        d.icon(tile, icon, 14., ink);
+        let x = tile.x + tile.width + d.px(12.);
+        let room = (end - x - d.px(8.)).max(0);
+        let (one, two) = if second.is_empty() {
+            (Rect { x, y: strip.y, width: room, height: strip.height }, None)
+        } else {
+            (Rect { x, y: strip.y + d.px(12.), width: room, height: d.px(20.) }, Some(Rect { x, y: strip.y + d.px(32.), width: room, height: d.px(18.) }))
+        };
+        d.text(one, &first, Style::Tab, Align::Start, c.label);
+        if let Some(two) = two {
+            d.text(two, &visible(&second), Style::Note, Align::Start, c.secondary);
+        }
+        let _ = writeln!(d.words, "pr standing {strip} {first} | {second}");
+    }
+
+    fn tabs(&self, d: &mut Draw<'_>, page: &Page, tabs: Rect, left: i32, right: i32, step: u8) {
+        let c = d.theme.chrome;
+        let open = page.open_threads().count() + page.comments.len();
+        let count = |n: usize| if n == 0 { String::new() } else { n.to_string() };
+        let mut x = left - d.px(10.);
+        for (spot, title, n) in [
+            (Spot::Tab(Tab::Checks), "Checks", count(page.checks.len())),
+            (Spot::Tab(Tab::Conversation), "Conversation", count(open)),
+            (Spot::Files, "Files", count(page.files as usize)),
+        ] {
+            let w = d.wide(Style::Tab, title) + if n.is_empty() { 0 } else { d.wide(Style::Count, &n) + d.px(8.) } + d.px(20.) + if spot == Spot::Files { d.px(18.) } else { 0 };
+            let r = Rect { x, y: tabs.y + d.px(6.), width: w, height: tabs.height - d.px(6.) };
+            let chosen = spot == Spot::Tab(self.tab);
+            if d.lit(spot) && !chosen {
+                d.fill(Rect { y: r.y + d.px(4.), height: r.height - d.px(10.), ..r }, 7., c.hover);
+            }
+            let ink = if chosen || d.lit(spot) { c.label } else { c.secondary };
+            let tx = r.x + d.px(10.);
+            let tw = d.wide(Style::Tab, title);
+            d.text(Rect { x: tx, width: tw + 1, ..r }, title, Style::Tab, Align::Start, ink);
+            if !n.is_empty() {
+                let nw = d.wide(Style::Count, &n);
+                let pill = Rect { x: tx + tw + d.px(6.), y: r.y + (r.height - d.px(16.)) / 2, width: nw + d.px(10.), height: d.px(16.) };
+                let failing = spot == Spot::Tab(Tab::Checks) && page.checks_state() == "failing";
+                d.fill(pill, 8., if failing { tint(d.theme.status_label("error"), 0x2a) } else { c.hover });
+                d.text(pill, &n, Style::Count, Align::Center, if failing { d.theme.status_label("error") } else { c.secondary });
+            }
+            if spot == Spot::Files {
+                d.icon(Rect { x: r.x + r.width - d.px(24.), width: d.px(14.), ..r }, Icon::Right, 11., c.tertiary);
+            }
+            if chosen {
+                d.fill(Rect { x: r.x + d.px(8.), y: tabs.y + tabs.height - d.px(2.5), width: r.width - d.px(16.), height: d.px(2.5) }, 1., tint(d.theme.accent(), 0xff));
+            }
+            d.hit(spot, r);
+            let name = match spot {
+                Spot::Tab(Tab::Checks) => "checks",
+                Spot::Tab(Tab::Conversation) => "conversation",
+                _ => "files",
+            };
+            let _ = writeln!(d.words, "pr tab-{name} {r}{} {n}", if chosen { " chosen" } else { "" });
+            x += w + d.px(2.);
+        }
+        // What the agent is asked from here.
+        let ask = match self.tab {
+            Tab::Checks if page.checks.iter().any(|check| check.failed()) && matches!(page.state, "open" | "draft") => Some((Spot::Fix, "Fix the Failing Checks")),
+            Tab::Checks if page.mergeable == "no" && matches!(page.state, "open" | "draft") => Some((Spot::Conflicts, "Resolve the Conflicts")),
+            Tab::Conversation if (page.open_threads().next().is_some() || page.comments.iter().any(|comment| comment.author != page.viewer)) && matches!(page.state, "open" | "draft") => {
+                Some((Spot::Answer, "Answer the Review"))
+            }
+            _ => None,
+        };
+        if let Some((spot, words)) = ask {
+            let shown = if self.asking { "Asking…" } else { words };
+            let w = d.wide(Style::Tab, shown) + d.px(26. + 20.);
+            let r = Rect { x: right - w, y: tabs.y + (tabs.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
+            if r.x > x + d.px(12.) {
+                let usable = self.agent.is_some() && !self.asking;
+                d.button(spot, r, "", Look::Plain, usable);
+                let ink = if usable { c.label } else { c.tertiary };
+                d.icon(Rect { x: r.x + d.px(12.), width: d.px(14.), ..r }, if self.asking { Icon::Spinner(step) } else { Icon::Agent }, 14., ink);
+                d.text(Rect { x: r.x + d.px(32.), width: r.width - d.px(40.), ..r }, shown, Style::Tab, Align::Start, ink);
+                let name = match spot {
+                    Spot::Fix => "fix",
+                    Spot::Conflicts => "conflicts",
+                    _ => "answer",
+                };
+                let _ = writeln!(d.words, "pr {name} {r} {shown}{}", if usable { "" } else { " off" });
+            }
+        }
+    }
+
+    /// With the eye open, what the agent was not told and why, and the
+    /// comments it is not told of by itself, with the button that hands
+    /// them over: where the next line starts.
+    fn untold_notice(&self, d: &mut Draw<'_>, at: Rect, y: i32) -> i32 {
+        if !self.watch || (self.untold.is_empty() && self.outside == 0) {
+            return y;
+        }
+        let mut words = Vec::new();
+        if !self.untold.is_empty() {
+            words.push(self.untold.clone());
+        }
+        match self.outside {
+            0 => {}
+            1 => words.push("1 comment by someone outside the repository is not told by itself.".into()),
+            n => words.push(format!("{n} comments by people outside the repository are not told by themselves.")),
+        }
+        let words = words.join(" ");
+        let label = if self.asking { "Asking…" } else { "Tell the Agent" };
+        let w = d.wide(Style::Tab, label) + d.px(26. + 20.);
+        let button = Rect { x: at.x + at.width - w, y, width: w, height: d.px(BUTTON) };
+        let text = Rect { x: at.x, y: y + d.px(6.), width: (button.x - at.x - d.px(16.)).max(1), height: 0 };
+        let end = d.sentence(text, &words, d.theme.status_label("blocked")).max(button.y + button.height);
+        let usable = self.agent.is_some() && !self.asking;
+        d.button(Spot::Untold, button, "", Look::Plain, usable);
+        let ink = if usable { d.theme.chrome.label } else { d.theme.chrome.tertiary };
+        d.icon(Rect { x: button.x + d.px(12.), width: d.px(14.), ..button }, Icon::Agent, 14., ink);
+        d.text(Rect { x: button.x + d.px(32.), width: button.width - d.px(40.), ..button }, label, Style::Tab, Align::Start, ink);
+        let _ = writeln!(d.words, "pr untold {} {words}", Rect { x: at.x, y, width: at.width, height: end - y });
+        let _ = writeln!(d.words, "pr tell {button} {label}{}", if usable { "" } else { " off" });
+        end + d.px(12.)
+    }
+
+    fn checks_body(&self, d: &mut Draw<'_>, page: &Page, at: Rect, body: Rect, step: u8) -> i32 {
+        let c = d.theme.chrome;
+        let mut y = at.y;
+        if let Some((says, wrong)) = &self.says {
+            y = d.sentence(Rect { y, ..at }, says, if *wrong { d.theme.status_label("error") } else { c.secondary }) + d.px(10.);
+            let _ = writeln!(d.words, "pr says {} {says}", Rect { y: at.y, height: y - at.y, ..at });
+        }
+        y = self.untold_notice(d, at, y);
+        if page.checks.is_empty() {
+            let r = Rect { y, height: d.px(22.), ..at };
+            d.text(r, "No checks ran on this pull request.", Style::Quiet, Align::Start, c.tertiary);
+            let _ = writeln!(d.words, "pr empty {r} No checks ran on this pull request.");
+            return y + d.px(22.);
+        }
+        // Which commit they ran on, and running them again.
+        let line = Rect { y, height: d.px(28.), ..at };
+        let short = page.head.get(..7).unwrap_or(&page.head);
+        let mut end = at.x + at.width;
+        if page.write && matches!(page.state, "open" | "draft") && page.checks.iter().any(|check| !check.run.is_empty() || !check.job.is_empty()) {
+            let again = [(true, "Rerun Failed"), (false, "Rerun All")];
+            for (failed, words) in again.into_iter().rev() {
+                if failed && !page.checks.iter().any(|check| check.failed() || check.state == "cancelled") {
+                    continue;
+                }
+                let busy = self.acting == Some(Spot::Rerun(failed));
+                let shown = if busy { "Asking…" } else { words };
+                let w = d.wide(Style::Tab, shown) + d.px(22.);
+                let r = Rect { x: end - w, y: line.y, width: w, height: line.height };
+                d.button(Spot::Rerun(failed), r, shown, Look::Plain, self.acting.is_none());
+                end = r.x - d.px(8.);
+            }
+        }
+        let on = format!("On commit {short}");
+        d.text(Rect { width: (end - line.x).max(0), ..line }, &on, Style::Note, Align::Start, c.tertiary);
+        let _ = writeln!(d.words, "pr commit {line} {on}");
+        y += line.height + d.px(8.);
+        for (index, check) in self.checks(page).iter().enumerate() {
+            let row = Rect { x: at.x - d.px(10.), y, width: at.width + d.px(20.), height: d.px(ROW) };
+            let spot = Spot::Check(index);
+            let pressable = check.failed() && !check.job.is_empty() || !check.url.is_empty();
+            if d.lit(spot) && pressable {
+                d.fill(row, 8., c.hover);
+            }
+            let (icon, ink) = match check.state {
+                "failing" => (Icon::Close, d.theme.status_label("error")),
+                "passing" => (Icon::Check, d.theme.status_label("done")),
+                "running" => (Icon::Spinner(step), d.theme.status_label("working")),
+                "waiting" => (Icon::Dot, d.theme.status_label("blocked")),
+                "approval" => (Icon::Warn, d.theme.status_label("blocked")),
+                _ => (Icon::Dot, c.tertiary),
+            };
+            d.icon(Rect { x: at.x, width: d.px(16.), ..row }, icon, 14., ink);
+            let x = at.x + d.px(28.);
+            let mut end = at.x + at.width;
+            let open = self.open.contains(&check.name);
+            if check.failed() && !check.job.is_empty() {
+                d.icon(Rect { x: end - d.px(14.), width: d.px(14.), ..row }, if open { Icon::Down } else { Icon::Right }, 11., c.secondary);
+                end -= d.px(24.);
+            } else if !check.url.is_empty() && d.lit(spot) {
+                d.icon(Rect { x: end - d.px(14.), width: d.px(14.), ..row }, Icon::Browser, 12., c.secondary);
+                end -= d.px(24.);
+            }
+            let time = duration(check.seconds);
+            if !time.is_empty() {
+                let w = d.wide(Style::Age, &time);
+                d.text(Rect { x: end - w, width: w + 1, ..row }, &time, Style::Age, Align::Start, c.tertiary);
+                end -= w + d.px(14.);
+            }
+            let name_w = d.wide(Style::Quiet, &check.name).min((end - x - d.px(80.)).max(d.px(40.)));
+            d.text(Rect { x, width: name_w + 1, ..row }, &visible(&check.name), Style::Quiet, Align::Start, if check.failed() { c.label } else { c.secondary });
+            if check.required {
+                let tag = Rect { x: x + name_w + d.px(8.), y: row.y + (row.height - d.px(18.)) / 2, width: d.wide(Style::Age, "Required") + d.px(12.), height: d.px(18.) };
+                if tag.x + tag.width < end {
+                    d.fill(tag, 5., tint(c.label, 0x10));
+                    d.text(tag, "Required", Style::Age, Align::Center, c.tertiary);
+                }
+            }
+            if pressable {
+                d.hit(spot, row);
+            }
+            let _ = writeln!(d.words, "pr check-{index} {row} {} {}{} {}", check.state, check.name.replace(' ', "_"), if check.required { " required" } else { "" }, time);
+            y += row.height;
+            if !open {
+                continue;
+            }
+            // The end of its log, as the host keeps it.
+            let shown = match self.logs.get(&check.job) {
+                Some(Log::Text(log)) if log.text.trim().is_empty() && log.annotations.is_empty() => Err(("Its log says nothing.".to_owned(), false)),
+                Some(Log::Text(log)) => Ok(log),
+                Some(Log::Failed(reason)) => Err((reason.clone(), true)),
+                Some(Log::Reading) | None => Err(("Reading its log…".to_owned(), false)),
+            };
+            match shown {
+                Ok(log) => {
+                    let lines: Vec<&str> = log.text.lines().collect();
+                    let notes: Vec<_> = log.annotations.iter().take(8).collect();
+                    let top = d.px(30.);
+                    let noted = if notes.is_empty() { 0 } else { d.px(18.) * notes.len() as i32 + d.px(10.) };
+                    let high = top + noted + d.px(LOG_LINE) * lines.len() as i32 + d.px(14.);
+                    let r = Rect { x: at.x, y: y + d.px(2.), width: at.width, height: high };
+                    let shown = |rect: Rect| rect.y + rect.height >= body.y && rect.y <= body.y + body.height;
+                    if shown(r) {
+                        d.fill(r, 8., tint(c.label, if d.theme.is_dark() { 0x0c } else { 0x08 }));
+                    }
+                    // Its head: the step that failed, Copy and GitHub.
+                    let bar = Rect { x: r.x + d.px(12.), y: r.y + d.px(4.), width: r.width - d.px(16.), height: d.px(24.) };
+                    let mut end = bar.x + bar.width;
+                    for (spot, icon) in [(Spot::LogSite(index), Icon::Browser), (Spot::CopyLog(index), Icon::Copy)] {
+                        if spot == Spot::LogSite(index) && check.url.is_empty() {
+                            continue;
+                        }
+                        let b = Rect { x: end - d.px(26.), width: d.px(26.), ..bar };
+                        if d.lit(spot) {
+                            d.fill(b, 6., c.hover);
+                        }
+                        d.icon(b, icon, 12., if d.lit(spot) { c.label } else { c.secondary });
+                        d.hit(spot, b);
+                        let _ = writeln!(d.words, "pr {}-{index} {b}", if spot == Spot::CopyLog(index) { "log-copy" } else { "log-site" });
+                        end = b.x - d.px(2.);
+                    }
+                    let step = if log.step.is_empty() { "The end of its log".to_owned() } else { format!("Failed at “{}”", log.step) };
+                    d.text(Rect { width: (end - bar.x - d.px(8.)).max(0), ..bar }, &visible(&step), Style::Note, Align::Start, c.label);
+                    let _ = writeln!(d.words, "pr step-{index} {bar} {step}");
+                    // What it noted on lines, failures first.
+                    let mut ly = r.y + top;
+                    for (n, note) in notes.iter().enumerate() {
+                        let row = Rect { x: r.x + d.px(12.), y: ly, width: r.width - d.px(24.), height: d.px(18.) };
+                        let ink = match note.level {
+                            "failure" => d.theme.status_label("error"),
+                            "warning" => d.theme.status_label("blocked"),
+                            _ => c.secondary,
+                        };
+                        let place = if note.line > 0 { format!("{}:{}", note.path, note.line) } else { note.path.clone() };
+                        let pw = d.wide(Style::Code, &place).min(row.width / 2);
+                        if shown(row) {
+                            d.icon(Rect { width: d.px(12.), ..row }, if note.level == "notice" { Icon::Dot } else { Icon::Warn }, 11., ink);
+                            d.text(Rect { x: row.x + d.px(18.), width: pw + 1, ..row }, &visible(&place), Style::Code, Align::Start, c.label);
+                            let first = note.message.lines().next().unwrap_or_default();
+                            d.text(Rect { x: row.x + d.px(28.) + pw, width: (row.width - pw - d.px(28.)).max(0), ..row }, &visible(first), Style::Note, Align::Start, ink);
+                        }
+                        let _ = writeln!(d.words, "pr note-{index}.{n} {row} {} {place} {}", note.level, visible(&note.message.replace('\n', "⏎")));
+                        ly += d.px(18.);
+                    }
+                    if !notes.is_empty() {
+                        ly += d.px(6.);
+                        if shown(r) {
+                            d.fill(Rect { x: r.x + d.px(12.), y: ly, width: r.width - d.px(24.), height: d.px(1.).max(1) }, 0., c.rule);
+                        }
+                        ly += d.px(4.);
+                    }
+                    for (n, line) in lines.iter().enumerate() {
+                        let at_y = ly + d.px(LOG_LINE) * n as i32;
+                        if at_y + d.px(LOG_LINE) < body.y || at_y > body.y + body.height {
+                            continue;
+                        }
+                        let error = line.starts_with("Error") || line.contains("FAILED") || line.contains("error:") || line.contains("error[");
+                        let ink = if error { d.theme.status_label("error") } else { c.secondary };
+                        d.text(Rect { x: r.x + d.px(12.), y: at_y, width: r.width - d.px(24.), height: d.px(LOG_LINE) }, &visible(&line.replace('\t', "    ")), Style::Mono, Align::Start, ink);
+                    }
+                    let _ = writeln!(d.words, "pr log-{index} {r} {} lines | {}", lines.len(), lines.last().copied().unwrap_or_default());
+                    y = r.y + r.height + d.px(8.);
+                }
+                Err((says, wrong)) => {
+                    let r = Rect { x: at.x + d.px(28.), y, width: at.width - d.px(28.), height: d.px(24.) };
+                    let ink = if wrong { d.theme.status_label("error") } else { c.tertiary };
+                    d.text(r, &says, Style::Note, Align::Start, ink);
+                    let _ = writeln!(d.words, "pr log-{index} {r} {says}");
+                    y = r.y + r.height + d.px(6.);
+                }
+            }
+        }
+        y
+    }
+
+    /// The threads and comments, and the field to write a comment in;
+    /// where they end, and the caret.
+    fn conversation_body(&self, d: &mut Draw<'_>, page: &Page, at: Rect, body: Rect) -> (i32, Option<Rect>) {
+        let c = d.theme.chrome;
+        let mut y = at.y;
+        let mut caret = None;
+        let now = now();
+        if let Some((says, wrong)) = &self.says {
+            y = d.sentence(Rect { y, ..at }, says, if *wrong { d.theme.status_label("error") } else { c.secondary }) + d.px(10.);
+            let _ = writeln!(d.words, "pr says {} {says}", Rect { y: at.y, height: y - at.y, ..at });
+        }
+        y = self.untold_notice(d, at, y);
+        let live = matches!(page.state, "open" | "draft");
+        let ground = tint(c.label, if d.theme.is_dark() { 0x08 } else { 0x06 });
+        // What it says of itself, or the fields that change it.
+        if let Some((title, words)) = &self.editing {
+            let top = y;
+            let inner = Rect { x: at.x + d.px(14.), y: y + d.px(12.), width: at.width - d.px(28.), height: 0 };
+            let mut fy = inner.y;
+            let label = |d: &mut Draw<'_>, y: i32, words: &str| d.text(Rect { y, height: d.px(18.), ..inner }, words, Style::Note, Align::Start, c.secondary);
+            let title_label = fy;
+            fy += d.px(22.);
+            let title_field = Rect { x: inner.x, y: fy, width: inner.width, height: d.px(34.) };
+            fy += title_field.height + d.px(12.);
+            let body_label = fy;
+            fy += d.px(22.);
+            let body_h = words.height(inner.width, d.scale).clamp(d.px(120.), d.px(320.));
+            let body_field = Rect { x: inner.x, y: fy, width: inner.width, height: body_h };
+            fy += body_h + d.px(12.);
+            let buttons = Rect { x: inner.x, y: fy, width: inner.width, height: d.px(BUTTON) };
+            fy += buttons.height + d.px(14.);
+            let card = Rect { x: at.x, y: top, width: at.width, height: fy - top };
+            d.fill(card, 10., ground);
+            label(d, title_label, "Title");
+            label(d, body_label, "Description, in Markdown");
+            for (spot, editor, rect, placeholder) in [(Spot::TitleField, title, title_field, "What it does, in a line"), (Spot::BodyField, words, body_field, "What it changes and why")] {
+                let well = d.field_frame(rect);
+                let focused = self.focus == Some(spot);
+                let at_caret = d.editor(editor, well, placeholder, focused, body);
+                if focused {
+                    caret = Some(at_caret);
+                }
+                d.hit(spot, rect);
+                let name = if spot == Spot::TitleField { "edit-title" } else { "edit-body" };
+                let _ = writeln!(d.words, "pr {name} {rect}{} text {}", if focused { " focus" } else { "" }, visible(&editor.field.value.replace('\n', "⏎")));
+            }
+            let saving = self.acting == Some(Spot::Save);
+            let ready = !title.field.value.trim().is_empty() && self.acting.is_none();
+            let save_w = d.wide(Style::Tab, "Save") + d.px(32.);
+            let save = Rect { x: buttons.x + buttons.width - save_w, width: save_w, ..buttons };
+            let cancel_w = d.wide(Style::Tab, "Cancel") + d.px(26.);
+            let cancel = Rect { x: save.x - d.px(8.) - cancel_w, width: cancel_w, ..buttons };
+            d.button(Spot::Unedit, cancel, "Cancel", Look::Quiet, !saving);
+            d.button(Spot::Save, save, if saving { "Saving…" } else { "Save" }, if ready { Look::Primary } else { Look::Plain }, ready);
+            let note = "⌘↩ saves it on GitHub.";
+            d.text(Rect { width: (cancel.x - buttons.x - d.px(8.)).max(0), ..buttons }, note, Style::Note, Align::Start, c.tertiary);
+            y = card.y + card.height + d.px(14.);
+        } else {
+            let top = y;
+            let inner = at.width - d.px(28.);
+            let x = at.x + d.px(14.);
+            let lines = if page.body.trim().is_empty() { Vec::new() } else { self.lines(page.body.trim(), Style::Quiet, inner, d.scale) };
+            let high = d.px(12. + 22. + 8.) + d.px(LINE) * lines.len().max(1) as i32 + d.px(12.);
+            let card = Rect { x: at.x, y: top, width: at.width, height: high };
+            let head = Rect { x, y: top + d.px(10.), width: inner, height: d.px(24.) };
+            let editable = live && (page.write || page.author == page.viewer && !page.viewer.is_empty());
+            let edit_w = d.wide(Style::Tab, "Edit") + d.px(22.);
+            let edit = Rect { x: head.x + head.width - edit_w + d.px(4.), width: edit_w, ..head };
+            if card.y + card.height >= body.y && card.y <= body.y + body.height {
+                d.fill(card, 10., ground);
+                let who = if page.author.is_empty() { "Its description".to_owned() } else { format!("{} wrote", page.author) };
+                d.text(Rect { width: head.width - edit_w - d.px(8.), ..head }, &who, Style::Tab, Align::Start, c.label);
+                if editable {
+                    d.button(Spot::Edit, edit, "Edit", Look::Quiet, self.acting.is_none());
+                }
+                if lines.is_empty() {
+                    d.text(Rect { x, y: head.y + d.px(30.), width: inner, height: d.px(LINE) }, "No description.", Style::Quiet, Align::Start, c.tertiary);
+                }
+                for (n, text) in lines.iter().enumerate() {
+                    let line = Rect { x, y: head.y + d.px(30.) + d.px(LINE) * n as i32, width: inner, height: d.px(LINE) };
+                    if line.y + line.height >= body.y && line.y <= body.y + body.height {
+                        d.text(line, &visible(text), Style::Quiet, Align::Start, c.secondary);
+                    }
+                }
+            } else if editable {
+                d.hit(Spot::Edit, edit);
+            }
+            let _ = writeln!(d.words, "pr description {card} {} lines | {}", lines.len(), visible(lines.first().map_or("", String::as_str)));
+            y = card.y + card.height + d.px(14.);
+        }
+        // Who reviews it, and who is asked.
+        {
+            let row = Rect { y, height: d.px(26.), ..at };
+            let label_w = d.wide(Style::Note, "Reviewers") + d.px(14.);
+            d.text(Rect { width: label_w, ..row }, "Reviewers", Style::Note, Align::Start, c.tertiary);
+            let mut x = row.x + label_w;
+            let mut line_y = row.y;
+            let mut said = String::new();
+            let room = at.x + at.width;
+            for (n, reviewer) in page.reviewers.iter().enumerate() {
+                let (word, ink) = match reviewer.state {
+                    "approved" => ("approved", d.theme.status_label("done")),
+                    "changes" => ("asks for changes", d.theme.status_label("error")),
+                    "requested" => ("asked", d.theme.status_label("blocked")),
+                    "dismissed" => ("dismissed", c.tertiary),
+                    _ => ("commented", c.secondary),
+                };
+                let text = format!("{} · {word}", reviewer.name);
+                let removable = live && page.write && reviewer.state == "requested" && page.people.contains(&reviewer.name);
+                let w = d.wide(Style::Note, &text) + d.px(20.) + if removable { d.px(18.) } else { 0 };
+                if x + w > room && x > row.x + label_w {
+                    (x, line_y) = (row.x + label_w, line_y + d.px(30.));
+                }
+                let chip = Rect { x, y: line_y, width: w, height: d.px(24.) };
+                d.fill(chip, 12., tint(ink, 0x1e));
+                d.text(Rect { x: chip.x + d.px(10.), width: w - d.px(20.), ..chip }, &visible(&text), Style::Note, Align::Start, ink);
+                if removable {
+                    let close = Rect { x: chip.x + chip.width - d.px(24.), width: d.px(20.), ..chip };
+                    d.icon(close, Icon::Close, 9., if d.lit(Spot::Unrequest(n)) { c.label } else { ink });
+                    d.hit(Spot::Unrequest(n), close);
+                    let _ = writeln!(d.words, "pr unrequest-{n} {close} {}", reviewer.name);
+                }
+                let _ = write!(said, " {}:{}", reviewer.name, reviewer.state);
+                x += w + d.px(6.);
+            }
+            if page.reviewers.is_empty() {
+                let none = "No one is asked yet.";
+                d.text(Rect { x, y: line_y, width: (room - x).max(0), height: d.px(24.) }, none, Style::Note, Align::Start, c.tertiary);
+                x += d.wide(Style::Note, none) + d.px(10.);
+            }
+            if live && page.write && !page.people.is_empty() {
+                let words = "Request Review";
+                let w = d.wide(Style::Tab, words) + d.px(22.);
+                if x + w > room {
+                    (x, line_y) = (row.x + label_w, line_y + d.px(30.));
+                }
+                let r = Rect { x, y: line_y - d.px(1.), width: w, height: d.px(26.) };
+                d.button(Spot::Request, r, words, Look::Quiet, self.acting.is_none());
+            }
+            let all = Rect { height: line_y + d.px(26.) - row.y, ..row };
+            let _ = writeln!(d.words, "pr reviewers {all}{said}");
+            y = line_y + d.px(26.) + d.px(16.);
+        }
+        let mut order: Vec<usize> = (0..page.threads.len()).collect();
+        order.sort_by_key(|&index| page.threads[index].resolved);
+        let inner = at.width - d.px(28.);
+        for index in order {
+            let thread = &page.threads[index];
+            let place = if thread.line > 0 { format!("{}:{}", thread.path, thread.line) } else { thread.path.clone() };
+            let whole = !thread.resolved || self.unfolded.contains(&thread.id);
+            let card_top = y;
+            if !whole {
+                let r = Rect { y, height: d.px(36.), ..at };
+                d.fill(r, 10., if d.lit(Spot::Fold(index)) { c.hover } else { ground });
+                d.icon(Rect { x: r.x + d.px(14.), width: d.px(14.), ..r }, Icon::Check, 12., c.tertiary);
+                let first = thread.comments.first().map(|comment| format!("{}: {}", comment.author, comment.body.lines().next().unwrap_or_default())).unwrap_or_default();
+                let text = format!("Resolved   {place}   {first}");
+                d.text(Rect { x: r.x + d.px(36.), width: r.width - d.px(50.), ..r }, &visible(&text), Style::Note, Align::Start, c.tertiary);
+                d.hit(Spot::Fold(index), r);
+                let _ = writeln!(d.words, "pr thread-{index} {r} resolved {place}");
+                y += r.height + d.px(10.);
+                continue;
+            }
+            // Its head: the file and line, and Resolve.
+            let mut inside = Vec::new();
+            let head_y = y + d.px(12.);
+            let x = at.x + d.px(14.);
+            let resolve_words = if thread.resolved { "Unresolve" } else { "Resolve" };
+            let rw = d.wide(Style::Tab, resolve_words) + d.px(22.);
+            let resolve = Rect { x: at.x + at.width - d.px(10.) - rw, y: head_y - d.px(2.), width: rw, height: d.px(26.) };
+            // Beside Resolve: GitHub, and the agent.
+            let site = Rect { x: resolve.x - d.px(6. + 26.), width: d.px(26.), ..resolve };
+            let hand = Rect { x: site.x - d.px(2. + 26.), width: d.px(26.), ..resolve };
+            let handy = live && !thread.resolved && self.agent.is_some();
+            let head = Rect { x, y: head_y, width: if handy { hand.x } else { site.x } - x - d.px(8.), height: d.px(22.) };
+            inside.push((head, place.clone(), thread.outdated));
+            y = head_y + d.px(30.);
+            // Its comments.
+            let mut said = Vec::new();
+            for comment in &thread.comments {
+                let lines = self.lines(&comment.body, Style::Quiet, inner, d.scale);
+                said.push((y, comment, lines.clone()));
+                y += d.px(20.) + d.px(LINE) * lines.len().max(1) as i32 + d.px(10.);
+            }
+            // Its reply.
+            let field_w = inner - d.px(90.);
+            let editor = self.replies.get(&thread.id);
+            let field_h = editor.map_or(d.px(34.), |editor| editor.height(field_w, d.scale)).clamp(d.px(34.), d.px(160.));
+            let field = Rect { x, y, width: field_w, height: field_h };
+            y += field_h + d.px(14.);
+            let card = Rect { x: at.x, y: card_top, width: at.width, height: y - card_top };
+            if card.y + card.height >= body.y && card.y <= body.y + body.height {
+                d.fill(card, 10., ground);
+                for (head, place, outdated) in &inside {
+                    d.icon(Rect { width: d.px(14.), ..*head }, Icon::File, 13., c.secondary);
+                    let pw = d.wide(Style::Code, place).min(head.width - d.px(100.));
+                    d.text(Rect { x: head.x + d.px(22.), width: pw + 1, ..*head }, &visible(place), Style::Code, Align::Start, c.label);
+                    if *outdated {
+                        let tag = Rect { x: head.x + d.px(30.) + pw, y: head.y + d.px(2.), width: d.wide(Style::Age, "Outdated") + d.px(12.), height: d.px(18.) };
+                        d.fill(tag, 5., tint(d.theme.status_label("blocked"), 0x26));
+                        d.text(tag, "Outdated", Style::Age, Align::Center, d.theme.status_label("blocked"));
+                    }
+                }
+                d.button(Spot::Resolve(index), resolve, if self.acting == Some(Spot::Resolve(index)) { "Working…" } else { resolve_words }, Look::Plain, self.acting.is_none());
+                for (spot, rect, icon) in [(Spot::ThreadSite(index), site, Icon::Browser), (Spot::Hand(index), hand, Icon::Agent)] {
+                    if spot == Spot::Hand(index) && !handy {
+                        continue;
+                    }
+                    if d.lit(spot) {
+                        d.fill(rect, 7., c.hover);
+                    }
+                    d.icon(rect, icon, 13., if d.lit(spot) { c.label } else { c.secondary });
+                }
+                for (cy, comment, lines) in &said {
+                    self.comment_marks(d, comment, lines, Rect { x, y: *cy, width: inner, height: 0 }, now, page);
+                }
+                let r = d.field_frame(field);
+                let blank;
+                let editor = match editor {
+                    Some(editor) => editor,
+                    None => {
+                        blank = Editor::commit(String::new());
+                        &blank
+                    }
+                };
+                let focused = self.focus == Some(Spot::Field(index));
+                let at_caret = d.editor(editor, r, "Write a reply", focused, body);
+                if focused {
+                    caret = Some(at_caret);
+                }
+                let text = self.reply_text(index);
+                let ready = !text.trim().is_empty() && self.acting.is_none();
+                let send = Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) };
+                d.button(Spot::Reply(index), send, if self.acting == Some(Spot::Reply(index)) { "Sending…" } else { "Reply" }, if ready { Look::Primary } else { Look::Plain }, ready);
+            }
+            d.hit(Spot::Field(index), field);
+            d.hit(Spot::Resolve(index), resolve);
+            d.hit(Spot::ThreadSite(index), site);
+            let _ = writeln!(d.words, "pr thread-site-{index} {site}");
+            if handy {
+                d.hit(Spot::Hand(index), hand);
+                let _ = writeln!(d.words, "pr hand-{index} {hand}");
+            }
+            let _ = writeln!(d.words, "pr thread-{index} {card} {} {place}{}", if thread.resolved { "resolved" } else { "open" }, if thread.outdated { " outdated" } else { "" });
+            for (n, (cy, comment, _)) in said.iter().enumerate() {
+                let _ = writeln!(d.words, "pr said-{index}.{n} {} {}: {}", Rect { x, y: *cy, width: inner, height: d.px(20.) }, comment.author, visible(&comment.body.replace('\n', "⏎")));
+            }
+            let _ = writeln!(d.words, "pr resolve-{index} {resolve} {resolve_words}");
+            let reply = self.replies.get(&thread.id);
+            let _ = writeln!(d.words, "pr reply-{index} {field}{} text {}", if self.focus == Some(Spot::Field(index)) { " focus" } else { "" }, reply.map_or_else(String::new, |editor| visible(&editor.field.value.replace('\n', "⏎"))));
+            let _ = writeln!(d.words, "pr send-{index} {} Reply{}", Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) }, if self.reply_text(index).trim().is_empty() { " off" } else { "" });
+            d.hit(Spot::Reply(index), Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) });
+            y += d.px(12.);
+        }
+        // What was said of the whole.
+        let others: Vec<_> = page.comments.iter().filter(|comment| !comment.body.trim().is_empty() || comment.kind != "comment").collect();
+        if !others.is_empty() {
+            if !page.threads.is_empty() {
+                y += d.px(6.);
+            }
+            let r = Rect { y, height: d.px(20.), ..at };
+            d.text(r, "On the whole", Style::Note, Align::Start, c.tertiary);
+            y += d.px(28.);
+            for (n, comment) in others.iter().enumerate() {
+                let lines = if comment.body.trim().is_empty() { Vec::new() } else { self.lines(&comment.body, Style::Quiet, at.width, d.scale) };
+                let top = y;
+                if y + d.px(200.) >= body.y && y <= body.y + body.height {
+                    self.comment_marks(d, comment, &lines, Rect { y, ..at }, now, page);
+                }
+                y += d.px(20.) + d.px(LINE) * lines.len() as i32 + d.px(14.);
+                let _ = writeln!(d.words, "pr comment-{n} {} {} {}: {}", Rect { y: top, height: y - top, ..at }, comment.kind, comment.author, visible(&comment.body.replace('\n', "⏎")));
+                // A rule between them.
+                if n + 1 < others.len() {
+                    d.fill(Rect { y: y - d.px(8.), height: d.px(1.).max(1), ..at }, 0., c.rule);
+                }
+            }
+        }
+        if page.threads.is_empty() && others.is_empty() {
+            let r = Rect { y, height: d.px(22.), ..at };
+            d.text(r, "No one has commented yet.", Style::Quiet, Align::Start, c.tertiary);
+            let _ = writeln!(d.words, "pr empty {r} No one has commented yet.");
+            y += d.px(34.);
+        }
+        // A comment of one's own.
+        if matches!(page.state, "open" | "draft") || !self.comment.field.value.is_empty() {
+            y += d.px(4.);
+            let field_w = at.width - d.px(108.);
+            let field_h = self.comment.height(field_w, d.scale).clamp(d.px(38.), d.px(200.));
+            let field = Rect { x: at.x, y, width: field_w, height: field_h };
+            let send = Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(100.), height: d.px(34.) };
+            if field.y + field.height >= body.y && field.y <= body.y + body.height {
+                let r = d.field_frame(field);
+                let focused = self.focus == Some(Spot::CommentField);
+                let at_caret = d.editor(&self.comment, r, "Write a comment", focused, body);
+                if focused {
+                    caret = Some(at_caret);
+                }
+                let ready = !self.comment.field.value.trim().is_empty() && self.acting.is_none();
+                d.button(Spot::Comment, send, if self.acting == Some(Spot::Comment) { "Sending…" } else { "Comment" }, if ready { Look::Primary } else { Look::Plain }, ready);
+            }
+            d.hit(Spot::CommentField, field);
+            d.hit(Spot::Comment, send);
+            let _ = writeln!(d.words, "pr comment-field {field}{} text {}", if self.focus == Some(Spot::CommentField) { " focus" } else { "" }, visible(&self.comment.field.value.replace('\n', "⏎")));
+            let _ = writeln!(d.words, "pr comment-send {send} Comment{}", if self.comment.field.value.trim().is_empty() { " off" } else { "" });
+            y = field.y + field.height;
+        }
+        (y, caret)
+    }
+
+    /// A comment: who, how and when, and its words.
+    fn comment_marks(&self, d: &mut Draw<'_>, comment: &crate::projects::host::Comment, lines: &[String], at: Rect, now: u64, page: &Page) {
+        let c = d.theme.chrome;
+        let line = Rect { y: at.y, height: d.px(20.), ..at };
+        let name = if comment.author == page.viewer && !page.viewer.is_empty() { format!("{} (you)", comment.author) } else { comment.author.clone() };
+        let nw = d.wide(Style::Tab, &name);
+        d.text(Rect { width: nw + 1, ..line }, &name, Style::Tab, Align::Start, c.label);
+        let mut x = at.x + nw + d.px(10.);
+        let kind = match comment.kind {
+            "approved" => Some(("Approved", d.theme.status_label("done"))),
+            "changes" => Some(("Asks for changes", d.theme.status_label("error"))),
+            "dismissed" => Some(("Dismissed", c.tertiary)),
+            _ => None,
+        };
+        if let Some((word, ink)) = kind {
+            let tag = Rect { x, y: line.y + d.px(1.), width: d.wide(Style::Age, word) + d.px(12.), height: d.px(18.) };
+            d.fill(tag, 5., tint(ink, 0x24));
+            d.text(tag, word, Style::Age, Align::Center, ink);
+            x = tag.x + tag.width + d.px(10.);
+        }
+        if comment.at > 0 {
+            let age = super::shipping::age(now, comment.at);
+            d.text(Rect { x, width: d.wide(Style::Age, &age) + 1, ..line }, &age, Style::Age, Align::Start, c.tertiary);
+        }
+        for (n, text) in lines.iter().enumerate() {
+            let r = Rect { x: at.x, y: at.y + d.px(22.) + d.px(LINE) * n as i32, width: at.width, height: d.px(LINE) };
+            d.text(r, &visible(text), Style::Quiet, Align::Start, c.secondary);
+        }
+    }
+
+    /// Draws it over the window, and tells where the caret is.
+    pub fn draw(&self, step: u8, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let scene = self.scene(size, scale, theme, step);
+        marks.extend(scene.marks);
+        scene.caret
+    }
+
+    pub fn describe(&self, size: (usize, usize), scale: f64, theme: &Theme) -> String {
+        self.scene(size, scale, theme, 0).words
+    }
+}
+
+/// What the page is drawn with as it is laid out.
+struct Draw<'t> {
+    marks: Vec<Mark<'static>>,
+    hits: Vec<(Spot, Rect)>,
+    words: String,
+    scale: f64,
+    theme: &'t Theme,
+    hover: Option<Spot>,
+    held: Option<Spot>,
+}
+
+impl Draw<'_> {
+    fn px(&self, n: f64) -> i32 {
+        (n * self.scale).round() as i32
+    }
+
+    fn wide(&self, style: Style, text: &str) -> i32 {
+        (style.wide(text) * self.scale).ceil() as i32
+    }
+
+    fn fill(&mut self, r: Rect, radius: f64, color: [u8; 4]) {
+        self.marks.push(super::card::filled(r, radius, self.scale, color));
+    }
+
+    fn text(&mut self, r: Rect, text: &str, style: Style, align: Align, ink: Rgb) {
+        Paint { marks: &mut self.marks, scale: self.scale }.text(r, text, style, align, ink);
+    }
+
+    fn icon(&mut self, r: Rect, icon: Icon, points: f64, ink: Rgb) {
+        Paint { marks: &mut self.marks, scale: self.scale }.sized(r, icon, points, ink);
+    }
+
+    fn hit(&mut self, spot: Spot, r: Rect) {
+        self.hits.push((spot, r));
+    }
+
+    fn lit(&self, spot: Spot) -> bool {
+        self.hover == Some(spot) || self.held == Some(spot)
+    }
+
+    /// A sentence in as many lines as it takes: where they end.
+    fn sentence(&mut self, at: Rect, words: &str, ink: Rgb) -> i32 {
+        let room = f64::from(at.width.max(1)) / self.scale;
+        let text = visible(words);
+        let mut y = at.y;
+        for range in wrap(&text, room, |part| Style::Note.wide(part)) {
+            self.text(Rect { y, height: self.px(18.), ..at }, text.get(range).unwrap_or_default(), Style::Note, Align::Start, ink);
+            y += self.px(18.);
+        }
+        y
+    }
+
+    /// A field, kept within the body that scrolls: where its caret is.
+    fn editor(&mut self, editor: &Editor, r: Rect, placeholder: &str, focused: bool, body: Rect) -> Rect {
+        let from = self.marks.len();
+        let caret = editor.draw_focused(&mut Paint { marks: &mut self.marks, scale: self.scale }, r, self.theme, placeholder, focused);
+        for mark in &mut self.marks[from..] {
+            if let Mark::Clip(clip) = mark {
+                *clip = Some(clip.map_or(body, |clip| within(clip, body)));
+            }
+        }
+        caret
+    }
+
+    /// The well a field is written in: its edge, and the room inside.
+    fn field_frame(&mut self, r: Rect) -> Rect {
+        let c = self.theme.chrome;
+        let well = if self.theme.is_dark() { tint(c.window, 0xff) } else { tint(c.card, 0xff) };
+        self.fill(r, 9., c.edge);
+        let inner = Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 };
+        self.fill(inner, 8., well);
+        r
+    }
+
+    fn button(&mut self, spot: Spot, r: Rect, words: &str, look: Look, usable: bool) {
+        let c = self.theme.chrome;
+        let lit = usable && self.lit(spot);
+        let white = [0xff, 0xff, 0xff];
+        let (ground, ink, style) = match look {
+            _ if !usable => (Some(tint(c.label, 0x10)), c.tertiary, Style::Tab),
+            Look::Plain => (Some(if lit { c.tab } else { c.tile }), c.label, Style::Tab),
+            Look::Primary => (Some(tint(self.theme.accent(), if lit { 0xe0 } else { 0xff })), white, Style::Tab),
+            Look::Danger => (Some(tint(c.status[4], if lit { 0xe0 } else { 0xff })), white, Style::Tab),
+            Look::Quiet => (lit.then_some(c.hover), if lit { c.label } else { c.secondary }, Style::Tab),
+        };
+        if let Some(ground) = ground {
+            self.fill(r, 8., ground);
+        }
+        if !words.is_empty() {
+            self.text(r, words, style, Align::Center, ink);
+        }
+        if usable {
+            self.hit(spot, r);
+        }
+        let name = match spot {
+            Spot::Merge => "merge",
+            Spot::Methods => return,
+            Spot::Auto => "auto",
+            Spot::AutoOff => "auto-off",
+            Spot::Ready => "ready",
+            Spot::Shut => "shut",
+            Spot::Reopen => "reopen",
+            Spot::Disarm => "cancel",
+            Spot::Dequeue => "unqueue",
+            Spot::DeleteBranch => "delete-branch",
+            Spot::Enqueue => "queue",
+            Spot::Update => "update",
+            Spot::Rerun(true) => "rerun-failed",
+            Spot::Rerun(false) => "rerun-all",
+            Spot::Save => "save",
+            Spot::Unedit => "unedit",
+            Spot::Edit => "edit",
+            Spot::Request => "request",
+            Spot::Comment | Spot::Reply(_) | Spot::Resolve(_) | Spot::Fix | Spot::Answer | Spot::Conflicts | Spot::Hand(_) | Spot::ThreadSite(_) | Spot::Unrequest(_) | Spot::CopyLog(_) | Spot::LogSite(_) | Spot::More => return,
+            _ => "button",
+        };
+        let _ = writeln!(self.words, "pr {name} {r} {words}{}", if usable { "" } else { " off" });
+    }
+}
+
+/// The part of `r` inside `by`.
+fn within(r: Rect, by: Rect) -> Rect {
+    let (x, y) = (r.x.max(by.x), r.y.max(by.y));
+    let (right, bottom) = ((r.x + r.width).min(by.x + by.width), (r.y + r.height).min(by.y + by.height));
+    Rect { x, y, width: (right - x).max(0), height: (bottom - y).max(0) }
+}
+
+fn state_ink(state: &str, theme: &Theme) -> Rgb {
+    match state {
+        "merged" => MERGED,
+        "closed" => theme.status_label("error"),
+        "draft" => theme.chrome.secondary,
+        _ => theme.status_label("done"),
+    }
+}
+
+/// What dims the window under the page, as under the Agents page.
+fn scrim(theme: &Theme) -> [u8; 4] {
+    match (theme.is_dark(), theme.background == [0, 0, 0]) {
+        (true, true) => [0, 0, 0, 0x9e],
+        (true, false) => [10, 11, 14, 0x8c],
+        (false, _) => [40, 46, 60, 0x47],
+    }
+}
+
+/// The sheet: its shadow, a hairline edge, and its face.
+fn frame(sheet: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+    let px = |points: f64| (points * scale).round() as i32;
+    let far = if theme.is_dark() { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };
+    marks.push(Mark::Shadow { x: sheet.x, y: sheet.y + px(18.), width: sheet.width.max(0) as u16, height: sheet.height.max(0) as u16, radius: px(RADIUS) as u16, soft: px(60.) as u16, color: far });
+    let ring = px(0.5).max(1);
+    marks.push(super::card::filled(Rect { x: sheet.x - ring, y: sheet.y - ring, width: sheet.width + 2 * ring, height: sheet.height + 2 * ring }, RADIUS + 0.5, scale, theme.chrome.edge));
+    marks.push(super::card::filled(sheet, RADIUS, scale, tint(theme.chrome.card, 0xff)));
+}

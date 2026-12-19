@@ -98,9 +98,10 @@ in Moonship, in your default browser, or copy its address. Discovery uses
 
 ## What an agent can do
 
-**Every program in a Moonship Terminal can use every page,** with the same
-Chromium profile as you: signed-in sites, cookies and what forms hold. Keep
-private browsing in another browser.
+**Every program in a Moonship Terminal can use every page,** in the browser
+profile the page is in: its signed-in sites, cookies and what forms hold. On
+macOS a page an agent opens goes in the profile of its Terminal's project,
+else in the one new pages open in; on Linux every page shares one profile.
 
 ```sh
 page=$(moonship browser open http://localhost:3000/)
@@ -110,6 +111,10 @@ moonship browser screenshot "$page" ./page.png
 moonship browser list
 ```
 
+- `browser open --profile <name> <url>` opens the page in another profile,
+  by its name or id; `browser profiles` lists them as JSON rows of `id`,
+  `name` and `default` (where new pages open). `browser list` gives each
+  page's `profile`. Both are of macOS.
 - `browser open` puts the page beside the agent's own Terminal when both
   keep 480 points and no page stands there yet; else it opens a tab after
   the agent's, behind. It never takes the keyboard. `open --background`
@@ -124,7 +129,11 @@ moonship browser list
   page another Terminal opened.
 - `browser show <page>` brings a page in front.
 - `browser picked`, `browser feedback` and `browser attachment` read what
-  you pointed at or shared. `browser record <page> start` and `stop
+  you pointed at or shared. On macOS, `browser elements <page>` reads the
+  elements you pointed at one after another and have not sent yet: each
+  with its `selector`, `tag`, `text`, `html` (values and secrets left
+  out), `styles` that are not defaults, `rect`, `role`, `name`, `note` and
+  the `picture` file cut from the page. `browser record <page> start` and `stop
   <path>` record a page that is shown. Pressing Stop Recording yourself
   ends an agent's recording without a file.
 

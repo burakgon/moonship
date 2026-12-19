@@ -364,9 +364,8 @@ internal fun Fleet.again(item: Starting) {
 @Composable
 internal fun StartSheet(fleet: Fleet, form: StartForm) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val card = ink.card
-    ModalBottomSheet(onDismissRequest = { if (fleet.panel === form) fleet.back() }, sheetState = sheet, containerColor = card,
-        contentColor = ink.text, sheetMaxWidth = 560.dp, modifier = Modifier.testTag("new-workspace-sheet")) {
+    ModalBottomSheet(onDismissRequest = { if (fleet.panel === form) fleet.back() }, sheetState = sheet, containerColor = ink.sheet,
+        contentColor = ink.text, sheetMaxWidth = 560.dp, modifier = Modifier.sheetEdge().testTag("new-workspace-sheet")) {
         Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()) {
             if (form.picking) BranchList(form) else Form(fleet, form)
         }

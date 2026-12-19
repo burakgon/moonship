@@ -107,6 +107,19 @@ struct Directory {
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
     last_start: Option<super::new_tab::LastStart>,
+    actions: Option<HashMap<String, super::actions::Actions>>,
+    pulls: bool,
+    marks: HashMap<String, Mark>,
+    missing: HashSet<String>,
+}
+
+/// The colour and the letters a project chose for its tile, by its folder:
+/// since 0.29.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mark {
+    /// One of the Sidebar's hues.
+    pub hue: Option<usize>,
+    pub letters: String,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -199,9 +212,24 @@ fn decode(body: &str) -> Option<Directory> {
     if list.len() > 1024 {
         return None;
     }
+    let mut marks = HashMap::new();
+    let mut missing = HashSet::new();
     let mut workspaces = list
         .iter()
         .map(|v| {
+            // Since 0.29: a folder that is not there any more.
+            if v.get("missing").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true")
+                && let Some(root) = text(v, "root")
+            {
+                missing.insert(root);
+            }
+            if let Some(root) = text(v, "root")
+                && (v.get("color").is_some() || v.get("mark").is_some())
+            {
+                let hue = text(v, "color").and_then(|color| crate::projects::settings::COLORS.iter().position(|known| *known == color));
+                let letters = text(v, "mark").filter(|mark| vt::graphemes(mark).count() <= 2 && !mark.chars().any(char::is_control)).unwrap_or_default();
+                marks.insert(root, Mark { hue, letters });
+            }
             let id = text(v, "id")?;
             if id.is_empty() || !ids.insert(id.clone()) {
                 return None;
@@ -275,7 +303,13 @@ fn decode(body: &str) -> Option<Directory> {
         versions: says("agentVersions"),
         // Since 0.27: what each project was last started with.
         last_start: super::new_tab::LastStart::read(&root),
+        // Since 0.29: each project's actions, on the row of its own folder.
+        actions: says("actions").then(|| list.iter().filter_map(|v| super::actions::of_row(body, v)).collect()),
+        // Since 0.29: its workspaces' pull requests, and a writer.
+        pulls: says("pullRequests"),
         agents,
+        marks,
+        missing,
     })
 }
 
@@ -373,6 +407,12 @@ pub struct Projects {
     /// What each project, and the computer, was last started with: since
     /// 0.27.
     pub last_start: Option<super::new_tab::LastStart>,
+    /// Each project's actions, by its folder: none from a computer of
+    /// before 0.29, which has none.
+    pub actions: Option<HashMap<String, super::actions::Actions>>,
+    /// The computer shows its workspaces' pull requests, and has an agent
+    /// write a commit message or a pull request: since 0.29.
+    pub pulls: bool,
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
     own: HashMap<u32, Own>,
@@ -386,6 +426,10 @@ pub struct Projects {
     pub ready: bool,
     pub generation: u64,
     pub agents: Vec<String>,
+    /// The colour and letters of each project that chose them: since 0.29.
+    pub marks: HashMap<String, Mark>,
+    /// The projects whose folder is not there any more: since 0.29.
+    pub missing: HashSet<String>,
     requested: bool,
     pending: Option<mpsc::Receiver<Result<Directory, String>>>,
 }
@@ -668,10 +712,14 @@ impl Projects {
                         self.conversations = rows.conversations;
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
+                        self.pulls = rows.pulls;
                         self.told_starts(rows.last_start);
+                        self.actions = rows.actions;
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;
                         self.named_workspaces = rows.named_workspaces;
+                        self.marks = rows.marks;
+                        self.missing = rows.missing;
                         self.ready = true;
                         self.error = None;
                         self.workspaces = rows.workspaces;
@@ -739,7 +787,7 @@ mod tests {
     #[test]
     fn a_profile_the_window_started_is_its_projects_last_until_a_listing_asked_for_after_it_tells_what_the_computer_knows() {
         use super::super::new_tab::LastStart;
-        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], places: Vec::new() });
+        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], ..LastStart::default() });
         let last = |projects: &Projects| {
             let last = projects.last_start.as_ref().unwrap();
             (last.of_project("/code/orbit").unwrap().to_owned(), last.computer.clone().unwrap())

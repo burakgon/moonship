@@ -203,6 +203,11 @@ pub fn children(pid: Pid) -> Vec<Pid> {
         .collect()
 }
 
+/// The parent of process `pid`, whoever's it is.
+pub fn parent(pid: Pid) -> Option<Pid> {
+    since_boot(pid).map(|process| process.parent)
+}
+
 pub fn process(pid: Pid) -> Option<Process> {
     let mut process = since_boot(pid)?;
     // A PID and time since boot can recur on the next boot. Include when
@@ -707,4 +712,14 @@ pub fn account_home() -> Option<std::path::PathBuf> {
     // SAFETY: a string the call ended with a nul inside `buffer`.
     let dir = unsafe { CStr::from_ptr(dir) };
     Some(std::path::PathBuf::from(OsStr::from_bytes(dir.to_bytes())))
+}
+
+/// A folder is cloned whole on APFS alone: `cp --reflink` does it here.
+pub fn clone_tree(_: &std::path::Path, _: &std::path::Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Whether the disk shares blocks between copies is asked of `cp` here.
+pub fn copies_cheaply(_: &std::path::Path) -> bool {
+    false
 }

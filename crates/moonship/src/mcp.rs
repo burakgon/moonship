@@ -19,8 +19,8 @@ Launch this command from your agent's local MCP configuration.
 It communicates over standard input and output only. Outside a live
 Moonship Terminal only the capability guide is available. In a Terminal,
 a client can start installed agents and manage its own conversations.
-Use --browser only when you trust the client with pages in the shared
-Chromium profile. It grants access to this Terminal's pages.
+Use --browser only when you trust the client with Moonship's pages and
+their signed-in sites. It grants access to this Terminal's pages.
 Use --review to share this local project’s Git changes, patches, recent
 history and worktree list. Both options are off by default.
 Run moonship capabilities for the complete guide.";

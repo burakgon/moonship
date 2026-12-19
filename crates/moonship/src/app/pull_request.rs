@@ -15,6 +15,7 @@ use super::{
     sidebar::{Bar, Rect},
     text_field::visible,
     theme::Theme,
+    writer::{self, Button, Kind, Writer, Writing, Written},
 };
 use crate::projects::{CHANGED, CHECK, UNSURE};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
@@ -63,6 +64,8 @@ enum Part {
     Body,
     Draft,
     Open,
+    /// The agent's button in the title's corner.
+    Write,
 }
 
 pub enum Outcome {
@@ -95,6 +98,10 @@ pub struct PullRequest {
     focus: Part,
     hover: Option<Part>,
     held: Option<Part>,
+    /// Who writes the title and description where an agent can, as the
+    /// window finds it, and while it writes.
+    pub writer: Option<Writer>,
+    writing: Option<Writing>,
 }
 
 const PAD: f64 = 18.;
@@ -120,6 +127,9 @@ struct Form {
     draft: Rect,
     open: Rect,
     note: Option<Rect>,
+    /// The agent's button, and the room of the title's text beside it.
+    write: Option<Rect>,
+    words: Rect,
 }
 
 /// What a computer answers to the question for the form, or to a yes to it.
@@ -198,6 +208,8 @@ impl PullRequest {
             focus: Part::Title,
             hover: None,
             held: None,
+            writer: None,
+            writing: None,
         };
         card.start(view, false);
         card
@@ -238,8 +250,63 @@ impl PullRequest {
         }
     }
 
+    /// The agent's button as it stands now.
+    fn button(&self) -> Option<Button> {
+        let writer = self.writer.as_ref()?;
+        Some(Button { by: writer.title.clone(), writing: self.writing.is_some() })
+    }
+
+    /// Why the agent is not to write now, if so: the person's own words
+    /// are never written over.
+    fn why_not_write(&self) -> Option<&'static str> {
+        let own = |(written, editor): (bool, &Editor)| written && !editor.field.value.trim().is_empty();
+        if self.opening() {
+            Some("It is on its way to GitHub.")
+        } else if own((self.written.0, &self.title)) || own((self.written.1, &self.body)) {
+            Some("Your words stay: empty the title and description to have them written anew.")
+        } else {
+            None
+        }
+    }
+
+    /// The agent's button was pressed: it writes, or stops writing.
+    fn write_with_agent(&mut self, view: View) {
+        if let Some(writing) = &self.writing {
+            writing.stop();
+            return;
+        }
+        if self.why_not_write().is_some() {
+            return;
+        }
+        let Some(writer) = self.writer.clone() else { return };
+        self.says = None;
+        self.writing = Writing::start(view, self.connection.clone(), self.id.clone(), Kind::Pull, &writer, Vec::new());
+        if self.writing.is_none() {
+            self.says = Some("This computer has no room for another task right now.".into());
+        }
+    }
+
+    /// Takes what the agent wrote: the person's to correct from then on.
+    fn take_written(&mut self, view: View) {
+        let Some(written) = self.writing.as_ref().and_then(Writing::poll) else { return };
+        self.writing = None;
+        view.request_frame();
+        match written {
+            Ok(Written::Pull { title, body }) => {
+                self.title = Editor::title(title);
+                self.body = Editor::body(body);
+                self.body.field.set_cursor(0, false);
+                self.written = (true, true);
+                self.focus = Part::Title;
+            }
+            Ok(Written::Message(_)) => {}
+            Err(reason) => self.says = Some(reason),
+        }
+    }
+
     /// Takes what the computer answered. The pull request, once it is open.
     pub fn wake(&mut self, view: View) -> Option<Result<Pull, String>> {
+        self.take_written(view);
         let job = self.job.as_ref()?;
         let answer = match job.answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => {
@@ -300,6 +367,11 @@ impl PullRequest {
 
     /// It takes long enough for an arc to turn.
     pub fn turns(&self) -> bool {
+        self.writing.is_some() || self.waits()
+    }
+
+    /// Its computer takes long enough to open it for the button's arc to turn.
+    fn waits(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.opens || job.since.elapsed() >= PATIENCE)
     }
 
@@ -348,7 +420,8 @@ impl PullRequest {
         let draft = chip(base.x + base.width + gap, widths[2]);
         let open = Rect { x: x + (wide - open).max(0), y: last, width: open.min(wide), height: px(HIGH) };
         let note = (note > 0).then(|| Rect { x: x + px(4.), y: open.y + open.height + px(8.), width: wide - px(8.), height: px(18.) });
-        Form { card, title, rule, body, repo, base, draft, open, note }
+        let (words, write) = writer::corner(title, scale, self.button().as_ref());
+        Form { card, title, rule, body, repo, base, draft, open, note, write, words }
     }
 
     fn into(&self) -> String {
@@ -356,16 +429,19 @@ impl PullRequest {
     }
 
     fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
-        let parts = [(Part::Draft, form.draft), (Part::Open, form.open), (Part::Title, form.title), (Part::Body, form.body)];
+        if form.write.is_some_and(|rect| rect.contains(x, y)) {
+            return Some(Part::Write);
+        }
+        let parts = [(Part::Draft, form.draft), (Part::Open, form.open), (Part::Title, form.words), (Part::Body, form.body)];
         parts.into_iter().find(|(_, rect)| rect.contains(x, y)).map(|(part, _)| part)
     }
 
     /// The field that is written in, and where it is.
     fn field(&mut self, form: &Form) -> Option<(&mut Editor, Rect)> {
         match self.focus {
-            Part::Title => Some((&mut self.title, form.title)),
+            Part::Title => Some((&mut self.title, form.words)),
             Part::Body => Some((&mut self.body, form.body)),
-            Part::Draft | Part::Open => None,
+            Part::Draft | Part::Open | Part::Write => None,
         }
     }
 
@@ -373,15 +449,15 @@ impl PullRequest {
         match self.focus {
             Part::Title => self.title.select_all(),
             Part::Body => self.body.select_all(),
-            Part::Draft | Part::Open => {}
+            Part::Draft | Part::Open | Part::Write => {}
         }
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let form = self.form(size, scale);
-        // What is sent is no more to change.
-        let frozen = self.opening();
+        // What is sent is no more to change, nor what the agent writes.
+        let frozen = self.opening() || self.writing.is_some();
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, &form, scale, frozen),
             Event::Text(words) | Event::Paste(words) if !frozen => self.write(words),
@@ -397,11 +473,12 @@ impl PullRequest {
                 }
             }
             Event::Scroll(scroll) if form.body.contains(scroll.x, scroll.y) => self.body.scroll(scroll.dy, scroll.precise, form.body, scale),
-            Event::Scroll(scroll) if form.title.contains(scroll.x, scroll.y) => self.title.scroll(scroll.dy, scroll.precise, form.title, scale),
+            Event::Scroll(scroll) if form.words.contains(scroll.x, scroll.y) => self.title.scroll(scroll.dy, scroll.precise, form.words, scale),
             Event::Left => (self.hover, self.held) = (None, None),
             Event::Mouse(mouse) => {
-                for (part, editor, rect) in [(Part::Title, &mut self.title, form.title), (Part::Body, &mut self.body, form.body)] {
-                    if editor.mouse(mouse, rect, scale) {
+                let over_button = form.write.is_some_and(|rect| rect.contains(mouse.x, mouse.y));
+                for (part, editor, rect) in [(Part::Title, &mut self.title, form.words), (Part::Body, &mut self.body, form.body)] {
+                    if !over_button && !frozen && editor.mouse(mouse, rect, scale) {
                         self.focus = part;
                         return Outcome::Stay;
                     }
@@ -415,8 +492,9 @@ impl PullRequest {
                             None => Pointer::Arrow,
                         });
                         let said = [(form.repo, format!("github.com/{}", self.way.repo)), (form.base, format!("{} into {}", self.way.branch, self.way.base))];
-                        let tip = said.iter().find(|(rect, _)| rect.contains(mouse.x, mouse.y)).map(|(_, says)| says.as_str());
-                        view.tool_tip(tip.or((part == Some(Part::Draft)).then_some("Not ready for a review yet")));
+                        let tip = said.iter().find(|(rect, _)| rect.contains(mouse.x, mouse.y)).map(|(_, says)| says.clone());
+                        let writes = (part == Some(Part::Write)).then(|| self.button().map(|button| writer::tip(&button, Kind::Pull, self.why_not_write()))).flatten();
+                        view.tool_tip(tip.or(writes).as_deref().or((part == Some(Part::Draft)).then_some("Not ready for a review yet")));
                         self.hover = part;
                     }
                     MouseKind::Down if mouse.button == 0 => {
@@ -445,11 +523,12 @@ impl PullRequest {
                 self.draft = !self.draft;
                 self.focus = Part::Draft;
             }
-            Part::Open if self.ready() => {
+            Part::Open if self.ready() && self.writing.is_none() => {
                 // Without a title there is only the form to ask for again.
                 let opens = !self.title.field.value.trim().is_empty();
                 self.start(view, opens);
             }
+            Part::Write => self.write_with_agent(view),
             _ => {}
         }
     }
@@ -458,7 +537,7 @@ impl PullRequest {
         let (editor, written, most) = match self.focus {
             Part::Title => (&mut self.title, &mut self.written.0, "A title holds up to 512 characters."),
             Part::Body => (&mut self.body, &mut self.written.1, "A description holds up to 24 KB."),
-            Part::Draft | Part::Open => return,
+            Part::Draft | Part::Open | Part::Write => return,
         };
         let one = words.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
         let fits = editor.insert(if self.focus == Part::Title && words.contains(['\n', '\r']) { &one } else { words });
@@ -472,6 +551,13 @@ impl PullRequest {
         let enter = matches!(key.code, 0x24 | 0x4c);
         if !key.composing {
             match key.code {
+                // Esc stops the agent first, and closes the card after.
+                0x35 if self.writing.is_some() => {
+                    if !key.repeat {
+                        self.write_with_agent(view);
+                    }
+                    return Outcome::Stay;
+                }
                 0x35 => return if key.repeat { Outcome::Stay } else { Outcome::Close },
                 _ if enter && primary => {
                     if !key.repeat {
@@ -480,10 +566,13 @@ impl PullRequest {
                     return Outcome::Stay;
                 }
                 0x30 => {
-                    const ORDER: [Part; 4] = [Part::Title, Part::Body, Part::Draft, Part::Open];
-                    let at = ORDER.iter().position(|part| *part == self.focus).unwrap_or(0);
-                    let by = if held & modifiers::SHIFT != 0 { ORDER.len() - 1 } else { 1 };
-                    self.focus = ORDER[(at + by) % ORDER.len()];
+                    let mut order = vec![Part::Title, Part::Body, Part::Draft, Part::Open];
+                    if form.write.is_some() {
+                        order.insert(1, Part::Write);
+                    }
+                    let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
+                    let by = if held & modifiers::SHIFT != 0 { order.len() - 1 } else { 1 };
+                    self.focus = order[(at + by) % order.len()];
                     return Outcome::Stay;
                 }
                 _ if enter && self.focus == Part::Title => {
@@ -494,7 +583,7 @@ impl PullRequest {
                     self.write("\n");
                     return Outcome::Stay;
                 }
-                0x31 | 0x24 | 0x4c if matches!(self.focus, Part::Draft | Part::Open) => {
+                0x31 | 0x24 | 0x4c if matches!(self.focus, Part::Draft | Part::Open | Part::Write) => {
                     if !key.repeat {
                         self.press(view, self.focus);
                     }
@@ -504,7 +593,7 @@ impl PullRequest {
             }
         }
         // With a chip or the button chosen, typing goes on in the text.
-        if self.focus == Part::Draft || self.focus == Part::Open {
+        if matches!(self.focus, Part::Draft | Part::Open | Part::Write) {
             return Outcome::Stay;
         }
         if frozen && !(primary && key.base.eq_ignore_ascii_case("c")) {
@@ -531,10 +620,17 @@ impl PullRequest {
         let form = self.form(size, scale);
         card::frame(form.card, scale, theme, marks);
         let mut p = Paint { marks, scale };
-        let writes = !self.opening();
-        let title = self.title.draw_focused(&mut p, form.title, theme, "Title", writes && self.focus == Part::Title);
+        let writes = !self.opening() && self.writing.is_none();
+        let by = self.writing.as_ref().map(|writing| format!("{} is writing…", writing.by));
+        let title = self.title.draw_focused(&mut p, form.words, theme, by.as_deref().unwrap_or("Title"), writes && self.focus == Part::Title);
         p.fill(Rect { y: form.rule, height: p.px(1.).max(1), ..form.title }, 0., c.rule);
-        let body = self.body.draw_focused(&mut p, form.body, theme, "What changes, and why", writes && self.focus == Part::Body);
+        let body = self.body.draw_focused(&mut p, form.body, theme, if by.is_some() { "" } else { "What changes, and why" }, writes && self.focus == Part::Body);
+        if let (Some(rect), Some(button)) = (form.write, self.button()) {
+            if self.focus == Part::Write {
+                card::ring(&mut p, rect, 6., theme);
+            }
+            writer::draw(&mut p, rect, theme, &button, self.why_not_write().is_none(), self.hover == Some(Part::Write), step);
+        }
         let chip = tint(c.label, 0x12);
         p.fill(form.repo, 9., chip);
         let (letters, hue) = bar.tile(&self.root, &self.project);
@@ -566,7 +662,7 @@ impl PullRequest {
         let face = if self.opening() { 0xff } else if !self.ready() { 0x50 } else if lit { 0xdd } else { 0xff };
         p.fill(form.open, 9., tint(c.label, face));
         let label = self.label();
-        let icon = if self.turns() { Icon::Spinner(step) } else { Icon::PullRequest };
+        let icon = if self.waits() { Icon::Spinner(step) } else { Icon::PullRequest };
         let width = (Style::Heading.wide(label) * scale).ceil() as i32 + 1;
         let whole = self.label() == "Open pull request";
         let keys = if whole { (Style::Heading.wide(key()) * scale).ceil() as i32 + 1 + p.px(8.) } else { 0 };
@@ -584,7 +680,7 @@ impl PullRequest {
             _ if !writes => None,
             Part::Title => Some(title),
             Part::Body => Some(body),
-            Part::Draft | Part::Open => None,
+            Part::Draft | Part::Open | Part::Write => None,
         }
     }
 
@@ -594,7 +690,11 @@ impl PullRequest {
         let focus = |part: Part| if self.focus == part { " focus" } else { "" };
         let one = |editor: &Editor| format!("{} text {}", editor.field.describe(), visible(&editor.field.value.replace('\n', "⏎")));
         let _ = writeln!(out, "request card {}{}", form.card, if self.job.is_some() && !self.opening() { " reading" } else { "" });
-        let _ = writeln!(out, "request title {}{}{}", form.title, focus(Part::Title), one(&self.title));
+        let _ = writeln!(out, "request title {}{}{}", form.words, focus(Part::Title), one(&self.title));
+        if let (Some(rect), Some(button)) = (form.write, self.button()) {
+            let state = if button.writing { "writing" } else if self.why_not_write().is_some() { "off" } else { "ready" };
+            let _ = writeln!(out, "request write {rect}{} {state} by {}", focus(Part::Write), button.by);
+        }
         let _ = writeln!(out, "request body {}{}{}", form.body, focus(Part::Body), one(&self.body));
         let _ = writeln!(out, "request repo {} {}", form.repo, visible(&self.way.repo));
         let _ = writeln!(out, "request base {} {}", form.base, self.into());
@@ -643,6 +743,8 @@ mod tests {
             focus: Part::Title,
             hover: None,
             held: None,
+            writer: None,
+            writing: None,
         }
     }
 

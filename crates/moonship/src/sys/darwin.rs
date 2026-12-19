@@ -122,6 +122,22 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_micros() as u64)
 }
 
+/// The parent of process `pid`, whoever's it is: the kernel tells it of
+/// root's processes too, as `ps` reads it, where `process` tells nothing.
+pub fn parent(pid: Pid) -> Option<Pid> {
+    // CTL_KERN, KERN_PROC, KERN_PROC_PID: one `struct kinfo_proc`, 648
+    // bytes on 64-bit macOS, whose `kp_eproc.e_ppid` is at 560.
+    let mut asked = [1, 14, 1, pid];
+    let mut info = [0u8; 648];
+    let mut size = info.len();
+    // SAFETY: the buffer holds as many bytes as `size` says.
+    let told = unsafe { sysctl(asked.as_mut_ptr(), 4, info.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    if told != 0 || size != info.len() {
+        return None;
+    }
+    Some(Pid::from_ne_bytes(info[560..564].try_into().ok()?))
+}
+
 /// What the kernel tells of process `pid`, if it is still running: of one
 /// that has exited, still to be collected by its parent, it tells nothing.
 pub fn process(pid: Pid) -> Option<Process> {
@@ -447,4 +463,101 @@ pub fn account_temp() -> Option<std::path::PathBuf> {
     // SAFETY: confstr ended the string with a nul inside `buffer`.
     let dir = unsafe { CStr::from_ptr(buffer.as_ptr()) };
     Some(std::path::PathBuf::from(OsStr::from_bytes(dir.to_bytes())))
+}
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    fn SecKeychainFindGenericPassword(
+        keychain: *const c_void,
+        service_length: u32,
+        service: *const u8,
+        account_length: u32,
+        account: *const u8,
+        password_length: *mut u32,
+        password: *mut *mut c_void,
+        item: *mut *mut c_void,
+    ) -> i32;
+    fn SecKeychainItemFreeContent(attributes: *mut c_void, data: *mut c_void) -> i32;
+}
+
+/// The password of a generic item of the person's keychains, by its
+/// service and account, or the status the keychain answered. The system
+/// asks the person first, naming Moonship, and this waits for their answer:
+/// never call it on the window's thread.
+pub fn keychain_password(service: &str, account: &str) -> Result<Vec<u8>, i32> {
+    let mut length = 0u32;
+    let mut data: *mut c_void = ptr::null_mut();
+    // SAFETY: the names are read for their lengths only; the password the
+    // call gives is copied, then given back once.
+    let status = unsafe {
+        SecKeychainFindGenericPassword(
+            ptr::null(),
+            service.len() as u32,
+            service.as_ptr(),
+            account.len() as u32,
+            account.as_ptr(),
+            &mut length,
+            &mut data,
+            ptr::null_mut(),
+        )
+    };
+    if status != 0 || data.is_null() {
+        return Err(if status == 0 { -25300 } else { status });
+    }
+    // SAFETY: the keychain gave `length` bytes at `data`.
+    let password = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), length as usize) }.to_vec();
+    // SAFETY: given back as the keychain asks.
+    unsafe { SecKeychainItemFreeContent(ptr::null_mut(), data) };
+    Ok(password)
+}
+
+/// Makes `to` a clone of the folder `from`, every file in it sharing its
+/// blocks until either side changes them: one call for the whole tree, on
+/// APFS (sys/clonefile.h). `to` must not be there.
+pub fn clone_tree(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    unsafe extern "C" {
+        fn clonefile(src: *const c_char, dst: *const c_char, flags: u32) -> c_int;
+    }
+    const CLONE_NOFOLLOW: u32 = 1;
+    let src = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let dst = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: both names end in NUL; clonefile refuses a `to` that is there.
+    check(unsafe { clonefile(src.as_ptr(), dst.as_ptr(), CLONE_NOFOLLOW) }).map(drop)
+}
+
+/// Whether `path` is on APFS, where a folder is cloned (sys/mount.h).
+pub fn copies_cheaply(path: &std::path::Path) -> bool {
+    #[repr(C)]
+    struct Statfs {
+        bsize: u32,
+        iosize: i32,
+        blocks: u64,
+        bfree: u64,
+        bavail: u64,
+        files: u64,
+        ffree: u64,
+        fsid: [i32; 2],
+        owner: u32,
+        kind: u32,
+        flags: u32,
+        subtype: u32,
+        typename: [u8; 16],
+        mntonname: [u8; 1024],
+        mntfromname: [u8; 1024],
+        flags_ext: u32,
+        reserved: [u32; 7],
+    }
+    unsafe extern "C" {
+        #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
+        fn statfs(path: *const c_char, buf: *mut Statfs) -> c_int;
+    }
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    let mut buf = std::mem::MaybeUninit::<Statfs>::zeroed();
+    // SAFETY: the name ends in NUL and the buffer is laid out as the system's.
+    if unsafe { statfs(name.as_ptr(), buf.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: statfs filled it.
+    let buf = unsafe { buf.assume_init() };
+    buf.typename.starts_with(b"apfs\0")
 }

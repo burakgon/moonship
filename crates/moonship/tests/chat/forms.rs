@@ -46,6 +46,35 @@ fn going_on_as_a_terminal_and_back_keeps_one_conversation_with_one_agent_at_a_ti
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("› from the window meanwhile")));
 }
 
+/// A new conversation begun by hand in Claude Code's own program, as /clear
+/// begins one, is the chat's once it comes back: shown from its start after
+/// a note, and the next message goes on in it, under its own id.
+#[test]
+fn a_conversation_begun_anew_in_its_terminal_is_the_chats_once_it_comes_back() {
+    let (ms, id, mut client) = claude_chat();
+    send(&mut client, "first in the chat");
+    quiet(&mut client);
+    ms.ok(&["chat", "form", &id, "terminal"]);
+    client.until(|l| l.contains(r#""form":"terminal""#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    ms.ok(&["write", &id, "/clear\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("cleared")));
+    ms.ok(&["write", &id, "said after the clear\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    let new = log(&ms).lines().rev().find_map(|l| l.strip_prefix("session ")).unwrap().to_owned();
+    ms.ok(&["chat", "form", &id, "chat"]);
+    let back = client.until(|l| l.contains("Terminal answer to: said after the clear")).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal."), "{back}");
+    assert!(back.find("A new conversation began").unwrap() < back.find(r#""text":"said after the clear""#).unwrap(), "{back}");
+    send(&mut client, "on in the chat");
+    assert!(quiet(&mut client).contains("You said: on in the chat"));
+    let last = argvs(&ms).pop().unwrap();
+    assert!(last.contains(&format!("--resume {new}")), "{last}");
+    let chats = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap();
+    let held = chats.flatten().any(|file| std::fs::read_to_string(file.path()).unwrap_or_default().contains(&format!(r#"{{"session":"{new}"}}"#)));
+    assert!(held, "no chat holds {new}");
+}
+
 #[test]
 fn the_arguments_a_start_was_given_go_with_its_conversation_into_each_of_its_forms() {
     let ms = agents();

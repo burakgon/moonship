@@ -5,11 +5,12 @@ use crate::app::changes::Shown;
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::computers::Choice;
-use crate::app::shipping::{Front, Outcome as Pressed, Seeing, Step};
+use crate::app::question::{Question, Tone, Words as Asked};
+use crate::app::shipping::{Asking, Front, Outcome as Pressed, Seeing, Step};
 
 impl Viewer {
     /// Where the panel shows Changes, if it does.
-    fn changes_area(&self) -> Option<Rect> {
+    pub(super) fn changes_area(&self) -> Option<Rect> {
         self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Changes).and_then(Bar::panel_area)
     }
 
@@ -36,7 +37,17 @@ impl Viewer {
     pub(super) fn tend_shipping(&mut self, view: View) {
         let front = self.shipped(view);
         let workspace = front.as_ref().map(|front| front.id.clone());
+        // Nothing is fetched under a question of the panel.
+        let asking = self.confirmation.as_ref().is_some_and(|asked| matches!(asked.matter, confirm::Matter::Ship(_)));
+        self.shipping.asking(asking);
         if self.shipping.tend(view, front, Instant::now()) {
+            view.request_frame();
+        }
+        // A question whose preview came is asked now, unless another is.
+        if self.confirmation.is_none()
+            && let Some(asking) = self.shipping.question()
+        {
+            self.ask_step(view, asking);
             view.request_frame();
         }
         // The diff goes along with what the panel reads, and so do the
@@ -56,6 +67,13 @@ impl Viewer {
             self.place();
             view.request_frame();
         }
+        let held = self.shipping.held();
+        if let Some(bar) = &mut self.bar
+            && bar.held != held
+        {
+            bar.held = held;
+            view.request_frame();
+        }
     }
 
     /// What of the changes the card shows.
@@ -67,7 +85,7 @@ impl Viewer {
         .shown()
     }
 
-    fn seeing(&self, area: Rect) -> Seeing {
+    pub(super) fn seeing(&self, area: Rect) -> Seeing {
         Seeing {
             area,
             scale: self.glyphs.scale,
@@ -75,6 +93,7 @@ impl Viewer {
             now: SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs()),
             front: self.shown_change(),
             older: self.fleet.older(self.connection.name()).map(|version| (self.connection.name().to_owned(), version)),
+            writer: self.commit_writer(),
         }
     }
 
@@ -134,7 +153,8 @@ impl Viewer {
         match pressed {
             Pressed::Stay => {}
             Pressed::Show(what, name) => self.open_change(view, what, &name),
-            Pressed::Url(url) => self.open(&url),
+            Pressed::Page(number, url) => self.open_pull_page(view, number, url),
+            Pressed::Write => self.write_commit(view),
             Pressed::Open => self.open_pull_request(view),
             Pressed::Delete => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone()) {
@@ -143,13 +163,122 @@ impl Viewer {
             }
             Pressed::Menu(steps, rect) => self.steps_menu(view, steps, rect),
             Pressed::About(path, gone) => self.change_menu(view, path, gone),
+            Pressed::Resolve(path, under) => self.resolve_menu(view, path, under),
             Pressed::Update => {
                 let name = self.connection.name().to_owned();
                 self.open_computers(view, Some(&name));
                 self.computer_choice(view, name, Choice::Install);
             }
+            Pressed::Ask(asking) => self.ask_step(view, asking),
+            Pressed::Hand(text) => {
+                if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
+                    self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
+                }
+            }
         }
         view.request_frame();
+    }
+
+    /// Asks before a step that throws away or rewrites, in a sentence that
+    /// says what happens.
+    fn ask_step(&mut self, view: View, asking: Asking) {
+        let lines = asking.lines.iter().map(|(lost, line)| (if *lost { Tone::Lost } else { Tone::Plain }, line.clone())).collect();
+        let words = Asked { card: "ship question", cancel: "cancel", accept: "confirm" };
+        let mut question = Question::new(words, asking.title.clone(), lines, &asking.accept);
+        question.check = asking.check.clone().map(|check| (check, false));
+        self.set_aside();
+        self.ask(view, confirm::Matter::Ship(asking), question);
+    }
+
+    /// The person said yes to a step of the panel.
+    pub(super) fn step_answered(&mut self, view: View, asking: Asking, checked: bool) {
+        self.shipping.answered(view, asking, checked);
+        view.request_frame();
+    }
+
+    /// Asks before the changes of these files are discarded.
+    pub(super) fn discard_changes(&mut self, view: View, files: Vec<String>) {
+        let pressed = self.shipping.discard(view, files);
+        self.shipped_press(view, pressed);
+    }
+
+    pub(super) fn settle_conflict(&mut self, view: View, path: String, how: &'static str) {
+        let pressed = self.shipping.settle(view, path, how);
+        self.shipped_press(view, pressed);
+    }
+
+    /// The list of what a diff can be of, under the chip that names it.
+    pub(super) fn sources_menu(&mut self, view: View, under: Rect) {
+        let shown = self.shown_change();
+        let mut menu = menu::Menu::new();
+        let mut heading = None;
+        for source in self.shipping.sources() {
+            if source.heading != heading {
+                if let Some(words) = source.heading {
+                    menu.heading(words);
+                }
+                heading = source.heading;
+            }
+            let holds = match (&shown, &source.shown) {
+                (Some(Shown::File(_) | Shown::Side(..)), None) => true,
+                (Some(shown), Some(source)) => shown == source,
+                _ => false,
+            };
+            menu.choose(source.title, holds, menu::Offer::Source(source.shown, source.name));
+        }
+        // A turn of a chat (takeback's), where that is what is shown.
+        let turn = match self.behind() {
+            Some(key) => self.editors.review(key),
+            None => self.changes.as_ref(),
+        }
+        .and_then(|changes| changes.turn());
+        if let Some((shown, name)) = turn {
+            menu.heading("This Chat");
+            menu.choose(name.clone(), true, menu::Offer::Source(Some(shown), name));
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// Whether the list of branches to switch to took an event.
+    pub(super) fn switch_input(&mut self, view: View, event: &Event) -> bool {
+        if !self.shipping.switching() {
+            return false;
+        }
+        // Only what a person does goes to the list: a frame it took as its
+        // own would ask for the next one, and so on without end.
+        match event {
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { .. } => return true,
+            Event::Command(number) => {
+                match Command::numbered(*number) {
+                    Some(Command::SelectAll) => self.shipping.switch_select_all(),
+                    Some(Command::CloseTerminal) => self.shipping.close_switcher(),
+                    // A history is never emptied out of sight.
+                    Some(Command::ClearScrollback) => {}
+                    Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) => {
+                        self.shipping.close_switcher();
+                        return false;
+                    }
+                }
+                view.request_frame();
+                return true;
+            }
+            _ => return false,
+        }
+        let Some(pressed) = self.shipping.switch_input(view, event, self.size, self.glyphs.scale) else { return false };
+        self.shipped_press(view, pressed);
+        true
+    }
+
+    pub(super) fn draw_switcher(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        if let Some(at) = self.shipping.draw_switcher(self.size, self.glyphs.scale, &self.theme, marks) {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_switcher(&self) -> String {
+        self.shipping.describe_switcher(self.size, self.glyphs.scale)
     }
 
     /// A step chosen from the menu under the button.
@@ -176,6 +305,12 @@ impl Viewer {
     pub(super) fn open_change(&mut self, view: View, what: Shown, name: &str) {
         self.unveil();
         self.open_review(view, Some(what), name);
+    }
+
+    /// A diff of another source: none is what is not committed.
+    pub(super) fn open_change_source(&mut self, view: View, what: Option<Shown>, name: &str) {
+        self.unveil();
+        self.open_review(view, what, name);
     }
 
     /// The file itself, as it is on disk.

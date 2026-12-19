@@ -406,7 +406,8 @@ fn content<'a>(record: &'a J, key: &str) -> Option<&'a J> {
         return result.get("content");
     }
     if message.is_some() {
-        return message.filter(|_| record.str("uuid") == Some(key));
+        // Pi names a line by its `id`.
+        return message.filter(|_| record.str("uuid").or_else(|| record.str("id")) == Some(key));
     }
     // Typed while Claude Code worked.
     if let Some(attachment) = record.get("attachment") {

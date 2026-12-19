@@ -63,7 +63,9 @@ fn a_command_that_takes_too_long_cleans_up_and_one_that_will_not_stop_is_ended()
         cmd.current_dir(&repo.0).args(["-c", script]);
         let started = Instant::now();
         assert_eq!(capture(&mut cmd, None, Duration::from_millis(300), 100, false, FAILED), Err(BUSY));
-        assert!(started.elapsed() < Duration::from_secs(8));
+        // It writes nothing and never ends: it is waited for to its limit,
+        // and no longer than the time its end takes.
+        assert!(started.elapsed() >= Duration::from_millis(300) && started.elapsed() < Duration::from_secs(8));
     };
     run("trap 'rm lock; exit 1' TERM; echo > lock; while :; do sleep 0.05; done");
     assert!(!repo.0.join("lock").exists());
@@ -74,6 +76,72 @@ fn a_command_that_takes_too_long_cleans_up_and_one_that_will_not_stop_is_ended()
     while sys::signal_group(pid, 0).is_ok() {
         assert!(Instant::now() < until, "something of the group still runs");
         std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn output_larger_than_its_cap_is_refused_and_what_writes_it_is_ended() {
+    let repo = Repo::new();
+    let mut cmd = Command::new("/bin/sh");
+    cmd.current_dir(&repo.0).args(["-c", "echo $$ > writer; while :; do printf '%01000d' 0; done"]);
+    let started = Instant::now();
+    assert_eq!(capture(&mut cmd, None, Duration::from_secs(20), 100_000, false, FAILED), Err(LARGE));
+    assert!(started.elapsed() < Duration::from_secs(8));
+    let pid = fs::read_to_string(repo.0.join("writer")).unwrap().trim().parse().unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while sys::signal_group(pid, 0).is_ok() {
+        assert!(Instant::now() < until, "the writer still runs");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Exactly as much as the cap is whole.
+    let mut cmd = Command::new("/bin/sh");
+    cmd.current_dir(&repo.0).args(["-c", "head -c 100000 /dev/zero"]);
+    assert_eq!(capture(&mut cmd, None, Duration::from_secs(20), 100_000, false, FAILED).map(|out| out.len()), Ok(100_000));
+}
+
+/// Not a test: times Git's own output against the same through `capture`,
+/// in a repository of 100,000 files. Run it by name with `--ignored`.
+#[test]
+#[ignore]
+fn measure_capture_on_a_large_repository() {
+    let repo = Repo::new();
+    let names: Vec<String> = (0..100_000).map(|n| format!("src/part-{:03}/a-component-of-the-product-{n:06}.rs", n / 1000)).collect();
+    for part in 0..100 {
+        fs::create_dir_all(repo.0.join(format!("src/part-{part:03}"))).unwrap();
+    }
+    let write = |words: &str| {
+        for (n, name) in names.iter().enumerate() {
+            fs::write(repo.0.join(name), format!("{n}\n{words}")).unwrap();
+        }
+    };
+    write("");
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-qm", "base"]);
+    repo.git(&["branch", "base"]);
+    write("changed\n");
+    repo.git(&["commit", "-qam", "changed"]);
+    write("changed again\n");
+    let runs: [(&str, &[&str]); 3] = [
+        ("status", STATUS),
+        ("diff against the base", &["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--find-renames", "--ignore-submodules=all", "base", "--"]),
+        ("listing", &["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"]),
+    ];
+    for (name, args) in runs {
+        let _ = git_command(&repo.0).args(args).output();
+        let (mut alone, mut ours, mut size) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..5 {
+            let started = Instant::now();
+            let direct = git_command(&repo.0).args(args).output().unwrap();
+            alone.push(started.elapsed());
+            let started = Instant::now();
+            let got = capture(git_command(&repo.0).args(args), None, Duration::from_secs(120), 256 << 20, false, FAILED).unwrap();
+            ours.push(started.elapsed());
+            assert!(got == direct.stdout);
+            size = got.len();
+        }
+        alone.sort();
+        ours.sort();
+        println!("MEASURE {name}: {size} bytes; Git alone {:?}, through capture {:?} (medians of 5)", alone[2], ours[2]);
     }
 }
 
@@ -330,7 +398,7 @@ fn history_resolves_a_merge_base_and_never_mixes_in_worktree_or_index_edits() {
     let path = &branch.list.files[0];
     assert_eq!(path.from.as_deref(), Some("one"));
     assert_eq!(path.path, "İş alanı");
-    let p = branch.preview(path).unwrap();
+    let p = branch.preview(path, 0).unwrap();
     assert!(p.text.contains("rename from one"));
     assert!(!p.text.contains("edited") && !p.text.contains("staged"));
     assert_eq!(repo.git(&["show", ":İş alanı"]), "staged");
@@ -364,4 +432,40 @@ fn review_an_unknown_bridge_never_receives_a_second_request_on_lost_acknowledgem
     });
     assert!(run(left, true, call).unwrap_err().contains("not confirmed"));
     reader.join().unwrap();
+}
+
+#[test]
+fn a_turns_own_changes_come_between_its_two_trees_and_the_call_travels_whole() {
+    let repo = Repo::new();
+    repo.save("kept", "1\n");
+    repo.save("edited", "a\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "start"]);
+    let before = repo.git(&["write-tree"]).trim().to_owned();
+    repo.save("edited", "b\n");
+    repo.save("new", "n\n");
+    repo.git(&["add", "."]);
+    let after = repo.git(&["write-tree"]).trim().to_owned();
+    repo.git(&["reset", "-q"]);
+    let trees = Trees::of(&before, &after).unwrap();
+    for call in [Call::workspace("00112233445566778899aabbccddeeff").unwrap().turn(trees), Call::list(4, "/w").turn(trees)] {
+        let Ok(Answer::Files(list)) = transport::perform(&repo.0, call) else { panic!() };
+        let names: Vec<_> = list.files.iter().map(|f| (f.path.as_str(), f.status)).collect();
+        assert_eq!(names, [("edited", 'M'), ("new", 'A')]);
+        let Ok(Answer::Preview(patch)) = transport::perform(&repo.0, call.select(&list, &list.files[0])) else { panic!() };
+        assert!(patch.text.contains("+b\n"));
+        // It goes over the wire as it is; with a confirmation it is refused.
+        let sent = |call: Call| crate::wire::Request::decode(&crate::wire::Request::Review(call).encode()[4..]);
+        assert_eq!(sent(call), Some(crate::wire::Request::Review(call)));
+        assert_eq!(sent(call.select(&list, &list.files[0])), Some(crate::wire::Request::Review(call.select(&list, &list.files[0]))));
+        assert_eq!(sent(call.select(&list, &list.files[0]).confirm([0; 32])), None);
+        // Shaped as the window shapes a diff (git's, after the id), it
+        // keeps both the shape and the turn.
+        let shaped = call.shaped(crate::review::HIDE_SPACE | crate::review::WHOLE).select(&list, &list.files[0]);
+        assert_eq!(sent(shaped), Some(crate::wire::Request::Review(shaped)));
+        assert!(matches!(transport::perform(&repo.0, shaped), Ok(Answer::Preview(patch)) if patch.text.contains("+b")));
+    }
+    // A tree that is gone is said to be.
+    let gone = Trees::of(&"1".repeat(40), &after).unwrap();
+    assert_eq!(transport::perform(&repo.0, Call::list(4, "/w").turn(gone)).err(), Some(history::MISSING));
 }

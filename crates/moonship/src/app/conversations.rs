@@ -92,22 +92,24 @@ fn older(computer: &Connection) -> String {
 pub fn read(body: &str) -> Option<Vec<Conversation>> {
     let told = J::parse(body)?;
     (told.num("version") == Some(1.0)).then_some(())?;
-    let rows = told.arr("conversations").iter().filter_map(|row| {
-        let text = |key| row.str(key).filter(|text| !text.chars().any(char::is_control)).map(str::to_owned);
-        let terminal = row.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
-        Some(Conversation {
-            agent: text("agent")?,
-            id: text("id")?,
-            title: text("title").filter(|title| !title.is_empty())?,
-            folder: text("folder")?,
-            used: row.num("used").filter(|n| *n >= 0.0)? as u64,
-            chat: row.flag("chat"),
-            running: row.flag("running"),
-            terminal,
-            profile: text("profile").unwrap_or_default(),
-        })
-    });
-    Some(rows.collect())
+    Some(told.arr("conversations").iter().filter_map(row).collect())
+}
+
+/// One conversation of an answer, if it is whole.
+pub fn row(row: &J) -> Option<Conversation> {
+    let text = |key| row.str(key).filter(|text| !text.chars().any(char::is_control)).map(str::to_owned);
+    let terminal = row.num("terminal").filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
+    Some(Conversation {
+        agent: text("agent")?,
+        id: text("id")?,
+        title: text("title").filter(|title| !title.is_empty())?,
+        folder: text("folder")?,
+        used: row.num("used").filter(|n| *n >= 0.0)? as u64,
+        chat: row.flag("chat"),
+        running: row.flag("running"),
+        terminal,
+        profile: text("profile").unwrap_or_default(),
+    })
 }
 
 #[cfg(test)]

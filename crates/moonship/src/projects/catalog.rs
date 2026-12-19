@@ -66,8 +66,9 @@ impl Workspace {
     /// and a worktree Moonship made.
     fn deletable(&self, home: Option<&Path>, checkout: Option<&(String, String)>) -> bool {
         self.additional
-            || checkout.is_some_and(|(root, _)| *root != self.folder)
-                && home.is_some_and(|home| crate::review::workspaces::removal::made(Path::new(&self.folder), home))
+            || checkout.is_some_and(|(root, _)| {
+                *root != self.folder && home.is_some_and(|home| crate::review::workspaces::removal::made(Path::new(&self.folder), home, root))
+            })
     }
 
     /// What it is called where it has no name of its own and no branch.
@@ -75,11 +76,12 @@ impl Workspace {
         Path::new(&self.folder).file_name().and_then(|p| p.to_str()).unwrap_or("/")
     }
 
-    fn json(&self, terminals: &[u32], flags: &str, checkout: Option<&(String, String)>) -> String {
+    fn json(&self, terminals: &[u32], flags: &str, checkout: Option<&(String, String)>, named: Option<&str>) -> String {
         let git = checkout.is_some();
         let (root, branch) = checkout.map(|(path, name)| (path.as_str(), name.as_str()))
             .unwrap_or((&self.folder, ""));
-        let project = quoted(Path::new(root).file_name().and_then(|p| p.to_str()).unwrap_or("/"));
+        // Since 0.29 a project goes by the name its settings give it.
+        let project = quoted(named.filter(|name| !name.is_empty()).unwrap_or_else(|| Path::new(root).file_name().and_then(|p| p.to_str()).unwrap_or("/")));
         let name = if !self.title.is_empty() {
             quoted(&self.title)
         } else if branch.is_empty() {
@@ -205,6 +207,10 @@ impl Snapshot {
         let saved = super::setup::load();
         // What each project was last started with, and the computer.
         let started = super::started::load();
+        // What a person keeps of each project's actions.
+        let actions = super::actions::load();
+        // What each project is called and marked with, where it says.
+        let marks = super::settings::marks();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -226,8 +232,25 @@ impl Snapshot {
                 // On the row of the project's own folder, as its setup.
                 if of.titles && !w.additional && checkout.as_ref().is_none_or(|(root, _)| *root == w.folder) {
                     flags += &started.row(&w.folder);
+                    // Since 0.29 its actions, its setup among them.
+                    flags += &super::actions::row(&w.folder, &actions, &saved);
                 }
-                w.json(ids, &flags, checkout.as_ref())
+                // Since 0.29: its folder is gone, moved or deleted.
+                if of.titles && checkout.is_none() && !Path::new(&w.folder).exists() {
+                    flags += r#","missing":true"#;
+                }
+                // Since 0.29: the colour and the mark its project chose.
+                let root = checkout.as_ref().map_or(w.folder.as_str(), |(root, _)| root.as_str());
+                let marked = marks.get(root);
+                if let Some((_, color, mark)) = marked {
+                    if !color.is_empty() {
+                        flags += &format!(r#","color":{}"#, quoted(color));
+                    }
+                    if !mark.is_empty() {
+                        flags += &format!(r#","mark":{}"#, quoted(mark));
+                    }
+                }
+                w.json(ids, &flags, checkout.as_ref(), marked.map(|(name, ..)| name.as_str()))
             }).collect();
             format!(r#"{{"version":1,"workspaces":[{}],"bots":[],"agents":[{agents}]"#, rows.join(","))
         };
@@ -250,6 +273,11 @@ impl Snapshot {
                 // Since 0.27 what was last started there, by the profile:
                 // that it says it at all tells that it notes starts.
                 whole += &started.computer();
+                // Since 0.29 a project's actions are listed and run.
+                whole += r#","actions":true"#;
+                // Since 0.29 its workspaces' pull requests, and an agent
+                // that writes a commit message or a pull request.
+                whole += r#","pullRequests":true"#;
             }
         }
         whole.push('}');
@@ -621,10 +649,13 @@ impl Catalog {
         }
         let (root, branch) = super::checkout::describe(folder).ok_or(DIRECTORY)?;
         let (parent, _) = super::checkout::describe(&origin).ok_or(STALE)?;
+        // The branch is named as the project says, with the folder's name
+        // in it: `ms/fix` up to 0.28, `burak/fix` or `fix` since.
+        let label = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
         if root != parent || origin == folder
-            || branch.strip_prefix("ms/") != path.file_name().and_then(|s| s.to_str())
+            || label.is_empty() || !branch.contains(label)
             || !title.is_empty() && (!super::valid_title(title)
-                || branch.strip_prefix("ms/") != Some(crate::review::workspaces::slug(title).as_str()))
+                || crate::review::workspaces::slug(title) != label)
             || self.data.workspaces.iter().any(|w| w.folder == folder)
         {
             return Err(STALE.into());

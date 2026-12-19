@@ -319,7 +319,9 @@ impl Fleet {
                     (Some(Doing::Disconnect), _) => Link::Busy("Disconnecting…"),
                     (Some(Doing::Remove), _) => Link::Busy("Removing…"),
                     (Some(_), _) => job.map_or(Link::Connecting, Job::link),
-                    (None, "online") if h.name == active.name() && active.stale() => Link::Reconnecting,
+                    // A Sidebar lost for a moment while its Bridge is online
+                    // is heard again before it is worth a word.
+                    (None, "online") if h.name == active.name() && active.stale_for(Duration::from_secs(2)) => Link::Reconnecting,
                     (None, "online") => Link::Online,
                     (None, "connecting") => Link::Connecting,
                     (None, "retrying") => Link::Reconnecting,
@@ -785,7 +787,7 @@ impl Viewer {
         }
     }
 
-    fn activate(&mut self, view: View, name: &str, id: Option<u32>) -> bool {
+    pub(super) fn activate(&mut self, view: View, name: &str, id: Option<u32>) -> bool {
         let Some(current) = &mut self.bar else {
             return false;
         };
@@ -860,6 +862,8 @@ impl Viewer {
 
     /// Does what a press in the list was for.
     pub(super) fn list_action(&mut self, view: View, action: Action) {
+        // What tidies the list is its own.
+        let Some(action) = self.tidy_action(view, action) else { return };
         self.fleet.after = None;
         let stays = matches!(action, Action::Computer(_) | Action::Fold { .. });
         // Over a narrow window, the list goes once something is chosen.
@@ -917,6 +921,7 @@ impl Viewer {
                 self.show_on(view, &computer, terminal);
             }
             Action::Starting(id) => self.open_start(view, id),
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Filter | Action::Bell | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::Chosen => {}
         }
         view.request_frame();
     }

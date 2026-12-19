@@ -352,7 +352,7 @@ fn all_files_are_chosen_or_only_those_somebody_staged() {
 
 #[test]
 fn a_proposal_never_takes_the_place_of_what_was_typed() {
-    let preview = |message: &str| Preview { key: KEY.into(), branch: "ms/skip".into(), head: "0".into(), message: message.into(), hooks: false, signed: false };
+    let preview = |message: &str| Preview { key: KEY.into(), branch: "ms/skip".into(), head: "0".into(), message: message.into(), hooks: false, signed: false, on: String::new() };
     let (mut fresh, rows) = form(&[file("a", 'M', false, true)]);
     assert!(!fresh.ready(&rows));
     fresh.take(preview("Skip idle frames"));
@@ -373,7 +373,7 @@ fn a_proposal_never_takes_the_place_of_what_was_typed() {
 fn shown(work: Work, width: i32, theme: &Theme) -> (Scene, Rect) {
     let shipping = Shipping { works: vec![work], front: true, ..Shipping::default() };
     let area = Rect { x: 2000, y: 92, width: width * 2, height: 1000 };
-    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)) };
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)), writer: None };
     (shipping.scene(&look, theme), area)
 }
 
@@ -416,7 +416,7 @@ fn every() -> Vec<(&'static str, Work)> {
     for (name, rows) in [("writing", &long), ("writing much", &many)] {
         let mut writing = work(state(&[("next", "\"commit\""), ("changes", rows)]), None);
         let mut form = Form::open(&writing.state.as_ref().unwrap().files, None);
-        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: true, signed: true });
+        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: true, signed: true, on: String::new() });
         writing.form = Some(form);
         all.push((name, writing));
     }
@@ -486,7 +486,7 @@ fn the_next_step_stands_back_as_the_cards_own_buttons_do_and_the_sheets_does_not
         // The sheet's own button is the one thing to do there.
         let mut writing = commit();
         let mut form = Form::open(&writing.state.as_ref().unwrap().files, None);
-        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: false, signed: false });
+        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: false, signed: false, on: String::new() });
         writing.form = Some(form);
         let (scene, _) = shown(writing, 304, theme);
         let sheet = scene.place(Action::Commit).unwrap();
@@ -533,4 +533,39 @@ fn a_press_lands_on_the_box_before_the_file_it_is_in() {
     assert_eq!(scene.at(f64::from(check.x + check.width / 2), f64::from(check.y + 5)), Some(Action::Turn(0)));
     assert_eq!(scene.at(f64::from(row.x + row.width - 5), f64::from(row.y + 5)), Some(Action::File(0)));
     assert!(scene.place(Action::Next).is_none() && scene.place(Action::Own).is_none());
+}
+
+#[test]
+fn looks_at_the_remote_that_run_out_of_time_stop_by_themselves_until_one_goes_through() {
+    let mut here = state(&[]);
+    here.onward = true;
+    let mut work = work(here, None);
+    let now = Instant::now();
+    assert!(work.fetch_due(now));
+    // A first look that runs out of time is given twice the time next,
+    // and a look by itself says nothing of it.
+    assert_eq!(work.looked(Some(Fetched::Slow), false), None);
+    assert!(work.fetch_limit == 60 && work.fetch_due(now));
+    // The second in a row stops the looks, as a key that waits for a touch
+    // or an approval would have it asked for again and again: said once.
+    let said = work.looked(Some(Fetched::Slow), false).unwrap();
+    assert!(said.starts_with("origin did not answer in time.") && said.contains("stops looking at origin by itself"), "{said}");
+    assert!(!work.fetch_due(now));
+    // A Fetch from the menu is told what came of it, and given more time.
+    let said = work.looked(Some(Fetched::Slow), true).unwrap();
+    assert!(said.contains("The next look waits longer."), "{said}");
+    assert!(work.fetch_limit == FETCH_MOST && !work.fetch_due(now));
+    // One that goes through starts the looks again, with the time it needed.
+    assert_eq!(work.looked(Some(Fetched::Looked), true).as_deref(), Some("Fetched from origin."));
+    assert!(work.fetch_limit == FETCH_MOST && work.fetch_due(now));
+    // With the most time, one look that runs out of it is enough.
+    assert!(work.looked(Some(Fetched::Slow), false).unwrap().contains("stops looking"));
+    assert!(!work.fetch_due(now));
+    // What else the computer said, as a repository whose own settings name
+    // a program, stops them too, and is said as it is, once.
+    assert!(work.looked(Some(Fetched::Looked), false).is_none() && work.fetch_due(now));
+    let untrusted = "This repository configures an external Git command. Review it in Terminal.";
+    let said = work.looked(Some(Fetched::Failed(untrusted.into())), false).unwrap();
+    assert!(said.starts_with(untrusted) && !work.fetch_due(now), "{said}");
+    assert_eq!(work.looked(Some(Fetched::Failed(untrusted.into())), false), None);
 }

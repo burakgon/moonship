@@ -73,7 +73,8 @@ impl Fate {
 
     fn of(facts: &Facts) -> Result<Self, String> {
         let folder = Path::new(&facts.folder);
-        let made = home().is_some_and(|home| removal::made(folder, &home));
+        let root = super::checkout::describe(&facts.folder).map(|(root, _)| root).unwrap_or_default();
+        let made = home().is_some_and(|home| removal::made(folder, &home, &root));
         if facts.shared {
             return Ok(Self::Shared);
         }
@@ -115,16 +116,27 @@ pub(super) fn delete(mut core: UnixStream, id: &str, key: Option<&str>) -> Resul
     seen.extend(plan.lost.iter().map(String::as_str));
     let seen: String = sys::sha256(seen.join("\0").as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     let name = facts.name();
+    // The actions a person said run before it goes: where its folder is
+    // there and no other workspace has it.
+    let first = if matches!(fate, Fate::Deleted | Fate::Kept) { super::actions::deleting(&facts.folder) } else { vec![] };
     let Some(key) = key else {
         let lost: Vec<_> = plan.lost.iter().take(NAMES).map(|name| quoted(name)).collect();
+        // Since 0.29 the actions that run first, where there are any.
+        let runs: Vec<_> = first.iter().map(|action| quoted(&action.name)).collect();
+        let runs = if runs.is_empty() { String::new() } else { format!(r#","runs":[{}]"#, runs.join(",")) };
         return Ok(format!(
-            r#"{{"version":1,"key":"{seen}","workspace":{},"name":{},"folder":"{}","terminals":[{}],"uncommitted":{},"branch":{},"commits":{},"lost":[{}],"more":{}}}"#,
+            r#"{{"version":1,"key":"{seen}","workspace":{},"name":{},"folder":"{}","terminals":[{}],"uncommitted":{},"branch":{},"commits":{},"lost":[{}],"more":{}{runs}}}"#,
             quoted(id), quoted(&name), fate.word(), facts.terminals, plan.uncommitted, quoted(&plan.branch), plan.commits,
             lost.join(","), plan.lost.len() - lost.len(),
         ));
     };
     if key != seen {
         return Err(removal::CHANGED.into());
+    }
+    // One that fails keeps the workspace, its Terminals and its folder.
+    if !first.is_empty() {
+        let root = super::actions::root_of(&facts.folder);
+        super::actions::before_deleting(&root, &facts.folder, &name, Duration::from_secs(60))?;
     }
     // From here on nothing opens in this workspace, until it's gone or this
     // connection ends.

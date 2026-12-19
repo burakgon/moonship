@@ -1,0 +1,615 @@
+//! A Pi that goes on in a Terminal, shown as a chat without stopping it:
+//! Pi's own program runs there as it did; this reads the conversation from
+//! Pi's file of it as it grows, and the Terminal's Status from the Core
+//! (Pi tells it itself, OSC 7501). Stop is one Esc into the Terminal, as Pi
+//! stops there. A message is pasted into Pi's prompt as a person pastes,
+//! only while that prompt is empty, and Return sends it; Pi reads one sent
+//! while it works at its next step. What Pi asks is answered in the
+//! Terminal. Nothing of it is kept: it ends a minute after its last
+//! client, or once the Terminal, its conversation or its program is gone.
+
+use super::file::{Grow, Said, file_of};
+use crate::chat::drive::watch::{CLOSED, OUT_OF_REACH, Told, Watch};
+use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
+use crate::chat::js::J;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// How often the screen is looked at while a message is typed.
+const STEP: Duration = Duration::from_millis(50);
+/// How long Pi may take to show a paste.
+const SHOWS: Duration = Duration::from_secs(2);
+/// How long a message may stay in the prompt after its Return before it is
+/// told unsure.
+const LANDS: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Step {
+    /// Held while Pi asks something.
+    Waits,
+    /// Pasted; Return once the prompt shows it.
+    Pastes,
+    /// Return pressed: sent once the prompt is empty again.
+    Lands,
+}
+
+/// A client's message on its way into the Terminal, or a line run with `!`
+/// (`shell`), which has no id: no message of the chat's is it, and Pi's file
+/// tells its run.
+#[derive(Debug)]
+struct Out {
+    id: String,
+    key: String,
+    text: String,
+    files: Vec<J>,
+    words: String,
+    step: Step,
+    at: Instant,
+    until: Instant,
+}
+
+#[derive(Debug)]
+pub struct Follow {
+    watch: Watch,
+    told: Told,
+    /// The sessions it has followed.
+    served: Vec<String>,
+    grow: Grow,
+    said: Said,
+    events: Vec<Event>,
+    over: bool,
+    /// The turn one Esc was pressed in: never a second.
+    stopped: Option<String>,
+    /// The card of what the Terminal asks, while it asks, and the Status
+    /// report it came with.
+    card: Option<J>,
+    asking: Option<u64>,
+    asked: u32,
+    state: J,
+    out: VecDeque<Out>,
+    /// Messages sent from here, as the file will tell them: their items and
+    /// words.
+    expected: VecDeque<(String, String, String)>,
+    notes: u32,
+}
+
+impl Follow {
+    /// The conversation the Core `told` of: `read` reads it.
+    pub fn new(watch: Watch, told: Told) -> Follow {
+        Follow {
+            watch,
+            said: Said::new(&told.folder),
+            told,
+            served: Vec::new(),
+            grow: Grow::default(),
+            events: Vec::new(),
+            over: false,
+            stopped: None,
+            card: None,
+            asking: None,
+            asked: 0,
+            state: J::obj(),
+            out: VecDeque::new(),
+            expected: VecDeque::new(),
+            notes: 0,
+        }
+    }
+
+    /// Reads the conversation so far.
+    pub fn read(&mut self) {
+        let told = std::mem::take(&mut self.told);
+        self.heard(told);
+    }
+
+    pub fn folder(&self) -> &str {
+        &self.told.folder
+    }
+
+    /// What the Core told: a new conversation is read from its start, the
+    /// Status asks or no longer does.
+    fn heard(&mut self, told: Told) {
+        let asks = told.status == "blocked" && told.kind != "auth";
+        if !asks {
+            self.asked_there();
+            self.asking = None;
+        }
+        if told.session != self.told.session {
+            if !self.told.session.is_empty() {
+                self.grow();
+                self.said.finish();
+                self.tell();
+                let id = format!("note-{}", told.session.chars().take(8).collect::<String>());
+                self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", "A new conversation began in the Terminal.")));
+            }
+            self.served.push(told.session.clone());
+            self.said = Said::new(&told.folder);
+            self.grow = Grow::default();
+            self.stopped = None;
+        }
+        self.told = told;
+        let works = matches!(self.told.status.as_str(), "working" | "blocked");
+        if !works {
+            self.stopped = None;
+        }
+        self.grow();
+        // A turn the file leaves open while Pi waits has ended.
+        if self.said.running() && !works {
+            self.said.finish();
+            self.tell();
+        }
+        if asks && self.asking != Some(self.told.reports) {
+            self.asked_there();
+            self.ask_card();
+        }
+        self.tell_state();
+    }
+
+    /// Reads what the file has that was not read.
+    fn grow(&mut self) {
+        if self.grow.path.is_none() {
+            self.grow.path = file_of(&self.told.session, &self.told.folder);
+        }
+        let folder = self.told.folder.clone();
+        self.grow.grow(&mut self.said, &folder);
+        self.tell();
+    }
+
+    /// What the file told goes on to the clients: a message sent from here
+    /// keeps its item.
+    fn tell(&mut self) {
+        for mut item in self.said.take() {
+            if item.str("kind") == Some("user")
+                && let Some(at) = self.expected.iter().position(|(_, _, words)| squash(words) == squash(item.str("text").unwrap_or_default()))
+                && let Some((id, key, _)) = self.expected.remove(at)
+            {
+                item.set("id", id.as_str());
+                item.set("key", key.as_str());
+                item.remove("by");
+                // Sent, wherever it was on its way.
+                if self.out.front().is_some_and(|o| o.id == id) {
+                    self.out.pop_front();
+                    if let Some(next) = self.out.front_mut() {
+                        next.at = Instant::now();
+                    }
+                }
+            }
+            self.events.push(Event::Set(item));
+        }
+    }
+
+    /// The open card ends: answered in the Terminal, or gone with the turn
+    /// Stop's Esc ended.
+    fn asked_there(&mut self) {
+        if let Some(card) = self.card.take() {
+            let ended = if self.stopped.is_some() { card.with("state", "gone") } else { card.with("state", "answered").with("answer", J::obj().with("by", "Terminal")) };
+            self.events.push(Event::Set(ended));
+        }
+    }
+
+    /// The card of what Pi asks in the Terminal, in its Status's words:
+    /// answered there.
+    fn ask_card(&mut self) {
+        self.asked += 1;
+        self.asking = Some(self.told.reports);
+        let said = self.told.message.trim();
+        let title = if said.is_empty() { "Pi asks something in the Terminal." } else { said };
+        let mut card = J::obj()
+            .with("id", format!("ask-{}-{}", self.told.reports, self.asked))
+            .with("kind", "ask")
+            .with("of", "allow")
+            .with("state", "open")
+            .with("title", title)
+            .with("choices", J::Arr(Vec::new()))
+            .with("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        if let Some(turn) = self.said.turn() {
+            card.set("turn", turn);
+        }
+        self.events.push(Event::Set(card.clone()));
+        self.card = Some(card);
+    }
+
+    fn tell_state(&mut self) {
+        let works = matches!(self.told.status.as_str(), "working" | "blocked");
+        let mut can = vec![J::from("queue"), J::from("steer"), J::from("shell")];
+        if works {
+            can.push(J::from("stop"));
+        }
+        let phase = match self.told.status.as_str() {
+            "working" => "working",
+            "blocked" => "asking",
+            _ => "quiet",
+        };
+        let mut state = J::obj().with("follows", true).with("form", "chat").with("phase", phase).with("can", J::Arr(can));
+        let mut options = Vec::new();
+        if let Some(model) = &self.said.model {
+            let shown = model.rsplit('/').next().unwrap_or(model);
+            options.push(J::obj().with("id", "model").with("name", "Model").with("value", model.as_str()).with("shown", shown).with("locked", true).with("choices", J::Arr(Vec::new())));
+        }
+        if let Some(effort) = &self.said.effort {
+            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", effort.as_str()).with("shown", super::level_name(effort)).with("locked", true).with("choices", J::Arr(Vec::new())));
+        }
+        if !options.is_empty() {
+            state.set("options", J::Arr(options));
+        }
+        if state.text() != self.state.text() {
+            self.state = state.clone();
+            self.events.push(Event::State(state));
+        }
+    }
+
+    /// The Terminal's screen as it is now.
+    fn screen(&self) -> Result<vt::Screen, String> {
+        crate::screen_of(&self.watch.terminal.to_string())
+    }
+
+    /// Writes into the Terminal while it shows this conversation still.
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let pid = self.told.pid;
+        match self.watch.write(bytes, |told| told.pid == pid) {
+            Some(true) => Ok(()),
+            Some(false) => Err(ELSEWHERE.into()),
+            None => Err("The Terminal could not be written to.".into()),
+        }
+    }
+
+    fn hear(&mut self, now: Instant) {
+        match self.watch.hear(now) {
+            Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE),
+            Some(Ok(told)) => self.heard(told),
+            Some(Err(why)) => self.end(if Watch::closed(&why) { CLOSED } else { ELSEWHERE }),
+            // Only a Core out of reach for longer than an update takes ends
+            // it: never one read that failed.
+            None if self.watch.lost(now) => self.end(OUT_OF_REACH),
+            None => {}
+        }
+    }
+
+    /// The Terminal, its conversation or its program is gone: what was not
+    /// typed yet never is, and its messages say `why`.
+    fn end(&mut self, why: &str) {
+        while let Some(out) = self.out.pop_front() {
+            if out.step == Step::Lands {
+                self.told_of(out.id, Event::Unsure);
+            } else {
+                self.failed(out, why);
+            }
+        }
+        self.over = true;
+    }
+
+    /// What became of what was typed, told of its message: a line run with
+    /// `!` has none.
+    fn told_of(&mut self, id: String, event: fn(String) -> Event) {
+        if !id.is_empty() {
+            self.events.push(event(id));
+        }
+    }
+
+    fn failed(&mut self, out: Out, why: &str) {
+        // A line run with `!` did not go: a note says so, and why.
+        if out.id.is_empty() {
+            self.notes += 1;
+            let note = J::obj()
+                .with("id", format!("note-shell-{}-{}", std::process::id(), self.notes))
+                .with("kind", "note")
+                .with("tone", "bad")
+                .with("text", format!("{} did not run: {why}", out.text));
+            self.events.push(Event::Set(note));
+            return;
+        }
+        self.expected.retain(|(id, _, _)| *id != out.id);
+        let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files)).with("key", out.key.as_str()).with("state", "failed").with("why", why);
+        self.events.push(Event::Set(item));
+    }
+
+    fn next_out(&mut self, now: Instant) {
+        self.out.pop_front();
+        if let Some(next) = self.out.front_mut() {
+            next.at = now;
+        }
+    }
+
+    /// The message being typed, a step on.
+    fn typing(&mut self, now: Instant) {
+        let Some(out) = self.out.front() else { return };
+        if now < out.at {
+            return;
+        }
+        let (step, until) = (out.step, out.until);
+        // Held while it asks: the answer is the person's. Looked at again
+        // once the Core has told more.
+        if step == Step::Waits && self.told.status == "blocked" {
+            self.out[0].at = self.watch.after(now);
+            return;
+        }
+        let Ok(screen) = self.screen() else {
+            self.out[0].at = self.watch.after(now);
+            return;
+        };
+        let draft = editor(&screen);
+        match step {
+            Step::Lands => {
+                // Taken once the prompt lets it go.
+                let id = self.out[0].id.clone();
+                if draft.as_deref().is_some_and(|d| d.trim().is_empty()) {
+                    self.told_of(id, Event::Sent);
+                    self.next_out(now);
+                } else if now >= until {
+                    self.told_of(id, Event::Unsure);
+                    self.next_out(now);
+                } else {
+                    self.out[0].at = now + STEP;
+                }
+            }
+            Step::Waits => {
+                let modes = screen.modes();
+                let Some(draft) = draft.filter(|_| modes.bracketed_paste) else {
+                    let out = self.out.pop_front();
+                    if let Some(out) = out {
+                        self.failed(out, ELSEWHERE);
+                    }
+                    self.shown_there();
+                    return self.next_at(now);
+                };
+                if !draft.trim().is_empty() {
+                    let out = self.out.pop_front();
+                    if let Some(out) = out {
+                        self.failed(out, "There is unsent text in the Terminal's own prompt.");
+                    }
+                    return self.next_at(now);
+                }
+                let words = self.out[0].words.clone();
+                match self.write(&modes.paste(&words)) {
+                    Ok(()) => {
+                        let out = &mut self.out[0];
+                        (out.step, out.until, out.at) = (Step::Pastes, now + SHOWS, now + STEP);
+                    }
+                    Err(why) => {
+                        let out = self.out.pop_front();
+                        if let Some(out) = out {
+                            self.failed(out, &why);
+                        }
+                        self.next_at(now);
+                    }
+                }
+            }
+            Step::Pastes => {
+                if draft.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+                    // Return as a write of its own, once the paste is in.
+                    match self.write(b"\r") {
+                        Ok(()) => {
+                            let out = &mut self.out[0];
+                            (out.step, out.until, out.at) = (Step::Lands, now + LANDS, now + STEP);
+                        }
+                        Err(why) => {
+                            let out = self.out.pop_front();
+                            if let Some(out) = out {
+                                self.failed(out, &why);
+                            }
+                            self.next_at(now);
+                        }
+                    }
+                } else if now >= until {
+                    let out = self.out.pop_front();
+                    if let Some(out) = out {
+                        self.failed(out, "The Terminal did not take the message.");
+                    }
+                    self.next_at(now);
+                } else {
+                    self.out[0].at = now + STEP;
+                }
+            }
+        }
+    }
+
+    fn next_at(&mut self, now: Instant) {
+        if let Some(next) = self.out.front_mut() {
+            next.at = now;
+        }
+    }
+
+    /// Pi shows something of its own in the Terminal, as a picker: the chat
+    /// says so, and leads there.
+    fn shown_there(&mut self) {
+        self.notes += 1;
+        let note = J::obj()
+            .with("id", format!("note-there-{}-{}", std::process::id(), self.notes))
+            .with("kind", "note")
+            .with("tone", "plain")
+            .with("text", "Pi shows this in the Terminal.")
+            .with("action", J::obj().with("id", "terminal").with("name", "Show Terminal"));
+        self.events.push(Event::Set(note));
+    }
+}
+
+/// Words as they compare, whatever their spaces and line ends.
+fn squash(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What Pi's prompt holds, as its screen shows it: the rows between the
+/// last two rules drawn across the screen. None where no prompt is there.
+pub fn editor(screen: &vt::Screen) -> Option<String> {
+    let (_, rows) = screen.size();
+    let row = |at: usize| -> String { screen.line(at).iter().map(|cell| Some(screen.text(cell)).filter(|t| !t.is_empty()).unwrap_or(" ")).collect() };
+    let rows: Vec<String> = (0..rows as usize).map(row).collect();
+    Some(drawn(&rows)?.join("\n"))
+}
+
+/// Of rows as a screen shows them, those between its last two rules.
+fn drawn(rows: &[String]) -> Option<Vec<String>> {
+    // A rule: begins with a line, and is little else.
+    let rule = |row: &str| {
+        let row = row.trim_end();
+        let lines = row.chars().filter(|c| *c == '─').count();
+        row.starts_with('─') && lines * 2 >= row.chars().count() && lines >= 8
+    };
+    let ruled: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| rule(r)).map(|(at, _)| at).collect();
+    let (&bottom, rest) = ruled.split_last()?;
+    let &top = rest.last()?;
+    if bottom <= top + 1 || bottom - top > 40 {
+        return None;
+    }
+    Some(rows.get(top + 1..bottom)?.iter().map(|r| r.trim_end().to_owned()).collect())
+}
+
+impl Driver for Follow {
+    /// The program ends, also to give way: what is on its way and not
+    /// typed is not, and says so; one typed may have gone.
+    fn end(&mut self) {
+        Follow::end(self, crate::chat::unsent::NOT_TYPED);
+    }
+
+    fn terminal(&mut self) -> Result<std::process::Command, String> {
+        Err("It goes on in its Terminal already.".into())
+    }
+
+    fn follows(&self) -> bool {
+        true
+    }
+
+    fn conversation(&self) -> Option<String> {
+        Some(self.told.session.clone()).filter(|s| !s.is_empty())
+    }
+
+    fn serves(&mut self, session: &str) -> bool {
+        let served = |this: &Self| this.served.iter().any(|s| s == session);
+        if !served(self) {
+            self.hear(Instant::now());
+        }
+        served(self) && !self.over
+    }
+
+    fn over(&self) -> bool {
+        self.over
+    }
+
+    fn clients(&mut self, count: usize) {
+        self.watch.clients(count);
+    }
+
+    fn wake(&self) -> Option<Instant> {
+        if self.over {
+            return Some(Instant::now());
+        }
+        let typing = self.out.front().map(|o| o.at);
+        [Some(self.watch.wake()), typing].into_iter().flatten().min()
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if self.watch.left(now) && self.out.is_empty() {
+            self.over = true;
+            return;
+        }
+        self.typing(now);
+        if self.watch.due(now, !self.out.is_empty()) {
+            self.hear(now);
+        }
+    }
+
+    fn events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Typed into the Terminal, one message at a time; the files as their
+    /// paths. The turn is the file's.
+    fn send(&mut self, message: &Message) -> Result<bool, String> {
+        let mut words: String = message.text.trim_end().replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
+        for path in message.files.iter().filter_map(|f| f.str("path")) {
+            if !words.is_empty() {
+                words.push('\n');
+            }
+            words.push_str(path);
+        }
+        // Pi's prompt runs all of what begins with `!`, and nothing typed
+        // keeps that words there; a message is words, so Pi would run what
+        // the person never asked to (a paste, a draft taken up, words handed
+        // over, a message from the queue): refused. A command goes as one
+        // typed after a `!` into the chat's empty field (`asks`).
+        if super::runs(&words).is_some() {
+            return Err("In its Terminal, Pi runs a message that begins with ! as a command. Type ! first in the empty field to run one, or begin the message with a word.".into());
+        }
+        let now = Instant::now();
+        self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now });
+        Ok(false)
+    }
+
+    /// A line typed after a `!` into the chat's empty field (`shell`):
+    /// typed into Pi's prompt with its `!`, as a person runs one there, once
+    /// Pi is quiet; `!!` keeps its output from the model.
+    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if what != "shell" || request.flag("stop") {
+            return Err(crate::chat::asked::NOT_HERE.into());
+        }
+        let (hidden, command) = super::shell_line(request.str("command").unwrap_or_default()).ok_or("Write the command after the !, on one line.")?;
+        if matches!(self.told.status.as_str(), "working" | "blocked") {
+            return Err("Pi runs a command once it is quiet. Run it again then.".into());
+        }
+        let words: String = format!("{}{command}", if hidden { "!!" } else { "!" }).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+        let now = Instant::now();
+        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now });
+        Ok(Some(J::obj()))
+    }
+
+    fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
+        Err("Answer it in the Terminal.".into())
+    }
+
+    /// One Esc into the Terminal, as a person stops Pi there; never a second
+    /// in the same turn.
+    fn stop(&mut self, hard: bool) -> Result<(), String> {
+        if hard {
+            return Err("Pi in a Terminal is stopped with Esc only.".into());
+        }
+        if !matches!(self.told.status.as_str(), "working" | "blocked") {
+            return Ok(());
+        }
+        let turn = self.said.turn().unwrap_or_default();
+        if self.stopped.as_deref() == Some(turn.as_str()) {
+            return Ok(());
+        }
+        self.write(b"\x1b")?;
+        self.stopped = Some(turn);
+        Ok(())
+    }
+
+    fn option(&mut self, _id: &str, _value: &J) -> Result<(), String> {
+        Err("Choose it in the Terminal.".into())
+    }
+
+    fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+        Err("Do it in the Terminal.".into())
+    }
+
+    fn control(&mut self, _what: &str, _request: &J) -> Result<(), String> {
+        Err("Do it in the Terminal.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drawn;
+
+    #[test]
+    fn pis_prompt_is_what_stands_between_its_last_two_rules() {
+        let rule = "─".repeat(60);
+        let rows = |middle: &[&str]| -> Vec<String> {
+            let mut rows = vec!["Pi said something.".to_owned(), rule.clone()];
+            rows.extend(middle.iter().map(|r| (*r).to_owned()));
+            rows.extend([rule.clone(), "~/orbit (main)".to_owned(), "claude-sonnet-4 · 12%".to_owned()]);
+            rows
+        };
+        assert_eq!(drawn(&rows(&["  "])).map(|d| d.join("\n").trim().to_owned()), Some(String::new()));
+        assert_eq!(drawn(&rows(&["fix the list", "and the tests"])).map(|d| d.join("\n")), Some("fix the list\nand the tests".to_owned()));
+        // Scrolled: its rule tells how many more.
+        let mut scrolled = rows(&["line 9"]);
+        scrolled[1] = format!("─── ↑ 8 more {}", "─".repeat(50));
+        assert_eq!(drawn(&scrolled).map(|d| d.join("\n")), Some("line 9".to_owned()));
+        // No prompt: one rule, or none.
+        assert_eq!(drawn(&["a".to_owned(), rule.clone(), "b".to_owned()]), None);
+        assert_eq!(drawn(&[]), None);
+        // A line of text that has a few lines in it is no rule.
+        assert_eq!(drawn(&["── a heading of words that goes on and on ──".to_owned(), rule.clone(), "x".to_owned(), rule.clone()]).map(|d| d.join("")), Some("x".to_owned()));
+    }
+}

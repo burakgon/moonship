@@ -78,7 +78,7 @@ fn parse<'a>(args: &'a [&'a str]) -> Result<(Agent, Options, &'a [&'a str]), Str
 pub fn exec(program: &str, args: &[&str]) -> Result<(), String> {
     crate::sys::launcher_signals();
     let path = std::path::Path::new(program);
-    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| agents::interactive(n)).ok_or("Unknown agent")?;
+    let name = path.file_name().and_then(|n| n.to_str()).filter(|n| agents::launched(n)).ok_or("Unknown agent")?;
     // What this Terminal was told of the profile its agent goes through:
     // its program and its words, on a first start and when it is resumed.
     let told = agents::OFFERED.into_iter().find(|agent| agent.name() == name).map(crate::profiles::told).unwrap_or_default();
@@ -185,7 +185,7 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
                 .arg("--standalone");
         }
         // Never set up: it starts as it is.
-        Agent::Antigravity => {}
+        Agent::Antigravity | Agent::Acp(_) => {}
     }
     Ok(())
 }

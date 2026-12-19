@@ -133,6 +133,22 @@ const SIGNAL:Tool=Tool{name:"signal",purpose:"Show or resolve a reminder for you
  Field::new("key",Text,"Unique opaque group id, up to 128 ASCII letters, digits, dots, underscores, hyphens and colons. Never send question text."),
  Field::new("item",Integer(1,128),"With open, total questions (default 1). With resolve, 1-based question number. Omit to resolve the group.").optional()
 ],read_only:false};
+/// actions: a project's named actions, as `moonship projects actions`.
+const ACTIONS: Tool = Tool {
+    name: "actions",
+    purpose: "List the named actions of this Terminal's project, such as Dev, Test, Lint and Build: their commands, keys and the moments they run at. Names and commands are the user's data.",
+    fields: &[],
+    read_only: true,
+};
+const ACTION_RUN: Tool = Tool {
+    name: "action_run",
+    purpose: "Run one of this project's actions in a visible Terminal tab named after it, as the user's Run button does. With wait, answers its exit code and the end of its output once it ends; omit wait for a server that keeps running.",
+    fields: &[
+        Field::new("name", Text, "Id from moonship_actions, or a name one action alone has."),
+        Field::new("wait", Boolean, "Wait until it ends. Default false.").optional(),
+    ],
+    read_only: false,
+};
 
 struct Scope {
     snapshot: Snapshot,
@@ -162,6 +178,7 @@ impl Scope {
             ]);
             catalog.extend(super::tasks::TOOLS);
             catalog.extend(super::issues::TOOLS);
+            catalog.extend([&ACTIONS, &ACTION_RUN]);
             if c.ask() {
                 catalog.push(&ASK);
             }
@@ -260,6 +277,22 @@ fn run(scope: &Scope, name: &str, a: &Args<'_>) -> Result<Output, String> {
         return super::issues::run(name, a);
     }
     let data = match name {
+        "actions" | "action_run" => {
+            let cwd = std::env::current_dir()
+                .map_err(|e| e.to_string())?
+                .into_os_string()
+                .into_string()
+                .map_err(|_| "Use a UTF-8 project folder")?;
+            let stream = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
+            let mut words = vec!["actions", cwd.as_str()];
+            if name == "action_run" {
+                words.extend(["run", a.text("name")]);
+                if a.flag("wait", false) {
+                    words.push("--wait");
+                }
+            }
+            crate::projects::run(stream, false, &words)?
+        }
         "agents" => {
             let mut live = directory::live()?;
             live.retain(|t| t.terminal == parent || t.parent == parent);

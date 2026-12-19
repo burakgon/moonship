@@ -38,8 +38,8 @@ internal fun ResumeSheetScreen(fleet: Fleet, sheet: ResumeSheet) {
     val host = sheet.host
     val book = host.conversations
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = { if (fleet.panel === sheet) fleet.back() }, sheetState = state, containerColor = ink.card,
-        contentColor = ink.text, modifier = Modifier.testTag("resume-sheet")) {
+    ModalBottomSheet(onDismissRequest = { if (fleet.panel === sheet) fleet.back() }, sheetState = state, containerColor = ink.sheet,
+        contentColor = ink.text, modifier = Modifier.sheetEdge().testTag("resume-sheet")) {
         val listing = host.projects.listing
         val typed = sheet.query.text.toString()
         val rows = book.rows

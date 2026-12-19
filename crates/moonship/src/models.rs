@@ -174,10 +174,24 @@ fn metadata(line: &str, provider: &str) -> Option<Vec<Model>> {
                             }
                         }
                     }
-                    Some(Model { id: format!("{source}/{id}"), label: format!("{source} / {id}"), efforts, default: String::new() })
+                    // By the name Pi gives it, as a chat with Pi shows it.
+                    let label = field(row, "name").map(str::trim).filter(|name| !name.is_empty() && name.len() <= 120 && !name.chars().any(char::is_control)).map_or_else(|| format!("{source} / {id}"), str::to_owned);
+                    Some(Model { id: format!("{source}/{id}"), label, efforts, default: String::new() })
                 })
-                .collect(),
-        );
+                .collect::<Vec<_>>(),
+        )
+        .map(|mut models: Vec<Model>| {
+            // The same name from two providers says which each is.
+            let names: Vec<String> = models.iter().map(|m| m.label.clone()).collect();
+            for model in &mut models {
+                if names.iter().filter(|n| **n == model.label).count() > 1
+                    && let Some((source, _)) = model.id.split_once('/')
+                {
+                    model.label = format!("{} ({source})", model.label);
+                }
+            }
+            models
+        });
     }
     let codex = provider == "codex";
     let rows = if codex { array(root.get("result")?, "data")? } else { array(root.get("response")?.get("response")?, "models")? };

@@ -214,6 +214,17 @@ pub(crate) fn own(root: &str, head: &str, base: &str) -> Result<Option<Own>> {
     }))
 }
 
+/// The newest commits of what is checked out, for a branch that has none of
+/// its own: the "Recent commits" of Orca's change scope
+/// (src/renderer/.../panel/change-scope-menu.tsx). Their keys are those
+/// `Call::compare` knows, as `revisions` lists them.
+pub(crate) fn recent(root: &str, head: &str) -> Result<Vec<Commit>> {
+    if head.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(commits(root, OWN, "HEAD")?.into_iter().map(|v| Commit { key: v.label.key, subject: v.label.name, time: v.time }).collect())
+}
+
 pub(super) fn catalog(root: &str) -> Result<Catalog> {
     let mut menu = Catalog::default();
     for v in revisions(root)? {
@@ -353,14 +364,30 @@ impl Comparison {
         comparison.list = changed(root, name, &data)?;
         Ok(comparison)
     }
-    pub fn preview(&self, file: &File) -> Result<Patch> {
+    /// What lies between two trees of the repository: what one turn of a
+    /// chat changed, as its checkpoints kept the files (0.29).
+    pub fn of_trees(root: &str, from: &str, to: &str) -> Result<Self> {
+        let tree = |id: &str| oid(id) && git(Path::new(root), &["cat-file", "-t", id], None, MISSING).is_ok_and(|kind| kind.trim_ascii() == b"tree");
+        if !tree(from) || !tree(to) {
+            return Err(MISSING);
+        }
+        let mut comparison = Self { list: List { root: root.into(), branch: String::new(), files: vec![] }, parent: Some(from.to_owned()), head: to.to_owned() };
+        let data = git(Path::new(root), &comparison.args(false), None, FAILED)?;
+        comparison.list = changed(root, String::new(), &data)?;
+        Ok(comparison)
+    }
+    pub fn preview(&self, file: &File, shape: u8) -> Result<Patch> {
         let mut args = self.args(true);
+        // Before the revisions and their paths.
+        let mut rest = args.split_off(args.iter().position(|arg| *arg == "--src-prefix=a/").map_or(args.len(), |at| at + 2));
+        super::shape(&mut args, shape);
+        args.append(&mut rest);
         if let Some(path) = file.from.as_deref() {
             args.push(path)
         }
         args.push(&file.path);
         let root = Path::new(&self.list.root);
         let data = git(root, &args, None, FAILED)?;
-        finish_patch(root, file, data)
+        super::shaped(root, file, data, shape)
     }
 }
