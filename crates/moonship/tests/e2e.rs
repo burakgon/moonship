@@ -145,6 +145,7 @@ impl Moonship {
             // A folder for the addresses that tell the newest version of
             // each agent: no test asks the network.
             .env("MOONSHIP_AGENT_RELEASES", self.dir.join("releases"))
+            .env("MOONSHIP_AGENT_INSTALLS", self.dir.join("installs"))
             .env_remove("MOONSHIP_TERMINAL")
             // An agent may run the tests: they are not its commands.
             .env_remove("CODEX_THREAD_ID")

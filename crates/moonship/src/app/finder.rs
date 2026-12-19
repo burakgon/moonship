@@ -1267,6 +1267,7 @@ fn aliases(command: Command) -> &'static str {
         Command::AgentReview => "/review codex chat diff branch commit inceleme",
         Command::Shortcuts => "keys keyboard keybindings keybind hotkeys bind remap ghostty kısayol tuş",
         Command::FindInProject => "search text files grep ripgrep find in files code project ara dosyalarda bul",
+        Command::Welcome => "welcome start set up onboarding first run install agent sign in getting started hoş geldin kurulum başlangıç",
         _ => "",
     }
 }

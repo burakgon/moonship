@@ -94,8 +94,13 @@ impl Palette {
         let Value::Dict(entries) = root else {
             return Err("iTerm2 theme must be a property list dictionary".into());
         };
+        Self::from_iterm_entries(&entries)
+    }
+
+    /// The colors of an iTerm2 theme or profile, as its dictionary has them.
+    pub fn from_iterm_entries(entries: &[(String, Value)]) -> Result<Palette, String> {
         let mut palette = Palette::default();
-        for (key, value) in &entries {
+        for (key, value) in entries {
             match key.as_str() {
                 "Background Color" => palette.background = Some(parse_iterm_color(key, value)?),
                 "Foreground Color" => palette.foreground = Some(parse_iterm_color(key, value)?),

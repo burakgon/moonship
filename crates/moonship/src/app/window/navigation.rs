@@ -90,6 +90,7 @@ impl Viewer {
             || self.hooking.is_some()
             || self.notes.is_some()
             || self.confirmation.is_some()
+            || self.welcome_in_front()
     }
 
     pub(super) fn has_dialog(&self) -> bool {

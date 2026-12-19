@@ -20,7 +20,14 @@ const SOCKET_MOST: usize = 103;
 /// and whose made-up home is `home`.
 pub fn sealed(own: &Path, home: &Path) -> Vec<(&'static str, PathBuf)> {
     let temporary = temporary(own);
-    let mut all = vec![("TMPDIR", temporary.clone()), ("HOME", home.to_owned())];
+    let mut all = vec![
+        ("TMPDIR", temporary.clone()),
+        ("HOME", home.to_owned()),
+        // What stands in for each agent maker's install line (Welcome), so
+        // that no install a test presses reaches the network; the folder
+        // the harnesses named before, now also for Cores over ssh.
+        ("MOONSHIP_AGENT_INSTALLS", own.join("installs")),
+    ];
     if cfg!(target_os = "linux") {
         let run = temporary.join("run");
         made(&run);
