@@ -634,6 +634,11 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, own: bo
             && let Some(end) = chat.end_of(turn)
         {
             let said = chat.said_in(turn);
+            if end == "failed"
+                && let Some(why) = chat.plan_stopped(turn)
+            {
+                return Ok((End::Stopped, why));
+            }
             return Ok(match end.as_str() {
                 "done" if said => (End::Done, String::new()),
                 "done" => (End::Quiet, String::new()),
@@ -1061,6 +1066,24 @@ impl Chat {
     /// How a turn ended, once it has.
     fn end_of(&self, turn: &str) -> Option<String> {
         self.items.iter().find(|i| i.str("id") == Some(turn)).and_then(|t| t.str("end")).map(str::to_owned)
+    }
+
+    /// Where its agent's plan stopped turn `turn`, which is no failure, as
+    /// the chat tells it (`"by":"plan"` on the turn, its state's
+    /// `planStop`): the words of it. The chat marks the turn a moment after
+    /// it ends, so a failed turn is waited for that long.
+    fn plan_stopped(&mut self, turn: &str) -> Option<String> {
+        let marked = |chat: &Chat| chat.items.iter().any(|i| i.str("id") == Some(turn) && i.str("by") == Some("plan"));
+        let until = Instant::now() + Duration::from_secs(1);
+        while !marked(self) && Instant::now() < until && matches!(self.pump(Duration::from_millis(200)), Ok(true)) {}
+        if !marked(self) {
+            return None;
+        }
+        let now = now().max(0) as u64;
+        Some(match crate::plan_stop::PlanStop::of_state(&self.state) {
+            Some(stop) => format!("Its agent reached its {}, which is no failure: {}.", stop.limit, stop.line(now, &crate::plan_stop::clock(now))),
+            None => "Its agent's plan stopped it, which is no failure.".into(),
+        })
     }
 
     /// Whether the agent said anything in the turn.

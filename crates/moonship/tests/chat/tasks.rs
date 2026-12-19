@@ -319,6 +319,19 @@ fn three_failed_runs_in_a_row_switch_a_task_off() {
 }
 
 #[test]
+fn a_run_its_agent_s_plan_stopped_is_no_failure_and_switches_nothing_off() {
+    let ms = agents();
+    let task = persons_task(&ms);
+    ms.ok(&["tasks", "edit", &task, "--words", "limit"]);
+    for _ in 0..3 {
+        let run = run_now(&ms, &task);
+        assert!(run.contains(r#""end":"stopped""#) && run.contains("Its agent reached its 5-hour limit, which is no failure: Plan used up until "), "{run}");
+    }
+    assert!(ms.ok(&["tasks", "show", &task]).contains(r#""on":true"#), "{}", ms.ok(&["tasks", "history", &task]));
+    assert!(!ms.ok(&["tasks", "history", &task]).contains(r#""end":"failed""#));
+}
+
+#[test]
 fn twenty_workspaces_of_its_runs_still_standing_switch_a_task_off() {
     let ms = agents();
     let task = persons_task(&ms);
