@@ -18,6 +18,7 @@ mod consult;
 mod conversations;
 mod cookies;
 mod directory;
+mod forward;
 mod core;
 mod crash;
 mod handoff;
