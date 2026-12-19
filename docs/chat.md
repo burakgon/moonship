@@ -271,7 +271,8 @@ STATE:
                                           plan stopped "A message waits to be sent: send it once its plan starts
                                           anew." (0.29); either hold of a turn that ended so ends once a later turn
                                           ends `done`, and they go one turn after another (a line the person ran is
-                                          no sign of the plan)
+                                          no sign of the plan). "Moonship was restarted." while some waited at a
+                                          restart: it ends, as the pause does, once none waits
      "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
                                           "move" and "draft": it takes the requests of 0.29 below;
                                           no compact or clear while the form is terminal; "terminal": it goes on as

@@ -49,6 +49,9 @@ pub const PAUSED: &str = "Paused since you stopped it.";
 /// Why the queue is held after a turn failed (rule 4), until a later turn
 /// ends well or Resume sends it.
 pub const FAILED: &str = "The last turn failed.";
+/// Why the queue is held after a restart while messages waited, until
+/// Resume sends them or the person dealt with each of them.
+pub const RESTARTED: &str = "Moonship was restarted.";
 /// Where an answer was cut short by a message sent into its turn (0.29).
 pub const CUT: &str = "Cut short by the message you sent.";
 
@@ -482,7 +485,7 @@ impl Talk {
             self.put(item);
         }
         if self.entries.iter().any(|e| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("waiting")) {
-            self.held = Some("Moonship was restarted.".into());
+            self.held = Some(RESTARTED.into());
         }
     }
 
@@ -2045,7 +2048,7 @@ impl Talk {
         let at = self.new_at();
         let running = self.running.is_some();
         self.dispatch(item.with("at", at), running, driver);
-        if self.queue().is_empty() && self.held.as_deref() == Some(PAUSED) {
+        if self.queue().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
             self.held = None;
         }
         Ok(J::obj())
@@ -2064,7 +2067,7 @@ impl Talk {
             self.sends.remove(key);
         }
         self.remove(&[item.str("id").unwrap_or_default().to_owned()]);
-        if self.queue().is_empty() && self.held.as_deref() == Some(PAUSED) {
+        if self.queue().is_empty() && matches!(self.held.as_deref(), Some(PAUSED | RESTARTED)) {
             self.held = None;
         }
         Ok(J::obj())
@@ -2650,6 +2653,27 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert!(t.state().get("held").is_none());
+    }
+
+    /// The restart's hold is about what waited then (0.29): once the person
+    /// sent or took away each of those by hand, nothing is held, and words
+    /// a part gives after that wait only for the turn that runs.
+    #[test]
+    fn once_what_waited_at_a_restart_is_sent_or_taken_away_nothing_is_held() {
+        let (mut t, mut d) = (talk("restarted"), Taker { turns: true, ..Taker::default() });
+        for item in [r#"{"id":"u1","kind":"user","text":"One","state":"waiting"}"#, r#"{"id":"u2","kind":"user","text":"Two","state":"waiting"}"#] {
+            t.put(request(item));
+        }
+        t.settle_after_open();
+        assert_eq!((t.state().str("held"), t.state().arr("queue").len()), (Some(RESTARTED), 2));
+        t.request(&person(), &request(r#"{"key":"a","do":"now","id":"u1"}"#), &mut d);
+        t.request(&person(), &request(r#"{"key":"b","do":"drop","id":"u2"}"#), &mut d);
+        assert_eq!(d.sent, ["One"]);
+        assert!(t.held.is_none() && t.queue().is_empty(), "{:?}", t.held);
+        let part = Who { inside: true, by: "Pull requests".into() };
+        t.request(&part, &super::super::giving("give-1", "The checks failed."), &mut d);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["One", "The checks failed."]);
     }
 
     /// A failed turn and the words a part gave after it.
