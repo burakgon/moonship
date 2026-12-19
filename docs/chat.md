@@ -400,6 +400,11 @@ has no `turn`; a message sent into a running turn has it.
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
             is back): stopped, joined and waited for like any other.
+            `"by":"message"` (0.29) on one `stopped`: a message sent into it cut it short, which Claude Code takes up
+            as a turn of its own. That message then has no `turn` any more and stands before the turn it begins, as
+            one sent while nothing ran, its files kept before it went; a note `"of":"cut"` in the turn it cut says
+            "Cut short by the message you sent." under what that turn said. Where the turn had ended by itself as
+            the message came, it is `done` and has neither.
             `"checkpoint":{"before","head"?,"after"?,"then"?,"base"?}` (0.29): the files of the chat's folder as Git
             trees, kept in the repository's own object store under `refs/moonship/checkpoints/CHAT` (never a branch,
             the person's index, HEAD or stash; never pushed), when the turn began (`before`, with the commit `head`

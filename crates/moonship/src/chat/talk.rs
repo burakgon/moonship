@@ -46,6 +46,22 @@ const DRAFT_LINE: usize = 3 << 20;
 
 /// Why the queue is held after a person stopped the turn.
 pub const PAUSED: &str = "Paused since you stopped it.";
+/// Where an answer was cut short by a message sent into its turn (0.29).
+pub const CUT: &str = "Cut short by the message you sent.";
+
+/// A scheduled task's mark on the words of `request`, as its run tells
+/// them: never a program's in a Terminal.
+fn task_of(who: &Who, request: &J) -> Option<J> {
+    let task = request.get("task").filter(|_| !who.inside)?;
+    let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
+    let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
+    let mut marked = J::obj().with("id", id).with("name", name);
+    // The run's process, while its words wait.
+    if let Some(run) = task.num("run").filter(|n| *n >= 1.0 && *n <= f64::from(i32::MAX)) {
+        marked.set("run", run.floor());
+    }
+    Some(marked)
+}
 
 /// Who asks: a program in one of the person's Terminals, or the person
 /// from a window, a phone or a shell outside Moonship.
@@ -165,6 +181,10 @@ pub struct Talk {
     /// begin one is written as sending, and goes to the agent once they are.
     pub gate: bool,
     gated: Option<J>,
+    /// Whether the files are kept before a waiting message goes by itself
+    /// (0.29): the program sends it then (`send_next`), once they are, and
+    /// never while it takes in what the agent tells.
+    pub keeps_first: bool,
     /// Whether it goes on when its plan starts anew.
     going: going_on::GoingOn,
     /// parity: how many messages went to the agent, and whether they wait
@@ -307,6 +327,7 @@ impl Talk {
             carrying: None,
             gate: false,
             gated: None,
+            keeps_first: false,
             going: going_on::GoingOn::default(),
             sent_count: 0,
             taking_up: false,
@@ -527,6 +548,11 @@ impl Talk {
     /// Whether a turn runs.
     pub fn working(&self) -> bool {
         self.running.is_some()
+    }
+
+    /// The turn that runs, by its id.
+    pub fn running_turn(&self) -> Option<&str> {
+        self.running.as_deref()
     }
 
     #[cfg(test)]
@@ -854,6 +880,43 @@ impl Talk {
         self.going_ended(&turn, end);
     }
 
+    /// The agent took up messages sent into the running turn as a turn of
+    /// their own, as its record has them (0.29): that turn ends there, and
+    /// says so under what it said where they cut it short; they stand as
+    /// messages sent while nothing ran, each where it can be gone back to,
+    /// and the turn they begin runs, its files as they were kept before
+    /// they went.
+    fn anew(&mut self, cut: bool, sent: &[String]) {
+        let Some(turn) = self.running.clone() else { return };
+        let moved: Vec<J> = sent.iter().filter_map(|id| self.memory(id).cloned()).filter(|i| i.str("kind") == Some("user") && i.str("turn") == Some(turn.as_str())).collect();
+        if moved.is_empty() {
+            return;
+        }
+        if cut {
+            self.put(J::obj().with("id", format!("cut-{turn}")).with("kind", "note").with("turn", turn.as_str()).with("tone", "plain").with("of", "cut").with("text", CUT));
+            // Its fold says so too: a field a reader of before passes by,
+            // which sees it stopped.
+            if let Some(item) = self.item(&turn) {
+                self.put(item.with("by", "message"));
+            }
+        }
+        for mut item in moved {
+            item.remove("turn");
+            // A scheduled task's note that it sent this goes with it, over it.
+            if let Some(mut over) = self.item(&format!("{}-task", item.str("id").unwrap_or_default())) {
+                let at = self.new_at();
+                over.set("at", at);
+                self.put(over);
+            }
+            let at = self.new_at();
+            item.set("at", at);
+            self.put(item);
+        }
+        self.settle(if cut { "stopped" } else { "done" });
+        let id = self.new_id();
+        self.put(J::obj().with("id", id).with("kind", "turn").with("began", js::now_ms()));
+    }
+
     /// Whether a step goes on in the background, or is inside one that
     /// does, however deep.
     fn behind(&self, step: &J) -> bool {
@@ -894,9 +957,18 @@ impl Talk {
     }
 
     /// The next waiting message goes, unless the queue is held or a turn
-    /// runs.
+    /// runs; where its files are kept first, the program sends it once they
+    /// are.
     pub fn next(&mut self, driver: &mut dyn Driver) {
         self.go_on_if_due(driver);
+        if !self.keeps_first {
+            self.send_next(driver);
+        }
+    }
+
+    /// The next waiting message goes now, unless the queue is held, a turn
+    /// runs or its files are being kept.
+    pub fn send_next(&mut self, driver: &mut dyn Driver) {
         // A message waits while the last agent process is not proven gone.
         if !self.next_goes(driver) || self.gate {
             return;
@@ -930,8 +1002,27 @@ impl Talk {
     pub fn open_gate(&mut self, driver: &mut dyn Driver) {
         self.gate = false;
         match self.gated.take() {
+            // One sent into a turn goes into the one that runs now, or
+            // begins its own where that ended meanwhile.
+            Some(mut item) if item.get("turn").is_some() => {
+                let was = item.clone();
+                let steer = match self.running.clone() {
+                    Some(turn) => {
+                        item.set("turn", turn);
+                        true
+                    }
+                    None => {
+                        item.remove("turn");
+                        false
+                    }
+                };
+                if item != was {
+                    self.put(item.clone());
+                }
+                self.deliver(item, steer, driver);
+            }
             Some(item) => self.deliver(item, false, driver),
-            None => self.next(driver),
+            None => self.send_next(driver),
         }
     }
 
@@ -956,7 +1047,9 @@ impl Talk {
             self.put(item.with("state", "failed").with("why", "Could not keep it on disk."));
             return;
         }
-        if self.gate && !steer {
+        // Its files are being kept: it goes once they are. One sent into a
+        // turn waits for them only where the program kept them for it.
+        if self.gate && self.gated.is_none() {
             self.gated = Some(item);
             return;
         }
@@ -1037,6 +1130,7 @@ impl Talk {
                 }
             }
             Event::Ended(end) => self.settle(end),
+            Event::Anew { cut, sent } => self.anew(cut, &sent),
             Event::State(change) => {
                 for (key, value) in change.members() {
                     match value {
@@ -1516,19 +1610,9 @@ impl Talk {
             // The phones say whose a message is: this one nobody wrote.
             item.set("by", "Moonship at the reset");
         }
-        // A scheduled task's words, as its run tells them: never a
-        // program's in a Terminal. They wait their turn behind all else,
-        // and never go into one that runs.
-        let task = request.get("task").filter(|_| !who.inside).and_then(|task| {
-            let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
-            let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
-            let mut marked = J::obj().with("id", id).with("name", name);
-            // The run's process, while its words wait.
-            if let Some(run) = task.num("run").filter(|n| *n >= 1.0 && *n <= f64::from(i32::MAX)) {
-                marked.set("run", run.floor());
-            }
-            Some(marked)
-        });
+        // A scheduled task's words wait their turn behind all else, and
+        // never go into one that runs.
+        let task = task_of(who, request);
         let when = if task.is_some() { "after" } else { when };
         let of_task = task.is_some();
         if let Some(task) = task {
@@ -1549,7 +1633,7 @@ impl Talk {
                 return Ok(J::obj().with("id", id));
             }
         }
-        let steer = self.running.is_some() && when == "now" && !self.holds() && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        let steer = when == "now" && self.steerable();
         if steer {
             self.dispatch(item, true, driver);
         } else if self.running.is_some() || self.gated.is_some() || self.holds() || (when == "after" && (waiting || self.held.is_some())) {
@@ -1846,6 +1930,24 @@ impl Talk {
         Ok(J::obj())
     }
 
+    /// Whether a message sent now goes into the turn that runs: the agent
+    /// reads one meanwhile, nothing holds the queue, and no other waits for
+    /// its files to be kept.
+    fn steerable(&self) -> bool {
+        self.running.is_some() && !self.holds() && self.gated.is_none() && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"))
+    }
+
+    /// Whether `request`, a client's, sends a message into the turn that
+    /// runs (0.29): for the program to keep its files first, where the
+    /// agent takes it up as a turn of its own.
+    pub fn steers(&self, who: &Who, request: &J) -> bool {
+        match request.str("do") {
+            Some("send") => request.str("when").unwrap_or("now") == "now" && task_of(who, request).is_none() && !request.str("key").is_some_and(|key| self.sends.contains_key(key)) && self.steerable(),
+            Some("now") => self.waiting(request).is_ok() && self.held_by_form().is_none() && self.steerable(),
+            _ => false,
+        }
+    }
+
     /// A waiting message goes now (0.29): into the turn that runs where the
     /// agent reads one meanwhile, else as the next turn, past a held queue.
     fn send_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
@@ -1857,6 +1959,10 @@ impl Talk {
         }
         if self.running.is_some() && !steer {
             return Err(format!("{name} reads no message while it works: this one goes next."));
+        }
+        // Another goes once its files are kept, in a moment.
+        if self.gated.is_some() {
+            return Err("A moment: the files are being kept for the message before it.".into());
         }
         if self.running.is_none() && driver.blocked() {
             return Err(format!("{name} can't take it yet."));
@@ -2519,6 +2625,70 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.open_gate(&mut d);
         assert_eq!(d.sent, ["first", "second", "third"]);
+    }
+
+    /// The real lab of 0.29 (F): Claude Code took a message sent into a
+    /// turn up as a turn of its own, after cutting the answer that streamed.
+    #[test]
+    fn a_message_the_agent_takes_up_as_a_turn_of_its_own_stands_as_one_sent_at_rest_under_the_answer_it_cut_short() {
+        let mut t = talk("anew");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(vec![J::from("steer")]));
+        let id = |answer: String| J::parse(&answer).unwrap().str("id").unwrap().to_owned();
+        id(t.request(&person(), &request(r#"{"key":"a","do":"send","text":"slow 25: counting"}"#), &mut d));
+        let turn = t.running_turn().unwrap().to_owned();
+        t.put(J::obj().with("id", "m1").with("kind", "text").with("text", "counting 1 2 3").with("open", true));
+        let steer = id(t.request(&person(), &request(r#"{"key":"b","do":"send","text":"say: second","when":"now"}"#), &mut d));
+        let third = id(t.request(&person(), &request(r#"{"key":"c","do":"send","text":"say: third","when":"after"}"#), &mut d));
+        assert_eq!((t.item(&steer).unwrap().str("turn"), d.sent.len()), (Some(turn.as_str()), 2));
+        t.take_marks();
+        t.apply(Event::Anew { cut: true, sent: vec![steer.clone()] }, &mut d);
+        // Where it was cut, it says so; its turn stopped for the message.
+        let note = t.item(&format!("cut-{turn}")).unwrap();
+        assert_eq!((note.str("text"), note.str("turn"), note.str("of")), (Some(CUT), Some(turn.as_str()), Some("cut")));
+        let cut = t.item(&turn).unwrap();
+        assert_eq!((cut.str("end"), cut.str("by")), (Some("stopped"), Some("message")));
+        assert!(t.item("m1").unwrap().get("open").is_none());
+        // The message stands after it as one sent while nothing ran, still
+        // on its way, and the turn it begins runs after it.
+        let message = t.item(&steer).unwrap();
+        assert!(message.get("turn").is_none() && message.str("state") == Some("sending"), "{message:?}");
+        assert!(message.num("at") > note.num("at"));
+        let began = t.running_turn().unwrap().to_owned();
+        assert!(began != turn && t.item(&began).unwrap().num("at") > message.num("at"));
+        assert_eq!(t.take_marks().iter().map(|m| matches!(m, Mark::Began { turn } if *turn == began)).collect::<Vec<_>>(), [false, true]);
+        // What waits goes once that one ends, as a turn of its own.
+        assert_eq!(t.item(&third).unwrap().str("state"), Some("waiting"));
+        t.apply(Event::Sent(steer.clone()), &mut d);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["slow 25: counting", "say: second", "say: third"]);
+        assert_eq!((t.item(&steer).unwrap().str("state"), t.item(&began).unwrap().str("end")), (Some("sent"), Some("done")));
+        // One that ended by itself as the message came is not said cut.
+        let fourth = id(t.request(&person(), &request(r#"{"key":"d","do":"send","text":"say: fourth","when":"now"}"#), &mut d));
+        let running = t.running_turn().unwrap().to_owned();
+        t.apply(Event::Anew { cut: false, sent: vec![fourth.clone()] }, &mut d);
+        assert!(t.item(&format!("cut-{running}")).is_none() && t.item(&running).unwrap().str("end") == Some("done"));
+        assert!(t.item(&fourth).unwrap().get("turn").is_none() && t.running_turn() != Some(running.as_str()));
+    }
+
+    /// Where the program keeps the files before a waiting message goes, the
+    /// end of a turn lets the next go only through it (0.29).
+    #[test]
+    fn a_waiting_message_goes_after_a_turn_only_once_its_files_are_kept_where_they_are() {
+        let mut t = talk("first");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.keeps_first = true;
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        t.request(&person(), &request(r#"{"key":"b","do":"send","text":"second"}"#), &mut d);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first"]);
+        // The program keeps them: the message waits, then goes.
+        t.gate = true;
+        t.send_next(&mut d);
+        assert_eq!(d.sent, ["first"]);
+        t.open_gate(&mut d);
+        assert_eq!(d.sent, ["first", "second"]);
     }
 
     #[test]

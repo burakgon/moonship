@@ -316,6 +316,8 @@ impl Host {
         // One that was killed here had no time to take back what it said.
         let _ = std::fs::remove_file(session_path(&path));
         let taking = takeback::Taking::new(&mut talk, driver.as_ref());
+        // A waiting message goes once its files are kept, as one sent does.
+        talk.keeps_first = taking.keeps();
         Ok(Host {
             taking,
             talk,
@@ -698,7 +700,7 @@ impl Host {
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
             self.ahead_of_next();
-            self.talk.next(self.driver.as_mut());
+            self.talk.send_next(self.driver.as_mut());
         }
         for _ in 0..64 {
             let events = self.driver.events();
@@ -709,6 +711,15 @@ impl Host {
             for event in events {
                 self.talk.apply(event, self.driver.as_mut());
             }
+        }
+        // The turns that began and ended in what it told go to the
+        // checkpoints' thread first, each with what was kept for it.
+        self.checkpoints();
+        // One that the turn's end let go goes once its files are kept, as
+        // one sent while nothing ran (0.29): kept after what came before.
+        if !self.driver.blocked() {
+            self.ahead_of_next();
+            self.talk.send_next(self.driver.as_mut());
         }
         self.checkpoints();
         self.tell_session();

@@ -51,6 +51,10 @@ pub(super) struct Taking {
     /// Whether the files of the turn the last message begins were kept
     /// before it went: `false` once it went without waiting for them.
     kept_first: Option<bool>,
+    /// The turn a message was sent into whose files were kept for the turn
+    /// it begins in the agent's record (0.29): they count for that turn
+    /// alone, which begins as this one ends.
+    steered: Option<String>,
 }
 
 /// After two slow checkpoints in a row, messages go without waiting for
@@ -88,14 +92,36 @@ impl Taking {
         self.later.is_some()
     }
 
+    /// Whether the files of its turns are kept here.
+    pub(super) fn keeps(&self) -> bool {
+        self.turns.is_some()
+    }
+
     /// Before a message goes that begins a turn: the files are kept first,
     /// and the message waits for them, `AHEAD_MOST` at most.
     fn ahead(&mut self, talk: &mut Talk) {
-        if self.turns.is_none() || talk.gate || talk.working() {
+        if talk.working() {
             return;
         }
+        self.keep_ahead(talk);
+    }
+
+    /// Before a message goes into the turn that runs where the agent takes
+    /// it up as a turn of its own (0.29): its files are kept first, as for
+    /// one sent while nothing runs.
+    fn ahead_of_steer(&mut self, talk: &mut Talk) {
+        let Some(turn) = talk.running_turn().map(str::to_owned) else { return };
+        if self.keep_ahead(talk) {
+            self.steered = Some(turn);
+        }
+    }
+
+    fn keep_ahead(&mut self, talk: &mut Talk) -> bool {
+        if self.turns.is_none() || talk.gate {
+            return false;
+        }
         let resting = self.resting();
-        let Some(turns) = self.turns.as_mut() else { return };
+        let Some(turns) = self.turns.as_mut() else { return false };
         turns.ahead();
         self.aheads += 1;
         self.kept_first = Some(false);
@@ -103,6 +129,7 @@ impl Taking {
             talk.gate = true;
             self.gate = Some(Instant::now() + crate::chat::turns::AHEAD_MOST);
         }
+        true
     }
 }
 
@@ -119,8 +146,14 @@ impl Host {
     /// when it comes once the files are taken back.
     pub(super) fn takeback(&mut self, fd: RawFd, value: &J, who: &Who) -> Option<Option<String>> {
         let what = value.str("do")?;
-        if what == "send" && !self.taking.busy() {
-            self.taking.ahead(&mut self.talk);
+        if matches!(what, "send" | "now") && !self.taking.busy() {
+            if self.talk.steers(who, value) {
+                if self.driver.steers_anew() {
+                    self.taking.ahead_of_steer(&mut self.talk);
+                }
+            } else {
+                self.taking.ahead(&mut self.talk);
+            }
         }
         // Another chat says it continues this one (0.29).
         if what == "continued" {
@@ -247,7 +280,8 @@ impl Host {
             self.taking.off_told = true;
             self.talk.checkpoints_off(why);
         }
-        for mark in marks {
+        let mut marks = marks.into_iter().peekable();
+        while let Some(mark) = marks.next() {
             match mark {
                 Mark::Began { turn } => {
                     let start = match self.taking.kept_first.take() {
@@ -257,7 +291,15 @@ impl Host {
                     };
                     turns.began(&turn, start);
                 }
-                Mark::Ended { turn, checkpoint, began } => turns.ended(&turn, checkpoint, began),
+                Mark::Ended { turn, checkpoint, began } => {
+                    // Files kept for a message sent into this turn are the
+                    // files before the turn it begins right as this one
+                    // ends, and before no other.
+                    if self.taking.steered.take_if(|steered| *steered == turn).is_some() && !matches!(marks.peek(), Some(Mark::Began { .. })) {
+                        self.taking.kept_first = None;
+                    }
+                    turns.ended(&turn, checkpoint, began);
+                }
             }
         }
         for done in turns.take() {
