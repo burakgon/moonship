@@ -406,6 +406,16 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             };
         }
     }
+    // When this computer is kept awake (0.31): read by anyone, set by a
+    // person alone, also from another computer's window.
+    if let ["awake", change @ ..] = args {
+        if !change.is_empty() {
+            granted_here(&stream, remote, "setup-access")?;
+        }
+        if !remote {
+            return awake_request(change);
+        }
+    }
     if let ["actions", folder, change @ ..] = args {
         return actions_request(stream, route, folder, change);
     }
@@ -686,6 +696,24 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
 /// `who` and its table: a person, for settings, setups and files. What goes
 /// to another computer is looked at by this computer's Bridge instead, by
 /// the same table, where a program cannot go round it by writing there.
+/// `awake`: how this computer is kept awake, as JSON; `awake set MODE
+/// SCREEN`: sets both, MODE agents, always or off, SCREEN sleep or on.
+fn awake_request(change: &[&str]) -> Result<String, String> {
+    if let ["set", mode, screen] = change {
+        let mode = crate::settings::Awake::named(mode).ok_or("When it is kept awake is agents, always or off.")?;
+        if !matches!(*screen, "sleep" | "on") {
+            return Err("The screen sleeps or stays on: sleep or on.".into());
+        }
+        let path = crate::settings::path().ok_or("This computer has no settings file.")?;
+        crate::settings::write_setting(&path, "awake", mode.word()).map_err(|e| e.to_string())?;
+        crate::settings::write_setting(&path, "awake-screen", screen).map_err(|e| e.to_string())?;
+    } else if !change.is_empty() {
+        return Err("Use awake, or awake set agents|always|off sleep|on.".into());
+    }
+    let settings = crate::settings::current();
+    Ok(crate::chat::js::J::obj().with("version", 1u64).with("awake", settings.awake.word()).with("screen", if settings.awake_screen { "on" } else { "sleep" }).text())
+}
+
 pub(super) fn granted_here(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
     if remote {
         return Ok(());

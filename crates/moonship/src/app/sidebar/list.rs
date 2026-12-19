@@ -1450,7 +1450,7 @@ impl Bar {
                 Piece::Updates => Some(Action::Agents),
                 Piece::Servers => Some(Action::Servers),
                 // Another computer's is a sign: its setting is its own.
-                Piece::Awake => self.foot.awake_here().then_some(Action::Awake),
+                Piece::Awake => Some(Action::Awake),
             };
         }
         if !self.owns(x) {

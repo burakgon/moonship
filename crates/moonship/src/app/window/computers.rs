@@ -963,7 +963,7 @@ impl Viewer {
             Action::CanWork => self.handle(view, Event::Command(Command::ContinueConversation as isize)),
             Action::AddProject => self.handle(view, Event::Command(Command::AddProject as isize)),
             Action::Servers => self.search(view, crate::app::finder::Scope::Servers),
-            Action::Awake => self.awake_menu(view),
+            Action::Awake => self.open_awake(view),
             Action::Notice => self.open_notice(view),
             Action::Computer(name) => match self.fleet.connected(&name) {
                 Some(false) => self.go_to_computer(view, name, Then::Show),

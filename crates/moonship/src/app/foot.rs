@@ -99,6 +99,16 @@ pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>) -> Ve
 
 
 
+/// The cup at the bar's end, as the computer in front is kept awake
+/// (0.31): held now, lit with its words; allowed but not needed now, dim;
+/// never, dim and struck through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cup {
+    Held,
+    Allowed,
+    Never,
+}
+
 /// What the bar shows, as the window last told it, and where.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Foot {
@@ -119,9 +129,9 @@ pub struct Foot {
     updates: Vec<String>,
     /// Its development servers, each its tool and port, as last looked.
     servers: Vec<(&'static str, u16)>,
-    /// While it is kept awake: whether it is this computer, whose words
-    /// have a menu; another's are a sign only.
-    awake: Option<bool>,
+    /// How the computer in front is kept awake, and whether it is this
+    /// computer: the cup at the bar's end (0.31: always there).
+    awake: Option<(Cup, bool)>,
     /// How many notifications of the computer in front are unread.
     unread: u32,
     laid: Laid,
@@ -307,9 +317,9 @@ impl Foot {
         true
     }
 
-    /// The servers of the computer in front, and whether it is kept awake,
-    /// and if so whether it is this one: whether that changes what it shows.
-    pub fn tell_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<bool>) -> bool {
+    /// The servers of the computer in front, and how it is kept awake, and
+    /// whether it is this one: whether that changes what it shows.
+    pub fn tell_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<(Cup, bool)>) -> bool {
         let servers = servers.unwrap_or_else(|| self.servers.clone());
         if self.servers == servers && self.awake == awake {
             return false;
@@ -360,10 +370,33 @@ impl Foot {
         }
     }
 
-    /// Whether kept awake is a button: this computer's, whose setting it
-    /// changes.
+    /// Whether the cup stands for this computer.
     pub fn awake_here(&self) -> bool {
-        self.awake == Some(true)
+        self.awake.is_some_and(|(_, here)| here)
+    }
+
+    /// How the computer in front is kept awake, as the cup says.
+    pub fn cup_state(&self) -> Option<Cup> {
+        self.awake.map(|(cup, _)| cup)
+    }
+
+    /// How wide the cup is, with its words where it holds.
+    fn cup_wide(&self, scale: f64) -> i32 {
+        let px = |n: f64| (n * scale).round() as i32;
+        match self.awake {
+            Some((Cup::Held, _)) => (Style::Note.wide(AWAKE) * scale).ceil() as i32 + px(6. + 14.),
+            _ => px(14.),
+        }
+    }
+
+    /// What the cup's tip says, in one line.
+    fn cup_tip(&self) -> String {
+        let whose = if self.awake_here() { if cfg!(target_os = "linux") { "This computer".to_owned() } else { "This Mac".to_owned() } } else { self.computer.clone() };
+        match self.cup_state() {
+            Some(Cup::Held) => format!("{whose} is kept awake now"),
+            Some(Cup::Never) => format!("{whose} is never kept awake"),
+            _ => format!("{whose} is kept awake when it is needed, not now"),
+        }
     }
 
     /// What the account in front is called in the bar: its agent, and the
@@ -409,8 +442,11 @@ impl Foot {
             *end = r.x + px(PAD) - px(DOT);
             r
         };
-        if self.awake.is_some() && end - wide(AWAKE) >= start {
-            laid.awake = Some(piece(AWAKE, &mut end));
+        if self.awake.is_some() && end - self.cup_wide(scale) - px(2. * PAD) >= start {
+            let width = self.cup_wide(scale) + px(2. * PAD);
+            let r = Rect { x: end - width, y, width, height: square };
+            end = r.x + px(PAD) - px(DOT);
+            laid.awake = Some(r);
         }
         if !self.servers.is_empty() && end - wide(&self.servers_word()) >= start {
             laid.servers = Some(piece(&self.servers_word(), &mut end));
@@ -547,8 +583,7 @@ impl Foot {
             }
             Piece::Updates => Some(self.updates_tip()),
             Piece::Servers => Some(self.servers.iter().map(|(tool, port)| format!("{tool} on {port}")).collect::<Vec<_>>().join(", ")),
-            Piece::Awake if self.awake_here() => Some("Kept awake while agents work".into()),
-            Piece::Awake => Some(format!("{} is kept awake while its agents work", self.computer)),
+            Piece::Awake => Some(self.cup_tip()),
         }
     }
 
@@ -631,16 +666,32 @@ impl Foot {
             }
         }
         let quiet = |piece: Piece| if over == Some(piece) { c.label } else { c.tertiary };
-        let ends: Vec<(Rect, Piece, String)> = [(laid.updates, Piece::Updates, self.updates_word()), (laid.servers, Piece::Servers, self.servers_word()), (laid.awake, Piece::Awake, AWAKE.to_owned())]
+        let ends: Vec<(Rect, Piece, String)> = [(laid.updates, Piece::Updates, self.updates_word()), (laid.servers, Piece::Servers, self.servers_word()), (laid.awake, Piece::Awake, String::new())]
             .into_iter()
             .filter_map(|(r, piece, words)| Some((r?, piece, words)))
             .collect();
         for (at, (r, piece, words)) in ends.iter().enumerate() {
-            let button = *piece != Piece::Awake || self.awake_here();
-            if over == Some(*piece) && button {
+            if over == Some(*piece) {
                 p.fill(*r, 8., c.hover);
             }
-            p.text(*r, words, Style::Note, Align::Center, quiet(*piece));
+            if *piece == Piece::Awake {
+                // The cup: lit with its words while it holds; else dim, and
+                // struck through where it never does.
+                let state = self.cup_state().unwrap_or(Cup::Allowed);
+                let lit = over == Some(Piece::Awake);
+                let ink = match state {
+                    Cup::Held => c.label,
+                    _ if lit => c.secondary,
+                    _ => c.tertiary,
+                };
+                let icon = Rect { x: r.x + r.width - p.px(PAD) - p.px(14.), width: p.px(14.), ..*r };
+                if state == Cup::Held {
+                    p.text(Rect { x: r.x + p.px(PAD), width: icon.x - r.x - p.px(PAD + 6.), ..*r }, AWAKE, Style::Note, Align::End, ink);
+                }
+                p.sized(icon, if state == Cup::Never { Icon::CupNever } else { Icon::Cup }, 14., ink);
+            } else {
+                p.text(*r, words, Style::Note, Align::Center, quiet(*piece));
+            }
             // A dot between two.
             if at + 1 < ends.len() {
                 let dot = Rect { x: r.x + r.width - p.px(PAD), width: p.px(DOT) + 2 * p.px(PAD) - r.width.min(0), ..*r };
@@ -711,7 +762,12 @@ impl Foot {
             let _ = writeln!(out, "foot-servers servers {r} {}", self.servers_word());
         }
         if let Some(r) = laid.awake {
-            let _ = writeln!(out, "foot-awake awake {r} {}", if self.awake_here() { "button" } else { "sign" });
+            let state = match self.cup_state() {
+                Some(Cup::Held) => "held",
+                Some(Cup::Never) => "never",
+                _ => "allowed",
+            };
+            let _ = writeln!(out, "foot-awake awake {r} {state} {}", if self.awake_here() { "here" } else { &self.computer });
         }
     }
 }
@@ -975,8 +1031,8 @@ mod tests {
         let mut foot = Foot::default();
         foot.tell("local", plans(&[profile("claude", Agent::Claude, "")], |_| Some(left(&[(Kind::Week, "", 40.)], Some(0)))));
         foot.tell_front(Some(("claude".into(), true)));
-        assert!(foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some(true)));
-        assert!(!foot.tell_end(None, Some(true)));
+        assert!(foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some((Cup::Held, true))));
+        assert!(!foot.tell_end(None, Some((Cup::Held, true))));
         assert!(foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]));
         foot.lay_out((1400, 800), 1., Some(284));
         let laid = foot.laid().clone();
@@ -987,11 +1043,16 @@ mod tests {
         assert_eq!(foot.tip(Piece::Updates).unwrap(), "Codex 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0");
         assert_eq!(foot.updates_word(), "2 agents to update");
         foot.tell("studio", Vec::new());
-        foot.tell_end(None, Some(false));
-        assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is kept awake while its agents work");
-        // Where nothing fits, nothing stands.
+        foot.tell_end(None, Some((Cup::Held, false)));
+        assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is kept awake now");
+        foot.tell_end(None, Some((Cup::Never, false)));
+        assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is never kept awake");
+        // Where nothing fits, nothing stands but the small cup, and then
+        // not even it.
         foot.lay_out((60, 800), 1., None);
-        assert!(foot.laid().servers.is_none() && foot.laid().awake.is_none());
+        assert!(foot.laid().servers.is_none());
+        foot.lay_out((20, 800), 1., None);
+        assert!(foot.laid().awake.is_none());
     }
 
     #[test]

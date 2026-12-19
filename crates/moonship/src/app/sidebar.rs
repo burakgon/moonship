@@ -1814,7 +1814,7 @@ impl Bar {
 
     /// Tells the bar's end the servers looked for, if a look ended, and
     /// whether the computer is kept awake.
-    pub fn tell_foot_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<bool>) -> bool {
+    pub fn tell_foot_end(&mut self, servers: Option<Vec<(&'static str, u16)>>, awake: Option<(crate::app::foot::Cup, bool)>) -> bool {
         if !self.foot.tell_end(servers, awake) {
             return false;
         }
@@ -1826,6 +1826,13 @@ impl Bar {
     /// holds: never one of before 0.26.
     pub fn kept_awake(&self) -> bool {
         self.sidebar.awake
+    }
+
+    /// How the computer in front is told to keep awake where it does not
+    /// now, as its Core tells it (0.31): 0 while agents work or not told,
+    /// 1 always, 2 never.
+    pub fn awake_told_as(&self) -> u8 {
+        self.sidebar.awake_as
     }
 
     /// How far what turns has turned.

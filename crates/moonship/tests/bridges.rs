@@ -119,7 +119,7 @@ impl Client {
 /// started, and lasts as long as the real one would, until the program it
 /// holds for ends (`caffeinate -i -w PID`), or what it runs does
 /// (`systemd-inhibit … cat`).
-const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\ncase \"$1\" in\n  -i) while kill -0 \"$3\" 2>/dev/null; do sleep 0.1; done ;;\n  *) shift 4; exec \"$@\" ;;\nesac\n";
+const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\necho \"$@\" >> \"$HOME/awake.args\"\ncase \"$1\" in\n  --*) shift 4; exec \"$@\" ;;\n  *) while [ \"$#\" -gt 0 ] && [ \"$1\" != -w ]; do shift; done; while kill -0 \"$2\" 2>/dev/null; do sleep 0.1; done ;;\nesac\n";
 
 /// How long the stand-in holds after the last agent stopped, in
 /// milliseconds, in place of a minute.

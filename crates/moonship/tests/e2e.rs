@@ -47,7 +47,7 @@ fn write_program(path: &std::path::Path, contents: &[u8]) {
 /// started, and lasts as long as the real one would, until the program it
 /// holds for ends (`caffeinate -i -w PID`), or what it runs does
 /// (`systemd-inhibit … cat`).
-const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\ncase \"$1\" in\n  -i) while kill -0 \"$3\" 2>/dev/null; do sleep 0.1; done ;;\n  *) shift 4; exec \"$@\" ;;\nesac\n";
+const AWAKE: &str = "#!/bin/sh\necho $$ $PPID >> \"$HOME/awake.pids\"\necho \"$@\" >> \"$HOME/awake.args\"\ncase \"$1\" in\n  --*) shift 4; exec \"$@\" ;;\n  *) while [ \"$#\" -gt 0 ] && [ \"$1\" != -w ]; do shift; done; while kill -0 \"$2\" 2>/dev/null; do sleep 0.1; done ;;\nesac\n";
 
 /// Copies the binary cargo built, the same way.
 fn copy_build(to: &std::path::Path) {
@@ -8082,8 +8082,8 @@ fn the_settings_card_says_why_a_change_was_not_kept_and_a_click_counts_where_it_
     file_until(&path, |text| text == "sounds = off\ncommand = cat -u\n");
     // One that begins on a control and ends off it uses none.
     assert_eq!(app.ask("settings general"), "ok");
-    let shown = app.describe_until(|d| d.find("setting", "awake").is_some());
-    let (from, to) = (shown.find("setting", "awake").unwrap(), shown.find("setting", "updates").unwrap());
+    let shown = app.describe_until(|d| d.find("setting", "awake-always").is_some());
+    let (from, to) = (shown.find("setting", "awake-always").unwrap(), shown.find("setting", "updates").unwrap());
     assert_eq!(app.ask(&format!("mouse down 0 {} {}", from[0] + from[2] / 2, from[1] + from[3] / 2)), "ok");
     assert_eq!(app.ask(&format!("mouse up 0 {} {}", to[0] + to[2] / 2, to[1] + to[3] / 2)), "ok");
     std::thread::sleep(Duration::from_millis(200));

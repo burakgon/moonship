@@ -35,6 +35,7 @@ mod pulls_page;
 mod of_message;
 mod projects_page;
 mod usage_popover;
+mod awake_card;
 mod resuming;
 mod upkeep;
 mod link;
@@ -543,6 +544,7 @@ fn open(
         pulls_begun: None,
         projects_page: None,
         usage_popover: None,
+        awake_card: None,
         desk: Default::default(),
         tidying: Default::default(),
         started_last: HashMap::new(),
@@ -1215,6 +1217,8 @@ struct Viewer {
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
+    /// The keep-awake card over the cup (0.31).
+    awake_card: Option<awake_card::Awaking>,
     /// A project's actions and Open In: what they found and asked.
     desk: actions::Desk,
     /// What is done to keep the list tidy, and the bell's list.
@@ -1489,6 +1493,7 @@ impl Viewer {
         }
         self.tend_foot_end(view, became_key);
         self.tend_usage();
+        self.tend_awake();
         self.tend_tidy(view);
         let now = Instant::now();
         let section = self.updatable_section(view, now);
@@ -1577,9 +1582,17 @@ impl Viewer {
             self.task_rows.tend(&self.connection, &view.waker(), became_key);
         }
         let told = self.task_rows.poll();
+        let never_here = self.settings.awake == crate::settings::Awake::Off;
         let Some(bar) = &mut self.bar else { return };
-        let awake = bar.kept_awake().then_some(here);
-        let mut changed = bar.tell_foot_end(found.clone(), awake);
+        // The cup, always there (0.31): held now, allowed, or never, as this
+        // computer's settings say, or another's Core tells.
+        let cup = match (bar.kept_awake(), here) {
+            (true, _) => super::foot::Cup::Held,
+            (false, true) if never_here => super::foot::Cup::Never,
+            (false, false) if bar.awake_told_as() == 2 => super::foot::Cup::Never,
+            _ => super::foot::Cup::Allowed,
+        };
+        let mut changed = bar.tell_foot_end(found.clone(), Some((cup, here)));
         // The Scheduled tasks row's words, and a row a task in the list
         // (0.31): from the tasks of the computer in front as its Core tells
         // them (the tasks part's `TaskRows`), "1 failed" in trouble's
@@ -1838,7 +1851,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.failure_bar_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.failure_bar_input(view, &event) || self.usage_input(view, &event) || self.awake_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2877,6 +2890,7 @@ impl Viewer {
             self.issues_page = None;
             self.pulls_page = None;
             self.usage_popover = None;
+            self.awake_card = None;
             self.computers = None;
             self.notes = None;
             self.set_aside();
@@ -3581,6 +3595,7 @@ impl Viewer {
         rows.push_str(&self.describe_browser_more());
         rows.push_str(&self.describe_projects_page());
         rows.push_str(&self.describe_usage());
+        rows.push_str(&self.describe_awake());
         rows.push_str(&self.describe_tidy());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3879,6 +3894,7 @@ impl Viewer {
         self.draw_browser_more(view, &mut over);
         self.draw_projects_page(view, &mut over);
         self.draw_usage(&mut over);
+        self.draw_awake(&mut over);
         self.draw_tidy(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {

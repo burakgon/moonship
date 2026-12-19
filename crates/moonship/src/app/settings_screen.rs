@@ -63,8 +63,10 @@ pub enum Part {
     /// The bar at the window's bottom, on or off.
     Bar,
     Sounds,
-    /// Whether agents at work keep the computer awake.
-    Awake,
+    /// When the computer is kept awake: one of three (0.31).
+    Awake(crate::settings::Awake),
+    /// Whether the screen sleeps while it is (0.31).
+    AwakeScreen,
     /// A named row of the Sidebar, standing or hidden (0.30).
     Sidebar(u8),
     Updates,
@@ -224,6 +226,7 @@ enum Row {
     Option,
     Sounds,
     Awake,
+    AwakeScreen,
     Sidebar(u8),
     Updates,
     OpenAs,
@@ -377,7 +380,7 @@ impl Section {
     /// Its groups, each a title and its rows.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("Updates", &[Row::Updates]), ("Sidebar rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AgentUpdates, Row::Skill])],
+            Section::General => &[("Updates", &[Row::Updates]), ("Sidebar rows", &[Row::Sidebar(0), Row::Sidebar(1), Row::Sidebar(2)]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AwakeScreen, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
@@ -519,7 +522,8 @@ impl Row {
             Row::Option if cfg!(target_os = "linux") => "Alt key",
             Row::Option => "Option key",
             Row::Sounds => "Sounds",
-            Row::Awake => "Keep awake while agents work",
+            Row::Awake => "Keep awake",
+            Row::AwakeScreen => "Let the screen sleep",
             Row::Sidebar(at) => crate::app::sidebar::named::Page::ALL.get(usize::from(at)).map_or("", |page| page.name()),
             Row::AgentUpdates => "Look for agent updates",
             Row::Scope => "Project",
@@ -583,7 +587,8 @@ impl Row {
             Row::Folder => "folder directory start home path cwd",
             Row::Option => "option alt meta key keyboard layout",
             Row::Sounds => "sound sounds bell chime tone notification alert",
-            Row::Awake => "awake sleep caffeinate energy battery idle",
+            Row::Awake => "awake sleep caffeinate energy battery idle always never",
+            Row::AwakeScreen => "screen display sleep awake dim",
             Row::Sidebar(_) => "sidebar rows row pull requests issues scheduled tasks hide show list",
             Row::AgentUpdates => "agent updates versions newer claude codex check upgrade",
             Row::Scope => "project projects all scope default defaults per project",
@@ -649,7 +654,8 @@ impl Row {
             Row::Folder => "The folder of a Terminal that belongs to no workspace.".into(),
             Row::Option => option_line(settings.option),
             Row::Sounds => "A tone for each kind ticked under Sound. Off, nothing sounds.".into(),
-            Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
+            Row::Awake => format!("{} does not sleep while an agent works; with Always, also while a window or a phone is open on it.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
+            Row::AwakeScreen => "Off, the screen stays on too while it is kept awake.".into(),
             Row::Sidebar(_) => "Stands under the list in the Sidebar. Hide from Sidebar in its right-click menu hides it too.".into(),
             Row::AgentUpdates => "Asks each agent's own source for a newer version, at most once an hour, and says so in Agents and in the bar.".into(),
             Row::Scope => "All Projects, or one project: what a project sets comes before what All Projects does.".into(),
@@ -744,6 +750,7 @@ impl Row {
             "option" => Row::Option,
             "sounds" => Row::Sounds,
             "awake" => Row::Awake,
+            "awake-screen" => Row::AwakeScreen,
             "sidebar-rows" => Row::Sidebar(0),
             "agent-updates" => Row::AgentUpdates,
             "new-work-agent" => Row::NewAgent,
@@ -792,7 +799,8 @@ impl Row {
             Part::Folder => Row::Folder,
             Part::Option => Row::Option,
             Part::Sounds => Row::Sounds,
-            Part::Awake => Row::Awake,
+            Part::Awake(_) => Row::Awake,
+            Part::AwakeScreen => Row::AwakeScreen,
             Part::Sidebar(at) => Row::Sidebar(at),
             Part::AgentUpdates => Row::AgentUpdates,
             Part::Scope => Row::Scope,
@@ -1791,7 +1799,7 @@ impl SettingsScreen {
             Part::Test => (if crate::app::voice::known().testing { "Stop" } else { "Test" }).into(),
             Part::Tidy => tidy_label(&settings.voice.tidy),
             Part::Pick(_) => String::new(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake(_) | Part::AwakeScreen | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -1929,7 +1937,7 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::Sidebar(_) | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends)
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::AwakeScreen | Row::Sidebar(_) | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends)
                     || matches!(row, Row::Git(git) if git.kind() == GitKind::Switch);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
@@ -1959,7 +1967,13 @@ impl SettingsScreen {
                     }
                     Row::Bar => controls.push((Part::Bar, the::switch_at(right, 0, scale))),
                     Row::Sounds => controls.push((Part::Sounds, the::switch_at(right, 0, scale))),
-                    Row::Awake => controls.push((Part::Awake, the::switch_at(right, 0, scale))),
+                    Row::Awake => {
+                        let words = crate::settings::Awake::ALL.map(crate::settings::Awake::title);
+                        let (whole, each) = the::segments(&words, right, 0, scale);
+                        controls.extend(crate::settings::Awake::ALL.into_iter().map(Part::Awake).zip(each));
+                        track = Some(whole);
+                    }
+                    Row::AwakeScreen => controls.push((Part::AwakeScreen, the::switch_at(right, 0, scale))),
                     Row::Sidebar(at) => controls.push((Part::Sidebar(at), the::switch_at(right, 0, scale))),
                     Row::AgentUpdates => controls.push((Part::AgentUpdates, the::switch_at(right, 0, scale))),
                     Row::PullWatch => controls.push((Part::PullWatch, the::switch_at(right, 0, scale))),
@@ -2177,7 +2191,8 @@ impl SettingsScreen {
                     Row::Folder => vec![Part::Folder],
                     Row::Option => vec![Part::Option],
                     Row::Sounds => vec![Part::Sounds],
-                    Row::Awake => vec![Part::Awake],
+                    Row::Awake => crate::settings::Awake::ALL.into_iter().map(Part::Awake).collect(),
+                    Row::AwakeScreen => vec![Part::AwakeScreen],
                     Row::Sidebar(at) => vec![Part::Sidebar(at)],
                     Row::AgentUpdates => vec![Part::AgentUpdates],
                     Row::Updates => vec![Part::Updates],
@@ -2444,7 +2459,8 @@ impl SettingsScreen {
             }
             Part::Bar => write("bar", if settings.bar { "off" } else { "on" }.into()),
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
-            Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
+            Part::Awake(awake) => write("awake", awake.word().into()),
+            Part::AwakeScreen => write("awake-screen", if settings.awake_screen { "sleep" } else { "on" }.into()),
             Part::Sidebar(at) => {
                 let mut rows = settings.sidebar_rows;
                 if let Some(row) = rows.get_mut(usize::from(at)) {
@@ -2743,6 +2759,13 @@ impl SettingsScreen {
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
             (0x7d, Some(part)) if part.menu() => self.press(part, form, now),
+            (0x7b | 0x7c, Some(Part::Awake(held))) => {
+                let all = crate::settings::Awake::ALL;
+                let at = all.iter().position(|a| *a == held).unwrap_or(0);
+                let to = if key.code == 0x7b { at.saturating_sub(1) } else { (at + 1).min(2) };
+                self.focus = Some(Part::Awake(all[to]));
+                if to == at { Answer::default() } else { self.press(Part::Awake(all[to]), form, now) }
+            }
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -2761,7 +2784,7 @@ impl SettingsScreen {
         if stops.is_empty() {
             return;
         }
-        let same = |a: Part, b: Part| a == b || matches!((a, b), (Part::Look(_), Part::Look(_)) | (Part::Section(_), Part::Section(_)));
+        let same = |a: Part, b: Part| a == b || matches!((a, b), (Part::Look(_), Part::Look(_)) | (Part::Awake(_), Part::Awake(_)) | (Part::Section(_), Part::Section(_)));
         let at = stops.iter().position(|part| same(*part, from));
         let next = match (at, back) {
             (Some(at), false) => stops[(at + 1) % stops.len()],
@@ -2882,10 +2905,17 @@ impl SettingsScreen {
             }
             if let Some(track) = laid.track {
                 let each: Vec<Rect> = laid.controls.iter().map(|(_, r)| *r).collect();
-                let chosen = laid.controls.iter().position(|(part, _)| *part == Part::Look(look(now.settings)));
                 let hover = laid.controls.iter().position(|(part, _)| self.hover == Some(*part));
-                let focus = matches!(self.focus, Some(Part::Look(_)));
-                the::segmented(&mut p, track, &each, &["Auto", "Light", "Dark"], chosen, hover, State::REST.focused(focus), theme);
+                // Keep awake's three, or the look's.
+                if laid.row == Row::Awake {
+                    let chosen = laid.controls.iter().position(|(part, _)| *part == Part::Awake(now.settings.awake));
+                    let focus = matches!(self.focus, Some(Part::Awake(_)));
+                    the::segmented(&mut p, track, &each, &crate::settings::Awake::ALL.map(crate::settings::Awake::title), chosen, hover, State::REST.focused(focus), theme);
+                } else {
+                    let chosen = laid.controls.iter().position(|(part, _)| *part == Part::Look(look(now.settings)));
+                    let focus = matches!(self.focus, Some(Part::Look(_)));
+                    the::segmented(&mut p, track, &each, &["Auto", "Light", "Dark"], chosen, hover, State::REST.focused(focus), theme);
+                }
             }
             if let (Some(value), [(first, less), (last, more)]) = (laid.value, laid.controls.as_slice()) {
                 let over = match self.hover {
@@ -2960,12 +2990,12 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Quiet, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
+            Part::Sounds | Part::Bar | Part::AwakeScreen | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Git(row) => row.on(&settings.git),
                     Part::Bar => settings.bar,
-                    Part::Awake => settings.awake,
+                    Part::AwakeScreen => !settings.awake_screen,
                     Part::Sidebar(at) => settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true),
                     Part::AgentUpdates => settings.agent_updates,
                     Part::PullWatch => settings.pull_watch,
@@ -3050,7 +3080,8 @@ impl SettingsScreen {
                 Part::Option => "option".to_owned(),
                 Part::Bar => "bar".to_owned(),
                 Part::Sounds => "sounds".to_owned(),
-                Part::Awake => "awake".to_owned(),
+                Part::Awake(awake) => format!("awake-{}", awake.word()),
+                Part::AwakeScreen => "awake-screen".to_owned(),
                 Part::Sidebar(at) => Row::Sidebar(at).word(),
                 Part::AgentUpdates => "agent-updates".to_owned(),
                 Part::Updates => "updates".to_owned(),
@@ -3116,7 +3147,8 @@ impl SettingsScreen {
                 Part::Search => self.query.value.clone(),
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
-                Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
+                Part::Awake(awake) if now.settings.awake == awake => "on".into(),
+                Part::AwakeScreen => (if now.settings.awake_screen { "off" } else { "on" }).into(),
                 Part::Sidebar(at) => (if now.settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true) { "on" } else { "off" }).into(),
                 Part::AgentUpdates => (if now.settings.agent_updates { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
