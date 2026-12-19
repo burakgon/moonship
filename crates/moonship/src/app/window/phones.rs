@@ -39,3 +39,16 @@ impl Viewer {
         view.request_frame();
     }
 }
+
+impl Viewer {
+    /// Sign in with GitHub…, where a clone was refused: gh's own sign in,
+    /// in a Terminal of the computer in front, where it asks its questions.
+    pub(super) fn github_sign_in(&mut self, view: View) {
+        let (_, start, env) = self.connection.shell(&self.settings);
+        let argv = ["gh", "auth", "login", "--hostname", "github.com"].map(str::to_owned).to_vec();
+        // Settings goes, so that the Terminal and its questions are seen.
+        self.close_projects_page(view);
+        self.close_settings(view, false);
+        self.start_terminal(view, Request::Open { argv, cwd: start, env }, None);
+    }
+}

@@ -94,6 +94,12 @@ pub enum Act {
     Paste,
     /// What the repository's own Git settings run, no longer allowed.
     StopAllowing,
+    /// A failed clone's address back in the field, to be corrected.
+    EditAddress(String),
+    /// Git's own words of a failed clone, shown or folded.
+    Details(String),
+    /// gh's sign in, in a Terminal of the computer.
+    SignIn,
 }
 
 impl Act {
@@ -121,6 +127,9 @@ impl Act {
             Act::OpenFolder => "open-folder".into(),
             Act::Paste => "paste".into(),
             Act::StopAllowing => "stop-allowing".into(),
+            Act::EditAddress(_) => "edit-address".into(),
+            Act::Details(_) => "details".into(),
+            Act::SignIn => "sign-in".into(),
         }
     }
 }
@@ -147,6 +156,8 @@ pub enum Outcome {
     OpenFolder,
     /// A folder of this computer in Finder, or in the file manager.
     Reveal(String),
+    /// Signing in to GitHub with gh, in a Terminal of the computer in front.
+    SignIn,
 }
 
 /// How a button looks.
@@ -1127,13 +1138,44 @@ impl ProjectsPage {
                 form.y += form.px(CONTROL + 6.);
             }
             "failed" => {
-                let said = if clone.said.is_empty() { "The clone did not end.".to_owned() } else { clone.said.clone() };
-                form.words(&said, Ink::Blocked, Style::Message, 5);
+                // The reason first, in plain words; each its own step; Git's
+                // words folded under Details (0.31).
+                let failure = Failure::read(&clone.said, &clone.address);
+                form.words(failure.reason, Ink::Blocked, Style::Quiet, 2);
+                form.words(failure.line, Ink::Secondary, Style::Message, 3);
+                if let Some(kept) = &failure.kept {
+                    form.words(kept, Ink::Secondary, Style::Note, 2);
+                }
                 let y = form.y;
-                let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain, form.x, y);
-                let x = self.reveal_button(form, clone, again.x + again.width + form.px(8.), y);
+                let edit = form.button(Spot::Act(Act::EditAddress(clone.id.clone())), "Edit address", Look::Plain, form.x, y);
+                let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try again", Look::Plain, edit.x + edit.width + form.px(8.), y);
+                let mut x = again.x + again.width + form.px(8.);
+                let here = self.section().is_some_and(|section| section.here);
+                if failure.sign_in && here {
+                    let sign = form.button(Spot::Act(Act::SignIn), "Sign in with GitHub…", Look::Plain, x, y);
+                    x = sign.x + sign.width + form.px(8.);
+                }
+                let x = self.reveal_button(form, clone, x, y);
                 form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, x, y);
-                form.y += form.px(CONTROL + 6.);
+                form.y += form.px(CONTROL + 8.);
+                if failure.sign_in && !here {
+                    let on = self.section().map_or(String::new(), |section| section.title.clone());
+                    form.words(&format!("Sign in on {on}: run gh auth login --hostname github.com there."), Ink::Secondary, Style::Note, 2);
+                }
+                if !failure.git.is_empty() {
+                    let open = self.details.contains(&clone.id);
+                    let y = form.y;
+                    let words = if open { "▾ Details (what Git said)" } else { "▸ Details (what Git said)" };
+                    form.button(Spot::Act(Act::Details(clone.id.clone())), words, Look::Quiet, form.x - form.px(8.), y);
+                    form.y += form.px(CONTROL + 2.);
+                    if open {
+                        for line in failure.git.lines().take(12) {
+                            form.words(line, Ink::Secondary, Style::Code, 3);
+                            form.y -= form.px(6.);
+                        }
+                        form.y += form.px(6.);
+                    }
+                }
             }
             _ => {
                 let said = if clone.left && !clone.said.is_empty() { clone.said.as_str() } else { "Stopped. Nothing of it was kept." };
@@ -1516,6 +1558,23 @@ impl ProjectsPage {
                 }
             }
             Act::StopAllowing => self.stop_allowing(waker),
+            Act::EditAddress(id) => {
+                let address = self.section().and_then(|section| section.clones.iter().find(|clone| clone.id == id)).map(|clone| clone.address.clone());
+                if let Some(address) = address {
+                    let mut field = TextField::new(address, false);
+                    field.select_all();
+                    self.fields.insert(Control::Address, field);
+                    self.focus = Some(Spot::Field(Control::Address));
+                    self.refused = None;
+                    return self.act(Act::Dismiss(id), waker);
+                }
+            }
+            Act::Details(id) => {
+                if !self.details.remove(&id) {
+                    self.details.insert(id);
+                }
+            }
+            Act::SignIn => return Outcome::SignIn,
         }
         Outcome::Stay
     }
@@ -2266,5 +2325,43 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+/// Why a clone failed, as a person reads it: the reason first, what it
+/// means, the steps it offers, and Git's own words with no folder of the
+/// computer's in them. The three common causes are named apart, as T3
+/// Code's clone toast and Orca's GitHub errors do.
+struct Failure {
+    reason: &'static str,
+    line: &'static str,
+    sign_in: bool,
+    /// What Moonship left on the disk, where it left something.
+    kept: Option<String>,
+    git: String,
+}
+
+impl Failure {
+    fn read(said: &str, address: &str) -> Failure {
+        // The Core ends what it says with what it left: kept apart.
+        let (git, kept) = match said.find("A folder is at ") {
+            Some(at) => (said.get(..at).unwrap_or(said), said.get(at..).map(|kept| kept.trim().to_owned())),
+            None => (said, None),
+        };
+        let low = git.to_ascii_lowercase();
+        let github = address.contains("github.com") || !address.contains([':', '.']) && address.contains('/');
+        let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
+        let (reason, line, sign_in) = if has(&["could not resolve host", "connection timed out", "failed to connect", "network is unreachable", "connection refused", "operation timed out", "could not connect", "connection reset", "unable to access"]) && !has(&["403", "401", "not found"]) {
+            ("The network did not answer.", "The repository’s host could not be reached from this computer. Check the connection, then try again.", false)
+        } else if has(&["authentication failed", "could not read username", "could not read password", "permission denied", "terminal prompts disabled", "host key verification failed", "403", "401"]) {
+            ("This account cannot read it: sign in with GitHub.", "The host asked who is cloning and did not take the answer. Signed in with an account that may read it, the clone goes through.", github)
+        } else if has(&["not found", "does not exist", "does not appear to be a git repository", "no such repository"]) {
+            ("No repository at that address.", if github { "GitHub answered, but nothing is there, or it is private and this account cannot read it." } else { "The host answered, but no repository is there. Check the address." }, github)
+        } else {
+            ("The clone did not end.", "Git stopped before the repository was here. What it said is under Details.", false)
+        };
+        // Where Git cloned into is the Core's own folder: not shown.
+        let git = git.lines().map(str::trim_end).filter(|line| !line.is_empty() && !line.starts_with("Cloning into")).collect::<Vec<_>>().join("\n");
+        Failure { reason, line, sign_in, kept, git }
     }
 }

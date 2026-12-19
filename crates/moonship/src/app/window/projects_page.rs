@@ -169,6 +169,7 @@ impl Viewer {
                 let _ = self.write_setting(view, name, "none");
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
+            Outcome::SignIn => self.github_sign_in(view),
             Outcome::OpenFolder => {
                 let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
                 self.close_projects_page(view);

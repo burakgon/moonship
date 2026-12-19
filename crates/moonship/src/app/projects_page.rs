@@ -454,6 +454,8 @@ pub struct ProjectsPage {
     /// and what each said.
     deleting: Option<(usize, usize)>,
     deleted: HashMap<String, Result<(), String>>,
+    /// The failed clones whose Git text is open under Details.
+    details: HashSet<String>,
     tx: mpsc::Sender<Answer>,
     rx: mpsc::Receiver<Answer>,
 }
@@ -492,6 +494,7 @@ impl ProjectsPage {
             ticks: HashSet::new(),
             deleting: None,
             deleted: HashMap::new(),
+            details: HashSet::new(),
             tx,
             rx,
         }
