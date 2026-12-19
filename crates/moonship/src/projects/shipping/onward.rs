@@ -85,7 +85,7 @@ pub(super) fn unallowed(folder: &str) -> String {
         return ship::UNALLOWED.into();
     }
     format!(
-        "This repository’s own Git settings run programs: {}. Moonship runs none of them until you allow it in the Changes panel of a Moonship window: Allow for This Repository.",
+        "This repository’s own Git settings run programs: {}. Moonship runs none of them until you allow it in the Moonship window on a computer: Allow for This Repository, in the Changes panel.",
         unique.join(", "),
     )
 }

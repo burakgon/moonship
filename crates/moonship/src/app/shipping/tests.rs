@@ -578,7 +578,7 @@ fn looks_at_the_remote_that_run_out_of_time_stop_by_themselves_until_one_goes_th
     // What else the computer said, as a repository whose own settings name
     // a program, stops them too, and is said as it is, once.
     assert!(work.looked(Some(Fetched::Looked), false).is_none() && work.fetch_due(now));
-    let untrusted = "This repository’s own Git settings run programs: filter.x.clean. Moonship runs none of them until you allow it: Allow for This Repository, in the Changes panel.";
+    let untrusted = "This repository’s own Git settings run programs: filter.x.clean. Moonship runs none of them until you allow it in the Moonship window on a computer: Allow for This Repository, in the Changes panel.";
     let said = work.looked(Some(Fetched::Failed(untrusted.into())), false).unwrap();
     assert!(said.starts_with(untrusted) && !work.fetch_due(now), "{said}");
     assert_eq!(work.looked(Some(Fetched::Failed(untrusted.into())), false), None);
