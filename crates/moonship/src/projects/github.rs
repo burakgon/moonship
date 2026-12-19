@@ -7,8 +7,8 @@ use std::time::Duration;
 
 const REPOSITORY: &str = "Choose a GitHub repository for this branch.";
 
-const INSTALL: &str = "Install GitHub CLI (gh) on this computer, then refresh.";
-const SIGN_IN: &str = "Check your connection and run gh auth login --hostname github.com on this computer.";
+pub(super) const INSTALL: &str = "Install GitHub CLI (gh) on this computer, then refresh.";
+pub(super) const SIGN_IN: &str = "Check your connection and run gh auth login --hostname github.com on this computer.";
 
 // Leave room for interactive Bridge requests while GitHub is slow.
 static ACTIVE: AtomicUsize = AtomicUsize::new(0);
@@ -82,9 +82,33 @@ impl Github {
         )
     }
 
+    /// The same with room for a pull request's page: its threads and
+    /// comments can be long.
+    pub(super) fn graphql_long(&self, request: &str, failure: &'static str) -> Result<String, String> {
+        let mut command = self.command(&["api", "graphql", "--hostname", "github.com", "--method", "POST", "--input", "-"]);
+        let bytes = crate::review::capture(&mut command, Some(request.as_bytes()), Duration::from_secs(20), 8 << 20, false, failure)
+            .map_err(|_| failure)?;
+        String::from_utf8(bytes).map_err(|_| failure.into())
+    }
+
+    /// What a REST path of the API answers, of which only the end is kept:
+    /// a log can be far longer than anybody reads.
+    pub(super) fn tail(&self, path: &str, most: usize, failure: &'static str) -> Result<String, String> {
+        let mut command = self.command(&["api", "--hostname", "github.com", path]);
+        let bytes = super::tail::capture(&mut command, Duration::from_secs(25), most).map_err(|_| failure)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
     /// No terminal, interactive prompts or repository-selected command.
     /// Account details in stderr and raw JSON stay on this computer.
     fn run_with_input(&self, args: &[&str], input: Option<&[u8]>, failure: &'static str) -> Result<String, String> {
+        let mut command = self.command(args);
+        let bytes = crate::review::capture(&mut command, input, Duration::from_secs(8), 1 << 20, false, failure)
+            .map_err(|_| failure)?;
+        String::from_utf8(bytes).map_err(|_| failure.into())
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(&self.program);
         command
             .args(args)
@@ -118,9 +142,7 @@ impl Github {
             }
         }
         crate::agents::publishing_env(&mut command, true);
-        let bytes = crate::review::capture(&mut command, input, Duration::from_secs(8), 1 << 20, false, failure)
-            .map_err(|_| failure)?;
-        String::from_utf8(bytes).map_err(|_| failure.into())
+        command
     }
 }
 

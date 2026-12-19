@@ -1,0 +1,165 @@
+//! The Core's watcher of pull requests: every two minutes it looks at the
+//! pull request of each open workspace of this computer whose branch goes
+//! to GitHub, notes what changed for the windows to show and alert, and,
+//! where the person opened the eye on its page, tells the workspace's agent
+//! of failed checks and new comments itself: once per change, and never
+//! while the agent works or asks something. It runs on a thread of its own
+//! and asks its own Core as any client would: the Core's loop never waits.
+use super::pulls::{Note, ask_checks, ask_review, host_of};
+use super::host::Host;
+use crate::chat::js::J;
+use crate::wire::{Reply, Request};
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+/// How often it looks.
+const EVERY: Duration = Duration::from_secs(120);
+/// A pull request that merged or closed is looked at seldom.
+const SELDOM: u64 = 30 * 60;
+
+/// Starts the watcher, unless told not to. A test names how often it looks.
+pub(crate) fn start() {
+    let every = match std::env::var("MOONSHIP_PULL_WATCH").ok().as_deref() {
+        Some("off") => return,
+        Some(seconds) => seconds.parse::<u64>().ok().filter(|s| *s > 0).map_or(EVERY, Duration::from_secs),
+        None => EVERY,
+    };
+    let _ = std::thread::Builder::new().name("pull-watch".into()).spawn(move || {
+        loop {
+            std::thread::sleep(every);
+            look();
+        }
+    });
+}
+
+/// A workspace as the list tells it: its id, folder and Terminals.
+struct Open {
+    id: String,
+    folder: String,
+    terminals: Vec<u32>,
+}
+
+fn workspaces() -> Option<Vec<Open>> {
+    let stream = crate::cli::connect_running().ok()??;
+    let text = super::run(stream, false, &["list"]).ok()?;
+    let root = J::parse(&text)?;
+    Some(
+        root.arr("workspaces")
+            .iter()
+            .filter_map(|w| {
+                Some(Open {
+                    id: w.str("id")?.to_owned(),
+                    folder: w.str("folder")?.to_owned(),
+                    terminals: w.arr("terminals").iter().filter_map(J::as_num).filter(|n| *n >= 1. && *n < 4e9).map(|n| n as u32).collect(),
+                })
+            })
+            .collect(),
+    )
+}
+
+fn agents() -> Vec<crate::wire::Agent> {
+    match crate::cli::ask_running(&Request::Status) {
+        Ok(Some(Reply::Agents { agents })) => agents,
+        _ => Vec::new(),
+    }
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
+fn look() {
+    let Some(list) = workspaces() else { return };
+    let agents = agents();
+    // A note of a workspace that is gone goes too.
+    if let Some(folder) = crate::restore::path()
+        && let Ok(entries) = std::fs::read_dir(&folder)
+    {
+        for entry in entries.flatten().take(4096) {
+            let name = entry.file_name();
+            if let Some(id) = name.to_str().and_then(|name| name.strip_prefix(".projects.")).and_then(|rest| rest.strip_suffix(".pull"))
+                && super::valid_id(id)
+                && !list.iter().any(|w| w.id == id)
+            {
+                Note::forget(id);
+            }
+        }
+    }
+    for open in list.iter().filter(|w| !w.terminals.is_empty() && super::valid_id(&w.id)) {
+        let before = Note::read(&open.id);
+        if before.as_ref().is_some_and(|note| matches!(note.state.as_str(), "merged" | "closed") && note.seen + SELDOM > now()) {
+            continue;
+        }
+        let Ok(_permit) = super::github::Permit::acquire() else { return };
+        let Ok((gh, branch)) = host_of(&open.folder) else { continue };
+        let number = before.as_ref().filter(|note| note.branch == branch && note.repo == gh.repo && matches!(note.state.as_str(), "open" | "draft")).map(|note| note.number);
+        let Ok(Some(page)) = gh.page(&branch, number) else { continue };
+        let (_, mut note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
+        if !note.watch || !matches!(page.state, "open" | "draft") {
+            continue;
+        }
+        // Whom to tell: the workspace's first agent, when it is free.
+        let Some(agent) = open.terminals.iter().filter_map(|id| agents.iter().find(|a| a.id == *id)).min_by_key(|a| a.id) else { continue };
+        if !matches!(agent.status.as_str(), "idle" | "done" | "error") {
+            continue;
+        }
+        let mut told = None;
+        let failed = format!("checks:{}:{}", page.head, note.failed.join(","));
+        if page.checks_state() == "failing" && !note.told.contains(&failed) {
+            told = ask_checks(&page, &gh).map(|text| (failed, text));
+        }
+        // Comments are told from the newest the eye found on.
+        let newest = note.said.last().cloned().unwrap_or_default();
+        let review = format!("review:{newest}");
+        if told.is_none() && !newest.is_empty() && !note.told.contains(&review) {
+            told = ask_review(&page).map(|text| (review, text));
+        }
+        let Some((key, text)) = told else { continue };
+        if tell(agent.id, &text) {
+            note.told.push(key);
+            let keep = note.told.len().saturating_sub(20);
+            note.told.drain(..keep);
+            note.write(&open.id);
+        }
+    }
+}
+
+/// Gives the agent of Terminal `terminal` the words as a message: through
+/// its chat, or the one that follows its conversation, else typed into its
+/// Terminal and sent.
+fn tell(terminal: u32, text: &str) -> bool {
+    if let Ok(exe) = std::env::current_exe() {
+        let mut command = std::process::Command::new(exe);
+        command
+            .args(["chat", "send", &terminal.to_string(), "-"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .env_remove("MOONSHIP_TERMINAL");
+        if let Ok(mut child) = command.spawn() {
+            let sent = child.stdin.take().is_some_and(|mut pipe| pipe.write_all(text.as_bytes()).is_ok());
+            let until = Instant::now() + Duration::from_secs(40);
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status),
+                    Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(50)),
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                }
+            };
+            if sent && status.is_some_and(|status| status.success()) {
+                return true;
+            }
+        }
+    }
+    let paste = format!("\x1b[200~{text}\x1b[201~");
+    let wrote = matches!(crate::cli::ask_running(&Request::Write { id: terminal, bytes: paste.into_bytes() }), Ok(Some(Reply::Done)));
+    if !wrote {
+        return false;
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    matches!(crate::cli::ask_running(&Request::Write { id: terminal, bytes: b"\r".to_vec() }), Ok(Some(Reply::Done)))
+}
