@@ -54,6 +54,15 @@ impl Core {
                 Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
                 _ => Err("A program in a Terminal cannot send files to another computer. Drop them in the App.".into()),
             },
+            // Who makes or changes a scheduled task: a person, or a program
+            // in one of the Terminals, which may give it less.
+            ["tasks-access"] => Ok(Reply::Text {
+                text: match sys::peer_pid(client).map(|pid| self.owner_of(pid as Pid)) {
+                    Some(None) => r#"{"person":true}"#.into(),
+                    Some(Some(terminal)) => format!(r#"{{"terminal":{terminal}}}"#),
+                    None => r#"{"terminal":0}"#.into(),
+                },
+            }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {

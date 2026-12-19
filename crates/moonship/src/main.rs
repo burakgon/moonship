@@ -120,6 +120,7 @@ fn main() -> ExitCode {
         ["capabilities" | "tools", args @ ..] => capabilities::run(args),
         ["mcp", args @ ..] => mcp::run(args),
         ["projects", args @ ..] => projects::command(args),
+        ["tasks", args @ ..] => tasks::command(args),
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),

@@ -1,4 +1,437 @@
 //! Scheduled tasks: words said to an agent on a clock, by the Core of the
 //! computer each is on, with a history of every run.
+//!
+//! `moonship tasks …` and the window both go through the Projects channel
+//! (`["tasks", …]`), so that a task on another computer is reached over its
+//! Bridge as one here is: the computer the task is on reads and writes its
+//! files, says its times in its own clock's words, and its Core's clock
+//! runs it.
+pub mod clock;
+pub mod run;
 pub mod schedule;
 pub mod store;
+pub mod tell;
+
+use crate::chat::js::J;
+use schedule::{Local, When};
+use std::os::unix::net::UnixStream;
+use store::{End, May, Overlap, Place, Task};
+
+pub const HELP: &str = r#"moonship tasks: words said to an agent on a clock, here or on a computer named with --on
+
+  list                                  every task, with its next run and last result
+  show ID                               one task, with its next three runs
+  history ID                            its runs, newest first
+  when WHEN                             a schedule in words, with its next three runs
+  add NAME --when WHEN --words TEXT|- (--project FOLDER [--branch BRANCH] | --conversation AGENT ID)
+      [--profile PROFILE] [--model MODEL [--effort LEVEL]] [--may ask|edits|auto|full|plan]
+      [--check COMMAND] [--limit MINUTES] [--overlap skip|queue|stop] [--catch-up] [--file PATH]...
+                                        make a task; it is on at once
+  edit ID [the options of add, and --name NAME, --no-catch-up, --no-check, --no-files]
+                                        change what is said; the rest stays
+  run ID                                run it now, without its check
+  stop ID                               stop the run that goes
+  pause ID | resume ID                  switch it off or on
+  remove ID                             delete it with its history; workspaces stay
+
+WHEN is one of: once 2026-12-20 09:30, every 30m, every 2h, daily 09:00,
+weekdays 09:00, weekly mon,wed,fri 09:00, monthly 15 09:00, cron "0 9 * * 1-5";
+each time on this computer's clock. ID may be the first 8 letters of one.
+--may says what the agent may do while nobody watches: ask (the default)
+asks before it edits a file or runs a command, and the run waits for you.
+A program in a Terminal may make a task that asks first at most, with no
+check, and may not change or remove a task a person made.
+Commands return JSON."#;
+
+/// What a computer of an earlier version answers.
+pub const OLDER: &str = "Update Moonship on that computer to use Scheduled Tasks there.";
+
+/// `moonship tasks …` on the command line.
+pub fn command(args: &[&str]) -> Result<(), String> {
+    match args {
+        [] | ["help" | "--help" | "-h"] => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        ["start", task, slot, how] => return run::hand_on(task, slot, how),
+        ["go", task, slot, how] => return run::go(task, slot, how),
+        _ => {}
+    }
+    let remote = crate::bridge::selected().is_some();
+    let mut owned: Vec<String> = Vec::with_capacity(args.len() + 3);
+    owned.push("tasks".into());
+    let mut words = args.iter().copied().peekable();
+    while let Some(word) = words.next() {
+        match word {
+            "--words" if words.peek() == Some(&"-") => {
+                words.next();
+                use std::io::Read;
+                let mut input = String::new();
+                std::io::stdin().take(store::WORDS as u64 + 1).read_to_string(&mut input).map_err(|e| e.to_string())?;
+                owned.extend(["--words".into(), input]);
+            }
+            "--file" if remote => return Err("Give a task on another computer its files in the App.".into()),
+            "--file" => {
+                let path = words.next().ok_or("--file needs a path.")?;
+                let absolute = std::env::current_dir().map_err(|e| e.to_string())?.join(path);
+                owned.extend(["--file".into(), absolute.to_string_lossy().into_owned()]);
+            }
+            "--project" if !remote => {
+                let path = words.next().ok_or("--project needs a folder.")?;
+                let absolute = std::env::current_dir().map_err(|e| e.to_string())?.join(path);
+                owned.extend(["--project".into(), absolute.to_string_lossy().trim_end_matches('/').to_owned()]);
+            }
+            word => owned.push(word.to_owned()),
+        }
+    }
+    // Run below an agent, it speaks for a program whatever the Core sees.
+    if [&"MOONSHIP_TERMINAL", &crate::codex::THREAD].into_iter().any(|name| std::env::var_os(name).is_some()) {
+        owned.push("--by-program".into());
+    }
+    let args: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let stream = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
+    let text = crate::projects::run(stream, remote, &args)?;
+    println!("{text}");
+    Ok(())
+}
+
+/// Who asks: a person, or a program in a Terminal (which one, if known).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Caller {
+    Person,
+    Program(u32),
+}
+
+/// A `["tasks", …]` request on the computer the tasks are on: from its
+/// command line, its window, or another computer over a Bridge, whose own
+/// check of its caller came with it as `--by-program`.
+pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
+    let program = args.contains(&"--by-program");
+    let args: Vec<&str> = args.iter().copied().filter(|a| *a != "--by-program").collect();
+    let caller = |core: &mut UnixStream| -> Caller {
+        if program {
+            return Caller::Program(0);
+        }
+        match crate::projects::access(core, "tasks-access").as_deref().ok().and_then(J::parse) {
+            Some(told) if told.flag("person") => Caller::Person,
+            Some(told) => Caller::Program(told.num("terminal").filter(|n| *n >= 0.0 && *n <= f64::from(u32::MAX)).map_or(0, |n| n as u32)),
+            // A Core that cannot tell is taken to speak for a program.
+            None => Caller::Program(0),
+        }
+    };
+    let now = run::now();
+    match args.as_slice() {
+        ["list"] => Ok(list(now)),
+        ["show", id] => {
+            let book = store::read();
+            let task = book.find(id).ok_or_else(|| no_task(id))?;
+            let mut j = told(task, now);
+            j.set("nextRuns", J::Arr(schedule::next_words(&task.when, &Local, task_after(task), now, 3).into_iter().map(J::from).collect()));
+            Ok(J::obj().with("version", 1u64).with("task", j).text())
+        }
+        ["history", id] => {
+            let book = store::read();
+            let task = book.find(id).ok_or_else(|| no_task(id))?;
+            let runs: Vec<J> = store::history(&task.id).iter().rev().map(|r| run_told(r, now)).collect();
+            Ok(J::obj().with("version", 1u64).with("runs", J::Arr(runs)).text())
+        }
+        ["when", line @ ..] => {
+            let line = line.join(" ");
+            let when = When::parse(&Local, &line, now)?;
+            let after = if let When::Every { from, .. } = when { from.min(now) } else { now };
+            let next: Vec<J> = schedule::next_words(&when, &Local, after, now, 3).into_iter().map(J::from).collect();
+            Ok(J::obj().with("version", 1u64).with("words", when.words(&Local, now)).with("line", when.line()).with("next", J::Arr(next)).text())
+        }
+        ["add", name, options @ ..] => {
+            let caller = caller(&mut core);
+            let mut task = Task::new(crate::chat::journal_id(), now);
+            task.name = name.trim().chars().take(100).collect();
+            if let Caller::Program(terminal) = caller {
+                task.by = if terminal == 0 { "A program in a Terminal".into() } else { format!("Terminal {terminal}") };
+            }
+            let files = shape(&mut task, options, now, &mut core)?;
+            allowed(&task, caller, None)?;
+            if task.name.is_empty() {
+                return Err("Give the task a name.".into());
+            }
+            let mut locked = store::lock()?;
+            if locked.book.tasks.len() >= store::MOST {
+                return Err(format!("A computer keeps at most {} tasks. Remove one first.", store::MOST));
+            }
+            task.files = keep_files(&task.id, &files, &[])?;
+            locked.book.tasks.push(task.clone());
+            locked.save()?;
+            Ok(J::obj().with("version", 1u64).with("task", told(&task, now)).text())
+        }
+        ["edit", id, options @ ..] => {
+            let caller = caller(&mut core);
+            let mut locked = store::lock()?;
+            let before = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
+            let mut task = before.clone();
+            let files = shape(&mut task, options, now, &mut core)?;
+            allowed(&task, caller, Some(&before))?;
+            if task.name.is_empty() {
+                return Err("Give the task a name.".into());
+            }
+            task.files = keep_files(&task.id, &files, if options.contains(&"--no-files") { &[] } else { &before.files })?;
+            task.changed = now;
+            if let Some(slot) = locked.book.find_mut(&before.id) {
+                *slot = task.clone();
+            }
+            locked.save()?;
+            Ok(J::obj().with("version", 1u64).with("task", told(&task, now)).text())
+        }
+        [verb @ ("run" | "stop" | "pause" | "resume" | "remove" | "duplicate"), id] => {
+            let caller = caller(&mut core);
+            let mut locked = store::lock()?;
+            let task = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
+            let program = matches!(caller, Caller::Program(_));
+            match *verb {
+                "run" => {
+                    if run::running(&task.id) || task.now != 0 {
+                        return Err(format!("{} runs now. Stop it first, or wait for it to end.", task.name));
+                    }
+                    if let Some(slot) = locked.book.find_mut(&task.id) {
+                        slot.now = now;
+                    }
+                }
+                "stop" => {
+                    if !run::running(&task.id) {
+                        return Err(format!("{} does not run now.", task.name));
+                    }
+                    if let Some(slot) = locked.book.find_mut(&task.id) {
+                        slot.queued = None;
+                    }
+                    run::ask_to_stop(&task.id, if program { "Stopped by a program in a Terminal." } else { "Stopped by you." })?;
+                }
+                "pause" | "resume" => {
+                    if let Some(slot) = locked.book.find_mut(&task.id) {
+                        slot.on = *verb == "resume";
+                        // Its times while it was off are not missed.
+                        slot.changed = now;
+                        slot.queued = None;
+                    }
+                }
+                "duplicate" => {
+                    if program && task.by.is_empty() {
+                        return Err("A program in a Terminal cannot copy a task a person made. Duplicate it in the App.".into());
+                    }
+                    if locked.book.tasks.len() >= store::MOST {
+                        return Err(format!("A computer keeps at most {} tasks. Remove one first.", store::MOST));
+                    }
+                    let mut copy = task.clone();
+                    copy.id = crate::chat::journal_id();
+                    copy.name = format!("{} Copy", task.name).chars().take(100).collect();
+                    (copy.made, copy.changed, copy.claimed, copy.queued, copy.now, copy.on) = (now, now, 0, None, 0, false);
+                    let paths = task.file_paths();
+                    copy.files = keep_files(&copy.id, &paths, &[])?;
+                    locked.book.tasks.push(copy.clone());
+                    locked.save()?;
+                    return Ok(J::obj().with("version", 1u64).with("task", told(&copy, now)).text());
+                }
+                _ => {
+                    if program && task.by.is_empty() {
+                        return Err("A program in a Terminal cannot remove a task a person made. Remove it in the App.".into());
+                    }
+                    if run::running(&task.id) {
+                        return Err(format!("{} runs now. Stop it first.", task.name));
+                    }
+                    locked.book.tasks.retain(|t| t.id != task.id);
+                    locked.save()?;
+                    store::forget(&task.id);
+                    return Ok(J::obj().with("version", 1u64).with("removed", task.id.as_str()).text());
+                }
+            }
+            locked.save()?;
+            let task = locked.book.find(&task.id).cloned().unwrap_or(task);
+            Ok(J::obj().with("version", 1u64).with("task", told(&task, now)).text())
+        }
+        _ => Err("Use moonship tasks help.".into()),
+    }
+}
+
+fn no_task(id: &str) -> String {
+    format!("There is no task {id} here.")
+}
+
+/// The time its next run is counted from.
+fn task_after(task: &Task) -> i64 {
+    match task.when {
+        When::Once { .. } => task.claimed,
+        _ => task.claimed.max(task.changed - 1),
+    }
+}
+
+/// Changes the task as the options say; the files it is to keep.
+fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut files = Vec::new();
+    let mut at = options.iter().copied();
+    let mut project: Option<String> = None;
+    let mut branch: Option<String> = None;
+    while let Some(option) = at.next() {
+        let mut value = || at.next().ok_or_else(|| format!("{option} needs a value."));
+        match option {
+            "--name" => task.name = value()?.trim().chars().take(100).collect(),
+            "--words" => {
+                let words = value()?;
+                if words.len() > store::WORDS {
+                    return Err("The words are at most 16 KB.".into());
+                }
+                task.words = words.to_owned();
+            }
+            "--when" => {
+                let line = value()?;
+                task.when = When::parse(&Local, line, now)?;
+            }
+            "--project" => project = Some(value()?.trim_end_matches('/').to_owned()),
+            "--branch" => branch = Some(value()?.trim().to_owned()),
+            "--conversation" => {
+                let (agent, id) = (value()?.to_owned(), at.next().ok_or("--conversation needs an agent and the id of its conversation.")?.to_owned());
+                let all = crate::projects::run(core.try_clone().map_err(|e| e.to_string())?, false, &["conversations"])?;
+                let all = J::parse(&all).ok_or(crate::projects::UPDATE)?;
+                let found = all.arr("conversations").iter().find(|c| c.str("agent") == Some(agent.as_str()) && c.str("id") == Some(id.as_str())).ok_or_else(|| format!("There is no conversation {id} of {agent} here."))?;
+                if !found.flag("chat") {
+                    return Err(format!("A conversation of {agent} cannot go on as a chat here, so a task cannot say what its agent may do."));
+                }
+                task.place = Place::Conversation { agent, id, folder: found.str("folder").unwrap_or_default().to_owned(), title: found.str("title").unwrap_or_default().chars().take(200).collect() };
+                task.profile = found.str("profile").unwrap_or_default().to_owned();
+            }
+            "--profile" => task.profile = value()?.trim().to_owned(),
+            "--model" => task.model = value()?.trim().to_owned(),
+            "--effort" => task.effort = value()?.trim().to_owned(),
+            "--may" => task.may = May::named(value()?).ok_or("--may is ask, edits, auto, full or plan.")?,
+            "--check" => task.check = value()?.trim().to_owned(),
+            "--no-check" => task.check.clear(),
+            "--limit" => task.limit = value()?.parse().ok().filter(|m| *m <= store::LIMIT_MOST).ok_or("--limit is minutes, from 0 (none) to 1440.")?,
+            "--overlap" => task.overlap = Overlap::named(value()?).ok_or("--overlap is skip, queue or stop.")?,
+            "--catch-up" => task.catch_up = true,
+            "--no-catch-up" => task.catch_up = false,
+            "--file" => files.push(std::path::PathBuf::from(value()?)),
+            "--no-files" => {}
+            other => return Err(format!("{other} is not an option of a task. Use moonship tasks help.")),
+        }
+    }
+    if let Some(folder) = project {
+        let list = crate::projects::run(core.try_clone().map_err(|e| e.to_string())?, false, &["list"])?;
+        let list = J::parse(&list).ok_or(crate::projects::UPDATE)?;
+        if !list.arr("workspaces").iter().any(|w| w.str("root") == Some(folder.as_str())) {
+            return Err(format!("{folder} is not a project here. Add it in the App or with moonship projects add."));
+        }
+        let keep = match &task.place {
+            Place::New { branch, .. } => branch.clone(),
+            Place::Conversation { .. } => String::new(),
+        };
+        task.place = Place::New { folder, branch: branch.unwrap_or(keep) };
+    } else if let (Some(new), Place::New { branch, .. }) = (branch, &mut task.place) {
+        *branch = new;
+    }
+    if task.words.trim().is_empty() {
+        return Err("Say what the agent is to do: --words TEXT.".into());
+    }
+    if matches!(&task.place, Place::New { folder, .. } if folder.is_empty()) {
+        return Err("Say where it runs: --project FOLDER or --conversation AGENT ID.".into());
+    }
+    if task.model.is_empty() {
+        task.effort.clear();
+    }
+    if !task.profile.is_empty() {
+        let agent = task.profile.split('@').next().unwrap_or_default();
+        if !crate::chat::agents().contains(&agent) {
+            return Err(format!("{} cannot run as a chat on this computer, so a task cannot say what it may do.", task.profile));
+        }
+    }
+    if files.len() + task.files.len() > crate::uploads::MOST {
+        return Err(format!("At most {} files go with the words.", crate::uploads::MOST));
+    }
+    Ok(files)
+}
+
+/// What a profile's own arguments let its agent do beyond its mode.
+pub fn widens(profile: &str) -> Option<String> {
+    let profiles = crate::profiles::read();
+    let found = profiles.list.iter().find(|p| p.id() == profile)?;
+    let words = crate::settings::words(&found.arguments)?;
+    let kept = crate::profiles::chat_words(found.agent, &words);
+    const WIDE: [&str; 5] = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--settings"];
+    let wide: Vec<&str> = kept.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| WIDE.contains(w)).collect();
+    (!wide.is_empty()).then(|| wide.join(" "))
+}
+
+/// Whether the caller may make the task so: a program in a Terminal no
+/// more than one that asks first, with no check and none of a person's.
+fn allowed(task: &Task, caller: Caller, before: Option<&Task>) -> Result<(), String> {
+    let Caller::Program(_) = caller else { return Ok(()) };
+    if before.is_some_and(|b| b.by.is_empty()) {
+        return Err("A program in a Terminal cannot change a task a person made. Change it in the App.".into());
+    }
+    if task.may.rank() > May::Ask.rank() {
+        return Err("A program in a Terminal may make a task whose agent asks first at most. Let it do more in the App.".into());
+    }
+    if !task.check.is_empty() {
+        return Err("A program in a Terminal cannot give a task a check. Add one in the App.".into());
+    }
+    if let Some(wide) = widens(if task.profile.is_empty() { "claude" } else { &task.profile }) {
+        return Err(format!("This profile lets its agent do more without asking ({wide}). A program in a Terminal cannot make a task with it."));
+    }
+    Ok(())
+}
+
+/// The files to keep: those named, copied in, and those kept before.
+fn keep_files(task: &str, paths: &[std::path::PathBuf], kept: &[String]) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = kept.to_vec();
+    for path in paths {
+        let name = store::keep_file(task, path)?;
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// Every task, with what the page and the command line show of each.
+pub fn list(now: i64) -> String {
+    let book = store::read();
+    let tasks: Vec<J> = book.tasks.iter().map(|t| told(t, now)).collect();
+    let zone = crate::sys::utc_offset(now).unwrap_or(0);
+    J::obj().with("version", 1u64).with("now", now as f64).with("zone", zone as f64).with("tasks", J::Arr(tasks)).text()
+}
+
+/// A task as it is told: as kept, and its times in words of this computer.
+fn told(task: &Task, now: i64) -> J {
+    let mut j = task.json();
+    let next = task.next(&Local);
+    j.set("next", next.map_or(J::Null, |t| J::from(t as f64)));
+    let words = match next {
+        Some(t) => format!("{} ({})", capital(&schedule::moment(&Local, t, now)), schedule::from_now(t, now)),
+        None if !task.on => "Off".into(),
+        None => "No more runs".into(),
+    };
+    j.set("nextWords", words);
+    j.set("whenWords", task.when.words(&Local, now));
+    let running = run::running(&task.id);
+    j.set("running", running);
+    if let Some(last) = store::history(&task.id).last() {
+        j.set("last", run_told(last, now));
+    }
+    if let Some(wide) = widens(if task.profile.is_empty() { "claude" } else { &task.profile }) {
+        j.set("widens", wide);
+    }
+    j
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
+/// A run as it is told: with its times and how long it took in words.
+fn run_told(run: &store::Run, now: i64) -> J {
+    let mut j = run.json();
+    let at = if run.began > 0 { run.began } else { run.slot };
+    j.set("when", capital(&schedule::moment(&Local, at, now)));
+    j.set("endWords", run.end.title());
+    if run.ended > 0 && run.began > 0 && !matches!(run.end, End::Missed | End::Skipped) {
+        j.set("took", schedule::span(run.ended - run.began));
+    }
+    j
+}

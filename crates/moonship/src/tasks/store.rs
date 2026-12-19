@@ -489,6 +489,11 @@ pub struct Run {
     pub pid: u32,
     /// For a missed line: how many it stands for.
     pub count: u32,
+    /// The chat it went to, and the agent's own conversation there, which
+    /// opens again once its Terminal is closed.
+    pub chat: String,
+    pub agent: String,
+    pub session: String,
 }
 
 impl Run {
@@ -506,6 +511,9 @@ impl Run {
             title: String::new(),
             pid: 0,
             count: 1,
+            chat: String::new(),
+            agent: String::new(),
+            session: String::new(),
         }
     }
 
@@ -523,6 +531,9 @@ impl Run {
             .with("title", self.title.as_str())
             .with("pid", u64::from(self.pid))
             .with("count", u64::from(self.count))
+            .with("chat", self.chat.as_str())
+            .with("agent", self.agent.as_str())
+            .with("session", self.session.as_str())
     }
 
     pub fn read(j: &J) -> Option<Run> {
@@ -541,6 +552,9 @@ impl Run {
             title: j.str("title").unwrap_or_default().chars().take(300).collect(),
             pid: small("pid"),
             count: small("count").max(1),
+            chat: j.str("chat").filter(|c| crate::chat::journal::valid(c)).unwrap_or_default().to_owned(),
+            agent: j.str("agent").unwrap_or_default().chars().take(32).collect(),
+            session: j.str("session").unwrap_or_default().chars().take(128).collect(),
         })
     }
 }

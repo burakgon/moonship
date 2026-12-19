@@ -27,7 +27,7 @@ pub(crate) const NAME_USED: &str = "That name is already in use here. Choose ano
 const REPLY_LIMIT: usize = 8 << 20;
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
-const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
+pub(crate) const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 pub(crate) const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
 const REMOVED: &str =
     "Bots, the Board and GitHub Tasks left Moonship in 0.17. A device that still shows them needs an update.";
@@ -159,7 +159,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "tasks-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -207,6 +207,20 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             };
         }
     }
+    // Scheduled tasks are read and kept by the computer they are on.
+    if let ["tasks", rest @ ..] = args {
+        if !remote {
+            return crate::tasks::serve(stream, rest);
+        }
+        // The other end sees its Bridge as the caller: this one tells who.
+        let mut local = crate::cli::local_connection(false).map_err(|_| UPDATE)?;
+        let person = local.as_mut().is_some_and(|local| access(local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+        let mut owned = args.to_vec();
+        if !person && !owned.contains(&"--by-program") {
+            owned.push("--by-program");
+        }
+        return transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { crate::tasks::OLDER.into() } else { e });
+    }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
@@ -245,6 +259,12 @@ fn setup_root(folder: &str) -> Result<String, String> {
         return Err("Choose a project folder on this computer.".into());
     }
     Ok(checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root))
+}
+
+/// Asks this computer's Core who the caller is, as `setup-access` and the
+/// like tell it.
+pub(crate) fn access(stream: &mut UnixStream, what: &str) -> Result<String, String> {
+    exchange(stream, false, &[what])
 }
 
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {
@@ -286,7 +306,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "tasks", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

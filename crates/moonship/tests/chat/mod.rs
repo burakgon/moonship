@@ -18,6 +18,7 @@ mod pictures;
 mod review;
 mod second;
 mod setup;
+mod tasks;
 mod trust;
 
 /// A client of a chat's socket, from outside every Terminal: a window's

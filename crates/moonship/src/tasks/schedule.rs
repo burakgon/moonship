@@ -265,11 +265,6 @@ impl When {
         }
     }
 
-    /// Whether it ever runs again from now on: a time once in the past does not.
-    pub fn ends(&self) -> bool {
-        matches!(self, When::Once { .. })
-    }
-
     /// The line it is kept and typed as: `once 2026-12-20 09:00`,
     /// `every 30m`, `every 2h`, `daily 09:00`, `weekdays 09:00`,
     /// `weekly mon,fri 09:00`, `monthly 15 09:00`, `cron 0 9 * * 1-5`.
