@@ -62,11 +62,6 @@ import org.json.JSONObject
 internal fun Computer.wordsOf(error: Exception): String =
     (error as? LinkException)?.takeIf { it.failure == Failure.Remote }?.detail ?: app.getString(error.failure().message())
 
-private fun JSONObject.text(key: String, most: Int = 4096) = (opt(key) as? String)?.take(most).orEmpty()
-private fun JSONObject.whole(key: String) = (opt(key) as? Number)?.toLong()?.takeIf { it in 0..9_000_000_000_000_000L } ?: 0L
-private fun JSONArray?.objects(most: Int = 500): List<JSONObject> =
-    if (this == null) emptyList() else (0 until minOf(length(), most)).mapNotNull { optJSONObject(it) }
-
 /** What a press hands an agent goes into the field of the workspace's agent, to be read before it is sent: a chat's field
  * (after what is written there), or its prompt in a Terminal without Return. Where no agent is, it is copied. */
 internal fun handToAgent(fleet: Fleet, host: Computer, ws: WorkspaceInfo, text: String) {

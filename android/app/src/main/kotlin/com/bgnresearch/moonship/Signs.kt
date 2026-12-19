@@ -49,6 +49,10 @@ internal enum class S(val stroke: List<String>, val fill: List<String> = emptyLi
     More(emptyList(), listOf("M5 8a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0Z", "M9.2 8a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0Z",
         "M13.4 8a1.2 1.2 0 1 1-2.4 0a1.2 1.2 0 1 1 2.4 0Z")),
     Plus(listOf("M8 3.2v9.6", "M3.2 8h9.6")),
+    /** Scheduled tasks: a clock. */
+    Clock(listOf("M14 8a6 6 0 1 1-12 0a6 6 0 1 1 12 0Z", "M8 4.8V8l2.2 1.4")),
+    /** Issues: a ring with a dot, as GitHub marks an open one. */
+    Issue(listOf("M14 8a6 6 0 1 1-12 0a6 6 0 1 1 12 0Z"), listOf("M9.4 8a1.4 1.4 0 1 1-2.8 0a1.4 1.4 0 1 1 2.8 0Z")),
     Search(listOf("M11.2 7.1a4.1 4.1 0 1 1-8.2 0a4.1 4.1 0 1 1 8.2 0Z", "M10.2 10.2 13.2 13.2")),
     Back(listOf("m9.4 4.8-3.2 3.2 3.2 3.2")),
     /** A menu's value: it opens a list up or down. */

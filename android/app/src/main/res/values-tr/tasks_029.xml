@@ -1,0 +1,243 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tasks_title">Zamanlanmış Görevler</string>
+    <string name="tasks_refresh">Yeniden Oku</string>
+    <string name="tasks_none">Henüz zamanlanmış görev yok</string>
+    <string name="tasks_about">Zamanlanmış bir görev, bir ajana aynı sözleri saate göre söyler: her sabah, hafta içi, ayda bir ya da bir cron satırının dediği gibi. Her çalıştırma yeni bir çalışma alanı başlatır ya da tek bir konuşmada sürer; seçtiğiniz bilgisayarda, bütün pencereler kapalıyken bile.</string>
+    <string name="tasks_on_computer">Görevler, çalıştıkları bilgisayardaki Moonship’te oluşturulur ve düzenlenir.</string>
+    <string name="tasks_edit_on_computer">Bu görev %1$s üzerindeki Moonship’te düzenlenir.</string>
+    <string name="tasks_no_computer">Zamanlanmış görevlerini görmek için bir bilgisayara bağlanın.</string>
+    <string name="tasks_older">Zamanlanmış Görevleri orada kullanmak için o bilgisayardaki Moonship’i güncelleyin.</string>
+    <string name="task_switch">Açık</string>
+    <string name="task_running_now">Şu an çalışıyor</string>
+    <string name="task_off">Kapalı</string>
+    <string name="task_next_short">Sonraki: %1$s</string>
+    <string name="task_no_more">Başka çalıştırma yok</string>
+    <string name="task_in_folder">Klasörün kendisinde</string>
+    <string name="task_made_waiting">Oluşturan: %1$s. Çalışabilmesi için açın.</string>
+    <string name="task_made_on">%1$s: ajanı en fazla önce sorabilir</string>
+    <string name="task_reading">Okunuyor…</string>
+    <string name="task_gone">Bu görev artık yok.</string>
+    <string name="task_label_made_by">Oluşturan</string>
+    <string name="task_label_next">Sonraki</string>
+    <string name="task_label_when">Ne Zaman</string>
+    <string name="task_label_says">Sözleri</string>
+    <string name="task_label_where">Nerede</string>
+    <string name="task_label_agent">Ajan</string>
+    <string name="task_label_runs_with">Neyle Çalışır</string>
+    <string name="task_label_unattended">Gözetimsiz</string>
+    <string name="task_label_check">Önce Denetle</string>
+    <string name="task_label_limits">Sınırlar</string>
+    <string name="task_label_sleep">Uykudan Sonra</string>
+    <string name="task_next_words">%1$s (%2$s)</string>
+    <string name="task_not_in_git">Bu klasör Git’te değil: her çalıştırma tek kopyanız üzerinde çalışır.</string>
+    <string name="task_place_conversation">Her çalıştırmada %2$s ile “%1$s” konuşmasına yeni bir mesaj</string>
+    <string name="task_a_conversation">bir konuşma</string>
+    <string name="task_its_agent">ajanı</string>
+    <string name="task_place_folder">Her çalıştırmada %1$s klasörünün kendisinde</string>
+    <string name="task_place_branch">Her çalıştırmada %1$s projesinin %2$s dalından yeni bir çalışma alanı</string>
+    <string name="task_place_new">Her çalıştırmada %1$s projesinin yeni bir çalışma alanı</string>
+    <string name="task_runs_with">Zamanı gelince o konuşmada ne varsa onunla çalışır</string>
+    <string name="task_runs_with_unread">%1$s; şu an ne olduğu okunamadı.</string>
+    <string name="task_runs_with_closed">%1$s. Şu an kapalı; ajanının kendi ayarlarının dediği gibi açılır.</string>
+    <string name="task_runs_with_follows">%1$s. Şu an ajanının kendi programında sürüyor ve görev oraya mesaj ekleyemez: konuşmayı orada sohbet olarak sürdürün.</string>
+    <string name="task_runs_with_full">%1$s; şu an: %2$s: görevin sözleri sorulmadan çalışır.</string>
+    <string name="task_runs_with_now">%1$s; şu an: %2$s.</string>
+    <string name="task_may_plan">Önce Planla</string>
+    <string name="task_may_ask">Önce Sor</string>
+    <string name="task_may_edits">Düzenlemeleri Kabul Et</string>
+    <string name="task_may_auto">Otomatik</string>
+    <string name="task_may_full">Tam Erişim</string>
+    <string name="task_may_plan_about">Okur ve planlar; hiçbir şeyi değiştirmez.</string>
+    <string name="task_may_ask_about">Okur; bir dosyayı düzenlemeden ya da bir komut çalıştırmadan önce size sorar ve çalıştırma sizi bekler.</string>
+    <string name="task_may_edits_about">Klasöründeki dosyaları sormadan düzenler; bir komut çalıştırmadan önce size sorar.</string>
+    <string name="task_may_auto_about">Kendi denetçisi olağan olana izin verir; gerisini size sorar.</string>
+    <string name="task_may_full_about">Sormadan her dosyayı düzenler ve her komutu çalıştırır.</string>
+    <string name="task_barred_tail">%1$s O zamana kadar çalıştırmaları başarısız olur.</string>
+    <string name="task_own_home">Bu profilin kendi ev klasörü var, %1$s: ajanın orada ne yapabileceğine o klasörün kendi ayarları karar verir; Moonship onları okumaz.</string>
+    <string name="task_own_program">Bu profilin kendi programı var, %1$s: ajanın orada ne yapabileceğine o programın kendi ayarları karar verir; Moonship onları okumaz.</string>
+    <string name="task_own_both">Bu profilin kendi ev klasörü, %1$s, ve kendi programı var, %2$s: ajanın orada ne yapabileceğine onların kendi ayarları karar verir; Moonship onları okumaz.</string>
+    <string name="task_settings_apply">Ajanın kendi ayarları ve deponun onun için ayarları yine geçerlidir: izin verdiklerini sormadan yapar.</string>
+    <string name="task_check">Yalnızca şu komut 0 ile biterse çalışır: %1$s</string>
+    <string name="task_limit_none">Süre sınırı yok</string>
+    <string name="task_limit_after">Şu süreden sonra durdurulur: %1$s</string>
+    <string name="task_limits">%1$s; %2$s</string>
+    <string name="task_overlap_skip">önceki çalıştırma sürüyorsa: bunu atla</string>
+    <string name="task_overlap_queue">önceki çalıştırma sürüyorsa: ondan sonra çalıştır</string>
+    <string name="task_overlap_stop">önceki çalıştırma sürüyorsa: öncekini durdur</string>
+    <string name="task_sleep_catch">Uykudayken kaçırılan zaman uyanınca bir kez çalışır</string>
+    <string name="task_sleep_note">Uykudayken kaçırılan zaman not edilir, çalıştırılmaz</string>
+    <string name="task_run_now">Şimdi Çalıştır</string>
+    <string name="task_stop_run">Çalıştırmayı Durdur</string>
+    <string name="task_duplicate">Çoğalt</string>
+    <string name="task_delete">Sil…</string>
+    <string name="task_delete_title">Bu görev silinsin mi?</string>
+    <string name="task_delete_question">“%1$s” silinsin mi? Geçmişi silinir; çalıştırmalarının açtığı çalışma alanları kalır.</string>
+    <string name="task_delete_yes">Sil</string>
+    <string name="task_starts">Birazdan başlar.</string>
+    <string name="task_history">Geçmiş</string>
+    <string name="task_no_runs">Henüz çalıştırma yok.</string>
+    <string name="task_press_open">Konuşmasını açmak için basın.</string>
+    <string name="task_words_wait">Sözleri konuşmanın kuyruğunda bekliyor.</string>
+    <string name="task_ran_with">%1$s ile çalıştı. %2$s</string>
+    <string name="task_ran_with_alone">%1$s ile çalıştı.</string>
+    <string name="task_end_running">Çalışıyor</string>
+    <string name="task_end_asking">Sizi Bekliyor</string>
+    <string name="task_end_done">Bitti</string>
+    <string name="task_end_quiet">Bitti, Söylenecek Bir Şey Yok</string>
+    <string name="task_end_failed">Başarısız</string>
+    <string name="task_end_stopped">Durduruldu</string>
+    <string name="task_end_skipped">Atlandı</string>
+    <string name="task_end_missed">Kaçırıldı</string>
+    <string name="task_end_paused">Kapatıldı</string>
+    <string name="task_how_now">Şimdi Çalıştır</string>
+    <string name="task_how_late">Telafi edildi</string>
+    <string name="task_how_queued">Öncekinden sonra</string>
+    <string name="task_when_once">Bir kez: %1$s</string>
+    <string name="task_every_minute">Her dakika</string>
+    <string name="task_every_hour">Her saat</string>
+    <plurals name="task_every_minutes">
+        <item quantity="one">Her dakika</item>
+        <item quantity="other">Her %d dakika</item>
+    </plurals>
+    <plurals name="task_every_hours">
+        <item quantity="one">Her saat</item>
+        <item quantity="other">Her %d saat</item>
+    </plurals>
+    <plurals name="task_every_days">
+        <item quantity="one">Her gün</item>
+        <item quantity="other">Her %d gün</item>
+    </plurals>
+    <string name="task_every_day_at">Her gün %1$s</string>
+    <string name="task_weekdays_at">Hafta içi her gün %1$s</string>
+    <string name="task_weekends_at">Hafta sonları %1$s</string>
+    <string name="task_days_at">%1$s günleri %2$s</string>
+    <string name="task_and">%1$s ve %2$s</string>
+    <string-array name="task_days">
+        <item>Pazartesi</item>
+        <item>Salı</item>
+        <item>Çarşamba</item>
+        <item>Perşembe</item>
+        <item>Cuma</item>
+        <item>Cumartesi</item>
+        <item>Pazar</item>
+    </string-array>
+    <string name="task_monthly">Her ay, ayın %1$s günü %2$s</string>
+    <string name="task_monthly_last">Her ay, ayın %1$s günü %2$s; o gün olmayan ayda ayın son günü</string>
+    <string name="task_cron">Cron satırına göre: %1$s</string>
+    <string name="task_today_at">Bugün %1$s</string>
+    <string name="task_tomorrow_at">Yarın %1$s</string>
+    <string name="task_yesterday_at">Dün %1$s</string>
+    <string name="task_on_at">%1$s %2$s</string>
+    <string name="task_pattern_date">d MMMM EEEE</string>
+    <string name="task_short_today">Bugün %1$s</string>
+    <string name="task_short_tomorrow">Yarın %1$s</string>
+    <string name="task_in_a_moment">birazdan</string>
+    <string name="task_just_now">az önce</string>
+    <plurals name="task_in_minutes">
+        <item quantity="one">1 dakika sonra</item>
+        <item quantity="other">%d dakika sonra</item>
+    </plurals>
+    <plurals name="task_in_hours">
+        <item quantity="one">1 saat sonra</item>
+        <item quantity="other">%d saat sonra</item>
+    </plurals>
+    <plurals name="task_in_days">
+        <item quantity="one">1 gün sonra</item>
+        <item quantity="other">%d gün sonra</item>
+    </plurals>
+    <plurals name="task_minutes_ago">
+        <item quantity="one">1 dakika önce</item>
+        <item quantity="other">%d dakika önce</item>
+    </plurals>
+    <plurals name="task_hours_ago">
+        <item quantity="one">1 saat önce</item>
+        <item quantity="other">%d saat önce</item>
+    </plurals>
+    <plurals name="task_days_ago">
+        <item quantity="one">1 gün önce</item>
+        <item quantity="other">%d gün önce</item>
+    </plurals>
+    <plurals name="task_seconds">
+        <item quantity="one">1 saniye</item>
+        <item quantity="other">%d saniye</item>
+    </plurals>
+    <plurals name="task_minutes">
+        <item quantity="one">1 dakika</item>
+        <item quantity="other">%d dakika</item>
+    </plurals>
+    <plurals name="task_hours">
+        <item quantity="one">1 saat</item>
+        <item quantity="other">%d saat</item>
+    </plurals>
+
+    <string name="issues_title">Issue’lar</string>
+    <string name="issues_refresh">Yeniden Oku</string>
+    <string name="issues_new">Yeni Issue</string>
+    <string name="issues_search">Issue’larda ara</string>
+    <string name="issues_open">Açık</string>
+    <string name="issues_closed">Kapalı</string>
+    <string name="issues_all">Açık ve Kapalı</string>
+    <string name="issues_everyone">Herkesin</string>
+    <string name="issues_mine">Benim Açtıklarım</string>
+    <string name="issues_assigned">Bana Atananlar</string>
+    <string name="issues_any_label">Tüm Etiketler</string>
+    <string name="issues_none">Burada issue yok.</string>
+    <string name="issues_none_fit">Bu süzgeçlere uyan issue yok.</string>
+    <string name="issues_no_project">Önce GitHub’daki bir projenin klasörünü açın: issue’ları burada görünür.</string>
+    <string name="issue_draft_by">Taslak: %1$s · gönderilmedi</string>
+    <string name="issue_row">#%1$d · %2$s · %3$s</string>
+    <string name="issue_row_in">#%1$d · %2$s içinde</string>
+    <plurals name="issue_comments">
+        <item quantity="one">1 yorum</item>
+        <item quantity="other">%d yorum</item>
+    </plurals>
+    <plurals name="issue_comments_earlier">
+        <item quantity="one">Önceki 1 yorum GitHub’da.</item>
+        <item quantity="other">Önceki %d yorum GitHub’da.</item>
+    </plurals>
+    <string name="issue_facts">#%1$d · %2$s · %4$s tarafından %3$s açıldı</string>
+    <string name="issue_state_open">Açık</string>
+    <string name="issue_state_closed">Kapalı</string>
+    <string name="issue_state_not_planned">Planlanmadığı için kapatıldı</string>
+    <string name="issue_assigned">Atanan: %1$s</string>
+    <string name="issue_milestone">Kilometre taşı: %1$s</string>
+    <string name="issue_worked_in">Üzerinde çalışılan yer: %1$s</string>
+    <string name="issue_no_description">Açıklama yok.</string>
+    <string name="issue_picture">GitHub’daki resim</string>
+    <string name="issue_start">Çalışma Alanı Başlat</string>
+    <string name="issue_open_workspace">Çalışma Alanını Aç</string>
+    <string name="issue_start_another">Bir Tane Daha Başlat</string>
+    <string name="issue_close">Kapat…</string>
+    <string name="issue_close_done">Tamamlandı Olarak Kapat</string>
+    <string name="issue_close_not_planned">Planlanmadı Olarak Kapat</string>
+    <string name="issue_reopen">Yeniden Aç</string>
+    <string name="issue_assign">Bana Ata</string>
+    <string name="issue_unassign">Atamamı Kaldır</string>
+    <string name="issue_labels">Etiketler…</string>
+    <string name="issue_labels_title">Etiketler</string>
+    <string name="issue_no_labels">Bu deponun etiketi yok.</string>
+    <string name="issue_github">GitHub’da Aç</string>
+    <string name="issue_write">Yorum yazın</string>
+    <string name="issue_comment">Yorum Yap</string>
+    <string name="issue_commented">Yorum gönderildi.</string>
+    <string name="issue_did_close">Kapatıldı.</string>
+    <string name="issue_did_reopen">Yeniden açıldı.</string>
+    <string name="issue_did_assign">Size atandı.</string>
+    <string name="issue_did_unassign">Artık size atanmış değil.</string>
+    <string name="issue_did_labels">Etiketler değiştirildi.</string>
+    <string name="issue_made">Issue #%1$d oluşturuldu.</string>
+    <string name="issue_new_in">Yeni Issue: %1$s</string>
+    <string name="issue_title_label">Başlık</string>
+    <string name="issue_title_hint">Tek satırda: ne yanlış ya da ne isteniyor.</string>
+    <string name="issue_body_label">Açıklama</string>
+    <string name="issue_body_hint">GitHub’ın okuduğu gibi Markdown: ne oluyor, ne olmalı ve nasıl görülür.</string>
+    <string name="issue_make">Issue Oluştur</string>
+    <string name="issue_needs_title">Issue’nun bir başlığı olmalı.</string>
+    <string name="issue_drafted">Taslağı yazan: %1$s. Issue Oluştur’a basana kadar GitHub’a hiçbir şey gitmez.</string>
+    <string name="issue_discard_draft">Taslağı Sil</string>
+    <string name="issue_leave">Bu issue’yu oluşturmadan çıkmak için bir kez daha geri basın: yazdıklarınız gider.</string>
+    <string name="start_aside">Önceki taslağınız saklandı; bu başlatılınca ya da bu sayfadan çıkılınca geri gelir.</string>
+    <string name="task_full_access">Tam erişim</string>
+    <string name="task_plan_reached">Ajanı sınırına ulaştı (%1$s); bu bir başarısızlık değil: %2$s.</string>
+</resources>

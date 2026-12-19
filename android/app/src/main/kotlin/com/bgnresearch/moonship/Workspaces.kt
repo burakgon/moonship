@@ -223,14 +223,26 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
     Column(Modifier.fillMaxSize().testTag("home")) {
         if (!compact) {
             // No large title: the rows have the height. The page's name and its buttons share one line.
-            Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(t(R.string.workspaces), Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                ListFilter(fleet)
-                Bell(fleet)
-                Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
-                    Round(S.Devices, t(R.string.computers), Modifier.testTag("computers")) { fleet.open(Panel.Computers) }
-                    Round(S.Gear, t(R.string.settings), Modifier.testTag("settings")) { fleet.open(Panel.Settings) }
+            // Issues and Scheduled Tasks beside Computers and Settings, in the window's order, where a computer of 0.29 is
+            // connected; where the line is narrow then, the page's name gives way to them and stays its heading for TalkBack.
+            val pages = fleet.saved.any { it.board.able }
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val title = t(R.string.workspaces)
+                val roomy = !pages || maxWidth >= 400.dp
+                Row(Modifier.fillMaxWidth().height(52.dp).padding(start = if (roomy) 20.dp else 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (roomy) Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else Spacer(Modifier.weight(1f).semantics { heading(); contentDescription = title })
+                    ListFilter(fleet)
+                    Bell(fleet)
+                    Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
+                        Round(S.Devices, t(R.string.computers), Modifier.testTag("computers")) { fleet.open(Panel.Computers) }
+                        if (pages) {
+                            Round(S.Issue, t(R.string.issues_title), Modifier.testTag("issues")) { fleet.open(IssuesPage(fleet)) }
+                            Round(S.Clock, t(R.string.tasks_title), Modifier.testTag("tasks")) { fleet.open(TasksPage(fleet)) }
+                        }
+                        Round(S.Gear, t(R.string.settings), Modifier.testTag("settings")) { fleet.open(Panel.Settings) }
+                    }
                 }
             }
         } else {
@@ -242,6 +254,10 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
         if (compact) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ColumnAction(S.Devices, t(R.string.computers), Modifier.weight(1f).testTag("computers")) { fleet.open(Panel.Computers) }
             ListFilter(fleet)
+            if (fleet.saved.any { it.board.able }) {
+                Round(S.Issue, t(R.string.issues_title), Modifier.testTag("issues"), tint = ink.muted) { fleet.open(IssuesPage(fleet)) }
+                Round(S.Clock, t(R.string.tasks_title), Modifier.testTag("tasks"), tint = ink.muted) { fleet.open(TasksPage(fleet)) }
+            }
             Bell(fleet)
             Round(S.Gear, t(R.string.settings), Modifier.testTag("settings"), tint = ink.muted) { fleet.open(Panel.Settings) }
         } else Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
@@ -639,6 +655,7 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
         if (entry.own || !host.profile.isBridge) addAll(rowOffers(fleet, host, ws) { renaming = true })
         else if (host.projects.available && ws.id.isNotEmpty()) add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, ws) })
         if (folds) add(Offer(if (sum != null) R.string.list_show_project else R.string.list_fold_project, "row-fold", run = fold))
+        if (host.board.able && ws.git) add(Offer(R.string.issues_title, "row-issues", G.CircleDot) { fleet.open(IssuesPage(fleet, host, ws.root)) })
     }
     val labels = offers.map { t(it.text) }
     // The arrow is an action of the heading.
