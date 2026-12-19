@@ -25,8 +25,17 @@ pub fn token() -> Option<String> {
 /// in `cwd` if it says where, told at `time` and signed with its
 /// Terminal's secret.
 pub fn signed(pid: i32, time: u64, argv: &[&str], cwd: Option<&str>, token: &str) -> Vec<u8> {
+    sign(format!("pid={pid}:time={time}"), argv, cwd, token)
+}
+
+/// The mark of a report heard good already, if it has one.
+pub fn mark_of(body: &[u8]) -> Option<u64> {
+    body.split(|&b| b == b':').find_map(|pair| pair.strip_prefix(b"mark=")).and_then(number)
+}
+
+fn sign(head: String, argv: &[&str], cwd: Option<&str>, token: &str) -> Vec<u8> {
     let argv: Vec<String> = argv.iter().map(|word| encoded(word.as_bytes())).collect();
-    let mut body = format!("pid={pid}:time={time}:argv={}", argv.join(","));
+    let mut body = format!("{head}:argv={}", argv.join(","));
     if let Some(cwd) = cwd {
         body = format!("{body}:cwd={}", encoded(cwd.as_bytes()));
     }
