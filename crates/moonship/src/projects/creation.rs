@@ -269,11 +269,11 @@ fn an_older_core_supporting_shared_folders_does_not_advertise_first_messages() {
     use crate::wire::{self, Reply, Request, Writer};
     let (worker, mut core) = UnixStream::pair().unwrap();
     let old = std::thread::spawn(move || {
-        for prefix in ["with-tasks", "with-titles"] {
+        for prefix in ["with-temps", "with-tasks", "with-titles"] {
             let input = wire::receive(&mut core, super::REQUEST_LIMIT).unwrap();
             let Some(Request::Projects(call)) = Request::decode(&input) else { panic!() };
             assert_eq!(call.0, [prefix, "list"]);
-            let reply = if prefix == "with-tasks" {
+            let reply = if prefix != "with-titles" {
                 Reply::Failed { reason: super::UNKNOWN.into() }.encode()
             } else {
                 // Version 0.16 ProjectSnapshot with names and no rows.

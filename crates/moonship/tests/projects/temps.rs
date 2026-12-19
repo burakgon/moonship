@@ -40,6 +40,9 @@ fn a_temp_project_is_a_shell_in_the_folder_as_it_is_and_nothing_of_it_is_saved()
     // Nothing branches from it or shares its folder before it is kept.
     assert_eq!(host.fails(&["projects", "share", id, "Review"]).trim_end(), "moonship: Keep this temp project first.");
     assert!(!host.0.join("state/restore.projects").exists() && !host.0.join("state/restore.projects.names").exists());
+    // Nor is it deleted as a workspace is: its folder is none of Moonship's.
+    assert!(!host.run(&["projects", "delete", id]).status.success());
+    assert_eq!(host.ok(&["projects", "list"]), list);
     // It goes with its last Terminal, and its folder stays as it was.
     host.ok(&["close", "1"]);
     assert_eq!(host.ok(&["projects", "list"]), before);
