@@ -571,7 +571,7 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
 
     // The file, in the editor the system has for text.
     app.click("button agents-more local");
-    assert_eq!(app.menu(), ["Open Profiles File"]);
+    assert_eq!(app.menu(), ["Open Profiles File", "Install Moonship’s Skill and Hook…"]);
     app.choose("Open Profiles File");
     assert_eq!(app.ask("opened").trim(), format!("ok {}", host.0.join("config/profiles").display()));
 

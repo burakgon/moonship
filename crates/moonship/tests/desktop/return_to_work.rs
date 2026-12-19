@@ -447,16 +447,11 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
         app.ask(&format!("resize {width} 700"));
         app.ask("review-changes");
         see(&mut app, " 1 of 2\n");
+        // (Computers is a section of Settings since 0.30, over the panel:
+        // no card leaves the panel seen to compare the tab chosen under it.)
         if width == 1280 {
             let alone = panel_buttons(&host, &mut app);
             assert_ne!(alone[0], alone[1]);
-            // Under a card, dimmed as the window is behind every card, the
-            // tab chosen still stands out as it did. (Settings is a page
-            // over the panel since 0.29: the Computers card leaves it seen.)
-            app.ask("computers");
-            let behind = panel_buttons(&host, &mut app);
-            assert_eq!(behind[0] > behind[1], alone[0] > alone[1]);
-            send_key(&mut app, 0x35, 0);
         }
         // The last two put the sidebar away and show it again.
         for tool in ["settings", "go-to-terminal", "command 81", "command 26", "command 26"] {

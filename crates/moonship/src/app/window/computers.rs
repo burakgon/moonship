@@ -534,12 +534,15 @@ impl Viewer {
     /// again the next time.
     pub(super) fn put_computers_away(&mut self, view: View) {
         // In Settings a form goes back to the list, and the list goes with
-        // Settings.
+        // Settings, what was written kept.
         if let Some(card) = self.computers.as_mut().filter(|card| card.inside.is_some()) {
             if !card.listing() {
                 card.show_list();
                 view.request_frame();
                 return;
+            }
+            if let Some(card) = self.computers.take() {
+                self.computer_draft = card.into_draft();
             }
             self.close_settings(view, false);
         }
@@ -596,7 +599,16 @@ impl Viewer {
             _ => return false,
         }
         let machines = self.fleet.machines(&self.connection);
+        let listing = card.inside.is_some() && card.listing();
         let outcome = card.input(view, event, &machines, self.size, self.glyphs.scale);
+        // Add a Computer… and a phone's code are a card of their own, as
+        // they were: Settings goes, the card stays in front.
+        if listing && self.computers.as_ref().is_some_and(|card| !card.listing()) {
+            if let Some(card) = &mut self.computers {
+                card.inside = None;
+            }
+            self.close_settings(view, false);
+        }
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
             reply_text(&view.pasteboard_text().unwrap_or_default());
         }

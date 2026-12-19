@@ -297,6 +297,19 @@ impl Viewer {
             _ => false,
         };
         let settings_has_keys = self.screen.as_ref().is_some_and(SettingsScreen::searching);
+        // The pointer moving off the page is the page's too: its hover
+        // goes, and a list kept still under it moves again.
+        if outside && matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Moved) {
+            match section {
+                Section::Shortcuts => drop(self.shortcuts_input(view, event)),
+                Section::Profiles => drop(self.agents_event(view, event, true)),
+                Section::Projects => drop(self.projects_event(view, event, true)),
+                Section::Computers => drop(self.computers_event(view, event, true)),
+                Section::Browser => drop(self.browser_page_input(view, event)),
+                _ => {}
+            }
+            return false;
+        }
         if outside || settings_has_keys {
             return false;
         }
