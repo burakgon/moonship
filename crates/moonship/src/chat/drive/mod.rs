@@ -340,3 +340,36 @@ pub trait Driver {
     /// How many clients the program has now.
     fn clients(&mut self, _count: usize) {}
 }
+
+/// The most a picture sent with a message may be, as Claude takes one.
+pub const PICTURE_MOST: u64 = 5 << 20;
+
+/// A picture sent with a message, read only once it is known to be a file
+/// of its own of at most `PICTURE_MOST`; none where it is no picture or no
+/// file here, so that it goes by its path. Larger, it is refused with words
+/// before the turn starts.
+pub fn picture(path: &str, kind: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    if !kind.starts_with("image/") {
+        return Ok(None);
+    }
+    let Ok(meta) = std::fs::metadata(path) else { return Ok(None) };
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let name = std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
+    let large = || format!("The picture {name} is larger than {} MB. Send a smaller one.", PICTURE_MOST >> 20);
+    if meta.len() > PICTURE_MOST {
+        return Err(large());
+    }
+    let Ok(file) = std::fs::File::open(path) else { return Ok(None) };
+    let mut bytes = Vec::new();
+    // What it grew to since is not read past the limit.
+    if file.take(PICTURE_MOST + 1).read_to_end(&mut bytes).is_err() {
+        return Ok(None);
+    }
+    if bytes.len() as u64 > PICTURE_MOST {
+        return Err(large());
+    }
+    Ok(Some(bytes))
+}

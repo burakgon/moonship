@@ -1003,17 +1003,18 @@ impl Driver for Pi {
                 return Ok(true);
             }
         }
-        self.start()?;
+        // Each picture is looked at before Pi is started for it.
         let mut text = message.text.to_owned();
         let mut images = Vec::new();
         for file in message.files {
             let path = file.str("path").unwrap_or_default();
             let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") => images.push(J::obj().with("type", "image").with("data", crate::resume::encoded(&bytes)).with("mimeType", kind)),
-                _ => text += &format!("\n\n[Attached file: {path}]"),
+            match super::picture(path, kind)? {
+                Some(bytes) => images.push(J::obj().with("type", "image").with("data", crate::resume::encoded(&bytes)).with("mimeType", kind)),
+                None => text += &format!("\n\n[Attached file: {path}]"),
             }
         }
+        self.start()?;
         let mut command = J::obj().with("type", "prompt").with("message", text.as_str());
         if !images.is_empty() {
             command.set("images", J::Arr(images));
