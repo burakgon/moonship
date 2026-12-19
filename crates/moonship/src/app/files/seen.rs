@@ -28,8 +28,11 @@ const SIDE: usize = 8192;
 /// The steps of zoom, in pixels of the screen for one of the picture.
 const STEPS: [f64; 13] = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1., 1.5, 2., 3., 4., 6., 8.];
 
-/// Pixels of a PDF's page for a point of it.
+/// Pixels of a PDF's page for a point of it, and the most on either side:
+/// a page is never more than 4096 × 4096 pixels, 64 MB, whatever size it
+/// says it is.
 const PAGE_SCALE: f64 = 2.;
+const PAGE_SIDE: usize = 4096;
 /// How far the wheel goes past a page's end before the next page comes.
 const TURN: f64 = 120.;
 
@@ -234,7 +237,7 @@ fn given(width: usize, height: usize, pixels: Vec<u8>, clear: bool) -> Picture {
 
 /// The page `index` of a PDF, drawn on white.
 fn page_picture(document: &desktop::pdf::Document, index: usize) -> Option<Picture> {
-    let (width, height, pixels) = document.page(index, PAGE_SCALE, SIDE).ok()?;
+    let (width, height, pixels) = document.page(index, PAGE_SCALE, PAGE_SIDE).ok()?;
     Some(given(width, height, pixels, false))
 }
 
