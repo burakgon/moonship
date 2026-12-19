@@ -118,7 +118,8 @@ internal fun ChatScreen(state: WorkspaceState, session: Session, room: ChatRoom,
                     if (room.refused != null) Text(said(room.refused!!), Modifier.padding(24.dp), color = ink.muted, fontSize = 15.sp)
                     else WorkSign(size = 22.dp)
                 }
-                if (!atEnd && rows.isNotEmpty()) {
+                // Not over the one line a phone held sideways keeps while one writes.
+                if (!atEnd && rows.isNotEmpty() && !crowdedWhileWriting()) {
                     val label = t(R.string.chat_to_end)
                     Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(38.dp).clip(CircleShape)
                         .background(ink.card).clickable(role = Role.Button) {

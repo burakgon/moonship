@@ -364,9 +364,13 @@ internal fun Fleet.again(item: Starting) {
 @Composable
 internal fun StartSheet(fleet: Fleet, form: StartForm) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // On a phone held sideways the keyboard leaves the sheet a strip: no handle, and what is under the words scrolls up to Start.
+    val crowded = crowdedWhileWriting()
     ModalBottomSheet(onDismissRequest = { if (fleet.panel === form) fleet.back() }, sheetState = sheet, containerColor = ink.sheet,
-        contentColor = ink.text, sheetMaxWidth = 560.dp, modifier = Modifier.sheetEdge().testTag("new-workspace-sheet")) {
-        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()) {
+        contentColor = ink.text, sheetMaxWidth = 560.dp, modifier = Modifier.sheetEdge().testTag("new-workspace-sheet"),
+        dragHandle = if (crowded) null else ({ BottomSheetDefaults.DragHandle() })) {
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 18.dp).imePadding()
+            .then(if (crowded) Modifier.padding(top = 12.dp).verticalScroll(rememberScrollState()) else Modifier)) {
             if (form.picking) BranchList(form) else Form(fleet, form)
         }
     }
@@ -386,7 +390,9 @@ private fun Form(fleet: Fleet, form: StartForm) {
         val program = form.program
         LaunchedEffect(host, program) { if (program != null) host.readModels(program) }
     }
-    BasicTextField(form.words, Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 320.dp).focusRequester(focus)
+    val crowded = crowdedWhileWriting()
+    BasicTextField(form.words, Modifier.fillMaxWidth().heightIn(min = if (crowded) 26.dp else 150.dp, max = if (crowded) 104.dp else 320.dp)
+        .focusRequester(focus)
         .testTag("new-words").semantics { contentDescription = hint }.padding(horizontal = 4.dp),
         textStyle = TextStyle(color = ink.text, fontSize = 19.sp, lineHeight = 26.sp), cursorBrush = SolidColor(ink.tint),
         decorator = { field ->
