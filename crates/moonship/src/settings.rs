@@ -216,9 +216,9 @@ impl Settings {
                 };
             }
             "writer" => {
-                let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+                let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_@".contains(&b));
                 if !fine {
-                    return Err(format!("writer is the name of a profile, such as claude or codex-work, or nothing for the workspace's own agent; not {value:?}"));
+                    return Err(format!("writer is the name of a profile, such as claude or codex@work, or nothing for the workspace's own agent; not {value:?}"));
                 }
                 self.writer = value.into();
             }
@@ -672,6 +672,19 @@ mod tests {
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
         assert!(Settings::default().to_string().ends_with("agent-updates = check\nwriter =\n"));
+    }
+
+    /// The writer chosen in Settings is a profile as it is named, of the
+    /// agent's own account or of another: both come back from the file.
+    #[test]
+    fn the_writer_named_comes_back_as_written() {
+        for id in ["claude", "codex@work"] {
+            let (settings, problems) = Settings::parse(&format!("writer = {id}\n"), &Settings::default());
+            assert!(problems.is_empty() && settings.writer == id, "{problems:?}");
+            assert_eq!(Settings::parse(&settings.to_string(), &Settings::default()).0.writer, id);
+        }
+        let (settings, problems) = Settings::parse("writer = codex work\n", &Settings::default());
+        assert!(problems.len() == 1 && settings.writer.is_empty(), "{problems:?}");
     }
 
     #[test]
