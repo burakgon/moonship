@@ -1560,8 +1560,8 @@ impl Viewer {
         // The Scheduled tasks row's words, as often as the servers are
         // looked for: this computer's tasks alone are read here (0.30).
         if found.is_some() || became_key {
-            let words = if here { super::sidebar::named::tasks_words() } else { String::new() };
-            changed |= bar.named.tell(super::sidebar::named::Page::Tasks, words, false);
+            let (words, tone) = if here { super::sidebar::named::tasks_words() } else { Default::default() };
+            changed |= bar.named.tell_in(super::sidebar::named::Page::Tasks, words, tone);
         }
         if changed {
             view.request_frame();

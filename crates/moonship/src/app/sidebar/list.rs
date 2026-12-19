@@ -1873,9 +1873,14 @@ impl Bar {
                 Action::Settings => ("settings", "Settings".into()),
                 Action::Bell => ("bell", format!("Notifications {}", self.sidebar.notices.1).into()),
                 ref named if let Some(page) = super::named::Page::of(named) => {
-                    let (words, waits) = &self.named.words[page as usize];
+                    let (words, tone) = &self.named.words[page as usize];
                     let lit = if self.named.open == Some(page) { " lit" } else { "" };
-                    let said = if words.is_empty() { String::new() } else { format!(" | {words}{}", if *waits { " waiting" } else { "" }) };
+                    let tone = match tone {
+                        super::named::Tone::Waits => " waiting",
+                        super::named::Tone::Failed => " failed",
+                        super::named::Tone::Plain => "",
+                    };
+                    let said = if words.is_empty() { String::new() } else { format!(" | {words}{tone}") };
                     (page.word(), format!("{}{lit}{said}", page.name()).into())
                 }
                 ref chosen if Bar::chosen_words(chosen).is_some() => {
