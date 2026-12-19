@@ -397,6 +397,8 @@ fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
     called(&mut app, "Logs");
     // The Terminal of the same number on another computer keeps its own.
     hide(&mut app, "Server");
+    // Its row in sight, the list's named rows standing under it.
+    app.ask("resize 1800 900");
     app.click("workspace studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "over-there");
     called(&mut app, "Another shell");

@@ -15,8 +15,9 @@ const ROW: f64 = 28.;
 const FOOT: f64 = 36.;
 const AIR: f64 = 6.;
 /// A window lower than this, in points, keeps the list's room: its named
-/// rows give way, as the menu bar and Search still reach their pages.
-const LOWEST: f64 = 600.;
+/// rows give way, as the menu bar and Search still reach their pages. The
+/// foot's line never does.
+const LOWEST: f64 = 420.;
 
 /// A page a named row opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
