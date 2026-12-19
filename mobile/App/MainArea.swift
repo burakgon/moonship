@@ -19,8 +19,13 @@ struct MainArea: View {
     private func openChanges() {
         guard let terminal = host.selectedTerminal else { return }
         if wide {
-            host.inspectorTool = .changes
-            panel.wrappedValue = true
+            // "Changes 3" opens the column, and closes it where it shows Changes (0.31).
+            if panel.wrappedValue && host.inspectorTool == .changes {
+                panel.wrappedValue = false
+            } else {
+                host.inspectorTool = .changes
+                panel.wrappedValue = true
+            }
         } else {
             fleet.panel = .changes(host.id, terminal.id)
         }
@@ -100,6 +105,26 @@ struct MainArea: View {
                 } else {
                     ToolbarItem(placement: .principal) { WorkspaceHeading(host: host, terminal: terminal) }
                     ToolbarItem(placement: .topBarTrailing) { ChangesPill(host: host, terminal: terminal, open: openChanges) }
+                }
+                if wide, host.readsPulls,
+                    let pull = host.projects.row(for: terminal.id)?.workspace.flatMap({ host.projects.ships[$0.id.key]?.pr })
+                {
+                    // "#128": the pull request beside the work (0.31).
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            host.inspectorTool = .pull
+                            panel.wrappedValue = true
+                        } label: {
+                            Label {
+                                Text(verbatim: "#\(pull.number)")
+                            } icon: {
+                                Image(systemName: "arrow.triangle.pull")
+                            }
+                            .labelStyle(.titleAndIcon)
+                        }
+                        .accessibilityLabel(Text("Pull Request #\(pull.number)"))
+                        .accessibilityIdentifier("workspace-pull-column")
+                    }
                 }
                 if wide && host.profile.mode == .moonship {
                     ToolbarItem(placement: fleet.barHidden ? .bottomBar : .topBarTrailing) {

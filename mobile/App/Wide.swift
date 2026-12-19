@@ -15,9 +15,10 @@ struct WideWorkspace: View {
     @Environment(Preferences.self) private var preferences
     @State private var width: CGFloat = 0
 
-    /// The panel stands beside the card only where a terminal keeps
-    /// eighty columns; else "+42 −7" opens Changes as a sheet.
-    private var room: Bool { !book && width - 336 >= 80 * preferences.type.cellAdvance + 32 }
+    /// The column stands beside the work wherever the work keeps a chat's
+    /// measure or sixty columns of a terminal (0.31: the inner screen of a
+    /// folding phone too); never across a hinge.
+    private var room: Bool { !book && width - 336 >= min(380, 60 * preferences.type.cellAdvance + 32) }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -26,7 +27,7 @@ struct WideWorkspace: View {
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
             if panel && room, let terminal = host.selectedTerminal, host.profile.mode == .moonship {
                 WidePanel(host: host, terminal: terminal)
-                    .frame(width: 320)
+                    .frame(width: min(360, max(300, width * 0.36)))
                     .transition(.move(edge: .trailing))
             }
         }
@@ -41,38 +42,90 @@ struct WideWorkspace: View {
     }
 }
 
-/// Changes | Files, as the desktop's panel.
+/// The third column (0.31): Changes, the pull request and About in its
+/// head by their names, then the project's files.
 struct WidePanel: View {
     let host: Computer
     let terminal: Terminal
 
+    private var ship: ShipStatus? {
+        host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.ships[$0.id.key] }
+    }
+
     var body: some View {
         @Bindable var host = host
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 2) {
-                segment("Changes", .changes)
-                segment("Files", .files)
-                Spacer()
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    let files = ship?.files ?? 0
+                    segment(files > 0 ? "Changes \(files)" : "Changes", .changes)
+                    if let pull = ship?.pr, host.readsPulls { segment("Pull Request #\(pull.number)", .pull) }
+                    if terminal.showsChatView { segment("About", .about) }
+                    segment("Files", .files)
+                }
+                .padding(.horizontal, 2)
             }
-            .padding(.horizontal, 2).frame(height: 44)
-            switch host.inspectorTool {
+            .scrollIndicators(.hidden)
+            .frame(height: 44)
+            switch shown {
             case .changes: ChangesView(host: host, terminal: terminal, inPanel: true).id(terminal.id)
+            case .pull:
+                NavigationStack { PullRequestPage(host: host, terminal: terminal) }
+                    .environment(\.asTab, true).id(terminal.id)
+            case .about: WideAbout(host: host, terminal: terminal).id(terminal.id)
             case .files: ProjectPicker(host: host, terminal: terminal, inInspector: true).id(terminal.id)
             }
         }
     }
 
+    /// What it shows: the tool chosen, where this workspace has it.
+    private var shown: InspectorTool {
+        switch host.inspectorTool {
+        case .pull where ship?.pr == nil || !host.readsPulls: .changes
+        case .about where !terminal.showsChatView: .changes
+        default: host.inspectorTool
+        }
+    }
+
     private func segment(_ title: LocalizedStringKey, _ tool: InspectorTool) -> some View {
-        let on = host.inspectorTool == tool
+        let on = shown == tool
         return Button {
             host.inspectorTool = tool
         } label: {
-            Text(title).font(.subheadline).foregroundStyle(on ? .primary : Ink.secondary)
+            Text(title).font(.subheadline).lineLimit(1).foregroundStyle(on ? .primary : Ink.secondary)
                 .padding(.horizontal, 11).frame(height: 30)
                 .background(on ? Ink.focus : .clear, in: .rect(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("panel-" + tool.rawValue)
+    }
+}
+
+/// About in the column: the chat's panels the agent offers, one at a time.
+private struct WideAbout: View {
+    let host: Computer
+    let terminal: Terminal
+    @State private var chosen: ChatPanel?
+
+    var body: some View {
+        let feed = terminal.chatFeed()
+        let offered = ChatPanel.offered(feed).filter { $0 != .todos }
+        let panel = chosen.flatMap { offered.contains($0) ? $0 : nil } ?? offered.first
+        VStack(spacing: 0) {
+            if offered.count > 1 {
+                Picker("Panel", selection: Binding(get: { panel }, set: { chosen = $0 })) {
+                    ForEach(offered) { Text($0.title).tag(Optional($0)) }
+                }
+                .pickerStyle(.segmented).padding(.horizontal, 8).padding(.bottom, 6)
+            }
+            if let panel {
+                ChatPanelLook(host: host, terminal: terminal, feed: feed, panel: panel).id(panel)
+            } else {
+                ContentUnavailableView(
+                    "Nothing to show", systemImage: "info.circle",
+                    description: Text("\(feed.agentName) tells nothing of itself here."))
+            }
+        }
     }
 }
