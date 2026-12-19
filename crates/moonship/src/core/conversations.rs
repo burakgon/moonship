@@ -552,8 +552,8 @@ pub(super) fn way_up(pid: Pid, terminal: impl Fn(Pid) -> bool, parent: impl Fn(P
 }
 
 /// Whether a process or program of this name serves terminals of its own:
-/// tmux, screen, zellij, dtach or abduco, by any version or title, as
-/// `tmux: server`, `SCREEN` or `screen-5.0.1` are.
+/// tmux, tmate, screen, zellij, dtach, abduco or WezTerm's mux server, by
+/// any version or title, as `tmux: server`, `SCREEN` or `screen-5.0.1` are.
 fn multiplexer(name: &str) -> bool {
     let name = name.rsplit('/').next().unwrap_or(name);
     let name = name.split([' ', ':']).next().unwrap_or(name).to_ascii_lowercase();
@@ -562,7 +562,7 @@ fn multiplexer(name: &str) -> bool {
         Some((base, version)) if version.starts_with(|c: char| c.is_ascii_digit()) => base,
         _ => &name,
     };
-    matches!(name, "tmux" | "screen" | "zellij" | "dtach" | "abduco")
+    matches!(name, "tmux" | "tmate" | "screen" | "zellij" | "dtach" | "abduco" | "wezterm-mux-server")
 }
 
 #[cfg(test)]
@@ -586,12 +586,12 @@ mod tests {
         let below = [(900, Some(800), "moonship"), (800, Some(700), "zsh"), (700, Some(500), "/usr/bin/tmux"), (500, Some(400), "zsh")];
         assert_eq!(way(900, &[500], &below), Way::Multiplexer);
         // Begun from another app's terminal, no Terminal of Moonship near.
-        for server in ["SCREEN", "screen", "/opt/homebrew/Cellar/screen/5.0.1/bin/screen-5.0.1", "zellij", "dtach", "abduco", "tmux"] {
+        for server in ["SCREEN", "screen", "/opt/homebrew/Cellar/screen/5.0.1/bin/screen-5.0.1", "zellij", "dtach", "abduco", "tmux", "tmate", "/Applications/WezTerm.app/Contents/MacOS/wezterm-mux-server"] {
             let chain = [(900, Some(800), "moonship"), (800, Some(700), "bash"), (700, Some(1), server)];
             assert_eq!(way(900, &[], &chain), Way::Multiplexer, "{server}");
         }
         // Names that only begin as one does are not one.
-        for other in ["screencapture", "screen-recorder", "tmuxinator-helper", "zsh"] {
+        for other in ["screencapture", "screen-recorder", "tmuxinator-helper", "zsh", "wezterm-gui", "wezterm"] {
             let chain = [(900, Some(800), "moonship"), (800, Some(700), "bash"), (700, Some(1), other)];
             assert_eq!(way(900, &[], &chain), Way::Top, "{other}");
         }
