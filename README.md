@@ -109,7 +109,7 @@ Mark a row Done when you have finished with it, snooze it until later or archive
 
 Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. Settle a conflict one file at a time or hand it to the agent. A discard goes to Git’s stash first, with Undo, and a push that replaces the remote branch never goes over what someone else pushed. When the work is merged, Delete removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
 
-The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed in your agent’s field, for you to read and send.
+The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed in your agent’s field, or at its prompt, for you to read and send.
 
 ## Edit and run your project
 
