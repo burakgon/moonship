@@ -321,7 +321,10 @@ impl Viewer {
             {
                 failed = Some(action.clone());
             }
-            menu.choose(title, button.as_deref() == Some(action.id.as_str()), Offer::Act(Act::Run(ws.id.clone(), action.id.clone())));
+            // Under its name, dim, what a press runs: also where the
+            // repository's file brought it.
+            let runs = cut_in_the_middle(action.command.lines().next().unwrap_or_default().trim(), COMMAND_SHOWN);
+            menu.choose_with(&title, &runs, button.as_deref() == Some(action.id.as_str()), Offer::Act(Act::Run(ws.id.clone(), action.id.clone())));
         }
         menu.rule();
         if let Some(action) = failed {
@@ -856,4 +859,22 @@ fn read_rows(route: &Connection, terminal: u32, history: bool) -> Option<Vec<Str
         Reply::Screen { rows } => Some(rows),
         _ => None,
     }
+}
+
+/// The most of a command a menu shows under an action's name.
+const COMMAND_SHOWN: usize = 48;
+
+/// `text` in at most `most` characters: its start and its end, where the
+/// words that tell commands apart are, with an ellipsis between.
+fn cut_in_the_middle(text: &str, most: usize) -> String {
+    let count = text.chars().count();
+    if count <= most {
+        return text.to_owned();
+    }
+    let keep = most.saturating_sub(1);
+    let head = keep.div_ceil(2);
+    let tail = keep - head;
+    let start: String = text.chars().take(head).collect();
+    let end: String = text.chars().skip(count - tail).collect();
+    format!("{}…{}", start.trim_end(), end.trim_start())
 }

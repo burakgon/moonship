@@ -3286,8 +3286,8 @@ impl Viewer {
         };
         let context: String = self.context.iter().flatten().enumerate().filter_map(|(i, item)| match item {
             MenuItem::Action(title, ..) | MenuItem::Command(title, ..) => Some(format!("context {i} 0 0 0 0 {title}\n")),
-            MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
-            MenuItem::Chosen(title, _) => Some(format!("context {i} 0 0 0 0 {title}\ncontext-holds {i} 0 0 0 0 {title}\n")),
+            MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {}\n", shown_title(title))),
+            MenuItem::Chosen(title, _) => Some(format!("context {i} 0 0 0 0 {0}\ncontext-holds {i} 0 0 0 0 {0}\n", shown_title(title))),
             MenuItem::Heading(title) => Some(format!("context-heading {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
@@ -3858,7 +3858,11 @@ impl Viewer {
                 let title = title.join(" ");
                 let chosen = self.context.take().into_iter().flatten().find_map(|item| match item {
                     MenuItem::Command(shown, command, ..) if shown == title => Some(command),
-                    MenuItem::Choice(shown, command) | MenuItem::Chosen(shown, command) if shown == title => Some(command),
+                    MenuItem::Choice(shown, command) | MenuItem::Chosen(shown, command)
+                        if shown == title || shown_title(&shown) == title || shown.split(desktop::window::MENU_DETAIL).next() == Some(title.as_str()) =>
+                    {
+                        Some(command)
+                    }
                     _ => None,
                 });
                 match chosen {
@@ -4232,6 +4236,12 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, rest: &
         _ => return Err(format!("not a mouse event: {kind}")),
     };
     view.mouse(kind, number(button)?, number(x)?, number(y)?, held, number(clicks)?)
+}
+
+/// A menu item's title as `describe` says it: the dim line under it, where
+/// it has one, after a middle dot.
+fn shown_title(title: &str) -> String {
+    title.replace(desktop::window::MENU_DETAIL, " · ")
 }
 
 /// The command a key is the shortcut of, by its place on the keyboard: the

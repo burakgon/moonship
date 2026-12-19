@@ -868,6 +868,10 @@ impl View {
                 },
                 MenuItem::Hidden(..) | MenuItem::Services => continue,
             };
+            // GTK's rows dim no part of themselves: the line under the
+            // title follows it.
+            let joined = title.split_once(MENU_DETAIL).map(|(title, detail)| format!("{title} · {detail}"));
+            let title = joined.as_deref().unwrap_or(title);
             let label = linux_label(title, title, s.fullscreen.get());
             // A row can target a different terminal from the one with
             // focus. Only show a shortcut if it invokes the same action.
