@@ -241,14 +241,23 @@ fn a_message_sent_now_into_a_turn_begins_one_of_its_own_with_its_files_kept_and_
     let third = field(&client.ask(r#"{"do":"send","text":"say: third","when":"after"}"#), "id").unwrap();
     lines.extend(client.until(|l| l.contains(&format!(r#""id":"{third}""#)) && l.contains(r#""state":"sent""#)));
     lines.push(quiet(&mut client));
+    let turns_in = |all: &str| {
+        let mut turns: Vec<String> = Vec::new();
+        for id in all.split(r#"{"id":""#).filter_map(|s| s.split_once(r#"","kind":"turn""#)).map(|(id, _)| id).filter(|id| !id.contains('"')) {
+            if !turns.iter().any(|t| t == id) {
+                turns.push(id.to_owned());
+            }
+        }
+        turns
+    };
+    // The files are kept in their own thread, one job after another: once
+    // the last turn's end is told, so is every checkpoint before it.
+    if let Some(last) = turns_in(&lines.join("\n")).pop() {
+        lines.extend(client.until(|l| l.contains(&format!(r#"{{"id":"{last}","kind":"turn""#)) && l.contains(r#""after":""#)));
+    }
     let all = lines.join("\n");
     assert!(logged(&ms, "steer ").contains("steer now say: second"));
-    let mut turns: Vec<String> = Vec::new();
-    for id in all.split(r#"{"id":""#).filter_map(|s| s.split_once(r#"","kind":"turn""#)).map(|(id, _)| id).filter(|id| !id.contains('"')) {
-        if !turns.iter().any(|t| t == id) {
-            turns.push(id.to_owned());
-        }
-    }
+    let turns = turns_in(&all);
     assert_eq!(turns.len(), 3, "{all}");
     // The answer it cut short says so where it was cut; its turn stopped
     // for the message, never done by itself.
