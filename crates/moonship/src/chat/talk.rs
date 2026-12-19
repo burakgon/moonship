@@ -925,9 +925,9 @@ impl Talk {
             ("failed", _) => self.held = Some(if by_plan { going_on::WAITS } else { FAILED }.into()),
             // A later turn that ended well makes those words untrue: what
             // waited goes on in its order, as after Resume (0.29). A line
-            // the person ran is no sign of the plan.
-            ("done", Some(FAILED)) => self.held = None,
-            ("done", Some(going_on::WAITS)) if !self.ran_only(&turn) => self.held = None,
+            // the person ran says nothing of whether the agent takes words
+            // again, nor of the plan.
+            ("done", Some(FAILED | going_on::WAITS)) if !self.ran_only(&turn) => self.held = None,
             _ => {}
         }
     }
@@ -2660,20 +2660,23 @@ mod tests {
     /// a part gives after that wait only for the turn that runs.
     #[test]
     fn once_what_waited_at_a_restart_is_sent_or_taken_away_nothing_is_held() {
-        let (mut t, mut d) = (talk("restarted"), Taker { turns: true, ..Taker::default() });
-        for item in [r#"{"id":"u1","kind":"user","text":"One","state":"waiting"}"#, r#"{"id":"u2","kind":"user","text":"Two","state":"waiting"}"#] {
-            t.put(request(item));
+        // The last of them taken away, or the last of them sent now.
+        for (first, last, went) in [("now", "drop", "One"), ("drop", "now", "Two")] {
+            let (mut t, mut d) = (talk(&format!("restarted-{last}")), Taker { turns: true, ..Taker::default() });
+            for item in [r#"{"id":"u1","kind":"user","text":"One","state":"waiting"}"#, r#"{"id":"u2","kind":"user","text":"Two","state":"waiting"}"#] {
+                t.put(request(item));
+            }
+            t.settle_after_open();
+            assert_eq!((t.state().str("held"), t.state().arr("queue").len()), (Some(RESTARTED), 2));
+            t.request(&person(), &request(&format!(r#"{{"key":"a","do":"{first}","id":"u1"}}"#)), &mut d);
+            t.request(&person(), &request(&format!(r#"{{"key":"b","do":"{last}","id":"u2"}}"#)), &mut d);
+            assert_eq!(d.sent, [went]);
+            assert!(t.held.is_none() && t.queue().is_empty(), "{last}: {:?}", t.held);
+            let part = Who { inside: true, by: "Pull requests".into() };
+            t.request(&part, &super::super::giving("give-1", "The checks failed."), &mut d);
+            t.apply(Event::Ended("done"), &mut d);
+            assert_eq!(d.sent, [went, "The checks failed."]);
         }
-        t.settle_after_open();
-        assert_eq!((t.state().str("held"), t.state().arr("queue").len()), (Some(RESTARTED), 2));
-        t.request(&person(), &request(r#"{"key":"a","do":"now","id":"u1"}"#), &mut d);
-        t.request(&person(), &request(r#"{"key":"b","do":"drop","id":"u2"}"#), &mut d);
-        assert_eq!(d.sent, ["One"]);
-        assert!(t.held.is_none() && t.queue().is_empty(), "{:?}", t.held);
-        let part = Who { inside: true, by: "Pull requests".into() };
-        t.request(&part, &super::super::giving("give-1", "The checks failed."), &mut d);
-        t.apply(Event::Ended("done"), &mut d);
-        assert_eq!(d.sent, ["One", "The checks failed."]);
     }
 
     /// A failed turn and the words a part gave after it.
@@ -2696,6 +2699,11 @@ mod tests {
     #[test]
     fn a_later_turn_that_ends_well_lets_what_waited_after_a_failed_one_go_in_its_order() {
         let (mut t, mut d) = failed_with_news("lifted");
+        // A line the person ran says nothing of the agent.
+        t.put(request(r#"{"id":"t9","kind":"turn","began":1}"#));
+        t.put(request(r#"{"id":"s9","kind":"step","turn":"t9","verb":"run","by":"you","what":"ls","state":"done"}"#));
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!((t.held.as_deref(), d.sent.len()), (Some(FAILED), 1));
         t.request(&person(), &request(r#"{"key":"b","do":"send","text":"again"}"#), &mut d);
         assert_eq!(d.sent, ["first", "again"]);
         assert_eq!(t.state().str("held"), Some(FAILED));

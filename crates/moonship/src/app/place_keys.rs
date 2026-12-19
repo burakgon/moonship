@@ -229,7 +229,7 @@ pub static PLACES: [Place; 36] = [
             row(&[k(RETURN, COMMAND)], "Do the other of Return: go at once, or wait its turn").when("while the agent works").ctrl(),
             row(&[ESC], "Close the menu, put back the message being changed or the one brought back"),
             row(&[ESC], "Stop the agent").when("with nothing written, while it works"),
-            row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask First, Accept Edits, Plan First, Auto").when("where the agent has them"),
+            row(&[k(TAB, SHIFT)], "Go to the next of what the agent may do: Ask Before Edits, Accept Edits, Plan First, Auto").when("where the agent has them"),
             row(&ARROWS, "Bring back a message sent before, or after").when("on the field's first or last line"),
             row(&[k("s", COMMAND)], "Put the draft aside in the project's list").ctrl(),
             row(&[k("v", COMMAND | SHIFT)], "Paste words as they are, a long paste too").linux(&[k("v", CONTROL | OPTION)]),

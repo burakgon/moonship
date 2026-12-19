@@ -2042,7 +2042,7 @@ fn barred(profile: &Profile, may: May) -> Option<String> {
 }
 
 /// What a profile of an account of its own leaves to that account, said
-/// in the caution colour: an Ask First task may do more there.
+/// in the caution colour: an Ask Before Edits task may do more there.
 fn own_settings(profile: Option<&Profile>) -> Option<String> {
     let program = profile.map(|p| p.program.trim()).filter(|p| !p.is_empty());
     let home = profile.map(|p| p.home.trim()).filter(|h| !h.is_empty());

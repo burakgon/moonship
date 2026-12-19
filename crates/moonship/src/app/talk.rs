@@ -422,10 +422,13 @@ impl Talks {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {
                             (Some(composer::Press::Room), _) => talk.fullness(),
+                            (Some(composer::Press::Model), _) => talk.model_tip(),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
+                            (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
+                            (_, Some(Hit::Read(reading::Spot::More))) => Some("More: fork, ask on the side, continue elsewhere".to_owned()),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
-                            (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
+                            (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
                             // The icon buttons say what they are, with
                             // their keys.
                             (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
@@ -434,6 +437,9 @@ impl Talks {
                             (Some(composer::Press::Stop), _) => Some("Stop (Esc with the field empty)".to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
+                            (Some(composer::Press::Edit(id)), _) if talk.queued().last().is_some_and(|(last, _)| last == id) => Some(format!("Change ({})", if cfg!(target_os = "linux") { "Alt+Up with the field empty" } else { "⌥↑ with the field empty" })),
+                            (Some(composer::Press::Edit(_)), _) => Some("Change".to_owned()),
+                            (Some(composer::Press::Unqueue(_)), _) => Some("Don't Send".to_owned()),
                             (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());
@@ -689,7 +695,9 @@ impl Talks {
         let shows = self.shows(route, bar, id)?;
         let talks = self.talks.borrow();
         let agent = talks.iter().find(|t| t.terminal == id && t.route.same(route)).and_then(|t| t.conv.hello.str("agent")).filter(|a| !a.is_empty());
-        let only = bar.chat_of(id).is_some() && agent.is_some_and(|a| !crate::chat::goes_on_in_terminal(a));
+        // A chat of its own whose agent has no Terminal form, or is not
+        // told yet, has no switch that would only refuse (0.30).
+        let only = bar.chat_of(id).is_some() && agent.is_none_or(|a| !crate::chat::goes_on_in_terminal(a));
         (!only).then_some(shows)
     }
 

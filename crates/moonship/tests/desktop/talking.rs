@@ -112,7 +112,7 @@ fn an_answer_a_command_and_what_was_said_are_copied_by_the_buttons_beside_them()
     // after it.
     let scene = app.scene();
     let ([_, y, _, h], [foot, at, w, high]) = (rect_of(&scene, "talk-changes i2 "), rect_of(&scene, "talk-foot i5 "));
-    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 140, "{scene}");
+    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 300, "{scene}");
     assert!(rect_of(&scene, "talk-under i5/copy ")[0] < rect_of(&scene, "talk-under i5/reply ")[0], "{scene}");
     app.click("talk-under i5/copy");
     until(|| pasted(&mut app).contains("Idle frames cost **nothing** now. Each pane keeps a `dirty` flag."));

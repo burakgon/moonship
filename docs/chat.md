@@ -266,7 +266,7 @@ STATE:
      "options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id","name","about"?}]},
                 {"id":"effort",…},{"id":"mode",…},{"id":"fast",…}],  only what this agent has; "locked":true while it can't change
           A choice of "mode" may carry, since 0.29, "access":"ask|edits|auto|full": what it lets the agent do unasked,
-          the same four for every agent, its `name` "Ask First", "Accept Edits", "Auto", "Full Access" and its `about`
+          the same four for every agent, its `name` "Ask Before Edits", "Accept Edits", "Auto", "Full Access" and its `about`
           what that means for this agent; or "plan":true for the mode that plans first and changes nothing ("Plan
           First"). While the plan's choice holds, the option has "before": the access choice it goes back to. A client
           shows the access choices as one control and the plan's as a switch beside it; choices with neither are the
@@ -277,8 +277,8 @@ STATE:
                                           after a failed turn, and after a turn its plan stopped "A message waits to
                                           be sent: send it once its plan starts anew.": since 0.29 either ends once a
                                           later turn ends `done`, and they go one turn after another; a turn
-                                          that held only a line the person ran ends the first, never the plan's, of
-                                          which it is no sign. A message sent past it does not end it by going.
+                                          that held only a line the person ran ends neither (0.30), as it says
+                                          nothing of the agent. A message sent past it does not end it by going.
                                           "Paused since you stopped it." after a stop while some waited (0.29): a
                                           person's next message ends it, and so does a queue none waits in any more.
                                           "Moonship was restarted." where some waited as the chat began again: `go`
@@ -334,9 +334,9 @@ has no `turn`; a message sent into a running turn has it.
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
-            ("Pull requests"), the computer's name for words a person gave with `moonship chat give` from a shell
-            outside Moonship and no `--by`, and "Moonship at the reset" for the "continue" of a plan's reset; a
-            person's message has none, nor has a scheduled task's, which carries `task`, `{"id","name"}`, instead.
+            ("Pull requests"), "A program outside Moonship" (0.30; the computer's name before) for words given with
+            `moonship chat give` from outside every Terminal and no `--by`, and "Moonship at the reset" for the
+            "continue" of a plan's reset; a person's message has none, nor has a scheduled task's, which carries `task`, `{"id","name"}`, instead.
             Every one with a `by` but "Terminal", and a scheduled task's, goes with a plain note over it, `ID-task`,
             put as it goes (0.29):
             "Scheduled task “Nightly review” sent this.", "Pull requests sent this.", "Terminal 2 sent this.",

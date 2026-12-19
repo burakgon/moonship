@@ -344,7 +344,7 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     let folder = match &task.place {
         Place::New { folder, .. } | Place::Conversation { folder, .. } => folder.clone(),
     };
-    // A program's task is held to Ask First, and a conversation's mode is
+    // A program's task is held to Ask Before Edits, and a conversation's mode is
     // the person's: one kept from before runs nowhere.
     if !task.by.is_empty() && matches!(task.place, Place::Conversation { .. }) {
         return Err(super::PROGRAMS_OWN.into());

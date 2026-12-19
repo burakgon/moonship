@@ -97,6 +97,12 @@ fn against_right(words: &str, most: f64, ink: Ink) -> Rc<Laid> {
     Rc::new(Laid { lines, height, widest, ..Laid::default() })
 }
 
+/// Whether a note is Claude Code's word that its plan stopped the turn:
+/// the one with its Go On.
+fn plan_note(item: &Item) -> bool {
+    item.j.get("action").and_then(|a| a.str("id")) == Some("continue-at-reset")
+}
+
 /// How much higher a bubble's row is for why it was not sent: its words
 /// and the room under them.
 pub fn refused_high(refused: &Laid) -> f64 {
@@ -1153,6 +1159,10 @@ impl<'a> Builder<'a> {
                 };
                 self.push(item, 0, Kind::Divider, DIVIDER, 0., width, Body::Divider { label: "Conversation compacted".into(), sizes, running: false }, None);
             }
+            // The plan's own note while its stop stands (0.30): the line
+            // over the field is the one card of it, the turn's fold its
+            // record.
+            "note" if plan_note(item) && self.c.state.get("planStop").is_some() => {}
             "note" => {
                 let room = width - indent - 24.;
                 let laid = self.laid(item, 0, Lay::Note(room));
@@ -1167,7 +1177,10 @@ impl<'a> Builder<'a> {
                 actions.retain(|(id, _)| id != "continue-at-reset");
                 let height = laid.height.max(20.) + 8. + if actions.is_empty() { 0. } else { 40. };
                 let act = actions.first().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
-                self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: item.str("tone").to_owned(), actions }, act);
+                // Once the plan is back, a record in the quiet ink: a plan
+                // that ran out was no failure to warn of.
+                let tone = if plan_note(item) { "plain" } else { item.str("tone") };
+                self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: tone.to_owned(), actions }, act);
                 self.laid_by(Lay::Note(room));
             }
             "turn" => {}

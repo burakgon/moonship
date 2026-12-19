@@ -155,7 +155,7 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     stand_in(&ms);
     let (_, mut client, first) = chat(&ms, &[]);
     let options = state(&mut client, &first, r#""id":"mode""#);
-    for (id, name) in [("ask", "Ask First"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")] {
+    for (id, name) in [("ask", "Ask Before Edits"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")] {
         assert!(options.contains(&format!(r#""id":"{id}","name":"{name}","#)) && options.contains(&format!(r#""access":"{id}""#)), "{options}");
     }
     assert!(options.contains(r#""id":"plan","name":"Plan First""#) && options.contains(r#""plan":true"#), "{options}");

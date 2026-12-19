@@ -77,7 +77,7 @@ impl Viewer {
         }
         menu.rule();
         if self.talks.can(route, id, "fork") {
-            menu.add("Fork Conversation", Offer::Takeback(id, Command::ForkConversation));
+            menu.add("Fork from the Last Answer", Offer::Takeback(id, Command::ForkConversation));
         }
         if self.talks.can(route, id, "side") {
             menu.add("Ask on the Side", Offer::Takeback(id, Command::AskOnTheSide));
@@ -126,15 +126,15 @@ impl Viewer {
     fn ask_edit(&mut self, view: View, terminal: u32, item: String) {
         let Some(edit) = self.talks.edit_of(&self.connection, terminal, &item) else { return };
         let message = if edit.words.is_empty() { "The message".to_owned() } else { format!("“{}”", short(&edit.words, 60)) };
+        // One button and a box to tick (0.30), as T3 Code and Orca ask it.
         let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."))];
-        lines.push(match &edit.files {
-            Ok(()) => (Tone::Plain, "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are.".to_owned()),
-            Err(why) => (Tone::Plain, why.clone()),
-        });
+        if let Err(why) = &edit.files {
+            lines.push((Tone::Plain, why.clone()));
+        }
         let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
-        let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Keep the Files");
+        let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Edit from Here");
         if edit.files.is_ok() {
-            question = question.with_other("Take the Files Back Too", "files");
+            question.check = Some(("Also take the files back (yours included)".to_owned(), false));
         }
         // The question is answered before a file or a review has the keys.
         self.set_aside();
@@ -169,8 +169,18 @@ impl Viewer {
             self.close_agent_picker(view);
         }
         self.open_agent_picker(view);
+        let own = self.bar.as_ref().and_then(|bar| bar.profile_of(id).map(|p| (p.agent, Some(p.id.clone()))).or_else(|| bar.agent_in(id).map(|a| (a, None))));
         if let Some(picker) = self.agent_picker.take() {
-            self.agent_picker = Some(picker.continuing());
+            let picker = picker.continuing(own);
+            // Where nothing else can take it over, it says so and how
+            // (0.30), rather than offering the same agent.
+            if picker.offers_listed() && !picker.has_choices() {
+                self.agent_picker = Some(picker);
+                self.close_agent_picker(view);
+                self.talks.takeback_refused(&self.connection, id, "No other agent can take this over. Set one up in Settings, Agents.");
+                return;
+            }
+            self.agent_picker = Some(picker);
             self.takeback.continuing = Some((self.connection.clone(), id));
         }
     }

@@ -1357,8 +1357,10 @@ fn giving(key: &str, words: &str) -> J {
 /// Ends 0 where the words are in the conversation, 1 where they are not.
 /// Run in a Terminal, the words are that Terminal's, as `chat send` says
 /// them, and `--by` is refused: a program there does not choose whose they
-/// are. Outside one, `--by` names them as given, and the computer does
-/// where there is none.
+/// are. Outside one, `--by` names them as given; with none they are "A
+/// program outside Moonship": the person reads that some program gave
+/// them, which Moonship cannot tell from one they typed in a shell of
+/// their own, rather than the computer's name, as if another sent them.
 fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, String> {
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
     // Who asked, as this computer's Core places this very process: the
@@ -1371,7 +1373,7 @@ fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, Str
         (false, Some(_)) => return Err("Moonship cannot tell a person from a program inside a Terminal, so words given there are that Terminal's: --by is not for them.".into()),
         (false, None) => who.terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
         (true, Some(by)) => by.to_owned(),
-        (true, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
+        (true, None) => "A program outside Moonship".to_owned(),
     };
     let text = if text == "-" {
         let mut all = String::new();

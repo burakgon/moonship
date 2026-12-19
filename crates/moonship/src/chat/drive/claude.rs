@@ -2151,7 +2151,7 @@ fn standing(tool: &str, suggestions: &[J], folder: &str) -> Option<(String, Vec<
     if each.is_empty()
         && let Some(mode) = modes.iter().find(|s| s.str("mode") == Some("acceptEdits"))
     {
-        return Some(("Allow all edits in this chat".into(), vec![mode.clone()]));
+        return Some(("Allow Edits for This Chat".into(), vec![mode.clone()]));
     }
     if !each.is_empty() || !places.is_empty() {
         if each.len() + places.len() > 3 {
@@ -2484,7 +2484,7 @@ pub fn transcript_of(pid: i32, session: &str) -> Option<PathBuf> {
 
 /// A mode as Claude Code tells it, in the names it is given by: 2.1.353
 /// names its asking mode `manual` and still takes `default`, which Moonship
-/// passes and shows as Ask First.
+/// passes and shows as Ask Before Edits.
 fn told_mode(mode: &str) -> String {
     if mode == "manual" { "default".to_owned() } else { mode.to_owned() }
 }
@@ -2557,7 +2557,7 @@ mod tests {
         assert_eq!(kept, vec![rule("cargo bench:*"), dirs.clone()]);
         assert_eq!(standing("Bash", &[rule("touch moon.txt && ls")], "/w").unwrap().0, "Always allow touch moon.txt && ls in this chat");
         assert_eq!(standing("Bash", &[rule("a very long command that goes on and on past forty letters")], "/w").unwrap().0, "Always allow this command in this chat");
-        assert_eq!(standing("Edit", &[mode.clone(), dirs.clone()], "/w"), Some(("Allow all edits in this chat".into(), vec![mode])));
+        assert_eq!(standing("Edit", &[mode.clone(), dirs.clone()], "/w"), Some(("Allow Edits for This Chat".into(), vec![mode])));
         assert_eq!(standing("Edit", &[dirs], "/w").unwrap().0, "Allow changes in /w in this chat");
         assert_eq!(standing("Bash", &[], "/w"), None);
     }
@@ -2666,7 +2666,7 @@ mod review_tests {
         claude.frame(&format!(r#"{{"type":"system","subtype":"init","session_id":"{session}","permissionMode":"manual","model":"claude-opus-5-5"}}"#));
         let J::Arr(options) = claude.options() else { panic!("no options") };
         let mode = options.iter().find(|o| o.str("id") == Some("mode")).unwrap();
-        assert_eq!((mode.str("value"), mode.str("shown")), (Some("default"), Some("Ask First")));
+        assert_eq!((mode.str("value"), mode.str("shown")), (Some("default"), Some("Ask Before Edits")));
         assert!(!mode.text().contains("manual"), "{}", mode.text());
         // What a Terminal of it would be started in.
         assert_eq!(claude.current_mode, "default");

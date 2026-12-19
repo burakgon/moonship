@@ -457,9 +457,9 @@ impl Steps {
     /// As the screen says it.
     pub fn name(self) -> &'static str {
         match self {
-            Steps::Everything => "Everything",
-            Steps::HideWorked => "Hide What Worked",
-            Steps::Messages => "Only Messages",
+            Steps::Everything => "All Steps",
+            Steps::HideWorked => "Failed and Running Steps",
+            Steps::Messages => "Messages Only",
         }
     }
 

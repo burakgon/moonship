@@ -94,7 +94,8 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
             button(p, "Clear All", Press::ClearAll, false);
         }
         if shown.queued.len() >= 2 && q.working && q.now && q.moves {
-            button(p, "Send All Now", Press::SendAll, !held);
+            // A quiet button (0.30): Send stays the loudest control.
+            button(p, "Send All Now", Press::SendAll, false);
         }
         let why = match &shown.held {
             Some(why) => why.clone(),

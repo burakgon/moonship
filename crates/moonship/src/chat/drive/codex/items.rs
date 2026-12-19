@@ -349,7 +349,7 @@ fn answers(method: &str, params: &J) -> Vec<(J, J)> {
     }
     let command = bare(params.str("command").unwrap_or_default());
     let always = match method {
-        "item/fileChange/requestApproval" => "Allow these edits for the rest of this chat".to_owned(),
+        "item/fileChange/requestApproval" => "Allow Edits for This Chat".to_owned(),
         _ if command.is_empty() || command.chars().count() > 40 => "Always allow this command in this chat".to_owned(),
         _ => format!("Always allow {command} in this chat"),
     };
