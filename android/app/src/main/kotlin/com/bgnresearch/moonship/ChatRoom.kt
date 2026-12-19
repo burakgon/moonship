@@ -610,6 +610,10 @@ private fun worked(item: ChatItem) = when (item.kind) {
 /** A turn that ended `failed` because its agent's plan stopped it (0.29, `"by":"plan"`): it waits for its plan. */
 internal fun byPlan(turn: ChatItem) = turn.json.optString("end") == "failed" && turn.json.optString("by") == "plan"
 
+/** A note of taking back about its turn (takeback's FOR-NEIGHBOURS): that it could not be recorded, or its new files were
+ * not kept. It stands in its turn, folded or not, and never for the turn's failure. */
+internal fun takebackNote(item: ChatItem) = item.kind == "note" && (item.id.startsWith("unrecorded-") || item.id.startsWith("unkept-"))
+
 /** A step that failed, was stopped or refused, or whose command ended with another code than 0 (feed.rs `went_wrong`). */
 internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in setOf("failed", "stopped", "refused") ||
     (item.json.opt("exit") as? Number)?.toDouble()?.let { it != 0.0 } == true)

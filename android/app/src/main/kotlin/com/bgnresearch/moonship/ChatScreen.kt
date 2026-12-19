@@ -680,12 +680,13 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
     }
 }
 
-/** A turn that ended in a failure of its own: said, with what is known. */
+/** A turn that ended in a failure of its own: said, with what is known. The agent's own note in the turn says it instead;
+ * the notes of taking back that a turn could not be recorded, or its new files were not kept, say nothing of why it failed. */
 @Composable
 private fun LostRow(room: ChatRoom, turn: ChatItem) {
     val name = room.hello?.name?.ifEmpty { null } ?: "The agent"
     val unknown = turn.json.optString("end") == "unknown"
-    if (!unknown && room.items.any { it.turn == turn.id && it.kind == "note" }) return
+    if (!unknown && room.items.any { it.turn == turn.id && it.kind == "note" && !takebackNote(it) }) return
     Row(Modifier.fillMaxWidth().padding(top = 12.dp).testTag("lost-${turn.id}"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.padding(top = 3.dp)) { Glyph(G.CircleExclamationPoint, tint = ink.danger, size = 16.dp) }
         Column(Modifier.weight(1f)) {
