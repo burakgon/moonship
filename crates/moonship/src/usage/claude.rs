@@ -286,12 +286,13 @@ mod tests {
     }
 
     #[test]
-    fn a_huge_answer_is_read_whole() {
+    fn a_huge_answer_is_read_to_its_bound() {
         let many = (0..20_000).map(|n| format!(r#"{{"kind":"weekly_scoped","group":"weekly","percent":{},"scope":{{"model":{{"display_name":"M{n}"}}}}}}"#, n % 101)).collect::<Vec<_>>().join(",");
         let text = format!(r#"{{"subtype":"success","request_id":"usage","response":{{"subscription_type":"max","rate_limits":{{"limits":[{many}]}}}}}}"#);
         let usage = answer(&text, &signed_in()).unwrap();
-        assert_eq!(usage.windows.len(), 20_000);
-        assert_eq!(usage.tightest().map(|window| window.scope.as_str()), Some("M100"));
+        // Its first windows alone: never more than a plan has (0.31).
+        assert_eq!(usage.windows.len(), super::super::WINDOWS_MOST);
+        assert_eq!(usage.tightest().map(|window| window.scope.as_str()), Some("M31"));
     }
 
     #[test]
