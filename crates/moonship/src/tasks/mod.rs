@@ -314,9 +314,10 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
     if let Some(folder) = project {
         let list = crate::projects::run(core.try_clone().map_err(|e| e.to_string())?, false, &["list"])?;
         let list = J::parse(&list).ok_or(crate::projects::UPDATE)?;
-        if !list.arr("workspaces").iter().any(|w| w.str("root") == Some(folder.as_str())) {
-            return Err(format!("{folder} is not a project here. Add it in the App or with moonship projects add."));
-        }
+        // A workspace's folder names its project, as an agent at work there says it.
+        let all = list.arr("workspaces");
+        let root = all.iter().find(|w| w.str("root") == Some(folder.as_str())).or_else(|| all.iter().find(|w| w.str("folder") == Some(folder.as_str()))).and_then(|w| w.str("root"));
+        let folder = root.ok_or_else(|| format!("{folder} is not a project here. Add it in the App or with moonship projects add."))?.to_owned();
         let keep = match &task.place {
             Place::New { branch, .. } => branch.clone(),
             Place::Conversation { .. } => String::new(),

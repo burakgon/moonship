@@ -4,6 +4,7 @@
 mod pages;
 mod project;
 mod schema;
+mod tasks;
 #[cfg(test)]
 mod tests;
 mod tools;
