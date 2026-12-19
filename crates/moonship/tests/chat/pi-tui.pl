@@ -89,6 +89,14 @@ while (sysread(STDIN, my $byte, 1)) {
                 next;
             }
         }
+        # Told `ask`, it asks something, as an extension's confirm does,
+        # until the next line.
+        if ($text eq 'ask') {
+            status('blocked');
+            $last = 'Allow it?';
+            draw();
+            next;
+        }
         status('working');
         entry({ type => 'message', message => { role => 'user', content => [{ type => 'text', text => $text }] } });
         select(undef, undef, undef, 0.2);

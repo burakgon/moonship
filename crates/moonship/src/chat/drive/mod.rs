@@ -397,6 +397,11 @@ pub trait Driver {
     fn follows(&self) -> bool {
         false
     }
+    /// The agent's conversation it follows now, where that may change
+    /// while it follows: what it could not type is kept by that one.
+    fn conversation(&self) -> Option<String> {
+        None
+    }
     /// Whether what a client asks for the conversation with `session` is for
     /// this one: what a Terminal shows may have changed by the time it comes.
     fn serves(&mut self, _session: &str) -> bool {

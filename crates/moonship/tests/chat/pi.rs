@@ -213,3 +213,136 @@ fn a_command_goes_into_pi_in_its_terminal_only_as_a_line_typed_after_a_bang_and_
     }
     assert_eq!(std::fs::read_to_string(&ran).unwrap(), "echo alone\n");
 }
+
+/// Pi's own program in a new Terminal, typed into a shell with `args`, once
+/// the Core tells of its conversation; its id.
+fn pi_terminal(ms: &Moonship, args: &[&str]) -> String {
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    let id = ms.open(&[&["pi"], args].concat());
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    id
+}
+
+/// Pi asks something in its Terminal, three messages wait for it, and the
+/// Terminal is closed: the Core says so, and the chat ends with them not
+/// sent. Where Pi goes on with that conversation, its chat shows them,
+/// with their words.
+#[test]
+fn messages_waiting_for_a_pi_whose_terminal_is_closed_are_not_sent_and_are_shown_with_their_words_where_its_conversation_goes_on() {
+    let ms = agents();
+    let id = pi_terminal(&ms, &[]);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "ask\r"]);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let words = ["the first of three", "the second of three", "the third of three"];
+    let ids: Vec<String> = words.iter().map(|w| send(&mut client, w)).collect();
+    std::thread::sleep(Duration::from_millis(600));
+    ms.ok(&["close", &id]);
+    let ended = client.until(|l| item(l, &ids[2]).is_some_and(|i| i.contains(r#""state":"failed""#))).join("\n");
+    for id in &ids {
+        let failed = item(&ended, id).unwrap_or_else(|| panic!("{ended}"));
+        assert!(failed.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{failed}");
+    }
+    assert!(client.ends(), "the chat of a closed Terminal went on");
+    let again = pi_terminal(&ms, &["--session", "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6"]);
+    let (_, first) = Client::reach(&ms, &again);
+    let first = first.join("\n");
+    for (id, words) in ids.iter().zip(words) {
+        let shown = item(&first, id).unwrap_or_else(|| panic!("{first}"));
+        assert!(shown.contains(&format!(r#""text":"{words}""#)) && shown.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{shown}");
+    }
+    assert!(!std::fs::read_to_string(ms.dir.join("home/pi-ran")).unwrap_or_default().contains("three"));
+}
+
+/// Waits until Pi's log has `line`.
+fn logged(ms: &Moonship, line: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !log(ms).lines().any(|l| l == line) {
+        assert!(Instant::now() < deadline, "not logged: {line}\n{}", log(ms));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A message is words for Pi however it comes, one that begins with `!`
+/// too: over its RPC it goes as a prompt, and into its own Terminal, where
+/// Pi would run it, it is refused. Only the run request, which the field
+/// makes where the person typed `!` first, runs a command.
+#[test]
+fn a_message_that_begins_with_a_bang_never_runs_in_a_chat_with_pi_however_it_comes_and_the_run_request_does() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi.pl").as_bytes());
+    let exe = ms.dir.join("moonship");
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "pi"]);
+    let (mut window, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""shown":"Neon""#)) {
+        window.until(|l| l.contains(r#""shown":"Neon""#));
+    }
+    // The field sends what follows the `!` the person typed first.
+    let ran = window.ask_lines(r#"{"do":"shell","command":"echo run"}"#).join("\n") + &quiet(&mut window);
+    assert!(ran.contains(r#""what":"echo run""#), "{ran}");
+    logged(&ms, "bash echo run shown");
+    // From the queue: it waited behind a turn, and goes once it is let go.
+    send(&mut window, "wait for it");
+    logged(&ms, "prompt wait for it");
+    let queued = window.ask(r#"{"do":"send","text":"!echo queued","files":[],"when":"after"}"#);
+    assert!(field(&queued, "id").is_some(), "{queued}");
+    if !window.ask_lines(r#"{"do":"stop"}"#).iter().any(|l| l.contains(r#""phase":"quiet""#)) {
+        quiet(&mut window);
+    }
+    window.ask_lines(r#"{"do":"go"}"#);
+    logged(&ms, "prompt !echo queued");
+    let (mut phone, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"iphone","last":0}"#);
+    let (mut tasks, _) = Client::hello(&ms, &id, r#"{"hello":1,"app":"tasks","last":0}"#);
+    // (how it comes, its words, as Pi's log has it)
+    let rows: [(&str, &str); 5] = [
+        ("typed in the window", "!echo typed"),
+        ("from a phone", "!echo phone"),
+        ("from a scheduled task", "!echo task"),
+        ("pasted among other lines", "!echo pasted\nand more"),
+        ("typed into the chat's own Terminal, as a hand-off there arrives", "!echo handed"),
+    ];
+    for (how, words) in rows {
+        match how {
+            "from a phone" => {
+                send(&mut phone, words);
+            }
+            "from a scheduled task" => {
+                tasks.ask(&format!(r#"{{"do":"send","text":{words:?},"files":[],"when":"now"}}"#));
+            }
+            "typed into the chat's own Terminal, as a hand-off there arrives" => {
+                ms.ok(&["write", &id, &format!("{words}\r")]);
+            }
+            _ => {
+                send(&mut window, words);
+            }
+        }
+        logged(&ms, &format!("prompt {}", words.lines().next().unwrap_or_default()));
+    }
+    // As its first words.
+    ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "pi", "--first", "!echo first"]);
+    logged(&ms, "prompt !echo first");
+    let told = log(&ms);
+    assert_eq!(told.matches("bash ").count(), 1, "{told}");
+    // Into Pi's own Terminal, from a window, a phone or a scheduled task,
+    // one line or more: refused with words, nothing typed.
+    let terminal = pi_terminal(&ms, &[]);
+    let (mut window, _) = Client::reach(&ms, &terminal);
+    let (mut phone, _) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"iphone","last":0}"#);
+    let (mut tasks, _) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"tasks","last":0}"#);
+    for (from, words) in [("window", "!echo typed"), ("phone", "!echo phone"), ("tasks", "!echo task"), ("window", "!echo pasted\nand more")] {
+        let client = match from {
+            "phone" => &mut phone,
+            "tasks" => &mut tasks,
+            _ => &mut window,
+        };
+        let refused = client.ask_lines(&format!(r#"{{"do":"send","text":{words:?},"files":[],"when":"now"}}"#)).join("\n");
+        assert!(refused.contains(r#""why":"In its Terminal, Pi runs a message that begins with ! as a command."#), "{refused}");
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!std::fs::exists(ms.dir.join("home/pi-ran")).unwrap(), "Pi was given a command");
+}
