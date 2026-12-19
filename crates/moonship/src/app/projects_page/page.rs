@@ -1060,7 +1060,7 @@ impl ProjectsPage {
             n => format!("{n} workspaces can go."),
         };
         form.words(&count, Ink::Label, Style::Task, 1);
-        form.words("Merged ones and those untouched for long are proposed. One that holds work found nowhere else is not ticked: tick it, and that work goes with it.", Ink::Secondary, Style::Message, 3);
+        form.words("Merged ones and those untouched for long are proposed. One that holds work found nowhere else is not ticked. Ticked, it goes as Delete… takes any workspace: files not committed go to Git’s stash, and a branch with commits found nowhere else stays.", Ink::Secondary, Style::Message, 3);
         for gone in &proposed {
             self.gone_parts(form, gone, of.is_none(), section, cleanup.now);
         }
@@ -1106,8 +1106,20 @@ impl ProjectsPage {
             lines.push((gone.problem.clone(), Ink::Blocked));
         }
         if !gone.holds.is_empty() {
-            let line = if on { format!("Holds {}: it goes with it.", gone.holds) } else { format!("Holds {}.", gone.holds) };
-            lines.push((line, Ink::Blocked));
+            lines.push((format!("Holds {}.", gone.holds), Ink::Blocked));
+            // Ticked, what Delete does with each, as ADR 0014 has it.
+            if on {
+                let many = |n: u64, one: &str, more: &str| if n == 1 { one.to_owned() } else { more.replace('#', &n.to_string()) };
+                if gone.uncommitted > 0 {
+                    lines.push((many(gone.uncommitted, "Delete puts the uncommitted file in Git’s stash, under the workspace’s name.", "Delete puts the # uncommitted files in Git’s stash, under the workspace’s name."), Ink::Secondary));
+                }
+                if gone.commits > 0 {
+                    lines.push((many(gone.commits, "Its branch stays, with the commit found only there.", "Its branch stays, with the # commits found only there."), Ink::Secondary));
+                }
+                if gone.lost > 0 {
+                    lines.push((many(gone.lost, "1 ignored file found only there is lost.", "# ignored files found only there are lost."), Ink::Blocked));
+                }
+            }
         }
         if gone.terminals > 0 {
             lines.push((if gone.terminals == 1 { "1 Terminal open in it: Delete closes it.".into() } else { format!("{} Terminals open in it: Delete closes them.", gone.terminals) }, Ink::Secondary));

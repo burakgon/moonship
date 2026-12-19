@@ -210,6 +210,12 @@ pub struct Gone {
     pub key: String,
     pub fate: String,
     pub problem: String,
+    /// What Delete keeps of it, and what it cannot: files not committed
+    /// (to Git's stash), commits found nowhere else (on its branch, which
+    /// stays) and ignored files found nowhere else (lost).
+    pub uncommitted: u64,
+    pub commits: u64,
+    pub lost: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1342,6 +1348,9 @@ fn read_cleanup(body: &str) -> Option<Cleanup> {
             key: string(v, "key"),
             fate: string(v, "fate"),
             problem: string(v, "problem"),
+            uncommitted: number(v, "uncommitted"),
+            commits: number(v, "commits"),
+            lost: number(v, "lost"),
         })
         .filter(|gone| !gone.id.is_empty())
         .collect();

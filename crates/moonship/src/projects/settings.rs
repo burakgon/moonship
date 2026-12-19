@@ -617,9 +617,12 @@ pub fn marks() -> BTreeMap<String, (String, String, String)> {
         .collect()
 }
 
-/// The folder a project's new workspaces go into, on this computer.
+/// The folder a project's new workspaces go into, on this computer, where
+/// a setting chose one.
 pub fn workspaces_folder(root: &str) -> Option<PathBuf> {
-    expand(&load().workspaces_of(root).0)
+    // Left alone it is Moonship's own, in the home the caller knows.
+    let (folder, from) = load().workspaces_of(root);
+    if from.is_empty() { None } else { expand(&folder) }
 }
 
 /// Where a folder setting leads, as a person reads it.

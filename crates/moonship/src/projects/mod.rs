@@ -111,6 +111,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   publish FOLDER private|public [NAME]  make its repository on GitHub and push
   cleanup FOLDER|all                    the workspaces that can go, and why; each
                                         goes with delete ID KEY
+  cleanup-auto                          delete the merged ones that hold nothing and
+                                        have no Terminal open, where a rule says so
   find FOLDER | relocate FOLDER NEW     find a project's moved folder, or use NEW
   remove FOLDER                         take a project out of Moonship; its files stay
 

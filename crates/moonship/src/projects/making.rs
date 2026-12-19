@@ -179,14 +179,16 @@ pub(super) fn about(root: &str) -> Result<String, String> {
         .collect();
     let first = git(folder, &["rev-list", "--max-parents=0", "-n", "1", "HEAD"], limit).unwrap_or_default();
     super::settings::note_identity(root, first.trim(), &remote);
-    let base = super::settings::workspaces_folder(root).unwrap_or_else(|| PathBuf::from(root));
+    // Where the copies would go, Moonship's own folder too: whether that
+    // disk shares blocks with the project's.
+    let (workspaces, _) = store.workspaces_of(root);
+    let base = super::tools::expand(&workspaces).unwrap_or_else(|| PathBuf::from(root));
     let copying = super::bring::copying(folder, &base);
     let candidates: Vec<String> = super::bring::candidates(folder)
         .into_iter()
         .map(|c| format!(r#"{{"path":{},"bytes":{},"more":{}}}"#, quoted(&c.path), c.bytes, c.more))
         .collect();
     let user = github_user(&store);
-    let (workspaces, _) = store.workspaces_of(root);
     Ok(format!(
         r#"{{"version":1,"root":{},"shown":{},"missing":false,"remote":{},"default":{},"branches":[{}],"candidates":[{}],"copying":"{}","user":{},"workspacesShown":{},"gh":{}}}"#,
         quoted(root), quoted(&tilde(folder)), quoted(&remote), quoted(&default), branches.join(","), candidates.join(","), copying.word(), quoted(&user), quoted(&super::settings::shown(&workspaces)), crate::agents::github_program().is_some()

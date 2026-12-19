@@ -96,10 +96,14 @@ fn touched(folder: &Path) -> u64 {
     newest
 }
 
-/// The default branch of the project, as its remote names it.
+/// The default branch of the project, as its remote names it; without one,
+/// main or master as the project has it.
 fn default_branch(root: &Path) -> Option<String> {
-    let name = git(root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], Duration::from_secs(5))?;
-    name.trim().strip_prefix("refs/remotes/origin/").map(str::to_owned)
+    let limit = Duration::from_secs(5);
+    if let Some(name) = git(root, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], limit) {
+        return name.trim().strip_prefix("refs/remotes/origin/").map(str::to_owned);
+    }
+    ["main", "master"].into_iter().find(|name| git(root, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{name}")], limit).is_some()).map(str::to_owned)
 }
 
 /// Whether the work of `folder` is in the project's default branch: its
@@ -113,8 +117,12 @@ fn merged_here(root: &Path, folder: &Path, branch: &str, default: &str) -> bool 
     if head.trim() == start.trim() {
         return false;
     }
-    let target = format!("refs/remotes/origin/{default}");
-    git(root, &["merge-base", "--is-ancestor", head.trim(), &target], Duration::from_secs(10)).is_some()
+    // On the remote's default branch, or on the project's own: either way
+    // its commits are somewhere else than its branch.
+    [format!("refs/remotes/origin/{default}"), format!("refs/heads/{default}")].iter().any(|target| {
+        git(root, &["show-ref", "--verify", "--quiet", target], Duration::from_secs(5)).is_some()
+            && git(root, &["merge-base", "--is-ancestor", head.trim(), target], Duration::from_secs(10)).is_some()
+    })
 }
 
 /// The branches GitHub merged, each with the last commit it merged: a
@@ -178,7 +186,7 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
             } else {
                 String::new()
             };
-            let (key, fate, holds, problem, safe) = match &f.plan {
+            let (key, fate, holds, problem, safe, counts) = match &f.plan {
                 Ok(plan) => {
                     // Open Terminals are no work: Delete closes them, and
                     // says so. Only what would be gone keeps a tick off.
@@ -194,13 +202,14 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
                         holds.push(if plan.lost == 1 { "1 ignored file only here".to_owned() } else { format!("{} ignored files only here", plan.lost) });
                     }
                     let safe = holds.is_empty() && plan.fate == "deleted";
-                    (plan.key.clone(), plan.fate.clone(), holds.join(", "), String::new(), safe)
+                    let commits = if f.merged.ends_with("on GitHub") { 0 } else { plan.commits };
+                    (plan.key.clone(), plan.fate.clone(), holds.join(", "), String::new(), safe, (plan.uncommitted, commits, plan.lost))
                 }
-                Err(problem) => (String::new(), String::new(), String::new(), problem.clone(), false),
+                Err(problem) => (String::new(), String::new(), String::new(), problem.clone(), false, (0, 0, 0)),
             };
             format!(
-                r#"{{"id":{},"name":{},"root":{},"folder":{},"branch":{},"merged":{},"touched":{},"bytes":{},"more":{},"why":{},"holds":{},"terminals":{},"safe":{safe},"key":{},"fate":{},"problem":{}}}"#,
-                quoted(&f.row.id), quoted(&f.row.name), quoted(&f.row.root), quoted(&f.row.folder), quoted(&f.row.branch), quoted(&f.merged), f.touched, f.bytes, f.more, quoted(&why), quoted(&holds), f.row.terminals, quoted(&key), quoted(&fate), quoted(&problem)
+                r#"{{"id":{},"name":{},"root":{},"folder":{},"branch":{},"merged":{},"touched":{},"bytes":{},"more":{},"why":{},"holds":{},"terminals":{},"safe":{safe},"key":{},"fate":{},"problem":{},"uncommitted":{},"commits":{},"lost":{}}}"#,
+                quoted(&f.row.id), quoted(&f.row.name), quoted(&f.row.root), quoted(&f.row.folder), quoted(&f.row.branch), quoted(&f.merged), f.touched, f.bytes, f.more, quoted(&why), quoted(&holds), f.row.terminals, quoted(&key), quoted(&fate), quoted(&problem), counts.0, counts.1, counts.2
             )
         })
         .collect();
