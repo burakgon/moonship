@@ -23,6 +23,10 @@ pub const NOT_YET: &str = "its files were not yet kept when it began.";
 /// Why such a turn has none where its files changed since the last
 /// checkpoint taken before it began.
 pub const CHANGED: &str = "its files were not kept when it began, and some had changed since they last were.";
+/// Why a turn begun and ended in the agent's own program in the Terminal
+/// has none: the chat reads it once it is back, when the files are as the
+/// turn left them.
+pub const TYPED: &str = "it was typed in the Terminal, where its files are not kept as a turn begins.";
 
 /// How the files of a turn were kept as it began.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

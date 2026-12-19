@@ -657,9 +657,16 @@ pub fn needs_person(args: &[&str]) -> bool {
     }
 }
 
+/// What only a person does to actions, as a refusal names it.
+pub const CANNOT: &str = "set what runs by itself";
+
 /// What a program in a Terminal is told when it would set what runs by
-/// itself.
-pub const PERSON: &str = "A program in a Terminal cannot set what runs by itself. Change it in the App.";
+/// itself, as another computer marked its request.
+pub const PERSON: &str = "Moonship cannot tell a person from a program inside a Terminal, so nothing there can set what runs by itself. Use the App, or a shell outside Moonship.";
+
+/// The word after the folder that says a change of actions comes from a
+/// program, as a Bridge marks it on the way to another computer.
+pub const BY_PROGRAM: &str = "by-program";
 
 /// The options of `add` and `edit`, onto `action`; where it is to be kept,
 /// if that was said.
@@ -720,9 +727,12 @@ fn options(action: &mut Action, args: &[&str]) -> Result<Option<bool>, String> {
 /// where no id is that word and one action alone bears it. `--shown HASH`
 /// right after it is what the sheet showed of a repository's action, its
 /// `hash`: a press on what the file no longer says is refused.
-pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String> {
+pub fn change(root: &str, args: &[&str], who: Result<(), String>) -> Result<String, String> {
+    let person = who.is_ok();
+    // A program is told in the words its check gave.
+    let refused = || who.clone().err().unwrap_or_else(|| PERSON.into());
     if needs_person(args) && !person {
-        return Err(PERSON.into());
+        return Err(refused());
     }
     // What is kept is read again under the lock, and written before it
     // goes.
@@ -745,7 +755,7 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
                 return Err("Setup is the project's setup: change it with projects setup, or call this one otherwise.".into());
             }
             if action.when != When::Pressed && !shared && !person {
-                return Err(PERSON.into());
+                return Err(refused());
             }
             if shared {
                 // A person's own words, and the key they gave it.
@@ -776,7 +786,7 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
             // What runs by itself is changed by a person alone: its
             // command too.
             if was.source == Source::Own && was.action.when != When::Pressed && !person {
-                return Err(PERSON.into());
+                return Err(refused());
             }
             let mut action = was.action.clone();
             let shared = options(&mut action, rest)?.unwrap_or(was.source == Source::Repository);
@@ -786,7 +796,7 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
             }
             // What runs by itself as one's own is a person's word alone.
             if action.when != When::Pressed && !shared && !person {
-                return Err(PERSON.into());
+                return Err(refused());
             }
             // Where it was is where it is taken from, and where it goes
             // back to in its list: it keeps its place.

@@ -1390,6 +1390,8 @@ impl Handler for Viewer {
             self.glyphs.empty();
             view.request_frame();
         }
+        // What the chats' answers ask of the window (0.29, taking back).
+        self.takeback_answered(view);
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
         if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {

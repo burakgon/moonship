@@ -556,6 +556,9 @@ mod actions;
 
 #[path = "projects/list.rs"]
 mod list;
+
+#[path = "projects/who.rs"]
+mod who;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

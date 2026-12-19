@@ -211,6 +211,12 @@ pub enum Request {
     /// otherwise, with words that end in `BEHIND`: what would be typed then
     /// lands on its shell's command line, or in another program.
     WriteFor { id: u32, pid: i32, bytes: Vec<u8> },
+    /// Who process `pid` is, as this computer's Core places it: asked by
+    /// a Bridge of this computer for the peer of its own socket, before a
+    /// request only a person makes goes to another computer. Answered
+    /// `Text`, as `who::Who::word` says it; never over a Bridge. A Core of
+    /// before 0.29 answers `Failed`.
+    Who { pid: u32 },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -501,6 +507,7 @@ impl Request {
     pub const HELD_TAG: u8 = 66;
     pub const LIST_TAG: u8 = 130;
     pub const WRITE_FOR_TAG: u8 = 67;
+    pub const WHO_TAG: u8 = 68;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -560,6 +567,7 @@ impl Request {
             Request::Held { id, pid, mark } => w.tag(Self::HELD_TAG).u32(*id).u32(*pid).u64(*mark),
             Request::List(words) => w.tag(Self::LIST_TAG).strs(words),
             Request::WriteFor { id, pid, bytes } => w.tag(Self::WRITE_FOR_TAG).u32(*id).u32(*pid as u32).bytes(bytes),
+            Request::Who { pid } => w.tag(Self::WHO_TAG).u32(*pid),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -712,6 +720,7 @@ impl Request {
             Self::HELD_TAG => Request::Held { id: r.u32()?, pid: r.u32()?, mark: r.u64()? },
             Self::LIST_TAG => Request::List(r.strs()?),
             Self::WRITE_FOR_TAG => Request::WriteFor { id: r.u32()?, pid: r.u32()? as i32, bytes: r.bytes()?.to_vec() },
+            Self::WHO_TAG => Request::Who { pid: r.u32()? },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {

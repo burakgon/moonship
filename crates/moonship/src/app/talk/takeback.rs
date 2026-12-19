@@ -163,6 +163,19 @@ pub struct Kept {
     /// The field's words put aside for a going back not yet answered, by
     /// when they were put aside: back in the field where it is refused.
     aside: Option<f64>,
+    /// What answers asked of the window since it last looked.
+    answered: Vec<Answered>,
+}
+
+/// What an answer of the chat's program asks of the window, taken after
+/// each look at the chats (`Talks::take_answered`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answered {
+    /// Whether a copy can begin after answer `at`, and why not.
+    Fork { at: String, result: Result<(), String> },
+    /// The files were taken back, or put back by an Undo: Changes is read
+    /// again, as at a turn's end.
+    Files,
 }
 
 /// When the field's words were put aside just now in its project's list:
@@ -195,7 +208,21 @@ fn give_back(talk: &mut Talk, at: f64) -> bool {
 pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
     let error = answer.str("error").map(str::to_owned);
     match request.str("do")? {
+        "fork-check" => {
+            let at = request.str("at").unwrap_or_default().to_owned();
+            // An answer of none of the two is no answer: not knowing refuses.
+            let result = match error {
+                Some(why) => Err(why),
+                None if answer.flag("ok") => Ok(()),
+                None => Err("This chat's program did not say whether it can go on from there.".to_owned()),
+            };
+            talk.takeback.answered.push(Answered::Fork { at, result });
+            Some(false)
+        }
         "rewind" => {
+            if error.is_none() && request.flag("files") {
+                talk.takeback.answered.push(Answered::Files);
+            }
             let aside = talk.takeback.aside.take();
             match error {
                 // Refused at any step (the other agents, the conversation,
@@ -230,6 +257,7 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
             match error {
                 Some(why) => talk.composer.warning = Some(why),
                 None => {
+                    talk.takeback.answered.push(Answered::Files);
                     if let Some(words) = talk.takeback.words.take()
                         && talk.composer.text().trim() == words.trim()
                     {
@@ -242,6 +270,25 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+/// Why the files of `turn` cannot be taken back where no checkpoint of
+/// before it was kept: as the note under it says, or the conversation's,
+/// or, where its program told that the folder is in no Git repository,
+/// that. Never a reason not known to be the one.
+fn unkept(conv: &Conversation, turn: Option<&Item>) -> String {
+    const NONE: &str = "The files cannot be taken back: no checkpoint of them was kept when it was sent.";
+    let noted = turn.and_then(|turn| conv.get(&format!("unrecorded-{}", turn.id))).and_then(|note| note.j.str("why")).filter(|why| !why.trim().is_empty());
+    if let Some(why) = noted {
+        return format!("The files cannot be taken back: {}", why.trim());
+    }
+    if let Some(off) = conv.get("checkpoints-off").map(|note| note.str("text")).filter(|text| !text.is_empty()) {
+        return off.to_owned();
+    }
+    if conv.hello.get("git") == Some(&J::Bool(false)) {
+        return format!("{NONE} A checkpoint needs the folder to be in a Git repository.");
+    }
+    NONE.to_owned()
 }
 
 /// What the window asks before going back to a message, as the chat knows
@@ -277,11 +324,12 @@ impl super::Talks {
         let here = folder(talk);
         let within = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"));
         let busy = talks.iter().any(|other| other.terminal != terminal && other.route.same(route) && other.conv.running().is_some() && !here.is_empty() && within(&folder(other), &here));
-        let checkpoint = turn_after(&talk.conv, message).and_then(|turn| turn.j.get(CHECKPOINT)?.str("before").map(str::to_owned));
+        let turn = turn_after(&talk.conv, message);
+        let checkpoint = turn.and_then(|turn| turn.j.get(CHECKPOINT)?.str("before").map(str::to_owned));
         let files = match checkpoint {
             _ if busy => Err("Another chat works in this folder now: the files can be taken back once it stops.".to_owned()),
             Some(_) => Ok(()),
-            None => Err("The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository.".to_owned()),
+            None => Err(unkept(&talk.conv, turn)),
         };
         Some(Edit { words, files })
     }
@@ -310,6 +358,34 @@ impl super::Talks {
             }
             talk.ask(request);
         }
+    }
+
+    /// Asks the program of the chat of `terminal` whether a copy can begin
+    /// after `at` (as a side question where `side`): whether it was asked.
+    /// A program that cannot tell is not asked.
+    pub fn check_fork(&mut self, route: &crate::app::connection::Connection, terminal: u32, at: &str, side: bool) -> bool {
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) else { return false };
+        if !can(&talk.conv, "fork-check") {
+            return false;
+        }
+        let mut request = J::obj().with("do", "fork-check").with("at", at);
+        if side {
+            request.set("as", "side");
+        }
+        talk.ask(request);
+        true
+    }
+
+    /// What answers of the chats' programs asked of the window since it
+    /// last looked, with each chat's computer and Terminal.
+    pub fn take_answered(&mut self) -> Vec<(crate::app::connection::Connection, u32, Answered)> {
+        let mut all = Vec::new();
+        for talk in self.talks.get_mut().iter_mut() {
+            for answered in std::mem::take(&mut talk.takeback.answered) {
+                all.push((talk.route.clone(), talk.terminal, answered));
+            }
+        }
+        all
     }
 
     /// Where a chat that goes on from the chat of `terminal` starts: at

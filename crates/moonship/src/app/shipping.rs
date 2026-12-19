@@ -1168,6 +1168,15 @@ impl Shipping {
         Some((work.id.clone(), word))
     }
 
+    /// The files of workspace `id` of `connection` changed where no pulse
+    /// tells it (a chat's files taken back, 0.29): read again, as after a
+    /// turn's end. One out of sight is read as it comes in front.
+    pub fn files_changed(&mut self, connection: &Connection, id: &str) {
+        if let Some(work) = self.works.first_mut().filter(|work| self.front && work.connection.same(connection) && work.id == id) {
+            work.clock.again(Look::Here);
+        }
+    }
+
     pub fn refresh(&mut self) {
         if let Some(work) = self.work_mut() {
             work.trouble = None;

@@ -280,6 +280,9 @@ fn a_work_tree_of_its_own_has_the_code_as_it_was_at_that_turn() {
     assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { later }\n"));
     let branch = own_git(std::process::Command::new("git").current_dir(&folder).args(["branch", "--show-current"])).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "fork-of-i1");
+    // Clean-up reads where it began.
+    let start = own_git(std::process::Command::new("git").current_dir(&folder).args(["config", "--local", "--get", "branch.fork-of-i1.moonshipStart"])).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&start.stdout).trim(), then.head.as_deref().unwrap());
     let _ = std::fs::remove_dir_all(&folder);
 }
 

@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 mod back;
 pub use back::{Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
+#[cfg(test)]
+pub(crate) use back::copied;
 mod going_on;
 
 /// How long growth is gathered before it goes out.
@@ -169,6 +171,10 @@ pub struct Talk {
     /// for the chat to go on in the conversation its Terminal form held.
     sent_count: u64,
     taking_up: bool,
+    /// Whether the folder is in a Git repository, as found at the start:
+    /// told in the hello where it is not, for a window to say why no
+    /// checkpoint was kept (0.29).
+    pub outside_git: bool,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -304,6 +310,7 @@ impl Talk {
             going: going_on::GoingOn::default(),
             sent_count: 0,
             taking_up: false,
+            outside_git: false,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -1228,6 +1235,10 @@ impl Talk {
         }
         // What this program does with the queue and the field (0.29).
         can.extend([J::from("move"), J::from("draft")]);
+        // It tells whether a copy can begin before its tab opens (0.29).
+        if can.iter().any(|c| matches!(c.as_str(), Some("fork" | "side"))) {
+            can.push(J::from("fork-check"));
+        }
         // What the chat's panels read from the agent's files, and what
         // every chat tells of itself (0.29, `asked`).
         can.push(J::from("status"));
@@ -1298,6 +1309,11 @@ impl Talk {
             {
                 head.set("draft", draft);
             }
+        }
+        // No checkpoint is kept outside Git: said, for the window to tell
+        // why (0.29).
+        if self.outside_git {
+            head.set("git", false);
         }
         let mut lines = vec![head.text()];
         let items: Vec<J> = match since {
@@ -1388,7 +1404,7 @@ impl Talk {
         let what = request.str("do").unwrap_or_default();
         let reads = matches!(what, "page" | "item" | "commands" | "picture" | "look");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
-            Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
+            Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
         } else {
@@ -1763,7 +1779,7 @@ impl Talk {
         for id in ids {
             if let Some(path) = id.str("path") {
                 if who.inside {
-                    return Err("A program in a Terminal sends files it uploads.".into());
+                    return Err("Moonship cannot tell a person from a program inside a Terminal, so one there sends only files it uploads.".into());
                 }
                 let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or_else(|| format!("{} is no longer there.", id.str("name").unwrap_or(path)))?;
                 if meta.len() > FILE_MAX {

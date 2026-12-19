@@ -343,7 +343,7 @@ moonship projects remove FOLDER
   answers its ID. `upload-part` adds its next part in base64, at most 600 KB
   at a time from where it got to, and answers `got BYTES` or, at the end,
   `done PATH`. A window of another computer sends a file so before it writes
-  the path there. Only a person sends one, never a program in a Terminal,
+  the path there. Only a person sends one, never anything in a Terminal,
   checked as a change of settings is.
   `list` says `"uploads":true` where the computer takes them.
 - `conversations` lists the conversations of the agents on that computer,
@@ -368,22 +368,43 @@ moonship projects remove FOLDER
   leaves a setting to the one above. A value whose name says it is a
   secret, such as `STRIPE_SECRET_KEY`, comes back as `"hidden":true`;
   `value` says it. Only a person changes settings, reads a value with
-  `value`, moves or removes a project: a program in a Terminal, an agent
-  too, reads the rest. Moonship tells a program in a Terminal by its
-  parents, by the session and the terminal it began in (one sent to the
-  background too), and takes a process it cannot place for a program.
-  Where a parent cannot be read, as root's `sshd` is where `/proc` hides
-  others' processes, it goes by the session and the terminal alone. A
-  process with tmux, tmate, screen, zellij, dtach, abduco or WezTerm's
-  `wezterm-mux-server` among its parents is a program wherever that server
-  began, as its panes have sessions and
+  `value`, moves or removes a project; anything in a Terminal, an agent
+  too, reads the rest. What only a person asks is one list for every part
+  (the sidebar, projects, actions, profiles, Helpers), and the Core
+  answers who asked by one road. Everything below a Moonship Terminal's
+  shell counts as a program, a command you type at its prompt yourself
+  as well: a program can type at a Terminal's prompt too (agents hand work
+  to each other that way), so Moonship cannot tell the two apart there,
+  and says so: "Moonship cannot tell a person from a program inside a
+  Terminal, so nothing there can … Use the App, or a shell outside
+  Moonship." It tells a Terminal's process by its parents, by the session
+  and the terminal it began in (one sent to the background, or left
+  behind by a parent that ended, too), and takes a process it cannot
+  place for a program: "Moonship could not see who asked, so it took this
+  for a program. Use the App." Where a parent cannot be read, as root's
+  `sshd` is where `/proc` hides others' processes, it goes by the session
+  and the terminal alone. A process with tmux, tmate, screen, zellij,
+  dtach, abduco or WezTerm's `wezterm-mux-server` among its parents is a
+  program wherever that server began, as its panes have sessions and
   terminals of their own: a shell inside tmux or screen counts as a
-  program here, so use the App, or a shell outside it. A change, a setup
-  or a file asked of another computer is checked by this computer's
-  Moonship, which is started for it where none runs, and refused where it
-  cannot start. Shipping and `publish` ask for no person, as before:
-  agents ship their own work, and `publish` makes the repository with
-  your own `gh`, which a program in a Terminal can run itself. This keeps an agent's own
+  program here, so use the App, or a shell outside it. The App's windows,
+  a phone and another computer's Bridge are a person. What is asked of
+  another computer is checked on this one, by its Bridge, for the process
+  that wrote to it: one that this computer's Moonship does not say is a
+  person is refused before anything goes. Between an update and the
+  restart that follows it, this computer's Moonship cannot tell yet, and
+  says "This computer's Moonship has not restarted since it was updated.
+  Quit and reopen Moonship, then try again."; it is asked again each
+  time. Two kinds of program still pass: one that leaves its session on
+  purpose (started with `setsid` and its own terminal taken away, a job
+  of launchd or systemd, or a second ssh login is a person here), and one
+  that points Moonship at another runtime folder, where no Moonship runs
+  to tell. Shipping is not asked of a person, here or on another
+  computer: `ship`, `push`, `commit`, `pr`, a pull request's verbs and
+  the rest of Git's (`pull`, `switch`, `discard` and the like) go for
+  anything in a Terminal, and so does `publish`. Agents ship their own
+  work, and `publish` makes the repository with your own `gh`, which a
+  program in a Terminal can run itself. This keeps an agent's own
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.
@@ -422,7 +443,10 @@ moonship projects remove FOLDER
   `clone-stop` ends one and takes away the very folder its Git made, by
   its disk, number and birth, while Git has not ended well; a folder
   there that Git did not make stays, as does one on a disk that tells no
-  birth, and `said` names it. A clone is added as a project only once its
+  birth, and `said` names it; `"left":true` says a folder is at the
+  place of one that did not end. Its row in the App shows it in Finder
+  (on Linux in the file manager), and Try Again asks to remove or rename
+  it first: Moonship takes no such folder away. A clone is added as a project only once its
   file says Git ended well: where that cannot be written, it fails, and
   its folder stays for Add Project…;
   `clone-dismiss` forgets one that ended. The project is added once it is
@@ -443,7 +467,8 @@ moonship projects remove FOLDER
   `"talking":true` where an agent's program has one open), for the
   projects whose rule says so, and nothing else. A workspace counts as
   merged only by commits of its own, after where Moonship noted its branch
-  began: one made before 0.29 never does.
+  began: one made before 0.29 never does. One a chat made at a turn of
+  before began at the commit that turn stood on.
 - `locate` looks for a moved project's folder around where it was, in the
   folder for projects and in the home folder: only one with the same first
   commit and the same origin (without an origin, the same branch tips, or
