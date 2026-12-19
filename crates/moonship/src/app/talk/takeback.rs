@@ -12,7 +12,6 @@ use crate::chat::js::J;
 
 pub const EDIT: &str = "edit";
 pub const FORK: &str = "fork";
-pub const TURN: &str = "turn";
 pub const ADD: &str = "add-to-chat";
 
 /// Where a turn item keeps its checkpoints, as the chat program writes it.
@@ -90,17 +89,14 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
         }
         Under::Said => {}
         Under::Answer => {
-            let Some(turn) = ended_turn(conv, item) else { return all };
+            if ended_turn(conv, item).is_none() {
+                return all;
+            }
             if side_of(conv).is_some() && !item.str("text").trim().is_empty() {
                 all.push(Action { id: ADD.into(), icon: Icon::Chat, words: Some("Add to the Chat".into()), tip: "Quote this answer in the field of the chat it was asked beside".into() });
             }
             if can(conv, "fork") && side_of(conv).is_none() {
                 all.push(Action { id: FORK.into(), icon: Icon::Branch, words: None, tip: "Fork from Here".into() });
-            }
-            let files = turn.j.num("files").unwrap_or(0.0) as u64;
-            if files > 0 && trees(turn).is_some() {
-                let words = if files == 1 { "1 file changed".to_owned() } else { format!("{files} files changed") };
-                all.push(Action { id: TURN.into(), icon: Icon::File, words: Some(words), tip: "Show What This Turn Changed".into() });
             }
         }
     }
@@ -114,11 +110,6 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
     let ask = match id {
         EDIT => Ask::Edit { terminal, item: item.to_owned() },
         FORK => Ask::Fork { terminal, item: item.to_owned() },
-        TURN => {
-            let Some(turn) = ended_turn(&talk.conv, it) else { return };
-            let Some((from, to)) = trees(turn) else { return };
-            Ask::Turn { terminal, from, to, n: number(&talk.conv, turn) }
-        }
         ADD => {
             let Some(chat) = side_of(&talk.conv) else { return };
             Ask::Add { terminal, chat: chat.to_owned(), text: it.str("text").to_owned() }
@@ -147,6 +138,17 @@ pub fn slash(talk: &mut Talk) -> bool {
     talk.composer.set("");
     talk.composer.keep();
     talk.wants.push(Want::Takeback(ask));
+    true
+}
+
+/// A press on what turn `turn` changed ("4 files +42 −7" under it): Changes
+/// opens on that turn alone where its checkpoints kept both ends. Whether
+/// it did; else Changes opens on the workspace as before.
+pub fn changes(talk: &mut Talk, turn: &str) -> bool {
+    let Some(item) = talk.conv.get(turn).filter(|item| item.kind == "turn") else { return false };
+    let Some((from, to)) = trees(item) else { return false };
+    let n = number(&talk.conv, item);
+    talk.wants.push(Want::Takeback(Ask::Turn { terminal: talk.terminal, from, to, n }));
     true
 }
 

@@ -779,6 +779,7 @@ impl Talk {
                     return;
                 }
                 match act {
+                    Act::Changes(turn) if super::takeback::changes(self, turn) => {}
                     Act::Changes(_) | Act::More(_) => self.wants.push(Want::Changes),
                     Act::Note(_, action) if action == TERMINAL => self.wants.push(Want::Terminal(self.terminal)),
                     Act::Note(id, action) => {
