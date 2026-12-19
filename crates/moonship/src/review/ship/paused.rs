@@ -3,7 +3,10 @@
 //! two ways out of it, on or back.
 use super::*;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Operation {
@@ -127,6 +130,7 @@ const NOT_PAUSED: &str = "Git is not in the middle of a merge, a rebase, a cherr
 const STILL: &str = "Resolve the files still in conflict first, or hand them to the agent.";
 const ON_FAILED: &str = "Git did not go on. Look at the files and the hooks in Terminal.";
 const BACK_FAILED: &str = "Git did not abort. Look at the folder in Terminal.";
+const NOT_WHOLE: &str = "The text the file had before could not be given back whole, so it stays as it is.";
 
 fn dir(root: &str) -> Option<PathBuf> {
     let dir = read(root, &["rev-parse", "--path-format=absolute", "--absolute-git-dir"]).ok()?;
@@ -324,23 +328,28 @@ fn stages(root: &str, path: &str) -> Result<Stages> {
     Ok(staged(&data).into_iter().find(|(name, _)| name == path).map(|(_, stages)| stages).unwrap_or_default())
 }
 
-/// Keeps the file's text as it is, before its conflict is settled.
+/// Keeps the file's text as it is, before its conflict is settled, so that
+/// Undo gives back exactly that: a file of any size, as Git keeps any, and
+/// a link as a link. Where it cannot be kept, nothing is settled.
 fn remember(root: &str, path: &str) -> Result<()> {
     let stages = stages(root, path)?;
     let file = Path::new(root).join(path);
-    let plain = fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file() && meta.len() <= 16 << 20);
-    let text = if plain {
-        let object = read(root, &["hash-object", "-w", "--no-filters", "--", path])?;
-        let object = object.trim().to_owned();
-        if !oid(&object) {
-            return Err(READ);
+    let object = |git: &mut Command, input: Option<&[u8]>| -> Result<String> {
+        let object = capture(git, input, Duration::from_secs(120), 200, false, READ)?;
+        let object = String::from_utf8_lossy(&object).trim().to_owned();
+        if oid(&object) { Ok(object) } else { Err(READ) }
+    };
+    let text = match fs::symlink_metadata(&file) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => "-".to_owned(),
+        Err(_) => return Err(READ),
+        Ok(meta) if meta.is_file() => object(command(root).args(["hash-object", "-w", "--no-filters", "--", path]), None)?,
+        Ok(meta) if meta.file_type().is_symlink() => {
+            let target = fs::read_link(&file).map_err(|_| READ)?;
+            format!("@{}", object(command(root).args(["hash-object", "-w", "--stdin"]), Some(target.as_os_str().as_encoded_bytes()))?)
         }
-        object
-    } else if fs::symlink_metadata(&file).is_err() {
-        "-".to_owned()
-    } else {
-        // A link or a large file: Undo marks the conflict again instead.
-        return Ok(());
+        // A folder where the file was holds no text: Undo marks the
+        // conflict again instead.
+        Ok(_) => return Ok(()),
     };
     let Some(place) = note(root) else { return Ok(()) };
     let [base, ours, theirs] = stamp(&stages);
@@ -354,8 +363,77 @@ fn remember(root: &str, path: &str) -> Result<()> {
     out.write_all(&line).map_err(|_| ON_FAILED)
 }
 
+/// Writes a text Git keeps to a new file, of any size, in a time.
+fn written(root: &str, object: &str, to: &Path) -> Result<()> {
+    let out = fs::OpenOptions::new().write(true).create_new(true).open(to).map_err(|_| NOT_WHOLE)?;
+    let mut child = command(root)
+        .args(["cat-file", "blob", object])
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| NOT_WHOLE)?;
+    let until = Instant::now() + Duration::from_secs(120);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(5)),
+            Ok(Some(_)) => return Err(NOT_WHOLE),
+            _ => {
+                super::super::end(&mut child);
+                return Err(NOT_WHOLE);
+            }
+        }
+    }
+}
+
+/// What Undo lays back, made beside the file before the index is touched.
+enum Back {
+    /// The file was not there.
+    Gone,
+    /// A file or a link, whole, by a name of its own beside the file.
+    Ready(PathBuf),
+    /// Nothing was kept: Git's markers instead.
+    Marked,
+}
+
+/// Makes what Undo gives back, whole, beside the file; or nothing.
+fn ready(root: &str, path: &str, text: Option<&str>, runs: bool) -> Result<Back> {
+    let file = Path::new(root).join(path);
+    let (link, object) = match text {
+        Some("-") => return Ok(Back::Gone),
+        Some(text) if oid(text) => (false, text),
+        Some(text) if text.strip_prefix('@').is_some_and(oid) => (true, &text[1..]),
+        _ => return Ok(Back::Marked),
+    };
+    let name = file.file_name().ok_or(NOT_WHOLE)?.to_string_lossy().into_owned();
+    let folder = file.parent().ok_or(NOT_WHOLE)?;
+    fs::create_dir_all(folder).map_err(|_| NOT_WHOLE)?;
+    let beside = folder.join(format!(".{name}.moonship-{}", std::process::id()));
+    let _ = fs::remove_file(&beside);
+    let made = if link {
+        let target = capture(command(root).args(["cat-file", "blob", object]), None, Duration::from_secs(8), 4096, false, NOT_WHOLE)?;
+        use std::os::unix::ffi::OsStrExt;
+        std::os::unix::fs::symlink(std::ffi::OsStr::from_bytes(&target), &beside).map_err(|_| NOT_WHOLE)
+    } else {
+        written(root, object, &beside).and_then(|()| {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&beside, fs::Permissions::from_mode(if runs { 0o755 } else { 0o644 })).map_err(|_| NOT_WHOLE)
+        })
+    };
+    match made {
+        Ok(()) => Ok(Back::Ready(beside)),
+        Err(reason) => {
+            let _ = fs::remove_file(&beside);
+            Err(reason)
+        }
+    }
+}
+
 /// Puts a settled file back in conflict: Git's stages again, and the text
-/// the file had before, or Git's markers where that was not kept.
+/// the file had before, or Git's markers where that was not kept. What
+/// comes back is made whole first: if it cannot be, nothing changes.
 fn unsettle(preview: &Resume, path: &str) -> Result<String> {
     let root = preview.root.as_str();
     let Some(at) = preview.settled.iter().position(|(file, _, _)| file == path) else { return Err("That file is not settled any more.") };
@@ -373,36 +451,55 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
     if !same {
         return Err(HAND);
     }
-    update(command(root).args(["update-index", "--unresolve", "--", path]), None, 30, ON_FAILED)?;
-    let stages = stages(root, path)?;
+    // The stages it is put back to, as Git remembers them.
+    let undo = super::super::git(Path::new(root), &["ls-files", "-z", "--resolve-undo", "--", path], None, READ)?;
+    let stages = staged(&undo).into_iter().find(|(name, _)| name == path).map(|(_, stages)| stages).ok_or("That file is not settled any more.")?;
     let stamp = stamp(&stages);
-    let file = Path::new(root).join(path);
     let text = noted(root).into_iter().rev().find(|line| line[0] == path && line[1..4] == stamp).map(|line| line[4].clone());
-    match text {
-        Some(text) if text == "-" => match fs::remove_file(&file) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(ON_FAILED),
-            _ => {}
+    let runs = stages.iter().flatten().any(|(mode, _)| mode == "100755");
+    let back = ready(root, path, text.as_deref(), runs)?;
+    let drop = |back: &Back| {
+        if let Back::Ready(beside) = back {
+            let _ = fs::remove_file(beside);
+        }
+    };
+    if let Err(reason) = update(command(root).args(["update-index", "--unresolve", "--", path]), None, 30, ON_FAILED) {
+        drop(&back);
+        return Err(reason);
+    }
+    let file = Path::new(root).join(path);
+    let laid = match &back {
+        Back::Gone => match fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(NOT_WHOLE),
+            _ => Ok(()),
         },
-        Some(text) if oid(&text) => {
-            let bytes = capture(command(root).args(["cat-file", "blob", &text]), None, Duration::from_secs(8), LIMIT, false, ON_FAILED)?;
-            if let Some(folder) = file.parent() {
-                fs::create_dir_all(folder).map_err(|_| ON_FAILED)?;
-            }
-            fs::write(&file, bytes).map_err(|_| ON_FAILED)?;
-            use std::os::unix::fs::PermissionsExt;
-            let runs = stages.iter().flatten().any(|(mode, _)| mode == "100755");
-            let _ = fs::set_permissions(&file, fs::Permissions::from_mode(if runs { 0o755 } else { 0o644 }));
-        }
-        _ => {
+        Back::Ready(beside) => fs::rename(beside, &file).map_err(|_| NOT_WHOLE),
+        Back::Marked => {
             let name = format!(":(literal){path}");
-            let side = match (stages[2].is_some(), stages[3].is_some()) {
-                (true, true) => "-m",
-                (true, false) => "--ours",
-                (false, true) => "--theirs",
-                (false, false) => return Ok(format!("Put {} back in conflict.", path.rsplit('/').next().unwrap_or(path))),
-            };
-            update(command(root).args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]), None, 30, ON_FAILED)?;
+            match (stages[2].is_some(), stages[3].is_some()) {
+                (false, false) => Ok(()),
+                sides => {
+                    let side = match sides {
+                        (true, true) => "-m",
+                        (true, false) => "--ours",
+                        _ => "--theirs",
+                    };
+                    update(command(root).args(["-c", "core.hooksPath=/dev/null", "checkout", side, "--", &name]), None, 30, ON_FAILED)
+                }
+            }
         }
+    };
+    if let Err(reason) = laid {
+        drop(&back);
+        // Settled again as it was, so that it never counts as resolved by
+        // a text that is not the one it had.
+        let name = format!(":(literal){path}");
+        let _ = if took == Took::Deleted {
+            update(command(root).args(["update-index", "--force-remove", "--", path]), None, 30, ON_FAILED)
+        } else {
+            update(command(root).args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]), None, 30, ON_FAILED)
+        };
+        return Err(reason);
     }
     Ok(format!("Put {} back in conflict.", path.rsplit('/').next().unwrap_or(path)))
 }

@@ -239,3 +239,38 @@ fn each_file_of_a_conflict_is_settled_by_one_side_as_it_is_or_by_its_deletion() 
         assert_eq!((repo.git(&["show", "HEAD:a"]).as_str(), repo.git(&["show", "HEAD:b"]).as_str()), ("theirs\n", "mine\n"));
     });
 }
+
+#[test]
+fn a_large_file_settled_by_one_side_comes_back_whole_with_undo() {
+    isolated(|repo, root| {
+        quiet(repo);
+        // A lockfile of about 3 MB on each side, one line per package.
+        let lock = |side: &str| (0..80_000).map(|n| format!("  \"package-{n}\": \"{side}-1.0.{n}\",\n")).collect::<String>();
+        repo.save("package-lock.json", lock("base"));
+        repo.git(&["add", "package-lock.json"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        repo.save("package-lock.json", lock("mine"));
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("package-lock.json", lock("theirs"));
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+        let file = repo.0.join("package-lock.json");
+        let hand = fs::read_to_string(&file).unwrap().replacen("mine-1.0.0\"", "mine-1.0.0, by hand\"", 1);
+        assert!(hand.len() > 3 << 20);
+        repo.save("package-lock.json", &hand);
+
+        settle(resume_preview(root).unwrap(), "package-lock.json", Settle::Theirs).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), lock("theirs"));
+        // Undo gives back what was written by hand, whole, and the file is
+        // in conflict again: nothing to continue with.
+        settle(resume_preview(root).unwrap(), "package-lock.json", Settle::Undo).unwrap();
+        assert!(fs::read_to_string(&file).unwrap() == hand);
+        let held = paused(root);
+        assert!(held.unresolved.contains(&"package-lock.json".to_owned()) && held.settled.is_empty());
+        assert!(proceed(resume_preview(root).unwrap()).is_err());
+    });
+}
