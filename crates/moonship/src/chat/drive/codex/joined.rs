@@ -1477,7 +1477,7 @@ impl Driver for Joined {
     }
 
     fn tick(&mut self, now: Instant) {
-        if let Holder::Terminal { watch, .. } = &self.holder {
+        if let Holder::Terminal { watch, .. } = &mut self.holder {
             if watch.left(now) && !self.out.under_way() {
                 self.over = true;
                 return;

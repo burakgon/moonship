@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{CLOSED, EVERY, OUT_OF_REACH, Told, Watch};
+use crate::chat::drive::watch::{CLOSED, OUT_OF_REACH, Told, Watch};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -316,13 +316,14 @@ impl Follow {
             return;
         }
         let (step, until) = (out.step, out.until);
-        // Held while it asks: the answer is the person's.
+        // Held while it asks: the answer is the person's. Looked at again
+        // once the Core has told more.
         if step == Step::Waits && self.told.status == "blocked" {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         };
         let draft = editor(&screen);
