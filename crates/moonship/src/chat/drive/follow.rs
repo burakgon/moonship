@@ -521,7 +521,7 @@ impl Follow {
         if let Some((_, since)) = out.behind {
             let alone = self.watch.left(now);
             if alone || now >= since + HELD_MOST {
-                return self.fail(&not_sent("Claude Code", alone), now);
+                return self.fail(&not_sent("Claude Code", alone, step == Step::Pastes), now);
             }
         }
         if step == Step::Lands {
@@ -591,9 +591,13 @@ impl Follow {
             _ => Ok((step, until)),
         };
         match result {
-            Ok((step, until)) => {
+            Ok((next, until)) => {
                 let out = &mut self.out[0];
-                out.step = step;
+                // Written: it no longer waits for Claude Code to be in front.
+                if next != out.step {
+                    out.behind = None;
+                }
+                out.step = next;
                 out.until = until;
                 out.at = now + STEP;
             }
@@ -882,8 +886,6 @@ impl Driver for Follow {
         self.say_after(ask, answer)
     }
 
-    /// One Esc into the Terminal, as a person stops Claude Code there; never
-    /// a second in the same turn.
     /// A message not typed yet at all goes back: none of its words, nor a
     /// Ctrl-S for what stood in the prompt, was written.
     fn withdraw(&mut self, id: &str) -> bool {
@@ -897,6 +899,8 @@ impl Driver for Follow {
         true
     }
 
+    /// One Esc into the Terminal, as a person stops Claude Code there; never
+    /// a second in the same turn.
     fn stop(&mut self, hard: bool) -> Result<(), String> {
         if hard {
             return Err("Claude Code in a Terminal is stopped with Esc only.".into());
@@ -1189,7 +1193,7 @@ mod turns {
         assert!(failed(&follow.events()).is_empty() && !follow.over());
         let next = follow.wake().unwrap();
         turns(&mut follow, next, start + Duration::from_secs(602));
-        assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), super::not_sent("Claude Code", false))]);
+        assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), super::not_sent("Claude Code", false, false))]);
         assert!(*before.last().unwrap() - start >= Duration::from_secs(598));
     }
 
@@ -1204,7 +1208,7 @@ mod turns {
         assert!(failed(&follow.events()).is_empty() && !follow.over());
         let next = follow.wake().unwrap();
         let served = turns(&mut follow, next, start + Duration::from_secs(120));
-        assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), super::not_sent("Claude Code", true))]);
+        assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), super::not_sent("Claude Code", true, false))]);
         // Nothing waits any more: it ends.
         assert!(follow.over() && *served.last().unwrap() - start <= Duration::from_secs(62), "{:?}", served.last().map(|at| *at - start));
     }

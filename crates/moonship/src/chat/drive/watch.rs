@@ -45,13 +45,11 @@ pub const HELD_MOST: Duration = Duration::from_secs(10 * 60);
 
 /// Why words that waited for the agent to be in front were not sent: it did
 /// not come back within [`HELD_MOST`], or nobody had the chat open for a
-/// minute meanwhile. Either way they are not typed by themselves later.
-pub fn not_sent(agent: &str, alone: bool) -> String {
-    if alone {
-        "It was not sent: nobody had this chat open for a minute while it waited.".into()
-    } else {
-        format!("It was not sent: {agent} was not in front again within ten minutes.")
-    }
+/// minute meanwhile. Either way they are not typed by themselves later;
+/// `typed` where they were pasted already, and only Return was refused.
+pub fn not_sent(agent: &str, alone: bool, typed: bool) -> String {
+    let why = if alone { "It was not sent: nobody had this chat open for a minute while it waited.".to_owned() } else { format!("It was not sent: {agent} was not in front again within ten minutes.") };
+    if typed { format!("{why} Its words stand unsent in {agent}'s prompt.") } else { why }
 }
 
 /// Why a write into the Terminal did not happen.

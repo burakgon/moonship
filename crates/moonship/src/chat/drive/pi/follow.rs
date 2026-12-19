@@ -278,19 +278,25 @@ impl Follow {
     }
 
     /// The one being typed ends here if it waited too long: a line run with
-    /// `!` five seconds from its asking, a message that waits for Pi to be
-    /// in front again once nobody has had the chat open for a minute, or
-    /// after ten minutes.
+    /// `!` five seconds from its asking, while it is not typed yet or Pi is
+    /// not in front; a message that waits for Pi to be in front again once
+    /// nobody has had the chat open for a minute, or after ten minutes.
     fn too_late(&mut self, now: Instant) -> bool {
         let Some(out) = self.out.front() else { return false };
-        let why = if out.id.is_empty() && out.step != Step::Lands && now >= out.since + LINE_MOST {
-            if out.behind.is_some() { "Pi was not in front." } else { "It could not be typed within five seconds." }.to_owned()
+        let pasted = out.step == Step::Pastes;
+        let why = if out.id.is_empty() && now >= out.since + LINE_MOST && (out.step == Step::Waits || out.behind.is_some()) {
+            match (out.behind.is_some(), pasted) {
+                (true, true) => "Pi was not in front, and it stands unsent in Pi's prompt.",
+                (true, false) => "Pi was not in front.",
+                (false, _) => "It could not be typed within five seconds.",
+            }
+            .to_owned()
         } else if let Some(since) = out.behind.as_ref().filter(|_| !out.id.is_empty()).map(|(_, since)| *since) {
             let alone = self.watch.left(now);
             if !alone && now < since + HELD_MOST {
                 return false;
             }
-            not_sent("Pi", alone)
+            not_sent("Pi", alone, pasted)
         } else {
             return false;
         };
@@ -427,7 +433,7 @@ impl Follow {
                 match self.write(&modes.paste(&words)) {
                     Ok(()) => {
                         let out = &mut self.out[0];
-                        (out.step, out.until, out.at) = (Step::Pastes, now + SHOWS, now + STEP);
+                        (out.step, out.until, out.at, out.behind) = (Step::Pastes, now + SHOWS, now + STEP, None);
                     }
                     Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), now),
                     Err(Fault::Failed(why)) => {
@@ -445,7 +451,7 @@ impl Follow {
                     match self.write(b"\r") {
                         Ok(()) => {
                             let out = &mut self.out[0];
-                            (out.step, out.until, out.at) = (Step::Lands, now + LANDS, now + STEP);
+                            (out.step, out.until, out.at, out.behind) = (Step::Lands, now + LANDS, now + STEP, None);
                         }
                         Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), now),
                         Err(Fault::Failed(why)) => {
@@ -623,10 +629,8 @@ impl Driver for Follow {
         Err("Answer it in the Terminal.".into())
     }
 
-    /// One Esc into the Terminal, as a person stops Pi there; never a second
-    /// in the same turn.
-    /// A message not typed yet at all goes back: none of its words, nor a
-    /// Ctrl-S for what stood in the prompt, was written.
+    /// A message not typed yet at all goes back: none of its words was
+    /// written.
     fn withdraw(&mut self, id: &str) -> bool {
         let Some(at) = self.out.iter().position(|out| !out.id.is_empty() && out.id == id && out.step == Step::Waits) else { return false };
         self.out.remove(at);
@@ -639,6 +643,8 @@ impl Driver for Follow {
         true
     }
 
+    /// One Esc into the Terminal, as a person stops Pi there; never a second
+    /// in the same turn.
     fn stop(&mut self, hard: bool) -> Result<(), String> {
         if hard {
             return Err("Pi in a Terminal is stopped with Esc only.".into());
