@@ -1,4 +1,4 @@
-//! Speech heard on this computer by a Whisper model (ADR-0041): the
+//! Speech heard on this computer by a Whisper model (ADR-0045): the
 //! models a person may download, the folder they are kept in, their
 //! downloads, and the helper program that hears with one (`listen`).
 //!

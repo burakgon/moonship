@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds moonship-hear, the helper that hears speech with a Whisper model
-# on this computer (hear/moonship-hear.cpp over whisper.cpp; ADR-0041):
+# on this computer (hear/moonship-hear.cpp over whisper.cpp; ADR-0045):
 #
 #   tools/hear.sh OUT                 # macOS arm64 with Metal, here
 #   tools/hear.sh OUT linux-x86_64    # Linux, on the processor, with Zig
