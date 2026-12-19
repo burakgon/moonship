@@ -2905,3 +2905,86 @@ fn words_written_before_a_card_wait_their_turn_and_never_answer_it() {
     let at = |text: &str| all.lines().position(|l| l.contains(&format!(r#""text":"{text}""#)));
     assert!(at("write notes/u1.txt: quick 1") < at("write notes/u2.txt: quick 2") && at("write notes/u2.txt: quick 2") < at("write notes/u3.txt: quick 3"), "{all}");
 }
+
+/// A field that held words before the card came and had more typed after
+/// it is still a message of its own: Return sends it whole to wait its turn,
+/// a second Return finds nothing to send, and the card is answered only by
+/// its own choice. As a person types the rest, key by key, and as the
+/// control channel does, in one piece.
+#[test]
+fn words_begun_before_a_card_and_typed_on_after_it_never_answer_it() {
+    for keys in [true, false] {
+        let host = Client::new();
+        let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"write notes/u1.txt: quick 1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"q0","kind":"ask","turn":"i2","of":"allow","title":"Begin?","code":"true","choices":[{"id":"allow","name":"Allow","main":true}],"state":"open"}]}
+{"after":2000,"hold":true,"set":[{"id":"q3","kind":"ask","turn":"i2","of":"allow","title":"Write notes/u1.txt?","code":"quick 1","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"q4","kind":"text","turn":"i2","text":"Wrote it."}]}
+{"after":0,"end":"done"}
+"#;
+        let id = play(&host, script);
+        let mut app = open(&host);
+        app.ask("focus in");
+        see(&mut app, "\ntalk-ask q0 ");
+        host.ok(&["chat", "answer", &id, "q0", "allow"]);
+        until(|| !app.scene().contains("\ntalk-ask q0 "));
+        app.ask("commit say: words before the card");
+        assert!(!app.scene().contains("talk-ask q3"), "the card came before the words: the test proves nothing");
+        see(&mut app, "\ntalk-ask q3 ");
+        if keys {
+            for c in " and after it".chars() {
+                let typed = c.to_string();
+                press(&mut app, if c == ' ' { 0x31 } else { 0 }, 0, [typed.as_str(); 3]);
+            }
+        } else {
+            app.ask("commit  and after it");
+        }
+        until(|| composer(&mut app) == "say: words before the card and after it");
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        std::thread::sleep(std::time::Duration::from_millis(1700));
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let all = host.ok(&["chat", "read", &id, "--json"]);
+        assert!(answer_of(&host, &id, "q3").is_none(), "keys {keys}: the field answered the card: {all}");
+        assert!(all.lines().any(|l| l.contains(r#""text":"say: words before the card and after it""#) && l.contains(r#""state":"waiting""#)), "keys {keys}: {all}");
+        assert_eq!(composer(&mut app), "", "keys {keys}");
+    }
+}
+
+/// A Return that sends nothing changes nothing: words that stood in the
+/// field before the card came stay a message of their own after it, and a
+/// second Return never makes them the card's answer.
+#[test]
+fn a_return_that_sends_nothing_leaves_words_from_before_a_card_its_own() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","shell"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"write notes/u1.txt: quick 1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"q0","kind":"ask","turn":"i2","of":"allow","title":"Begin?","code":"true","choices":[{"id":"allow","name":"Allow","main":true}],"state":"open"}]}
+{"after":2000,"hold":true,"set":[{"id":"q3","kind":"ask","turn":"i2","of":"allow","title":"Write notes/u1.txt?","code":"quick 1","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"q4","kind":"text","turn":"i2","text":"Wrote it."}]}
+{"after":0,"end":"done"}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask q0 ");
+    host.ok(&["chat", "answer", &id, "q0", "allow"]);
+    until(|| !app.scene().contains("\ntalk-ask q0 "));
+    // A line to run with nothing after its ! goes nowhere: it says so.
+    press(&mut app, 0x12, SHIFT, ["!", "1", "!"]);
+    until(|| composer(&mut app) == "!");
+    assert!(!app.scene().contains("talk-ask q3"), "the card came before the words: the test proves nothing");
+    see(&mut app, "\ntalk-ask q3 ");
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(answer_of(&host, &id, "q3").is_none(), "the first Return answered it");
+    assert_eq!(composer(&mut app), "!", "{}", app.scene());
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(answer_of(&host, &id, "q3").is_none(), "words from before the card answered it: {:?}", answer_of(&host, &id, "q3"));
+    assert_eq!(composer(&mut app), "!");
+}

@@ -527,6 +527,11 @@ impl Talk {
                     // What did not go is where it was written, with what
                     // stands there since after it.
                     if let Some(given) = given {
+                        // A message refused comes back as the message it
+                        // was: never a card's answer.
+                        if let Some(a) = self.asking.as_mut() {
+                            a.before = true;
+                        }
                         let since = self.composer.draft();
                         let text = self.composer.text().trim().to_owned();
                         self.composer.take(&given);

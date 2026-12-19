@@ -463,11 +463,12 @@ impl Talk {
             // Words written before the card came are a message of their
             // own: Return sends them to wait their turn.
             if enter && held & modifiers::SHIFT == 0 && self.asking.as_ref().is_some_and(|a| a.before) && !self.composer.empty() {
+                // Only what went says so; a Return that sends nothing
+                // changes nothing, and the words stay their own.
                 if !key.repeat {
                     self.send(true);
-                    self.composer.warning = Some(WAITS.to_owned());
-                    if let Some(a) = self.asking.as_mut() {
-                        a.before = false;
+                    if self.composer.empty() {
+                        self.composer.warning = Some(WAITS.to_owned());
                     }
                 }
                 return true;
