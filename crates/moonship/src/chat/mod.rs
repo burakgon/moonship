@@ -18,6 +18,7 @@ pub mod pictures;
 mod play;
 mod show;
 mod talk;
+pub mod checkpoint;
 pub mod trust;
 
 use js::J;

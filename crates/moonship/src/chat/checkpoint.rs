@@ -1,0 +1,620 @@
+//! Checkpoints: the files of a workspace as they were when a turn of an
+//! agent began and ended, kept in its Git repository's own object store.
+//! A checkpoint is a tree written through an index file of Moonship's own,
+//! so that the person's index, HEAD, branches and stash are never touched;
+//! the trees of one conversation are kept alive by a chain of commits under
+//! one ref of Moonship's own, `refs/moonship/checkpoints/CONVERSATION`, which
+//! `git status` never shows and a push never sends.
+//!
+//! What is kept: every file Git tracks, and every new file it does not
+//! ignore, but for one larger than `FILE_MOST` and all new files where there
+//! are more than `NEW_MOST` of them. Files Git ignores are never kept, and
+//! never touched by taking files back: what was not kept stays as it is.
+//!
+//! Everything here runs Git and may take time: never on a thread that must
+//! not wait.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+/// An untracked file larger than this is not kept.
+pub const FILE_MOST: u64 = 10 << 20;
+/// More new files than this, and none of them is kept: tracked files are.
+pub const NEW_MOST: usize = 20_000;
+/// How many checkpoints a conversation keeps, at most: two for each turn,
+/// and one more for each time files are taken back. Older ones go once
+/// there are `CHAIN_PRUNE` of them.
+pub const CHAIN_MOST: usize = 200;
+const CHAIN_PRUNE: usize = 260;
+/// How long a checkpoint is kept, at most, after it was taken.
+pub const AGE_MOST: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The ref names begin with this.
+pub const REFS: &str = "refs/moonship/checkpoints/";
+
+const LONG: Duration = Duration::from_secs(120);
+const SHORT: Duration = Duration::from_secs(20);
+const OUT_MOST: usize = 64 << 20;
+
+/// A checkpoint taken: its tree, the commit HEAD was at, and the files that
+/// were left out of it, by their paths in the repository.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Taken {
+    pub tree: String,
+    pub head: Option<String>,
+    pub left: Vec<String>,
+    /// Every new file was left out: there were too many.
+    pub new_left: bool,
+}
+
+/// What taking files back did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Restored {
+    /// The checkpoint of the files as they were just before: what an undo
+    /// brings back.
+    pub before: Taken,
+    /// How many files were written or removed.
+    pub changed: usize,
+    /// Files that were left as they are, as the person has them now: they
+    /// were not kept (too large, or ignored by Git now), or could not be
+    /// written.
+    pub kept_as_they_are: Vec<String>,
+}
+
+/// What one turn changed, as two trees: `from` is the tree it began with,
+/// with what a pull or a merge brought in during it laid over, so that the
+/// difference to `to` is the turn's own.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Turn {
+    pub from: String,
+    pub to: String,
+    pub files: u64,
+    pub add: u64,
+    pub del: u64,
+    /// How many files a pull, a merge or a checkout brought in.
+    pub brought: usize,
+}
+
+/// The repository a folder is in: its work tree's top folder and its own
+/// Git folder (a linked worktree has one of its own).
+#[derive(Debug, Clone)]
+pub struct Repo {
+    pub top: PathBuf,
+    git_dir: PathBuf,
+}
+
+impl Repo {
+    /// The repository of `folder`, if it is in the work tree of one.
+    pub fn of(folder: &Path) -> Option<Repo> {
+        let out = run(folder, &["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--absolute-git-dir"], &[], None, SHORT).ok()?;
+        let text = String::from_utf8(out).ok()?;
+        let mut lines = text.lines();
+        if lines.next()? != "true" {
+            return None;
+        }
+        let top = PathBuf::from(lines.next()?);
+        let git_dir = PathBuf::from(lines.next()?);
+        (top.is_absolute() && git_dir.is_absolute()).then_some(Repo { top, git_dir })
+    }
+
+    fn git(&self, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        run(&self.top, args, env, input, LONG)
+    }
+
+    fn text(&self, args: &[&str], env: &[(&str, &Path)]) -> Result<String, String> {
+        Ok(String::from_utf8_lossy(&self.git(args, env, None)?).trim().to_owned())
+    }
+
+    /// The commit HEAD is at; none in a repository without one.
+    fn head(&self) -> Option<String> {
+        self.text(&["rev-parse", "--verify", "-q", "HEAD^{commit}"], &[]).ok().filter(|h| object_id(h))
+    }
+
+    /// Keeps the files of the work tree as they are now, as a checkpoint of
+    /// `conversation`, named in its commit by `what` ("turn i12 began").
+    pub fn take(&self, conversation: &str, what: &str) -> Result<Taken, String> {
+        let taken = self.snapshot()?;
+        self.keep(conversation, &taken, what)?;
+        Ok(taken)
+    }
+
+    /// The tree of the work tree as it is now, written into the object
+    /// store through an index of Moonship's own, kept by nothing yet.
+    fn snapshot(&self) -> Result<Taken, String> {
+        let index = Scratch::new()?;
+        let head = self.head();
+        // The person's index as a start: what Git knows of each file's
+        // size and time is reused, and only what changed is read. One that
+        // cannot be copied, or read by Git as a copy, is begun from HEAD.
+        let own = self.git_dir.join("index");
+        let copied = std::fs::copy(&own, &index.0).is_ok();
+        if !copied {
+            self.begin_index(&index, head.as_deref())?;
+        }
+        let env = [("GIT_INDEX_FILE", index.0.as_path())];
+        // New files, and which of them are too large to keep.
+        let new = self.git(&["ls-files", "-z", "--others", "--exclude-standard"], &env, None);
+        let new = match new {
+            Ok(new) => new,
+            Err(_) if copied => {
+                // A split or sparse index of the person's: begun anew.
+                self.begin_index(&index, head.as_deref())?;
+                self.git(&["ls-files", "-z", "--others", "--exclude-standard"], &env, None)?
+            }
+            Err(why) => return Err(why),
+        };
+        let new: Vec<&[u8]> = new.split(|&b| b == 0).filter(|p| !p.is_empty()).collect();
+        let mut taken = Taken { head: head.clone(), ..Taken::default() };
+        let mut spec = Vec::new();
+        if new.len() > NEW_MOST {
+            taken.new_left = true;
+            // Tracked files alone: what is new stays as it is.
+            self.git(&["add", "-u", "--", "."], &env, None)?;
+        } else {
+            spec.extend_from_slice(b".\0");
+            for path in &new {
+                let Ok(path) = std::str::from_utf8(path) else { continue };
+                let large = std::fs::symlink_metadata(self.top.join(path)).is_ok_and(|m| m.is_file() && m.len() > FILE_MOST);
+                if large {
+                    taken.left.push(path.to_owned());
+                    spec.extend_from_slice(format!(":(exclude,literal){path}\0").as_bytes());
+                }
+            }
+            self.git(&["add", "-A", "--ignore-errors", "--pathspec-from-file=-", "--pathspec-file-nul"], &env, Some(&spec))?;
+        }
+        taken.tree = self.text(&["write-tree"], &env)?;
+        if !object_id(&taken.tree) {
+            return Err("Git wrote no tree.".into());
+        }
+        Ok(taken)
+    }
+
+    fn begin_index(&self, index: &Scratch, head: Option<&str>) -> Result<(), String> {
+        let _ = std::fs::remove_file(&index.0);
+        let env = [("GIT_INDEX_FILE", index.0.as_path())];
+        match head {
+            Some(head) => self.git(&["read-tree", head], &env, None).map(drop),
+            None => self.git(&["read-tree", "--empty"], &env, None).map(drop),
+        }
+    }
+
+    /// Adds tree `tree` to the chain of `conversation`, so that it is kept.
+    fn keep(&self, conversation: &str, taken: &Taken, what: &str) -> Result<(), String> {
+        let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
+        let last = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[]).ok().filter(|c| object_id(c));
+        let message = format!("Moonship checkpoint: {what}\n\nconversation {conversation}\n{}", Record::of(taken).text());
+        let mut args = vec!["commit-tree", "--no-gpg-sign", taken.tree.as_str()];
+        if let Some(last) = &last {
+            args.extend(["-p", last.as_str()]);
+        }
+        let commit = String::from_utf8_lossy(&run_as_moonship(&self.top, &args, Some(message.as_bytes()))?).trim().to_owned();
+        if !object_id(&commit) {
+            return Err("Git wrote no commit.".into());
+        }
+        // Moved only from where it was seen: a second writer is told.
+        let old = last.clone().unwrap_or_default();
+        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &name, &commit, &old], &[], None)?;
+        if last.is_some() {
+            let count = self.text(&["rev-list", "--count", &name], &[]).ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            if count > CHAIN_PRUNE {
+                let _ = self.prune(conversation, CHAIN_MOST);
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps only the newest `most` checkpoints of `conversation`, and none
+    /// older than `AGE_MOST`: the chain is written anew with their trees.
+    pub fn prune(&self, conversation: &str, most: usize) -> Result<(), String> {
+        let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
+        let tip = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[])?;
+        let listed = self.git(&["log", "--first-parent", "-z", &format!("--max-count={most}"), "--format=%T%n%ct%n%B", &tip], &[], None)?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut kept: Vec<(String, String)> = Vec::new();
+        for record in listed.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let text = String::from_utf8_lossy(record);
+            let mut lines = text.splitn(3, '\n');
+            let (Some(tree), Some(time), message) = (lines.next(), lines.next(), lines.next().unwrap_or_default()) else { continue };
+            let old = time.parse::<u64>().is_ok_and(|t| now.saturating_sub(t) > AGE_MOST.as_secs());
+            if old || !object_id(tree) {
+                break;
+            }
+            kept.push((tree.to_owned(), message.to_owned()));
+        }
+        if kept.is_empty() {
+            return self.forget(conversation);
+        }
+        let mut parent: Option<String> = None;
+        for (tree, message) in kept.iter().rev() {
+            let mut args = vec!["commit-tree", "--no-gpg-sign", tree.as_str()];
+            if let Some(parent) = &parent {
+                args.extend(["-p", parent.as_str()]);
+            }
+            let commit = String::from_utf8_lossy(&run_as_moonship(&self.top, &args, Some(message.as_bytes()))?).trim().to_owned();
+            if !object_id(&commit) {
+                return Err("Git wrote no commit.".into());
+            }
+            parent = Some(commit);
+        }
+        let commit = parent.unwrap_or_default();
+        self.git(&["-c", "core.logAllRefUpdates=false", "update-ref", &name, &commit, &tip], &[], None).map(drop)
+    }
+
+    /// Lets go of every checkpoint of `conversation`.
+    pub fn forget(&self, conversation: &str) -> Result<(), String> {
+        let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
+        self.git(&["update-ref", "-d", &name], &[], None).map(drop)
+    }
+
+    /// Whether tree `tree` is still in the object store.
+    pub fn has(&self, tree: &str) -> bool {
+        object_id(tree) && self.text(&["cat-file", "-t", tree], &[]).is_ok_and(|kind| kind == "tree")
+    }
+
+    /// What a turn did: from tree `before`, with HEAD at `head_before`, to
+    /// tree `after`, with HEAD at `head_after`, for a turn that began at
+    /// `began` (seconds since 1970). Commits HEAD came to during it that are
+    /// older than the turn were brought in, by a pull, a merge or a
+    /// checkout: the files they changed are laid over `before` as they are
+    /// in `after`, and are not the turn's. Kept in `conversation`'s chain.
+    pub fn turn(&self, conversation: &str, before: &str, head_before: Option<&str>, after: &str, head_after: Option<&str>, began: u64) -> Result<Turn, String> {
+        let mut from = before.to_owned();
+        let mut brought = Vec::new();
+        if let (Some(old), Some(new)) = (head_before, head_after)
+            && old != new
+            && object_id(old)
+            && object_id(new)
+        {
+            brought = self.brought_in(old, new, began).unwrap_or_default();
+        }
+        if !brought.is_empty() {
+            from = self.laid_over(before, after, &brought)?;
+            if from != before {
+                let laid = Taken { tree: from.clone(), head: head_after.map(str::to_owned), ..Taken::default() };
+                self.keep(conversation, &laid, "what a pull or a merge brought in")?;
+            }
+        }
+        let numbers = self.git(&["diff-tree", "-r", "-z", "--numstat", "--no-renames", &from, after], &[], None)?;
+        let mut turn = Turn { from, to: after.to_owned(), brought: brought.len(), ..Turn::default() };
+        // Each record: "ADD\tDEL\tPATH\0"; a binary file counts "-".
+        for record in numbers.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let text = String::from_utf8_lossy(record);
+            let mut parts = text.splitn(3, '\t');
+            let (Some(add), Some(del), Some(_)) = (parts.next(), parts.next(), parts.next()) else { continue };
+            turn.files += 1;
+            turn.add += add.parse::<u64>().unwrap_or(0);
+            turn.del += del.parse::<u64>().unwrap_or(0);
+        }
+        Ok(turn)
+    }
+
+    /// The paths that commits in `old..new` older than `began` changed.
+    fn brought_in(&self, old: &str, new: &str, began: u64) -> Result<Vec<String>, String> {
+        // A little room for a clock that the commit's computer had.
+        let before = began.saturating_sub(2);
+        let listed = self.text(&["log", "--format=%H %ct", &format!("{old}..{new}")], &[])?;
+        let commits: Vec<&str> = listed
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .filter(|(commit, time)| object_id(commit) && time.parse::<u64>().is_ok_and(|t| t < before))
+            .map(|(commit, _)| commit)
+            .collect();
+        if commits.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each commit against its first parent; a merge shows nothing of
+        // its own, and what it joined is among the commits.
+        let input = commits.join("\n") + "\n";
+        let names = self.git(&["diff-tree", "-r", "-z", "--name-only", "--no-commit-id", "--no-renames", "--stdin"], &[], Some(input.as_bytes()))?;
+        let mut paths: Vec<String> = names.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).filter(|p| !object_id(p)).collect();
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
+    /// Tree `base` with `paths` as they are in tree `over`.
+    fn laid_over(&self, base: &str, over: &str, paths: &[String]) -> Result<String, String> {
+        let index = Scratch::new()?;
+        let env = [("GIT_INDEX_FILE", index.0.as_path())];
+        self.git(&["read-tree", base], &env, None)?;
+        // Each path as `over` has it, or gone where it has none.
+        let listed = self.git(&["ls-tree", "-r", "-z", "--full-tree", over, "--"], &[], None)?;
+        let wanted: std::collections::HashSet<&str> = paths.iter().map(String::as_str).collect();
+        let mut info = Vec::new();
+        let mut present = std::collections::HashSet::new();
+        for record in listed.split(|&b| b == 0).filter(|r| !r.is_empty()) {
+            let text = String::from_utf8_lossy(record);
+            let Some((meta, path)) = text.split_once('\t') else { continue };
+            if wanted.contains(path) {
+                present.insert(path.to_owned());
+                let mut fields = meta.split(' ');
+                let (Some(mode), Some(_), Some(id)) = (fields.next(), fields.next(), fields.next()) else { continue };
+                info.extend_from_slice(format!("{mode} {id}\t{path}\0").as_bytes());
+            }
+        }
+        for path in paths.iter().filter(|p| !present.contains(*p)) {
+            info.extend_from_slice(format!("0 {}\t{path}\0", zero_id(base)).as_bytes());
+        }
+        self.git(&["update-index", "-z", "--index-info"], &env, Some(&info))?;
+        let tree = self.text(&["write-tree"], &env)?;
+        object_id(&tree).then_some(tree).ok_or_else(|| "Git wrote no tree.".into())
+    }
+
+    /// What the chain of `conversation` says of checkpoint `tree`: what it
+    /// left out. None once it is no longer kept.
+    pub fn record(&self, conversation: &str, tree: &str) -> Option<Record> {
+        let name = ref_name(conversation)?;
+        if !object_id(tree) {
+            return None;
+        }
+        let listed = self.git(&["log", "--first-parent", "-z", "--format=%T%n%B", &name], &[], None).ok()?;
+        listed.split(|&b| b == 0).find_map(|record| {
+            let text = String::from_utf8_lossy(record);
+            let (found, message) = text.split_once('\n')?;
+            (found == tree).then(|| Record::read(message))
+        })
+    }
+
+    /// Takes the files of the work tree back to tree `to`, a checkpoint of
+    /// `conversation`. The files as they are now are kept as a checkpoint
+    /// first (what an undo brings back); nothing is taken back if they
+    /// cannot be. Only files both checkpoints hold are written or removed:
+    /// a file left out of either, or one Git ignores, stays as the person
+    /// has it. HEAD, the index and every branch stay as they are.
+    pub fn restore(&self, conversation: &str, to: &str, what: &str) -> Result<Restored, String> {
+        let record = self.record(conversation, to).filter(|_| self.has(to)).ok_or("That checkpoint is no longer kept.")?;
+        let before = self.take(conversation, what).map_err(|why| format!("The files as they are could not be kept, so nothing was taken back ({why})."))?;
+        self.lay(to, &record, before)
+    }
+
+    /// Writes tree `to` over the work tree, whose files are as `before`
+    /// keeps them.
+    fn lay(&self, to: &str, record: &Record, before: Taken) -> Result<Restored, String> {
+        let mut restored = Restored { before: before.clone(), ..Restored::default() };
+        if before.tree == to {
+            return Ok(restored);
+        }
+        let left_now: std::collections::HashSet<&str> = before.left.iter().map(String::as_str).collect();
+        let left_then: std::collections::HashSet<&str> = record.left.iter().map(String::as_str).collect();
+        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-status", to, &before.tree], &[], None)?;
+        let mut fields = listed.split(|&b| b == 0).filter(|r| !r.is_empty());
+        let (mut write, mut remove) = (Vec::new(), Vec::new());
+        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+            let path = String::from_utf8_lossy(path).into_owned();
+            if !safe_path(&path) {
+                restored.kept_as_they_are.push(path);
+                continue;
+            }
+            match status {
+                // In the files now and not then: removed, unless the
+                // checkpoint of then left it out, or left out every new
+                // file, and so does not say that it was not there.
+                b"A" if record.unsure || left_then.contains(path.as_str()) => restored.kept_as_they_are.push(path),
+                b"A" => remove.push(path),
+                // Not in the files now: written where nothing stands there
+                // that was left out of the checkpoint of now (or that Git
+                // ignores).
+                b"D" => {
+                    let there = std::fs::symlink_metadata(self.top.join(&path)).is_ok();
+                    if there || left_now.contains(path.as_str()) {
+                        restored.kept_as_they_are.push(path);
+                    } else {
+                        write.push(path);
+                    }
+                }
+                _ => write.push(path),
+            }
+        }
+        // A folder inside that is a repository of its own is not this
+        // one's; a file whose place a folder took cannot be written.
+        let modes = self.git(&["ls-tree", "-r", "-z", "--full-tree", to], &[], None)?;
+        let links: std::collections::HashSet<String> = modes
+            .split(|&b| b == 0)
+            .filter_map(|r| {
+                let text = String::from_utf8_lossy(r);
+                let (meta, path) = text.split_once('\t')?;
+                meta.starts_with("160000").then(|| path.to_owned())
+            })
+            .collect();
+        let (write, blocked): (Vec<String>, Vec<String>) = write.into_iter().partition(|p| !links.contains(p) && !std::fs::symlink_metadata(self.top.join(p)).is_ok_and(|m| m.is_dir()));
+        restored.kept_as_they_are.extend(blocked);
+        if !write.is_empty() {
+            let index = Scratch::new()?;
+            let env = [("GIT_INDEX_FILE", index.0.as_path())];
+            self.git(&["read-tree", to], &env, None)?;
+            let all: Vec<u8> = write.iter().flat_map(|p| p.bytes().chain([0])).collect();
+            if self.git(&["checkout-index", "-f", "-z", "--stdin"], &env, Some(&all)).is_ok() {
+                restored.changed += write.len();
+            } else {
+                // One by one, so that one that cannot be written stops no other.
+                for path in write {
+                    let one: Vec<u8> = path.bytes().chain([0]).collect();
+                    match self.git(&["checkout-index", "-f", "-z", "--stdin"], &env, Some(&one)) {
+                        Ok(_) => restored.changed += 1,
+                        Err(_) => restored.kept_as_they_are.push(path),
+                    }
+                }
+            }
+        }
+        for path in remove {
+            let target = self.top.join(&path);
+            match std::fs::symlink_metadata(&target) {
+                Ok(meta) if !meta.is_dir() => {
+                    if std::fs::remove_file(&target).is_ok() {
+                        restored.changed += 1;
+                        self.tidy(target.parent());
+                    } else {
+                        restored.kept_as_they_are.push(path);
+                    }
+                }
+                Ok(_) => restored.kept_as_they_are.push(path),
+                Err(_) => {}
+            }
+        }
+        restored.kept_as_they_are.sort();
+        restored.kept_as_they_are.dedup();
+        Ok(restored)
+    }
+
+    /// Removes folders left empty by a removal, up to the top.
+    fn tidy(&self, mut folder: Option<&Path>) {
+        while let Some(at) = folder {
+            if at == self.top || !at.starts_with(&self.top) || std::fs::remove_dir(at).is_err() {
+                return;
+            }
+            folder = at.parent();
+        }
+    }
+
+    /// Makes a work tree at `folder`, on a new branch `branch` at the
+    /// commit HEAD was at when tree `tree`, a checkpoint of `conversation`,
+    /// was kept, with the files of that tree as its uncommitted changes:
+    /// the code as it was then.
+    pub fn branch_at(&self, conversation: &str, folder: &Path, branch: &str, head: &str, tree: &str) -> Result<(), String> {
+        let record = self.record(conversation, tree).filter(|_| object_id(head) && self.has(tree)).ok_or("That checkpoint is no longer kept.")?;
+        let folder_text = folder.to_str().ok_or("Use a folder whose name is UTF-8.")?;
+        self.git(&["worktree", "add", "-q", "-b", branch, folder_text, head], &[], None)?;
+        let new = Repo::of(folder).ok_or("Git made no work tree there.")?;
+        let now = new.snapshot()?;
+        new.lay(tree, &record, now).map(drop)
+    }
+}
+
+/// What a checkpoint's commit says of it beside its tree: the files it left
+/// out, and whether it left out every new one (then it cannot say which
+/// were there).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Record {
+    pub head: Option<String>,
+    pub left: Vec<String>,
+    pub unsure: bool,
+}
+
+impl Record {
+    /// How many left out are named, at most.
+    const NAMED: usize = 500;
+
+    fn of(taken: &Taken) -> Record {
+        let named = taken.left.len() <= Self::NAMED && taken.left.iter().all(|p| !p.contains(['\n', '\r']));
+        Record { head: taken.head.clone(), left: if named { taken.left.clone() } else { Vec::new() }, unsure: taken.new_left || !named }
+    }
+
+    fn text(&self) -> String {
+        let mut text = format!("head {}\n", self.head.as_deref().unwrap_or("none"));
+        if self.unsure {
+            text.push_str("unsure\n");
+        }
+        for path in &self.left {
+            text.push_str(&format!("left {path}\n"));
+        }
+        text
+    }
+
+    fn read(message: &str) -> Record {
+        let mut record = Record::default();
+        for line in message.lines() {
+            if let Some(head) = line.strip_prefix("head ") {
+                record.head = object_id(head).then(|| head.to_owned());
+            } else if let Some(path) = line.strip_prefix("left ") {
+                record.left.push(path.to_owned());
+            } else if line == "unsure" {
+                record.unsure = true;
+            }
+        }
+        record
+    }
+}
+
+/// The ref that keeps the checkpoints of `conversation`: letters, digits
+/// and dashes alone.
+pub fn ref_name(conversation: &str) -> Option<String> {
+    let fine = (1..=80).contains(&conversation.len()) && conversation.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    fine.then(|| format!("{REFS}{conversation}"))
+}
+
+/// Forty or sixty-four hexadecimal digits: an object's name.
+pub fn object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The name of no object, as long as `like`.
+fn zero_id(like: &str) -> String {
+    "0".repeat(like.len())
+}
+
+/// A path inside the work tree, as Git writes one: no `..`, not absolute,
+/// not into `.git`.
+fn safe_path(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('/') && !path.contains('\0') && path.split('/').all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
+}
+
+/// A file of Moonship's own for an index: removed when it goes.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        let mut bytes = [0u8; 8];
+        crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
+        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(Scratch(std::env::temp_dir().join(format!("moonship-index-{name}"))))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(self.0.with_extension("lock"));
+    }
+}
+
+fn command(folder: &Path) -> Command {
+    let mut command = Command::new(git_program());
+    command.current_dir(folder).args([
+        "--no-pager",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "color.ui=false",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+    ]);
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_OPTIONAL_LOCKS", "0");
+    command
+}
+
+fn git_program() -> &'static str {
+    if Path::new("/usr/bin/git").exists() { "/usr/bin/git" } else { "git" }
+}
+
+fn run(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>, timeout: Duration) -> Result<Vec<u8>, String> {
+    let mut command = command(folder);
+    command.args(args);
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    crate::review::capture(&mut command, input, timeout, OUT_MOST, false, "Git could not keep the files.").map_err(str::to_owned)
+}
+
+/// Runs Git to write a commit of Moonship's, whoever the person is to Git.
+fn run_as_moonship(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let mut command = command(folder);
+    command.args(args);
+    for (name, value) in [("GIT_AUTHOR_NAME", "Moonship"), ("GIT_AUTHOR_EMAIL", "checkpoints@moonship.invalid"), ("GIT_COMMITTER_NAME", "Moonship"), ("GIT_COMMITTER_EMAIL", "checkpoints@moonship.invalid")] {
+        command.env(name, value);
+    }
+    crate::review::capture(&mut command, input, SHORT, OUT_MOST, false, "Git could not keep the files.").map_err(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests;
