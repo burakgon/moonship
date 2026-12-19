@@ -2873,7 +2873,7 @@ fn left_state(left: &Left) -> String {
 /// What a row has left, after its name in the window's description.
 fn left_words(left: &Left) -> String {
     match left {
-        Left::Share(share, _, resets) => format!(" | {share}% left{}", resets.as_ref().map(|at| format!(" · resets {at}")).unwrap_or_default()),
+        Left::Share(share, ..) => format!(" | {share}% left"),
         Left::Words(words) => format!(" | {words}"),
         Left::UsedUp { until, then } => format!(" | Used up{}{}", until.as_ref().map(|until| format!(" until {until}")).unwrap_or_default(), then.as_ref().map(|then| format!(" · starts {then} instead")).unwrap_or_default()),
         Left::Asking | Left::Nothing => String::new(),

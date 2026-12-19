@@ -165,7 +165,7 @@ fn the_plus_opens_the_picker_on_the_account_started_last_and_a_press_opens_one_a
     // so in the warning colour; the agent as it is installed is signed out;
     // Codex tells nothing.
     see(&mut app, &format!("\npicker-go {own} "));
-    reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24%");
+    reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24% left");
     see(&mut app, &format!("\npicker-left {work} warning\n"));
     assert!(line(&mut app, &format!("pick {codex} ")).ends_with(" Codex"), "{}", app.scene());
     // Slim, 316 points wide, under the "+" and flush with it; the "+" lit
@@ -353,7 +353,7 @@ fn an_account_tells_its_plan_once_read_and_says_so_when_it_has_no_reading_or_nob
     assert!(line(&mut app, &format!("pick {work} ")).ends_with(" Claude Code · Work"), "{}", app.scene());
     std::fs::remove_file(host.0.join("hold")).unwrap();
     see(&mut app, &format!("\npicker-left {work} warning\n"));
-    reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24%");
+    reads(&mut app, &format!("pick {work} "), " Claude Code · Work | 24% left");
     let (pi, agy, codex) = (at_of(&mut app, "Pi"), at_of(&mut app, "Antigravity"), at_of(&mut app, "Codex"));
     reads(&mut app, &format!("pick {pi} "), " Pi | Its own key");
     see(&mut app, &format!("\npicker-left {pi} own-key\n"));
@@ -427,7 +427,7 @@ fn another_computer_tells_what_its_plans_have_left() {
     // Asked of its own program there, over the bridge.
     let own = at_of(&mut app, "Claude Code");
     see(&mut app, &format!("\npicker-left {own} warning\n"));
-    assert!(line(&mut app, &format!("pick {own} ")).ends_with(" Claude Code | 24%"), "{}", app.scene());
+    assert!(line(&mut app, &format!("pick {own} ")).ends_with(" Claude Code | 24% left"), "{}", app.scene());
     assert!(pair.there.0.join("claude.args").exists() && !pair.here.0.join("claude.args").exists());
     // A page of the browser is one of this computer's.
     assert!(!app.new_tab().iter().any(|row| row == "Browser"), "{}", app.scene());
@@ -618,7 +618,7 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     choose(&mut app, "local.claude@work");
     until(|| line(&mut app, "agents-window local.claude@work ").contains(" | Week | 24% left | resets "));
     assert!(app.scene().lines().any(|line| line.starts_with("agents-window local.claude@work ") && line.contains(" | Fable week | 14% left | resets ")), "{}", app.scene());
-    assert!(line(&mut app, "agents-account local.claude@work ").ends_with(" 24%"), "{}", app.scene());
+    assert!(line(&mut app, "agents-account local.claude@work ").ends_with(" 24% left"), "{}", app.scene());
     reads(&mut app, "agents-account local.claude ", " | sign-in");
     see(&mut app, "\nbutton agents-row-sign-in local.claude ");
     assert!(line(&mut app, "agents-account local.codex ").ends_with(" | "), "{}", app.scene());

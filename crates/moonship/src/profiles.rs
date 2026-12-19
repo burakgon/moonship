@@ -1088,14 +1088,15 @@ fn named_values(text: &str, id: &str) -> Result<Vec<(String, String)>, String> {
 /// alone; this is asked for one profile at a time.
 ///
 /// Since 0.30 a locked one is told as `"secret":true` and `"hidden":true`,
-/// so that a window of before dots it, and never with its value; and the
-/// answer says where they are kept, after the list.
+/// so that a window of before dots it, never with its value, which is
+/// asked alone in vain; and the answer says where they are kept, after the
+/// list.
 pub fn values(text: &str, id: &str) -> Result<String, String> {
     use crate::json::quoted;
     let mut told: Vec<String> = named_values(text, id)?
         .iter()
         .map(|(name, value)| match hidden(name, value) {
-            true => format!(r#"{{"name":{},"hidden":true,"value":{}}}"#, quoted(name), quoted(value)),
+            true => format!(r#"{{"name":{},"hidden":true}}"#, quoted(name)),
             false => format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)),
         })
         .collect();
@@ -2213,7 +2214,7 @@ mod tests {
             assert!(!hidden("SERVICE_URL", value), "{value}");
         }
         let text = "[claude@work]\nname = Work\nenvironment = HTTPS_PROXY=x OPENAI_BASE=sk-1 GH_PAT=y\n";
-        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"x"},{"name":"OPENAI_BASE","hidden":true,"value":"sk-1"},{"name":"GH_PAT","hidden":true,"value":"y"}],"keptIn":"In a private file"}"#);
+        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"x"},{"name":"OPENAI_BASE","hidden":true},{"name":"GH_PAT","hidden":true}],"keptIn":"In a private file"}"#);
     }
 
     #[test]
@@ -2260,10 +2261,8 @@ mod tests {
     fn a_window_is_told_the_values_of_a_profiles_variables_and_a_keys_only_alone_and_the_list_names_them_alone_as_before() {
         let text = "[claude@work]\nname = Work\nhome = ~/w\nenvironment = HTTPS_PROXY=http://proxy:3128 ANTHROPIC_API_KEY=sk-1 'NOTE=a \"b\"' NOTE=c\n\n[codex]\nenvironment = CODEX_HOME=/c\n";
         // Each once, where it first stands, with the last value of its name;
-        // the home's variable is not one of them; one that looks like a
-        // key's is marked so, its value told since 0.30: plain text is what
-        // the person chose, and a window of before dots it as ever.
-        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"http://proxy:3128"},{"name":"ANTHROPIC_API_KEY","hidden":true,"value":"sk-1"},{"name":"NOTE","value":"c"}],"keptIn":"In a private file"}"#);
+        // the home's variable is not one of them; a key's is hidden.
+        assert_eq!(values(text, "claude@work").unwrap(), r#"{"values":[{"name":"HTTPS_PROXY","value":"http://proxy:3128"},{"name":"ANTHROPIC_API_KEY","hidden":true},{"name":"NOTE","value":"c"}],"keptIn":"In a private file"}"#);
         assert_eq!(values(text, "codex").unwrap(), r#"{"values":[{"name":"CODEX_HOME","value":"/c"}],"keptIn":"In a private file"}"#);
         // A profile the file says nothing of has none; what is no profile, an answer of no.
         assert_eq!(values(text, "claude").unwrap(), r#"{"values":[],"keptIn":"In a private file"}"#);

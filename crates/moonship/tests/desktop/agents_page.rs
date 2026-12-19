@@ -434,7 +434,9 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
     // Work's apart; the others in a sentence under them.
     app.click("foot-plan local.claude@work");
     see(&mut app, "\nusage popover ");
-    holds(&mut app, "usage-foot ", " | Antigravity is not signed in. Pi runs on its own key.");
+    // The one signed out has a row of its own with Sign In… (0.30).
+    holds(&mut app, "usage-foot ", " | Pi runs on its own key.");
+    holds(&mut app, "button usage-sign-in local.agy ", " | Sign In…");
     let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| {
         let words: Vec<&str> = line.split(' ').collect();
         format!("{}{}", words[1], if line.contains(" pressed") { " pressed" } else { "" })
@@ -445,7 +447,7 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
     // Each window as the page says it, with its pace by the clock.
     let work = windows(&mut app, "usage-window local.claude@work ");
     assert_eq!(work.len(), 3, "{work:?}");
-    assert!(work[0].starts_with("plain pace 0.56 | 5 hours | 90% left | resets in 2 h 48 m"), "{work:?}");
+    assert!(work[0].starts_with("plain pace 0.56 | 5 hours | 90% left | resets "), "{work:?}");
     assert!(work[1].contains(" | Week | 81% left | resets ") && work[2].contains(" | Opus week | 94% left | resets "), "{work:?}");
     let personal = windows(&mut app, "usage-window local.claude ");
     assert!(personal[1].starts_with("low pace ") && personal[1].contains(" | Week | 12% left | "), "{personal:?}");
@@ -459,7 +461,7 @@ fn the_popover_tells_each_account_with_a_reading_and_a_block_opens_the_page_on_t
     // of the five is left to come.
     until(|| windows(&mut app, "agents-window local.codex ").first().is_some_and(|five| five.starts_with("plain pace 0.88") && five.contains(FIVE)));
     app.ask(&format!("clock {}", now + 3600));
-    until(|| windows(&mut app, "agents-window local.codex ").first().is_some_and(|five| five.starts_with("plain pace 0.68") && five.contains(" | resets in 3 h 24 m")));
+    until(|| windows(&mut app, "agents-window local.codex ").first().is_some_and(|five| five.starts_with("plain pace 0.68") && five.contains(" | resets ")));
     // Esc closes it.
     send_key(&mut app, ESCAPE, 0);
     until(|| !app.scene().contains("\nagents page "));
@@ -493,7 +495,7 @@ fn a_reading_two_profiles_share_is_one_chip_and_one_block_and_each_keeps_its_row
     read_lab(&mut app);
     let chips: Vec<String> = lines(&mut app, "foot-plan ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();
     assert_eq!(chips, ["local.claude", "local.claude@work", "local.codex"], "{}", app.scene());
-    reads(&mut app, "foot-plan local.claude@work ", " Work 81%");
+    reads(&mut app, "foot-plan local.claude@work ", " Work 81% left");
     app.click("foot-plan local.claude@work");
     see(&mut app, "\nusage popover ");
     let blocks: Vec<String> = lines(&mut app, "usage-block ").into_iter().map(|line| line.split(' ').nth(1).unwrap_or_default().to_owned()).collect();
@@ -532,7 +534,8 @@ fn a_window_that_tells_no_reset_shows_no_pace_and_one_that_does_shows_it_by_the_
     open_page(&mut app);
     until(|| windows(&mut app, "agents-window local.claude ").len() == 3);
     let shown = windows(&mut app, "agents-window local.claude ");
-    assert!(shown[0].starts_with("plain pace 0.56 | 5 hours | 90% left | resets in 2 h 48 m"), "{shown:?}");
+    // By the clock, as every place says it (0.30).
+    assert!(shown[0].starts_with("plain pace 0.56 | 5 hours | 90% left | resets "), "{shown:?}");
     assert!(shown[1].starts_with("plain pace ") && shown[1].contains(" | Week | 50% left | resets "), "{shown:?}");
     assert_eq!(shown[2], "plain | Opus week | 94% left", "{shown:?}");
     // When its five hours are past, they show none left to come.
@@ -1293,7 +1296,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     // Tab goes through it in the order it is drawn, and Shift-Tab back.
     app.click("agents-field add");
     let mut order = vec![focus_of(&mut app)];
-    for _ in 0..12 {
+    for _ in 0..14 {
         send_key(&mut app, TAB, 0);
         order.push(focus_of(&mut app));
     }
@@ -1309,6 +1312,8 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
         "agents-field new-arguments",
         "agents-field env-name",
         "agents-field env-value",
+        "agents-add-variable local.claude@work",
+        "agents-paste-env local.claude@work",
         "agents-form-cancel local.claude@work",
         "agents-form-add local.claude@work",
     ];
@@ -1322,7 +1327,9 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
         assert!(app.scene().contains("\nagents-form add "), "{}", app.scene());
         assert_eq!(focus_of(&mut app), "agents-form-cancel local.claude@work", "{}", app.scene());
     }
-    // Before the name, the agents.
+    // Before the name, the agents: the form taller since 0.30 by + Add
+    // Variable's line, its top is scrolled back into sight first.
+    wheel_detail(&mut app, 40);
     app.click("agents-field add");
     send_key(&mut app, TAB, 0x20000);
     assert_eq!(focus_of(&mut app), "agents-new-agent local.agy", "{}", app.scene());
@@ -1341,7 +1348,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     let kept = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
     let said: Vec<String> = lines(&mut app, "agents-says local.claude@work ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect();
     let _ = kept;
-    assert!(said.join(" ").contains("Set for every start of this profile. Paste NAME=value or a whole .env file into a name."), "{}", app.scene());
+    assert!(said.join(" ").contains("API keys, base URLs and other settings for every start of this profile."), "{}", app.scene());
     // One filled button in sight: the form's.
     reads(&mut app, "button agents-update-all local ", " plain | Update 1 agent");
     app.ask("commit /nowhere/claude");
@@ -1596,7 +1603,7 @@ fn a_variable_is_typed_in_the_empty_row_with_tab_and_return_and_its_value_is_cor
     reads(&mut app, "agents-hint env-name + ", " | NAME");
     reads(&mut app, "agents-hint env-value + ", " | value");
     let said = lines(&mut app, "agents-says local.claude@work ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect::<Vec<_>>().join(" ");
-    assert!(said.contains("Set for every start of this profile. Paste NAME=value or a whole .env file into a name."), "{said}");
+    assert!(said.contains("API keys, base URLs and other settings for every start of this profile."), "{said}");
     // Typed in the empty row, _ as a Turkish Q keyboard sends it: Tab goes
     // to its value, another empty row stands under it, and while the value
     // is typed it says Return saves.

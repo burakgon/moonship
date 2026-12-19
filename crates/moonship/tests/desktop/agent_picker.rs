@@ -108,7 +108,7 @@ fn choosing_a_profile_its_model_and_effort_with_keys_and_presses() {
     // Each account in the computer's order, and the shell alone after a
     // rule; the one chosen highlighted, with what its plan has left.
     rows_are(&mut app, &["Claude Code", "*Claude Code · Work", "Codex", "Terminal only"]);
-    reads(&mut app, "pick 1 ", " chosen Claude Code · Work | 24%");
+    reads(&mut app, "pick 1 ", " chosen Claude Code · Work | 24% left");
     see(&mut app, "\npicker-left 1 warning\n");
     // Flush with the composer, 6 points under it and as wide: in pixels,
     // two to a point. Its foot has no Agents…: Edit profile… and New

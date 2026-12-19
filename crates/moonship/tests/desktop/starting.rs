@@ -1196,7 +1196,7 @@ fn the_agents_chip_lists_the_profiles_and_starts_one_as_it_is_set_up_with_the_mo
     // Each profile in the agent picker the chip opens, with what its plan
     // has left.
     picker(&mut app);
-    until(|| app.picks().iter().any(|row| row == "Claude Code · Work | 24%"));
+    until(|| app.picks().iter().any(|row| row == "Claude Code · Work | 24% left"));
     assert_eq!(picker_rows(&mut app), ["*Claude Code", "Claude Code · Work", "Codex", "Terminal only"]);
     // Its own model and effort first: it names none.
     app.pick("Claude Code · Work");

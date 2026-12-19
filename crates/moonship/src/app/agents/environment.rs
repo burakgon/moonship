@@ -54,14 +54,15 @@ pub struct Row {
     /// What its value's field was last filled with: the field is changed
     /// only where it says something else since.
     pub filled: String,
-    /// A row being typed is locked until its lock is pressed: its value is
-    /// kept apart once it is set, where its computer locks one.
+    /// A row being typed is locked where its lock is pressed: its value is
+    /// kept apart once it is set, where its computer locks one. The person
+    /// ticks which are secret: none is by its name.
     pub locked: bool,
 }
 
 impl Row {
     fn typed() -> Row {
-        Row { locked: true, ..Row::default() }
+        Row::default()
     }
 
     fn of(name: &str) -> Row {
@@ -270,8 +271,10 @@ impl Agents {
     /// like a key's, its value as it is known begins as an issued key's, or
     /// its computer told it as hidden.
     pub(super) fn secret(&self, name: &str) -> bool {
-        if self.can_lock() {
-            return self.held_locked(name);
+        // A locked one is a key for certain; one in plain text that looks
+        // like one is dotted behind its eye as before, and offered a lock.
+        if self.can_lock() && self.held_locked(name) {
+            return true;
         }
         let told_hidden = self.adding.is_none() && self.values_of_chosen().is_some_and(|values| !values.earlier && values.told.iter().any(|(known, value)| known == name && value.is_none()));
         looks_secret(name) || told_hidden || self.known_value(name).is_some_and(|value| hidden(name, &value))
@@ -287,12 +290,10 @@ impl Agents {
         }
         // Where its computer locks: a locked value typed is dotted once
         // left, one kept is never told; a plain one is shown as it is.
-        if self.can_lock() {
-            return match &row.held {
-                _ if self.is_locked(at) => !row.value.value.is_empty(),
-                Some(name) => self.adding.is_none() && self.known_value(name).is_none() && !self.tells_values(),
-                None => false,
-            };
+        // A locked value typed is dotted once left; one kept is never told,
+        // and where it is kept stands in its empty field.
+        if self.is_locked(at) {
+            return !row.value.value.is_empty();
         }
         // Typed, or refused: what may be a key, by its name or how its
         // value begins, as soon as its field has not the keys.
@@ -308,7 +309,8 @@ impl Agents {
     /// Whether the row `at` has an eye: its name looks like a key's, and its
     /// value can be told. With it, whether it is pressed.
     pub(super) fn eye(&self, at: usize) -> Option<bool> {
-        if self.can_lock() {
+        // A locked value is never told: nothing to show.
+        if self.is_locked(at) {
             return None;
         }
         let name = self.env.get(at)?.held.as_ref()?;
@@ -407,13 +409,10 @@ impl Agents {
         self.focus = Some(Spot::Field(Control::EnvName(field_at(self.empty_row()))));
     }
 
-    /// Whether the empty row at the end is drawn: while it is typed in or
-    /// has the keys, or where there is no variable yet. Else + Add Variable
-    /// brings it.
+    /// Whether the empty row at the end is drawn: always, so that the next
+    /// is typed where it stands; + Add Variable gives it the keys.
     pub(super) fn empty_row_shown(&self) -> bool {
-        let at = self.empty_row();
-        let focused = matches!(self.focus, Some(Spot::Field(Control::EnvName(n) | Control::EnvValue(n))) if usize::from(n) == at);
-        focused || self.env.get(at).is_some_and(|row| !row.empty()) || self.env.iter().all(|row| row.held.is_none())
+        true
     }
 
     /// The row whose field `control` is, and which half.
@@ -519,7 +518,10 @@ impl Agents {
             let body = answer.ok();
             if let Some(body) = &body {
                 values.kept_in = crate::json::parse(body).and_then(|root| text(&root, "keptIn")).filter(|said| !said.is_empty());
-                values.looks = told_all(body).unwrap_or_default().into_iter().filter(|(_, value, hidden)| *hidden && value.is_some()).map(|(name, ..)| name).collect();
+                let root = crate::json::parse(body);
+                let listed = root.as_ref().and_then(|root| array(root, "values")).unwrap_or_default();
+                let secret = |name: &str| listed.iter().any(|v| text(v, "name").as_deref() == Some(name) && flag(body, v, "secret"));
+                values.looks = told_all(body).unwrap_or_default().into_iter().filter(|(name, _, hidden)| *hidden && !secret(name)).map(|(name, ..)| name).collect();
             }
             match body.as_deref().and_then(told_values) {
                 // It did not answer: asked again after a while, as one that

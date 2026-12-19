@@ -870,7 +870,8 @@ impl Agents {
             let button_w = wide(Style::Entry, button, scale) + px(22.);
             let lines = lines_of(&said, Style::Note, value_w - button_w - px(20.), 2, scale);
             for (n, line) in lines.iter().enumerate() {
-                parts.push((Part::Words(line.clone(), Ink::Blocked, Style::Note), Rect { x: value_x + px(10.), y: *y + px(6.) + px(16.) * n as i32, width: value_w - button_w - px(20.), height: px(16.) }));
+                // No failure: in the secondary ink, its button beside it.
+                parts.push((Part::Words(line.clone(), Ink::Secondary, Style::Note), Rect { x: value_x + px(10.), y: *y + px(6.) + px(16.) * n as i32, width: value_w - button_w - px(20.), height: px(16.) }));
             }
             parts.push((Part::Button(Spot::LockKeys, button.to_owned(), Look::Plain), Rect { x: value_x + value_w - button_w, y: *y, width: button_w, height: px(CONTROL) }));
             *y += px(CONTROL).max(px(16.) * lines.len() as i32 + px(8.)) + gap;
@@ -1753,7 +1754,7 @@ impl Agents {
     fn controls(&self, layout: &Layout) -> Vec<Spot> {
         // A variable's eye and × are pressed, not gone through: Tab goes
         // from a name to its value and to the next row's name.
-        let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_))).collect();
+        let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_) | Spot::Lock(_))).collect();
         controls.dedup();
         controls
     }
