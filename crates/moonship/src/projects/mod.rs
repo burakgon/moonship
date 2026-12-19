@@ -90,9 +90,10 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
   conversations                         the conversations of Claude Code, Codex and
                                         Antigravity here, newest first
-  conversations --with WORDS [--in FOLDER]...
+  conversations --with WORDS [--in FOLDER]... [--from N]
                                         those whose messages have WORDS ("two words"
-                                        together), each with the lines that have them
+                                        together), each with the lines that have them;
+                                        read for a few seconds: --from READ for more
   resume AGENT ID [chat]                resume one in its folder, or show its tab
 
 Commands return JSON. Use workspace IDs from list on the same computer.

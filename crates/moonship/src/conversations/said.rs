@@ -12,7 +12,7 @@
 //! there. As T3 Code's thread search (`packages/contracts/src/threadSearch.ts`):
 //! quoted words are found together, as written; others each anywhere in the
 //! conversation, and the messages that have most of them are its hits.
-use super::{Conversation, Elsewhere, places};
+use super::{Conversation, Elsewhere, Place, places};
 use crate::chat::js::J;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
@@ -226,14 +226,20 @@ fn memory() -> MutexGuard<'static, Memory> {
 /// those in `folders` alone if any is named; from the `from`th of the list,
 /// until `until` or until `FOUND` are found.
 pub fn search(others: &[Elsewhere], words: &Words, folders: &[String], from: usize, until: Instant) -> Searched {
+    let homes = places(others);
+    let all = super::list_in(&homes, &mut super::memo());
+    search_in(&homes, all, words, folders, from, until)
+}
+
+/// The same, of these conversations, in these folders of their agents.
+fn search_in(homes: &[Place], all: Vec<Conversation>, words: &Words, folders: &[String], from: usize, until: Instant) -> Searched {
     let within = |folder: &str| folders.is_empty() || folders.iter().any(|here| folder == here || folder.strip_prefix(here.as_str()).is_some_and(|rest| rest.starts_with('/')));
-    let all: Vec<Conversation> = super::list(others).into_iter().filter(|c| within(&c.folder)).collect();
+    let all: Vec<Conversation> = all.into_iter().filter(|c| within(&c.folder)).collect();
     let mut searched = Searched { found: Vec::new(), read: from.min(all.len()), of: all.len() };
     if words.0.is_empty() {
         searched.read = searched.of;
         return searched;
     }
-    let homes = places(others);
     for c in all.into_iter().skip(from) {
         if Instant::now() >= until || searched.found.len() >= FOUND {
             break;
@@ -437,6 +443,48 @@ mod tests {
         assert!(!claude_wanted(br#"{"parentUuid":null,"isSidechain":true,"type":"user"}"#));
         assert!(!claude_wanted(br#"{"type":"file-history-snapshot","snapshot":{}}"#));
         assert!(codex_wanted(br#"{"timestamp":"t","type":"event_msg","payload":{"type":"agent_message""#));
+    }
+
+    #[test]
+    fn what_was_said_is_found_in_each_agents_own_files_and_told_as_other_programs_read_it() {
+        let home = std::env::temp_dir().join(format!("ms-said-homes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        let orbit = home.join("Orbit");
+        let _ = std::fs::create_dir_all(&orbit);
+        let (Ok(home), Ok(orbit)) = (home.canonicalize(), orbit.canonicalize()) else { panic!("no home") };
+        let folder = orbit.to_string_lossy().into_owned();
+        let write = |path: &str, lines: &[String]| {
+            let path = home.join(path);
+            let _ = std::fs::create_dir_all(path.parent().unwrap_or(&home));
+            let _ = std::fs::write(path, lines.join("\n") + "\n");
+        };
+        let named: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let (one, two, three) = ("6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d", "7a2e4d3b-9c5f-4a6b-8d8e-1f2a3b4c5d6e", "8b3f5e4c-ad60-4b7c-9e9f-2a3b4c5d6e7f");
+        let record = |kind: &str, content: &str| format!(r#"{{"parentUuid":null,"isSidechain":false,"type":"{kind}","cwd":{},"sessionId":"x","entrypoint":"cli","message":{{"role":"{kind}","content":{content}}}}}"#, crate::json::quoted(&folder));
+        write(&format!("claude/projects/{named}/{one}.jsonl"), &[record("user", r#""Fix the flaky bridge test""#), record("assistant", r#"[{"type":"text","text":"The socket closes too early."}]"#)]);
+        write(&format!("claude/projects/{named}/{two}.jsonl"), &[record("user", r#""Draw the picker""#)]);
+        write("agy/history.jsonl", &[format!(r#"{{"display":"Why does the socket close?","timestamp":1797000000000,"workspace":{},"conversationId":"{three}"}}"#, crate::json::quoted(&folder))]);
+        let (Some(claude), Some(antigravity)) = (super::super::agent("claude"), super::super::agent("antigravity")) else { panic!("no agents") };
+        let homes: Vec<Place> = vec![(claude, Some(home.join("claude")), String::new()), (antigravity, Some(home.join("agy")), String::new())];
+        let all = super::super::list_in(&homes, &mut super::super::Memo::default());
+        let until = Instant::now() + std::time::Duration::from_secs(10);
+        let found = search_in(&homes, all.clone(), &Words::of("socket"), &[], 0, until);
+        assert_eq!((found.read, found.of), (3, 3));
+        let mut ids: Vec<&str> = found.found.iter().map(|(c, _)| c.id.as_str()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, [one, three]);
+        // As `projects conversations --with` tells it.
+        let (c, hits) = &found.found[0];
+        let told = J::parse(&json(c, false, Some(4), hits)).unwrap_or(J::Null);
+        assert_eq!((told.str("id"), told.num("terminal")), (Some(c.id.as_str()), Some(4.)));
+        let hit = &told.arr("hits")[0];
+        assert!(hit.str("line").is_some_and(|line| line.contains("socket")) && hit.num("at").is_some() && hit.get("you").is_some());
+        assert_eq!(hit.arr("spots")[0].as_arr().len(), 2);
+        // Elsewhere, or past the end of the list: nothing.
+        assert!(search_in(&homes, all.clone(), &Words::of("socket"), &["/elsewhere".into()], 0, until).found.is_empty());
+        let past = search_in(&homes, all, &Words::of("socket"), &[], 3, until);
+        assert_eq!((past.found.len(), past.read, past.of), (0, 3, 3));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
