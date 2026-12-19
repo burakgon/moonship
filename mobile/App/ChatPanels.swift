@@ -116,7 +116,8 @@ struct ChatPanelLook: View {
             row(feed.agentName, told["version"]?.string.map { String(localized: "Version \($0)") } ?? "")
             let account = [told["email"]?.string, told["plan"]?.string].compactMap { $0 }.filter { !$0.isEmpty }
                 .joined(separator: " · ")
-            if let profile = told["profile"]?.string, !profile.isEmpty {
+            // A profile named as its agent is the row above's: its account.
+            if let profile = told["profile"]?.string, !profile.isEmpty, profile != feed.agentName {
                 row(profile, account)
             } else if !account.isEmpty {
                 row(String(localized: "Account"), account)

@@ -6255,6 +6255,35 @@ final class Flows: XCTestCase {
         }
     }
 
+    /// The workspace's menu open with the item `id` in it: a menu that did
+    /// not open at the first tap is asked once more. Nil where it is not
+    /// offered; the menu is put away then.
+    /// A chat scrolled up by a step before is taken to its end.
+    private func toEnd() {
+        let end = app.buttons["chat-to-end"].firstMatch
+        if end.exists && end.isHittable {
+            end.tap()
+            sleep(1)
+        }
+    }
+
+    /// A menu's item is found by its words too: iOS 27 does not always give
+    /// a menu's button its identifier.
+    private func menuItem(_ id: String, _ words: String) -> XCUIElement? {
+        for _ in 0..<2 {
+            sleep(1)
+            button("workspace-menu").tap()
+            let item = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", id, words))
+                .firstMatch
+            if item.waitForExistence(timeout: 4) { return item }
+            print("MENU without \(id)")
+            // Only a menu is put away: a drag would scroll the chat.
+            let beside = app.otherElements["PopoverDismissRegion"].firstMatch
+            if beside.exists { beside.tap() }
+        }
+        return nil
+    }
+
     /// Writes in the chat's field once nothing stands over it; nothing is
     /// typed where the field takes no keyboard.
     @discardableResult private func typeInChat(_ words: String) -> Bool {
@@ -6263,11 +6292,16 @@ final class Flows: XCTestCase {
         // A keyboard left up by a sheet that went is not the field's.
         func focused() -> Bool { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }
         for _ in 0..<3 where !focused() {
+            // A keyboard of something else goes first, then the field is asked.
+            keyboardDown()
             field.tap()
             let deadline = Date().addingTimeInterval(3)
             while !focused() && Date() < deadline { usleep(200_000) }
         }
-        guard focused() else { return false }
+        guard focused() else {
+            print("TYPE not focused for \(words): keyboard \(app.keyboards.firstMatch.exists)")
+            return false
+        }
         field.typeText(words)
         return true
     }
@@ -6314,26 +6348,29 @@ final class Flows: XCTestCase {
                 everything.tap()
                 sleep(2)
                 capture("Chat, everything", fold: false)
-                putAway()
                 button("workspace-menu").tap()
                 if shows.waitForExistence(timeout: 3) {
                     shows.tap()
                     if app.buttons["chat-shows-hide"].firstMatch.waitForExistence(timeout: 3) {
                         app.buttons["chat-shows-hide"].firstMatch.tap()
+                        _ = app.buttons["chat-shows-hide"].firstMatch.waitForNonExistence(timeout: 3)
                     }
                 }
             }
         } else {
             putAway()
         }
-        button("workspace-menu").tap()
-        let about = app.buttons["chat-menu-about"].firstMatch
-        if about.waitForExistence(timeout: 3) {
+        if let about = menuItem("chat-menu-about", "About This Conversation") {
             about.tap()
             sleep(2)
             capture("About this conversation", fold: false)
             putAway()
-        } else {
+        }
+        // Going on with another agent, from the turn that finished.
+        if let other = menuItem("chat-menu-continue", "Continue with Another Agent") {
+            other.tap()
+            sleep(2)
+            capture("Continue with another agent", fold: false)
             putAway()
         }
         // The slash list with the keyboard up, and its panels.
@@ -6357,6 +6394,7 @@ final class Flows: XCTestCase {
         queue("Check the cover screen too")
         let folded = element("chat-queue-folded")
         if folded.waitForExistence(timeout: 10) {
+            toEnd()
             sleep(1)
             capture("Chat, keyboard, one waiting", fold: false)
             measureChat("keyboard up, one waiting")
@@ -6407,15 +6445,17 @@ final class Flows: XCTestCase {
         }
         if let stop = app.buttons.matching(identifier: "chat-stop").allElementsBoundByIndex.first(where: { $0.isHittable }) {
             stop.tap()
-            sleep(2)
+            _ = said("Stopped after").waitForExistence(timeout: 10)
+            sleep(1)
             capture("Chat, stopped", fold: false)
         }
         // A message that begins a turn, to go back to.
         if typeInChat("Measure the inner screen too") { button("chat-send").tap() }
-        sleep(1)
+        _ = said("You said, Measure the inner screen too").waitForExistence(timeout: 10)
         keyboardDown()
+        toEnd()
         let edit = app.buttons["chat-edit-from-here"].firstMatch
-        if edit.waitForExistence(timeout: 10) {
+        if edit.waitForExistence(timeout: 15) {
             edit.tap()
             sleep(1)
             capture("Edit from here?", fold: false)
@@ -6430,16 +6470,6 @@ final class Flows: XCTestCase {
                 sleep(1)
                 keyboardDown()
             }
-        }
-        button("workspace-menu").tap()
-        let other = app.buttons["chat-menu-continue"].firstMatch
-        if other.waitForExistence(timeout: 3) {
-            other.tap()
-            sleep(2)
-            capture("Continue with another agent", fold: false)
-            putAway()
-        } else {
-            putAway()
         }
         showList()
         openPlayed("Plan ran out")
@@ -6460,9 +6490,7 @@ final class Flows: XCTestCase {
         if orbit.waitForExistence(timeout: 5) { orbit.tap() }
         _ = element("workspace-tabs").waitForExistence(timeout: 10)
         sleep(2)
-        button("workspace-menu").tap()
-        let actions = app.buttons["workspace-actions"].firstMatch
-        if actions.waitForExistence(timeout: 6) {
+        if let actions = menuItem("workspace-actions", "Actions") {
             actions.tap()
             sleep(1)
             capture("A project's actions", fold: false)
@@ -6476,9 +6504,8 @@ final class Flows: XCTestCase {
             } else {
                 putAway()
             }
-            button("workspace-menu").tap()
-            if app.buttons["workspace-actions"].firstMatch.waitForExistence(timeout: 4) {
-                app.buttons["workspace-actions"].firstMatch.tap()
+            if let again = menuItem("workspace-actions", "Actions") {
+                again.tap()
                 let tests = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tests'")).firstMatch
                 if tests.waitForExistence(timeout: 3) {
                     tests.tap()
@@ -6488,12 +6515,15 @@ final class Flows: XCTestCase {
                     putAway()
                 }
             }
-        } else {
-            putAway()
         }
-        let pill = app.buttons["changes-pill"].firstMatch
-        if pill.waitForExistence(timeout: 8) {
-            pill.tap()
+        // The inner screen keeps the pill in its side bar too: the one in sight.
+        let pills = app.buttons.matching(identifier: "changes-pill")
+        _ = pills.firstMatch.waitForExistence(timeout: 8)
+        let window = app.windows.firstMatch.frame
+        if let pill = pills.allElementsBoundByIndex.first(where: { $0.isHittable })
+            ?? pills.allElementsBoundByIndex.first(where: { !$0.frame.isEmpty && window.contains($0.frame) })
+        {
+            pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             sleep(3)
             capture("Changes", fold: false)
             putAway()
@@ -6502,7 +6532,9 @@ final class Flows: XCTestCase {
         button("new-workspace").tap()
         let task = element("new-workspace-task")
         if task.waitForExistence(timeout: 6) {
-            task.tap()
+            // The sheet gives its field the keyboard; a tap more would
+            // open the field's own menu over the chips.
+            if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { task.tap() }
             sleep(2)
             capture("New workspace, keyboard", fold: false)
             putAway()

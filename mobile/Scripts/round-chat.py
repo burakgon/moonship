@@ -203,7 +203,9 @@ def transcripts(home, folder):
         ]
         path = os.path.join(where, session + ".jsonl")
         with open(path, "w", encoding="utf-8") as out:
-            out.write("\n".join(json.dumps(line) for line in lines) + "\n")
+            # Written as Claude Code writes them, without spaces: the
+            # computer finds a conversation's folder by `"cwd":"`.
+            out.write("\n".join(json.dumps(line, separators=(",", ":")) for line in lines) + "\n")
         os.utime(path, (now - hours * 3600, now - hours * 3600))
 
 
