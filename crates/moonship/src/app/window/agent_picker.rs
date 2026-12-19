@@ -18,6 +18,29 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// Opens the picker in *choose* for the fallback of the profile `of`
+    /// on `connection`, under the control of its form, on the one it has
+    /// now: what Return or a press takes goes to the Agents page.
+    pub(super) fn pick_fallback(&mut self, view: View, connection: &Connection, under: Rect, of: &str, now: &str) {
+        view.request_frame();
+        let offers = self.offers_of(connection);
+        self.finding = None;
+        self.agent_picker = Some(AgentPicker::choose_fallback(view, connection.clone(), offers, under, of, now));
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// What the picker of a fallback took: the Agents page sets it, and the
+    /// picker goes.
+    fn fallback_chosen(&mut self, view: View, chosen: &Chosen) {
+        let of = self.agent_picker.as_ref().and_then(AgentPicker::fallback_of).map(str::to_owned);
+        self.close_agent_picker(view);
+        if let (Some(of), Some(card)) = (of, &mut self.agents_card) {
+            let tab = card.tab;
+            card.change(tab, &of, crate::app::agents::Change::Fallback(chosen.profile.clone().unwrap_or_default()), &view.waker());
+        }
+    }
+
     /// Opens the picker of "+" under it, on the computer in front and the
     /// profile the project in front was last started with, as its computer
     /// tells; else the one started last from this window. Or puts it away
@@ -187,6 +210,7 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agent_picker(view),
+            Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.fallback_of().is_some()) => self.fallback_chosen(view, &chosen),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
             Outcome::Open(start) => self.start_from_picker(view, start),
             Outcome::Agent(agent) => {

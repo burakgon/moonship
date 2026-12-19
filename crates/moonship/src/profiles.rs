@@ -1228,6 +1228,12 @@ pub const VERSIONS: &str = "agentVersions";
 /// and tells whose sign-in each uses. An earlier one refuses those words.
 pub const SETUP: &str = "profileSetup";
 
+/// What a computer tells with its profiles since 0.29: that it keeps what
+/// carries a profile on, its fallback, whether pickers show it and its
+/// colour, and what a project always starts with. An earlier one refuses
+/// those keys and words.
+pub const CARRY: &str = "profileCarry";
+
 impl Profiles {
     /// What a window or a phone is told of the profiles of `installed`: all
     /// but the values of their environments, which may be keys.
@@ -1255,7 +1261,7 @@ impl Profiles {
             )
         }).collect();
         let problems: Vec<String> = self.problems.iter().map(|(line, problem)| format!(r#"{{"line":{line},"problem":{}}}"#, quoted(problem))).collect();
-        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true}}"#, profiles.join(","), problems.join(","))
+        format!(r#"{{"profiles":[{}],"profileProblems":[{}],"{VERSIONS}":true,"{SETUP}":true,"{CARRY}":true}}"#, profiles.join(","), problems.join(","))
     }
 }
 
@@ -1970,7 +1976,7 @@ mod tests {
         let listed = Profiles::parse(text).json(&[Agent::Claude, Agent::Codex]);
         assert_eq!(
             listed,
-            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true}"#
+            r#"{"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":"","signIn":"claude","usageOf":"claude"},{"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"~/w","arguments":"","environment":["HTTPS_PROXY","ANTHROPIC_API_KEY","NOTE","NOTE"],"model":"","effort":"","signIn":"claude@work","usageOf":"claude@work"},{"id":"codex","agent":"codex","title":"Codex","name":"","program":"","home":"","arguments":"","environment":["CODEX_HOME"],"model":"","effort":"","signIn":"codex","usageOf":"codex"}],"profileProblems":[],"agentVersions":true,"profileSetup":true,"profileCarry":true}"#
         );
         assert!(!listed.contains("sk-1") && !listed.contains("proxy:3128"), "{listed}");
     }
