@@ -47,8 +47,7 @@ impl Viewer {
     }
 
     /// "Make an Issue of This…" of a message or a note: the form of a new
-    /// issue with its words. For the parts that own those to call.
-    #[allow(dead_code)]
+    /// issue with its words (`window/of_message.rs`).
     pub(super) fn make_issue_of(&mut self, view: View, title: String, body: String) {
         self.issues_page = None;
         self.open_issues_page(view, Some((title, body)));

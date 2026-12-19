@@ -27,6 +27,7 @@ mod agent_chosen;
 mod agents_card;
 mod tasks_page;
 mod issues_page;
+mod of_message;
 mod projects_page;
 mod usage_popover;
 mod resuming;
@@ -1701,6 +1702,7 @@ impl Viewer {
                     super::talk::Want::Takeback(ask) => self.takeback(view, ask),
                     super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                     super::talk::Want::Text(path) => self.read_as_text(&path),
+                    super::talk::Want::Message(id, item, at) => self.message_menu(view, id, &item, at),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {

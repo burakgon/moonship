@@ -42,7 +42,7 @@ impl Viewer {
         self.set_aside();
         self.agent_picker = None;
         self.finding = None;
-        let page = match self.pull_pages.iter().position(|page| page.id == id && page.connection.same(&self.connection)) {
+        let mut page = match self.pull_pages.iter().position(|page| page.id == id && page.connection.same(&self.connection)) {
             Some(at) => {
                 let mut page = self.pull_pages.remove(at);
                 page.again(view, number);
@@ -50,6 +50,9 @@ impl Viewer {
             }
             None => PullPage::open(view, self.connection.clone(), id, number, url),
         };
+        // Beside its branch, the issue it works on.
+        let workspace = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == page.id));
+        page.issue = workspace.and_then(|ws| crate::projects::issues::of_workspace(&ws.name, &ws.branch));
         self.pull_page = Some(page);
         self.tell_page_its_agent();
         self.pressed = None;
@@ -187,6 +190,10 @@ impl Viewer {
             Pulled::Tell(text) => {
                 self.close_pull_page(view);
                 self.tell_workspace_agent(view, &id, text);
+            }
+            Pulled::Issue(number) => {
+                self.close_pull_page(view);
+                self.open_issue(view, String::new(), number);
             }
         }
     }
