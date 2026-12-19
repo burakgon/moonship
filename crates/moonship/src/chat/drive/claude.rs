@@ -535,8 +535,8 @@ impl Claude {
         // Claude Code (0.29).
         use super::{access_choice, plan_choice};
         let mut choices = vec![
-            access_choice("default", "ask", "Asks before it edits a file or runs a command, but for commands Claude Code itself takes for harmless"),
-            access_choice("acceptEdits", "edits", "Edits files without asking; asks before commands, but for those Claude Code itself takes for harmless"),
+            access_choice("default", "ask", "Asks before it edits a file or runs a command, except commands Claude Code itself counts as safe"),
+            access_choice("acceptEdits", "edits", "Edits files without asking; asks before commands, except those Claude Code itself counts as safe"),
         ];
         if found.is_none_or(|m| m.flag("supportsAutoMode")) {
             choices.push(access_choice("auto", "auto", "Decides what is safe to do unasked, asks about the rest"));
