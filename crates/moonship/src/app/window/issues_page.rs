@@ -22,6 +22,7 @@ impl Viewer {
         self.agent_picker = None;
         self.agents_card = None;
         self.tasks_page = None;
+        self.pulls_page = None;
         self.finding = None;
         self.screen = None;
         let mut page = IssuesPage::new(self.connection.clone(), computer, projects, workspaces, front.as_deref());

@@ -33,6 +33,7 @@ impl Viewer {
         self.agent_picker = None;
         self.agents_card = None;
         self.issues_page = None;
+        self.pulls_page = None;
         self.finding = None;
         self.screen = None;
         let mut page = TasksPage::new(sections);

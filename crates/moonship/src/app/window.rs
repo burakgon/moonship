@@ -27,6 +27,7 @@ mod agent_chosen;
 mod agents_card;
 mod tasks_page;
 mod issues_page;
+mod pulls_page;
 mod of_message;
 mod projects_page;
 mod usage_popover;
@@ -528,6 +529,9 @@ fn open(
         agents_card: None,
         tasks_page: None,
         issues_page: None,
+        pulls: Default::default(),
+        pulls_page: None,
+        pulls_behind: None,
         projects_page: None,
         usage_popover: None,
         desk: Default::default(),
@@ -1185,6 +1189,12 @@ struct Viewer {
     agents_card: Option<super::agents::Agents>,
     tasks_page: Option<super::tasks_page::TasksPage>,
     issues_page: Option<super::issues_page::IssuesPage>,
+    /// The open pull requests of the computer in front, read now and then
+    /// for the Sidebar's count, and the page of them (0.30).
+    pulls: super::pulls_page::PullList,
+    pulls_page: Option<super::pulls_page::PullsPage>,
+    /// The page of them, set aside while the page of one it opened is up.
+    pulls_behind: Option<super::pulls_page::PullsPage>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
@@ -1748,7 +1758,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -1822,6 +1832,7 @@ impl Viewer {
                 self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
+                self.tend_pulls(view);
                 self.tend_pull_marks(view);
                 self.tend_writer(view);
                 self.tend_workspaces(view);
@@ -1937,7 +1948,7 @@ impl Viewer {
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::PullRequest => self.open_pull_page_in_front(view),
-                        Command::PullRequests => self.search(view, super::finder::Scope::PullRequests),
+                        Command::PullRequests => self.open_pulls_page(view),
                         Command::NewTabCard => self.open_agent_picker(view),
                         Command::ScheduledTasks => self.open_tasks_page(view, None),
                         Command::NewScheduledTask => self.open_tasks_page(view, Some(Default::default())),
@@ -2781,6 +2792,8 @@ impl Viewer {
             self.projects_page = None;
             self.tasks_page = None;
             self.issues_page = None;
+            self.pulls_page = None;
+            self.pulls_behind = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3478,6 +3491,7 @@ impl Viewer {
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_tasks_page());
         rows.push_str(&self.describe_issues_page());
+        rows.push_str(&self.describe_pulls_page());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
         rows.push_str(&self.describe_pull_marks());
@@ -3762,6 +3776,7 @@ impl Viewer {
         self.draw_agents_card(view, &mut over);
         self.draw_tasks_page(view, &mut over);
         self.draw_issues_page(view, &mut over);
+        self.draw_pulls_page(view, &mut over);
         self.draw_actions_page(view, &mut over);
         self.draw_pull_page(view, &mut over);
         self.draw_agent_picker_over_page(view, &mut over);

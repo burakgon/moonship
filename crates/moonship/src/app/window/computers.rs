@@ -981,6 +981,7 @@ impl Viewer {
             || self.agents_card.is_some()
             || self.tasks_page.is_some()
             || self.issues_page.is_some()
+            || self.pulls_page.is_some()
             || self.renaming.is_some()
             || self.changes.is_some()
             || self.computers.is_some()

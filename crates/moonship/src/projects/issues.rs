@@ -10,7 +10,7 @@ use crate::chat::js::J;
 use std::path::Path;
 use std::time::Duration;
 
-pub(super) const NO_REPO: &str = "This project has no GitHub repository among its remotes.";
+pub(crate) const NO_REPO: &str = "This project has no GitHub repository among its remotes.";
 /// The most a list holds, and the comments a view shows.
 pub(super) const FIRST: usize = 50;
 pub(super) const COMMENTS: usize = 40;
@@ -122,6 +122,9 @@ pub(super) fn serve(args: &[&str]) -> Result<String, String> {
             let listing = host(folder)?.list(&filter)?;
             Ok(listing.json().text())
         }
+        // The open pull requests of the project, for the page of them
+        // (0.30): the same repository its issues are of.
+        ["pulls", folder] => super::pull_list::list(folder),
         ["view", folder, number] => {
             let number = number_of(number)?;
             Ok(host(folder)?.view(number)?.json().text())
@@ -267,6 +270,13 @@ fn act(folder: &str, number: &str, act: Act) -> Result<String, String> {
 /// The host of a folder's project: GitHub, for the repository of its
 /// `upstream` remote, else its `origin`'s, else the first on GitHub.
 fn host(folder: &str) -> Result<Box<dyn Issues>, String> {
+    let repo = repository_of(folder)?;
+    Ok(Box::new(super::github_issues::GithubIssues::connect(repo)?))
+}
+
+/// The GitHub repository of a project's folder, by its remotes: upstream,
+/// then origin, then the first that is on GitHub.
+pub(super) fn repository_of(folder: &str) -> Result<String, String> {
     if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
         return Err(format!("{folder} is not a folder on this computer."));
     }
@@ -284,8 +294,7 @@ fn host(folder: &str) -> Result<Box<dyn Issues>, String> {
             Some((name, super::github::repository(url.trim()).ok()?))
         })
         .collect();
-    let repo = ["upstream", "origin"].iter().find_map(|wanted| remotes.iter().find(|(name, _)| name == wanted)).or(remotes.first()).map(|(_, repo)| repo.clone()).ok_or(NO_REPO)?;
-    Ok(Box::new(super::github_issues::GithubIssues::connect(repo)?))
+    ["upstream", "origin"].iter().find_map(|wanted| remotes.iter().find(|(name, _)| name == wanted)).or(remotes.first()).map(|(_, repo)| repo.clone()).ok_or_else(|| NO_REPO.to_owned())
 }
 
 fn number_of(number: &str) -> Result<u64, String> {

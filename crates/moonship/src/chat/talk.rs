@@ -76,6 +76,20 @@ pub fn sender(item: &J) -> Option<String> {
     Some(by.to_owned())
 }
 
+/// The parts of Moonship that give a conversation words of their own (the
+/// pull request watcher's, `moonship chat give --by "Pull requests"`): a
+/// window draws theirs as Moonship's, never as the person's (0.30).
+const PARTS: &[&str] = &["Pull requests"];
+
+/// The part of Moonship that gave these words, where one did.
+pub fn part_of(item: &J) -> Option<&'static str> {
+    if item.str("kind") != Some("user") || item.get("task").is_some() {
+        return None;
+    }
+    let by = item.str("by")?;
+    PARTS.iter().copied().find(|part| *part == by)
+}
+
 /// The note over such a message once it goes: "Pull requests sent this."
 fn sent_by(item: &J) -> Option<String> {
     let who = sender(item)?;

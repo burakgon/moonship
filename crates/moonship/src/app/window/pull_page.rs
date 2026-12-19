@@ -65,6 +65,7 @@ impl Viewer {
             self.pull_pages.insert(0, page);
             self.pull_pages.truncate(KEPT);
         }
+        self.back_to_pulls();
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
         view.request_frame();
@@ -150,7 +151,7 @@ impl Viewer {
     /// Does what the page asked of the window.
     fn pulled(&mut self, view: View, outcome: Pulled) {
         let Some(page) = &self.pull_page else { return };
-        let (id, methods, more, people) = (page.id.clone(), page.methods(), page.more(), page.people());
+        let (id, methods, more, people, anyway) = (page.id.clone(), page.methods(), page.more(), page.people(), page.anyway());
         match outcome {
             Pulled::Stay => {}
             Pulled::Close => self.close_pull_page(view),
@@ -164,8 +165,21 @@ impl Viewer {
             }
             Pulled::Methods(under) => {
                 let mut menu = Menu::new();
-                for (title, holds, word) in methods {
-                    menu.choose(title.to_owned(), holds, Offer::Pull(format!("method:{word}")));
+                // Where something holds the merge back, the methods are how
+                // a merge past it goes, which the last item asks for.
+                if anyway.is_some() && methods.len() > 1 {
+                    menu.heading("Merge Method");
+                }
+                if anyway.is_none() || methods.len() > 1 {
+                    for (title, holds, word) in methods {
+                        menu.choose(title.to_owned(), holds, Offer::Pull(format!("method:{word}")));
+                    }
+                }
+                if let Some(title) = anyway {
+                    if !menu.is_empty() {
+                        menu.rule();
+                    }
+                    menu.add(title, Offer::Pull("merge-anyway".to_owned()));
                 }
                 self.offer_at(view, menu, Some(under));
             }

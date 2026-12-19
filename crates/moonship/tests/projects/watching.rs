@@ -240,10 +240,10 @@ esac
     // Words sent into the turn end it; the watcher's go after it.
     host.ok(&["chat", "send", &terminal, "now go on"]);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !log().contains("turn An update on pull request #12") {
+    while !log().contains("turn Pull request #12: ") {
         assert!(std::time::Instant::now() < end, "{}\n{}", log(), read());
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let log = log();
-    assert!(log.find("steer now now go on").is_some_and(|steer| log.find("turn An update on pull request #12").is_some_and(|turn| steer < turn)), "{log}");
+    assert!(log.find("steer now now go on").is_some_and(|steer| log.find("turn Pull request #12: ").is_some_and(|turn| steer < turn)), "{log}");
 }

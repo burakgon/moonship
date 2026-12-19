@@ -10,6 +10,7 @@ mod github;
 pub(crate) mod issues;
 mod github_issues;
 mod github_pull;
+mod pull_list;
 pub(crate) mod host;
 mod names;
 mod pulls;

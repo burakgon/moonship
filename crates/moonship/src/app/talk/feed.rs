@@ -284,6 +284,10 @@ const LIVE: usize = 5;
 /// A message longer than this, in points, folds to the second; the
 /// person's sooner, an answer only when a newer one is there.
 const LONG_SAID: f64 = 460.;
+/// A card of Moonship's words shows its first lines, and the rest with
+/// Show All.
+const CARD_LONG: f64 = 100.;
+const CARD_FOLDED: f64 = 74.;
 const FOLDED_SAID: f64 = 300.;
 const LONG_TEXT: f64 = 1100.;
 const FOLDED_TEXT: f64 = 620.;
@@ -912,6 +916,25 @@ impl<'a> Builder<'a> {
                 if item.str("state") == "waiting" {
                     return;
                 }
+                // What a part of Moonship gave the agent is Moonship's,
+                // never the person's: a line that says whose it is, and its
+                // words at the left as a card, folded to their first lines.
+                if let Some(part) = crate::chat::part_of(&item.j) {
+                    let verb = format!("Moonship · {part}");
+                    self.push(item, 0, Kind::Step, 28., indent, width - indent, Body::Step { icon: Icon::PullRequest, ink: Ink::Accent, verb, what: String::new(), right: Vec::new(), depth, opens: false, open: false, spins: false, stop: false }, None);
+                    let room = width - indent - 22.;
+                    let laid = self.laid(item, 1, Lay::Markdown(room));
+                    let long = laid.height > CARD_LONG;
+                    let whole = self.opened.whole.contains(&item.id);
+                    let height = if long && !whole { CARD_FOLDED } else { laid.height };
+                    self.push(item, 1, Kind::Text, height, indent + 22., room, Body::Text { laid }, None);
+                    self.laid_by(Lay::Markdown(room));
+                    if long {
+                        let label = if whole { "Show Less" } else { "Show All" }.to_owned();
+                        self.push(item, 7, Kind::Fold, 28., indent + 22., room, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
+                    }
+                    return;
+                }
                 // What was sent with it, over it, to the right as it is.
                 let files = item.j.arr("files");
                 if !files.is_empty() {
@@ -1153,6 +1176,9 @@ impl<'a> Builder<'a> {
                 };
                 self.push(item, 0, Kind::Divider, DIVIDER, 0., width, Body::Divider { label: "Conversation compacted".into(), sizes, running: false }, None);
             }
+            // The note that a part sent a message stands in that message's
+            // own line, as Moonship's.
+            "note" if item.id.strip_suffix("-task").and_then(|of| self.c.get(of)).is_some_and(|of| crate::chat::part_of(&of.j).is_some()) => {}
             "note" => {
                 let room = width - indent - 24.;
                 let laid = self.laid(item, 0, Lay::Note(room));
