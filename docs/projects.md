@@ -422,7 +422,10 @@ moonship projects remove FOLDER
   `clone-stop` ends one and takes away the very folder its Git made, by
   its disk, number and birth, while Git has not ended well; a folder
   there that Git did not make stays, as does one on a disk that tells no
-  birth, and `said` names it. A clone is added as a project only once its
+  birth, and `said` names it; `"left":true` says a folder is at the
+  place of one that did not end. Its row in the App shows it in Finder
+  (on Linux in the file manager), and Try Again asks to remove or rename
+  it first: Moonship takes no such folder away. A clone is added as a project only once its
   file says Git ended well: where that cannot be written, it fails, and
   its folder stays for Add Project…;
   `clone-dismiss` forgets one that ended. The project is added once it is

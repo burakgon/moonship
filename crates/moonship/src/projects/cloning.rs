@@ -77,9 +77,13 @@ impl Job {
     }
 
     /// As a window is told it: no URL, which may hold a login.
+    /// What a list shows of it: `left` where a clone that did not end has
+    /// a folder at its place still, which the person removes or renames
+    /// before it is tried again.
     fn shown_json(&self) -> String {
+        let left = !matches!(self.state.as_str(), "running" | "done") && Path::new(&self.folder).symlink_metadata().is_ok();
         format!(
-            r#"{{"id":{},"address":{},"folder":{},"shown":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{}}}"#,
+            r#"{{"id":{},"address":{},"folder":{},"shown":{},"state":{},"stage":{},"percent":{},"detail":{},"said":{},"workspace":{},"started":{},"left":{left}}}"#,
             quoted(&self.id), quoted(&self.shown), quoted(&self.folder), quoted(&tilde(Path::new(&self.folder))), quoted(&self.state), quoted(&self.stage), self.percent, quoted(&self.detail), quoted(&self.said), quoted(&self.workspace), self.started
         )
     }
