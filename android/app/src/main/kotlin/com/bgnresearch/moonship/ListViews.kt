@@ -187,7 +187,7 @@ private fun ArchivedSheet(fleet: Fleet, dismiss: () -> Unit) {
 internal fun Bell(fleet: Fleet) {
     val able = fleet.saved.filter { it.board.able }
     if (able.isEmpty()) return
-    val unread = able.sumOf { it.board.marks?.unread ?: 0 }
+    val unread = able.sumOf { it.board.unread }
     var open by remember { mutableStateOf(false) }
     val label = t(R.string.bell) + if (unread > 0) ", " + t(R.string.bell_unread, unread) else ""
     Box(Modifier.size(44.dp).clip(CircleShape).clickable(role = Role.Button) { open = true }
@@ -246,14 +246,23 @@ private fun NoticeRow(host: Computer, notice: Notice, named: Boolean, press: () 
         "limit" -> G.Clock3 to ink.warning
         "checks" -> G.GitBranch to ink.muted
         "tasks" -> G.Clock3 to ink.muted
+        // 0.31: a limit that ran out renewed, green; a banked reset about to end, red; both the turning arrow.
+        "renewed" -> G.RotateCw to ink.good
+        "resets" -> G.RotateCw to ink.danger
         else -> G.CircleCheck to ink.good
     }
     Box {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp))
             .combinedClickable(onClick = press, onLongClick = { menu = true }).padding(vertical = 6.dp).testTag("notice-${notice.number}"),
             verticalAlignment = Alignment.Top) {
-            Box(Modifier.padding(top = 2.dp, end = 12.dp)) { Glyph(glyph, tint = tint, size = 17.dp) }
+            // The two kinds of 0.31 say what they are to TalkBack.
+            val kindWords = when (notice.kind) { "renewed" -> t(R.string.notice_renewed); "resets" -> t(R.string.notice_resets); else -> null }
+            Box(Modifier.padding(top = 2.dp, end = 12.dp).then(if (kindWords != null) Modifier.semantics { contentDescription = kindWords } else Modifier)) {
+                Glyph(glyph, tint = tint, size = 17.dp)
+            }
             Column(Modifier.weight(1f)) {
+                // The kind of the two of 0.31 stands over the Core's words, in its colour, as on the iPhone.
+                if (kindWords != null) Text(kindWords, color = tint, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 Text(said(notice.title), color = ink.text, fontSize = 15.sp, fontWeight = if (notice.read) FontWeight.Normal else FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // A pull request's news may be several sentences: each is said on its own.

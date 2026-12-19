@@ -26,6 +26,9 @@ internal class ListBoard(private val host: Computer) {
     val able get() = marks != null && host.interactive
     var notices by mutableStateOf<Notices?>(null)
         private set
+    /** How many notices are unread: the list's own count, of every kind this phone names (0.31), once it was read; else the
+     * Sidebar's, which counts the six kinds of before 0.31. */
+    val unread: Int get() = notices?.unread ?: marks?.unread ?: 0
     private var noticesRead = -1L
     /** Each workspace's pull request: number, state, checks (failing, running, passing, none), conflict. */
     val pulls = mutableStateMapOf<String, JSONObject>()
