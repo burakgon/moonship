@@ -94,6 +94,11 @@ impl Holding {
     pub(super) fn asks(&self) -> bool {
         self.heard.is_some()
     }
+
+    /// Whether a conversation to go on in waits for the chat to be quiet.
+    pub(super) fn waits(&self) -> bool {
+        self.then.is_some()
+    }
 }
 
 /// What the agent's own record of its program in front says, read on a

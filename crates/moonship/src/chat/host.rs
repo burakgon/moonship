@@ -335,8 +335,9 @@ impl Host {
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none()).map(|since| since + self.quiet);
             let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
             // An answer that comes late is looked for now and then, while
-            // its thread asks.
-            let later = self.late.as_ref().filter(|late| late.asks()).map(|_| Instant::now() + Duration::from_millis(250));
+            // its thread asks, and the conversation to go on in while the
+            // turn before still runs: it may end with nothing else to come.
+            let later = self.late.as_ref().filter(|late| late.asks() || late.waits()).map(|_| Instant::now() + Duration::from_millis(250));
             let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake()), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("soon", soon), ("later", later)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
