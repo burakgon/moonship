@@ -563,6 +563,70 @@ pub fn dialog_at(size: (usize, usize), high: i32, scale_: f64) -> Rect {
     Rect { x: (w - width) / 2, y: ((h - height) * 2 / 5).max(px(8.)), width, height }
 }
 
+/// Where an empty pane's state lies in `r`: its icon, its sentence in up
+/// to three lines, and its one button, all in the pane's middle.
+pub struct Empty {
+    pub icon: Rect,
+    pub lines: Vec<(Rect, String)>,
+    pub button: Option<Rect>,
+}
+
+/// The one empty state, laid out in `r`: what `empty` draws, and where its
+/// button is pressed.
+pub fn empty_at(r: Rect, words: &str, button: Option<&str>, scale_: f64) -> Empty {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let room = (r.width - px(48.)).clamp(0, px(380.));
+    let fits = |line: &str| (Style::Quiet.wide(line) * scale_).ceil() as i32 <= room;
+    let mut lines: Vec<String> = Vec::new();
+    for word in words.split(' ') {
+        let full = lines.len() >= 3;
+        match lines.last_mut() {
+            Some(line) if full || fits(&format!("{line} {word}")) => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    let (icon_high, line) = (px(28.), px(19.));
+    let under = if button.is_some() { px(16.) + px(scale::CONTROL_HIGH) } else { 0 };
+    let high = icon_high + px(12.) + line * lines.len() as i32 + under;
+    let mut y = r.y + ((r.height - high) / 2).max(0);
+    let icon = Rect { x: r.x + (r.width - icon_high) / 2, y, width: icon_high, height: icon_high };
+    y += icon_high + px(12.);
+    let x = r.x + (r.width - room) / 2;
+    let lines = lines
+        .into_iter()
+        .map(|text| {
+            let at = Rect { x, y, width: room, height: line };
+            y += line;
+            (at, text)
+        })
+        .collect();
+    let button = button.map(|words| {
+        let w = button_wide(words, false, scale_);
+        Rect { x: r.x + (r.width - w) / 2, y: y + px(16.), width: w, height: px(scale::CONTROL_HIGH) }
+    });
+    Empty { icon, lines, button }
+}
+
+/// An empty pane's one state, in its middle: an icon, one sentence in the
+/// second ink (the danger's only where something failed: no remote or no
+/// agent is none), and at most one button. Gives back where its button is.
+pub fn empty(p: &mut Paint<'_, '_>, r: Rect, icon: Icon, words: &str, failed: bool, button: Option<(&str, State)>, theme: &Theme) -> Option<Rect> {
+    let c = &theme.chrome;
+    let at = empty_at(r, words, button.map(|(words, _)| words), p.scale);
+    p.sized(at.icon, icon, 24., c.tertiary);
+    let ink = if failed { theme.danger() } else { c.secondary };
+    for (line, text) in &at.lines {
+        p.text(*line, text, Style::Quiet, Align::Center, ink);
+    }
+    if let (Some(b), Some((words, state))) = (at.button, button) {
+        self::button(p, b, words, None, Kind::Plain, state, theme);
+    }
+    at.button
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

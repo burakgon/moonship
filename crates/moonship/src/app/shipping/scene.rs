@@ -283,16 +283,19 @@ impl Shipping {
         let Some(state) = &work.state else {
             if let Some((name, version)) = look.older.as_ref().filter(|_| d.away.is_none() && work.unread.is_some()) {
                 let words = format!("{} runs Moonship {version}. Update it to see what changed here.", visible(name));
-                middle(&mut d, area, &words, Some(("Update", Action::Update)));
+                middle(&mut d, area, Icon::Monitor, &words, false, Some(("Update", Action::Update)));
                 return scene;
             }
             let late = || work.late(std::time::Instant::now()).then(|| "Reading changes…".into());
+            // Only a read that failed is said in red.
+            let failed = d.away.is_none() && work.unread.is_some();
+            let icon = if d.away.is_some() { Icon::Monitor } else if failed { Icon::Problem } else { Icon::Branch };
             let words = d.away.clone().or_else(|| work.unread.clone()).or_else(late).unwrap_or_default();
-            middle(&mut d, area, &words, None);
+            middle(&mut d, area, icon, &words, failed, None);
             return scene;
         };
         if !state.git {
-            middle(&mut d, area, "This folder has no Git repository.", None);
+            middle(&mut d, area, Icon::Folder, "This folder has no Git repository.", false, None);
             return scene;
         }
         // Beside the choice between the panel's sides this keeps the room
@@ -323,9 +326,7 @@ impl Shipping {
         let (rows, commits) = (state.files.len(), if writing { None } else { state.commits.as_ref().filter(|own| !own.list.is_empty()) });
         if rows == 0 && commits.is_none() {
             if list.height > d.px(40.) {
-                let rest = Rect { height: list.height - d.px(80.).min(list.height / 3), ..list };
-                d.p.text(rest, "No changes", Style::Quiet, Align::Center, theme.chrome.tertiary);
-                d.say(format_args!("ship empty"), rest, "No changes");
+                middle(&mut d, list, Icon::Check, "No changes since the last commit.", false, None);
             }
             return scene;
         }
@@ -573,25 +574,18 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
 
 /// The one thing there is to say, where everything else would be, and the
 /// one thing to do about it.
-fn middle(d: &mut Draft<'_>, area: Rect, words: &str, then: Option<(&str, Action)>) {
+fn middle(d: &mut Draft<'_>, area: Rect, icon: Icon, words: &str, failed: bool, then: Option<(&str, Action)>) {
     if words.is_empty() {
         return;
     }
-    let room = f64::from(area.width) / d.p.scale - 32.;
-    let lines = wrap(words, room.max(40.), |text| wide(Style::Quiet, text));
-    let line = d.px(18.);
-    let mut y = area.y + (area.height - d.px(80.).min(area.height / 3) - line * lines.len() as i32) / 2;
-    let rect = Rect { y, height: line * lines.len() as i32, ..area };
-    for range in lines {
-        d.p.text(Rect { y, height: line, ..area }, words[range].trim_end(), Style::Quiet, Align::Center, d.theme.chrome.tertiary);
-        y += line;
-    }
-    d.say(format_args!("ship empty"), rect, words);
-    if let Some((label, action)) = then {
-        let width = d.wide(Style::Heading, label) + d.px(28.);
-        let rect = Rect { x: area.x + (area.width - width) / 2, y: y + d.px(14.), width, height: d.px(30.) };
-        let ink = d.face(rect, 9., if d.over(action) { 0xdd } else { 0xff });
-        d.p.text(rect, label, Style::Heading, Align::Center, ink);
+    // The window's one empty state.
+    let at = crate::app::look::empty_at(area, words, then.map(|(label, _)| label), d.p.scale);
+    let state = then.map(|(_, action)| crate::app::look::State::hover(d.over(action)));
+    let button = crate::app::look::empty(&mut d.p, area, icon, words, failed, then.zip(state).map(|((label, _), state)| (label, state)), d.theme);
+    let first = at.lines.first().map_or(area, |(r, _)| *r);
+    let last = at.lines.last().map_or(first, |(r, _)| *r);
+    d.say(format_args!("ship empty"), Rect { height: last.y + last.height - first.y, ..first }, words);
+    if let (Some((label, action)), Some(rect)) = (then, button) {
         d.say(format_args!("ship then"), rect, label);
         d.hit(action, rect);
     }

@@ -109,6 +109,10 @@ pub struct Layout {
     button: Option<Rect>,
     /// Its button cannot be pressed now, as what the card says tells why.
     button_off: bool,
+    /// What an empty list shows as the window's one empty state, its icon,
+    /// where the list is drawn so; and how many rows the card has room for.
+    empty: Option<Icon>,
+    tallest: usize,
     /// How many rows there are, and fit.
     count: usize,
     room: usize,
@@ -168,7 +172,7 @@ impl Picker {
             let width = (Style::Heading.wide(label) * scale) as i32 + px(32.);
             Rect { x: card.x + card.width - px(12.) - width, y: card.y + card.height - px(12.) - px(30.), width, height: px(30.) }
         });
-        Layout { card, field, list, rows, heads: vec![], button, button_off: false, count, room: most, scale }
+        Layout { card, field, list, rows, heads: vec![], button, button_off: false, empty: None, tallest, count, room: most, scale }
     }
 
     fn go(&mut self, to: usize, layout: &Layout) {
@@ -380,8 +384,15 @@ impl Picker {
             p.fill(Rect { x: layout.card.x + layout.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
         }
         if layout.rows.is_empty() {
-            let row = Rect { height: p.px(ROW), ..layout.list };
-            p.text(row, note, Style::Title, Align::Center, c.secondary);
+            match layout.empty {
+                Some(icon) => {
+                    super::look::empty(&mut p, layout.list, icon, note, false, None, theme);
+                }
+                None => {
+                    let row = Rect { height: p.px(ROW), ..layout.list };
+                    p.text(row, note, Style::Title, Align::Center, c.secondary);
+                }
+            }
         }
         if let (Some(r), Some(label)) = (layout.button, button) {
             let x = layout.card.x + p.px(18.);
@@ -417,6 +428,22 @@ impl Picker {
 impl Layout {
     pub fn with_heads(mut self, heads: Vec<usize>) -> Self {
         self.heads = heads;
+        self
+    }
+
+    /// With no row found, the window's one empty state with `icon` in
+    /// place of the line that says so: the list three rows high for it,
+    /// where the card has room for them.
+    pub fn with_empty(mut self, icon: Icon) -> Self {
+        if self.rows.is_empty() && self.tallest >= 3 {
+            let grow = (ROW * 2. * self.scale).round() as i32;
+            self.list.height += grow;
+            self.card.height += grow;
+            if let Some(button) = &mut self.button {
+                button.y += grow;
+            }
+            self.empty = Some(icon);
+        }
         self
     }
 

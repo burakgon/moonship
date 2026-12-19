@@ -686,7 +686,8 @@ impl Finder {
         let heads = self.rows.iter().enumerate().filter(|(_, row)| matches!(row, Row::Head(_))).map(|(at, _)| at).collect();
         // A foot for what it can find, or for where it looks.
         let foot = matches!(self.scope, Scope::Everything | Scope::Conversations).then_some("");
-        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), foot).with_heads(heads)
+        // Nothing found is said as the window's one empty state.
+        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), foot).with_heads(heads).with_empty(Icon::Search)
     }
 
     /// Whether a key pressed does this here, as the table of each place's

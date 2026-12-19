@@ -878,27 +878,20 @@ impl Explorer {
             .and_then(|f| Path::new(f).file_name()?.to_str())
             .unwrap_or("Files");
         p.text(layout.title, name, Style::Title, Align::Start, c.label);
+        // The window's one empty state: red only where the folder could not
+        // be read.
         if self.rows.is_empty() && self.manage.naming_at(0).is_none() {
-            let label = if let Some(error) = self.error {
-                error.short()
+            let (icon, label, failed) = if let Some(error) = self.error {
+                (Icon::Problem, error.short(), true)
             } else if self.pending.is_some() {
-                "Loading files…"
+                (Icon::Folder, "Loading files…", false)
             } else if self.source.is_none() {
-                "Select a terminal to see files"
+                (Icon::Prompt, "Select a Terminal to see its files.", false)
             } else {
-                "No files in this folder"
+                (Icon::Folder, "No files in this folder.", false)
             };
-            p.text(
-                Rect {
-                    y: layout.list.y + px(8.),
-                    height: px(22.),
-                    ..layout.list
-                },
-                label,
-                Style::Message,
-                Align::Center,
-                c.secondary,
-            );
+            let room = Rect { height: (layout.list.height * 2 / 3).max(px(120.)).min(layout.list.height), ..layout.list };
+            crate::app::look::empty(&mut p, room, icon, label, failed, None, theme);
         }
         // Folders with a change inside get a dot, as the letters of a file.
         let mut changed: HashSet<&str> = HashSet::new();
