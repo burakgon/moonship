@@ -236,7 +236,7 @@ impl Viewer {
             Button::Add | Button::More | Button::PageMenu(_) => return,
             Button::Run => return self.run_button(view),
             Button::OpenIn => return self.open_in_button(view),
-            Button::Actions | Button::Editors => return,
+            Button::Actions | Button::Editors | Button::Folded => return,
         };
         self.handle(view, Event::Command(command as isize));
     }

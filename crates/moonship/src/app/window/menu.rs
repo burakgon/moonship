@@ -370,6 +370,7 @@ impl Viewer {
             Button::PageMenu(key) => return self.page_menu(view, key),
             Button::Actions => return self.actions_menu(view),
             Button::Editors => return self.open_in_menu(view),
+            Button::Folded => return self.folded_menu(view),
             _ => return false,
         }
         let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
@@ -430,6 +431,7 @@ impl Viewer {
                 },
                 Some(Button::Run) => return self.actions_menu(view),
                 Some(Button::OpenIn) => return self.open_in_menu(view),
+                Some(Button::Folded) => return self.folded_menu(view),
                 Some(button) => return self.press_menu(view, button),
                 None => return false,
             },

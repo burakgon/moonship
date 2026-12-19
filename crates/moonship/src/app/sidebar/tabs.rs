@@ -527,7 +527,7 @@ impl Bar {
                 self.pill_marks(r, theme, marks);
                 continue;
             }
-            if matches!(button, Button::Run | Button::Actions | Button::OpenIn | Button::Editors) {
+            if matches!(button, Button::Run | Button::Actions | Button::OpenIn | Button::Editors | Button::Folded) {
                 self.action_marks(button, r, theme, marks);
                 continue;
             }
@@ -581,7 +581,7 @@ impl Bar {
                 let words = match button {
                     Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
-                    Button::Run | Button::OpenIn => self.action_words(*button),
+                    Button::Run | Button::OpenIn | Button::Folded => self.action_words(*button),
                     _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };

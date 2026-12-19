@@ -271,9 +271,37 @@ impl Viewer {
     /// failure to hand to the agent; Stop and Restart of those that run;
     /// and Edit Actions.
     pub(super) fn actions_menu(&mut self, view: View) -> bool {
+        let mut menu = Menu::new();
+        if !self.action_items(&mut menu) {
+            return false;
+        }
+        let under = self.actions_place(Button::Actions);
+        self.offer_at(view, menu, Some(under));
+        true
+    }
+
+    /// The one button both fold into in a narrow window: the actions'
+    /// menu, then Open In's.
+    pub(super) fn folded_menu(&mut self, view: View) -> bool {
+        let mut menu = Menu::new();
+        self.action_items(&mut menu);
+        if let Some(target) = self.front_target() {
+            menu.rule();
+            self.editor_items(&mut menu, target);
+        }
+        if menu.is_empty() {
+            return false;
+        }
+        let under = self.actions_place(Button::Folded);
+        self.offer_at(view, menu, Some(under));
+        true
+    }
+
+    /// The items of the caret's menu, where the workspace in front has
+    /// actions.
+    fn action_items(&self, menu: &mut Menu) -> bool {
         let Some(bar) = &self.bar else { return false };
         let Some((ws, actions)) = bar.front_actions() else { return false };
-        let mut menu = Menu::new();
         let button = actions.button().map(|a| a.id.clone());
         let mut running = vec![];
         let mut failed = None;
@@ -305,8 +333,6 @@ impl Viewer {
         }
         menu.rule();
         menu.add("Edit Actions…", Offer::Act(Act::Edit(None)));
-        let under = self.actions_place(Button::Actions);
-        self.offer_at(view, menu, Some(under));
         true
     }
 

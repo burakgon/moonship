@@ -1,7 +1,9 @@
 //! The two quiet controls at the end of the strip: the project's action
 //! used last, with a caret for the others, and Open In, with the editor
-//! used last and a caret for the rest. In a narrow window they keep their
-//! icons, then step away before a tab would.
+//! used last and a caret for the rest. As the strip narrows they give up
+//! their names and keep their icons; where even those would leave a tab no
+//! room, both fold into one button with both menus, which still tells how
+//! the action stands.
 use super::*;
 use crate::app::actions::{Action, Actions, State};
 use crate::app::projects::Workspace;
@@ -11,10 +13,12 @@ const STYLE: Style = Style::Message;
 /// The room of a caret, and around an icon and a name.
 const CARET: f64 = 18.0;
 const PAD: f64 = 8.0;
-/// What the tabs keep before the controls say their names, and before they
-/// show at all.
-const NAMED: f64 = 560.0;
-const SHOWN: f64 = 460.0;
+/// What the tabs keep before the controls say their names: two or three
+/// tabs that can be read, as before Chat and Terminal are named.
+const NAMED: f64 = 320.0;
+/// The least the tabs keep beside the controls' icons: one tab, the button
+/// with the others and the one that adds one.
+const ONE_TAB: f64 = 84.0 + 4.0 + 2.0 * (size::TAB + 4.0);
 
 impl Bar {
     /// The workspace in front, and its project's actions where its
@@ -54,23 +58,31 @@ impl Bar {
         let px = |n: f64| self.px(n);
         let side = px(size::TAB);
         let room = end - x;
-        if room < px(SHOWN) {
-            return end;
-        }
-        let named = room >= px(NAMED);
         let caret = px(CARET);
         let rect = |x: i32, width: i32| Rect { x, y, width, height: side };
+        let action = self.front_actions().map(|_| self.button_action().map_or(ADD, |(action, _)| action.name.as_str()));
+        let shown = [action, self.editor];
+        if shown.iter().all(Option::is_none) {
+            return end;
+        }
+        let named_wide = |name: &str| px(PAD + 16. + 6.) + self.wide(STYLE, name) + px(4.);
+        let wide = |named: bool| shown.iter().flatten().map(|name| (if named { named_wide(name) } else { side }) + caret + px(6.)).sum::<i32>();
+        let named = room - wide(true) >= px(NAMED);
+        if !named && room - wide(false) < px(ONE_TAB) {
+            end -= side;
+            strip.actions.push((Button::Folded, rect(end, side)));
+            return end - px(6.);
+        }
         if let Some(name) = self.editor {
-            let main = if named { px(PAD + 16. + 6.) + self.wide(STYLE, name) + px(4.) } else { side };
+            let main = if named { named_wide(name) } else { side };
             end -= caret;
             strip.actions.push((Button::Editors, rect(end, caret)));
             end -= main;
             strip.actions.push((Button::OpenIn, rect(end, main)));
             end -= px(6.);
         }
-        if self.front_actions().is_some() {
-            let name = self.button_action().map_or(ADD, |(action, _)| action.name.as_str());
-            let main = if named { px(PAD + 16. + 6.) + self.wide(STYLE, name) + px(4.) } else { side };
+        if let Some(name) = action {
+            let main = if named { named_wide(name) } else { side };
             end -= caret;
             strip.actions.push((Button::Actions, rect(end, caret)));
             end -= main;
@@ -89,7 +101,7 @@ impl Bar {
 
     /// Whether a running action's arc turns.
     pub(super) fn actions_turn(&self) -> bool {
-        self.tabs.actions.iter().any(|(button, _)| *button == Button::Run) && self.button_action().is_some_and(|(_, state)| state.running())
+        self.tabs.actions.iter().any(|(button, _)| matches!(button, Button::Run | Button::Folded)) && self.button_action().is_some_and(|(_, state)| state.running())
     }
 
     /// One of them, with its caret drawn as one control: a face where the
@@ -131,6 +143,14 @@ impl Bar {
                     p.text(Rect { x, width: r.x + r.width - x, ..r }, name, STYLE, Align::Start, if state.running() { c.label } else { ink });
                 }
             }
+            Button::Folded => {
+                let (icon, tone) = match self.button_action().map(|(_, state)| state) {
+                    Some(State::Running(_)) => (Icon::Spinner(self.spin), Some(c.status[1])),
+                    Some(State::Failed(..)) => (Icon::Problem, Some(c.status[4])),
+                    _ => (Icon::More, None),
+                };
+                p.sized(r, icon, if matches!(icon, Icon::Spinner(_)) { 14. } else { 15. }, tone.unwrap_or(ink));
+            }
             Button::OpenIn => {
                 let named = r.width > r.height;
                 let at = if named { Rect { x: r.x + p.px(PAD), width: p.px(16.), ..r } } else { r };
@@ -153,6 +173,7 @@ impl Bar {
                 None => format!(" {ADD}"),
             },
             Button::OpenIn => self.editor.map(|name| format!(" {name}")).unwrap_or_default(),
+            Button::Folded => self.button_action().map(|(action, state)| format!(" {} {}", action.name, state.words())).unwrap_or_default(),
             _ => String::new(),
         }
     }
@@ -171,6 +192,13 @@ impl Bar {
             Button::Actions => Some("Other actions, and Edit Actions…".into()),
             Button::OpenIn => self.editor.map(|name| if linux { format!("Open in {name} (Ctrl+Alt+Shift+O)") } else { format!("Open in {name} (⌥⌘O)") }),
             Button::Editors => Some("Open in another editor".into()),
+            Button::Folded => Some(match self.button_action() {
+                Some((action, State::Running(_))) => format!("{} runs · Actions and Open In", action.name),
+                Some((action, State::Failed(_, code))) => format!("{} ended with {code} · Actions and Open In", action.name),
+                Some((action, _)) if linux => format!("Run {} (Ctrl+Shift+R) · Actions and Open In", action.name),
+                Some((action, _)) => format!("Run {} (⌘R) · Actions and Open In", action.name),
+                None => "Actions and Open In".into(),
+            }),
             _ => None,
         }
     }

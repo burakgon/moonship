@@ -86,6 +86,9 @@ pub enum Button {
     /// Open In: the editor used last, and the caret for the others.
     OpenIn,
     Editors,
+    /// Both of them in one, where even their icons would leave a tab no
+    /// room: how the action stands on it, both menus in its one.
+    Folded,
 }
 
 impl Button {
@@ -106,6 +109,7 @@ impl Button {
             Button::Run => Icon::Play,
             Button::OpenIn => Icon::OpenOut,
             Button::Actions | Button::Editors => Icon::Down,
+            Button::Folded => Icon::More,
         }
     }
 
@@ -128,6 +132,7 @@ impl Button {
             Button::Actions => "actions.menu".into(),
             Button::OpenIn => "actions.open-in".into(),
             Button::Editors => "actions.editors".into(),
+            Button::Folded => "actions.folded".into(),
         }
     }
 
@@ -154,6 +159,7 @@ impl Button {
             Button::OpenFolder => "Open a project folder",
             Button::Run | Button::Actions => "Run an action of this project",
             Button::OpenIn | Button::Editors => "Open in an editor",
+            Button::Folded => "Actions and Open In",
         }
     }
 }
