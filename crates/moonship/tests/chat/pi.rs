@@ -21,6 +21,43 @@ fn pi_chat(ms: &Moonship) -> Client {
     client
 }
 
+/// A new conversation begun by hand in Pi's own program, as /new begins one,
+/// is the chat's once it comes back: shown from its start after a note, and
+/// the next message goes on in it.
+#[test]
+fn a_conversation_begun_anew_in_its_terminal_is_the_chats_once_it_comes_back() {
+    let ms = agents();
+    // Pi in RPC mode for the chat, and its own program in the Terminal.
+    write_program(&ms.dir.join("bin/pi-rpc"), include_str!("pi.pl").as_bytes());
+    write_program(&ms.dir.join("bin/pi-own"), include_str!("pi-tui.pl").as_bytes());
+    let pi = "#!/bin/sh\nat=$(dirname \"$0\")\ncase \" $* \" in *' --mode '*) exec \"$at/pi-rpc\" \"$@\";; *' --session-id '*) exec \"$at/pi-own\" \"$@\";; esac\nexec \"$at/pi-rpc\" \"$@\"\n";
+    let exe = ms.dir.join("moonship");
+    write_program(&ms.dir.join("bin/pi"), pi.as_bytes());
+    let id = ms.open(&[exe.to_str().unwrap(), "chat", "--agent", "pi"]);
+    let (mut client, first) = Client::hello(&ms, &id, r#"{"hello":1,"app":"test","last":40}"#);
+    if !first.iter().any(|l| l.contains(r#""shown":"Neon""#)) {
+        client.until(|l| l.contains(r#""shown":"Neon""#));
+    }
+    send(&mut client, "first in the chat");
+    quiet(&mut client);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("a new conversation")));
+    ms.ok(&["write", &id, "said in the new one\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("You said: said in the new one")));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    let back = client.until(|l| l.contains(r#""text":"You said: said in the new one""#)).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal."), "{back}");
+    // Its id, as the file Pi began for it is named.
+    let sessions = std::fs::read_dir(ms.dir.join("home/.pi/agent/sessions")).unwrap().flatten().flat_map(|dir| std::fs::read_dir(dir.path()).into_iter().flatten().flatten());
+    let new = sessions.filter_map(|file| file.file_name().to_str()?.strip_prefix("2026-12-19T09-10-00-000Z_")?.strip_suffix(".jsonl").map(str::to_owned)).next().unwrap();
+    send(&mut client, "on in the chat");
+    quiet(&mut client);
+    let started = log(&ms).lines().rev().find(|l| l.contains("--mode rpc")).unwrap_or_default().to_owned();
+    assert!(started.contains(&format!("--session-id {new}")), "{started}");
+}
+
 #[test]
 fn pi_streams_its_turn_offers_its_own_models_and_a_stop_gives_back_what_waited_in_its_queue() {
     let ms = agents();

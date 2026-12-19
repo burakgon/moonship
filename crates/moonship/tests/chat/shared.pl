@@ -40,6 +40,8 @@ my ($count, $asked, @later, @clients, %threads, $thread, %asks, $listener) = (0,
 my ($typed, $old, $planned, $here, $next, %locks) = ('', 0, 0, 1);
 # The conversation a program in a Terminal that joined the server began there.
 my $there;
+# Told /new in a Terminal joined at the server: what is said next begins another.
+my $anew = 0;
 
 sub ms { int(Time::HiRes::time() * 1000) }
 sub after { push @later, [Time::HiRes::time() + $_[0], $_[1]]; @later = sort { $a->[0] <=> $b->[0] } @later }
@@ -386,6 +388,17 @@ sub line {
         if ($line eq '/rewind' && open my $file, '>', "$home/stand-in-rewind") { print $file $ARGV[-1]; close $file; return shown('rewinding') }
         # Called something else there: the server tells its other clients in a moment.
         if ($line =~ m{^/rename (.+)} && open my $file, '>', "$home/stand-in-name") { my $name = $1; name({ id => $ARGV[-1] }, $name); print $file "$ARGV[-1]\n$name"; close $file; status('idle'); return shown('renamed') }
+        # A new conversation, as /new begins one there: it begins at the
+        # server with what is said next, and the Terminal is told of it.
+        if ($line eq '/new') { report('clear=1'); $anew = 1; status('idle'); return shown('a new conversation') }
+        if ($anew && open my $file, '>', "$home/stand-in-begin.new") {
+            $anew = 0;
+            my $new = uuid();
+            print $file getcwd() . "\n$new\n$line"; close $file; rename "$home/stand-in-begin.new", "$home/stand-in-begin";
+            @ARGV = ('resume', $new);
+            tells({ id => $new });
+            return shown("typed: $line");
+        }
         # In the conversation it began there, or goes on with, said there.
         my $id = grep({ $_ eq 'resume' } @ARGV) ? $ARGV[-1] : '';
         if (open my $file, '>', "$home/stand-in-say.new") { print $file "$id\n$line"; close $file; rename "$home/stand-in-say.new", "$home/stand-in-say" }
@@ -514,12 +527,13 @@ while (1) {
         if (my $t = $threads{$id}) { $t->{name} = $t->{called} = $name; note($t, 'thread/name/updated', threadName => $name) }
     }
     if ($daemon && open my $file, '<', "$home/stand-in-begin") {
-        chomp(my $cwd = <$file> // '');
+        chomp(my ($cwd, $id, $said) = <$file>);
         close $file;
         unlink "$home/stand-in-begin";
-        $next = uuid();
-        $there = begun(undef, cwd => $cwd);
+        $next = $id || uuid();
+        $there = begun(undef, cwd => $cwd // '');
         note($there, 'thread/started', thread => thread_of($there));
+        begins($there, [{ type => 'text', text => $said }], undef) if defined $said && $said ne '';
     }
     if ($daemon && open my $file, '<', "$home/stand-in-say") {
         chomp(my ($id, $line) = <$file>);

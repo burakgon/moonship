@@ -377,6 +377,37 @@ fn a_conversation_its_terminal_begins_before_the_first_message_is_the_chats() {
     assert_eq!(shown(&ms, &id).matches(r#""text":"typed there""#).count(), 1);
 }
 
+/// A new conversation begun by hand in Codex's own program, as /new begins
+/// one, is the chat's once it comes back: shown from its start after a note,
+/// and the next message goes on in it.
+#[test]
+fn a_conversation_begun_anew_in_its_terminal_is_the_chats_once_it_comes_back() {
+    let ms = agents();
+    stand_in(&ms);
+    let (id, mut client, first) = chat(&ms, &[]);
+    state(&mut client, &first, r#""shown":"GPT-6.3-Astra""#);
+    send(&mut client, "first in the chat");
+    assert!(turn(&mut client, "done").contains("You said: first in the chat"));
+    let before = thread(&ms);
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {before}"))));
+    ms.ok(&["write", &id, "/new\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("a new conversation")));
+    ms.ok(&["write", &id, "typed in the new one\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("typed: typed in the new one")));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    let back = client.until(|l| l.contains("You said: typed in the new one")).join("\n");
+    assert!(back.contains("A new conversation began in the Terminal."), "{back}");
+    send(&mut client, "from the chat");
+    assert!(turn(&mut client, "done").contains("You said: from the chat"));
+    let after = thread(&ms);
+    assert_ne!(after, before);
+    // The chat holds it under its id.
+    let chats = std::fs::read_dir(ms.dir.join("home/.local/state/moonship/chats")).unwrap();
+    let held = chats.flatten().any(|file| std::fs::read_to_string(file.path()).unwrap_or_default().contains(&format!(r#"{{"session":"{after}"}}"#)));
+    assert!(held, "no chat holds {after}");
+}
+
 /// Taken back in its Terminal, a message is gone from the chat with all that
 /// came of it, also after the chat was closed and opened again, and the
 /// chat goes on in the same conversation.
