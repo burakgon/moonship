@@ -471,7 +471,8 @@ struct Way {
 
 /// What stands over the way a phone reaches this computer.
 fn way_caption() -> String {
-    format!("The phone reaches {} over", if cfg!(target_os = "linux") { "this computer" } else { "this Mac" }).to_uppercase()
+    // Nothing is in capitals but a key cap.
+    format!("The phone reaches {} over", if cfg!(target_os = "linux") { "this computer" } else { "this Mac" })
 }
 
 impl Layout {
@@ -941,7 +942,13 @@ impl Computers {
                 Outcome::Stay
             }
             Event::Mouse(mouse) => {
+                let was = matches!(self.hover, Some(Spot::More(_)));
                 let outcome = self.mouse(mouse, &rows, &layout, scale, machines);
+                // A button of a sign alone says what it is.
+                let more = matches!(self.hover, Some(Spot::More(_)));
+                if more != was {
+                    view.tool_tip(more.then_some("More for This Computer"));
+                }
                 let over = layout.list.contains(mouse.x, mouse.y).then(|| layout.rows.iter().position(|r| r.contains(mouse.x, mouse.y))).flatten();
                 self.pointed = over.filter(|_| listed && matches!(self.face, Face::List));
                 outcome
@@ -1279,7 +1286,7 @@ impl Computers {
         if let Some(r) = layout.title {
             p.text(r, &title, Style::Dialog, Align::Start, c.label);
             if matches!(self.face, Face::List) {
-                p.text(r, "Esc", Style::Message, Align::End, c.tertiary);
+                super::look::caps(&mut p, r.x + r.width, r.y + r.height / 2, &["Esc"], theme);
             }
         }
         let mut caret = None;
@@ -1350,21 +1357,18 @@ impl Computers {
             p.text(text, &Self::status(machine), Style::Note, Align::Start, ink);
             if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.choice()) {
                 let spot = Spot::Button(name.clone());
-                if self.focus.as_ref() == Some(&spot) {
-                    ring(p, b, 8., theme);
-                }
-                p.fill(b, 8., tint(c.label, if self.lit(&spot) { 0x20 } else { 0x12 }));
-                p.text(b, label, Style::Tab, Align::Center, c.label);
+                let state = super::look::State::hover(self.lit(&spot)).focused(self.focus.as_ref() == Some(&spot));
+                super::look::button(p, b, label, None, super::look::Kind::Plain, state, theme);
             }
             if let Some(m) = layout.rect(&Spot::More(name.clone())) {
                 let spot = Spot::More(name.clone());
                 if self.focus.as_ref() == Some(&spot) {
-                    ring(p, m, 8., theme);
+                    super::look::ring(p, m, crate::app::theme::scale::CONTROL, theme);
                 }
                 if self.lit(&spot) {
-                    p.fill(m, 8., tint(c.label, 0x12));
+                    p.fill(m, crate::app::theme::scale::CONTROL, theme.over());
                 }
-                p.sized(m, Icon::More, 16., c.secondary);
+                p.sized(m, Icon::More, 16., if self.lit(&spot) { c.label } else { c.secondary });
             }
         }
         p.marks.push(Mark::Clip(None));
@@ -1385,18 +1389,9 @@ impl Computers {
     /// A button of the card's foot: the main one in the label's color.
     #[allow(clippy::too_many_arguments)]
     fn button(&self, p: &mut Paint<'_, '_>, r: Rect, spot: &Spot, label: &str, main: bool, off: bool, theme: &Theme) {
-        let c = &theme.chrome;
-        if self.focus.as_ref() == Some(spot) {
-            ring(p, r, 9., theme);
-        }
-        let lit = self.lit(spot) && !off;
-        if main {
-            p.fill(r, 9., tint(c.label, if off { 0x50 } else if lit { 0xdd } else { 0xff }));
-            p.text(r, label, Style::Heading, Align::Center, c.card);
-        } else {
-            p.fill(r, 9., tint(c.label, if lit { 0x20 } else { 0x12 }));
-            p.text(r, label, Style::Tab, Align::Center, c.label);
-        }
+        use super::look::{Kind, State};
+        let state = State { hover: self.lit(spot) && !off, pressed: false, off, focus: self.focus.as_ref() == Some(spot) };
+        super::look::button(p, r, label, None, if main { Kind::Primary } else { Kind::Plain }, state, theme);
     }
 
     fn draw_form(&self, form: &Form, machines: &[Machine], layout: &Layout, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
@@ -1406,18 +1401,19 @@ impl Computers {
         for field in [Spot::Address, Spot::Name] {
             let Some(r) = layout.rect(&field) else { continue };
             let fixed = field == Spot::Name && form.editing.is_some();
-            p.fill(r, 10., tint(c.label, if fixed { 0x0a } else { 0x12 }));
+            let focused = self.focus.as_ref() == Some(&field);
+            super::look::field(p, r, super::look::State::REST.focused(focused).off(fixed), theme);
             let room = self.text_room(&field, r, scale);
             let text = if field == Spot::Address { &form.address } else { &form.name };
             // Its caption over it, which stays while it is typed in.
             if layout.captions {
-                p.text(caption_of(r, scale), &if field == Spot::Address { ADDRESS } else { NAME }.to_uppercase(), Style::Caption, Align::Start, c.tertiary);
+                // A field's label as it is written, in the secondary ink.
+                p.text(caption_of(r, scale), if field == Spot::Address { ADDRESS } else { NAME }, Style::Caption, Align::Start, c.secondary);
             }
             if fixed {
                 p.text(room, &visible(&text.value), Style::Body, Align::Start, c.secondary);
                 continue;
             }
-            let focused = self.focus.as_ref() == Some(&field);
             let hint = if field == Spot::Address { ADDRESS_EXAMPLE } else { "" };
             if let Some(at) = text.paint_in(Style::Body, p, theme, room, focused, hint) {
                 caret = Some(at);
@@ -1446,7 +1442,7 @@ impl Computers {
         }
         let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
         if let Some(way) = &layout.way {
-            p.text(way.caption, &way_caption(), Style::Caption, Align::Start, c.tertiary);
+            p.text(way.caption, &way_caption(), Style::Caption, Align::Start, c.secondary);
             if let Some(r) = way.name {
                 p.text(r, label, Style::Tab, Align::Start, c.label);
             }
@@ -1519,7 +1515,7 @@ impl Computers {
                         _ => "",
                     };
                     if layout.captions {
-                        let _ = writeln!(out, "computers-caption {word} {} {}", caption_of(r, scale), if spot == Spot::Address { ADDRESS } else { NAME }.to_uppercase());
+                        let _ = writeln!(out, "computers-caption {word} {} {}", caption_of(r, scale), if spot == Spot::Address { ADDRESS } else { NAME });
                     }
                     let _ = writeln!(out, "computers-field {word} {r}{how}{}{} text {}", focus(&spot), field.describe(), visible(&field.value));
                     if spot == Spot::Address && field.value.is_empty() && field.composing.is_empty() {
@@ -1715,7 +1711,7 @@ mod tests {
         let said: Vec<&str> = layout.lines.iter().map(|(line, _)| line.as_str()).collect();
         assert_eq!(said.join(" "), "Moonship signs in with your own SSH; your keys stay where they are. If Moonship is not on that computer yet, it asks before it installs it there.");
         let described = card.describe(&machines, (1280, 800), 1.);
-        assert!(described.contains(&format!("\ncomputers-caption address {over_address} SSH ADDRESS\n")) && described.contains(&format!("\ncomputers-caption name {over_name} NAME IN THE LIST\n")), "{described}");
+        assert!(described.contains(&format!("\ncomputers-caption address {over_address} SSH address\n")) && described.contains(&format!("\ncomputers-caption name {over_name} Name in the list\n")), "{described}");
         assert!(described.contains(" dev@studio.local, or a name from ~/.ssh/config\n"), "{described}");
         // Edit keeps that saving connects it again.
         card.edit(&machines[0]);

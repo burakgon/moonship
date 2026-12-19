@@ -1,0 +1,709 @@
+//! The one menu every menu of the window is drawn as: rows 28 points high
+//! with a rounded highlight inside four points of padding, a column for an
+//! icon, the name, and at the right its key in dim type, a chevron to a
+//! sub-menu, or a value; captions in small dim type; separators that stop
+//! short of the edges; rows of two lines for choices that need saying.
+//! Arrow keys, typing to jump, Return, Esc; a sub-menu opens after a short
+//! rest and with the right arrow; a menu never leaves the window.
+//!
+//! It knows how a menu is laid out, moved in and drawn, not what its rows
+//! do: a row chosen is told back as what it was made with.
+use super::{
+    card::Paint,
+    glyphs::Style,
+    icons::Icon,
+    look::{self, Float},
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    theme::{Rgb, Theme, scale},
+};
+use desktop::window::{Event, KeyKind, MouseKind, modifiers};
+use std::time::{Duration, Instant};
+
+/// What choosing a row does, as the window is told it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    /// A command by its number, as a menu item tells it.
+    Command(isize),
+    /// The system's Copy and Paste, as the Edit menu's.
+    Copy,
+    Paste,
+}
+
+/// A row of a menu.
+#[derive(Clone, Debug, Default)]
+pub struct Row {
+    pub icon: Option<Icon>,
+    /// The icon's own colour, as an agent's mark has.
+    pub tint: Option<Rgb>,
+    pub title: String,
+    /// What it does, under the name, for a choice that needs saying.
+    pub line: String,
+    /// At the right in dim type: its key, or a value.
+    pub key: String,
+    /// The one of several that holds now.
+    pub tick: bool,
+    /// What destroys: in red.
+    pub danger: bool,
+    /// Shown, and not to be chosen now.
+    pub off: bool,
+    /// The rows of its sub-menu; none for a row that does something.
+    pub sub: Vec<Line>,
+    pub what: Option<What>,
+}
+
+/// A line of a menu.
+#[derive(Clone, Debug)]
+pub enum Line {
+    Row(Row),
+    /// What the rows under it have in common.
+    Caption(String),
+    Rule,
+}
+
+/// Where a menu opens: under a button, its left edge at the button's; or
+/// at the pointer, its top left there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Anchor {
+    Under(Rect),
+    At(i32, i32),
+    /// Beside a row of the menu it belongs to.
+    Beside(Rect),
+}
+
+/// What an event did to the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Took {
+    /// Nothing that matters to anyone else, or only how it looks.
+    Stay,
+    /// It is to go, nothing chosen.
+    Close,
+    Choose(What),
+    /// The event was not for the menu: let it through.
+    Pass,
+}
+
+/// How long the pointer rests on a row before its sub-menu opens.
+const REST: Duration = Duration::from_millis(220);
+/// Typed letters jump together for this long.
+const TYPING: Duration = Duration::from_millis(900);
+
+pub struct Popup {
+    pub lines: Vec<Line>,
+    pub anchor: Anchor,
+    /// The row the keys or the pointer are on.
+    pub on: Option<usize>,
+    /// Its sub-menu, open, and whether the keys are in it.
+    sub: Option<Box<Popup>>,
+    keys_in_sub: bool,
+    /// A row whose sub-menu opens once the pointer rests.
+    resting: Option<(usize, Instant)>,
+    typed: (String, Option<Instant>),
+    /// How far it is scrolled, in pixels, where it is taller than the
+    /// window.
+    top: i32,
+    pub opened: Instant,
+    /// A press came inside it since it opened: a release then chooses.
+    pressed: bool,
+}
+
+/// Where a menu and each of its lines lie.
+pub struct Layout {
+    pub rect: Rect,
+    pub lines: Vec<Rect>,
+    /// What can be seen of the lines: all but what scrolls out.
+    pub view: Rect,
+    pub most: i32,
+    /// Whether its rows leave a column for an icon or a tick.
+    lead: bool,
+}
+
+fn px(n: f64, scale_: f64) -> i32 {
+    (n * scale_).round() as i32
+}
+
+/// The height of a line.
+fn high(line: &Line, scale_: f64) -> i32 {
+    match line {
+        Line::Row(row) if !row.line.is_empty() => px(7. + 17. + 16. + 7., scale_),
+        Line::Row(_) => px(scale::MENU_ROW, scale_),
+        Line::Caption(_) => px(24., scale_),
+        Line::Rule => px(9., scale_),
+    }
+}
+
+/// How wide the lines want the menu.
+fn wide(lines: &[Line], lead: bool, scale_: f64) -> i32 {
+    let text = |style: Style, words: &str| (style.wide(words) * scale_).ceil() as i32;
+    let mut most = px(180., scale_);
+    for line in lines {
+        let need = match line {
+            Line::Row(row) => {
+                let title = text(Style::Quiet, &row.title);
+                let line = if row.line.is_empty() { 0 } else { text(Style::Message, &row.line).min(px(420., scale_)) };
+                let end = if !row.sub.is_empty() { px(12. + 16., scale_) } else if row.key.is_empty() { 0 } else { text(Style::Message, &row.key) + px(24., scale_) };
+                let tick_end = if row.tick && row.icon.is_some() { px(24., scale_) } else { 0 };
+                title.max(line) + end + tick_end + px(if lead { 8. + 15. + 9. + 10. } else { 18. }, scale_) + 2 * px(scale::MENU_PAD, scale_)
+            }
+            Line::Caption(words) => text(Style::Caption, words) + px(16. + 8., scale_),
+            Line::Rule => 0,
+        };
+        most = most.max(need);
+    }
+    most.min(px(480., scale_))
+}
+
+impl Popup {
+    pub fn new(lines: Vec<Line>, anchor: Anchor) -> Self {
+        Self { lines, anchor, on: None, sub: None, keys_in_sub: false, resting: None, typed: (String::new(), None), top: 0, opened: Instant::now(), pressed: false }
+    }
+
+
+    /// Where it lies in a window of `size` pixels: under its button and
+    /// flipped over it where there is no room below; moved in from the
+    /// window's edges; as tall as the window lets it be, then scrolled.
+    pub fn lay_out(&self, size: (usize, usize), scale_: f64) -> Layout {
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        let margin = px(8., scale_);
+        let lead = self.lines.iter().any(|line| matches!(line, Line::Row(row) if row.icon.is_some() || row.tick));
+        let width = wide(&self.lines, lead, scale_).min(w - 2 * margin).max(0);
+        let pad = px(scale::MENU_PAD, scale_);
+        let natural = self.lines.iter().map(|line| high(line, scale_)).sum::<i32>() + 2 * pad;
+        let height = natural.min(h - 2 * margin).max(0);
+        let gap = px(4., scale_);
+        let (x, y) = match self.anchor {
+            Anchor::Under(r) => {
+                let below = r.y + r.height + gap;
+                let y = if below + height <= h - margin || r.y - gap - height < margin { below } else { r.y - gap - height };
+                (r.x, y)
+            }
+            Anchor::At(x, y) => {
+                let x = if x + width > w - margin && x - width >= margin { x - width } else { x };
+                let y = if y + height > h - margin && y - height >= margin { y - height } else { y };
+                (x, y)
+            }
+            Anchor::Beside(r) => {
+                let right = r.x + r.width + px(2., scale_);
+                let x = if right + width <= w - margin { right } else { r.x - width - px(2., scale_) };
+                (x, r.y - pad)
+            }
+        };
+        let x = x.clamp(margin, (w - margin - width).max(margin));
+        let y = y.clamp(margin, (h - margin - height).max(margin));
+        let rect = Rect { x, y, width, height };
+        let view = Rect { x, y: y + pad, width, height: (height - 2 * pad).max(0) };
+        let most = (natural - height).max(0);
+        let top = self.top.clamp(0, most);
+        let mut at = view.y - top;
+        let lines = self
+            .lines
+            .iter()
+            .map(|line| {
+                let r = Rect { x: x + pad, y: at, width: width - 2 * pad, height: high(line, scale_) };
+                at += r.height;
+                r
+            })
+            .collect();
+        Layout { rect, lines, view, most, lead }
+    }
+
+    fn row(&self, at: usize) -> Option<&Row> {
+        match self.lines.get(at)? {
+            Line::Row(row) => Some(row),
+            _ => None,
+        }
+    }
+
+    fn usable(&self, at: usize) -> bool {
+        self.row(at).is_some_and(|row| !row.off)
+    }
+
+    /// The next row that can be chosen from `from`, `by` one way.
+    fn step_from(&self, from: Option<usize>, by: isize) -> Option<usize> {
+        let count = self.lines.len();
+        if count == 0 {
+            return None;
+        }
+        let mut at = match from {
+            Some(at) => at as isize,
+            None if by > 0 => -1,
+            None => count as isize,
+        };
+        for _ in 0..count {
+            at = (at + by).rem_euclid(count as isize);
+            if self.usable(at as usize) {
+                return Some(at as usize);
+            }
+        }
+        None
+    }
+
+    /// The row at a pixel, of those in sight.
+    fn row_at(&self, layout: &Layout, x: f64, y: f64) -> Option<usize> {
+        if !layout.view.contains(x, y) {
+            return None;
+        }
+        layout.lines.iter().position(|r| r.contains(x, y)).filter(|&at| self.row(at).is_some())
+    }
+
+    /// Keeps the row the keys are on in sight.
+    fn reveal(&mut self, size: (usize, usize), scale_: f64) {
+        let layout = self.lay_out(size, scale_);
+        let Some(r) = self.on.and_then(|at| layout.lines.get(at)) else { return };
+        if r.y < layout.view.y {
+            self.top -= layout.view.y - r.y;
+        } else if r.y + r.height > layout.view.y + layout.view.height {
+            self.top += r.y + r.height - (layout.view.y + layout.view.height);
+        }
+        self.top = self.top.clamp(0, layout.most);
+    }
+
+    fn open_sub(&mut self, at: usize, layout: &Layout, keys: bool) {
+        let (Some(row), Some(&r)) = (self.row(at), layout.lines.get(at)) else { return };
+        if row.sub.is_empty() || row.off {
+            return;
+        }
+        let mut sub = Popup::new(row.sub.clone(), Anchor::Beside(Rect { x: layout.rect.x, width: layout.rect.width, ..r }));
+        if keys {
+            sub.on = sub.step_from(None, 1);
+        }
+        self.sub = Some(Box::new(sub));
+        self.keys_in_sub = keys;
+        self.resting = None;
+    }
+
+    /// Whether a sub-menu is waiting to open: the window wakes for it.
+    pub fn waits(&self) -> Option<Duration> {
+        if let Some(sub) = &self.sub {
+            return sub.waits();
+        }
+        self.resting.map(|(_, since)| REST.saturating_sub(since.elapsed()))
+    }
+
+    /// What its moment of rest opened.
+    pub fn tick(&mut self, size: (usize, usize), scale_: f64) -> bool {
+        if let Some(sub) = &mut self.sub {
+            return sub.tick(size, scale_);
+        }
+        match self.resting {
+            Some((at, since)) if since.elapsed() >= REST => {
+                let layout = self.lay_out(size, scale_);
+                self.open_sub(at, &layout, false);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn input(&mut self, event: &Event, size: (usize, usize), scale_: f64) -> Took {
+        match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => self.key(key, size, scale_),
+            Event::Key(_) => Took::Stay,
+            Event::Text(words) => self.typed(words, size, scale_),
+            Event::Mouse(mouse) => self.mouse(mouse, size, scale_),
+            Event::Scroll(scroll) => {
+                let layout = self.lay_out(size, scale_);
+                if let Some(sub) = &mut self.sub
+                    && sub.lay_out(size, scale_).rect.contains(scroll.x, scroll.y)
+                {
+                    return sub.input(event, size, scale_);
+                }
+                if layout.rect.contains(scroll.x, scroll.y) {
+                    let by = if scroll.precise { scroll.dy * scale_ } else { scroll.dy * f64::from(px(scale::MENU_ROW, scale_)) };
+                    self.top = (self.top - by.round() as i32).clamp(0, layout.most);
+                }
+                Took::Stay
+            }
+            Event::Paste(_) | Event::Marked { .. } | Event::Drop { .. } => Took::Stay,
+            Event::Left => {
+                if self.sub.is_none() {
+                    self.on = None;
+                }
+                Took::Stay
+            }
+            _ => Took::Pass,
+        }
+    }
+
+    fn key(&mut self, key: &desktop::window::Key, size: (usize, usize), scale_: f64) -> Took {
+        if key.composing {
+            return Took::Stay;
+        }
+        if self.keys_in_sub
+            && let Some(sub) = &mut self.sub
+        {
+            // Left and Escape go back to this menu.
+            if matches!(key.code, 0x7b | 0x35) {
+                (self.sub, self.keys_in_sub) = (None, false);
+                return Took::Stay;
+            }
+            return sub.key(key, size, scale_);
+        }
+        let layout = self.lay_out(size, scale_);
+        let took = match key.code {
+            0x35 => return Took::Close,
+            0x7e => {
+                self.on = self.step_from(self.on, -1);
+                Took::Stay
+            }
+            0x7d => {
+                self.on = self.step_from(self.on, 1);
+                Took::Stay
+            }
+            0x73 => {
+                self.on = self.step_from(None, 1);
+                Took::Stay
+            }
+            0x77 => {
+                self.on = self.step_from(None, -1);
+                Took::Stay
+            }
+            0x7c => {
+                if let Some(at) = self.on {
+                    self.open_sub(at, &layout, true);
+                }
+                Took::Stay
+            }
+            0x7b => Took::Stay,
+            0x24 | 0x4c | 0x31 if key.repeat => Took::Stay,
+            0x24 | 0x4c | 0x31 => match self.on.and_then(|at| self.row(at).cloned().map(|row| (at, row))) {
+                Some((at, row)) if !row.sub.is_empty() => {
+                    self.open_sub(at, &layout, true);
+                    Took::Stay
+                }
+                Some((_, row)) => row.what.map_or(Took::Stay, Took::Choose),
+                None => Took::Stay,
+            },
+            // A key held with Command goes to the menu bar's.
+            _ if key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) != 0 => Took::Pass,
+            _ => Took::Stay,
+        };
+        self.reveal(size, scale_);
+        took
+    }
+
+    /// Letters typed jump to the next row whose name begins so.
+    fn typed(&mut self, words: &str, size: (usize, usize), scale_: f64) -> Took {
+        if self.keys_in_sub
+            && let Some(sub) = &mut self.sub
+        {
+            return sub.typed(words, size, scale_);
+        }
+        let fresh = self.typed.1.is_none_or(|at| at.elapsed() > TYPING);
+        if fresh {
+            self.typed.0.clear();
+        }
+        self.typed = (format!("{}{}", self.typed.0, words.to_lowercase()), Some(Instant::now()));
+        let wanted = self.typed.0.trim_start().to_owned();
+        let count = self.lines.len();
+        let start = self.on.map_or(0, |at| if fresh { at + 1 } else { at });
+        let found = (0..count).map(|i| (start + i) % count).find(|&at| self.usable(at) && self.row(at).is_some_and(|row| row.title.to_lowercase().starts_with(&wanted)));
+        if found.is_some() {
+            self.on = found;
+            self.reveal(size, scale_);
+        }
+        Took::Stay
+    }
+
+    fn mouse(&mut self, mouse: &desktop::window::Mouse, size: (usize, usize), scale_: f64) -> Took {
+        let layout = self.lay_out(size, scale_);
+        // Its sub-menu first, where the pointer is over it.
+        if let Some(sub) = &mut self.sub {
+            let inside = sub.lay_out(size, scale_).rect.contains(mouse.x, mouse.y);
+            if inside || sub.sub.is_some() {
+                let took = sub.input(&Event::Mouse(*mouse), size, scale_);
+                if inside {
+                    self.keys_in_sub = true;
+                }
+                if took != Took::Pass && (inside || took != Took::Close) {
+                    return took;
+                }
+            }
+        }
+        let row = self.row_at(&layout, mouse.x, mouse.y);
+        match mouse.kind {
+            MouseKind::Moved | MouseKind::Dragged => {
+                if let Some(at) = row {
+                    if self.on != Some(at) {
+                        self.on = Some(at);
+                        let opens = self.usable(at) && self.row(at).is_some_and(|row| !row.sub.is_empty());
+                        // Another row: its sub-menu goes after the same
+                        // rest, unless the pointer is on its way to it.
+                        if self.sub.is_some() && !opens {
+                            (self.sub, self.keys_in_sub) = (None, false);
+                        }
+                        self.resting = opens.then(|| (at, Instant::now()));
+                    }
+                    if self.sub.is_none() {
+                        self.keys_in_sub = false;
+                    }
+                } else if self.sub.is_none() && layout.rect.contains(mouse.x, mouse.y) {
+                    self.on = None;
+                }
+                Took::Stay
+            }
+            MouseKind::Down => {
+                if !layout.rect.contains(mouse.x, mouse.y) {
+                    return Took::Close;
+                }
+                self.pressed = true;
+                Took::Stay
+            }
+            MouseKind::Up => {
+                // The release of the press that opened it chooses only once
+                // the pointer was held a moment: press, drag and let go.
+                let held = self.opened.elapsed() >= Duration::from_millis(300);
+                let Some(at) = row.filter(|_| self.pressed || held) else {
+                    self.pressed = false;
+                    return Took::Stay;
+                };
+                self.pressed = false;
+                match self.row(at).cloned() {
+                    Some(row) if row.off => Took::Stay,
+                    Some(row) if !row.sub.is_empty() => {
+                        self.open_sub(at, &layout, false);
+                        Took::Stay
+                    }
+                    Some(row) => row.what.map_or(Took::Stay, Took::Choose),
+                    None => Took::Stay,
+                }
+            }
+        }
+    }
+
+
+    /// Draws it and its sub-menu.
+    pub fn draw(&self, size: (usize, usize), scale_: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let layout = self.lay_out(size, scale_);
+        let mut p = Paint { marks, scale: scale_ };
+        draw_lines(&mut p, &layout, &self.lines, self.on, theme);
+        if let Some(sub) = &self.sub {
+            sub.draw(size, scale_, theme, p.marks);
+        }
+    }
+
+    /// What it shows, as the window's tests read it: each line a kind, a
+    /// name and a rectangle, then what it says (a row's name is its place).
+    pub fn describe(&self, size: (usize, usize), scale_: f64) -> String {
+        let layout = self.lay_out(size, scale_);
+        let mut out = format!("menu shown {}{}\n", layout.rect, if layout.most > 0 { " scrolls" } else { "" });
+        for (at, (line, r)) in self.lines.iter().zip(&layout.lines).enumerate() {
+            if r.y + r.height <= layout.view.y || r.y >= layout.view.y + layout.view.height {
+                continue;
+            }
+            match line {
+                Line::Row(row) => {
+                    let mut flags = String::new();
+                    for (holds, word) in [(self.on == Some(at), " on"), (row.tick, " ticked"), (row.off, " off"), (row.danger, " danger"), (!row.sub.is_empty(), " sub")] {
+                        if holds {
+                            flags.push_str(word);
+                        }
+                    }
+                    let key = if row.key.is_empty() { String::new() } else { format!(" | {}", row.key) };
+                    out.push_str(&format!("menu-row {at} {r}{flags} {}{key}\n", row.title));
+                }
+                Line::Caption(words) => out.push_str(&format!("menu-caption {at} {r} {words}\n")),
+                Line::Rule => {}
+            }
+        }
+        if let Some(sub) = &self.sub {
+            out.push_str(&sub.describe(size, scale_).lines().map(|line| format!("sub-{line}\n")).collect::<String>());
+        }
+        out
+    }
+}
+
+/// Draws a menu's face and its lines; `on` the row lit.
+pub fn draw_lines(p: &mut Paint<'_, '_>, layout: &Layout, lines: &[Line], on: Option<usize>, theme: &Theme) {
+    let c = &theme.chrome;
+    look::float(p, layout.rect, Float::Menu, theme);
+    p.marks.push(Mark::Clip(Some(layout.view)));
+    for (at, (line, &r)) in lines.iter().zip(&layout.lines).enumerate() {
+        if r.y + r.height <= layout.view.y || r.y >= layout.view.y + layout.view.height {
+            continue;
+        }
+        match line {
+            Line::Caption(words) => {
+                let words_at = Rect { x: r.x + p.px(8.), y: r.y + p.px(3.), width: r.width - p.px(16.), height: r.height - p.px(2.) };
+                p.text(words_at, words, Style::Caption, Align::Start, c.tertiary);
+            }
+            Line::Rule => {
+                let y = r.y + r.height / 2;
+                p.fill(Rect { x: r.x + p.px(8.), y, width: r.width - p.px(16.), height: p.px(1.).max(1) }, 0., theme.edge());
+            }
+            Line::Row(row) => draw_row(p, r, row, on == Some(at) && !row.off, layout.lead, theme),
+        }
+    }
+    p.marks.push(Mark::Clip(None));
+}
+
+/// A row of a menu at `r`: lit, its icon or tick in the leading column.
+pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool, theme: &Theme) {
+    let c = &theme.chrome;
+    if lit {
+        p.fill(r, scale::HIGHLIGHT, theme.over());
+    }
+    let ink = if row.off {
+        c.tertiary
+    } else if row.danger {
+        theme.danger()
+    } else {
+        c.label
+    };
+    let two = !row.line.is_empty();
+    // A row of two lines has its name and its icon at the top.
+    let top = if two { Rect { y: r.y + p.px(7.), height: p.px(17.), ..r } } else { r };
+    let icon_at = Rect { x: r.x + p.px(8.), width: p.px(15.), ..top };
+    let tick_ink = if theme.is_dark() { [0x7f, 0xa0, 0xff] } else { theme.accent() };
+    match (row.icon, row.tick) {
+        (Some(icon), _) => {
+            let icon_ink = if row.off { c.tertiary } else if row.danger { ink } else { row.tint.unwrap_or(c.secondary) };
+            p.sized(icon_at, icon, 15., icon_ink);
+        }
+        (None, true) => p.sized(icon_at, Icon::Check, 13., if row.off { c.tertiary } else { tick_ink }),
+        (None, false) => {}
+    }
+    let x = r.x + p.px(if lead { 8. + 15. + 9. } else { 10. });
+    let mut end = r.x + r.width - p.px(8.);
+    if !row.sub.is_empty() {
+        p.sized(Rect { x: end - p.px(12.), width: p.px(12.), ..top }, Icon::Right, 12., c.tertiary);
+        end -= p.px(12. + 10.);
+    } else if !row.key.is_empty() {
+        let w = (Style::Message.wide(&row.key) * p.scale).ceil() as i32 + 1;
+        p.text(Rect { x: end - w, width: w, ..top }, &row.key, Style::Message, Align::End, c.tertiary);
+        end -= w + p.px(14.);
+    }
+    if row.tick && row.icon.is_some() {
+        p.sized(Rect { x: end - p.px(13.), width: p.px(13.), ..top }, Icon::Check, 13., tick_ink);
+        end -= p.px(13. + 10.);
+    }
+    p.text(Rect { x, width: (end - x).max(0), ..top }, &row.title, Style::Quiet, Align::Start, ink);
+    if two {
+        let under = Rect { x, y: top.y + top.height, width: r.x + r.width - p.px(10.) - x, height: p.px(16.) };
+        p.text(under, &row.line, Style::Message, Align::Start, if row.off { c.tertiary } else { c.secondary });
+    }
+}
+
+/// A key as a menu shows it: ⌃⌥⇧⌘ and the key, as macOS writes them; on
+/// Linux, Ctrl+Shift+ and the key.
+pub fn key_text(key: &str, held: usize) -> String {
+    if key.is_empty() {
+        return String::new();
+    }
+    // On Linux, as the menus there write it: ⌘ is Ctrl+Shift for most.
+    if cfg!(target_os = "linux") {
+        return super::finder::shortcut(key, held);
+    }
+    let name = match key {
+        "\u{8}" | "\u{7f}" => "⌫".to_owned(),
+        "\r" => "↩".to_owned(),
+        "\u{1b}" => "⎋".to_owned(),
+        "\t" => "⇥".to_owned(),
+        " " => "Space".to_owned(),
+        other => other.to_uppercase(),
+    };
+    let shift = held & modifiers::SHIFT != 0 || key.chars().all(|c| c.is_uppercase());
+    let mut out = String::new();
+    for (holds, sign) in [(held & modifiers::CONTROL != 0, '⌃'), (held & modifiers::OPTION != 0, '⌥'), (shift, '⇧'), (held & modifiers::COMMAND != 0, '⌘')] {
+        if holds {
+            out.push(sign);
+        }
+    }
+    out + &name
+}
+
+/// The ink of a row's icon by its words, for the rows of the window's own
+/// menus that come without one.
+pub fn icon_for(title: &str) -> Option<Icon> {
+    Some(match title {
+        "New Tab" | "New Workspace…" | "New Conversation" | "New Terminal" => Icon::Plus,
+        "New Workspace from Here…" => Icon::Branch,
+        "Setup Command…" | "Show Terminal" => Icon::Prompt,
+        "Rename…" | "Edit…" => Icon::Pencil,
+        "Pin to Top" | "Unpin" => Icon::Pin,
+        "Fold Project" | "Show Project" | "Open Folder…" => Icon::Folder,
+        "Show in Finder" | "Show in File Manager" => Icon::Folder,
+        "Delete…" | "Remove…" | "Clear Scrollback" => Icon::Trash,
+        "Remove from List…" | "Dismiss" | "Close" => Icon::Close,
+        "Copy" | "Copy Path" | "Copy Relative Path" | "Copy Last Answer" => Icon::Copy,
+        "Split Right" => Icon::PaneRight,
+        "Split Down" => Icon::PaneDown,
+        "Show as Chat" => Icon::Chat,
+        "Find…" => Icon::Search,
+        "Keep as Its Own Tab" | "Move to Its Own Tab" | "Open" => Icon::OpenOut,
+        "Move Beside Terminal" | "Open to the Side" => Icon::PaneRight,
+        "Open Diff" | "Open File" => Icon::File,
+        "Try Again…" | "Refresh" | "Reload" | "Update Moonship" => Icon::Refresh,
+        "Copy Address" => Icon::Copy,
+        "Install Moonship" => Icon::Plus,
+        "Compact" => Icon::Archive,
+        "Connect" | "Disconnect" | "Computers…" | "Show" => Icon::Computers,
+        "Computer Settings…" => Icon::Settings,
+        "Open In…" => Icon::OpenOut,
+        _ if title.starts_with("Open in ") => Icon::OpenOut,
+        _ => return None,
+    })
+}
+
+/// Whether a row of the window's own menus destroys something.
+pub fn destroys(title: &str) -> bool {
+    matches!(title, "Delete…" | "Remove…")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(title: &str) -> Line {
+        Line::Row(Row { title: title.into(), what: Some(What::Command(1)), ..Row::default() })
+    }
+
+    #[test]
+    fn a_menu_never_leaves_the_window_and_flips_over_its_button() {
+        let lines: Vec<Line> = (0..6).map(|i| row(&format!("Row {i}"))).collect();
+        for scale_ in [1., 2.] {
+            let size = ((800. * scale_) as usize, (500. * scale_) as usize);
+            for anchor in [
+                Anchor::Under(Rect { x: (790. * scale_) as i32, y: (480. * scale_) as i32, width: 10, height: 10 }),
+                Anchor::At((799. * scale_) as i32, (499. * scale_) as i32),
+                Anchor::At(0, 0),
+            ] {
+                let r = Popup::new(lines.clone(), anchor).lay_out(size, scale_).rect;
+                assert!(r.x >= 0 && r.y >= 0 && r.x + r.width <= size.0 as i32 && r.y + r.height <= size.1 as i32, "{anchor:?} {r}");
+            }
+            // Under a button low in the window, it opens over it.
+            let button = Rect { x: 100, y: (440. * scale_) as i32, width: 40, height: 20 };
+            let r = Popup::new(lines.clone(), Anchor::Under(button)).lay_out(size, scale_).rect;
+            assert!(r.y + r.height <= button.y, "{r}");
+        }
+        // Taller than the window: as tall as it, and scrolled.
+        let many: Vec<Line> = (0..80).map(|i| row(&format!("Row {i}"))).collect();
+        let layout = Popup::new(many, Anchor::At(0, 0)).lay_out((400, 300), 1.);
+        assert!(layout.most > 0 && layout.rect.height <= 300);
+    }
+
+    #[test]
+    fn keys_pass_over_rules_captions_and_rows_that_are_off() {
+        let mut lines = vec![Line::Caption("Here".into()), row("Alpha"), Line::Rule];
+        lines.push(Line::Row(Row { title: "Beta".into(), off: true, ..Row::default() }));
+        lines.push(row("Gamma"));
+        let mut popup = Popup::new(lines, Anchor::At(0, 0));
+        popup.on = popup.step_from(None, 1);
+        assert_eq!(popup.on, Some(1));
+        assert_eq!(popup.step_from(popup.on, 1), Some(4));
+        popup.on = Some(4);
+        assert_eq!(popup.step_from(popup.on, 1), Some(1), "round to the first");
+        popup.typed("g", (800, 600), 1.);
+        assert_eq!(popup.on, Some(4));
+    }
+
+    #[test]
+    fn keys_are_written_as_the_menu_bar_writes_them() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(key_text("w", modifiers::COMMAND), "⌘W");
+            assert_eq!(key_text("d", modifiers::COMMAND | modifiers::SHIFT), "⇧⌘D");
+            assert_eq!(key_text("D", modifiers::COMMAND), "⇧⌘D");
+        }
+        assert_eq!(key_text("", modifiers::COMMAND), "");
+    }
+}

@@ -10,6 +10,14 @@ printf '\033]2;%s\007\033]7501;state=%s:app=codex\007\033[?2004h' "${1:-Codex}" 
 exec cat > "$HOME/given-$MOONSHIP_TERMINAL"
 "#;
 
+/// A Codex in its own program that tells no status of its own, as one
+/// typed in a shell: its title, bracketed paste, and what it is given.
+const QUIET_AGENT: &str = r#"#!/bin/sh
+stty raw -echo
+printf '\033]2;%s\007\033[?2004h' "${1:-Codex}"
+exec cat > "$HOME/given-$MOONSHIP_TERMINAL"
+"#;
+
 /// A project with a file nobody has committed, its shell in front.
 fn project(host: &Client) {
     install_in(host, ".local/bin/codex", AGENT);
@@ -467,4 +475,78 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     let scene = app.scene();
     let field = scene.lines().find(|l| l.starts_with("talk-composer ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).unwrap_or_default();
     assert!(field.contains("Why second?") && field.contains("notes.txt#2"), "{field:?}\n{scene}");
+}
+
+#[test]
+fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
+    let host = Client::new();
+    project(&host);
+    install_in(&host, ".local/quiet/codex", QUIET_AGENT);
+    let program = host.0.join(".local/quiet/codex");
+    let out = host.command(&["open", "--tab", "--", program.to_str().unwrap(), "Typed Codex"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let codex = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    until(|| host.0.join(format!("given-{codex}")).exists());
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    file_note(&mut app, 2, "Why second?");
+    // It is the workspace's one agent: the words go to it, in its prompt,
+    // and the note leaves its card only then.
+    app.click("file sendnotes");
+    let given = pasted(&host, &codex, 1);
+    assert!(given.contains("notes.txt#2") && given.contains("Why second?") && !given.contains('\r'), "{given:?}");
+    until(|| sent_card(&mut app).as_deref() == Some("1 note sent"));
+}
+
+#[test]
+fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_and_reach_it() {
+    let host = Client::new();
+    project(&host);
+    // A second workspace in the project's folder, with a Codex typed in
+    // its shell.
+    let list = host.ok(&["projects", "list"]);
+    let orbit = list.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+    let shared = host.ok(&["projects", "share", &orbit, "Second look"]);
+    assert!(shared.contains(r#""terminal":2}"#), "{shared}");
+    let program = host.0.join(".local/bin/codex");
+    host.ok(&["write", "2", &format!("'{}' 'Typed Codex' idle\r", program.display())]);
+    until(|| host.ok(&["status"]).lines().any(|line| line.starts_with("2\t")));
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    file_note(&mut app, 2, "Why second?");
+    app.click("file sendnotes");
+    assert_eq!(app.menu(), ["Typed Codex", "New Codex"]);
+    app.choose("Typed Codex");
+    takes(&mut app, &host, "2", &["notes.txt#2", "Why second?"]);
+    until(|| sent_card(&mut app).as_deref() == Some("1 note sent"));
+}
+
+/// One that Ctrl-Z stopped is there, and given no words: they would wait at
+/// its shell's prompt. Once `fg` brings it back it is the agent here again.
+#[test]
+fn an_agent_its_shell_holds_stopped_is_offered_no_words_until_fg_brings_it_back() {
+    let host = Client::new();
+    project(&host);
+    install_in(&host, ".local/stop/codex", "#!/bin/sh\nprintf '\\033]2;Codex\\007\\033]7501;state=idle:app=codex\\007'\nwhile read x; do :; done\n");
+    let out = host.command(&["open", "--tab", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    let shell = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    host.ok(&["write", &shell, &format!("'{}'\r", host.0.join(".local/stop/codex").display())]);
+    until(|| host.ok(&["status"]).lines().any(|line| line.starts_with(&format!("{shell}\t"))));
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    let [x, y, _, h] = rect_of(&app.scene(), "file-line 2 ");
+    app.ask(&format!("click {} {}", x + 9, y + h / 2));
+    see(&mut app, " Ask Codex\n");
+    host.ok(&["write", &shell, "\u{1a}"]);
+    see(&mut app, " Ask an agent\n");
+    app.click("file ask");
+    assert_eq!(app.menu(), ["New Codex"]);
+    host.ok(&["write", &shell, "fg\r"]);
+    see(&mut app, " Ask Codex\n");
 }

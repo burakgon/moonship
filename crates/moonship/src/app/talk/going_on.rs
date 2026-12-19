@@ -12,7 +12,7 @@
 use super::text;
 use super::view::{Talk, Want};
 use crate::app::{
-    card::{Paint, tint},
+    card::Paint,
     glyphs::Style,
     marks::{self, Tone},
     renderer::Align,
@@ -154,7 +154,8 @@ impl Talk {
         let wide = |style: Style, words: &str| px(text::wide(style, words));
         let c = &t.chrome;
         let r = Rect { x: column.x, y: top - px(HIGH), width: column.width, height: px(HIGH - 6.) };
-        p.fill(r, 12., tint(c.status[2], if t.is_dark() { 0x1f } else { 0x16 }));
+        // A row of the window's: its group, the plan's ring the one red.
+        crate::app::look::group(p, r, t);
         let (long, short, mut controls) = self.going_forms();
         // The controls from the right. Where all does not fit, the words
         // say it shorter first, then Continue says less, and last the
@@ -179,8 +180,7 @@ impl Talk {
             x -= w;
             let b = Rect { x, y: r.y + px(5.), width: w, height: r.height - px(10.) };
             let lit = self.going.hover == Some(*press);
-            p.fill(b, 8., if lit { tint(c.label, 0x1c) } else { c.tile });
-            p.text(Rect { x: b.x + px(10.), width: w - px(20.) + 1, ..b }, label, Style::Quiet, Align::Start, c.label);
+            crate::app::look::button(p, b, label, None, crate::app::look::Kind::Plain, crate::app::look::State::hover(lit), t);
             self.going.hits.push((*press, b, label.clone()));
             x -= px(6.);
         }

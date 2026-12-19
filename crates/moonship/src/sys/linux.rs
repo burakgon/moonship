@@ -232,7 +232,8 @@ fn since_boot(pid: Pid) -> Option<Process> {
     let stat = String::from_utf8_lossy(&raw);
     let (name, fields) = stat.split_once('(')?.1.rsplit_once(") ")?;
     let mut fields = fields.split_ascii_whitespace();
-    if matches!(fields.next()?, "Z" | "X") {
+    let state = fields.next()?; // field 3
+    if matches!(state, "Z" | "X") {
         return None;
     }
     let parent = fields.next()?.parse().ok()?; // field 4
@@ -253,6 +254,8 @@ fn since_boot(pid: Pid) -> Option<Process> {
         started: ticks * 1_000_000 / hz,
         tty,
         group,
+        // A job's stop: a debugger's is a "t".
+        stopped: state == "T",
     })
 }
 

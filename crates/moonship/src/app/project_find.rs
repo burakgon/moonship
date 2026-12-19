@@ -10,15 +10,16 @@
 //! to read, the matches counted with the files they are in, files that
 //! fold, and the words marked in each line.
 use super::{
-    card::{self, Paint, tint},
+    card::{Paint, tint},
     connection::Connection,
     glyphs::Style,
     icons::Icon,
+    look::{self as the, State},
     place_keys,
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::TextField,
-    theme::Theme,
+    theme::{Theme, scale},
 };
 use crate::chat::js::J;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
@@ -347,7 +348,9 @@ impl ProjectFind {
         let pad = px(if card.width < px(420.) { 12. } else { 18. });
         let inner = (card.width - 2 * pad).max(0);
         let title = Rect { x: card.x + pad, y: card.y + px(14.), width: inner - px(48.), height: px(26.) };
-        let close = Rect { x: card.x + card.width - pad - px(40.), y: title.y, width: px(40.), height: title.height };
+        // Esc in a cap, as Settings has it.
+        let close_w = the::close_wide(scale);
+        let close = Rect { x: card.x + card.width - pad + px(4.) - close_w, y: title.y + (title.height - px(24.)) / 2, width: close_w, height: px(24.) };
         let words = Rect { x: card.x + pad, y: card.y + px(TOP), width: inner, height: px(FIELD) };
         let side = px(26.);
         let word = Rect { x: words.x + words.width - px(5.) - side, y: words.y + (words.height - side) / 2, width: side, height: side };
@@ -618,19 +621,20 @@ impl ProjectFind {
         let form = self.form(card, scale);
         let mut p = Paint { marks, scale };
         p.text(form.title, &format!("Find in {}", self.place.title), Style::Dialog, Align::Start, c.label);
-        p.text(form.close, "Esc", Style::Message, Align::End, if self.hover == Some(Part::Close) { c.secondary } else { c.tertiary });
-        // The words, with their two switches.
-        if !self.in_files {
-            card::ring(&mut p, form.words, 8., theme);
-        }
-        p.fill(form.words, 8., tint(c.label, 0x10));
-        p.sized(Rect { x: form.words.x + p.px(9.), width: p.px(18.), ..form.words }, Icon::Search, 14., c.secondary);
+        the::close(&mut p, form.close, self.hover == Some(Part::Close), theme);
+        // The words, with their two switches: the window's search field.
+        the::search(&mut p, form.words, "", true, "", State::REST.focused(!self.in_files), theme);
         let caret_words = self.words.paint_in(Style::Entry, &mut p, theme, Self::words_text(&form, scale), !self.in_files, "Find in the project’s files");
         for (part, on, label) in [(Part::Case, self.case, "Aa"), (Part::Word, self.word, "ab")] {
             let r = if part == Part::Case { form.case } else { form.word };
             let over = self.hover == Some(part);
-            let face = if on { tint(theme.accent(), 0x48) } else { tint(c.label, if over { 0x18 } else { 0x00 }) };
-            p.fill(r, 6., face);
+            // A toggle as the window's are: the ink's face while on.
+            if on {
+                p.fill(r, scale::HIGHLIGHT, tint(theme.accent(), 0x40));
+                the::edge(&mut p, r, scale::HIGHLIGHT, tint(theme.accent(), 0x99));
+            } else if over {
+                p.fill(r, scale::HIGHLIGHT, theme.over());
+            }
             p.text(r, label, Style::Message, Align::Center, if on || over { c.label } else { c.secondary });
             if part == Part::Word {
                 let w = (Style::Message.wide("ab") * scale).ceil() as i32;
@@ -638,16 +642,13 @@ impl ProjectFind {
             }
         }
         // The pattern of files.
-        if self.in_files {
-            card::ring(&mut p, form.files, 7., theme);
-        }
-        p.fill(form.files, 7., tint(c.label, 0x0a));
+        the::field(&mut p, form.files, State::REST.focused(self.in_files), theme);
         p.sized(Rect { x: form.files.x + p.px(9.), width: p.px(18.), ..form.files }, Icon::File, 13., c.tertiary);
         let caret_files = self.files.paint_in(Style::Entry, &mut p, theme, Self::files_text(&form, scale), self.in_files, "Files to read, such as *.rs, src/** or !tests");
         let (status, bad) = self.status();
         p.text(form.status, &status, Style::Note, Align::Start, if bad { theme.status_label("error") } else { c.secondary });
         if form.scrolled > 0 {
-            p.fill(Rect { y: form.list.y - p.px(1.), height: p.px(1.), ..form.list }, 0., c.rule);
+            p.fill(Rect { y: form.list.y - p.px(1.), height: p.px(1.), ..form.list }, 0., theme.edge());
         }
         p.marks.push(Mark::Clip(Some(form.list)));
         let chosen = self.chosen(&form.rows.iter().map(|(row, _)| *row).collect::<Vec<_>>());
@@ -661,7 +662,7 @@ impl ProjectFind {
                 Row::Head(f) => {
                     let Some(file) = answer.and_then(|answer| answer.files.get(f)) else { continue };
                     if self.hover == Some(Part::Head(f)) {
-                        p.fill(*r, 6., c.hover);
+                        p.fill(*r, scale::HIGHLIGHT, theme.over());
                     }
                     let fold = if self.folded.contains(&f) { Icon::Right } else { Icon::Down };
                     p.sized(Rect { x: r.x + p.px(4.), width: p.px(14.), ..*r }, fold, 10., c.tertiary);
@@ -676,15 +677,14 @@ impl ProjectFind {
                     let fx = x + name_w + p.px(8.);
                     p.text(Rect { x: fx, width: r.x + r.width - count_w - fx - p.px(8.), ..*r }, folder, Style::Note, Align::Start, c.tertiary);
                     let pill = Rect { x: r.x + r.width - count_w - p.px(4.), y: r.y + (r.height - p.px(18.)) / 2, width: count_w, height: p.px(18.) };
-                    p.fill(pill, 9., tint(c.label, 0x14));
+                    p.fill(pill, 9., theme.over());
+                    the::edge(&mut p, pill, 9., theme.edge());
                     p.text(pill, &count, Style::Count, Align::Center, c.secondary);
                 }
                 Row::Line(f, l) => {
                     let Some((_, line)) = self.line_of(f, l) else { continue };
-                    if chosen == Some((f, l)) {
-                        p.fill(*r, 6., c.focus_on_card());
-                    } else if self.hover == Some(Part::Line(f, l)) {
-                        p.fill(*r, 6., c.hover);
+                    if chosen == Some((f, l)) || self.hover == Some(Part::Line(f, l)) {
+                        p.fill(*r, scale::HIGHLIGHT, theme.over());
                     }
                     let number = line.number.to_string();
                     let gutter = p.px(76.);
@@ -718,7 +718,7 @@ impl ProjectFind {
             let y = track.y + (track.height - height) * form.scrolled / form.most;
             p.fill(Rect { x: form.card.x + form.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
         }
-        p.fill(Rect { y: form.foot.y, height: p.px(1.).max(1), ..form.foot }, 0., c.rule);
+        p.fill(Rect { y: form.foot.y, height: p.px(1.).max(1), ..form.foot }, 0., theme.edge());
         let hint = format!("↑↓ Choose   Return Open   {} Open in Your Editor   Tab Files   {} Match Case   {} Whole Word", keys("⌘Return", "Ctrl+Return"), keys("⌥⌘C", "Ctrl+Alt+C"), keys("⌥⌘W", "Ctrl+Alt+W"));
         p.text(form.foot, &hint, Style::Note, Align::Start, c.tertiary);
         if self.in_files { caret_files } else { caret_words }

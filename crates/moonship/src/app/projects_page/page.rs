@@ -6,10 +6,11 @@ use super::super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
+    look::{self as the, Kind, State},
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
-    theme::{Rgb, Theme},
+    theme::{Rgb, Theme, scale},
 };
 use super::{About, All, Control, Ink, Listed, Pick, ProjectsPage, Section, Told, Var, IGNORES, size};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
@@ -48,6 +49,9 @@ pub enum Spot {
     Follow(&'static str),
     /// The branch new work starts from.
     Start,
+    /// Since 0.29: what its new work always starts with, `profile`, or
+    /// where it always goes, `place`, each a menu under it.
+    Always(&'static str),
     Eye(usize),
     Unset(usize),
     Tick(String),
@@ -132,6 +136,9 @@ pub enum Outcome {
     Close,
     /// The branches new work can start from, in a menu under it.
     Start(Rect),
+    /// What its new work always starts with, or where it always goes, in
+    /// a menu under it: `profile` or `place`.
+    Always(Rect, &'static str),
     /// Open Folder… on the computer of the tab in front.
     OpenFolder,
     /// A folder of this computer in Finder, or in the file manager.
@@ -309,9 +316,9 @@ impl Form {
 
     fn caption(&mut self, words: &str) {
         self.y += self.px(22.);
-        let r = Rect { x: self.x, y: self.y, width: self.w, height: self.px(16.) };
+        let r = Rect { x: self.x, y: self.y, width: self.w, height: self.px(20.) };
         self.push(Part::Caption(words.into()), r);
-        self.y += self.px(16.);
+        self.y += self.px(20.);
         let rule = Rect { x: self.x, y: self.y + self.px(4.), width: self.w, height: self.px(1.).max(1) };
         self.push(Part::Rule, rule);
         self.y += self.px(12.);
@@ -406,9 +413,10 @@ impl ProjectsPage {
         let mut head = Rect { height: px(HEAD), ..sheet };
         let mid = |head: Rect, high: f64| head.y + (px(HEAD) - px(high)) / 2;
         let mut end = sheet.x + sheet.width - px(18.);
-        let esc_w = wide(Style::Age, "esc", scale) + px(10.);
+        // Its close, as Settings has it: Esc in a cap.
+        let esc_w = crate::app::look::close_wide(scale);
         let esc = (sheet.width >= px(420.)).then(|| {
-            let r = Rect { x: end - esc_w, y: mid(head, 18.), width: esc_w, height: px(18.) };
+            let r = Rect { x: end - esc_w + px(4.), y: mid(head, 24.), width: esc_w, height: px(24.) };
             end = r.x - px(12.);
             r
         });
@@ -690,8 +698,23 @@ impl ProjectsPage {
         }
         let r = form.row("Mark", 96., CONTROL, self.says(&super::key_of(Control::Mark), "The letters on its tile: up to two, or an emoji.".into()));
         self.field(form, Control::Mark, &listed.letters, r);
-        // Its workspaces.
+        // Its workspaces: first what new work starts with and where it
+        // goes, as a start asks them first, where its computer keeps them.
         form.caption("New workspaces");
+        if let Some(starts) = &section.starts {
+            let agent = listed.always.as_deref().and_then(|id| starts.iter().find(|(at, _)| at == id)).map_or("The One Used Last", |(_, title)| title.as_str());
+            let r = form.row("Agent", 240., CONTROL, Some(("The profile new work begins with. Another can still be chosen as it starts.".into(), Ink::Secondary)));
+            form.push(Part::Select(Spot::Always("profile"), agent.to_owned()), r);
+            if listed.git {
+                let goes = match listed.goes {
+                    Some(true) => "The Project's Own Folder",
+                    Some(false) => "A Folder of Its Own",
+                    None => "Where It Went Last",
+                };
+                let r = form.row("Goes in", 240., CONTROL, Some(("Where new work happens. Another place can still be chosen as it starts.".into(), Ink::Secondary)));
+                form.push(Part::Select(Spot::Always("place"), goes.to_owned()), r);
+            }
+        }
         let line = if told.workspaces.is_empty() {
             format!("Follows All Projects: {}.", all.workspaces_place())
         } else {
@@ -1338,6 +1361,7 @@ impl ProjectsPage {
             }
             Spot::Follow(key) => self.follow(key, waker),
             Spot::Start => return Outcome::Start(layout.rect(&Spot::Start).unwrap_or_default()),
+            Spot::Always(key) => return Outcome::Always(layout.rect(&Spot::Always(key)).unwrap_or_default(), key),
             Spot::Eye(at) => self.press_eye(at, waker),
             Spot::Unset(at) => self.unset(at, waker),
             Spot::Tick(id) => {
@@ -1690,41 +1714,34 @@ impl ProjectsPage {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Rect {
         let layout = self.lay_out(size, scale);
         let c = &theme.chrome;
-        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim(theme)));
-        card::frame(layout.sheet, scale, theme, marks);
         let mut p = Paint { marks, scale };
+        // A page as Settings is.
+        the::page(&mut p, size, layout.sheet, theme);
         let mut caret = Rect::default();
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         p.text(layout.title, "Projects", Style::Dialog, Align::Start, c.label);
+        // Its computers: the window's segmented control.
         if let Some(r) = layout.tabs_box {
-            p.fill(r, 8., c.tile);
-            for &(at, t) in &layout.tabs {
-                let chosen = at == self.tab;
-                if chosen {
-                    p.fill(Rect { y: t.y + p.px(1.), ..t }, 6., [0, 0, 0, if theme.is_dark() { 0x40 } else { 0x14 }]);
-                    p.fill(t, 6., tint(c.chosen, 0xff));
-                } else if lit(&Spot::Tab(at)) {
-                    p.fill(t, 6., c.hover);
-                }
-                let ink = if chosen || lit(&Spot::Tab(at)) { c.label } else { c.secondary };
-                p.text(Rect { x: t.x + p.px(8.), width: t.width - p.px(16.), ..t }, &visible(&self.sections[at].title), Style::Message, Align::Center, ink);
-            }
+            let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();
+            let titles: Vec<String> = layout.tabs.iter().map(|&(at, _)| visible(&self.sections[at].title)).collect();
+            let words: Vec<&str> = titles.iter().map(String::as_str).collect();
+            let chosen = layout.tabs.iter().position(|&(at, _)| at == self.tab);
+            let hover = layout.tabs.iter().position(|&(at, _)| lit(&Spot::Tab(at)));
+            the::segmented(&mut p, r, &each, &words, chosen, hover, State::REST, theme);
         }
         if let Some(r) = layout.esc {
-            p.fill(r, 5., c.rule);
-            p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 4., tint(c.card, 0xff));
-            p.text(r, "esc", Style::Age, Align::Center, c.tertiary);
+            the::close(&mut p, r, false, theme);
         }
         let hair = p.px(1.).max(1);
-        p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., c.rule);
+        p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., theme.edge());
         let Some(section) = self.section() else { return caret };
         if let Some(r) = layout.earlier {
             let words = format!("{} keeps no settings of a project. {}", section.title, super::super::projects::older(&section.connection));
             p.text(r, &words, Style::Quiet, Align::Start, c.secondary);
             return caret;
         }
-        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., c.rule);
+        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., theme.edge());
         // The list.
         let view = layout.rows_view;
         let edge = p.px(2.);
@@ -1732,10 +1749,8 @@ impl ProjectsPage {
         for (pick, r) in &layout.rows {
             let spot = Spot::Row(pick.clone());
             let chosen = *pick == self.chosen || matches!((&self.chosen, pick), (Pick::Cleanup(Some(root)), Pick::Project(other)) if root == other) || matches!((&self.chosen, pick), (Pick::Cleanup(None), Pick::All));
-            if chosen {
-                p.fill(*r, 10., c.tab);
-            } else if lit(&spot) {
-                p.fill(*r, 10., c.hover);
+            if chosen || lit(&spot) {
+                p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
             let tile = Rect { x: r.x + p.px(8.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
             let x = tile.x + tile.width + p.px(10.);
@@ -1764,10 +1779,8 @@ impl ProjectsPage {
         {
             let r = layout.add;
             let on = self.chosen == Pick::Add;
-            if on {
-                p.fill(r, 10., c.tab);
-            } else if lit(&Spot::AddRow) || focused(&Spot::AddRow) {
-                p.fill(r, 10., c.hover);
+            if on || lit(&Spot::AddRow) || focused(&Spot::AddRow) {
+                p.fill(r, scale::HIGHLIGHT, theme.over());
             }
             let ink = if lit(&Spot::AddRow) || on { c.label } else { c.secondary };
             p.sized(Rect { x: r.x + p.px(14.), width: p.px(16.), ..r }, Icon::Plus, 15., ink);
@@ -1802,35 +1815,34 @@ impl ProjectsPage {
             Part::Tile(hue, letters) => draw_tile(p, r, *hue, letters, theme),
             Part::Title(words) => p.text(r, &visible(words), Style::Dialog, Align::Start, c.label),
             Part::Words(words, ink, style) => p.text(r, &visible(words), *style, Align::Start, ink_of(*ink, theme)),
-            Part::Caption(words) => p.text(r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
-            Part::Column(words) => p.text(r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+            // Nothing is in capitals but a key cap: a part's title as
+            // Settings writes its groups', a column's label in the
+            // secondary ink.
+            Part::Caption(words) => p.text(r, words, Style::Headline, Align::Start, c.label),
+            Part::Column(words) => p.text(r, words, Style::Caption, Align::Start, c.secondary),
             Part::Label(words) => p.text(r, words, Style::Quiet, Align::Start, c.secondary),
-            Part::Rule => p.fill(r, 0., c.rule),
+            Part::Rule => p.fill(r, 0., theme.edge()),
             Part::Saved => p.saved(Rect { x: r.x, width: r.width, ..r }, theme),
             Part::Spinner => p.sized(Rect { width: p.px(16.), ..r }, Icon::Spinner(0), 12., c.tertiary),
-            Part::Ground => p.fill(r, 8., c.tile),
+            // The window's segmented control, its ground first.
+            Part::Ground => {
+                p.fill(r, 8., tint(theme.plane(2), 0xff));
+                the::edge(p, r, 8., theme.edge());
+            }
             Part::Segment(spot, words, chosen) => {
                 if focused(spot) {
-                    card::ring(p, r, 6., theme);
+                    the::ring(p, r, scale::HIGHLIGHT, theme);
                 }
                 if *chosen {
-                    p.fill(Rect { y: r.y + p.px(1.), ..r }, 6., [0, 0, 0, if theme.is_dark() { 0x40 } else { 0x14 }]);
-                    p.fill(r, 6., tint(c.chosen, 0xff));
+                    p.fill(r, scale::HIGHLIGHT, theme.over());
+                    p.fill(r, scale::HIGHLIGHT, theme.over());
+                    the::edge(p, r, scale::HIGHLIGHT, theme.edge());
                 } else if lit(spot) {
-                    p.fill(r, 6., c.hover);
+                    p.fill(r, scale::HIGHLIGHT, theme.over());
                 }
-                p.text(r, words, Style::Tab, Align::Center, if *chosen || lit(spot) { c.label } else { c.secondary });
+                p.text(r, words, Style::Quiet, Align::Center, if *chosen || lit(spot) { c.label } else { c.secondary });
             }
-            Part::Switch(spot, on) => {
-                if focused(spot) {
-                    card::ring(p, r, 10., theme);
-                }
-                let off_face = if lit(spot) { tint(c.label, 0x38) } else { tint(c.label, 0x26) };
-                p.fill(r, 10., if *on { tint(theme.accent(), 0xff) } else { off_face });
-                let side = p.px(16.);
-                let x = if *on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
-                p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
-            }
+            Part::Switch(spot, on) => the::switch(p, r, *on, State::hover(lit(spot)).focused(focused(spot)), theme),
             Part::Swatch(hue, chosen) => {
                 let spot = Spot::Color(*hue);
                 if *chosen || focused(&spot) {
@@ -1849,20 +1861,12 @@ impl ProjectsPage {
                     }
                 }
             }
-            Part::Select(spot, words) => {
-                if focused(spot) {
-                    card::ring(p, r, 8., theme);
-                }
-                p.fill(r, 8., if lit(spot) { c.tab } else { c.tile });
-                let x = r.x + p.px(10.);
-                p.text(Rect { x, width: r.x + r.width - p.px(27.) - x, ..r }, &visible(words), Style::Quiet, Align::Start, c.label);
-                p.sized(Rect { x: r.x + r.width - p.px(21.), width: p.px(12.), ..r }, Icon::Down, 12., c.secondary);
-            }
+            Part::Select(spot, words) => the::select(p, r, &visible(words), State::hover(lit(spot)).focused(focused(spot)), theme),
             Part::Button(spot, words, look) => draw_button(p, r, words, *look, lit(spot), focused(spot), theme),
             Part::Eye(at, open) => {
                 let spot = Spot::Eye(*at);
                 if lit(&spot) || focused(&spot) {
-                    p.fill(r, 6., c.hover);
+                    p.fill(r, scale::CONTROL, theme.over());
                 }
                 let ink = if *open { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
                 p.sized(Rect { x: r.x + (r.width - p.px(15.)) / 2, width: p.px(15.), ..r }, Icon::Eye, 15., ink);
@@ -1871,18 +1875,17 @@ impl ProjectsPage {
                 let spot = Spot::Unset(*at);
                 let asks = self.env_removing == Some(*at);
                 if lit(&spot) || focused(&spot) {
-                    p.fill(Rect { x: r.x + p.px(2.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(24.), height: p.px(24.) }, 6., c.hover);
+                    p.fill(Rect { x: r.x + p.px(2.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(24.), height: p.px(24.) }, scale::CONTROL, theme.over());
                 }
                 let ink = if asks { theme.status_label("blocked") } else if lit(&spot) || focused(&spot) { c.label } else { c.tertiary };
                 p.sized(Rect { x: r.x + (r.width - p.px(12.)) / 2, width: p.px(12.), ..r }, Icon::Close, 11., ink);
             }
             Part::Tick(id, on, can) => {
                 let spot = Spot::Tick(id.clone());
-                if focused(&spot) {
-                    card::ring(p, r, 5., theme);
-                }
-                let ink = if !can { c.tertiary } else if *on { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
-                p.sized(r, if *on { Icon::Check } else { Icon::Unchecked }, 17., ink);
+                // The window's check box, in the middle of its place.
+                let side = p.px(scale::CHECK);
+                let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+                the::check(p, square, *on, State { hover: lit(&spot), pressed: false, off: !can, focus: focused(&spot) }, theme);
             }
             Part::Meter(percent) => {
                 p.fill(r, 3., c.tile);
@@ -1896,7 +1899,7 @@ impl ProjectsPage {
             Part::Repo(name, private, about) => {
                 let spot = Spot::Repo(name.clone());
                 if lit(&spot) || focused(&spot) {
-                    p.fill(r, 8., c.hover);
+                    p.fill(r, scale::HIGHLIGHT, theme.over());
                 }
                 let x = r.x + p.px(8.);
                 let name_w = wide(Style::Quiet, name, scale);
@@ -1905,7 +1908,8 @@ impl ProjectsPage {
                 if *private {
                     let w = wide(Style::Note, "Private", scale) + p.px(10.);
                     let chip = Rect { x: after, y: r.y + (r.height - p.px(16.)) / 2, width: w, height: p.px(16.) };
-                    p.fill(chip, 5., c.tile);
+                    p.fill(chip, 5., theme.over());
+                    the::edge(p, chip, 5., theme.edge());
                     p.text(chip, "Private", Style::Note, Align::Center, c.secondary);
                     after += w + p.px(8.);
                 }
@@ -1917,14 +1921,12 @@ impl ProjectsPage {
                 let spot = Spot::Field(*control);
                 let has = focused(&spot);
                 let refused = self.refused.as_ref().is_some_and(|(key, _)| *key == super::key_of(*control) || matches!(control, Control::EnvName(at) | Control::EnvValue(at) if *key == format!("var:{at}")));
-                if has {
-                    card::ring(p, r, 8., theme);
-                } else if refused {
-                    let edge = p.px(1.5);
-                    p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 9.5, tint(theme.status_label("blocked"), 0xff));
-                    p.fill(r, 8., tint(c.card, 0xff));
+                // The window's field; one its computer refused has the
+                // caution's edge.
+                the::field(p, r, State::REST.focused(has), theme);
+                if refused && !has {
+                    the::edge_of(p, r, scale::CONTROL, 1.5, tint(theme.status_label("blocked"), 0xff));
                 }
-                p.fill(r, 8., c.tile);
                 let mut inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r };
                 let row = match control {
                     Control::EnvValue(at) => self.env.get(usize::from(*at)),
@@ -2046,7 +2048,11 @@ impl ProjectsPage {
                     let _ = writeln!(out, "projects-choice {what} {r}{}{}{hidden} | {words}", if *chosen { " chosen" } else { "" }, focused(spot));
                 }
                 Part::Select(spot, words) => {
-                    let _ = writeln!(out, "projects-select start {r}{}{hidden} | {words}", focused(spot));
+                    let what = match spot {
+                        Spot::Always(key) => format!("always-{key}"),
+                        _ => "start".to_owned(),
+                    };
+                    let _ = writeln!(out, "projects-select {what} {r}{}{hidden} | {words}", focused(spot));
                 }
                 Part::Button(spot, words, _) => {
                     let what = match spot {
@@ -2134,15 +2140,6 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
     }
 }
 
-/// What dims the window under the page, as under the Agents page.
-fn scrim(theme: &Theme) -> [u8; 4] {
-    match (theme.is_dark(), theme.background == [0, 0, 0]) {
-        (true, true) => [0, 0, 0, 0x9e],
-        (true, false) => [10, 11, 14, 0x8c],
-        (false, _) => [40, 46, 60, 0x47],
-    }
-}
-
 /// A project's tile as the Sidebar draws it: its colour faint under its
 /// letters; All Projects' and Add Project's plain.
 fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str, theme: &Theme) {
@@ -2170,21 +2167,13 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str,
 /// A button: plain on the tile's ground, the accent's, quiet, or red, as
 /// the Agents page draws its own.
 fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
-    let c = &theme.chrome;
-    if focused {
-        card::ring(p, r, 8., theme);
-    }
-    let white = [0xff, 0xff, 0xff];
-    let (ground, ink, style) = match look {
-        Look::Plain => (Some(if lit { c.tab } else { c.tile }), c.label, Style::Entry),
-        Look::Primary => (Some(tint(theme.accent(), if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-        Look::Danger => (Some(tint(c.status[4], if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-        Look::Quiet => (lit.then_some(c.hover), if lit { c.label } else { c.secondary }, Style::Entry),
+    let kind = match look {
+        Look::Plain => Kind::Plain,
+        Look::Primary => Kind::Primary,
+        Look::Danger => Kind::Danger,
+        Look::Quiet => Kind::Quiet,
     };
-    if let Some(ground) = ground {
-        p.fill(r, 8., ground);
-    }
-    p.text(r, words, style, Align::Center, ink);
+    the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
 }
 
 #[cfg(test)]

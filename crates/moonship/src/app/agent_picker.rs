@@ -65,7 +65,7 @@ use super::{
     theme::{Rgb, Theme},
 };
 use crate::agents::Agent;
-use crate::models::{Model, effort_label};
+use crate::models::{Model, effort_label_of};
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::cell::{Cell, RefCell};
@@ -135,6 +135,20 @@ pub struct Held {
     pub profile: Option<String>,
     /// Its model and its effort, where it has them.
     pub options: [Option<Offered>; 2],
+    /// Where its agent told no models: what stands in for them.
+    pub instead: Option<Instead>,
+}
+
+/// What stands in where the chat's agent told no models (0.29): what a
+/// start of it offers, as the picker of new work has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instead {
+    /// Those are still asked of its computer.
+    Asking,
+    /// Those models.
+    Start,
+    /// A start of it knows none either.
+    Nothing,
 }
 
 /// An option of a chat: the value that holds, whether it may be changed,
@@ -153,9 +167,11 @@ const HELD: [&str; 2] = ["model", "effort"];
 impl Held {
     /// What the chat of `terminal` offers, from its state as the window
     /// reads it: none where it lets neither its model nor its effort be
-    /// changed.
-    pub fn of(terminal: u32, state: &crate::chat::js::J, agent: Option<Agent>, account: String, profile: Option<String>) -> Option<Self> {
-        let options = HELD.map(|id| {
+    /// changed. Where Codex told no models (offline, or a fresh install),
+    /// `start` stands in: the models a start of it offers on its computer,
+    /// none while they are asked.
+    pub fn of(terminal: u32, state: &crate::chat::js::J, agent: Option<Agent>, account: String, profile: Option<String>, start: Option<&[Model]>) -> Option<Self> {
+        let mut options = HELD.map(|id| {
             let option = state.arr("options").iter().find(|option| option.str("id") == Some(id))?;
             let value = option.str("value").unwrap_or_default().to_owned();
             let choices = option
@@ -171,8 +187,37 @@ impl Held {
             offered.hold();
             Some(offered)
         });
+        let told_none = agent == Some(Agent::Codex) && options[0].as_ref().is_some_and(|model| !model.locked && model.choices.is_empty());
+        let instead = told_none.then_some(match start {
+            None => Instead::Asking,
+            Some([]) => Instead::Nothing,
+            Some(_) => Instead::Start,
+        });
+        if let (Some(Instead::Start), Some(start), Some(model)) = (instead, start, options[0].as_mut()) {
+            model.choices = start.iter().map(|m| Choice { name: m.label.clone(), about: String::new(), value: m.id.clone(), holds: false }).collect();
+            model.hold();
+            let efforts = start.iter().find(|m| m.id == model.value).map(|m| m.efforts.clone()).unwrap_or_default();
+            if options[1].as_ref().is_none_or(|effort| !effort.locked && effort.choices.is_empty()) && !efforts.is_empty() {
+                let value = options[1].as_ref().map(|effort| effort.value.clone()).unwrap_or_default();
+                let choices = efforts.iter().map(|level| Choice { name: effort_label_of(Agent::Codex.name(), level), about: String::new(), value: level.clone(), holds: false }).collect();
+                let mut effort = Offered { value, locked: false, choices };
+                effort.hold();
+                options[1] = Some(effort);
+            }
+        }
         let open = options.iter().flatten().any(|option| !option.locked && !option.choices.is_empty());
-        open.then_some(Self { terminal, agent, account, profile, options })
+        (open || instead.is_some()).then_some(Self { terminal, agent, account, profile, options, instead })
+    }
+
+    /// The line that says what stands in for the models its agent did not
+    /// tell.
+    fn instead_words(&self) -> Option<String> {
+        let name = self.agent.map_or("Its agent", Agent::title);
+        Some(match self.instead? {
+            Instead::Asking => format!("{name} told no models: asking what a start offers…"),
+            Instead::Start => format!("{name} told no models: these are what a start offers."),
+            Instead::Nothing => format!("{name} told no models, and a start knows none either."),
+        })
     }
 
     /// The values a column shows: of a locked option the one that holds
@@ -226,9 +271,6 @@ pub enum Outcome {
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
-    /// Since 0.29: the project the page starts in always starts with that
-    /// profile from now, or, none, with the one used last again.
-    Always(Option<String>),
     /// The Welcome page on its agents, where the computer has none:
     /// "Set Up an Agent…".
     SetUp,
@@ -243,15 +285,6 @@ pub enum Setting {
     Fallback(String),
     Always { root: String, project: String },
     Carry { from: String, words: String },
-}
-
-/// The project a page's picker starts in: its root, its name, and the
-/// profile it always starts with, where one is said.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ForProject {
-    pub root: String,
-    pub name: String,
-    pub always: Option<String>,
 }
 
 /// A row of the agent column.
@@ -316,7 +349,7 @@ pub fn model_choices(models: &[Model], model: &str) -> Vec<Choice> {
 pub fn effort_choices(models: &[Model], agent: Agent, model: &str, effort: &str) -> Vec<Choice> {
     let Some(model) = models.iter().find(|m| !model.is_empty() && m.id == model) else { return vec![] };
     let none = (agent != Agent::Antigravity || model.efforts.is_empty()).then(|| Choice { name: "Default".into(), about: String::new(), value: String::new(), holds: effort.is_empty() });
-    none.into_iter().chain(model.efforts.iter().map(|level| Choice { name: effort_label(level), about: String::new(), value: level.clone(), holds: level == effort })).collect()
+    none.into_iter().chain(model.efforts.iter().map(|level| Choice { name: effort_label_of(agent.name(), level), about: String::new(), value: level.clone(), holds: level == effort })).collect()
 }
 
 /// The effort that holds once another model is chosen: the one before
@@ -405,7 +438,6 @@ const WIDE: f64 = 682.;
 const FIXED: f64 = 404.;
 /// How high the columns of *fixed* are at the least.
 const HELD_HIGH: f64 = 182.;
-const RADIUS: f64 = 13.;
 /// How high the fade is at an edge the list goes on past, in points.
 const MORE: f64 = 36.;
 /// The air between the card and the edges it keeps to.
@@ -475,8 +507,6 @@ enum Part {
     Agents,
     OpenAs(bool),
     Open,
-    /// "Always Start <project> With This", at the foot of a page's picker.
-    Always,
     SetUp,
 }
 
@@ -530,8 +560,6 @@ struct Layout {
     /// "Open as" and its two sides, and Open.
     open_as: Option<[Rect; 2]>,
     open: Option<Rect>,
-    /// What a page's project always starts with, at its foot.
-    always: Option<Rect>,
     /// Where it is too high for its place: the band the middle shows in,
     /// how far that is scrolled, and how far it can be.
     band: Option<Rect>,
@@ -611,7 +639,6 @@ pub struct AgentPicker {
     /// fallback is chosen, which it does not offer itself; a choice is
     /// taken with Return or a press, and Esc leaves it as it was.
     setting: Option<Setting>,
-    project: Option<ForProject>,
 }
 
 impl std::fmt::Debug for AgentPicker {
@@ -700,12 +727,6 @@ impl AgentPicker {
         }
     }
 
-    /// The project the page that opened it starts in: its foot offers to
-    /// start it always with the profile lit.
-    pub fn for_project(&mut self, project: ForProject) {
-        self.project = Some(project);
-    }
-
     /// Opens in *open*, slim, under the "+" at `under`, on the account
     /// started last, else the first; agents open as chats where `chat`.
     pub fn open(view: View, connection: Connection, offers: Offers, under: Rect, last: Option<&str>, chat: bool) -> Self {
@@ -764,7 +785,6 @@ impl AgentPicker {
             scroll: Cell::new(0),
             gone: Cell::new(false),
             setting: None,
-            project: None,
         }
     }
 
@@ -794,7 +814,8 @@ impl AgentPicker {
     /// the chat offers; asks what its account's plan has left.
     pub fn hold(view: View, connection: Connection, under: Rect, held: Held) -> Self {
         let mut this = Self::new(connection, Offers::default(), Use::Fixed, under);
-        let model = held.options[0].as_ref().is_some_and(|option| !option.locked && !option.choices.is_empty());
+        // Where its models are still asked, on them as they come.
+        let model = held.options[0].as_ref().is_some_and(|option| !option.locked && (!option.choices.is_empty() || held.instead.is_some()));
         this.column = if model { Column::Model } else { Column::Effort };
         if let Some(profile) = &held.profile {
             this.connection.ask_usage(std::slice::from_ref(profile), &view.waker(), false);
@@ -817,6 +838,12 @@ impl AgentPicker {
             }
         }
         *self.held.borrow_mut() = Some(fresh);
+    }
+
+    /// What it says of the models that stand in for those the chat's
+    /// agent did not tell, in *fixed*.
+    fn held_instead_words(&self) -> Option<String> {
+        self.held.borrow().as_ref()?.instead_words()
     }
 
     /// The chat it shows, in *fixed*.
@@ -1504,10 +1531,6 @@ impl AgentPicker {
         }
         // Under the composer "Edit profile…" and "New profile…" are its
         // doors to the Agents page.
-        if let Some((words, holds)) = self.always_words() {
-            let wide = px(Style::Message.wide(&words) + 20. + if holds { 12. + 6. } else { 0. }).min(foot.width - px(28.));
-            layout.always = Some(button(foot.x + foot.width - px(8.) - wide, wide));
-        }
         if columns && opens {
             let wide = px(Style::Pill.wide("Open") + 7. + Style::Pill.wide("↵") + 20.);
             layout.open = Some(button(foot.x + foot.width - px(14.) - wide, wide));
@@ -1552,13 +1575,14 @@ impl AgentPicker {
         let least = px(PAD + HEADING) + px(OPTION + GAP) * OPTIONS as i32 + px(PAD);
         let middle = need(option_rows(model, models.clone(), scale)).max(if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { 0 }).max(least).max(px(HELD_HIGH));
         let foot = if meters_of(self.held_reading().as_ref()) { px(FOOT) } else { 0 };
-        let natural = px(FIND) + middle + foot;
-        let least = (px(FIND) + px(PAD + HEADING) + px(OPTION + GAP) * 4 + foot).min(natural);
+        let note = if self.held_instead_words().is_some() { px(ARGUMENTS) } else { 0 };
+        let natural = px(FIND) + middle + note + foot;
+        let least = (px(FIND) + px(PAD + HEADING) + px(OPTION + GAP) * 4 + note + foot).min(natural);
         let (y, height) = self.place(natural, least, size, scale);
         let card = Rect { x, y, width, height };
         let head = Rect { height: px(FIND), ..card };
         let top = head.y + head.height;
-        let band = Rect { x, y: top, width, height: height - px(FIND) - foot };
+        let band = Rect { x, y: top, width, height: height - px(FIND) - note - foot };
         let most = natural - height;
         let scrolled = self.scroll.get().clamp(0, most.max(0));
         let model = Rect { y: top - scrolled, height: middle, ..model };
@@ -1572,6 +1596,7 @@ impl AgentPicker {
             model: Some(model),
             effort,
             foot: Rect { y: card.y + card.height - foot, height: foot, ..card },
+            note: (note > 0).then_some(Rect { y: card.y + card.height - foot - note, height: note, ..card }),
             band: (most > 0).then_some(band),
             scrolled,
             most: most.max(0),
@@ -1656,9 +1681,6 @@ impl AgentPicker {
         if layout.agents.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Agents);
         }
-        if layout.always.is_some_and(|r| r.contains(x, y)) {
-            return Some(Part::Always);
-        }
         if self.finding() {
             return layout.found.iter().find(|(_, r)| r.contains(x, y)).map(|&(at, _)| Part::Found(at));
         }
@@ -1706,14 +1728,6 @@ impl AgentPicker {
         let layout = self.lay_out(size, scale);
         match self.part_at(&layout, x, y, scale)? {
             Part::Edit => Some("Opens this profile in Agents".to_owned()),
-            // What the press does, and that it lasts.
-            Part::Always => {
-                let (project, profile) = (self.project.as_ref()?, self.account(self.at)?);
-                Some(match project.always.as_deref() == Some(profile.id.as_str()) {
-                    true => format!("Press to take it off: new work in {} starts with the profile used last.", project.name),
-                    false => format!("New work in {} starts with {} from now, whatever was used last, until you take it off.", project.name, profile.title),
-                })
-            }
             Part::Starts => {
                 let profile = self.account(self.at)?;
                 let own = profile.arguments.trim();
@@ -2061,33 +2075,11 @@ impl AgentPicker {
                         Outcome::OpenAs(chat)
                     }
                     Some(Part::Open) => self.open_at(),
-                    Some(Part::Always) => self.press_always(),
                     None => Outcome::Stay,
                 }
             }
             _ => Outcome::Stay,
         }
-    }
-
-    /// What the foot of a page's picker says of its project's own profile,
-    /// for the profile lit: whether the project always starts with it.
-    fn always_words(&self) -> Option<(String, bool)> {
-        let project = self.project.as_ref().filter(|_| self.use_ == Use::Choose && self.setting.is_none() && !self.finding())?;
-        let profile = self.account(self.at)?;
-        let name = super::text_field::visible(&project.name);
-        Some(match project.always.as_deref() == Some(profile.id.as_str()) {
-            true => (format!("{name} Always Starts With This"), true),
-            false => (format!("Always Start {name} With This"), false),
-        })
-    }
-
-    /// The press on it: the project starts with the profile lit from now,
-    /// or with the one used last again where it did already.
-    fn press_always(&mut self) -> Outcome {
-        let Some(id) = self.account(self.at).map(|profile| profile.id.clone()) else { return Outcome::Stay };
-        let Some(project) = &mut self.project else { return Outcome::Stay };
-        project.always = if project.always.as_deref() == Some(id.as_str()) { None } else { Some(id) };
-        Outcome::Always(project.always.clone())
     }
 
     /// A press on a row: under the composer it is chosen; under "+" what
@@ -2185,10 +2177,12 @@ impl AgentPicker {
         let rule = p.px(0.5).max(1);
         let heading = |p: &mut Paint<'_, '_>, column: Rect, words: &str| {
             let r = Rect { x: column.x + p.px(PAD + 10.), y: column.y + p.px(PAD), width: column.width - p.px(2. * (PAD + 10.)), height: p.px(HEADING) };
-            p.text(r, words, Style::Caption, Align::Start, c.tertiary);
+            // A column's label as it is written, in the secondary ink:
+            // nothing is in capitals but a key cap.
+            p.text(r, words, Style::Caption, Align::Start, c.secondary);
         };
         if self.columns() && !self.opens() {
-            heading(p, layout.agent, "AGENT");
+            heading(p, layout.agent, "Agent");
         }
         for &(row, r) in &layout.rows {
             // On "New profile…" the keys are there alone: the row chosen
@@ -2253,9 +2247,9 @@ impl AgentPicker {
         p.fill(Rect { x: effort.x, y: effort.y, width: rule, height: effort.height }, 0., c.rule);
         p.fill(Rect { x: line.x, y: line.y, width: line.width, height: rule }, 0., c.rule);
         if self.account(self.at).is_some() {
-            heading(p, model, "MODEL");
+            heading(p, model, "Model");
             if !layout.efforts.is_empty() || !layout.models.is_empty() {
-                heading(p, effort, "EFFORT");
+                heading(p, effort, "Effort");
             }
         }
         for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
@@ -2314,17 +2308,19 @@ impl AgentPicker {
         p.fill(Rect { y: head.y + head.height - rule, height: rule, ..head }, 0., c.rule);
         let heading = |p: &mut Paint<'_, '_>, column: Rect, words: &str| {
             let r = Rect { x: column.x + p.px(PAD + 10.), y: column.y + p.px(PAD), width: column.width - p.px(2. * (PAD + 10.)), height: p.px(HEADING) };
-            p.text(r, words, Style::Caption, Align::Start, c.tertiary);
+            // A column's label as it is written, in the secondary ink:
+            // nothing is in capitals but a key cap.
+            p.text(r, words, Style::Caption, Align::Start, c.secondary);
         };
         if let Some(band) = layout.band {
             p.marks.push(Mark::Clip(Some(band)));
         }
         if let Some(model) = layout.model {
-            heading(p, model, "MODEL");
+            heading(p, model, "Model");
         }
         if let Some(effort) = layout.effort {
             p.fill(Rect { width: rule, ..effort }, 0., c.rule);
-            heading(p, effort, "EFFORT");
+            heading(p, effort, "Effort");
         }
         for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
             for (choice, r) in choices {
@@ -2336,6 +2332,11 @@ impl AgentPicker {
             p.marks.push(Mark::Clip(None));
         }
         draw_more(p, theme, &self.more(layout, p.scale));
+        if let (Some(note), Some(words)) = (layout.note, self.held_instead_words()) {
+            p.fill(Rect { height: rule, ..note }, 0., c.rule);
+            let x = note.x + p.px(14.);
+            p.text(Rect { x, width: note.x + note.width - p.px(14.) - x, ..note }, &words, Style::Message, Align::Start, c.secondary);
+        }
         if layout.foot.height > 0 {
             p.fill(Rect { height: rule, ..layout.foot }, 0., c.rule);
             let x = layout.foot.x + p.px(14.);
@@ -2524,21 +2525,18 @@ impl AgentPicker {
         let c = &theme.chrome;
         let foot = layout.foot;
         let mut x = foot.x + p.px(14.);
-        let stop = layout.agents.or(layout.open).or(layout.always).map_or(foot.x + foot.width - p.px(14.), |r| r.x - p.px(8.));
+        let stop = layout.agents.or(layout.open).map_or(foot.x + foot.width - p.px(14.), |r| r.x - p.px(8.));
         // How agents open, under "+".
         if let Some([chat, terminal]) = layout.open_as {
             p.text(Rect { x, width: chat.x - x, ..foot }, "Open as", Style::Message, Align::Start, c.secondary);
             let seg = Rect { x: chat.x - p.px(2.), y: chat.y - p.px(2.), width: chat.width + terminal.width + p.px(4.), height: chat.height + p.px(4.) };
-            p.fill(seg, 8., c.tile);
-            for (r, (words, side)) in [chat, terminal].into_iter().zip([("Chat", true), ("Terminal", false)]) {
-                let on = self.chat == side;
-                if on {
-                    p.fill(r, 6., tint(c.chosen, 0xff));
-                } else if self.hover == Some(Part::OpenAs(side)) {
-                    p.fill(r, 6., c.hover);
-                }
-                p.text(r, words, Style::Message, Align::Center, if on { c.label } else { c.secondary });
-            }
+            // The window's segmented control.
+            let hover = match self.hover {
+                Some(Part::OpenAs(true)) => Some(0),
+                Some(Part::OpenAs(false)) => Some(1),
+                _ => None,
+            };
+            super::look::segmented(p, seg, &[chat, terminal], &["Chat", "Terminal"], Some(if self.chat { 0 } else { 1 }), hover, super::look::State::REST, theme);
             x = seg.x + seg.width + p.px(16.);
         }
         // What each window of the plan of the account in front has left,
@@ -2555,42 +2553,19 @@ impl AgentPicker {
             };
             p.text(Rect { x, width: stop - x, ..foot }, says, Style::Message, Align::Start, c.secondary);
         }
-        if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {
-            let lit = self.hover == Some(Part::Always);
-            if lit {
-                p.fill(r, 7., c.hover);
-            }
-            let ink = if lit || holds { c.label } else { c.secondary };
-            match holds {
-                // What holds says so with the tick of a choice.
-                true => {
-                    let tick = Rect { x: r.x + p.px(10.), width: p.px(12.), ..r };
-                    p.sized(tick, Icon::Check, 12., theme.accent());
-                    let x = tick.x + tick.width + p.px(6.);
-                    // As wide as its words, a pixel more, so that none is
-                    // cut where the button was made to fit them.
-                    let room = (r.x + r.width - p.px(10.) - x).max(0);
-                    let width = if p.px(Style::Message.wide(&words)) <= room + p.px(2.) { p.px(Style::Message.wide(&words)) + 1 } else { room };
-                    p.text(Rect { x, width, ..r }, &words, Style::Message, Align::Start, ink);
-                }
-                false => p.text(r, &words, Style::Message, Align::Center, ink),
-            }
-        }
         if let Some(r) = layout.agents {
-            let lit = self.hover == Some(Part::Agents);
-            if lit {
-                p.fill(r, 7., c.hover);
-            }
-            p.text(r, "Agents…", Style::Message, Align::Center, if lit { c.label } else { c.secondary });
+            super::look::button(p, r, "Agents…", None, super::look::Kind::Quiet, super::look::State::hover(self.hover == Some(Part::Agents)), theme);
         }
         if let Some(r) = layout.open {
-            let accent = theme.accent();
+            // The window's button the picker is for, in the label's ink,
+            // with its key after its word.
             let lit = self.hover == Some(Part::Open) && self.account(self.at).is_some();
-            p.fill(r, 7., tint(if lit { blend(accent, [0xff; 3], 0.88) } else { accent }, 0xff));
+            super::look::button(p, r, "", None, super::look::Kind::Primary, super::look::State::hover(lit), theme);
+            let ink = theme.plane(0);
             let (open, key) = (p.px(Style::Pill.wide("Open")) + 1, p.px(Style::Pill.wide("↵")) + 1);
             let x = r.x + p.px(10.);
-            p.text(Rect { x, width: open, ..r }, "Open", Style::Pill, Align::Start, [0xff; 3]);
-            p.text(Rect { x: x + open + p.px(7.), width: key, ..r }, "↵", Style::Pill, Align::Start, blend([0xff; 3], accent, 0.7));
+            p.text(Rect { x, width: open, ..r }, "Open", Style::Pill, Align::Start, ink);
+            p.text(Rect { x: x + open + p.px(7.), width: key, ..r }, "↵", Style::Pill, Align::Start, blend(ink, c.label, 0.7));
         }
     }
 
@@ -2612,10 +2587,6 @@ impl AgentPicker {
             Some(Setting::Always { root, .. }) => out += &format!("profiles picker-always {root}\n"),
             Some(Setting::Carry { from, .. }) => out += &format!("profiles picker-carry {from}\n"),
             None => {}
-        }
-        if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {
-            let lit = if self.hover == Some(Part::Always) { " lit" } else { "" };
-            out += &format!("button profiles-always {r}{}{lit} | {words}\n", if holds { " holds" } else { "" });
         }
         out += &format!("picker-find field {}{} focused | {}\n", layout.field, self.find.describe(), self.find.value);
         let column = match (self.door, self.column) {
@@ -2722,6 +2693,9 @@ impl AgentPicker {
             out += &format!("picker-more {edge} {r}\n");
         }
         out += &describe_options(layout);
+        if let (Some(note), Some(words)) = (layout.note, self.held_instead_words()) {
+            out += &format!("picker-instead {note} | {words}\n");
+        }
         if let Some(Told::Left(usage, _)) = self.held_reading().filter(|_| layout.foot.height > 0) {
             for window in &usage.windows {
                 let (left, tone) = new_tab::left_of(window);
@@ -2936,20 +2910,10 @@ fn draw_meters(p: &mut Paint<'_, '_>, theme: &Theme, room: Rect, told: Option<&T
     }
 }
 
-/// The card it is drawn on: a popover's, 13 points round, with the shadow
-/// and the hairline edge the other cards have.
+/// The card it is drawn on: a popover's, as anything that floats.
 fn frame(card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let dark = theme.is_dark();
-    let far = if dark { [0, 0, 0, 0xa0] } else { [0x14, 0x1e, 0x3c, 0x30] };
-    let near = if dark { [0, 0, 0, 0x50] } else { [0x14, 0x1e, 0x3c, 0x14] };
-    for (down, soft, color) in [(18.0, 40.0, far), (2.0, 6.0, near)] {
-        marks.push(Mark::Shadow { x: card.x, y: card.y + px(down), width: card.width as u16, height: card.height as u16, radius: px(RADIUS) as u16, soft: px(soft) as u16, color });
-    }
-    let ring = px(0.5).max(1);
-    let edge = Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring };
-    marks.push(super::card::filled(edge, RADIUS + 0.5, scale, theme.chrome.edge));
-    marks.push(super::card::filled(card, RADIUS, scale, tint(theme.chrome.card, 0xff)));
+    let mut p = Paint { marks, scale };
+    super::look::float(&mut p, card, super::look::Float::Popover, theme);
 }
 
 #[cfg(test)]
@@ -3114,18 +3078,38 @@ mod tests {
             ))
             .unwrap()
         };
-        let held = Held::of(3, &state("false"), Some(Agent::Claude), "Work".into(), Some("claude@work".into())).unwrap();
+        let held = Held::of(3, &state("false"), Some(Agent::Claude), "Work".into(), Some("claude@work".into()), None).unwrap();
         let said = |choices: Vec<Choice>| choices.into_iter().map(|choice| format!("{}{}{}", if choice.holds { "*" } else { "" }, choice.name, if choice.about.is_empty() { String::new() } else { format!(" | {}", choice.about) })).collect::<Vec<_>>();
         // What the agent says of a model follows it; of an effort, nothing.
         assert_eq!(said(held.choices(0)), ["*Opus 5.5 | Most capable", "Haiku 5.5"]);
         assert_eq!(said(held.choices(1)), ["Low", "*High"]);
         // A model it may not change shows the one it has alone.
-        let locked = Held::of(3, &state("true"), None, String::new(), None).unwrap();
+        let locked = Held::of(3, &state("true"), None, String::new(), None, None).unwrap();
         assert_eq!(said(locked.choices(0)), ["*Opus 5.5 | Most capable"]);
         // Neither to change, or no options at all: nothing to open.
         let none = crate::chat::js::J::parse(r#"{"options":[{"id":"model","value":"opus","locked":true,"choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"mode","value":"plan","choices":[{"id":"plan","name":"Plan"}]}]}"#).unwrap();
-        assert!(Held::of(3, &none, None, String::new(), None).is_none());
-        assert!(Held::of(3, &crate::chat::js::J::parse("{}").unwrap(), None, String::new(), None).is_none());
+        assert!(Held::of(3, &none, None, String::new(), None, None).is_none());
+        assert!(Held::of(3, &crate::chat::js::J::parse("{}").unwrap(), None, String::new(), None, None).is_none());
+    }
+
+    // Codex offline or newly installed tells its chat no models: the chip
+    // and /model open on what a start of Codex offers, in Codex's words,
+    // and say so; never on nothing.
+    #[test]
+    fn a_codex_chat_that_told_no_models_offers_what_a_start_offers_and_says_so() {
+        let state = crate::chat::js::J::parse(r#"{"options":[{"id":"model","value":"gpt-6.3-astra","shown":"gpt-6.3-astra","choices":[]},{"id":"mode","value":"edits","choices":[]}]}"#).unwrap();
+        let start = [model("gpt-6.3-astra", "GPT-6.3-Astra", &["low", "high", "xhigh"], "low"), model("gpt-6.2-sol", "GPT-6.2-Sol", &["medium"], "")];
+        let held = Held::of(4, &state, Some(Agent::Codex), String::new(), None, Some(&start)).unwrap();
+        let said = |choices: Vec<Choice>| choices.into_iter().map(|choice| format!("{}{}", if choice.holds { "*" } else { "" }, choice.name)).collect::<Vec<_>>();
+        assert_eq!(said(held.choices(0)), ["*GPT-6.3-Astra", "GPT-6.2-Sol"]);
+        assert_eq!(said(held.choices(1)), ["Low", "High", "Extra High"]);
+        assert_eq!(held.instead_words().as_deref(), Some("Codex told no models: these are what a start offers."));
+        // While they are asked, and where a start knows none, it says so.
+        let asking = Held::of(4, &state, Some(Agent::Codex), String::new(), None, None).unwrap();
+        assert_eq!((asking.choices(0).len(), asking.instead), (0, Some(Instead::Asking)));
+        assert_eq!(Held::of(4, &state, Some(Agent::Codex), String::new(), None, Some(&[])).unwrap().instead, Some(Instead::Nothing));
+        // The start picker names the levels the same way.
+        assert_eq!(said(effort_choices(&start, Agent::Codex, "gpt-6.3-astra", "")), ["*Default", "Low", "High", "Extra High"]);
     }
 
     #[test]

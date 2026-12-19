@@ -122,6 +122,38 @@ pub const LIGHT: Theme = Theme {
 
 pub const DARK: Theme = Theme {
     name: "dark",
+    background: [0x0f, 0x0f, 0x11],
+    foreground: [0xf2, 0xf2, 0xf5],
+    cursor: [0x0a, 0x84, 0xff],
+    selection: [0x3f, 0x63, 0x8b],
+    palette: DARK_PALETTE,
+    chrome: Chrome {
+        window: [0x16, 0x16, 0x18],
+        label: [0xf2, 0xf2, 0xf5],
+        secondary: [0x9d, 0x9d, 0xa6],
+        tertiary: [0x70, 0x70, 0x7a],
+        focus: [0xff, 0xff, 0xff, 0x19],
+        focus_shadow: [0, 0, 0, 0],
+        hover: [0xff, 0xff, 0xff, 0x0c],
+        tab: [0xff, 0xff, 0xff, 0x19],
+        tile: [0xff, 0xff, 0xff, 0x14],
+        group: [0xff, 0xff, 0xff, 0x0a],
+        rule: [0xff, 0xff, 0xff, 0x14],
+        edge: [0xff, 0xff, 0xff, 0x17],
+        dim: 0x52,
+        status: [[0x8e, 0x8e, 0x93], [0x6b, 0x91, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
+        lifted: [0x34, 0x34, 0x37],
+        shadow: [0, 0, 0, 0x80],
+        card: [0x1d, 0x1d, 0x1f],
+        chosen: [0x38, 0x38, 0x3c],
+    },
+};
+
+/// Dark in the blue-grey of Moonship before 0.29, kept as a look of its
+/// own for whoever likes it; themes made from a palette take their window
+/// from it, as they did.
+pub const SLATE: Theme = Theme {
+    name: "slate",
     background: [0x18, 0x19, 0x1c],
     foreground: [0xf2, 0xf2, 0xf5],
     cursor: [0x0a, 0x84, 0xff],
@@ -168,7 +200,7 @@ pub const OLED: Theme = Theme {
         edge: [0xff, 0xff, 0xff, 0x24],
         status: [[0x8e, 0x8e, 0x93], [0x4f, 0x7d, 0xff], [0xff, 0x9f, 0x0a], [0x30, 0xd1, 0x58], [0xff, 0x45, 0x3a]],
         lifted: [0x24, 0x24, 0x26],
-        card: [0x16, 0x16, 0x17],
+        card: [0x13, 0x13, 0x15],
         chosen: [0x3a, 0x3a, 0x3c],
         ..DARK.chrome
     },
@@ -194,7 +226,54 @@ const DARK_PALETTE: [Rgb; 16] = [
     [0xff, 0xff, 0xff],
 ];
 
-pub const THEMES: [Theme; 3] = [LIGHT, DARK, OLED];
+pub const THEMES: [Theme; 4] = [LIGHT, DARK, SLATE, OLED];
+
+/// The one scale everything that floats and every control is measured by:
+/// gaps, type, radii and heights, in points. A vocabulary for every screen:
+/// not every step is used by every one.
+#[allow(dead_code)]
+pub mod scale {
+    use super::super::glyphs::Style;
+
+    /// Gaps: between a control and its label, in a row, around a group,
+    /// between groups, around a page.
+    pub const XS: f64 = 4.;
+    pub const S: f64 = 8.;
+    pub const M: f64 = 12.;
+    pub const L: f64 = 16.;
+    pub const XL: f64 = 24.;
+
+    /// Type: captions 11, a dim second line and a key 12, rows 13, a
+    /// group's title 15, a page's title 20.
+    pub const CAPTION: Style = Style::Caption;
+    pub const DIM: Style = Style::Message;
+    pub const ROW: Style = Style::Quiet;
+    pub const STRONG: Style = Style::Title;
+    pub const TITLE: Style = Style::Headline;
+    pub const PAGE: Style = Style::Page;
+
+    /// Radii: a menu, a group or a card, a dialog, a control, and the
+    /// highlight of a row inside a menu.
+    pub const MENU: f64 = 10.;
+    pub const GROUP: f64 = 12.;
+    pub const DIALOG: f64 = 14.;
+    pub const CONTROL: f64 = 7.;
+    pub const HIGHLIGHT: f64 = 6.;
+    pub const TOOLTIP: f64 = 6.;
+
+    /// Heights: a control in a row, a menu's row, and the padding a menu
+    /// keeps around its rows.
+    pub const CONTROL_HIGH: f64 = 28.;
+    /// A switch, its knob, and a check box: as the drawing has them.
+    pub const SWITCH: (f64, f64) = (32., 19.);
+    pub const KNOB: f64 = 15.;
+    pub const CHECK: f64 = 16.;
+    /// A segment inside its control, and a key's cap.
+    pub const SEGMENT_HIGH: f64 = 22.;
+    pub const CAP_HIGH: f64 = 18.;
+    pub const MENU_ROW: f64 = 28.;
+    pub const MENU_PAD: f64 = 4.;
+}
 
 /// How many colors projects are told apart by.
 pub const HUES: usize = 8;
@@ -263,7 +342,7 @@ pub fn chrome_for(background: Rgb, foreground: Rgb) -> Chrome {
     } else {
         // The window a little lighter than the Terminals, and what lies on
         // it lighter still.
-        Chrome { window: toward(0.033), label: foreground, secondary: toward(0.65), tertiary: toward(0.46), lifted: toward(0.17), card: toward(0.087), chosen: toward(0.22), ..DARK.chrome }
+        Chrome { window: toward(0.033), label: foreground, secondary: toward(0.65), tertiary: toward(0.46), lifted: toward(0.17), card: toward(0.087), chosen: toward(0.22), ..SLATE.chrome }
     }
 }
 
@@ -508,14 +587,15 @@ impl Theme {
         match self.name {
             "light" => "Light",
             "dark" => "Dark",
+            "slate" => "Slate",
             "oled" => "OLED",
             name => name,
         }
     }
 
     pub fn from_palette(name: &str, palette: &Palette) -> Theme {
-        let background = palette.background.unwrap_or(DARK.background);
-        let base = if is_dark_background(background) { DARK } else { LIGHT };
+        let background = palette.background.unwrap_or(SLATE.background);
+        let base = if is_dark_background(background) { SLATE } else { LIGHT };
         let foreground = palette.foreground.unwrap_or(base.foreground);
         let cursor = palette.cursor.unwrap_or(foreground);
         let selection = palette.selection_background.unwrap_or(base.selection);
@@ -527,6 +607,81 @@ impl Theme {
     /// Whether the theme is a dark one: its background darker than gray.
     pub fn is_dark(&self) -> bool {
         is_dark_background(self.background)
+    }
+
+    /// Whether it is the OLED look: true black, where an edge parts what
+    /// floats from what is under it and no shadow can.
+    pub fn is_black(&self) -> bool {
+        self.background == [0, 0, 0]
+    }
+
+    /// The planes things lie on, from the ground up: 0 the Terminals' and
+    /// a page's ground, 1 the list beside them and a group of rows, 2 what
+    /// floats and a control's face. Each a step lighter in a dark look; in
+    /// light, the ground and what floats white, a group a touch grey.
+    pub fn plane(&self, level: u8) -> Rgb {
+        match level {
+            0 => self.background,
+            1 if self.is_black() => [0x0b, 0x0b, 0x0c],
+            1 if !self.is_dark() => [0xf7, 0xf7, 0xf8],
+            1 => self.chrome.window,
+            _ => self.chrome.card,
+        }
+    }
+
+    /// The one-pixel edge of anything that floats, of a group and of a
+    /// control: white at 9 % in the dark look, 13 % on OLED; black at 11 %
+    /// in light.
+    pub fn edge(&self) -> Rgba {
+        match (self.is_dark(), self.is_black()) {
+            (false, _) => [0, 0, 0, 0x1c],
+            (true, true) => [0xff, 0xff, 0xff, 0x21],
+            (true, false) => [0xff, 0xff, 0xff, 0x17],
+        }
+    }
+
+    /// The edge of a control that is off and empty, a switch or a check
+    /// box, which must be seen on white: stronger than `edge`.
+    pub fn strong_edge(&self) -> Rgba {
+        match (self.is_dark(), self.is_black()) {
+            (false, _) => [0, 0, 0, 0x33],
+            (true, true) => [0xff, 0xff, 0xff, 0x29],
+            (true, false) => [0xff, 0xff, 0xff, 0x1f],
+        }
+    }
+
+    /// A row or a control under the pointer, a chosen segment, a row of a
+    /// menu the keys are on.
+    pub fn over(&self) -> Rgba {
+        match (self.is_dark(), self.is_black()) {
+            (false, _) => [0, 0, 0, 0x0d],
+            (true, true) => [0xff, 0xff, 0xff, 0x12],
+            (true, false) => [0xff, 0xff, 0xff, 0x0f],
+        }
+    }
+
+    /// What dims the window behind a dialog or a page.
+    pub fn scrim(&self) -> Rgba {
+        match (self.is_dark(), self.is_black()) {
+            (false, _) => [0, 0, 0, 0x38],
+            (true, true) => [0, 0, 0, 0x9e],
+            (true, false) => [0, 0, 0, 0x73],
+        }
+    }
+
+    /// The shadow what floats casts, as dark as it is: none on black,
+    /// where the edge does that work.
+    pub fn shadow_ink(&self) -> Option<Rgba> {
+        match (self.is_dark(), self.is_black()) {
+            (_, true) => None,
+            (true, false) => Some([0, 0, 0, 0x80]),
+            (false, _) => Some([0, 0, 0, 0x24]),
+        }
+    }
+
+    /// Red words, for what destroys; green, for what is done.
+    pub fn danger(&self) -> Rgb {
+        if self.is_dark() { [0xff, 0x69, 0x61] } else { [0xc9, 0x34, 0x2b] }
     }
 
     /// Moonship's blue, as light as the theme needs it.
@@ -634,8 +789,8 @@ mod tests {
     fn an_agents_tile_is_its_makers_colour_over_the_card_and_a_pale_tint_in_light() {
         use crate::agents::Agent;
         // A fifth of Claude's orange over the OLED card, under a lighter
-        // tone of it.
-        assert_eq!(OLED.agent_tint(Some(Agent::Claude)), ([65, 43, 37], [0xee, 0x9a, 0x7b]));
+        // tone of it. The card is the drawing's second plane since 0.29.
+        assert_eq!(OLED.agent_tint(Some(Agent::Claude)), ([63, 41, 36], [0xee, 0x9a, 0x7b]));
         assert_eq!(LIGHT.agent_tint(Some(Agent::Claude)), ([0xfb, 0xe3, 0xd9], [0xb9, 0x53, 0x2f]));
         // Codex and the shell have the plain tile, with the label's ink;
         // OpenCode the secondary's.
@@ -797,14 +952,15 @@ mod tests {
 
     #[test]
     fn from_palette_fills_missing_colors_from_the_matching_builtin() {
-        // Empty palette falls back to dark background and dark built-in.
+        // Empty palette falls back to the blue-grey dark of before 0.29, Slate:
+        // an imported theme looks as it did.
         let empty = Theme::from_palette("empty", &Palette::default());
-        assert_eq!(empty.background, DARK.background);
-        assert_eq!(empty.foreground, DARK.foreground);
-        assert_eq!(empty.cursor, DARK.foreground);
-        assert_eq!(empty.selection, DARK.selection);
-        assert_eq!(empty.palette, DARK.palette);
-        assert_eq!(empty.chrome, chrome_for(DARK.background, DARK.foreground));
+        assert_eq!(empty.background, SLATE.background);
+        assert_eq!(empty.foreground, SLATE.foreground);
+        assert_eq!(empty.cursor, SLATE.foreground);
+        assert_eq!(empty.selection, SLATE.selection);
+        assert_eq!(empty.palette, SLATE.palette);
+        assert_eq!(empty.chrome, chrome_for(SLATE.background, SLATE.foreground));
 
         // Light background alone falls back to light built-in.
         let light_only = Theme::from_palette("light-only", &Palette { background: Some([0xf8, 0xf8, 0xf8]), ..Palette::default() });
@@ -873,7 +1029,7 @@ mod tests {
         assert_eq!(Theme::named_in(Some(&dir), ".hidden"), None);
         assert_eq!(Theme::named_in(Some(&dir), "Subdir"), None);
         assert_eq!(Theme::named_in(Some(&dir), "../outside"), None);
-        assert_eq!(available_names_in(Some(&dir)), vec!["light", "dark", "oled", "Alpha", "Catppuccin Mocha"]);
+        assert_eq!(available_names_in(Some(&dir)), vec!["light", "dark", "slate", "oled", "Alpha", "Catppuccin Mocha"]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -890,7 +1046,7 @@ mod tests {
         // and does not create the folder.
         assert_eq!(
             list_lines(Some(&themes)),
-            vec!["light\tlight\tbuilt-in", "dark\tdark\tbuilt-in", "oled\tdark\tbuilt-in"]
+            vec!["light\tlight\tbuilt-in", "dark\tdark\tbuilt-in", "slate\tdark\tbuilt-in", "oled\tdark\tbuilt-in"]
         );
         assert!(!themes.exists());
 
@@ -928,6 +1084,7 @@ mod tests {
             vec![
                 "light\tlight\tbuilt-in",
                 "dark\tdark\tbuilt-in",
+                "slate\tdark\tbuilt-in",
                 "oled\tdark\tbuilt-in",
                 "Broken\tproblems\timported",
                 "Daylight\tlight\timported",

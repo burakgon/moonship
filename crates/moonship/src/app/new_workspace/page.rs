@@ -5,6 +5,8 @@
 //! fit scrolls. Nothing is cut.
 use super::*;
 use crate::app::{conversations::Conversation, talk::composer::Dock};
+use crate::app::look::{self as the};
+use crate::app::theme::scale;
 
 /// The column's widest, the room kept beside it, and the least kept over
 /// and under what it shows, in points.
@@ -123,7 +125,7 @@ impl NewWorkspace {
         let chosen = self.chosen();
         let models = self.connection.models(&self.agent).filter(|_| self.models);
         let model = models.and_then(|models| models.iter().find(|m| !chosen.model.is_empty() && m.id == chosen.model).map(|m| m.label.clone()));
-        let effort = model.as_ref().filter(|_| !chosen.effort.is_empty()).map(|_| effort_label(&chosen.effort));
+        let effort = model.as_ref().filter(|_| !chosen.effort.is_empty()).map(|_| effort_label_of(&self.agent, &chosen.effort));
         let mut options = vec![J::obj().with("id", "model").with("shown", model.unwrap_or_else(|| title(&self.agent).to_owned()))];
         options.extend(effort.map(|effort| J::obj().with("id", "effort").with("shown", effort)));
         J::obj().with("options", J::Arr(options))
@@ -409,10 +411,16 @@ impl NewWorkspace {
         let chip = form.chips[0].1;
         p.text(Rect { width: chip.x - lead.x, ..lead }, "What’s next in", Style::Display, Align::Start, c.label);
         let lit = self.hover == Some(Part::Project) || self.held == Some(Part::Project);
-        if self.focus == Part::Project {
-            card::ring(&mut p, chip, 10., theme);
+        // The window's chip: the control's face and its edge, its ring the
+        // window's.
+        p.fill(chip, scale::CONTROL, theme.over());
+        if lit {
+            p.fill(chip, scale::CONTROL, theme.over());
         }
-        p.fill(chip, 10., if lit { c.tab } else { tint(c.label, 0x1c) });
+        the::edge(&mut p, chip, scale::CONTROL, theme.edge());
+        if self.focus == Part::Project {
+            the::ring(&mut p, chip, scale::CONTROL, theme);
+        }
         let end = chip.x + chip.width - p.px(10.);
         // The project's tile, and its name; or what is to be chosen.
         let x = match &self.source {
@@ -451,18 +459,18 @@ impl NewWorkspace {
         let (_, _, caret) = self.composer.paint(&mut p, theme, form.column, foot, &self.shown(&options, &hint, scale, self.ready()), pressed.as_ref(), writing);
         for (part, r, radius) in [(Part::Agent, form.chips[1].1, 8.), (Part::Start, form.start, 16.)] {
             if self.focus == part {
-                card::ring(&mut p, r, radius, theme);
+                the::ring(&mut p, r, radius, theme);
             }
         }
         // The row under it.
         let placed = form.chips.iter().find(|(part, _)| *part == Part::Place).map(|(_, r)| *r);
         if let Some(place) = placed {
             let lit = self.opens(Part::Place) && (self.hover == Some(Part::Place) || self.held == Some(Part::Place));
-            if self.focus == Part::Place {
-                card::ring(&mut p, place, 8., theme);
-            }
             if lit {
-                p.fill(place, 8., tint(c.label, 0x10));
+                p.fill(place, scale::CONTROL, theme.over());
+            }
+            if self.focus == Part::Place {
+                the::ring(&mut p, place, scale::CONTROL, theme);
             }
             let icon = if self.branching() && self.place != Place::Folder { Icon::Branch } else { Icon::Folder };
             p.sized(Rect { x: place.x + p.px(8.), width: p.px(14.), ..place }, icon, 14., c.secondary);
@@ -479,24 +487,16 @@ impl NewWorkspace {
         match (form.setup, self.editing(), self.setup_line()) {
             (Some(r), Some(editor), _) => {
                 let focused = self.focus == Part::Edit;
-                if focused {
-                    card::ring(&mut p, r, 8., theme);
-                }
-                p.fill(r, 8., tint(c.label, 0x12));
+                the::field(&mut p, r, the::State::REST.focused(focused), theme);
                 let caret = editor.draw_focused(&mut p, r, theme, "A command to run first, as in a shell", focused);
                 field = focused.then_some(caret);
             }
             (Some(r), None, Some(setup)) => {
                 let side = p.px(14.);
                 let square = Rect { x: r.x + p.px(4.), y: r.y + (r.height - side) / 2, width: side, height: side };
-                if self.focus == Part::Setup {
-                    card::ring(&mut p, square, 4., theme);
-                }
                 let lit = matches!(self.hover, Some(Part::Setup));
-                p.fill(square, 4., if setup.on { tint(theme.accent(), 255) } else { tint(c.label, if lit { 0x40 } else { 0x28 }) });
-                if setup.on {
-                    p.sized(square, Icon::Check, 12., [0xff; 3]);
-                }
+                // The window's check box.
+                the::check(&mut p, square, setup.on, the::State::hover(lit).focused(self.focus == Part::Setup), theme);
                 let says = Rect { x: square.x + side + p.px(8.), width: r.x + r.width - square.x - side - p.px(8.), ..r };
                 p.text(says, &setup_says(&setup.command), Style::Note, Align::Start, if setup.on || lit { c.label } else { c.secondary });
                 if let Some(edit) = form.edit
@@ -510,7 +510,7 @@ impl NewWorkspace {
         }
         if let (Some(r), Some(args)) = (form.args, self.arguments()) {
             if self.hover == Some(Part::Agent) {
-                p.fill(r, 8., tint(c.label, 0x10));
+                p.fill(r, scale::CONTROL, theme.over());
             }
             p.text(Rect { x: r.x + p.px(8.), width: r.width - p.px(8.), ..r }, &args, Style::Code, Align::Start, c.secondary);
         }
@@ -527,7 +527,8 @@ impl NewWorkspace {
         // The conversations to go on with: the first one and the one under
         // the pointer can be resumed.
         if let Some(recent) = &form.recent {
-            let heading = format!("Recent in {}", self.label(Part::Project)).to_uppercase();
+            // Nothing is in capitals but a key cap.
+            let heading = format!("Recent in {}", self.label(Part::Project));
             p.text(Rect { width: recent.all.x - recent.heading.x, ..recent.heading }, &heading, Style::Caption, Align::Start, c.tertiary);
             let ink = if self.hover == Some(Part::All) { c.label } else { c.secondary };
             p.text(recent.all, &all(), Style::Message, Align::End, ink);
@@ -536,7 +537,7 @@ impl NewWorkspace {
             for (n, ((row, resume), conversation)) in recent.rows.iter().zip(self.recent(bar)).enumerate() {
                 let offered = n == 0 || over == Some(n);
                 if offered {
-                    p.fill(*row, 9., c.hover);
+                    p.fill(*row, scale::HIGHLIGHT, theme.over());
                 }
                 p.sized(Rect { x: row.x + p.px(10.), width: p.px(16.), ..*row }, Icon::agent(&conversation.agent), 15., c.secondary);
                 let when = when(bar, conversation, now);
@@ -546,8 +547,7 @@ impl NewWorkspace {
                 let x = row.x + p.px(36.);
                 p.text(Rect { x, width: right - when_width - p.px(12.) - x, ..*row }, &visible(&conversation.title), Style::Quiet, Align::Start, c.label);
                 if offered {
-                    p.fill(*resume, 7., if over == Some(n) { c.tab } else { tint(c.label, 0x1c) });
-                    p.text(*resume, "Resume", Style::Tab, Align::Center, c.label);
+                    the::button(&mut p, *resume, "Resume", None, the::Kind::Plain, the::State::hover(over == Some(n)), theme);
                 }
             }
         }

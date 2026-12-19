@@ -394,12 +394,11 @@ impl Canvas<'_> {
         let strip = rect(r.x + px(7.), r.y + r.height - px(35.), r.width - px(14.), px(28.));
         let send = rect(strip.x + strip.width - px(28.), strip.y, px(28.), strip.height);
         self.p.fill(send, 14., tint(c.label, if ready { 255 } else { 47 }));
-        self.button(
-            Action::Send,
-            send,
-            if sending { "…" } else { "↑" },
-            if ready { self.theme.background } else { c.secondary },
-        );
+        // The mark the chat's own Send button has.
+        self.button(Action::Send, send, if sending { "…" } else { "" }, if ready { self.theme.background } else { c.secondary });
+        if !sending {
+            self.p.sized(send, Icon::Send, 14., if ready { self.theme.background } else { c.secondary });
+        }
         let tight = r.width < px(315.);
         let button = rect(strip.x, strip.y, px(30.), strip.height);
         self.icon(Action::Terminal, button, Icon::Prompt);
@@ -636,17 +635,17 @@ impl Thread {
                 let glass = Rect { width: px(32.), ..r };
                 canvas.p.sized(glass, Icon::Search, 14., c.secondary);
                 r = Rect { x: r.x + glass.width, width: r.width - glass.width, ..r };
-                for (a, title) in [(Action::CloseSearch, "×"), (Action::Next, "↓"), (Action::Back, "↑")] {
+                // The marks every find bar of the window draws.
+                for (a, icon) in [(Action::CloseSearch, Icon::Close), (Action::Next, Icon::Down), (Action::Back, Icon::Up)] {
                     r.width -= px(29.);
-                    canvas.button(
+                    canvas.icon(
                         a,
                         Rect {
                             x: r.x + r.width,
                             width: px(29.),
                             ..r
                         },
-                        title,
-                        c.label,
+                        icon,
                     );
                 }
                 let n = scene.matches;

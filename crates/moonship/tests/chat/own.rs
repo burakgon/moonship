@@ -169,6 +169,17 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     // Planning leaves it as it was and comes back to it.
     let planned = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
     assert!(planned.last().unwrap().contains(r#""ok":true"#), "{planned:?}");
+    // Planned where nothing can be written, whatever the model does: Codex's
+    // own Plan mode is words to the model alone. The thread takes back what
+    // was chosen once the turn ends, and the next turn runs with it.
+    send(&mut client, "plan the frames");
+    turn(&mut client, "done");
+    let lines = |of: &str| log(&ms).lines().filter(|line| line.starts_with(of)).map(str::to_owned).collect::<Vec<_>>();
+    let plan = lines("turn/start ").last().cloned().unwrap_or_default();
+    assert!(plan.contains("approvalPolicy=never approvalsReviewer=user") && plan.contains(r#"sandboxPolicy={"type":"readOnly"}"#), "{}", log(&ms));
+    logs(&ms, r#"approvalPolicy=never approvalsReviewer=user sandboxPolicy={"type":"dangerFullAccess"}"#);
+    let back = lines("thread/settings/update ").last().cloned().unwrap_or_default();
+    assert!(back.contains(r#"sandboxPolicy={"type":"dangerFullAccess"}"#), "{}", log(&ms));
 }
 
 #[test]
@@ -322,11 +333,13 @@ fn a_chat_and_its_server_gone_together_say_what_cut_the_turn() {
         all += &client.until(|l| l.contains("Codex’s server stopped")).join("\n");
     }
     assert!(all.contains(r#""end":"failed""#) && all.contains("Codex’s server stopped in the middle of this turn."), "{all}");
-    // One a person stopped stays stopped.
+    // One a person stopped stays stopped. Codex keeps none of an answer it
+    // was stopped in: the chat keeps what it drew, and says so under it.
     send(&mut client, "slow again");
     client.until(|l| l.contains("word3"));
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
-    turn(&mut client, "stopped");
+    let stopped = turn(&mut client, "stopped");
+    assert!(stopped.contains(r#""tone":"plain","of":"cut","text":"Codex kept none of this answer, and will not know these words.""#), "{stopped}");
 }
 
 #[test]

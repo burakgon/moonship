@@ -25,8 +25,14 @@ const MOST: usize = 50;
 /// journal is after its tab closed.
 const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
+/// The person's state folder's, beside the journals of the chats in
+/// Terminals, wherever this program keeps its own: a chat in a Terminal is
+/// told no `MOONSHIP_RESTORE`, a follower the window started may be. The
+/// one keeps them and the other, a chat its conversation is resumed in,
+/// takes them: both find them here.
 fn folder() -> Option<PathBuf> {
-    Some(super::journal::folder()?.join("unsent"))
+    let state = crate::restore::path_of(None, std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref());
+    Some(state?.parent()?.join("chats").join("unsent"))
 }
 
 /// Where those of `session` of `agent` are kept; nothing for a name that is

@@ -21,9 +21,21 @@ use desktop::window::View;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-/// The column's widest, and the room beside it, in points.
+/// The column's widest by default, and the room beside it, in points.
 pub const COLUMN: f64 = 720.;
 const SIDE: f64 = 24.;
+
+/// The column's widest as the settings' `chat-width` says, in points.
+static WIDEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(COLUMN.to_bits());
+
+/// Lets chats be as wide as `points`, or as their Pane for infinity.
+pub fn set_widest(points: f64) {
+    WIDEST.store(points.max(COLUMN / 2.).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn widest() -> f64 {
+    f64::from_bits(WIDEST.load(std::sync::atomic::Ordering::Relaxed))
+}
 /// The room over the composer and under it.
 const DOCK_TOP: f64 = 14.;
 /// The feed's height the dock leaves it at most, and its least where an
@@ -62,7 +74,7 @@ impl Frame {
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
-        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
+        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., widest().max(120.));
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
         // A pane too low for it has no line at its top.
         let high = f64::from(area.height) / scale;
@@ -1187,6 +1199,13 @@ impl Talk {
                     let _ = writeln!(out, "talk-held {}/{what} {} {} {} {} {name}", row.id, x + px(left), y + px(top), px(wide), px(HELD_BUTTON));
                 }
             }
+            // Why one was not sent.
+            if let Body::Bubble { refused: Some(refused), .. } = &row.body {
+                let px = |v: f64| (v * scale).round() as i32;
+                let words = refused.lines.iter().map(feed::line_text).collect::<Vec<_>>().join(" ");
+                let top = row.height - 24. - feed::refused_high(refused) + 6.;
+                let _ = writeln!(out, "talk-refused {} {} {} {} {} {words}", row.id, x + px(row.width - refused.widest), y + px(top), px(refused.widest), px(refused.height));
+            }
             // Each action on a message, where it stands.
             for (act, ax, ay, aw) in action_places(row) {
                 if let Act::Under(_, action) = &act {
@@ -1274,6 +1293,9 @@ pub(super) fn jump(frame: &Frame) -> Rect {
 pub fn composer_face(t: &Theme) -> [u8; 3] {
     match (t.is_dark(), t.background == [0, 0, 0]) {
         (true, true) => [0x16, 0x16, 0x18],
+        // Dark's planes are neutral since 0.29; Slate and themes made from
+        // a palette keep the blue-grey.
+        (true, false) if t.name == "dark" => [0x23, 0x23, 0x26],
         (true, false) => [0x2a, 0x2b, 0x31],
         (false, _) => [0xff, 0xff, 0xff],
     }
@@ -1526,10 +1548,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         {
             return note_button(actions, x).map(|id| Hit::Act(Act::Note(row.id.clone(), id.to_owned())));
         }
-        if let Body::Bubble { laid, .. } = &row.body
+        // Under the bubble: Send Again, on the line that says so.
+        if let Body::Bubble { laid, unsure, failed, .. } = &row.body
             && y > laid.height + 18.
         {
-            return row.act.clone().map(Hit::Act);
+            return row.act.clone().filter(|_| !(*unsure || *failed) || y > row.height - 24.).map(Hit::Act);
         }
         return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
@@ -1604,9 +1627,10 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
     }
     match &row.body {
-        Body::Bubble { laid, width, unsure, failed, held, .. } => {
+        Body::Bubble { laid, width, unsure, failed, held, refused, .. } => {
             // A long one folded shows its beginning, fading at the foot.
-            let high = row.height - if *unsure || *failed { 24. } else { held.as_ref().map_or(0., feed::Held::high) };
+            let why = refused.as_deref().map_or(0., feed::refused_high);
+            let high = row.height - if *unsure || *failed { 24. + why } else { held.as_ref().map_or(0., feed::Held::high) };
             let bubble = Rect { x, y, width: px(*width), height: px(high) };
             let face = tint(c.label, 0x14);
             p.fill(bubble, 16., face);
@@ -1619,13 +1643,19 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             if high < laid.height + 18. - 0.5 {
                 fade(p, Rect { x: bubble.x, y: bubble.y + bubble.height - px(40.), width: bubble.width, height: px(32.) }, blend(t.background, c.label, 0x14), 0.);
             }
+            // Why it was not sent, over the words that say so.
+            if let Some(refused) = refused {
+                let right = x + px(*width);
+                text::paint(refused, p, t, right - px(refused.widest), bubble.y + bubble.height + px(6.), clip, (None, None), &[]);
+            }
             if *unsure || *failed {
                 let words = if *unsure { "It may have arrived." } else { "Not sent." };
                 let again = "Send Again";
                 let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
                 let right = x + px(*width);
-                let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6.), width: px(a) + 2, height: px(16.) };
-                p.text(line, words, Style::Message, Align::Start, c.status[2]);
+                let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6. + why), width: px(a) + 2, height: px(16.) };
+                // The chat's own line, quiet; red only where it was not sent.
+                p.text(line, words, Style::Message, Align::Start, if *failed { t.danger() } else { c.secondary });
                 p.text(Rect { x: right - px(b), width: px(b) + 2, ..line }, again, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
             }
             // Why it waits where the agent is, and what may be done.
@@ -1793,8 +1823,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 let bw = note_button_width(name);
                 let b = Rect { x: x + px(at), y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
                 let lit = hovered.is_some_and(|h| matches!(h, Act::Note(item, action) if *item == row.id && action == id));
-                p.fill(b, 9., tint(c.label, if lit { 0x24 } else { 0x17 }));
-                p.text(b, name, Style::Heading, Align::Center, c.label);
+                crate::app::look::button(p, b, name, None, crate::app::look::Kind::Plain, crate::app::look::State::hover(lit), t);
                 at += bw + NOTE_GAP;
             }
         }
@@ -1808,8 +1837,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let r = Rect { x, y, width: w, height: h };
             p.sized(Rect { width: px(15.), ..r }, if *yes { Icon::Complete } else { Icon::Close }, 15., if *yes { c.status[3] } else { c.tertiary });
             let mut at = x + px(23.);
-            let sw = text::wide(Style::Entry, said);
-            p.text(Rect { x: at, width: px(sw) + 2, ..r }, said, Style::Entry, Align::Start, c.secondary);
+            let sw = text::wide(Style::Message, said);
+            p.text(Rect { x: at, width: px(sw) + 2, ..r }, said, Style::Message, Align::Start, c.secondary);
             at += px(sw + 6.);
             if !code.is_empty() {
                 let cw = text::wide(Style::Mono, code).min(f64::from(w) / scale * 0.5);
@@ -1818,7 +1847,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             if !by.is_empty() {
                 let words = format!("· {by}");
-                p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Entry, Align::Start, c.secondary);
+                p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Message, Align::Start, c.secondary);
             }
         }
         Body::Files { chips } => {

@@ -198,19 +198,26 @@ fn codex_offers_what_its_index_names_where_its_record_says_it_works() {
     let (orbit, atlas) = (home.folder("Orbit"), home.folder("Atlas"));
     let codex = home.0.join("codex");
     // Begun on 2026-12-17 around 20:43 UTC: its id says so.
-    let ids = ["01a285bf-0c60-7511-a102-89437ce62cbb", "01a2860e-16c0-7511-a102-89437ce62cbc", "01a285da-3580-7511-a102-89437ce62cbd"];
+    let ids = ["01a285bf-0c60-7511-a102-89437ce62cbb", "01a2860e-16c0-7511-a102-89437ce62cbc", "01a285da-3580-7511-a102-89437ce62cbd", "01a285c0-0c60-7511-a102-89437ce62cbe"];
     let session = |id: &str, cwd: &str| format!(r#"{{"timestamp":"2026-12-17T20:43:40.000Z","type":"session_meta","payload":{{"id":"{id}","timestamp":"2026-12-17T20:43:40.000Z","cwd":{},"originator":"codex_cli_rs","cli_version":"0.160.0","instructions":"{}","source":"cli"}}}}"#, quoted(cwd), "\\\"cwd\\\":\\\"/not/this\\\" ".repeat(2000));
     home.write(&format!("codex/sessions/2026/12/17/rollout-2026-12-17T23-43-40-{}.jsonl", ids[0]), &format!("{}\n{{}}\n", session(ids[0], &orbit)));
     // Kept on the next day by the clock of a computer east of there, and
     // edited: its first record counts.
     home.write(&format!("codex/sessions/2026/12/18/rollout-2026-12-18T00-10-00-{}.jsonl", ids[1]), &format!("{}\n", session(ids[1], &atlas)));
     home.write(&format!("codex/sessions/2026/12/18/rollout-2026-12-18T00-10-00-{}_{ONE}.jsonl", ids[1]), &format!("{}\n", session(ids[1], &orbit)));
+    // One Codex made for its own reviewer, named as one of the person's
+    // could be: its record says whose it is, before its instructions, as
+    // Codex writes it.
+    let reviewer = format!(r#""cli_version":"0.160.0","source":{{"subagent":{{"other":"guardian"}}}},"thread_source":"guardian_review","parent_thread_id":"{}","#, ids[0]);
+    let review = session(ids[3], &orbit).replace(r#""cli_version":"0.160.0","#, &reviewer).replace(r#","source":"cli""#, "");
+    home.write(&format!("codex/sessions/2026/12/17/rollout-2026-12-17T23-43-41-{}.jsonl", ids[3]), &format!("{review}\n"));
     let line = |id: &str, name: &str| format!(r#"{{"id":"{id}","thread_name":{},"updated_at":"2026-12-17T17:43:45.411739Z"}}"#, quoted(name));
     home.write("codex/session_index.jsonl", &[
         line(ids[0], "Rename the Keeper's socket"),
         line(ids[1], "Draw the picker"),
         // Named again: the last counts.
         line(ids[0], "Rename the Keeper’s socket ✨"),
+        line(ids[3], "Guardian review"),
         // Named, with no record: not offered.
         line(ids[2], "Nowhere"),
         "{not json".into(),

@@ -24,8 +24,9 @@ impl Viewer {
     /// Draws the page on its card, over the window a little out of reach.
     pub(super) fn draw_shortcuts(&self, page: &ShortcutsPage, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let area = self.shortcuts_card(page);
-        picker::behind(self.size, &self.theme, marks);
-        crate::app::card::frame(area, self.glyphs.scale, &self.theme, marks);
+        // A page as Settings is.
+        let mut p = crate::app::card::Paint { marks: &mut *marks, scale: self.glyphs.scale };
+        crate::app::look::page(&mut p, self.size, area, &self.theme);
         page.draw(&shortcuts::now(), self.settings.ghostty_keys, area, self.glyphs.scale, &self.theme, marks)
     }
 

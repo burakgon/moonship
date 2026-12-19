@@ -31,6 +31,10 @@ const GONE: &str = "Codex’s server does not answer.";
 /// end (0.178).
 const CUT: &str = "Codex’s server stopped in the middle of this turn.";
 const ASKS: &str = "Codex asks something in the Terminal.";
+/// Where Codex left the answer it was giving for a message read into its
+/// turn, and gave it anew (0.29): what it had said is not in its
+/// conversation.
+const BEGAN_AGAIN: &str = "Codex began its answer again after the message you sent.";
 /// One that was started to run without the server, where another runs.
 const ALONE: &str = "This Codex runs by itself, so its conversation is in the Terminal only.";
 const OLD: &str = "This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.";
@@ -164,6 +168,9 @@ pub struct Joined {
     /// The person's message each turn began with, by the turn: it goes
     /// with the turn when that is taken back.
     opened: HashMap<String, String>,
+    /// The turn that runs, once a message was read into it: what Codex
+    /// said in it until then and did not finish, it left for the message.
+    steered: Option<String>,
     active: bool,
     compacting: bool,
     /// It said why it goes slower: shown until the next thing it does.
@@ -171,6 +178,15 @@ pub struct Joined {
     open: HashMap<String, Open>,
     /// The last plan, if nothing came after it.
     planned: bool,
+    /// What Codex's reviewer said of each step it judged, by the step,
+    /// until the step's end.
+    reviews: HashMap<String, J>,
+    /// A turn of Plan First was begun where nothing can be written, which
+    /// the thread keeps until it is told what the person chose again.
+    planning: bool,
+    /// What the thread was told it may do last, other than in Plan First:
+    /// its approval policy, reviewer and sandbox, as Codex said them.
+    told: Option<(J, J, J)>,
     asks: HashMap<String, Ask>,
     /// The conversations of its sub-agents, with the name of each.
     kin: HashMap<String, String>,
@@ -276,11 +292,15 @@ impl Joined {
             here: None,
             over_turns: HashSet::new(),
             opened: HashMap::new(),
+            steered: None,
             active: false,
             compacting: false,
             trouble: false,
             open: HashMap::new(),
             planned: false,
+            reviews: HashMap::new(),
+            planning: false,
+            told: None,
             asks: HashMap::new(),
             kin: HashMap::new(),
             helping: HashMap::new(),
@@ -611,7 +631,10 @@ impl Joined {
     }
 
     fn note(&mut self, id: &str, tone: &str, text: &str) {
-        self.set(J::obj().with("id", format!("note-{id}")).with("kind", "note").with("tone", tone).with("text", text));
+        let note = J::obj().with("id", format!("note-{id}")).with("kind", "note").with("tone", tone).with("text", text);
+        // One in the secondary ink, as a plan used up, stands in sight after
+        // its turn rather than in its fold, which keeps only what failed.
+        self.set(if tone == "plain" { note.with("turn", J::Null) } else { note });
     }
 
     fn set(&mut self, item: J) {
@@ -621,7 +644,7 @@ impl Joined {
     /// Tells what was said until now, from its `entries`, the last first.
     fn history(&mut self, turns: &[J], entries: Vec<J>) {
         let turns: HashMap<&str, &J> = turns.iter().filter_map(|turn| Some((turn.str("id")?, turn))).collect();
-        let mut failed: Option<(String, String)> = None;
+        let mut failed: Option<(String, String, &'static str)> = None;
         // What goes on in the background past its turn.
         let behind = entries.iter().any(|e| e.get("item").is_some_and(|i| i.str("status") == Some("inProgress")));
         let behind: Vec<String> = match behind {
@@ -641,8 +664,8 @@ impl Joined {
                 continue;
             }
             if self.turn.as_ref().is_none_or(|turn| turn.id != id) {
-                if let Some((turn, why)) = failed.take() {
-                    self.note(&turn, "bad", &why);
+                if let Some((turn, why, tone)) = failed.take() {
+                    self.note(&turn, tone, &why);
                 }
                 let turn = turns.get(id).copied().cloned().unwrap_or_default();
                 let runs = self.active && turn.str("status") == Some("inProgress");
@@ -656,7 +679,9 @@ impl Joined {
                         ended => ended,
                     };
                     let end = if turn.str("status").is_none_or(|s| s == "inProgress") { "unknown" } else { end };
-                    failed = why.filter(|_| end == "failed").map(|why| (id.to_owned(), why));
+                    // Stopped by its plan, it waits for the reset: no failure.
+                    let tone = if crate::usage::codex::stopped_by_plan(&turn) { "plain" } else { "bad" };
+                    failed = why.filter(|_| end == "failed").map(|why| (id.to_owned(), why, tone));
                     // Codex does not time one cut short: it lasted until the server went.
                     let went = self.away.map(|(since, _)| js::now_ms() - since.elapsed().as_millis() as f64);
                     let cut = went.filter(|_| self.here.as_deref() == Some(id)).map(|went| (went - began).max(0.0));
@@ -684,8 +709,8 @@ impl Joined {
                 self.done(&item, id);
             }
         }
-        if let Some((turn, why)) = failed {
-            self.note(&turn, "bad", &why);
+        if let Some((turn, why, tone)) = failed {
+            self.note(&turn, tone, &why);
         }
         self.events.extend(closes.map(Event::Set));
         if self.turn.as_ref().is_some_and(|turn| turn.ended.is_some()) {
@@ -711,6 +736,12 @@ impl Joined {
             self.call("thread/name/set", self.thread().with("name", name), For::Rest);
         }
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
+        // Another than the one that opened the turn, read into it as it
+        // runs: what Codex left unfinished for it goes when it goes on.
+        let said = item.str("clientId").and_then(|uuid| self.out.id(uuid)).unwrap_or_else(|| items::id(item.str("id").unwrap_or_default()));
+        if !opens && self.turn.as_ref().is_some_and(|now| now.id == turn) && self.opened.get(turn) != Some(&said) {
+            self.steered = Some(turn.to_owned());
+        }
         if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
             self.events.extend(told);
             if let Some(id) = item.str("clientId").and_then(|uuid| self.out.id(uuid)).filter(|_| opens) {
@@ -721,14 +752,17 @@ impl Joined {
             if user.str("text").is_none_or(str::is_empty) && user.arr("files").is_empty() {
                 return;
             }
-            user.set("id", items::id(item.str("id").unwrap_or_default()));
+            let id = items::id(item.str("id").unwrap_or_default());
+            user.set("id", id.as_str());
             if self.answered_there() {
                 user.set("by", "Terminal");
             }
-            if !opens {
+            // The message that opened the turn stays before it as it is
+            // told again, once done: only one said in it is in it.
+            if opens {
+                self.opened.insert(turn.to_owned(), id);
+            } else if self.opened.get(turn) != Some(&id) {
                 user.set("turn", named(turn));
-            } else if let Some(id) = user.str("id") {
-                self.opened.insert(turn.to_owned(), id.to_owned());
             }
             self.set(user);
         }
@@ -745,11 +779,19 @@ impl Joined {
         }
         self.planned = item.str("type") == Some("plan");
         self.compacting &= item.str("type") != Some("contextCompaction");
-        let shown = items::item(item, true, &self.folder);
+        let mut shown = items::item(item, true, &self.folder);
+        if let (Some(shown), Some(review)) = (shown.as_mut(), self.reviews.remove(id)) {
+            items::reviewed(shown, &review);
+        }
         self.tell_turn(turn);
         match shown {
             Some(mut shown) => {
-                shown.set("turn", named(turn));
+                shown.set("turn", in_turn(&shown, turn));
+                // A thought says how long it took, as every agent's does: one
+                // of a moment folds away with the words it led to.
+                if let Some(open) = open.as_ref().filter(|_| shown.str("kind") == Some("thought")) {
+                    shown.set("ms", (js::now_ms() - open.began).max(0.));
+                }
                 // A command that went on past its turn.
                 if let Some(open) = open.filter(|open| open.item.flag("behind")) {
                     shown.set("background", true);
@@ -772,13 +814,35 @@ impl Joined {
         self.planned = false;
         self.compacting |= item.str("type") == Some("contextCompaction");
         self.tell_turn(turn);
+        self.again(turn);
         let mut open = Open { turn: turn.to_owned(), began: item.num("startedAtMs").unwrap_or_else(js::now_ms), told: false, item };
         // Words are told once there are some.
         if let Some(shown) = items::item(&open.item, false, &self.folder).filter(|shown| shown.str("text") != Some("")) {
             open.told = true;
-            self.set(shown.with("turn", named(turn)));
+            let turn = in_turn(&shown, turn);
+            self.set(shown.with("turn", turn));
         }
         self.open.insert(id, open);
+    }
+
+    /// Something begins in a turn a message was read into: the words Codex
+    /// began before it and left unfinished, it left for the message, and
+    /// they go; the turn says that it began its answer again there.
+    fn again(&mut self, turn: &str) {
+        if self.steered.as_deref() != Some(turn) {
+            return;
+        }
+        self.steered = None;
+        let mut left: Vec<(f64, String)> = self.open.iter().filter(|(_, open)| open.turn == turn && open.told && matches!(open.item.str("type"), Some("agentMessage" | "reasoning" | "plan"))).map(|(id, open)| (open.began, id.clone())).collect();
+        left.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let ids: Vec<String> = left.iter().map(|(_, id)| items::id(id)).collect();
+        let Some(first) = ids.first().cloned() else { return };
+        for (_, id) in &left {
+            self.open.remove(id);
+        }
+        let note = J::obj().with("id", format!("again-{first}")).with("kind", "note").with("tone", "plain").with("of", "again").with("turn", named(turn)).with("text", BEGAN_AGAIN);
+        self.events.push(Event::Gone(ids));
+        self.set(note);
     }
 
     /// More of an item that goes on.
@@ -859,6 +923,12 @@ impl Joined {
             "thread/reverted" => self.over = true,
             "item/started" => self.began(params.get("item").cloned().unwrap_or_default(), turn),
             "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn),
+            // Codex's reviewer judged a step: told before the step's end.
+            "item/autoApprovalReview/completed" => {
+                if let (Some(target), Some(review)) = (params.str("targetItemId"), params.get("review")) {
+                    self.reviews.insert(target.to_owned(), review.clone());
+                }
+            }
             "item/agentMessage/delta" | "item/plan/delta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => self.grows(id, "text", more),
             "item/reasoning/summaryPartAdded" if params.num("summaryIndex").is_some_and(|n| n > 0.0) && self.open.get(id).is_some_and(|open| open.told) => self.grows(id, "text", "\n\n"),
             "item/commandExecution/outputDelta" => self.grows(id, "out", more),
@@ -968,11 +1038,19 @@ impl Joined {
         let id = turn.str("id").unwrap_or_default().to_owned();
         let (how, why) = items::ended(&turn);
         self.active = false;
+        self.steered = None;
         self.compacting = false;
         if self.turn.as_ref().is_none_or(|now| now.id != id) {
             return;
         }
         self.tell_turn(&id);
+        // Planned where nothing could be written: the thread takes back
+        // what the person chose, for a Codex in a Terminal that shares it.
+        if self.planning && self.socket.is_some() {
+            let mut params = self.thread();
+            self.chosen_again(&mut params);
+            self.call("thread/settings/update", params, For::Choice);
+        }
         // Words it began and left for what it was told meanwhile are not in
         // its conversation.
         let words = |open: &Open| matches!(open.item.str("type"), Some("agentMessage" | "reasoning" | "plan"));
@@ -980,17 +1058,27 @@ impl Joined {
         if !left.is_empty() {
             self.events.push(Event::Gone(left));
         }
+        // Stopped in an answer: Codex keeps none of it (it writes an answer
+        // down only once it is whole, `turn.rs`), and the chat keeps what it
+        // drew, as Codex's own screen does, saying so under the turn.
+        if how == "stopped" && self.open.values().any(|open| open.turn == id && open.told && open.item.str("type") == Some("agentMessage")) {
+            let turn = named(&id);
+            self.set(J::obj().with("id", format!("kept-{turn}")).with("kind", "note").with("turn", turn.as_str()).with("tone", "plain").with("of", "cut").with("text", UNKEPT));
+        }
         self.behind(Some(&id));
         self.open.retain(|_, open| open.item.flag("behind"));
-        if crate::usage::codex::stopped_by_plan(&turn) {
+        let by_plan = crate::usage::codex::stopped_by_plan(&turn);
+        if by_plan {
             // Its plan stops this turn: the chat may go on at the reset.
             self.events.push(Event::State(J::obj().with("usedUp", true)));
             self.tell_limit(self.limit.clone().or_else(|| Some(J::obj())));
         } else if how == "done" {
             self.tell_limit(None);
         }
+        // Codex's words of a plan used up, in the secondary ink: it waits
+        // for the reset, and has not failed.
         if let Some(why) = why {
-            self.note(&id, "bad", &why);
+            self.note(&id, if by_plan { "plain" } else { "bad" }, &why);
         }
         let now = self.turn.take();
         let began = now.map_or_else(js::now_ms, |now| now.began);
@@ -1023,9 +1111,14 @@ impl Joined {
         self.mode = settings.get("collaborationMode").and_then(|m| m.str("mode")).unwrap_or("default").to_owned();
         if let Some(approval) = settings.get("approvalPolicy") {
             let sandbox = settings.get("sandboxPolicy").or_else(|| settings.get("sandbox")).cloned().unwrap_or_default();
-            self.access = access_of(approval, settings.str("approvalsReviewer"), &sandbox).to_owned();
-            if self.access_next.as_deref() == Some(self.access.as_str()) {
-                self.access_next = None;
+            // Plan First's own, which Moonship set: the person's choice stays.
+            let planning = self.planning && approval.as_str() == Some(PLANNING.0) && matches!(sandbox.str("type").or_else(|| sandbox.as_str()), Some("readOnly" | "read-only"));
+            if !planning {
+                self.access = access_of(approval, settings.str("approvalsReviewer"), &sandbox).to_owned();
+                self.told = Some((approval.clone(), settings.get("approvalsReviewer").cloned().unwrap_or(J::Null), sandbox));
+                if self.access_next.as_deref() == Some(self.access.as_str()) {
+                    self.access_next = None;
+                }
             }
         }
         if self.mode != "plan" {
@@ -1184,13 +1277,40 @@ impl Joined {
             if let Some(mode) = going.with {
                 params.set("collaborationMode", self.mode_of(mode));
             }
-            // What it may do unasked, chosen since: from this turn on.
-            if let Some((approval, reviewer, sandbox)) = self.access_next.as_deref().and_then(policy_of) {
+            if going.with.map_or(self.mode == "plan", |mode| mode == "plan") {
+                // Plan First holds whatever the model does.
+                let (approval, reviewer, sandbox) = PLANNING;
                 params.set("approvalPolicy", approval);
                 params.set("approvalsReviewer", reviewer);
                 params.set("sandboxPolicy", J::obj().with("type", sandbox));
+                self.planning = true;
+            } else if self.access_next.is_some() || self.planning {
+                // What it may do unasked, chosen since or before planning:
+                // from this turn on.
+                self.chosen_again(&mut params);
             }
             self.call("turn/start", params, For::Message(going.uuid));
+        }
+    }
+
+    /// Tells `params` what the person chose Codex may do unasked, or what
+    /// the thread had before Plan First where that was Codex's own.
+    fn chosen_again(&mut self, params: &mut J) {
+        self.planning = false;
+        if let Some((approval, reviewer, sandbox)) = policy_of(self.access_next.as_deref().unwrap_or(&self.access)) {
+            params.set("approvalPolicy", approval);
+            params.set("approvalsReviewer", reviewer);
+            params.set("sandboxPolicy", J::obj().with("type", sandbox));
+        } else if let Some((approval, reviewer, sandbox)) = self.told.clone() {
+            let sandbox = match sandbox.as_str() {
+                Some(named) => J::obj().with("type", if named == "read-only" { "readOnly" } else if named == "workspace-write" { "workspaceWrite" } else { "dangerFullAccess" }),
+                None => sandbox,
+            };
+            params.set("approvalPolicy", approval);
+            if !matches!(reviewer, J::Null) {
+                params.set("approvalsReviewer", reviewer);
+            }
+            params.set("sandboxPolicy", sandbox);
         }
     }
 
@@ -1768,14 +1888,32 @@ impl Driver for Joined {
     }
 }
 
+/// The turn an item is shown in: none for a command the person ran with
+/// `!`, which stands on its own line as the person's, as in a Pi chat.
+fn in_turn(shown: &J, turn: &str) -> J {
+    if shown.str("by") == Some("you") { J::Null } else { J::from(named(turn).as_str()) }
+}
+
 /// Moonship's words for what Codex may do unasked, with what each means
-/// for Codex (0.29).
+/// for Codex (0.29), as its sandbox and approval policy for each do it
+/// (`exec_policy.rs`: in a sandbox, a command runs unasked and one it stops
+/// fails, unless Codex asks to go further).
 const ACCESS: [(&str, &str, &str); 4] = [
-    ("ask", "Ask First", "Reads and runs what changes nothing; asks before anything else"),
-    ("edits", "Accept Edits", "Edits and runs commands in the workspace and the temporary folders; asks before going beyond them"),
+    ("ask", "Ask First", "Reads and runs commands where they can change nothing; asks you before an edit, and when Codex wants a command to go further"),
+    ("edits", "Accept Edits", "Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network"),
     ("auto", "Auto", "Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you"),
     ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),
 ];
+
+/// Under a turn stopped in an answer, whose words Codex did not keep.
+const UNKEPT: &str = "Codex kept none of this answer, and will not know these words.";
+
+/// What Codex may do in a turn of Plan First, whatever the model does: it
+/// reads, and nothing can be written, nor is anyone asked to allow more.
+/// Codex's own Plan mode is words to the model alone: it sets no sandbox
+/// (`collaboration_mode_presets.rs`, `templates/plan.md`), and a write in it
+/// went through where the person had chosen Accept Edits.
+const PLANNING: (&str, &str, &str) = ("never", "user", "readOnly");
 
 /// How Codex is told a choice: its approval policy, who reviews what it
 /// asks, and its sandbox, as T3 Code's `codexRuntimeModeTurnDefaults` and

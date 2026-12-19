@@ -34,6 +34,22 @@ impl Viewer {
         })
     }
 
+    /// Changes is read again where a chat's turn, or a command the person
+    /// ran through it, ended: what it changed shows without a pulse.
+    pub(super) fn chats_ended(&mut self, view: View) {
+        let mut any = false;
+        for (route, terminal) in self.talks.take_ended() {
+            let workspace = self.bar.as_ref().and_then(|bar| bar.workspace_of(terminal)).map(|ws| ws.id.clone());
+            if let Some(workspace) = workspace.filter(|_| route.same(&self.connection)) {
+                self.shipping.files_changed(&route, &workspace);
+                any = true;
+            }
+        }
+        if any {
+            self.tend_shipping(view);
+        }
+    }
+
     pub(super) fn tend_shipping(&mut self, view: View) {
         let front = self.shipped(view);
         let workspace = front.as_ref().map(|front| front.id.clone());
@@ -343,7 +359,7 @@ impl Viewer {
     pub(super) fn copy_changed_path(&mut self, view: View, path: &str) {
         let Some(folder) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.folder.clone()) else { return };
         if let Some(path) = Path::new(&folder).join(path).to_str() {
-            let _ = view.set_pasteboard_text(path);
+            self.copy_and_say(view, path);
         }
     }
 

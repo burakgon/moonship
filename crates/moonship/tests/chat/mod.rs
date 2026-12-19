@@ -356,7 +356,13 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     ms.ok(&["layout"]);
     let core = ms.core_pid().trim().to_owned();
     let keeper = std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim().to_owned();
-    eprintln!("[1] Keeper {keeper} and Core {core} run: {}", std::fs::read_link(format!("/proc/{core}/exe")).map(|p| p.display().to_string()).unwrap_or_default());
+    // The file a Core runs, where the system tells it (Linux, by /proc),
+    // and nothing said where it does not (the Mac).
+    #[cfg(target_os = "linux")]
+    let core_runs = |pid: &str| format!(", the Core running {}", std::fs::read_link(format!("/proc/{pid}/exe")).map(|p| p.display().to_string()).unwrap_or_default());
+    #[cfg(not(target_os = "linux"))]
+    let core_runs = |_: &str| String::new();
+    eprintln!("[1] Keeper {keeper} and Core {core} run{}", core_runs(&core));
     // A Terminal that rests, whose program is to outlive every scene: its
     // process, as it tells it.
     let resting = |ms: &Moonship| {
@@ -364,7 +370,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
         let screen = shown(ms, &id, "pid ");
         screen.lines().find_map(|row| row.strip_prefix("pid ")).unwrap().trim().to_owned()
     };
-    let alive = |pid: &str| std::path::Path::new(&format!("/proc/{pid}")).exists();
+    let alive = |pid: &str| Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().unwrap().success();
     // What the App says of this computer's Core as it starts, once said.
     let logged = |log: &std::path::Path| {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -471,8 +477,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    eprintln!("[4] the Core's program now: {}", std::fs::read_link(format!("/proc/{}/exe", ms.core_pid().trim())).map(|p| p.display().to_string()).unwrap_or_default());
-    eprintln!("[4] Keeper {} still, Core {} now; Who (68): tag {tag}, {words:?}", std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim(), ms.core_pid().trim());
+    eprintln!("[4] Keeper {} still, Core {} now{}; Who (68): tag {tag}, {words:?}", std::fs::read_to_string(ms.dir.join("run/keeper.pid")).unwrap().trim(), ms.core_pid().trim(), core_runs(ms.core_pid().trim()));
     assert!(tag == 18, "{tag} {words}");
     let agent = ms.open(&["sh", "-c", &format!("env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i7 allow; echo done $?")]);
     let screen = shown(&ms, &agent, "done ");
@@ -534,7 +539,7 @@ fn a_chat_under_an_older_core_asks_who_again_until_the_core_is_handed_off() {
     };
     let said = logged(&log);
     eprintln!("[5] the App's log: {said:?}");
-    eprintln!("[5] Keeper {} and Core {} now, the Core's program {}; Who (68): tag {tag}, {words:?}; process {rests} {}", std::fs::read_to_string(lab.dir.join("run/keeper.pid")).unwrap().trim(), lab.core_pid().trim(), std::fs::read_link(format!("/proc/{core}/exe")).map(|p| p.display().to_string()).unwrap_or_default(), if alive(&rests) { "alive" } else { "gone" });
+    eprintln!("[5] Keeper {} and Core {} now{}; Who (68): tag {tag}, {words:?}; process {rests} {}", std::fs::read_to_string(lab.dir.join("run/keeper.pid")).unwrap().trim(), lab.core_pid().trim(), core_runs(&core), if alive(&rests) { "alive" } else { "gone" });
     assert!(tag == 18 && said.contains("moved from a Moonship before 0.29"), "{tag} {words} {said}");
     assert!(lab.core_pid().trim() == core && std::fs::read_to_string(lab.dir.join("run/keeper.pid")).unwrap().trim() == keeper && alive(&rests));
     card(&mut window, "cargo bench");

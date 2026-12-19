@@ -41,6 +41,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod floating;
 mod reading;
 mod actions;
 mod pull_marks;
@@ -433,6 +434,7 @@ fn open(
         (path, seen)
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
+    super::talk::set_widest(settings.chat_width);
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar;
         bar
@@ -517,6 +519,7 @@ fn open(
         told: false,
         upkeep: Default::default(),
         confirmation: None,
+        floating: Default::default(),
         takeback: Default::default(),
         notes: None,
         finding: None,
@@ -1168,6 +1171,7 @@ struct Viewer {
     /// what the Core tells of the programs in Terminals to close.
     upkeep: upkeep::Upkeep,
     confirmation: Option<confirm::Asked>,
+    floating: floating::Floating,
     takeback: takeback::Taking,
     notes: Option<notes::Panel>,
     /// Search, while it shows.
@@ -1406,6 +1410,8 @@ impl Handler for Viewer {
         }
         // What the chats' answers ask of the window (0.29, taking back).
         self.takeback_answered(view);
+        // What a chat's turn or command changed shows in Changes (0.29).
+        self.chats_ended(view);
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
         if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
@@ -1742,7 +1748,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -2547,6 +2553,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.foot.on = settings.bar;
         }
+        super::talk::set_widest(settings.chat_width);
         let updates = settings.agent_updates != self.settings.agent_updates;
         let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
         self.settings = settings;
@@ -3482,6 +3489,7 @@ impl Viewer {
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
+        self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
         rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context
@@ -3765,6 +3773,7 @@ impl Viewer {
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
+        self.draw_floating(&mut over);
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
         let clear = if self.bar.is_some() {
@@ -4033,6 +4042,7 @@ impl Viewer {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),
             },
+            ["look-sheet", words @ ..] => self.obey_look(view, words),
             ["quit"] => self.quit(view),
             #[cfg(target_os = "macos")]
             ["native-close" | "native-quit"] => {
@@ -4069,6 +4079,8 @@ impl Viewer {
                     }
                     _ => None,
                 });
+                // The menu the test chose from is put away, as a choice does.
+                self.close_menu(view);
                 match chosen {
                     Some(command) => {
                         self.handle(view, Event::Command(command));
@@ -4289,6 +4301,7 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::Settings as isize));
                 reply(Ok(()));
             }
+            ["settings", section] => self.settings_at(view, section),
             ["check-updates"] => {
                 self.handle(view, Event::Command(Command::CheckForUpdates as isize));
                 reply(Ok(()));

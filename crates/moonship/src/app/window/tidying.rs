@@ -1,29 +1,38 @@
 //! The window's side of a tidy list and of the notifications: what a
-//! press, a menu or a key does to rows, the toast that says it with Undo,
+//! press, a menu or a key does to rows, the toast that says it with Undo
+//! (the window's own, at the bottom right),
 //! the rows chosen with ⌘ and Shift, the bell's list and the page of
 //! archived workspaces, and what rings.
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::icons::Icon;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
-use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Toast, Until, UntilOutcome};
+use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Until, UntilOutcome};
 use crate::notifications::{Kind, Ways};
 use crate::rows::{Put, Row};
 
 #[derive(Default)]
 pub(super) struct Tidying {
-    toast: Option<Toast>,
+    /// What each toast's Undo asks, by the command its Undo gives: the
+    /// newest last, as many as there are toasts at most.
+    undos: Vec<(isize, Asks)>,
+    told: isize,
     /// Asks on their way, and what they were about.
     sending: Vec<mpsc::Receiver<Result<(), String>>>,
     notices: Notices,
     bell: Option<Floating>,
     archived: Option<Floating>,
     until: Option<Until>,
-    rings: Option<crate::app::rings::Page>,
     /// The rows of the computer in front that were snoozed, as last told:
     /// one whose time came while its agent asks rings again.
     snoozed: (String, Vec<(Row, u64)>),
 }
+
+/// What is asked of each computer to put rows back.
+type Asks = Vec<(Connection, Vec<String>)>;
+
+/// The first command a toast's Undo of rows gives: one a toast.
+const UNDO_ROWS: isize = 1 << 21;
 
 /// How many seconds a snooze's choice is from now, by this computer's
 /// clock: `In 1 Hour`, `This Evening` (18:00), `Tomorrow` (09:00) and `Next
@@ -168,7 +177,7 @@ impl Viewer {
             Command::Notifications => self.toggle_bell(view),
             Command::ArchivedWorkspaces => self.open_archived(view),
             Command::NotificationSettings => self.open_rings(view),
-            _ => self.toast(Toast::failed("Choose a workspace or an agent in the list first.".into())),
+            _ => self.toast_failed(view, "Choose a workspace or an agent in the list first."),
         }
         view.request_frame();
     }
@@ -236,7 +245,7 @@ impl Viewer {
         }
         if asks.is_empty() {
             if stayed > 0 {
-                self.toast(Toast::failed(stayed_words(stayed, rows.len())));
+                self.toast_failed(view, stayed_words(stayed, rows.len()));
             }
             return;
         }
@@ -259,11 +268,22 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.let_go();
         }
-        self.toast(Toast::new(words, undo));
+        self.tell_rows(view, words, undo);
     }
 
-    fn toast(&mut self, toast: Toast) {
-        self.tidying.toast = Some(toast);
+    /// Says what was done to rows, with Undo for what undoes it.
+    fn tell_rows(&mut self, view: View, words: String, undo: Asks) {
+        if undo.is_empty() {
+            self.toast(view, None, words, None);
+            return;
+        }
+        self.tidying.told = (self.tidying.told + 1) % 1000;
+        let command = UNDO_ROWS + self.tidying.told;
+        self.tidying.undos.push((command, undo));
+        if self.tidying.undos.len() > 3 {
+            self.tidying.undos.remove(0);
+        }
+        self.toast(view, None, words, Some(("Undo", command)));
     }
 
     /// The times a row is snoozed until, as a menu: under the row's own
@@ -379,12 +399,12 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// The page of what rings.
+    /// What rings: Settings, at its Notifications.
     pub(super) fn open_rings(&mut self, view: View) {
         self.tidying.bell = None;
         self.tidying.archived = None;
         self.tidying.until = None;
-        self.tidying.rings = Some(crate::app::rings::Page::new(&self.settings.rings));
+        self.settings_section(view, "notifications");
         view.request_frame();
     }
 
@@ -430,28 +450,6 @@ impl Viewer {
     pub(super) fn tidy_input(&mut self, view: View, event: &Event) -> bool {
         let (size, scale) = (self.size, self.glyphs.scale);
         let above = self.bar.as_ref().map_or(size.1 as i32, |bar| bar.above_foot());
-        // The page of what rings holds every key and press.
-        if let Some(page) = &mut self.tidying.rings {
-            if !matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_)) {
-                return false;
-            }
-            use crate::app::rings::Outcome as Rang;
-            match page.input(event, &self.settings.rings, size, scale, view) {
-                Rang::Stay => {}
-                Rang::Close => self.tidying.rings = None,
-                Rang::Play => self.play_alert(alerts::Sound::Done),
-                Rang::Write(name, value) => {
-                    let written = self.write_setting(view, name, &value).is_ok();
-                    if let Some(page) = &mut self.tidying.rings {
-                        page.read(&self.settings.rings);
-                        if written && page.closing {
-                            self.tidying.rings = None;
-                        }
-                    }
-                }
-            }
-            return true;
-        }
         // The card that asks until when holds every key and press.
         if let Some(card) = &mut self.tidying.until {
             if !matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_)) {
@@ -528,9 +526,12 @@ impl Viewer {
             match page.input(event, &lines, size, scale, above, view) {
                 Outcome::Stay => return matches!(event, Event::Mouse(_) | Event::Scroll(_)),
                 Outcome::Through => {
+                    // The window is dimmed under the sheet: a press on it
+                    // puts the sheet away and does nothing more.
                     if matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down) {
                         self.tidying.archived = None;
                         view.request_frame();
+                        return true;
                     }
                 }
                 Outcome::Close | Outcome::Head | Outcome::Gear => {
@@ -553,18 +554,14 @@ impl Viewer {
                 }
             }
         }
-        if let Some(toast) = &mut self.tidying.toast {
-            match toast.input(event, size, scale, above, view) {
-                Some(true) => {
-                    let undo = std::mem::take(&mut toast.undo);
-                    self.tidying.toast = None;
-                    self.tidying.sending.push(tidy::send(undo, view.waker()));
-                    view.request_frame();
-                    return true;
-                }
-                Some(false) => return true,
-                None => {}
-            }
+        // A toast's Undo.
+        if let Event::Command(number) = event
+            && let Some(at) = self.tidying.undos.iter().position(|(command, _)| command == number)
+        {
+            let (_, undo) = self.tidying.undos.remove(at);
+            self.tidying.sending.push(tidy::send(undo, view.waker()));
+            view.request_frame();
+            return true;
         }
         let Some(bar) = &mut self.bar else { return false };
         match event {
@@ -604,17 +601,8 @@ impl Viewer {
             Err(mpsc::TryRecvError::Disconnected) => false,
         });
         if let Some(reason) = failed {
-            self.toast(Toast::failed(reason));
+            self.toast_failed(view, reason);
             view.request_frame();
-        }
-        if let Some(toast) = &self.tidying.toast {
-            let left = toast.until.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                self.tidying.toast = None;
-                view.request_frame();
-            } else {
-                view.waker().wake_after(left + Duration::from_millis(10));
-            }
         }
         if let Some(bar) = &mut self.bar {
             let (revision, unread) = bar.notices();
@@ -773,9 +761,6 @@ impl Viewer {
     pub(super) fn draw_tidy(&self, view: View, over: &mut Vec<Mark<'_>>) {
         let (size, scale) = (self.size, self.glyphs.scale);
         let above = self.bar.as_ref().map_or(size.1 as i32, |bar| bar.above_foot());
-        if let Some(toast) = &self.tidying.toast {
-            toast.draw(size, scale, above, &self.theme, over);
-        }
         if let Some(bell) = &self.tidying.bell {
             let notices = &self.tidying.notices;
             let lines = tidy::bell_lines(&notices.list, &self.theme);
@@ -798,11 +783,6 @@ impl Viewer {
         {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
-        if let Some(page) = &self.tidying.rings
-            && let Some(at) = page.draw(&self.settings.rings, self.settings.sounds, size, scale, &self.theme, over)
-        {
-            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
-        }
     }
 
     pub(super) fn describe_tidy(&self) -> String {
@@ -812,9 +792,6 @@ impl Viewer {
         if let Some(bar) = &self.bar {
             let (revision, unread) = bar.notices();
             out.push_str(&format!("notifications {} 0 0 0 0 revision {revision} unread {unread}\n", self.connection.name()));
-        }
-        if let Some(toast) = &self.tidying.toast {
-            out.push_str(&toast.describe(size, scale, above));
         }
         if let Some(bell) = &self.tidying.bell {
             let lines = tidy::bell_lines(&self.tidying.notices.list, &self.theme);
@@ -826,9 +803,6 @@ impl Viewer {
         }
         if let Some(card) = &self.tidying.until {
             out.push_str(&card.describe(size, scale));
-        }
-        if let Some(page) = &self.tidying.rings {
-            out.push_str(&page.describe(&self.settings.rings, size, scale));
         }
         out
     }

@@ -101,8 +101,9 @@ pub fn lay_out(first: Rect, gap: i32, settings: Option<Rect>) -> Vec<(Rect, Butt
 /// corner.
 pub fn draw(p: &mut Paint<'_, '_>, r: Rect, button: Button, over: bool, unread: u32, theme: &Theme) {
     let c = &theme.chrome;
+    // The window's hover, as on every icon button.
     if over {
-        p.fill(r, 8., c.hover);
+        p.fill(r, super::super::theme::scale::CONTROL, theme.over());
     }
     let ink = if over { c.label } else { c.secondary };
     p.icon(r, button.icon(), ink);

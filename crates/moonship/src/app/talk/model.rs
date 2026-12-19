@@ -83,6 +83,10 @@ pub struct Conversation {
     /// program keeps drafts at all, as known once it is ready.
     pub draft: Option<J>,
     pub drafts_new: bool,
+    /// Since the window last looked, something that can change files
+    /// ended: a turn, or a command the person ran with `!` (0.29). Changes
+    /// is read again.
+    pub ended: bool,
 }
 
 impl Conversation {
@@ -121,6 +125,18 @@ impl Conversation {
         self.items.insert(place, item);
         self.reindex();
         true
+    }
+
+    /// Whether `item` tells the end of a turn, or of a command the person
+    /// ran, that the one held did not: also one that comes in whole, as a
+    /// turn typed in the agent's own Terminal does.
+    fn ends(&self, item: &J) -> bool {
+        let over = |j: &J| match j.str("kind") {
+            Some("turn") => j.get("end").is_some(),
+            Some("step") => j.str("by") == Some("you") && j.str("state").is_some_and(|state| state != "doing"),
+            _ => false,
+        };
+        over(item) && !item.str("id").and_then(|id| self.get(id)).is_some_and(|held| over(&held.j))
     }
 
     pub fn version(&self) -> u64 {
@@ -172,6 +188,7 @@ impl Conversation {
         }
         if let J::Arr(items) = line.get("set").unwrap_or(&J::Null) {
             for item in items {
+                self.ended |= self.ready && self.ends(item);
                 changed.items |= self.put(item.clone());
             }
         }
@@ -296,5 +313,28 @@ mod tests {
         // Another epoch: what was held goes.
         assert!(c.apply(&line(r#"{"hello":1,"epoch":"e2"}"#)).epoch);
         assert!(c.items.is_empty());
+    }
+
+    #[test]
+    fn the_end_of_a_turn_or_of_a_command_the_person_ran_is_told_once_and_not_what_the_first_part_brings() {
+        let mut c = Conversation::default();
+        c.apply(&line(r#"{"hello":1,"epoch":"e1","chat":"c"}"#));
+        // What was there when the window came is no news.
+        c.apply(&line(r#"{"n":1,"set":[{"id":"t0","kind":"turn","at":1,"end":"done"}]}"#));
+        c.apply(&line(r#"{"n":1,"ready":true}"#));
+        assert!(!c.ended);
+        let ended = |c: &mut Conversation, text: &str| {
+            c.apply(&line(text));
+            std::mem::take(&mut c.ended)
+        };
+        assert!(!ended(&mut c, r#"{"n":2,"set":[{"id":"t1","kind":"turn","at":2}]}"#));
+        assert!(ended(&mut c, r#"{"n":3,"set":[{"id":"t1","kind":"turn","at":2,"end":"done","ms":9}]}"#));
+        assert!(!ended(&mut c, r#"{"n":4,"set":[{"id":"t1","kind":"turn","at":2,"end":"done","ms":9,"files":1}]}"#));
+        // A turn typed in the agent's own Terminal comes in whole.
+        assert!(ended(&mut c, r#"{"n":5,"set":[{"id":"t2","kind":"turn","at":3,"end":"done"}]}"#));
+        assert!(!ended(&mut c, r#"{"n":6,"set":[{"id":"s","kind":"step","at":4,"verb":"run","state":"doing","by":"you"}]}"#));
+        assert!(ended(&mut c, r#"{"n":7,"set":[{"id":"s","kind":"step","at":4,"verb":"run","state":"done","by":"you"}]}"#));
+        // The agent's own steps end within its turn, which tells.
+        assert!(!ended(&mut c, r#"{"n":8,"set":[{"id":"a","kind":"step","turn":"t2","at":5,"verb":"run","state":"done"}]}"#));
     }
 }

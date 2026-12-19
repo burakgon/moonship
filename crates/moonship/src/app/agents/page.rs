@@ -10,7 +10,8 @@ use super::super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::visible,
-    theme::{Rgb, Theme},
+    look::{self as the, State as Face_},
+    theme::{Rgb, Theme, scale as the_scale},
 };
 use super::environment::{self, DOTS, Half, Kept};
 use super::{Act, Agents, COPIED, COPIED_FOR, COPY, Control, End, FOLDER, MISSING, Pick, Section, UPDATE, UPDATING, effort_offers, has_login, limits, model_label, sign_ins};
@@ -38,7 +39,6 @@ const SET: f64 = 36.;
 const LIMIT: f64 = 30.;
 const CONTROL: f64 = 28.;
 const FIELD: f64 = 260.;
-const RADIUS: f64 = 13.;
 
 /// What can be pressed, or hold the keys, on the page.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,6 +84,10 @@ pub enum Spot {
     /// the switch that shows it in pickers.
     Colour(Option<usize>),
     Pickers,
+    /// Since 0.29, with no agent on the computer: Welcome's install rows,
+    /// an agent's Install in a Terminal and the Copy after its line.
+    Install(Agent),
+    CopyLine(Agent),
 }
 
 impl Spot {
@@ -99,6 +103,8 @@ impl Spot {
             Spot::More => "more",
             Spot::Update(_) => "update",
             Spot::Copy(_) => "copy",
+            Spot::Install(_) => "install",
+            Spot::CopyLine(_) => "copy-line",
             Spot::SignIn(_) => "sign-in",
             Spot::OwnLogin(_) => "own-login",
             Spot::SharedLogin(_) => "shared-login",
@@ -146,6 +152,8 @@ pub enum Outcome {
     ChooseProgram,
     /// The one picker, under the Fallback control, for the profile chosen.
     Fallback(Rect),
+    /// Install in a Terminal, of an agent this computer has not.
+    Install(Agent),
 }
 
 /// Keys typed into a field of a profile while a change of it was on its
@@ -223,6 +231,13 @@ enum Part {
     Swatch(Option<usize>, bool),
     /// A switch, on or off.
     Switch(Spot, bool),
+    /// The window's one empty state's icon and sentence, laid from the top
+    /// of its rect.
+    Empty(String),
+    /// Welcome's install row of an agent, with its makers' line, and
+    /// whether it has its button; its Copy, a part of its own.
+    InstallRow(Agent, String, bool),
+    CopyLine(Agent),
 }
 
 impl Part {
@@ -237,6 +252,7 @@ impl Part {
             Part::Choice(who, ..) => Some(Spot::FormSignIn(who.clone())),
             Part::Swatch(hue, _) => Some(Spot::Colour(*hue)),
             Part::Switch(spot, _) => Some(spot.clone()),
+            Part::CopyLine(agent) => Some(Spot::CopyLine(*agent)),
             _ => None,
         }
     }
@@ -562,7 +578,7 @@ impl Agents {
         // The head, from its end back: esc, Update N agents, Checked.
         let mid = |high: f64| head.y + (head.height - px(high)) / 2;
         let mut end = sheet.x + sheet.width - px(18.);
-        let esc_w = wide(Style::Age, "esc", scale) + px(10.);
+        let esc_w = crate::app::look::caps_wide(&["Esc"], crate::app::look::Cap::Small, scale);
         let esc = (sheet.width >= px(420.)).then(|| {
             let r = Rect { x: end - esc_w, y: mid(18.), width: esc_w, height: px(18.) };
             end = r.x - px(12.);
@@ -797,7 +813,7 @@ impl Agents {
         if let Some(adding) = &self.adding {
             let line = Rect { y: r.y + px(10.), height: px(CONTROL), ..r };
             // One of before signs in nothing once it is made.
-            let main = if adding.own && has_login(adding.agent) && section.setup { "Add and sign in…" } else { "Add profile" };
+            let main = if adding.own && has_login(adding.agent) && section.setup { "Add and Sign In…" } else { "Add Profile" };
             let (main_w, cancel_w) = (wide(Style::Tab, main, scale) + px(28.), wide(Style::Entry, "Cancel", scale) + px(22.));
             let main_at = Rect { x: line.x + line.width - main_w, width: main_w, ..line };
             let cancel_at = Rect { x: main_at.x - px(8.) - cancel_w, width: cancel_w, ..line };
@@ -855,6 +871,60 @@ impl Agents {
             parts.push((Part::Button(Spot::Remove(profile.id.clone()), words.to_owned(), Look::Quiet), Rect { x: line.x + line.width - w, width: w, ..line }));
         }
         parts
+    }
+
+    /// The detail of a computer with no agent: the window's one empty
+    /// state, and under it Welcome's install rows of the agents it has not,
+    /// in the middle of the pane where they fit.
+    fn no_agent_parts(&self, section: &Section, r: Rect, none: &str, scale: f64) -> (Vec<(Part, Rect)>, i32) {
+        use crate::app::welcome;
+        let px = |n: f64| (n * scale).round() as i32;
+        let mut parts: Vec<(Part, Rect)> = Vec::new();
+        let width = r.width.min(px(560.));
+        let x = r.x + (r.width - width) / 2;
+        let mut y = r.y;
+        let at = Rect { x, y, width, height: 0 };
+        let empty = the::empty_at(at, none, None, scale);
+        parts.push((Part::Empty(none.to_owned()), at));
+        y = empty.lines.last().map_or(empty.icon.y + empty.icon.height, |(line, _)| line.y + line.height) + px(20.);
+        for problem in &section.problems {
+            for line in lines_of(problem, Style::Message, width, 3, scale) {
+                parts.push((Part::Words(line, Ink::Blocked, Style::Message), Rect { x, y, width, height: px(18.) }));
+                y += px(20.);
+            }
+        }
+        // Install runs here only; another computer's rows have Copy alone.
+        let here = !section.connection.remote();
+        let button_w = if here { welcome::install_button_wide(scale) } else { 0 };
+        let missing: Vec<Agent> = self.rows().into_iter().filter_map(|pick| match pick {
+            Pick::Missing(agent) => Some(agent),
+            Pick::Profile(_) => None,
+        }).filter(|agent| welcome::catalogue::entry(*agent).is_some()).collect();
+        for agent in &missing {
+            let Some(entry) = welcome::catalogue::entry(*agent) else { continue };
+            let line = entry.line();
+            let row = welcome::install_row_at(Rect { x, y, width, height: 0 }, &line, button_w, scale);
+            parts.push((Part::InstallRow(*agent, line, here), row.row));
+            parts.push((Part::CopyLine(*agent), row.copy));
+            if let Some(b) = row.button {
+                parts.push((Part::Button(Spot::Install(*agent), welcome::INSTALL_BUTTON.to_owned(), Look::Plain), b));
+            }
+            y = row.row.y + row.row.height + px(8.);
+        }
+        if !missing.is_empty() {
+            y += px(4.);
+            for line in lines_of(&welcome::install_note(&missing, here, &section.place()), Style::Note, width, 5, scale) {
+                parts.push((Part::Words(line, Ink::Tertiary, Style::Note), Rect { x, y, width, height: px(16.) }));
+                y += px(17.);
+            }
+        }
+        // In the middle of the pane where all of it fits, a little above.
+        let high = y - r.y;
+        let shift = ((r.height - high) * 2 / 5).max(0);
+        for (_, at) in &mut parts {
+            at.y += shift;
+        }
+        (parts, high + shift)
     }
 
     /// The parts of the detail from the top of `r`, and how tall they are.
@@ -1058,11 +1128,7 @@ impl Agents {
             return (parts, y - r.y);
         }
         if let Some(none) = section.no_agent() {
-            line(&mut parts, &mut y, r.x, none, Ink::Secondary);
-            for problem in &section.problems {
-                line(&mut parts, &mut y, r.x, problem.clone(), Ink::Blocked);
-            }
-            return (parts, y - r.y);
+            return self.no_agent_parts(section, r, &none, scale);
         }
         let profile = match &self.chosen {
             Some(Pick::Missing(agent)) => {
@@ -1237,7 +1303,7 @@ impl Agents {
         let row = set(&mut parts, &mut y, "Sign-in");
         // Where its limits already ask it to sign in, that is the one way.
         let offered = parts.iter().any(|(part, _)| matches!(part, Part::Button(Spot::SignIn(_), ..)));
-        let again = (!offered).then_some("Sign in again…");
+        let again = (!offered).then_some("Sign In Again…");
         // As the computer holds it: a change on its way shows when it is
         // answered.
         let home = profile.home.clone();
@@ -1246,7 +1312,7 @@ impl Agents {
         // the usual one not where HOME would move it then.
         let second = match () {
             _ if !has_login(profile.agent) || moved_by.is_some_and(|name| name != "HOME") => None,
-            _ if home.is_empty() => (!alone).then(|| (Spot::OwnLogin(profile.id.clone()), "Sign in separately…".to_owned())),
+            _ if home.is_empty() => (!alone).then(|| (Spot::OwnLogin(profile.id.clone()), "Sign In Separately…".to_owned())),
             _ => (!named("HOME")).then(|| (Spot::SharedLogin(profile.id.clone()), format!("Share {usual}'s sign-in"))),
         };
         // The folder it signs in at: its home's, or what the variable that
@@ -1493,7 +1559,7 @@ impl Agents {
         note(parts, y, "Marks it wherever it is named: in pickers, on tabs and in the list.".to_owned(), self.refusal(Control::Colour));
         // Whether pickers offer it.
         let at = row(parts, y, "In pickers");
-        let switch = Rect { x: at.x, y: at.y + (at.height - px(20.)) / 2, width: px(36.), height: px(20.) };
+        let switch = Rect { x: at.x, y: at.y + (at.height - px(the_scale::SWITCH.1)) / 2, width: px(the_scale::SWITCH.0), height: px(the_scale::SWITCH.1) };
         parts.push((Part::Switch(Spot::Pickers, self.shown_in_pickers()), switch));
         let words_x = switch.x + switch.width + px(10.);
         parts.push((Part::Words("Show in Pickers".to_owned(), Ink::Label, Style::Quiet), Rect { x: words_x, width: (at.x + at.width - words_x).max(0), ..at }));
@@ -1694,6 +1760,14 @@ impl Agents {
             Spot::Update(ref id) => {
                 let ids = vec![id.clone()];
                 self.press_update(spot, ids, waker);
+            }
+            Spot::Install(agent) => return Outcome::Install(agent),
+            Spot::CopyLine(agent) => {
+                let line = crate::app::welcome::catalogue::entry(agent).map(|entry| entry.line()).unwrap_or_default();
+                if !line.is_empty() && view.set_pasteboard_text(&line).is_ok() {
+                    self.copied = Some((spot, Instant::now()));
+                    waker.wake_after(COPIED_FOR + Duration::from_millis(5));
+                }
             }
             Spot::Copy(ref id) => {
                 let command = self.section().and_then(|s| s.connection.version(id)).map(|told| told.command).unwrap_or_default();
@@ -2074,8 +2148,8 @@ impl Agents {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Rect {
         let layout = self.lay_out(size, scale);
         let c = &theme.chrome;
-        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim(theme)));
-        sheet_frame(layout.sheet, RADIUS, scale, theme, marks);
+        // A page as Settings is.
+        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, layout.sheet, theme);
         let mut p = Paint { marks, scale };
         let mut caret = Rect::default();
         let clock = (limits::now(), new_tab::offset());
@@ -2083,24 +2157,22 @@ impl Agents {
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         // The head.
         p.text(layout.title, "Agents", Style::Dialog, Align::Start, c.label);
+        // The computers as the window's segments.
         if let Some(r) = layout.tabs_box {
-            p.fill(r, 8., c.tile);
-            for &(at, t) in &layout.tabs {
-                let chosen = at == self.tab;
-                if chosen {
-                    p.fill(Rect { y: t.y + p.px(1.), ..t }, 6., [0, 0, 0, if theme.is_dark() { 0x40 } else { 0x14 }]);
-                    p.fill(t, 6., tint(c.chosen, 0xff));
-                } else if lit(&Spot::Tab(at)) {
-                    p.fill(t, 6., c.hover);
-                }
-                let ink = if chosen || lit(&Spot::Tab(at)) { c.label } else { c.secondary };
-                p.text(Rect { x: t.x + p.px(8.), width: t.width - p.px(16.), ..t }, &visible(&self.sections[at].title), Style::Message, Align::Center, ink);
-            }
+            let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();
+            let titles: Vec<String> = layout.tabs.iter().map(|&(at, _)| self.sections.get(at).map(|s| visible(&s.title)).unwrap_or_default()).collect();
+            let words: Vec<&str> = titles.iter().map(String::as_str).collect();
+            let chosen = layout.tabs.iter().position(|&(at, _)| at == self.tab);
+            let hover = layout.tabs.iter().position(|&(at, _)| lit(&Spot::Tab(at)));
+            the::segmented(&mut p, r, &each, &words, chosen, hover, Face_::REST, theme);
         }
         {
             let r = layout.refresh;
             if lit(&Spot::Refresh) || focused(&Spot::Refresh) {
-                p.fill(r, 8., c.hover);
+                p.fill(r, the_scale::CONTROL, theme.over());
+            }
+            if focused(&Spot::Refresh) {
+                the::ring(&mut p, r, the_scale::CONTROL, theme);
             }
             let ink = if lit(&Spot::Refresh) { c.label } else { c.secondary };
             p.sized(Rect { x: r.x + p.px(11.), width: p.px(14.), ..r }, Icon::Refresh, 14., ink);
@@ -2111,26 +2183,25 @@ impl Agents {
         if let Some((r, words)) = &layout.update_all {
             draw_button(&mut p, *r, words, self.update_look(), lit(&Spot::UpdateAll), focused(&Spot::UpdateAll), theme);
         }
+        // The one key cap, as every card has it.
         if let Some(r) = layout.esc {
-            p.fill(r, 5., c.rule);
-            p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 4., tint(c.card, 0xff));
-            p.text(r, "esc", Style::Age, Align::Center, c.tertiary);
+            crate::app::look::caps(&mut p, r.x + r.width, r.y + r.height / 2, &["Esc"], theme);
         }
         let hair = p.px(1.).max(1);
-        p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., c.rule);
+        p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., theme.edge());
         let Some(section) = self.section() else { return caret };
         if let Some(r) = layout.earlier {
             p.text(r, &Agents::without_profiles(section), Style::Quiet, Align::Start, c.secondary);
             return caret;
         }
-        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., c.rule);
+        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., theme.edge());
         // The list.
         let edge = p.px(2.);
         let view = layout.rows_view;
         p.marks.push(Mark::Clip(Some(Rect { x: view.x, y: view.y - edge, width: view.width, height: view.height + 2 * edge })));
         // The profile the form makes, chosen in the chosen one's place.
         if let (Some(r), Some(adding)) = (layout.making, &self.adding) {
-            p.fill(r, 10., c.tab);
+            p.fill(r, the_scale::HIGHLIGHT, theme.over());
             let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
             draw_tile(&mut p, tile, Some(adding.agent), false, theme);
             if !layout.tiles {
@@ -2154,10 +2225,8 @@ impl Agents {
         }
         for (pick, r) in &layout.rows {
             let spot = Spot::Row(pick.clone());
-            if self.chosen.as_ref() == Some(pick) && layout.making.is_none() {
-                p.fill(*r, 10., c.tab);
-            } else if lit(&spot) {
-                p.fill(*r, 10., c.hover);
+            if self.chosen.as_ref() == Some(pick) && layout.making.is_none() || lit(&spot) {
+                p.fill(*r, the_scale::HIGHLIGHT, theme.over());
             }
             let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
             let (agent, profile) = match pick {
@@ -2245,7 +2314,7 @@ impl Agents {
         p.marks.push(Mark::Clip(None));
         if let Some(r) = layout.add {
             if lit(&Spot::Add) || focused(&Spot::Add) {
-                p.fill(r, 10., c.hover);
+                p.fill(r, the_scale::HIGHLIGHT, theme.over());
             }
             let ink = if lit(&Spot::Add) { c.label } else { c.secondary };
             p.sized(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, Icon::Plus, 16., ink);
@@ -2255,7 +2324,7 @@ impl Agents {
         }
         if let Some(r) = layout.more {
             if lit(&Spot::More) {
-                p.fill(r, 8., c.hover);
+                p.fill(r, the_scale::CONTROL, theme.over());
             }
             p.icon(r, Icon::More, if lit(&Spot::More) { c.label } else { c.tertiary });
         }
@@ -2279,7 +2348,9 @@ impl Agents {
                 Part::Words(words, ink, style) => p.text(*r, &visible(words), *style, Align::Start, ink_of(*ink, theme)),
                 Part::Version(words) => p.text(*r, words, Style::Entry, Align::Start, c.secondary),
                 Part::State(words, ink) => p.text(*r, words, Style::Entry, Align::Start, ink_of(*ink, theme)),
-                Part::Caption(words) => p.text(*r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+                // A section's title, as Settings writes one, in the room
+                // the caption had.
+                Part::Caption(words) => p.text(Rect { y: r.y - p.px(3.), height: r.height + p.px(6.), ..*r }, words, Style::Headline, Align::Start, c.label),
                 Part::Window(at) => {
                     if let Some(Told::Left(usage, _)) = &told
                         && let Some(window) = usage.windows.get(*at)
@@ -2290,10 +2361,8 @@ impl Agents {
                 Part::Label(words) => p.text(*r, words, Style::Quiet, Align::Start, c.secondary),
                 // Held while a change of its account is on its way: quiet.
                 Part::Button(spot, words, look) if self.held(spot) => {
-                    if *look == Look::Plain {
-                        p.fill(*r, 8., c.tile);
-                    }
-                    p.text(*r, words, Style::Entry, Align::Center, c.tertiary);
+                    let kind = if *look == Look::Plain { the::Kind::Plain } else { the::Kind::Quiet };
+                    the::button(&mut p, *r, words, None, kind, Face_::REST.off(true), theme);
                 }
                 Part::Button(spot, words, look) => draw_button(&mut p, *r, words, *look, lit(spot), focused(spot), theme),
                 Part::Field(control, hint) => {
@@ -2302,14 +2371,10 @@ impl Agents {
                     let row = Agents::env_field(*control);
                     // A row's field refused is marked in the warning ink.
                     let refused = self.env_refused(*control);
-                    if has {
-                        card::ring(&mut p, *r, 8., theme);
-                    } else if refused {
-                        let edge = p.px(1.5);
-                        p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 9.5, tint(ink_of(Ink::Blocked, theme), 0xff));
-                        p.fill(*r, 8., tint(c.card, 0xff));
+                    the::field(&mut p, *r, Face_::REST.focused(has), theme);
+                    if refused && !has {
+                        the::edge_of(&mut p, *r, the_scale::CONTROL, 1.5, tint(ink_of(Ink::Blocked, theme), 0xff));
                     }
-                    p.fill(*r, 8., c.tile);
                     let mut inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
                     if let Some((at, Half::Value)) = row
                         && self.eye(at).is_some()
@@ -2364,28 +2429,23 @@ impl Agents {
                 }
                 Part::Select(control, words) => {
                     let spot = part.spot().unwrap_or(Spot::Select(*control));
-                    if focused(&spot) {
-                        card::ring(&mut p, *r, 8., theme);
-                    }
-                    p.fill(*r, 8., if lit(&spot) { c.tab } else { c.tile });
-                    let x = r.x + p.px(10.);
                     let quiet = self.on_its_way(*control).is_some() || self.held(&spot);
-                    p.text(Rect { x, width: r.x + r.width - p.px(27.) - x, ..*r }, &visible(words), Style::Quiet, Align::Start, if quiet { c.tertiary } else { c.label });
-                    p.sized(Rect { x: r.x + r.width - p.px(21.), width: p.px(12.), ..*r }, Icon::Down, 12., c.secondary);
+                    the::select(&mut p, *r, &visible(words), Face_::hover(lit(&spot)).focused(focused(&spot)).off(quiet), theme);
                 }
                 Part::Variable(name) => {
-                    p.fill(*r, 8., c.tile);
+                    the::field(&mut p, *r, Face_::REST, theme);
                     let inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
                     match name.is_empty() {
                         true => p.text(inner, DOTS, Style::Mono, Align::Start, c.tertiary),
                         false => p.text(inner, &visible(name), Style::Mono, Align::Start, c.label),
                     }
                 }
-                Part::Column(words) => p.text(*r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+                // A list's caption, as written.
+                Part::Column(words) => p.text(*r, words, Style::Caption, Align::Start, c.tertiary),
                 Part::Eye(at, open) => {
                     let spot = Spot::Eye(*at);
                     if (lit(&spot) || focused(&spot)) && !self.held(&spot) {
-                        p.fill(*r, 6., c.hover);
+                        p.fill(*r, the_scale::CONTROL, theme.over());
                     }
                     let ink = if *open { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
                     p.sized(Rect { x: r.x + (r.width - p.px(15.)) / 2, width: p.px(15.), ..*r }, Icon::Eye, 15., ink);
@@ -2393,7 +2453,7 @@ impl Agents {
                 Part::Cross(at) => {
                     let spot = Spot::Unset(*at);
                     if (lit(&spot) || focused(&spot)) && !self.held(&spot) {
-                        p.fill(Rect { x: r.x + p.px(2.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(24.), height: p.px(24.) }, 6., c.hover);
+                        p.fill(Rect { x: r.x + p.px(2.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(24.), height: p.px(24.) }, the_scale::CONTROL, theme.over());
                     }
                     let ink = if (lit(&spot) || focused(&spot)) && !self.held(&spot) { c.label } else { c.tertiary };
                     p.sized(Rect { x: r.x + (r.width - p.px(12.)) / 2, width: p.px(12.), ..*r }, Icon::Close, 11., ink);
@@ -2402,20 +2462,19 @@ impl Agents {
                 Part::Saved(_) => p.saved(*r, theme),
                 Part::AgentChip(agent, chosen) => {
                     let spot = Spot::FormAgent(*agent);
-                    if focused(&spot) {
-                        card::ring(&mut p, *r, 9., theme);
+                    // As the window's segment: the chosen one lifted with
+                    // its edge, the others lit on a hover.
+                    if *chosen || lit(&spot) {
+                        p.fill(*r, the_scale::CONTROL, theme.over());
                     }
-                    // The chosen one's edge in the accent, inside it: its
-                    // face, which lets through what is under it, on the
-                    // card's.
                     if *chosen {
-                        p.fill(*r, 9., tint(theme.accent(), 0xff));
-                        let edge = p.px(1.5);
-                        let inside = Rect { x: r.x + edge, y: r.y + edge, width: r.width - 2 * edge, height: r.height - 2 * edge };
-                        p.fill(inside, 7.5, tint(c.card, 0xff));
-                        p.fill(inside, 7.5, c.tile);
+                        p.fill(*r, the_scale::CONTROL, theme.over());
+                        the::edge(&mut p, *r, the_scale::CONTROL, theme.strong_edge());
                     } else {
-                        p.fill(*r, 9., if lit(&spot) { c.tab } else { c.tile });
+                        the::edge(&mut p, *r, the_scale::CONTROL, theme.edge());
+                    }
+                    if focused(&spot) {
+                        the::ring(&mut p, *r, the_scale::CONTROL, theme);
                     }
                     let side = p.px(18.);
                     let at = Rect { x: r.x + p.px(7.), y: r.y + (r.height - side) / 2, width: side, height: side };
@@ -2425,13 +2484,11 @@ impl Agents {
                 }
                 Part::Choice(who, title, line, on) => {
                     let spot = Spot::FormSignIn(who.clone());
-                    if focused(&spot) {
-                        card::ring(&mut p, *r, 8., theme);
+                    if *on || lit(&spot) {
+                        p.fill(*r, the_scale::HIGHLIGHT, theme.over());
                     }
-                    if *on {
-                        p.fill(*r, 8., c.tile);
-                    } else if lit(&spot) {
-                        p.fill(*r, 8., c.hover);
+                    if focused(&spot) {
+                        the::ring(&mut p, *r, the_scale::HIGHLIGHT, theme);
                     }
                     // Its round mark: the accent's, a dot in it, where chosen.
                     let mark = Rect { x: r.x + p.px(10.), y: r.y + p.px(10.), width: p.px(16.), height: p.px(16.) };
@@ -2440,10 +2497,7 @@ impl Agents {
                     let inside = Rect { x: mark.x + edge, y: mark.y + edge, width: mark.width - 2 * edge, height: mark.height - 2 * edge };
                     p.fill(inside, 6.5, tint(c.card, 0xff));
                     if *on {
-                        p.fill(inside, 6.5, c.tile);
                         p.fill(Rect { x: mark.x + p.px(4.), y: mark.y + p.px(4.), width: p.px(8.), height: p.px(8.) }, 4., tint(theme.accent(), 0xff));
-                    } else if lit(&spot) {
-                        p.fill(inside, 6.5, c.hover);
                     }
                     let x = r.x + p.px(10. + 16. + 8.);
                     let w = (r.x + r.width - p.px(10.) - x).max(0);
@@ -2452,18 +2506,18 @@ impl Agents {
                         p.text(Rect { x, y: r.y + p.px(29.) + p.px(16.) * n as i32, width: w, height: p.px(16.) }, said, Style::Note, Align::Start, c.secondary);
                     }
                 }
-                Part::Rule => p.fill(*r, 0., c.rule),
+                Part::Rule => p.fill(*r, 0., theme.edge()),
                 Part::Swatch(hue, chosen) => {
                     let spot = Spot::Colour(*hue);
                     if focused(&spot) {
-                        card::ring(&mut p, *r, r.width as f64 / 2. / scale, theme);
+                        the::ring(&mut p, *r, r.width as f64 / 2. / scale, theme);
                     }
                     // The one it has in a ring of the label's ink, around it.
                     let quiet = self.on_its_way(Control::Colour).is_some() || self.held(&spot);
                     if *chosen {
                         p.fill(*r, r.width as f64 / 2. / scale, tint(if quiet { c.tertiary } else { c.label }, 0xff));
                     } else if lit(&spot) {
-                        p.fill(*r, r.width as f64 / 2. / scale, c.hover);
+                        p.fill(*r, r.width as f64 / 2. / scale, theme.over());
                     }
                     let edge = p.px(3.);
                     let dot = Rect { x: r.x + edge, y: r.y + edge, width: r.width - 2 * edge, height: r.height - 2 * edge };
@@ -2475,22 +2529,27 @@ impl Agents {
                         }
                         // None: a ring of the tile's face, with a stroke across.
                         None => {
-                            p.fill(dot, dot.width as f64 / 2. / scale, c.tile);
+                            p.fill(dot, dot.width as f64 / 2. / scale, theme.over());
+                            the::edge(&mut p, dot, dot.width as f64 / 2. / scale, theme.edge());
                             p.sized(Rect { x: dot.x + (dot.width - p.px(10.)) / 2, width: p.px(10.), ..dot }, Icon::Close, 9., c.tertiary);
                         }
                     }
                 }
-                Part::Switch(spot, on) => {
-                    if focused(spot) {
-                        card::ring(&mut p, *r, 10., theme);
+                Part::Switch(spot, on) => the::switch(&mut p, *r, *on, Face_::hover(lit(spot)).focused(focused(spot)).off(self.held(spot)), theme),
+                Part::Empty(words) => {
+                    let at = the::empty_at(*r, words, None, scale);
+                    p.sized(at.icon, Icon::Agent, 24., c.tertiary);
+                    for (line, said) in &at.lines {
+                        p.text(*line, said, Style::Quiet, Align::Center, c.secondary);
                     }
-                    let quiet = self.held(spot);
-                    let face = if *on { tint(theme.accent(), if quiet { 0x80 } else { 0xff }) } else { tint(c.label, 0x26) };
-                    p.fill(*r, 10., face);
-                    let side = p.px(16.);
-                    let x = if *on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
-                    p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
                 }
+                Part::InstallRow(agent, line, button) => {
+                    let button_w = if *button { crate::app::welcome::install_button_wide(scale) } else { 0 };
+                    let row = crate::app::welcome::install_row_at(Rect { height: 0, ..*r }, line, button_w, scale);
+                    let spot = Spot::CopyLine(*agent);
+                    crate::app::welcome::paint_install_row(&mut p, &row, *agent, self.was_copied(&spot), lit(&spot) || focused(&spot), theme);
+                }
+                Part::CopyLine(_) => {}
             }
         }
         if !matches!(p.marks.last(), Some(Mark::Clip(None))) {
@@ -2663,6 +2722,13 @@ impl Agents {
                     let held = if self.held(&spot) { " held" } else { "" };
                     let _ = writeln!(out, "button agents-colour {name} {colour} {r}{}{held}{} | {colour}", if *chosen { " chosen" } else { "" }, focused(&spot));
                 }
+                Part::Empty(words) => _ = writeln!(out, "agents-empty {name} {r} | {words}"),
+                Part::InstallRow(agent, line, _) => _ = writeln!(out, "agents-install {name} {} {r} | {line}", agent.name()),
+                Part::CopyLine(agent) => {
+                    let spot = Spot::CopyLine(*agent);
+                    let copied = if self.was_copied(&spot) { " copied" } else { "" };
+                    let _ = writeln!(out, "button agents-copy-line {name} {} {r}{copied}{} | {}", agent.name(), focused(&spot), if copied.is_empty() { "Copy" } else { "Copied" });
+                }
                 Part::Switch(spot, on) => {
                     let held = if self.held(spot) { " held" } else { "" };
                     let _ = writeln!(out, "button agents-{} {name} {r} {}{held}{} | Show in Pickers", spot.word(), if *on { "on" } else { "off" }, focused(spot));
@@ -2741,15 +2807,6 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
     }
 }
 
-/// What dims the window under the Agents page: the mock-up's scrim.
-pub(crate) fn scrim(theme: &Theme) -> [u8; 4] {
-    match (theme.is_dark(), theme.background == [0, 0, 0]) {
-        (true, true) => [0, 0, 0, 0x9e],
-        (true, false) => [10, 11, 14, 0x8c],
-        (false, _) => [40, 46, 60, 0x47],
-    }
-}
-
 /// A tile, its colours halved where its agent is not installed.
 fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, theme: &Theme) {
     let from = p.marks.len();
@@ -2767,32 +2824,14 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, t
 
 /// A button: plain on the tile's ground, the accent's, quiet, or red.
 pub(crate) fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
-    let c = &theme.chrome;
-    if focused {
-        card::ring(p, r, 8., theme);
-    }
-    let white = [0xff, 0xff, 0xff];
-    let (ground, ink, style) = match look {
-        Look::Plain => (Some(if lit { c.tab } else { c.tile }), c.label, Style::Entry),
-        Look::Primary => (Some(tint(theme.accent(), if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-        Look::Danger => (Some(tint(c.status[4], if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-        Look::Quiet => (lit.then_some(c.hover), if lit { c.label } else { c.secondary }, Style::Entry),
+    use crate::app::look::{self as the, Kind, State};
+    let kind = match look {
+        Look::Plain => Kind::Plain,
+        Look::Primary => Kind::Primary,
+        Look::Danger => Kind::Danger,
+        Look::Quiet => Kind::Quiet,
     };
-    if let Some(ground) = ground {
-        p.fill(r, 8., ground);
-    }
-    p.text(r, words, style, Align::Center, ink);
-}
-
-/// The sheet: its shadow, a hairline edge, and its face, `radius` round.
-pub(crate) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let dark = theme.is_dark();
-    let far = if dark { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };
-    marks.push(Mark::Shadow { x: sheet.x, y: sheet.y + px(18.), width: sheet.width.max(0) as u16, height: sheet.height.max(0) as u16, radius: px(radius) as u16, soft: px(60.) as u16, color: far });
-    let ring = px(0.5).max(1);
-    marks.push(card::filled(Rect { x: sheet.x - ring, y: sheet.y - ring, width: sheet.width + 2 * ring, height: sheet.height + 2 * ring }, radius + 0.5, scale, theme.chrome.edge));
-    marks.push(card::filled(sheet, radius, scale, tint(theme.chrome.card, 0xff)));
+    the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
 }
 
 #[cfg(test)]

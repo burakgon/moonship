@@ -184,7 +184,7 @@ fn reply(host: &Client, folder: &Path, row: &str) -> String {
 fn the_panel_follows_the_branch_the_files_and_the_commits() {
     let mut ship = Ship::new();
     // Nothing to do: the step that would come is dim, with why.
-    assert_eq!(ship.panel(), ["branch topic from main", "next Commit off", "more Other steps", "reason Nothing to commit.", "empty No changes"]);
+    assert_eq!(ship.panel(), ["branch topic from main", "next Commit off", "more Other steps", "reason Nothing to commit.", "empty No changes since the last commit."]);
     ship.write("src/draw.rs", "one\nTWO\nthree\n");
     ship.write("notes.txt", "new\n");
     ship.stir();
@@ -200,7 +200,7 @@ fn the_panel_follows_the_branch_the_files_and_the_commits() {
     // Another branch is another answer, told by the computer itself.
     ship.git(&["switch", "-q", "main"]);
     ship.see("\nship empty ");
-    assert_eq!(ship.panel(), ["branch main", "next Commit off", "more Other steps", "reason Nothing to commit. Everything is pushed.", "empty No changes"]);
+    assert_eq!(ship.panel(), ["branch main", "next Commit off", "more Other steps", "reason Nothing to commit. Everything is pushed.", "empty No changes since the last commit."]);
 }
 
 #[test]
@@ -1044,7 +1044,7 @@ fn a_replace_takes_no_commit_that_came_while_it_was_asked_about() {
     ship.git(&["push", "-q", "-u", "origin", "topic"]);
     ship.git(&["commit", "--amend", "-qm", "Two, better"]);
     ship.stir();
-    ship.see(" Push (replaces the remote branch)…\n");
+    ship.see(" Push (Replaces the Remote Branch)…\n");
     ship.app.click("ship next");
     ship.see("\nship question ");
     // Somebody pushes meanwhile, and a fetch sees it before the press.

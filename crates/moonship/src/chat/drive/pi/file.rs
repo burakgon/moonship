@@ -130,7 +130,12 @@ impl Said {
             "thinking_level_change" => self.effort = entry.str("thinkingLevel").map(str::to_owned),
             "session_info" => self.title = entry.str("name").map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned),
             "compaction" if !id.is_empty() => {
-                let note = J::obj().with("id", format!("c-{id}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.");
+                // A compaction, as the live chat tells it; its size before,
+                // all Pi's file keeps of its sizes.
+                let mut note = J::obj().with("id", format!("c-{id}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact");
+                if let Some(before) = entry.num("tokensBefore").filter(|n| n.is_finite() && *n > 0.) {
+                    note.set("before", before);
+                }
                 let note = self.in_turn(note);
                 self.items.push(note);
             }
@@ -204,7 +209,7 @@ impl Said {
                 match message.str("stopReason").unwrap_or_default() {
                     "error" => {
                         let said = message.str("errorMessage").unwrap_or("The turn failed.");
-                        let note = J::obj().with("id", format!("r-{id}-error")).with("kind", "note").with("tone", "bad").with("text", failed(said));
+                        let note = J::obj().with("id", format!("r-{id}-error")).with("kind", "note").with("tone", "bad").with("text", failed(said, message.str("provider")));
                         let note = self.in_turn(note);
                         self.items.push(note);
                         self.end = Some("failed");
@@ -244,7 +249,8 @@ impl Said {
                 } else {
                     "done"
                 };
-                let mut item = J::obj().with("id", format!("b-{id}")).with("kind", "step").with("verb", "run").with("title", "Ran").with("what", command).with("state", state);
+                let title = if message.flag("excludeFromContext") { UNREAD.1 } else { "Ran" };
+                let mut item = J::obj().with("id", format!("b-{id}")).with("kind", "step").with("verb", "run").with("title", title).with("what", command).with("state", state);
                 if let Some(short) = super::super::short(command, &self.folder) {
                     item.set("short", short);
                 }
@@ -271,6 +277,10 @@ impl Said {
     }
 }
 
+/// What a command run with `!!` says while it runs and once it ran: Pi
+/// reads none of its output.
+pub const UNREAD: (&str, &str) = ("Running, kept from Pi", "Ran, kept from Pi");
+
 /// The words of a message: its text, or its text parts one after another.
 pub fn words(content: Option<&J>) -> String {
     match content {
@@ -280,15 +290,68 @@ pub fn words(content: Option<&J>) -> String {
     }
 }
 
-/// A failure as Pi tells it, with what to do where it is a sign-in.
-pub fn failed(said: &str) -> String {
+/// A failure as Pi tells it, with what to do where it is a sign-in; a
+/// provider's answer in it as the provider's own sentence.
+pub fn failed(said: &str, provider: Option<&str>) -> String {
     if !signed_out(said) {
-        return said.to_owned();
+        return sentence(said, provider);
     }
     // Pi's own words name its /login and where its documents are: the
     // first paragraph says what happened, the chat says what to do.
     let first = said.split("\n\n").next().unwrap_or(said).trim();
-    format!("{first}\nSign in with pi in a Terminal (/login), then send again.")
+    format!("{}\nSign in with pi in a Terminal (/login), then send again.", sentence(first, provider))
+}
+
+/// What a person reads of a failure: Pi passes on a provider's answer as
+/// it came, as `429: {"message":"You exceeded your current quota…"}`; of
+/// that, the sentence the provider wrote, after its name where Pi tells
+/// it. Words with no answer in them stay as Pi said them.
+pub fn sentence(said: &str, provider: Option<&str>) -> String {
+    let Some(at) = said.find('{') else { return said.to_owned() };
+    let end = said.rfind('}').filter(|end| *end > at);
+    let answer = end.and_then(|end| J::parse(&said[at..=end]));
+    let words = match &answer {
+        Some(answer) => message_in(answer).map(str::to_owned),
+        // Cut short: its message, as far as it came.
+        None => said[at..].split_once(r#""message":""#).map(|(_, rest)| {
+            let end = rest.char_indices().find(|(i, c)| *c == '"' && !rest[..*i].ends_with('\\')).map_or(rest.len(), |(i, _)| i);
+            rest[..end].replace("\\n", " ").replace("\\\"", "\"")
+        }),
+    };
+    let Some(words) = words.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty()) else {
+        // No sentence in it: what came before it, or that it was refused.
+        let before = said[..at].trim().trim_end_matches(':').trim();
+        let before = if before.is_empty() || before.bytes().all(|b| b.is_ascii_digit()) { "It refused the request." } else { before };
+        return provider.map_or_else(|| before.to_owned(), |provider| format!("{}: {before}", name_of(provider)));
+    };
+    provider.map_or_else(|| words.clone(), |provider| format!("{}: {words}", name_of(provider)))
+}
+
+/// The sentence of a provider's answer: its `message`, that of its
+/// `error`, or its `error` itself.
+fn message_in(answer: &J) -> Option<&str> {
+    let message = answer.str("message").filter(|m| !m.trim().is_empty());
+    message.or_else(|| answer.get("error").and_then(|e| e.as_str().filter(|m| !m.trim().is_empty()).or_else(|| message_in(e)))).or_else(|| answer.str("detail"))
+}
+
+/// A provider as people name it, by Pi's name of it.
+fn name_of(provider: &str) -> &str {
+    match provider {
+        "anthropic" => "Anthropic",
+        "openai" | "openai-codex" => "OpenAI",
+        "google" | "google-gemini-cli" => "Google",
+        "google-vertex" => "Google Vertex",
+        "amazon-bedrock" => "Amazon Bedrock",
+        "azure-openai-responses" => "Azure OpenAI",
+        "github-copilot" => "GitHub Copilot",
+        "openrouter" => "OpenRouter",
+        "xai" => "xAI",
+        "groq" => "Groq",
+        "cerebras" => "Cerebras",
+        "mistral" => "Mistral",
+        "deepseek" => "DeepSeek",
+        other => other,
+    }
 }
 
 /// Whether Pi failed for want of a sign-in: ported from Orca's
@@ -628,7 +691,18 @@ mod tests {
         ] {
             assert_eq!(signed_out(said), out, "{said}");
         }
-        assert_eq!(failed("No API key found for the selected model.\n\nUse /login. See:\n  /docs"), "No API key found for the selected model.\nSign in with pi in a Terminal (/login), then send again.");
+        assert_eq!(failed("No API key found for the selected model.\n\nUse /login. See:\n  /docs", None), "No API key found for the selected model.\nSign in with pi in a Terminal (/login), then send again.");
+    }
+
+    #[test]
+    fn a_providers_answer_is_its_own_sentence_never_its_json() {
+        let quota = r#"429: {"message":"You exceeded your current quota, please check your plan and billing\ndetails.","type":"insufficient_quota","param":null,"code":"insufficient_quota"}"#;
+        assert_eq!(failed(quota, Some("openai")), "OpenAI: You exceeded your current quota, please check your plan and billing details.");
+        assert_eq!(failed(r#"529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#, None), "Overloaded");
+        assert_eq!(failed(r#"400 {"error":"bad"}"#, Some("lab")), "lab: bad");
+        assert_eq!(failed(r#"500: {"code":7}"#, None), "It refused the request.");
+        assert_eq!(failed(r#"429: {"message":"Cut short, as it came"#, None), "Cut short, as it came");
+        assert_eq!(failed("The network is down.", Some("openai")), "The network is down.");
     }
 
     #[test]

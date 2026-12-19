@@ -28,6 +28,7 @@ pub mod sound;
 pub mod speech;
 pub mod svg;
 pub mod trash;
+mod tip;
 
 pub use frameworks::os;
 

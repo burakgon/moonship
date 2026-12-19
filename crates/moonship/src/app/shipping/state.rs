@@ -626,7 +626,7 @@ impl State {
     pub fn says(&self, step: Step) -> String {
         match step {
             Step::Commit => format!("Commit {}…", files(self.files.len())),
-            Step::Push if self.ahead == 0 => "Push branch".into(),
+            Step::Push if self.ahead == 0 => "Push Branch".into(),
             Step::Push if self.ahead == 1 => "Push 1 commit".into(),
             Step::Push => format!("Push {} commits", self.ahead),
             Step::Open => "Open pull request…".into(),
@@ -635,14 +635,14 @@ impl State {
             Step::Pull if self.behind == 1 => "Pull 1 commit".into(),
             Step::Pull => format!("Pull {} commits", self.behind),
             Step::Update => format!("Update from {}", visible(self.base_name())),
-            Step::Replace => "Push (replaces the remote branch)…".into(),
+            Step::Replace => "Push (Replaces the Remote Branch)…".into(),
             Step::Continue => format!("Continue {}", self.paused.as_ref().map_or("", |paused| paused.operation.word())).trim_end().into(),
-            Step::CommitPush => "Commit and push…".into(),
+            Step::CommitPush => "Commit and Push…".into(),
             Step::Rebase => format!("Rebase onto {}…", visible(self.base_name())),
-            Step::Amend => "Amend last commit…".into(),
+            Step::Amend => "Amend Last Commit…".into(),
             Step::Abort => format!("Abort {}…", self.paused.as_ref().map_or("", |paused| paused.operation.word())),
-            Step::Discard => "Discard all changes…".into(),
-            Step::Switch => "Switch branch…".into(),
+            Step::Discard => "Discard All Changes…".into(),
+            Step::Switch => "Switch Branch…".into(),
             Step::Fetch => format!("Fetch from {}", visible(&self.remote)),
         }
     }

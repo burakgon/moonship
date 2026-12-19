@@ -31,6 +31,8 @@ mod view;
 mod writing;
 pub(crate) mod panels;
 
+pub(super) use view::set_widest;
+
 use crate::app::{
     card::Paint,
     connection::Connection,
@@ -182,6 +184,12 @@ impl Talks {
     /// were drawn with can go too.
     pub fn take_closed(&mut self) -> bool {
         std::mem::take(&mut self.closed)
+    }
+
+    /// The chats in which a turn, or a command the person ran, ended since
+    /// this was last asked: by their computer and Terminal.
+    pub fn take_ended(&mut self) -> Vec<(Connection, u32)> {
+        self.talks.get_mut().iter_mut().filter_map(|talk| std::mem::take(&mut talk.conv.ended).then(|| (talk.route.clone(), talk.terminal))).collect()
     }
 
     /// What the chats asked the window to do since it last looked.
@@ -418,6 +426,12 @@ impl Talks {
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
+                            // The icon buttons say what they are, with
+                            // their keys.
+                            (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),
+                            (Some(composer::Press::Plus), _) => Some("Add pictures or files".to_owned()),
+                            (Some(composer::Press::Send), _) => Some(if cfg!(target_os = "linux") { "Send (Return)" } else { "Send (↩)" }.to_owned()),
+                            (Some(composer::Press::Stop), _) => Some("Stop (Esc with the field empty)".to_owned()),
                             // The first to go has a key of its own.
                             (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
                             (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),

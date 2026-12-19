@@ -6,8 +6,10 @@
 //!
 //! A message is `prompt`, one while it works `steer`; a turn ends with
 //! `agent_settled`. Stop takes back what waits in Pi's queue and aborts,
-//! as Esc does in Pi. Its model and effort are Pi's (`set_model`,
-//! `set_thinking_level`), its questions those its extensions ask
+//! as Esc does in Pi. Its model and effort are this conversation's
+//! (`set_model`, `set_thinking_level`: Pi's RPC keeps them for the
+//! conversation alone, where its own `/model` may make one its default
+//! too), its questions those its extensions ask
 //! (`extension_ui_request`), its context what `get_session_stats` tells.
 //! Pi keeps no Moonship trust card: in RPC mode it reads a project's own
 //! files only where Pi itself was told to trust them.
@@ -128,6 +130,9 @@ pub struct Pi {
     /// The parts of the answer that streams: by their place in it, the
     /// item, its kind, and what came.
     parts: HashMap<u64, (String, &'static str, String)>,
+    /// When each thought of it began: it tells how long it took, as every
+    /// agent's does.
+    thoughts: HashMap<String, Instant>,
     answers: u64,
     steps: HashMap<String, J>,
     asks: HashMap<String, Asked>,
@@ -184,6 +189,7 @@ impl Pi {
             steers: HashMap::new(),
             opening: false,
             parts: HashMap::new(),
+            thoughts: HashMap::new(),
             answers: 0,
             steps: HashMap::new(),
             asks: HashMap::new(),
@@ -428,7 +434,7 @@ impl Pi {
                 }
                 let stopped = data.flag("cancelled");
                 let failed = !ok || data.num("exitCode").is_some_and(|n| n != 0.0);
-                step.set("title", "Ran");
+                step.set("title", if step.flag("unread") { file::UNREAD.1 } else { "Ran" });
                 step.set("state", if failed || stopped { "failed" } else { "done" });
                 if !ok {
                     step.set("out", error.as_str());
@@ -455,7 +461,8 @@ impl Pi {
                         self.first = None;
                         self.events.push(Event::NotSent(item));
                     }
-                    self.note("bad", &file::failed(&error));
+                    let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
+                    self.note("bad", &file::failed(&error, provider.as_deref()));
                     if file::signed_out(&error) {
                         self.events.push(Event::State(J::obj().with("signin", true)));
                     }
@@ -493,7 +500,7 @@ impl Pi {
                 self.compacting = false;
                 self.events.push(Event::State(J::obj().with("phase", J::Null)));
                 if !ok {
-                    self.note("bad", &error);
+                    self.note("bad", &format!("It could not compact the conversation: {error}"));
                 }
                 self.finish(if ok { "done" } else { "failed" });
                 self.call(J::obj().with("type", "get_session_stats"), "stats", true);
@@ -560,6 +567,7 @@ impl Pi {
                     Some("assistant") => {
                         self.answers += 1;
                         self.parts.clear();
+                        self.thoughts.clear();
                     }
                     _ => {}
                 }
@@ -587,9 +595,11 @@ impl Pi {
                         if let Some((id, kind, all)) = self.parts.remove(&at) {
                             let text = whole.unwrap_or(all);
                             if text.trim().is_empty() {
+                                self.thoughts.remove(&id);
                                 self.events.push(Event::Gone(vec![id]));
                             } else {
-                                self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", text)));
+                                let item = self.whole(id, kind, text);
+                                self.events.push(Event::Set(item));
                             }
                         }
                     }
@@ -615,7 +625,8 @@ impl Pi {
                 }
                 // What streamed is whole.
                 for (_, (id, kind, all)) in std::mem::take(&mut self.parts) {
-                    self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
+                    let item = self.whole(id, kind, all);
+                    self.events.push(Event::Set(item));
                 }
                 if let (Some(provider), Some(model)) = (message.str("provider"), message.str("model")) {
                     self.current = Some(format!("{provider}/{model}"));
@@ -624,7 +635,7 @@ impl Pi {
                     "error" => {
                         let said = message.str("errorMessage").unwrap_or("The turn failed.");
                         let signin = file::signed_out(said);
-                        self.note("bad", &file::failed(said));
+                        self.note("bad", &file::failed(said, message.str("provider")));
                         if signin {
                             self.events.push(Event::State(J::obj().with("signin", true)));
                         }
@@ -708,14 +719,17 @@ impl Pi {
                     // Marked as the read part's notes of a compaction are.
                     self.notes += 1;
                     let mut note = J::obj().with("id", format!("note-{}-{}", self.nonce, self.notes)).with("kind", "note").with("tone", "plain").with("text", said).with("of", "compact");
+                    // By the names every drive gives them.
                     if let (Some(before), Some(after)) = (before, after) {
-                        note.set("from", before as f64);
-                        note.set("to", after as f64);
+                        note.set("before", before as f64);
+                        note.set("after", after as f64);
                     }
                     self.events.push(Event::Set(note));
                 } else if record.flag("aborted") {
                     // Stopped by the person: nothing more to say.
-                } else if let Some(error) = record.str("errorMessage") {
+                } else if let Some(error) = record.str("errorMessage").filter(|_| record.str("reason") != Some("manual")) {
+                    // One asked for is told by Pi's answer to it.
+                    let error = error.strip_prefix("Compaction failed: ").unwrap_or(error);
                     self.note("bad", &format!("It could not compact the conversation: {error}"));
                 }
                 self.call(J::obj().with("type", "get_session_stats"), "stats", true);
@@ -726,11 +740,13 @@ impl Pi {
                     (Some(n), Some(of)) => format!(" ({n} of {of})"),
                     _ => String::new(),
                 };
-                self.note("plain", &format!("It tries again{tries}: {said}"));
+                let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
+                self.note("plain", &format!("It tries again{tries}: {}", file::sentence(said, provider.as_deref())));
             }
             "auto_retry_end" if !record.flag("success") => {
                 let said = record.str("finalError").unwrap_or("It gave up trying again.");
-                self.note("bad", &file::failed(said));
+                let provider = self.current.as_deref().and_then(|current| current.split_once('/')).map(|(provider, _)| provider.to_owned());
+                self.note("bad", &file::failed(said, provider.as_deref()));
             }
             "extension_error" => {
                 let error = record.str("error").unwrap_or_default();
@@ -744,7 +760,20 @@ impl Pi {
     fn part(&mut self, at: u64, kind: &'static str) {
         let id = format!("{}-{}-{}-{at}", if kind == "thought" { "th" } else { "tx" }, self.nonce, self.answers);
         self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", kind).with("text", "").with("open", true)));
+        if kind == "thought" {
+            self.thoughts.insert(id.clone(), Instant::now());
+        }
         self.parts.insert(at, (id, kind, String::new()));
+    }
+
+    /// A part of the answer, whole: a thought with how long it took.
+    fn whole(&mut self, id: String, kind: &'static str, text: String) -> J {
+        let ms = self.thoughts.remove(&id).map(|began| began.elapsed().as_millis() as f64);
+        let item = J::obj().with("id", id).with("kind", kind).with("text", text);
+        match ms {
+            Some(ms) => item.with("ms", ms),
+            None => item,
+        }
     }
 
     /// A step begins: an edit shows the change it makes to the file as it
@@ -842,7 +871,8 @@ impl Pi {
             p.turn(false);
         }
         for (_, (id, kind, all)) in std::mem::take(&mut self.parts) {
-            self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
+            let item = self.whole(id, kind, all);
+            self.events.push(Event::Set(item));
         }
         if let Some((_, step)) = self.bash.take() {
             self.events.push(Event::Set(step.with("title", "Ran").with("state", "stopped")));
@@ -1081,7 +1111,12 @@ impl Driver for Pi {
             return Err("Pi runs a command once it is quiet. Run it again then.".into());
         }
         self.start()?;
-        let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command.as_str()), &self.folder).with("turn", J::Null).with("by", "you");
+        let mut step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command.as_str()), &self.folder).with("turn", J::Null).with("by", "you");
+        // `!!`: its output is kept from Pi, and its line says so.
+        if hidden {
+            step.set("title", file::UNREAD.0);
+            step.set("unread", true);
+        }
         let id = self.call(J::obj().with("type", "bash").with("command", command.as_str()).with("excludeFromContext", hidden), "bash", false);
         let shown = step.str("id").unwrap_or_default().to_owned();
         self.own += 1;
@@ -1162,6 +1197,7 @@ impl Driver for Pi {
     fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
         let value = value.as_str().ok_or("Choose one of the choices.")?.to_owned();
         match id {
+            // For this conversation: a new chat begins on Pi's default.
             "model" => {
                 let (provider, model) = value.split_once('/').ok_or("Choose one of the choices.")?;
                 if self.ready {
@@ -1290,6 +1326,19 @@ mod tests {
             .collect();
         assert_eq!(told, ["sent i1", "sent i2", "unread i3", "ended stopped"]);
         assert!(!p.turn && p.given.is_empty());
+    }
+
+    #[test]
+    fn a_compaction_tells_its_sizes_by_the_names_the_window_reads_and_one_pi_refused_is_said_once() {
+        let mut p = pi();
+        p.line(r#"{"type":"compaction_end","reason":"threshold","result":{"summary":"s","tokensBefore":152000,"estimatedTokensAfter":9800},"aborted":false,"willRetry":false}"#);
+        let note = sets(&p.events()).pop().unwrap();
+        assert_eq!((note.str("of"), note.num("before"), note.num("after")), (Some("compact"), Some(152000.), Some(9800.)));
+        p.pending.insert("m7".into(), "compact");
+        p.line(r#"{"type":"compaction_end","reason":"manual","aborted":false,"willRetry":false,"errorMessage":"Compaction failed: Nothing to compact (session too small)"}"#);
+        p.line(r#"{"type":"response","id":"m7","command":"compact","success":false,"error":"Nothing to compact (session too small)"}"#);
+        let said: Vec<String> = sets(&p.events()).iter().filter(|i| i.str("kind") == Some("note")).filter_map(|i| i.str("text").map(str::to_owned)).collect();
+        assert_eq!(said, ["It could not compact the conversation: Nothing to compact (session too small)"]);
     }
 
     #[test]

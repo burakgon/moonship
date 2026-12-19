@@ -818,8 +818,12 @@ pub(super) fn button(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, name: &str, key:
     let c = &t.chrome;
     let scale = p.scale;
     let px = |v: f64| (v * scale).round() as i32;
-    let (face, ink) = if main { (tint(c.label, if guard { 0x66 } else if lit { 0xdd } else { 0xff }), t.background) } else { (tint(c.label, if lit { 0x20 } else { 0x17 }), c.label) };
-    p.fill(r, 9., face);
+    // The window's button's face: the answer the card is for in the
+    // label's ink; its words on it, on two lines where one is too narrow.
+    use crate::app::look::{Kind, State};
+    let state = State { hover: lit, off: main && guard, ..State::REST };
+    crate::app::look::button(p, r, "", None, if main { Kind::Primary } else { Kind::Plain }, state, t);
+    let (face, ink) = if main { (c.label, t.plane(0)) } else { (t.plane(2), c.label) };
     let lines = name_lines(name, f64::from(r.width + 1) / scale);
     if key.is_empty() && lines.len() > 1 {
         let top = r.y + (r.height - px(17.) * lines.len() as i32) / 2;

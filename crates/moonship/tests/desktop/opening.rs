@@ -205,7 +205,7 @@ fn the_page_of_a_new_library_cannot_take_text_from_an_open_settings_field() {
     // Hold the initial empty project list until the field owns the keys.
     let paused = pause_bridge(&pair);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
-    app.ask("settings");
+    app.ask("settings terminal");
     until(|| app.scene().contains("setting command "));
     app.click("setting command");
     drop(paused);

@@ -153,6 +153,8 @@ pub enum Style {
     CellHead,
     /// What a page asks first, as large as a window's title in a document.
     Display,
+    /// A page's own title, as Settings has it: the largest of the scale.
+    Page,
 }
 
 thread_local! {
@@ -188,7 +190,7 @@ impl Style {
 }
 
 impl Style {
-    const ALL: [Style; 34] = [
+    const ALL: [Style; 35] = [
         Style::Title,
         Style::Message,
         Style::Heading,
@@ -223,6 +225,7 @@ impl Style {
         Style::Cell,
         Style::CellHead,
         Style::Display,
+        Style::Page,
     ];
 
     /// Its size in points, and its weight.
@@ -261,6 +264,7 @@ impl Style {
             Style::Cell => (13.5, 0.0),
             Style::CellHead => (13.5, 0.3),
             Style::Display => (22., 0.3),
+            Style::Page => (20., 0.32),
         };
         #[cfg(target_os = "linux")]
         let size = size + 0.8;

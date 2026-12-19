@@ -119,7 +119,9 @@ A chat of Codex's own (0.23) is held at the server every Codex of the person sha
 joins: the chat starts it as Codex does (`codex app-server daemon start`, from 0.156) or joins the one that runs, and
 begins its conversation there (`thread/start`, in the chat's folder) with the first message, which is the journal's
 `session` from then on. What was chosen before it (model, effort, mode) is the conversation's from its start; nothing
-else is chosen for Codex: its own settings say how it may work. `moonship chat --agent codex --resume THREAD` goes on
+else is chosen for Codex: its own settings say how it may work. A turn of Plan First begins with `approvalPolicy`
+`never` and a `readOnly` sandbox whatever was chosen, since Codex's own Plan mode sets no sandbox, and once it ends the
+thread is told the access choice again (0.29). `moonship chat --agent codex --resume THREAD` goes on
 with a conversation of Codex's found again: what was said is read from the server, said by nobody in particular. One
 Codex no longer has (a thread without a turn is not kept) is a note, "Codex no longer has this conversation. What was
 said stays here; the next message begins a new one.", and the next message does. `can` has "terminal": `form
@@ -275,10 +277,11 @@ STATE:
                                           Terminal has it from its first automatic compaction on
      "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
      "usedUp":{"until":1797…,"passed":true?,"missed":"terminal|conversation"?}?,
-                                          its plan stopped the last turn and nothing happened since: no turn, no
-                                          message, the same conversation (0.29); `until` where the agent told when
-                                          the plan starts anew (Claude Code and Codex). A limit told in a turn that
-                                          ended well is none. `passed`: that time was over when it stopped, so it
+                                          its plan stopped the last turn and nothing happened since: no turn the
+                                          model answered (a line the person ran with `!` is none), no message, the
+                                          same conversation (0.29); `until` where the agent told when the plan
+                                          starts anew (Claude Code and Codex). A limit told in a turn that ended
+                                          well is none. `passed`: that time was over when it stopped, so it
                                           does not go on. `missed`: it was to go on, and did not, because what was
                                           said in the Terminal could not be read back, or which conversation the
                                           chat holds could not be told
@@ -404,6 +407,9 @@ has no `turn`; a message sent into a running turn has it.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
+            `"of":"again"` (0.29), id `again-ITEM`: Codex left the answer it was giving for a message read into
+            its turn and gave it anew; the words it left (ITEM the first of them) are `gone`, as they are not in
+            its conversation: "Codex began its answer again after the message you sent."
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer
@@ -542,8 +548,8 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      else (0.29); an older program answers with an error
     {"key","do":"go-on","at":"reset|off"}                            → {"re","at":1797…}: reset sends “continue” once
                                                                      the plan of `usedUp` starts anew, only while that
-                                                                     stopped turn is still the last thing: no turn, no
-                                                                     message of anyone's, nothing waiting, no stop since,
+                                                                     stopped turn is still the last thing: no turn the
+                                                                     model answered, no message of anyone's, nothing waiting, no stop since,
                                                                      the same profile, the same conversation of its
                                                                      agent's (its `session`, as the agent tells it, and
                                                                      as it says at the time: `/clear`, `/new`, going back

@@ -11,13 +11,14 @@ pub mod command;
 pub mod state;
 
 use super::{
-    card::{self, Paint, tint},
+    card::{Paint, tint},
     glyphs::Style,
     icons::Icon,
+    look::{self as the, Kind, State},
     marks,
     renderer::{Align, Mark},
     sidebar::Rect,
-    theme::{DARK, LIGHT, OLED, Rgb, Theme},
+    theme::{DARK, LIGHT, OLED, Rgb, Theme, scale},
 };
 use crate::agents::Agent;
 use bring::Source;
@@ -711,8 +712,6 @@ impl Welcome {
     }
 
     pub fn draw(&self, now: &Now, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-        let window = Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 };
-        marks.push(card::filled(window, 0., scale, scrim(theme)));
         let mut drawn = Vec::new();
         self.lay_out(now, size, scale, Some((theme, &mut drawn)));
         marks.extend(drawn);
@@ -756,15 +755,6 @@ fn read_command() -> CommandRead {
         Some(command::look(&exe, &home, &shell, path.as_deref(), &variable))
     });
     (command, crate::agents::set_up().ok())
-}
-
-/// What dims the window under the page.
-fn scrim(theme: &Theme) -> [u8; 4] {
-    match (theme.is_dark(), theme.background == [0, 0, 0]) {
-        (true, true) => [0, 0, 0, 0xa8],
-        (true, false) => [10, 11, 14, 0x96],
-        (false, _) => [40, 46, 60, 0x52],
-    }
 }
 
 /// Where everything is, in pixels.
@@ -825,18 +815,12 @@ impl<'a> Pen<'_, '_, 'a> {
             p.fill(r, radius, color(theme));
         }
     }
-    /// A box to tick, as Ship's files have it: filled with the accent and
-    /// a white tick in it, or an empty square.
-    fn tick(&mut self, r: Rect, ticked: bool) {
+    /// The window's check box, in the middle of `r`.
+    fn tick(&mut self, r: Rect, ticked: bool, state: State) {
         if let Some((theme, p)) = &mut self.paint {
-            let side = p.px(15.);
+            let side = p.px(scale::CHECK);
             let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
-            if ticked {
-                p.fill(square, 4.5, tint(theme.accent(), 0xff));
-                p.sized(square, Icon::Check, 11., [0xff; 3]);
-            } else {
-                p.sized(square, Icon::Unchecked, 17., theme.chrome.secondary);
-            }
+            the::check(p, square, ticked, state, theme);
         }
     }
     fn icon(&mut self, r: Rect, icon: Icon, points: f64, ink: fn(&Theme) -> Rgb) {
@@ -882,27 +866,20 @@ impl<'a> Pen<'_, '_, 'a> {
 
     /// A button as wide as its words: its rect.
     fn button_wide(&self, words: &str) -> i32 {
-        (Style::Entry.wide(words) * self.scale).ceil() as i32 + self.px(28.)
+        the::button_wide(words, false, self.scale) + self.px(6.)
     }
 
+    /// The window's button.
     fn button(&mut self, r: Rect, part: Part, words: &str, face: Face) {
         let lit = self.hover.as_ref() == Some(&part);
         let focused = self.focus.as_ref() == Some(&part);
         if let Some((theme, p)) = &mut self.paint {
-            let c = &theme.chrome;
-            if focused {
-                card::ring(p, r, 8., theme);
-            }
-            let white = [0xff, 0xff, 0xff];
-            let (ground, ink, style) = match face {
-                Face::Plain => (Some(if lit { c.tab } else { c.tile }), c.label, Style::Entry),
-                Face::Primary => (Some(tint(theme.accent(), if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-                Face::Quiet => (lit.then_some(c.hover), if lit { c.label } else { c.secondary }, Style::Entry),
+            let kind = match face {
+                Face::Plain => Kind::Plain,
+                Face::Primary => Kind::Primary,
+                Face::Quiet => Kind::Quiet,
             };
-            if let Some(ground) = ground {
-                p.fill(r, 8., ground);
-            }
-            p.text(r, words, style, Align::Center, ink);
+            the::button(p, r, words, None, kind, State::hover(lit).focused(focused), theme);
         }
         self.layout.words.push((part.clone(), words.to_owned()));
         self.layout.parts.push((part, r));
@@ -912,12 +889,115 @@ impl<'a> Pen<'_, '_, 'a> {
     fn icon_button(&mut self, r: Rect, part: Part, icon: Icon, words: &str) {
         let lit = self.hover.as_ref() == Some(&part) || self.focus.as_ref() == Some(&part);
         if lit {
-            self.fill(r, 6., |t| t.chrome.hover);
+            self.fill(r, scale::CONTROL, Theme::over);
         }
         self.icon(r, icon, 14., if lit { |t: &Theme| t.chrome.label } else { |t: &Theme| t.chrome.secondary });
         self.layout.words.push((part.clone(), words.to_owned()));
         self.layout.parts.push((part, r));
     }
+}
+
+/// What is said under the install rows of `missing`: how an install runs,
+/// and what their lines need that not every computer has; or, of another
+/// computer, `place`, that its installs are not run from here.
+pub fn install_note(missing: &[Agent], here: bool, place: &str) -> String {
+    let needing: Vec<(Agent, Option<u8>)> = missing.iter().filter_map(|agent| Some((*agent, catalogue::entry(*agent)?.needs()?.1))).collect();
+    let titles: Vec<&str> = needing.iter().map(|(agent, _)| agent.title()).collect();
+    let mut needs = match titles.as_slice() {
+        [] => String::new(),
+        [one] => format!(" {one}'s line needs npm, which comes with Node.js."),
+        [first @ .., last] => format!(" The lines of {} and {last} need npm, which comes with Node.js.", first.join(", ")),
+    };
+    for (agent, node) in &needing {
+        if let Some(version) = node {
+            needs.push_str(&format!(" {}'s line needs Node.js {version} or later.", agent.title()));
+        }
+    }
+    if here {
+        format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{needs}")
+    } else {
+        let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
+        format!("Installs run on {here} only. On {place}, run an agent's line in a terminal of its own.")
+    }
+}
+
+/// The button of an install row, and how wide it is.
+pub const INSTALL_BUTTON: &str = "Install in a Terminal";
+
+pub fn install_button_wide(scale: f64) -> i32 {
+    the::button_wide(INSTALL_BUTTON, false, scale) + (6. * scale).round() as i32
+}
+
+/// Where the parts of an agent's install row lie: Welcome's first step
+/// has one for each agent missing, and the Agents page the same.
+pub struct InstallRow {
+    pub row: Rect,
+    tile: Rect,
+    name: Rect,
+    lines: Vec<(Rect, String)>,
+    /// Copy, after the end of the line; the row's button, where it has one.
+    pub copy: Rect,
+    pub button: Option<Rect>,
+}
+
+/// An install row from the top of `at`: the agent's tile and name, its
+/// makers' line whole under it, Copy after the line, and a button
+/// `button_w` wide at its end, none where that is 0.
+pub fn install_row_at(at: Rect, line: &str, button_w: i32, scale: f64) -> InstallRow {
+    let px = move |points: f64| (points * scale).round() as i32;
+    let text_x = at.x + px(13. + 34. + 12.);
+    let beside = at.x + at.width - px(14.) - button_w - px(if button_w > 0 { 12. } else { 0. }) - text_x;
+    let whole = |lines: &[String], room: i32| lines.iter().all(|line| (Style::Code.wide(line) * scale).ceil() as i32 <= room);
+    let next_to = wrap(line, Style::Code, beside - px(COPY), scale, 2);
+    let (under, room, lines) = match whole(&next_to, beside - px(COPY)) {
+        true => (false, beside - px(COPY), next_to),
+        // Under the title and the button, whole however long it is.
+        false => {
+            let room = at.x + at.width - px(14. + COPY) - text_x;
+            (true, room, wrap_code(line, room, scale))
+        }
+    };
+    // The name level with the button; its line directly under the name,
+    // or, as wide as the row, under both.
+    let name_y = px(if under { 14. } else { 11. });
+    let top = px(if under { 42. } else { 31. });
+    let row = Rect { height: (top + lines.len() as i32 * px(17.) + px(12.)).max(px(ROW)), ..at };
+    let tile = Rect { x: row.x + px(13.), y: row.y + px((ROW - 34.) / 2.).min(px(13.)), width: px(34.), height: px(34.) };
+    let name = Rect { x: text_x, y: row.y + name_y, width: beside, height: px(18.) };
+    let last = lines.last().map_or(line, String::as_str);
+    let line_w = ((Style::Code.wide(last) * scale).ceil() as i32).min(room);
+    let copy = Rect { x: text_x + line_w.max(0) + px(4.), y: row.y + top - px(2.) + lines.len().saturating_sub(1) as i32 * px(17.), width: px(22.), height: px(20.) };
+    let button = (button_w > 0).then(|| {
+        let y = row.y + if under { name_y + px(9.) - px(BUTTON / 2.) } else { px((ROW - BUTTON) / 2.) };
+        Rect { x: row.x + row.width - px(14.) - button_w, y, width: button_w, height: px(BUTTON) }
+    });
+    let lines = lines.into_iter().enumerate().map(|(n, words)| (Rect { x: text_x, y: row.y + top + n as i32 * px(17.), width: room, height: px(17.) }, words)).collect();
+    InstallRow { row, tile, name, lines, copy, button }
+}
+
+/// The row as it is drawn, but for its button, which is the window's:
+/// its group, the agent's tile dimmed, its name and line, and Copy, lit
+/// where `lit`, a tick for a while once it copied.
+pub fn paint_install_row(p: &mut Paint<'_, '_>, row: &InstallRow, agent: Agent, copied: bool, lit: bool, theme: &Theme) {
+    let c = &theme.chrome;
+    the::group(p, row.row, theme);
+    let from = p.marks.len();
+    marks::tile(p, row.tile, Some(agent), theme);
+    for mark in &mut p.marks[from..] {
+        match mark {
+            Mark::Rect { color, .. } => color[3] = (u16::from(color[3]) * 6 / 10) as u8,
+            Mark::Icon { color, .. } => color[3] = 0x99,
+            _ => {}
+        }
+    }
+    p.text(row.name, agent.title(), Style::Name, Align::Start, c.label);
+    for (r, words) in &row.lines {
+        p.text(*r, words, Style::Code, Align::Start, c.secondary);
+    }
+    if lit {
+        p.fill(row.copy, scale::CONTROL, theme.over());
+    }
+    p.sized(row.copy, if copied { Icon::Check } else { Icon::Copy }, 14., if lit { c.label } else { c.secondary });
 }
 
 fn style_line(style: Style) -> f64 {
@@ -979,8 +1059,9 @@ impl Welcome {
         let height = (h - 2 * margin).min(px(HIGH)).max(px(320.));
         let sheet = Rect { x: (w - width) / 2, y: (h - height) / 2, width, height };
         pen.layout.sheet = sheet;
+        // A page as Settings is.
         if let Some((theme, p)) = &mut pen.paint {
-            card::frame(sheet, scale, theme, p.marks);
+            the::page(p, size, sheet, theme);
         }
         // The head: the title, how much is done, and Esc.
         let done = self.count(now);
@@ -992,20 +1073,23 @@ impl Welcome {
         let fits = (Style::Message.wide(&sub) * scale) as i32 <= sub_r.width;
         pen.text(sub_r, if fits { &sub } else { &tally }, Style::Message, Align::Start, |t| t.chrome.secondary);
         pen.said(&tally);
-        let close = Rect { x: sheet.x + sheet.width - px(28. + 46.), y: sheet.y + px(22.), width: px(46.), height: px(24.) };
+        // Its close as Settings has it: Esc in a cap.
+        let close_w = the::close_wide(scale);
+        let close = Rect { x: sheet.x + sheet.width - px(24.) - close_w, y: sheet.y + px(22.), width: close_w, height: px(24.) };
         let lit = self.hover == Some(Part::Close);
-        pen.fill(close, 7., if lit { |t: &Theme| t.chrome.tab } else { |t: &Theme| t.chrome.tile });
-        pen.text(close, "esc", Style::Note, Align::Center, |t| t.chrome.secondary);
+        if let Some((theme, p)) = &mut pen.paint {
+            the::close(p, close, lit, theme);
+        }
         pen.layout.words.push((Part::Close, "esc".into()));
         pen.layout.parts.push((Part::Close, close));
-        pen.fill(Rect { x: sheet.x, y: head.y + head.height - px(0.5).max(1), width: sheet.width, height: px(0.5).max(1) }, 0., |t| t.chrome.rule);
+        pen.fill(Rect { x: sheet.x, y: head.y + head.height - px(1.).max(1), width: sheet.width, height: px(1.).max(1) }, 0., Theme::edge);
         // The rail of steps.
         let slim = f64::from(sheet.width) / scale < 560.;
         // Narrower with a narrower sheet, so that the step keeps its room.
         let rail_w = px(if slim { RAIL_SLIM } else { (f64::from(sheet.width) / scale * 0.27).clamp(176., RAIL) });
         let body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: sheet.height - head.height };
         let rail = Rect { width: rail_w, ..body };
-        pen.fill(Rect { x: rail.x + rail.width, y: rail.y, width: px(0.5).max(1), height: rail.height }, 0., |t| t.chrome.rule);
+        pen.fill(Rect { x: rail.x + rail.width, y: rail.y, width: px(1.).max(1), height: rail.height }, 0., Theme::edge);
         for (n, step) in STEPS.into_iter().enumerate() {
             let r = Rect { x: rail.x + px(10.), y: rail.y + px(12.) + n as i32 * px(STEP_ROW), width: rail.width - px(20.), height: px(STEP_ROW - 4.) };
             self.rail_row(&mut pen, r, step, n, now, slim);
@@ -1049,7 +1133,7 @@ impl Welcome {
                     p.fill(Rect { x: view.x, y, width: view.width, height: band }, 0., tint(theme.chrome.card, alpha));
                 }
             }
-            pen.fill(Rect { x: view.x, y: foot.y, width: view.width, height: px(0.5).max(1) }, 0., |t| t.chrome.rule);
+            pen.fill(Rect { x: view.x, y: foot.y, width: view.width, height: px(1.).max(1) }, 0., Theme::edge);
         }
         let first = self.step.at() == 0;
         let last = self.step.at() + 1 == STEPS.len();
@@ -1074,10 +1158,8 @@ impl Welcome {
         let px = move |points: f64| (points * scale).round() as i32;
         let shown = self.step == step;
         let lit = pen.hover == Some(Part::Step(step));
-        if shown {
-            pen.fill(r, 9., |t| t.chrome.focus_on_card());
-        } else if lit {
-            pen.fill(r, 9., |t| t.chrome.hover);
+        if shown || lit {
+            pen.fill(r, scale::HIGHLIGHT, Theme::over);
         }
         let done = self.done(step, now);
         let mark = Rect { x: r.x + px(8.), y: r.y + (r.height - px(20.)) / 2, width: px(20.), height: px(20.) };
@@ -1147,7 +1229,7 @@ impl Welcome {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
         let mut y = at.y;
-        let eyebrow = format!("STEP {} OF {}", self.step.at() + 1, STEPS.len());
+        let eyebrow = format!("Step {} of {}", self.step.at() + 1, STEPS.len());
         pen.text(Rect { x: at.x, y, width: at.width, height: px(16.) }, &eyebrow, Style::Caption, Align::Start, |t| t.chrome.tertiary);
         y += px(22.);
         pen.text(Rect { x: at.x, y, width: at.width, height: px(26.) }, heading(self.step, now), Style::Dialog, Align::Start, |t| t.chrome.label);
@@ -1169,7 +1251,9 @@ impl Welcome {
 
     /// A group's ground: a row of the step.
     fn group(pen: &mut Pen<'_, '_, '_>, r: Rect) {
-        pen.fill(r, 10., |t| t.chrome.group);
+        if let Some((theme, p)) = &mut pen.paint {
+            the::group(p, r, theme);
+        }
     }
 
     /// A row with a tile or an icon, a title and a line, and a button at
@@ -1187,7 +1271,9 @@ impl Welcome {
         let lines = wrap(line.0, line.1, room, scale, 2);
         let r = Rect { height: px(ROW) + if lines.len() > 1 { px(17.) } else { 0 }, ..at };
         Self::group(pen, r);
-        let tile = Rect { x: r.x + px(13.), y: r.y + (r.height - px(34.)) / 2, width: px(34.), height: px(34.) };
+        // Where a row of one line has them, whatever lines it has: the tile
+        // and the button level with the name, its lines under it.
+        let tile = Rect { x: r.x + px(13.), y: r.y + px((ROW - 34.) / 2.), width: px(34.), height: px(34.) };
         match lead {
             Lead::Agent(agent, dim) => pen.tile(tile, Some(agent), dim),
             Lead::Icon(icon) => {
@@ -1205,10 +1291,10 @@ impl Welcome {
         }
         pen.said(&format!("{title_words}: {}", line.0));
         if let Some((part, words, face)) = button {
-            let b = Rect { x: r.x + r.width - px(14.) - button_w, y: r.y + (r.height - px(BUTTON)) / 2, width: button_w, height: px(BUTTON) };
+            let b = Rect { x: r.x + r.width - px(14.) - button_w, y: r.y + px((ROW - BUTTON) / 2.), width: button_w, height: px(BUTTON) };
             pen.button(b, part, words, face);
         } else if let Some((words, ink)) = end_words {
-            pen.text(Rect { x: r.x + r.width - px(14.) - end_w, y: r.y, width: end_w, height: r.height }, words, Style::Note, Align::End, ink);
+            pen.text(Rect { x: r.x + r.width - px(14.) - end_w, y: r.y, width: end_w, height: px(ROW) }, words, Style::Note, Align::End, ink);
             pen.said(words);
         }
         r.y + r.height
@@ -1218,41 +1304,19 @@ impl Welcome {
     /// what installs it. The line goes beside the button where it fits
     /// there whole, else under the name and the button, as wide as the row.
     fn install_row(pen: &mut Pen<'_, '_, '_>, at: Rect, agent: Agent, line: &str, button: Button<'_>, copied: bool) -> i32 {
-        let scale = pen.scale;
-        let px = move |points: f64| (points * scale).round() as i32;
         let button_w = button.as_ref().map_or(0, |(_, words, _)| pen.button_wide(words));
-        let text_x = at.x + px(13. + 34. + 12.);
-        let beside = at.x + at.width - px(14.) - button_w - px(if button_w > 0 { 12. } else { 0. }) - text_x;
-        let whole = |lines: &[String], room: i32| lines.iter().all(|line| (Style::Code.wide(line) * scale).ceil() as i32 <= room);
-        let next_to = wrap(line, Style::Code, beside - px(COPY), scale, 2);
-        let (under, room, lines) = match whole(&next_to, beside - px(COPY)) {
-            true => (false, beside - px(COPY), next_to),
-            // Under the title and the button, whole however long it is.
-            false => {
-                let room = at.x + at.width - px(14. + COPY) - text_x;
-                (true, room, wrap_code(line, room, scale))
-            }
-        };
-        let top = px(if under { 44. } else { 31. });
-        let r = Rect { height: (top + lines.len() as i32 * px(17.) + px(12.)).max(px(ROW)), ..at };
-        Self::group(pen, r);
-        let tile = Rect { x: r.x + px(13.), y: if under { r.y + px(13.) } else { r.y + (r.height - px(34.)) / 2 }, width: px(34.), height: px(34.) };
-        pen.tile(tile, Some(agent), true);
-        pen.text(Rect { x: text_x, y: r.y + px(11.), width: beside, height: px(18.) }, agent.title(), Style::Name, Align::Start, |t| t.chrome.label);
-        for (n, words) in lines.iter().enumerate() {
-            pen.text(Rect { x: text_x, y: r.y + top + n as i32 * px(17.), width: room, height: px(17.) }, words, Style::Code, Align::Start, |t| t.chrome.secondary);
+        let row = install_row_at(at, line, button_w, pen.scale);
+        let lit = pen.hover.as_ref() == Some(&Part::CopyLine(agent)) || pen.focus.as_ref() == Some(&Part::CopyLine(agent));
+        if let Some((theme, p)) = &mut pen.paint {
+            paint_install_row(p, &row, agent, copied, lit, theme);
         }
         pen.said(&format!("{}: {line}", agent.title()));
-        // Copy, after the end of the line.
-        let last = lines.last().map_or(line, String::as_str);
-        let line_w = ((Style::Code.wide(last) * scale).ceil() as i32).min(room);
-        let copy = Rect { x: text_x + line_w.max(0) + px(4.), y: r.y + top - px(2.) + lines.len().saturating_sub(1) as i32 * px(17.), width: px(22.), height: px(20.) };
-        pen.icon_button(copy, Part::CopyLine(agent), if copied { Icon::Check } else { Icon::Copy }, if copied { "Copied" } else { "Copy" });
-        if let Some((part, words, face)) = button {
-            let y = if under { r.y + px(9.) } else { r.y + (r.height - px(BUTTON)) / 2 };
-            pen.button(Rect { x: r.x + r.width - px(14.) - button_w, y, width: button_w, height: px(BUTTON) }, part, words, face);
+        pen.layout.words.push((Part::CopyLine(agent), (if copied { "Copied" } else { "Copy" }).to_owned()));
+        pen.layout.parts.push((Part::CopyLine(agent), row.copy));
+        if let (Some((part, words, face)), Some(r)) = (button, row.button) {
+            pen.button(r, part, words, face);
         }
-        r.y + r.height
+        row.row.y + row.row.height
     }
 
     /// The fold of more agents: what they are, how many are here, and a
@@ -1264,10 +1328,13 @@ impl Welcome {
         let part = Part::More;
         let lit = pen.hover.as_ref() == Some(&part) || pen.focus.as_ref() == Some(&part);
         if let Some((theme, p)) = &mut pen.paint {
-            if pen.focus.as_ref() == Some(&part) {
-                card::ring(p, r, 10., theme);
+            the::group(p, r, theme);
+            if lit {
+                p.fill(r, scale::GROUP, theme.over());
             }
-            p.fill(r, 10., if lit { theme.chrome.tab } else { theme.chrome.group });
+            if pen.focus.as_ref() == Some(&part) {
+                the::ring(p, r, scale::GROUP, theme);
+            }
         }
         pen.icon(Rect { x: r.x + px(14.), y: r.y, width: px(16.), height: r.height }, if open { Icon::Down } else { Icon::Right }, 11., |t| t.chrome.secondary);
         let title = "More agents";
@@ -1292,7 +1359,16 @@ impl Welcome {
         r.y + r.height
     }
 
+    /// A part of a step, titled as Settings titles its groups.
     fn caption(pen: &mut Pen<'_, '_, '_>, at: Rect, words: &str) -> i32 {
+        let scale = pen.scale;
+        let px = move |points: f64| (points * scale).round() as i32;
+        pen.text(Rect { height: px(20.), ..at }, words, Style::Headline, Align::Start, |t| t.chrome.label);
+        at.y + px(30.)
+    }
+
+    /// What a list under it is, as Settings' lists say it.
+    fn list_caption(pen: &mut Pen<'_, '_, '_>, at: Rect, words: &str) -> i32 {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
         pen.text(Rect { height: px(16.), ..at }, words, Style::Caption, Align::Start, |t| t.chrome.tertiary);
@@ -1320,7 +1396,7 @@ impl Welcome {
             let known = |found: &Found| [found.version.as_str(), found.plan.as_str(), found.at.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
             y = match found.is {
                 Is::Missing => {
-                    let install = now.here.then_some((Part::Install(found.agent), "Install in a Terminal", Face::Plain));
+                    let install = now.here.then_some((Part::Install(found.agent), INSTALL_BUTTON, Face::Plain));
                     let copied = self.copied.as_ref().is_some_and(|(part, _)| *part == Part::CopyLine(found.agent));
                     Self::install_row(pen, r, found.agent, &entry.line(), install, copied)
                 }
@@ -1343,29 +1419,8 @@ impl Welcome {
         }
         y += px(4.);
         // What the lines in sight need that not every computer has.
-        let missing: Vec<(&Found, (&str, Option<u8>))> = now
-            .agents
-            .iter()
-            .filter(|found| found.is == Is::Missing && (open || !more(found.agent)))
-            .filter_map(|found| Some((found, catalogue::entry(found.agent)?.needs()?)))
-            .collect();
-        let titles: Vec<&str> = missing.iter().map(|(found, _)| found.agent.title()).collect();
-        let mut needs = match titles.as_slice() {
-            [] => String::new(),
-            [one] => format!(" {one}'s line needs npm, which comes with Node.js."),
-            [first @ .., last] => format!(" The lines of {} and {last} need npm, which comes with Node.js.", first.join(", ")),
-        };
-        for (found, (_, node)) in &missing {
-            if let Some(version) = node {
-                needs.push_str(&format!(" {}'s line needs Node.js {version} or later.", found.agent.title()));
-            }
-        }
-        let note = if now.here {
-            format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{needs}")
-        } else {
-            let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
-            format!("Installs run on {here} only. On {}, run an agent's line in a terminal of its own.", now.place)
-        };
+        let missing: Vec<Agent> = now.agents.iter().filter(|found| found.is == Is::Missing && (open || !more(found.agent))).map(|found| found.agent).collect();
+        let note = install_note(&missing, now.here, &now.place);
         y += pen.lines(Rect { y, ..at }, &note, Style::Note, |t| t.chrome.tertiary, 5);
         y += px(12.);
         let wide = pen.button_wide("Agents Page…");
@@ -1400,8 +1455,11 @@ impl Welcome {
                 }
                 // The card's own ground under its shade, so that the ring
                 // shows only round it.
-                p.fill(r, 12., tint(theme.chrome.card, 0xff));
-                p.fill(r, 12., if lit && !chosen { theme.chrome.tab } else { theme.chrome.group });
+                p.fill(r, 12., tint(theme.plane(1), 0xff));
+                if lit && !chosen {
+                    p.fill(r, 12., theme.over());
+                }
+                the::edge(p, r, 12., theme.edge());
             }
             let picture = Rect { x: r.x + px(12.), y: r.y + px(12.), width: r.width - px(24.), height: px(152.) };
             if let Some((theme, p)) = &mut pen.paint {
@@ -1430,7 +1488,7 @@ impl Welcome {
     fn look(&self, pen: &mut Pen<'_, '_, '_>, at: Rect, now: &Now) -> i32 {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
-        let mut y = Self::caption(pen, at, "THEME");
+        let mut y = Self::caption(pen, at, "Theme");
         let gap = px(12.);
         let tile_w = (at.width - 3 * gap) / 4;
         let held = Look::of(now.settings.theme);
@@ -1441,7 +1499,7 @@ impl Welcome {
             let lit = pen.hover.as_ref() == Some(&part) || pen.focus.as_ref() == Some(&part);
             if let Some((theme, p)) = &mut pen.paint {
                 let edge = p.px(if chosen { 2. } else { 1. });
-                let ring = if chosen { tint(theme.accent(), 0xff) } else if lit { tint(theme.chrome.secondary, 0x80) } else { theme.chrome.edge };
+                let ring = if chosen { tint(theme.accent(), 0xff) } else if lit { tint(theme.chrome.secondary, 0x80) } else { theme.edge() };
                 p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 11., ring);
                 // Inside the ring, under what a small window leaves bare.
                 p.fill(r, 10., tint(theme.chrome.card, 0xff));
@@ -1460,7 +1518,7 @@ impl Welcome {
             y += pen.lines(Rect { y, ..at }, &words, Style::Note, |t| t.chrome.secondary, 1) + px(6.);
         }
         y += px(12.);
-        y = Self::caption(pen, Rect { y, ..at }, "YOUR TERMINAL'S LOOK");
+        y = Self::caption(pen, Rect { y, ..at }, "Your terminal's look");
         let sources: &[Source] = if cfg!(target_os = "macos") { &[Source::Ghostty, Source::ITerm] } else { &[Source::Ghostty] };
         for from in sources.iter().copied() {
             let r = Rect { y, ..at };
@@ -1513,26 +1571,37 @@ impl Welcome {
             y += px(4.);
         }
         y += px(10.);
-        y = Self::caption(pen, Rect { y, ..at }, "FONT");
+        y = Self::caption(pen, Rect { y, ..at }, "Font");
         let r = Rect { y, height: px(ROW), ..at };
         Self::group(pen, r);
         let font = if now.settings.font.eq_ignore_ascii_case(crate::settings::SYSTEM_FONT) { crate::settings::SYSTEM_FONT.to_owned() } else { now.settings.font.clone() };
-        let font_w = ((Style::Entry.wide(&font) * pen.scale).ceil() as i32 + px(44.)).min(r.width / 2);
-        let control = Rect { x: r.x + px(14.), y: r.y + (r.height - px(BUTTON)) / 2, width: font_w, height: px(BUTTON) };
-        let lit = pen.hover == Some(Part::Font) || pen.focus == Some(Part::Font);
-        pen.fill(control, 8., if lit { |t: &Theme| t.chrome.tab } else { |t: &Theme| t.chrome.tile });
-        pen.text(Rect { x: control.x + px(12.), width: control.width - px(34.), ..control }, &font, Style::Entry, Align::Start, |t| t.chrome.label);
-        pen.icon(Rect { x: control.x + control.width - px(24.), width: px(16.), ..control }, Icon::Down, 10., |t| t.chrome.secondary);
+        // The window's select and stepper.
+        let font_w = the::select_wide(&font, pen.scale).min(r.width / 2);
+        let high = px(scale::CONTROL_HIGH);
+        let control = Rect { x: r.x + px(14.), y: r.y + (r.height - high) / 2, width: font_w, height: high };
+        let state = State::hover(pen.hover == Some(Part::Font)).focused(pen.focus == Some(Part::Font));
+        if let Some((theme, p)) = &mut pen.paint {
+            the::select(p, control, &font, state, theme);
+        }
         pen.layout.words.push((Part::Font, font.clone()));
         pen.layout.parts.push((Part::Font, control));
-        let size_words = format!("{} points", if now.settings.font_size.fract() == 0. { format!("{:.0}", now.settings.font_size) } else { format!("{}", now.settings.font_size) });
-        let plus = Rect { x: r.x + r.width - px(14. + 28.), width: px(28.), ..control };
-        let size_r = Rect { x: plus.x - px(84.), width: px(84.), ..control };
-        let minus = Rect { x: size_r.x - px(28.), width: px(28.), ..control };
-        pen.button(minus, Part::Smaller, "−", Face::Plain);
-        pen.text(size_r, &size_words, Style::Entry, Align::Center, |t| t.chrome.label);
-        pen.said(&size_words);
-        pen.button(plus, Part::Larger, "+", Face::Plain);
+        let size_words = if now.settings.font_size.fract() == 0. { format!("{:.0}", now.settings.font_size) } else { format!("{}", now.settings.font_size) };
+        let (minus, value, plus) = the::stepper_at(r.x + r.width - px(14.), control.y + control.height / 2, pen.scale);
+        let over = match &pen.hover {
+            Some(Part::Smaller) => Some(false),
+            Some(Part::Larger) => Some(true),
+            _ => None,
+        };
+        let focused = matches!(pen.focus, Some(Part::Smaller | Part::Larger));
+        if let Some((theme, p)) = &mut pen.paint {
+            the::stepper(p, (minus, value, plus), &size_words, over, State::REST.focused(focused), theme);
+        }
+        pen.text(Rect { x: minus.x - px(60.), width: px(52.), ..minus }, "Points", Style::Note, Align::End, |t| t.chrome.secondary);
+        pen.layout.words.push((Part::Smaller, "−".into()));
+        pen.layout.parts.push((Part::Smaller, minus));
+        pen.layout.words.push((Part::Larger, "+".into()));
+        pen.layout.parts.push((Part::Larger, plus));
+        pen.said(&format!("{size_words} points"));
         y += px(ROW + 8.);
         y + pen.lines(Rect { y, ..at }, "The letters of every Terminal. A chat keeps the system's.", Style::Note, |t| t.chrome.tertiary, 2)
     }
@@ -1560,11 +1629,10 @@ impl Welcome {
         // The sound beside each alert.
         let tick = Rect { x: at.x + px(2.), y, width: px(18.), height: px(18.) };
         let part = Part::Sounds;
-        let lit = pen.hover.as_ref() == Some(&part) || pen.focus.as_ref() == Some(&part);
-        pen.tick(tick, now.settings.sounds);
+        pen.tick(tick, now.settings.sounds, State::hover(pen.hover.as_ref() == Some(&part)).focused(pen.focus.as_ref() == Some(&part)));
         let words = "Play a sound with each alert";
         let words_r = Rect { x: tick.x + px(26.), y: tick.y - px(1.), width: at.width - px(28.), height: px(20.) };
-        pen.text(words_r, words, if lit { Style::Title } else { Style::Message }, Align::Start, |t| t.chrome.label);
+        pen.text(words_r, words, Style::Message, Align::Start, |t| t.chrome.label);
         let wide = (Style::Message.wide(words) * pen.scale).ceil() as i32 + px(30.);
         pen.layout.words.push((part.clone(), format!("{words}{}", if now.settings.sounds { " on" } else { " off" })));
         pen.layout.parts.push((part, Rect { x: tick.x - px(2.), y: tick.y - px(3.), width: wide, height: px(24.) }));
@@ -1641,7 +1709,7 @@ impl Welcome {
         pen.text(Rect { x: at.x + wide + px(12.), y, width: at.width - wide - px(12.), height: px(BUTTON) }, &line, Style::Note, Align::Start, ink);
         pen.said(&line);
         y += px(BUTTON + 24.);
-        y = Self::caption(pen, Rect { y, ..at }, "WHERE YOUR AGENTS WORKED LATELY");
+        y = Self::list_caption(pen, Rect { y, ..at }, "Where your agents worked lately");
         match &self.recent {
             None => y += pen.lines(Rect { y, ..at }, "Reading your agents' conversations…", Style::Note, |t| t.chrome.tertiary, 1),
             Some(Err(why)) => y += pen.lines(Rect { y, ..at }, why, Style::Note, |t| t.status_label("blocked"), 2),
@@ -1652,9 +1720,12 @@ impl Welcome {
                     let part = Part::Folder(n);
                     let ticked = self.ticked.contains(&folder.folder);
                     let lit = pen.hover.as_ref() == Some(&part) || pen.focus.as_ref() == Some(&part);
-                    pen.fill(r, 10., if lit { |t: &Theme| t.chrome.hover } else { |t: &Theme| t.chrome.group });
+                    Self::group(pen, r);
+                    if lit {
+                        pen.fill(r, scale::GROUP, Theme::over);
+                    }
                     let tick = Rect { x: r.x + px(14.), y: r.y + (r.height - px(18.)) / 2, width: px(18.), height: px(18.) };
-                    pen.tick(tick, ticked);
+                    pen.tick(tick, ticked, State::REST.focused(pen.focus.as_ref() == Some(&part)));
                     let name = std::path::Path::new(&folder.folder).file_name().and_then(|n| n.to_str()).unwrap_or(&folder.folder).to_owned();
                     let text_x = tick.x + tick.width + px(12.);
                     let tiles_w = px(20. * folder.agents.len().min(4) as f64 + 4.);

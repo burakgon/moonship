@@ -61,7 +61,10 @@ fn index(home: &Path) -> String {
 }
 
 /// Where a conversation works: the first `cwd` of its record's first line,
-/// the session's.
+/// the session's. None for a session Codex made for its own reviewer, which
+/// is no conversation of the person's: its record says so, whatever its
+/// name (`thread_source` "guardian_review", from a sub-agent "guardian",
+/// protocol.rs `SessionMeta`), and Codex's own list leaves it out.
 fn folder(record: &Path) -> Option<String> {
     let mut file = std::fs::File::open(record).ok()?;
     file.seek(SeekFrom::Start(0)).ok()?;
@@ -73,6 +76,10 @@ fn folder(record: &Path) -> Option<String> {
         return None;
     }
     let payload = line.find(r#""payload":{"#)?;
+    let told = |key: &str| super::strings(&line[payload..], key).next();
+    if told("thread_source").as_deref() == Some("guardian_review") || line[payload..].contains(r#""source":{"subagent":{"other":"guardian"}}"#) {
+        return None;
+    }
     super::strings(&line[payload..], "cwd").next().filter(|cwd| cwd.starts_with('/'))
 }
 

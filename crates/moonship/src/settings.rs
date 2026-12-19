@@ -15,13 +15,22 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 36] = [
+pub const NAMES: [&str; 37] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
-    "ring-limit",
+    "ring-limit", "chat-width",
 ];
+
+/// How wide a chat's column may be, by the names the settings give it, in
+/// points: as wide as the chat is for `full`.
+pub const CHAT_WIDTHS: [(&str, f64); 4] = [("narrow", 600.), ("medium", 720.), ("wide", 960.), ("full", f64::INFINITY)];
+
+/// The name the settings give a chat's width.
+pub fn chat_width_name(points: f64) -> &'static str {
+    CHAT_WIDTHS.iter().find(|(_, wide)| *wide == points).map_or("medium", |(name, _)| name)
+}
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -82,6 +91,8 @@ pub struct Settings {
     /// The profile that writes commit messages and pull requests; none
     /// for the workspace's own agent.
     pub writer: String,
+    /// How wide a chat's column may be, in points, from `CHAT_WIDTHS`.
+    pub chat_width: f64,
     /// Whether Return in a chat whose agent works makes the message wait
     /// its turn, rather than adding it to the turn (0.29).
     pub return_waits: bool,
@@ -118,6 +129,7 @@ impl Default for Settings {
             steps: Steps::Everything,
             pull_watch: true,
             writer: String::new(),
+            chat_width: 720.,
             return_waits: false,
             keybinds: Vec::new(),
             ghostty_keys: false,
@@ -293,6 +305,10 @@ impl Settings {
                 }
                 self.folder = value.into();
             }
+            "chat-width" => {
+                let names = CHAT_WIDTHS.map(|(name, _)| name);
+                self.chat_width = CHAT_WIDTHS.iter().find(|(name, _)| *name == value).map(|(_, wide)| *wide).ok_or_else(|| format!("chat-width is {}, not {value:?}", names.join(", ")))?;
+            }
             "return-while-working" => {
                 self.return_waits = match value {
                     "adds" => false,
@@ -325,6 +341,7 @@ impl Settings {
             "chat-steps" => self.steps = now.steps,
             "pull-watch" => self.pull_watch = now.pull_watch,
             "writer" => self.writer.clone_from(&now.writer),
+            "chat-width" => self.chat_width = now.chat_width,
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
@@ -361,6 +378,7 @@ impl fmt::Display for Settings {
         writeln!(f, "chat-steps = {}", self.steps.word())?;
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
         if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
+        writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))?;
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
         write!(f, "{}", self.rings)?;
@@ -857,6 +875,17 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_is_as_wide_as_the_settings_say() {
+        assert_eq!(Settings::default().chat_width, 720.);
+        let (settings, problems) = Settings::parse("chat-width = wide\n", &Settings::default());
+        assert!(problems.is_empty() && settings.chat_width == 960., "{problems:?}");
+        assert!(settings.to_string().contains("\nchat-width = wide\n"));
+        assert_eq!(Settings::parse("chat-width = full\n", &settings).0.chat_width, f64::INFINITY);
+        let (kept, problems) = Settings::parse("chat-width = huge\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1.contains("narrow, medium, wide, full") && kept.chat_width == 960., "{problems:?}");
+    }
+
+    #[test]
     fn return_adds_to_a_working_agents_turn_until_it_is_set_to_wait() {
         assert!(!Settings::default().return_waits);
         let (settings, problems) = Settings::parse("return-while-working = waits\n", &Settings::default());
@@ -1109,7 +1138,7 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(
             problems[0].1,
-            "theme is light, dark, oled, Alpha Light, Zeta, or two for the system's light and dark appearances, such as light/oled; not \"Missing\""
+            "theme is light, dark, slate, oled, Alpha Light, Zeta, or two for the system's light and dark appearances, such as light/oled; not \"Missing\""
         );
 
         let (_, problems) = Settings::parse_in("theme = Broken\n", &Settings::default(), Some(&dir));
