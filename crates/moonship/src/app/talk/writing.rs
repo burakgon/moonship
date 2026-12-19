@@ -620,7 +620,8 @@ impl Talk {
 
     fn dock_press(&mut self, press: Press) {
         match press {
-            Press::Field | Press::Room => {}
+            Press::Field => {}
+            Press::Room => self.reading.toggle_about(super::reading::Anchor::Ring),
             Press::Plus => self.wants.push(Want::Choose),
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),

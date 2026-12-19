@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
+pub const NAMES: [&str; 13] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,6 +68,8 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// How much of an agent's work a chat shows.
+    pub steps: Steps,
 }
 
 impl Default for Settings {
@@ -85,6 +87,7 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            steps: Steps::Everything,
         }
     }
 }
@@ -211,6 +214,9 @@ impl Settings {
                     _ => return Err(format!("agent-updates is check or off, not {value:?}")),
                 };
             }
+            "chat-steps" => {
+                self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -238,6 +244,7 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "chat-steps" => self.steps = now.steps,
             _ => {}
         }
     }
@@ -266,7 +273,50 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
-        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
+        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        writeln!(f, "chat-steps = {}", self.steps.word())
+    }
+}
+
+/// How much of an agent's work a chat shows: all of it, folded as it goes;
+/// only what failed and what needs the person; or only what was said.
+/// Nothing a person must allow is ever left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Steps {
+    #[default]
+    Everything,
+    HideWorked,
+    Messages,
+}
+
+impl Steps {
+    pub const ALL: [Steps; 3] = [Steps::Everything, Steps::HideWorked, Steps::Messages];
+
+    /// As the settings file says it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Steps::Everything => "everything",
+            Steps::HideWorked => "hide-worked",
+            Steps::Messages => "messages-only",
+        }
+    }
+
+    /// As the screen says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Steps::Everything => "Everything",
+            Steps::HideWorked => "Hide What Worked",
+            Steps::Messages => "Only Messages",
+        }
+    }
+
+    /// What it shows, in one line.
+    pub fn about(self) -> &'static str {
+        match self {
+            Steps::Everything => "Every step the agent takes, folded as it goes.",
+            Steps::HideWorked => "Only steps that failed and what needs you.",
+            Steps::Messages => "Only what was asked and the answers.",
+        }
     }
 }
 
@@ -658,7 +708,7 @@ mod tests {
         assert!(Settings::parse("agent-updates = check\n", &settings).0.agent_updates);
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
-        assert!(Settings::default().to_string().ends_with("agent-updates = check\n"));
+        assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
     }
 
     #[test]
