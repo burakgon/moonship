@@ -909,6 +909,7 @@ impl Layout {
             profiles: self.profiles.iter().filter(|(_, profile)| profile.contains('@')).map(|(&id, profile)| (id, profile.clone())).collect(),
             clock: 0,
             awake: false,
+            workspaces: self.workspaces.iter().map(|(&id, workspace)| (id, workspace.clone())).collect(),
         }
     }
 
@@ -1587,6 +1588,11 @@ pub struct Sidebar {
     /// Core holds it now. After the profiles, where a reader of 0.25 stops,
     /// and told only while it holds.
     pub awake: bool,
+    /// Each Terminal in a workspace, with that workspace's id: told with
+    /// the Terminal, so that a window shows its tab among the rest at once
+    /// and not alone until the next listing. After `awake`, where a reader
+    /// of 0.28 stops, which is then told also when it does not hold.
+    pub workspaces: Vec<(u32, String)>,
 }
 
 impl Sidebar {
@@ -1636,14 +1642,21 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        if !self.profiles.is_empty() || self.awake {
+        let placed = !self.workspaces.is_empty();
+        if !self.profiles.is_empty() || self.awake || placed {
             w.u32(self.profiles.len() as u32);
             for (id, profile) in &self.profiles {
                 w.u32(*id).str(profile);
             }
         }
-        if self.awake {
-            w.u32(1);
+        if self.awake || placed {
+            w.u32(u32::from(self.awake));
+        }
+        if placed {
+            w.u32(self.workspaces.len() as u32);
+            for (id, workspace) in &self.workspaces {
+                w.u32(*id).str(workspace);
+            }
         }
     }
 
@@ -1682,7 +1695,12 @@ impl Sidebar {
             None => Vec::new(),
         };
         let awake = r.u32() == Some(1);
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake })
+        let workspaces = match r.u32() {
+            Some(n) if n as usize <= r.0.len() / 8 => (0..n).map(|_| Some((r.u32()?, r.str()?))).collect::<Option<Vec<_>>>()?,
+            Some(_) => return None,
+            None => Vec::new(),
+        };
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, workspaces })
     }
 }
 
@@ -1897,6 +1915,26 @@ mod tests {
             assert_eq!(Sidebar::read(&mut Reader(&before[5..])).as_ref(), Some(&sidebar));
             assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - 4])), Some(sidebar));
         }
+    }
+
+    #[test]
+    fn a_terminals_workspace_is_told_after_what_a_reader_of_0_28_reads() {
+        let bytes = |sidebar: &Sidebar| {
+            let mut w = Writer::default();
+            sidebar.write(w.tag(13));
+            w.finish()
+        };
+        let plain = Sidebar { rows: vec![Node::Terminal(3)], since: vec![(3, 5000)], clock: 5060, ..Sidebar::default() };
+        let placed = Sidebar { workspaces: vec![(3, "w1".to_owned())], ..plain.clone() };
+        let after = bytes(&placed);
+        assert_eq!(Sidebar::read(&mut Reader(&after[5..])).as_ref(), Some(&placed));
+        // All before is as without it; then no profiles and not awake, as a
+        // reader of 0.28 reads them, though the awake mark is told now where
+        // it does not hold; then the workspaces, which it leaves unread.
+        let more = 4 + 4 + 4 + 4 + 4 + "w1".len();
+        assert_eq!(after[5..after.len() - more], bytes(&plain)[5..]);
+        assert_eq!(after[after.len() - more..after.len() - more + 8], [0u8; 8]);
+        assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - more + 8])), Some(plain));
     }
 
     #[test]

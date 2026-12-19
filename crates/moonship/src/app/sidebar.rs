@@ -1092,6 +1092,11 @@ impl Bar {
                 .is_some_and(|id| self.sidebar.contains(id));
         let projects_changed=self.sidebar.projects_revision!=told.sidebar.projects_revision;
         self.sidebar.clone_from(&told.sidebar);
+        // A Terminal stands in its workspace as the Core told it with the
+        // Terminal, until a listing asked since tells it again.
+        for (id, workspace) in &self.sidebar.workspaces {
+            self.projects.opened(*id, workspace, true);
+        }
         let sidebar = &self.sidebar;
         self.projects.showing(|id| sidebar.contains(id));
         self.reading.retain(|id, _| self.sidebar.contains(*id));
