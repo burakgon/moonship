@@ -49,8 +49,17 @@ impl Bounds {
         let p = |n| px(scale, n);
         let narrow = area.width < p(460.);
         let head = rect(area.x, area.y, area.width, p(32.));
-        let searching = f.current().is_some_and(|e| e.find.is_some());
-        let height = if f.outside.is_some() { p(44.) } else if searching { p(43.) } else { 0 };
+        let searching = f.current().is_some_and(|e| e.find.is_some()) || f.going.is_some();
+        let replacing = f.going.is_none() && f.current().and_then(|e| e.find.as_ref()).is_some_and(|f| f.replace.is_some());
+        let height = if f.outside.is_some() {
+            p(44.)
+        } else if replacing {
+            p(43. + 34.)
+        } else if searching {
+            p(43.)
+        } else {
+            0
+        };
         let bar = rect(area.x, bottom(head), area.width, height);
         let mut body = rect(area.x, bottom(bar) + p(2.), area.width, bottom(area) - bottom(bar) - p(2.));
         // Side by side, the source at the left and what it means at the
@@ -148,9 +157,15 @@ impl Canvas<'_> {
             self.p.fill(r, 8., tint(theme.chrome.card, 255));
         }
         self.p.fill(r, 8., tint(theme.chrome.label, 0x12));
-        let icon = rect(r.x + self.px(3.), r.y, self.px(28.), r.height);
-        self.p.icon(icon, Icon::Search, theme.chrome.secondary);
-        let text = rect(right(icon), r.y, right(r) - right(icon) - self.px(7.), r.height);
+        // Only what finds has the sign of finding.
+        let start = if a == Action::Find {
+            let icon = rect(r.x + self.px(3.), r.y, self.px(28.), r.height);
+            self.p.icon(icon, Icon::Search, theme.chrome.secondary);
+            right(icon)
+        } else {
+            r.x + self.px(10.)
+        };
+        let text = rect(start, r.y, right(r) - start - self.px(7.), r.height);
         self.hit(a, r);
         (Some(text), field.paint(&mut self.p, theme, text, focused, placeholder))
     }
@@ -345,10 +360,21 @@ impl Files {
         let mut fields = (None, None);
         if self.outside.is_some() {
             self.conflict(c, b);
-        } else if let Some(find) = &e.find {
+        } else if let Some(going) = &self.going {
             let bar = b.bar;
             let gap = p(if b.narrow { 5. } else { 8. });
             let row = |x, w| rect(x, bar.y + (bar.height - p(26.)) / 2, w, p(26.));
+            let close = row(right(bar) - gap - p(28.), p(28.));
+            c.icon(Done, close, Icon::Close, 16.);
+            let hint = format!("1 to {}", e.lines.len());
+            let room = (Style::Note.wide(&hint) * b.scale).ceil() as i32 + p(16.);
+            let field = row(bar.x + gap + p(6.), (close.x - room - bar.x - gap - p(9.)).min(p(320.)));
+            c.p.text(rect(right(field) + p(8.), bar.y, room, bar.height), &hint, Style::Note, Align::Start, ch.secondary);
+            fields = c.field(Going, field, going, true, "Go to line");
+        } else if let Some(find) = &e.find {
+            let bar = b.bar;
+            let gap = p(if b.narrow { 5. } else { 8. });
+            let row = |x, w| rect(x, bar.y + (p(43.) - p(26.)) / 2, w, p(26.));
             let close = row(right(bar) - gap - p(28.), p(28.));
             c.icon(Done, close, Icon::Close, 16.);
             let next = row(close.x - p(30.), p(28.));
@@ -358,8 +384,23 @@ impl Files {
             let count = if b.narrow { p(44.) } else { p(88.) };
             let field = row(bar.x + gap + p(6.), prev.x - count - bar.x - gap - p(9.));
             let status = format!("{}/{}{}", find.index.map_or(0, |i| i + 1), find.hits.len(), if find.hits.len() == 10000 { "+" } else { "" });
-            c.p.text(rect(right(field), bar.y, count, bar.height), &status, Style::Note, Align::Center, ch.secondary);
-            fields = c.field(Find, field, &find.query, find.focus, "Find");
+            c.p.text(rect(right(field), bar.y, count, p(43.)), &status, Style::Note, Align::Center, ch.secondary);
+            fields = c.field(Find, field, &find.query, find.focus && !find.on_replace, "Find");
+            if let Some(with) = &find.replace {
+                // What a match is replaced with, under it: one, or all.
+                let down = |r: Rect| Rect { y: r.y + p(34.), ..r };
+                let width = (Style::Message.wide("Replace All") * b.scale).ceil() as i32 + p(20.);
+                let all = down(row(right(bar) - gap - width, width));
+                c.button(ReplaceAll, all, "Replace All", Style::Message, ch.label);
+                let one_width = (Style::Message.wide("Replace") * b.scale).ceil() as i32 + p(20.);
+                let one = rect(all.x - p(6.) - one_width, all.y, one_width, all.height);
+                c.button(ReplaceOne, one, "Replace", Style::Message, ch.label);
+                let second = rect(field.x, down(field).y, (one.x - p(8.) - field.x).min(field.width), field.height);
+                let made = c.field(Replacing, second, with, find.focus && find.on_replace, "Replace with");
+                if find.focus && find.on_replace {
+                    fields = made;
+                }
+            }
         }
         fields
     }

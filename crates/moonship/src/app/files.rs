@@ -9,6 +9,7 @@ mod preview;
 mod search;
 mod seen;
 mod unsaved;
+use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
     connection::Connection,
@@ -74,6 +75,15 @@ enum Action {
     Rendered,
     Follow,
     CopyCode,
+    /// Go to Line: its field, and going there.
+    Going,
+    GoLine,
+    OpenGoing,
+    /// Find and Replace: its field, one match, every match, and the bar.
+    Replacing,
+    ReplaceOne,
+    ReplaceAll,
+    OpenReplace,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -151,6 +161,8 @@ pub struct Files {
     seen: Option<Box<seen::Seen>>,
     /// The link of its Markdown just pressed.
     following: Option<String>,
+    /// Go to Line's field, while it is open.
+    going: Option<TextField>,
     /// What was last kept of its edits, and the look at its file on disk.
     unsaved: Option<unsaved::Kept>,
     watch: unsaved::Watch,
@@ -217,6 +229,7 @@ impl Files {
             outside: None,
             seen: None,
             following: None,
+            going: None,
             unsaved: None,
             watch: unsaved::Watch::default(),
             seeing: None,
@@ -878,7 +891,62 @@ impl Files {
                     self.say("Copied");
                 }
             }
-            Rendered => {}
+            Rendered | Going | Replacing => {}
+            OpenGoing => {
+                self.show_source(None);
+                if self.editor.is_some() && self.outside.is_none() {
+                    self.going = Some(TextField::new(String::new(), false));
+                }
+            }
+            GoLine => {
+                let typed = self.going.as_ref().map(|f| f.value.trim().to_owned()).unwrap_or_default();
+                let (line, column) = typed.split_once([':', ',']).unwrap_or((&typed, ""));
+                let lines = self.current().map_or(0, |e| e.lines.len());
+                match line.trim().parse::<usize>() {
+                    Ok(n) if (1..=lines).contains(&n) => {
+                        self.going = None;
+                        if let Some(e) = self.current_mut() {
+                            e.goto(n);
+                            if let Ok(column) = column.trim().parse::<usize>()
+                                && let Some(&start) = e.lines.get(n - 1)
+                            {
+                                let end = e.lines.get(n).map_or(e.field.value.len(), |&next| next.saturating_sub(1));
+                                let at = e.field.value.get(start..end).and_then(|text| text.char_indices().nth(column.saturating_sub(1))).map_or(end, |(i, _)| start + i);
+                                e.move_to(at, false);
+                                e.center = true;
+                            }
+                        }
+                    }
+                    _ => self.say("Type a line number of this file."),
+                }
+            }
+            OpenReplace => {
+                self.show_source(None);
+                if self.outside.is_none()
+                    && let Some(e) = &mut self.editor
+                {
+                    e.search();
+                    if let Some(f) = &mut e.find {
+                        f.replace.get_or_insert_with(|| TextField::new(String::new(), false));
+                        f.on_replace = !f.query.value.is_empty();
+                        if let Some(r) = f.replace.as_mut().filter(|_| f.on_replace) {
+                            r.select_all();
+                        }
+                    }
+                }
+            }
+            ReplaceOne | ReplaceAll if !self.on_disk && self.outside.is_none() => {
+                if let Some(e) = &mut self.editor {
+                    let done = if a == ReplaceOne { e.replace_one().map(|_| None) } else { e.replace_all().map(Some) };
+                    match done {
+                        Err(said) => self.say(said),
+                        Ok(Some(0)) => self.say("Nothing to replace"),
+                        Ok(Some(_)) => self.say("All replaced. Undo takes them back."),
+                        Ok(None) => {}
+                    }
+                }
+            }
+            ReplaceOne | ReplaceAll => {}
             Save => self.request(view, Job::Save(None)),
             Check => self.request(view, Job::Check),
             Find if self.outside.is_some() => {}

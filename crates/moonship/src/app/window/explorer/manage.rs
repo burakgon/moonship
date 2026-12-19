@@ -84,6 +84,9 @@ pub(super) struct Manage {
     drag: Option<Drag>,
     /// What was moved or made last, to choose when the list comes.
     choose: Vec<String>,
+    /// A new file (false) or folder (true) asked for from the menu bar, to
+    /// name once the tree is there.
+    wanted: Option<bool>,
 }
 
 impl Manage {
@@ -344,7 +347,43 @@ impl Viewer {
     }
 
     /// What was done comes back: it shows, is said, and can be undone.
+    /// File ▸ New File… and New Folder…, View ▸ Show Hidden Files and
+    /// Collapse All Folders: in the tree of the workspace in front, which
+    /// shows for them.
+    pub(in crate::app::window) fn tree_command(&mut self, view: View, command: crate::app::menus::Command) {
+        use crate::app::menus::Command;
+        if self.bar.as_ref().is_none_or(|bar| bar.panel != sidebar::Panel::Files || bar.panel_area().is_none()) {
+            self.show_panel(view, sidebar::Panel::Files);
+        }
+        match command {
+            Command::NewFile | Command::NewFolder => {
+                self.explorer.manage.wanted = Some(command == Command::NewFolder);
+                self.explorer.focused = true;
+            }
+            Command::ShowHiddenFiles => {
+                let hidden = !self.explorer.hidden;
+                self.explorer.show_hidden(view, hidden);
+            }
+            Command::CollapseFolders => self.explorer.collapse_all(),
+            _ => {}
+        }
+        view.request_frame();
+    }
+
     pub(super) fn tend_tree(&mut self, view: View) {
+        // A new item asked for from the menu bar, once its tree is there;
+        // a tree of an older computer makes none, and says so.
+        if let Some(folder) = self.explorer.manage.wanted
+            && self.explorer.pending.is_none()
+            && let Some(whole) = self.explorer.catalog.as_ref().map(|c| c.whole)
+        {
+            self.explorer.manage.wanted = None;
+            if whole {
+                self.start_name(view, None, folder, None);
+            } else {
+                self.explorer.manage.told = Some(Told { words: "Files are made here once that computer has Moonship 0.29.".into(), undo: false, at: Instant::now() });
+            }
+        }
         let tree = &mut self.explorer;
         if tree.manage.told.as_ref().is_some_and(|t| t.at.elapsed() >= TOLD) {
             tree.manage.told = None;

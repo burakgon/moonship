@@ -117,10 +117,26 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// A file or a folder made in the project in front, named in its tree.
+    NewFile = 320,
+    NewFolder = 321,
+    /// In the file in front: to a line by its number; its text found and
+    /// replaced; who last changed the line of the cursor; the next and the
+    /// previous of its changes against Git; to a heading or a definition.
+    GoToLine = 322,
+    FindAndReplace = 323,
+    /// The tree of the project's files: with what begins with a dot or
+    /// without it, and every folder closed.
+    ShowHiddenFiles = 324,
+    CollapseFolders = 325,
+    BlameLine = 326,
+    NextChange = 327,
+    PreviousChange = 328,
+    GoToSymbol = 329,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 79] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +206,16 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::NewFile,
+        Command::NewFolder,
+        Command::GoToLine,
+        Command::FindAndReplace,
+        Command::ShowHiddenFiles,
+        Command::CollapseFolders,
+        Command::BlameLine,
+        Command::NextChange,
+        Command::PreviousChange,
+        Command::GoToSymbol,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -222,6 +248,8 @@ impl Command {
         match self {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
+            GoToLine | FindAndReplace | BlameLine | NextChange | PreviousChange | GoToSymbol => Reach::Document,
+            NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
@@ -298,6 +326,9 @@ const EDIT: Menu = Menu {
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
+        Separator,
+        Do("Find and Replace…", Command::FindAndReplace as isize, "f", COMMAND | OPTION),
+        Do("Who Changed This Line", Command::BlameLine as isize, "", 0),
     ],
 };
 
@@ -344,6 +375,9 @@ const APP_VIEW: Menu = view!(
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
     Separator,
+    Do("Show Hidden Files", Command::ShowHiddenFiles as isize, ".", COMMAND | SHIFT),
+    Do("Collapse All Folders", Command::CollapseFolders as isize, "", 0),
+    Separator,
 );
 
 /// The App's menus, in the order of a day's work: start something, go to
@@ -364,6 +398,9 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
+            Separator,
+            Do("New File…", Command::NewFile as isize, "", 0),
+            Do("New Folder…", Command::NewFolder as isize, "", 0),
         ],
     },
     EDIT,
@@ -403,6 +440,13 @@ pub const APP: [Menu; 7] = [
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),
+            Separator,
+            // ⌃G, as editors have it, is the file's own: with the
+            // Terminal in front it is the program's.
+            Do("Go to Line…", Command::GoToLine as isize, "", 0),
+            Do("Go to Heading or Definition…", Command::GoToSymbol as isize, "o", COMMAND | SHIFT),
+            Do("Next Change", Command::NextChange as isize, "\u{f708}", OPTION),
+            Do("Previous Change", Command::PreviousChange as isize, "\u{f708}", OPTION | SHIFT),
         ],
     },
     Menu {

@@ -119,6 +119,10 @@ pub(super) struct Find {
     pub hits: Vec<Range<usize>>,
     pub index: Option<usize>,
     pub focus: bool,
+    /// What a match is replaced with, when replacing; and whether that
+    /// field, rather than the query, has the keys.
+    pub replace: Option<TextField>,
+    pub on_replace: bool,
 }
 
 pub(super) struct Editor {
@@ -511,6 +515,57 @@ impl Editor {
             self.center = true;
         }
     }
+    /// The match chosen, in the place of what was found, and the next one
+    /// chosen; with none chosen, the next one first.
+    pub fn replace_one(&mut self) -> Result<(), &'static str> {
+        let Some(f) = &self.find else { return Ok(()) };
+        let with = f.replace.as_ref().map_or_else(String::new, |r| r.value.clone());
+        let chosen = f.index.and_then(|i| f.hits.get(i)).cloned();
+        match chosen {
+            Some(span) if self.field.selection() == Some((span.start, span.end)) => {
+                self.replace(&with)?;
+                self.reindex(true);
+            }
+            _ => self.next(false),
+        }
+        Ok(())
+    }
+
+    /// Every match, in one step that one Undo takes back: how many.
+    pub fn replace_all(&mut self) -> Result<usize, &'static str> {
+        let Some(f) = &self.find else { return Ok(0) };
+        let with = f.replace.as_ref().map_or("", |r| r.value.as_str());
+        let key = fold(&f.query.value);
+        let text = &self.field.value;
+        let mut out = String::with_capacity(text.len());
+        let (mut at, mut count) = (0, 0);
+        search_line(text, &key, |span| {
+            if span.start >= at && let Some(before) = text.get(at..span.start) {
+                out.push_str(before);
+                out.push_str(with);
+                at = span.end;
+                count += 1;
+            }
+            true
+        });
+        if count == 0 {
+            return Ok(0);
+        }
+        out.push_str(text.get(at..).unwrap_or_default());
+        let (line, top) = (self.line(self.field.cursor), self.top);
+        self.field.anchor = 0;
+        self.field.cursor = self.field.value.len();
+        self.replace(&out)?;
+        let n = line.min(self.lines.len().saturating_sub(1));
+        if let Some(&start) = self.lines.get(n) {
+            self.move_to(start, false);
+        }
+        self.top = top;
+        self.reveal = false;
+        self.reindex(false);
+        Ok(count)
+    }
+
     pub fn next(&mut self, back: bool) {
         if let Some(f) = &self.find
             && !f.hits.is_empty()

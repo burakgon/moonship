@@ -1805,6 +1805,16 @@ impl Viewer {
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::NewTabCard => self.open_agent_picker(view),
+                        Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders => {
+                            self.tree_command(view, command);
+                        }
+                        // Of a file in front, which has them before: none is.
+                        Command::GoToLine
+                        | Command::FindAndReplace
+                        | Command::BlameLine
+                        | Command::NextChange
+                        | Command::PreviousChange
+                        | Command::GoToSymbol => {}
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),

@@ -41,15 +41,25 @@ impl Files {
     pub fn reading(&self) -> bool {
         self.opening.is_none() && self.previewing()
     }
+    /// The field of the bar that has the keys: Go to Line's, or Find's, or
+    /// what replaces.
     fn field(&mut self) -> Option<&mut TextField> {
-        self.current_mut()?
-            .find
-            .as_mut()
-            .filter(|f| f.focus)
-            .map(|f| &mut f.query)
+        if self.going.is_some() {
+            return self.going.as_mut();
+        }
+        let f = self.current_mut()?.find.as_mut().filter(|f| f.focus)?;
+        match &mut f.replace {
+            Some(with) if f.on_replace => Some(with),
+            _ => Some(&mut f.query),
+        }
     }
     fn field_changed(&mut self) {
-        if let Some(e) = self.current_mut() {
+        if self.going.is_some() {
+            return;
+        }
+        if let Some(e) = self.current_mut()
+            && e.find.as_ref().is_none_or(|f| !f.on_replace)
+        {
             e.reindex(true)
         }
     }
@@ -126,6 +136,18 @@ impl Files {
         let ctrl = k.modifiers & CONTROL != 0;
         let primary = cmd || ctrl && cfg!(target_os = "linux");
         let word = k.modifiers & OPTION != 0 || ctrl && cfg!(target_os = "linux");
+        // Escape puts away the bar that has the keys before the file.
+        if k.code == 0x35 && !k.repeat && self.going.take().is_some() {
+            return None;
+        }
+        if k.code == 0x35 && !k.repeat && self.current().and_then(|e| e.find.as_ref()).is_some_and(|f| f.focus) {
+            return Some(Done);
+        }
+        // Go to Line, as editors have it: ⌃G; on Linux Ctrl+G while
+        // nothing is found, as it goes to the next match then.
+        if ctrl && !cmd && !shift && k.base.eq_ignore_ascii_case("g") && (cfg!(target_os = "macos") || self.current().is_none_or(|e| e.find.is_none())) {
+            return Some(OpenGoing);
+        }
         if k.code == 0x35 {
             // Held, it has already closed what was in front of the file.
             return (!k.repeat).then_some(if self.previewing(){Source}else{Cancel});
@@ -170,12 +192,25 @@ impl Files {
         let page = b.page().floor() as isize;
         let enter = matches!(k.code, 0x24 | 0x4c);
         if self.field().is_some() {
+            let replacing = self.current().and_then(|e| e.find.as_ref()).is_some_and(|f| f.on_replace);
+            if enter && self.going.is_some() {
+                return Some(GoLine);
+            }
+            if enter && replacing {
+                return Some(if primary || word { ReplaceAll } else { ReplaceOne });
+            }
             if enter {
                 return Some(if shift { Prev } else { Next });
             }
-            if k.code == 0x30 {
+            if k.code == 0x30 && self.going.is_none() {
+                // Tab goes from what is found to what replaces it, and on
+                // to the file.
                 if let Some(f) = self.current_mut()?.find.as_mut() {
-                    f.focus = false
+                    match (f.on_replace, f.replace.is_some(), shift) {
+                        (false, true, false) => f.on_replace = true,
+                        (true, _, true) => f.on_replace = false,
+                        _ => f.focus = false,
+                    }
                 }
                 return None;
             }
@@ -267,7 +302,7 @@ impl Files {
                 window::set_pointer(match at {
                     Some(Code | Rendered) if link => Pointer::Link,
                     Some(Rendered) => Pointer::Arrow,
-                    Some(Find) if scene.field.is_some() => Pointer::Text,
+                    Some(Find | Replacing | Going) => Pointer::Text,
                     Some(Code) if self.previewing() => Pointer::Arrow,
                     Some(Code) => Pointer::Text,
                     Some(_) => Pointer::Link,
@@ -315,13 +350,16 @@ impl Files {
                     if let Some(e) = self.current_mut() {
                         e.locate(b, m.x, m.y, false, shift, m.clicks)
                     }
-                } else if at == Some(Find)
-                    && let Some(r) = scene.field
-                {
-                    if let Some(f) = self.current_mut()?.find.as_mut() {
-                        f.focus = true
+                } else if matches!(at, Some(Find | Replacing | Going)) {
+                    if at != Some(Going)
+                        && let Some(f) = self.current_mut()?.find.as_mut()
+                    {
+                        f.focus = true;
+                        f.on_replace = at == Some(Replacing);
                     }
-                    if let Some(f) = self.field() {
+                    if let Some(r) = self.scene(b, t, false).field
+                        && let Some(f) = self.field()
+                    {
                         f.locate(m.x, r, b.scale, shift, m.clicks);
                         f.dragging = true
                     }
@@ -431,6 +469,8 @@ impl Files {
                         Some(Command::Find | Command::UseSelectionForFind) => a = Some(Find),
                         Some(Command::FindPrevious) => a = Some(Prev),
                         Some(Command::FindNext) => a = Some(Next),
+                        Some(Command::GoToLine) => a = Some(OpenGoing),
+                        Some(Command::FindAndReplace) => a = Some(OpenReplace),
                         Some(Command::SelectAll) => self.select_all(),
                         Some(cmd @ (Command::PageUp|Command::PageDown|Command::ScrollToTop|Command::ScrollToBottom)) if self.previewing()=>{
                             let d=match cmd{Command::PageUp=>-b.body.height as f64,Command::PageDown=>b.body.height as f64,Command::ScrollToTop=>f64::NEG_INFINITY,_=>f64::INFINITY};
