@@ -1124,8 +1124,8 @@ impl TasksPage {
                 choices.into_iter().map(|c| (c.name, c.value, c.holds)).collect()
             }
             S::Where => vec![
-                (if plain_folder(section, &form.project) { "In the Folder Itself, Each Run" } else { "A New Workspace Each Run" }.into(), "new".into(), form.new_workspace),
-                ("One Conversation, a New Message Each Run".into(), "conversation".into(), !form.new_workspace),
+                (if plain_folder(section, &form.project) { "In the folder itself, each run" } else { "A new workspace each run" }.into(), "new".into(), form.new_workspace),
+                ("One conversation, a new message each run".into(), "conversation".into(), !form.new_workspace),
             ],
             S::Project => section.map(|s| s.projects.iter().map(|(root, name, _)| (name.clone(), root.clone(), *root == form.project)).collect()).unwrap_or_default(),
             S::Conversation => section
