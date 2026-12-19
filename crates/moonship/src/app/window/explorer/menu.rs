@@ -208,6 +208,8 @@ impl Viewer {
             Do::Open | Do::Side if !target.directory => {
                 let Some(path) = first else { return true };
                 self.open_file(view, id, path, 1);
+                // The file opened has the keys, as when it is pressed.
+                self.explorer.focused = false;
                 if what == Do::Side
                     && let Some(file) = &mut self.files
                 {
