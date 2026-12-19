@@ -1185,8 +1185,10 @@ impl Repo {
             std::fs::rename(blobs.0.join(n.to_string()), &at).map_err(|e| format!("The rules of then could not be read ({e})."))?;
         }
         let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
-        let mut command = command(&mirror.0)?;
-        command.args(["check-ignore", "--no-index", "-z", "--stdin"]).env("GIT_DIR", &self.git_dir).env("GIT_WORK_TREE", &mirror.0);
+        // The repository's settings are judged where they are, at its top;
+        // Git reads the rules in the folder of then.
+        let mut command = command(&self.top)?;
+        command.current_dir(&mirror.0).args(["check-ignore", "--no-index", "-z", "--stdin"]).env("GIT_DIR", &self.git_dir).env("GIT_WORK_TREE", &mirror.0);
         let out = through_files(&mut command, Some(&input), LONG, OUT_MOST, true, "Git could not read the rules of then.")?;
         ignored.extend(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()));
         Ok(ignored)
