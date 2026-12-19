@@ -339,7 +339,7 @@ impl Repo {
         // that cannot be read as a copy is begun from HEAD.
         let index = Scratch::new()?;
         let env = [("GIT_INDEX_FILE", index.0.as_path())];
-        let copied = std::fs::copy(self.git_dir.join("index"), &index.0);
+        let copied = copy_regular(&self.git_dir.join("index"), &index.0);
         // A full or read-only disk: said as such, not as Git's failure.
         if let Err(e) = &copied
             && matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::ReadOnlyFilesystem | std::io::ErrorKind::QuotaExceeded)
@@ -1686,6 +1686,15 @@ fn listed_paths(bytes: &[u8]) -> HashSet<Vec<u8>> {
         }
     }
     all
+}
+
+/// Copies file `from` into a new file `to` of this user's alone, never
+/// waiting on a pipe or a device in its place.
+fn copy_regular(from: &Path, to: &Path) -> std::io::Result<u64> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut source = crate::sys::open_regular(from)?;
+    let mut copy = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(to)?;
+    std::io::copy(&mut source, &mut copy)
 }
 
 /// The ctime, mtime, inode and size Git keeps of a file, from its debug

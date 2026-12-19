@@ -820,6 +820,22 @@ fn a_checkpoint_whose_copy_of_the_index_went_meanwhile_is_not_kept() {
 }
 
 #[test]
+fn a_pipe_in_place_of_the_index_is_never_waited_on() {
+    let lab = Lab::new("index-pipe");
+    std::fs::remove_file(lab.dir.join(".git/index")).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(lab.dir.join(".git/index")).status().unwrap().success());
+    let repo = lab.repo();
+    let (told, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = told.send(repo.take("c53", "turn i1 began").map(|taken| taken.tree));
+    });
+    let tree = heard.recv_timeout(std::time::Duration::from_secs(30)).expect("the checkpoint waited on the pipe").unwrap();
+    // Begun from HEAD, as for an index that cannot be read.
+    std::fs::remove_file(lab.dir.join(".git/index")).unwrap();
+    assert_eq!(lab.git(&["rev-parse", "HEAD^{tree}"]), tree);
+}
+
+#[test]
 fn only_a_filter_that_is_not_git_lfs_counts_as_one_that_may_have_made_a_blob() {
     assert_eq!(filters(""), (false, false));
     assert_eq!(filters("filter.lfs.clean git-lfs clean -- %f\nfilter.lfs.process git-lfs filter-process\n"), (false, true));
