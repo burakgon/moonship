@@ -137,6 +137,9 @@ pub(super) struct Editor {
     pub center: bool,
     pub columns: usize,
     pub preferred: Option<usize>,
+    /// Rows of the screen under a line of the file, by the line, in its
+    /// order: the cards of the notes on it. `top` counts them too.
+    pub gaps: Vec<(usize, usize)>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
     run: Run,
@@ -162,9 +165,43 @@ impl Editor {
             run: Run::default(),
             history_size: 0,
             gutter_drag: None,
+            gaps: Vec::new(),
         };
         this.goto(line);
         this
+    }
+    /// What changes whenever its text does: its length and its steps.
+    pub fn stamp(&self) -> (usize, usize, usize) {
+        (self.field.value.len(), self.undo.len(), self.redo.len())
+    }
+    /// The rows of the screen under rows of the file: under the last row
+    /// of each line that has some.
+    fn gap_rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.gaps.iter().map(|&(line, n)| (self.rows.partition_point(|r| r.line <= line).max(1) - 1, n))
+    }
+    /// Where row `row` of the file is on the screen, in rows.
+    pub fn shown(&self, row: usize) -> usize {
+        row + self.gap_rows().take_while(|&(r, _)| r < row).map(|(_, n)| n).sum::<usize>()
+    }
+    /// How many rows the screen has for the file whole.
+    pub fn shown_rows(&self) -> usize {
+        self.rows.len() + self.gaps.iter().map(|&(_, n)| n).sum::<usize>()
+    }
+    /// The row of the file at row `shown` of the screen, and whether the
+    /// screen has a card there, under that row.
+    pub fn at_shown(&self, shown: usize) -> (usize, bool) {
+        let mut extra = 0;
+        for (row, n) in self.gap_rows() {
+            let start = row + 1 + extra;
+            if shown < start {
+                break;
+            }
+            if shown < start + n {
+                return (row, true);
+            }
+            extra += n;
+        }
+        (shown.saturating_sub(extra).min(self.rows.len().saturating_sub(1)), false)
     }
     pub fn dirty(&self) -> bool {
         self.doc.text != self.field.value
@@ -247,13 +284,13 @@ impl Editor {
         let cols = cols.max(1);
         let page = page.max(1.);
         if cols != self.columns {
-            let at = self.rows[(self.top as usize).min(self.rows.len() - 1)].start;
+            let at = self.rows[self.at_shown(self.top.max(0.) as usize).0].start;
             self.columns = cols;
             (self.rows, self.lines) = rows(&self.field.value, cols);
-            self.top = self.row(at) as f64;
+            self.top = self.shown(self.row(at)) as f64;
         }
         if self.reveal {
-            let row = self.row(self.field.cursor) as f64;
+            let row = self.shown(self.row(self.field.cursor)) as f64;
             self.top = if self.center {
                 row - (page - 1.) * 0.43
             } else {
@@ -265,7 +302,7 @@ impl Editor {
         self.scroll(0., page);
     }
     pub fn scroll(&mut self, delta: f64, page: f64) {
-        self.top = (self.top + delta).clamp(0., (self.rows.len() as f64 - page.max(1.)).max(0.));
+        self.top = (self.top + delta).clamp(0., (self.shown_rows() as f64 - page.max(1.)).max(0.));
     }
     /// The file was saved as `doc`. An Undo after it does not go past it
     /// with what is typed next.

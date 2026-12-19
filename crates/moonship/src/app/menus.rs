@@ -133,10 +133,12 @@ pub enum Command {
     NextChange = 327,
     PreviousChange = 328,
     GoToSymbol = 329,
+    /// A note on the lines chosen in the file in front, for the agent.
+    AddNote = 330,
 }
 
 impl Command {
-    const ALL: [Command; 79] = [
+    const ALL: [Command; 80] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -216,6 +218,7 @@ impl Command {
         Command::NextChange,
         Command::PreviousChange,
         Command::GoToSymbol,
+        Command::AddNote,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -249,6 +252,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             GoToLine | FindAndReplace | BlameLine | NextChange | PreviousChange | GoToSymbol => Reach::Document,
+            AddNote => Reach::Document,
             NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew => Reach::Window,
@@ -447,6 +451,7 @@ pub const APP: [Menu; 7] = [
             Do("Go to Heading or Definition…", Command::GoToSymbol as isize, "o", COMMAND | SHIFT),
             Do("Next Change", Command::NextChange as isize, "\u{f708}", OPTION),
             Do("Previous Change", Command::PreviousChange as isize, "\u{f708}", OPTION | SHIFT),
+            Do("Add Note…", Command::AddNote as isize, "", 0),
         ],
     },
     Menu {

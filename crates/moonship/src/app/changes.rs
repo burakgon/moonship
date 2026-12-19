@@ -14,6 +14,7 @@ use crate::review::{self, Answer, Call, File, List};
 use desktop::window::View;
 use diff::{Diff, Kind, Row, visible};
 pub use notes::{Notebooks, Origin};
+pub use notes::{waiting, waiting_count};
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},

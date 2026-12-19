@@ -789,6 +789,10 @@ impl Big {
         }
     }
 
+    /// Whether some of it is chosen.
+    pub(super) fn has_chosen(&self) -> bool {
+        self.chosen().is_some()
+    }
     fn chosen(&self) -> Option<(u64, u64)> {
         self.chosen.map(|(a, b)| (a.min(b), a.max(b))).filter(|(a, z)| z > a)
     }

@@ -177,6 +177,17 @@ impl Canvas<'_> {
         self.p.text(r, title, style, Align::Center, ink);
         self.hit(a, r)
     }
+    /// A button with the key that presses it, at its end.
+    pub(super) fn button_key(&mut self, a: Action, r: Rect, title: &str, key: &str) {
+        let over = self.hover == Some(a);
+        let ch = &self.theme.chrome;
+        self.p.fill(r, 8., tint(ch.label, if over { 0x20 } else { 0x12 }));
+        let wide = (Style::Message.wide(key) * self.p.scale).ceil() as i32;
+        let pad = self.px(12.);
+        self.p.text(rect(r.x + pad, r.y, r.width - wide - pad * 2 - self.px(6.), r.height), title, Style::Message, Align::Start, ch.label);
+        self.p.text(rect(right(r) - pad - wide, r.y, wide, r.height), key, Style::Message, Align::End, ch.tertiary);
+        self.hit(a, r)
+    }
     /// Choices of which one is chosen, side by side up to `end`: where
     /// they begin.
     pub(super) fn segments(&mut self, end: i32, y: i32, height: i32, items: &[(Action, &str, bool)]) -> i32 {
@@ -238,6 +249,8 @@ impl Files {
         }
         self.big_fit(b);
         let alone = self.preview.as_ref().is_some_and(|p| !p.both);
+        self.settle_notes();
+        self.lay_notes(b);
         if !alone && let Some(e) = self.current_mut() {
             e.fit(b.cols, b.page())
         }
@@ -250,7 +263,7 @@ impl Files {
             } else if b.aside.is_some() {
                 let r = b.reading();
                 preview.fit(&e.field.value, r);
-                preview.follow(e.rows.get(e.top.max(0.) as usize).map_or(1, |row| row.line + 1), r);
+                preview.follow(e.rows.get(e.at_shown(e.top.max(0.) as usize).0).map_or(1, |row| row.line + 1), r);
             }
         }
     }
@@ -343,6 +356,18 @@ impl Files {
         if self.tabular() && head.width >= p(480.) {
             let modes = [(Source, "Source", self.table.is_none()), (TableView, "Table", self.table.is_some())];
             end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
+        }
+        // The notes that wait, on lines of files and on the diff, as the
+        // Changes panel has them.
+        let waiting = self.notes_waiting();
+        if waiting > 0 && self.outside.is_none() && head.width >= p(420.) {
+            let words = if waiting == 1 { "Send 1 note…".to_owned() } else { format!("Send {waiting} notes…") };
+            let width = (Style::Branch.wide(&words) * b.scale).ceil() as i32 + p(20.);
+            let send = rect(end - width, middle(p(24.)), width, p(24.));
+            c.p.fill(send, 7., tint(ch.label, if self.hover == Some(SendNotes) { 0x20 } else { 0x12 }));
+            c.p.text(send, &words, Style::Branch, Align::Center, ch.label);
+            c.hit(SendNotes, send);
+            end = send.x - p(10.);
         }
         let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
         if self.outside.is_none() && e.doc.editable && (e.dirty() || saving) {
@@ -521,7 +546,7 @@ impl Files {
         } else {
             let start = e.rows.partition_point(|row| row.line < first);
             let end = e.rows.partition_point(|row| row.line <= last).max(start + 1);
-            Some((b.row(start, e.top).y, bottom(b.row(end - 1, e.top))))
+            Some((b.row(e.shown(start), e.top).y, bottom(b.row(e.shown(end - 1), e.top))))
         };
         let y = match span {
             Some((_, below)) if below + p(6.) + height <= bottom(b.body) - p(6.) => below + p(6.),
@@ -540,6 +565,18 @@ impl Files {
         c.p.text(text, words, Style::Tab, Align::Start, ch.label);
         c.p.text(rect(right(r) - p(12.) - key, r.y, key, r.height), ASK_KEY, Style::Message, Align::End, ch.tertiary);
         c.hit(Action::Ask, r);
+        // Beside it, a note on the lines for the agent, sent later with
+        // the others.
+        let width = (Style::Tab.wide("Add Note") * b.scale).ceil() as i32 + p(26.);
+        let note = rect(r.x - p(6.) - width, r.y, width, r.height);
+        if note.x >= b.body.x + p(8.) {
+            card::small(note, 10., b.scale, c.theme, c.p.marks);
+            if self.hover == Some(Action::AddNote) {
+                c.p.fill(note, 10., tint(ch.label, 0x0c));
+            }
+            c.p.text(note, "Add Note", Style::Tab, Align::Center, ch.label);
+            c.hit(Action::AddNote, note);
+        }
     }
 
     pub(super) fn scene(&self, b: Bounds, t: &Theme, paint: bool) -> Scene {
@@ -590,13 +627,22 @@ impl Files {
                 }
             } else if paint {
                 let focused = !self.terminal_focus && !self.tree_focus && editor.find.as_ref().is_none_or(|f| !f.focus) && self.dialog == Dialog::None;
-                let caret = editor.draw(&mut c, b, focused);
-                if focused {
+                let caret = editor.draw(&mut c, b, focused && self.writing.is_none());
+                if focused && self.writing.is_none() {
                     cursor = caret
                 }
                 self.draw_margin(&mut c, b);
             }
-            self.ask(&mut c, b);
+            // Their buttons are pressed and told whether or not it paints.
+            self.draw_notes(&mut c, b);
+            if self.writing.is_some() {
+                let keys = !self.terminal_focus && !self.tree_focus && self.dialog == Dialog::None;
+                if let Some(caret) = self.draw_writing(&mut c, b, keys) {
+                    cursor = Some(caret);
+                }
+            } else {
+                self.ask(&mut c, b);
+            }
             if !self.previewing() {
                 self.draw_margin_card(&mut c, b);
             }
@@ -663,12 +709,14 @@ impl Files {
             } else if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
                 preview.describe(b, &mut out, self.current().and_then(|e| e.field.selection().map(|_| e.line_span())));
             } else {
-                for (i, row) in e.rows.iter().enumerate().skip(e.top as usize).take(b.page().ceil() as usize + 1) {
-                    let r = b.clipped(b.row(i, e.top));
+                let first = e.at_shown(e.top.max(0.) as usize).0;
+                for (i, row) in e.rows.iter().enumerate().skip(first).take_while(|(i, _)| (e.shown(*i) as f64) <= e.top + b.page().ceil() + 1.) {
+                    let r = b.clipped(b.row(e.shown(i), e.top));
                     if r.height > 0 {
                         let _ = writeln!(out, "file-line {} {r}", row.line + 1);
                     }
                 }
+                self.describe_notes(b, &mut out);
             }
         }
         for (a, r) in scene.hits {

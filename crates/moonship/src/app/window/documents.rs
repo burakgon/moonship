@@ -62,6 +62,11 @@ impl Editors {
         }
     }
 
+    /// The reviews behind what is in front.
+    pub fn reviews(&self) -> impl Iterator<Item = &Changes> {
+        self.reviews.iter()
+    }
+
     pub fn review(&self, key: u64) -> Option<&Changes> {
         self.reviews.iter().find(|review| review.tab == key)
     }

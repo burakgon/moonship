@@ -13,6 +13,7 @@ mod unsaved;
 mod margin;
 mod outline;
 mod table;
+pub mod notes;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
@@ -101,6 +102,16 @@ enum Action {
     Outline,
     /// A CSV or TSV file as its table.
     TableView,
+    /// A note on the lines chosen; one kept, opened or taken away by where
+    /// it is kept; the one being written kept, left, or its field; and the
+    /// notes given to an agent.
+    AddNote,
+    Note(u16),
+    RemoveNote(u16),
+    SaveNote,
+    CancelNote,
+    NoteBody,
+    SendNotes,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -114,6 +125,7 @@ pub enum Item {
     Table,
     Find,
     GoTo,
+    Note,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
@@ -151,6 +163,8 @@ pub enum Outcome {
     Link(String),
     /// A file of the project a link of its Markdown leads to, at a line.
     File(String, usize),
+    /// The notes, on lines of files and on the diff, for an agent.
+    Notes,
 }
 
 pub struct Files {
@@ -213,6 +227,14 @@ pub struct Files {
     pub asks: String,
     /// The name of the project the file is in, where it is known.
     pub project: Option<String>,
+    /// The note being written, what was typed of new ones and left, how
+    /// many of the diff's notes wait, and the text the notes went along
+    /// with last.
+    writing: Option<notes::Writing>,
+    drafts: Vec<(String, usize, usize, String)>,
+    pub diff_notes: usize,
+    diff_counted: Option<Instant>,
+    notes_seen: (usize, usize, usize),
 }
 
 impl Files {
@@ -278,7 +300,34 @@ impl Files {
             last_body: None,
             asks: "Ask an agent".into(),
             project: None,
+            writing: None,
+            drafts: Vec::new(),
+            diff_notes: 0,
+            diff_counted: None,
+            notes_seen: (0, 0, 0),
         }
+    }
+
+    /// Over its text, what a menu there offers: whether some of it is
+    /// chosen to copy, and whether a note can be written on its lines.
+    pub fn menu_at(&self, x: f64, y: f64) -> Option<(bool, bool)> {
+        if !self.last_body.is_some_and(|body| body.contains(x, y)) || self.opening.is_some() || self.dialog != Dialog::None || self.outline.is_some() {
+            return None;
+        }
+        if let Some(big) = self.big() {
+            return Some((big.has_chosen(), false));
+        }
+        let e = self.current()?;
+        Some((e.field.selection().is_some_and(|(a, z)| a < z), self.table.is_none() && self.writing.is_none()))
+    }
+
+    /// Whether the diff's notes are to be counted again: once a second.
+    pub fn diff_notes_due(&self) -> bool {
+        self.editor.is_some() && self.diff_counted.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+    }
+    pub fn set_diff_notes(&mut self, count: usize) {
+        self.diff_counted = Some(Instant::now());
+        self.diff_notes = count;
     }
 
     fn take_buffer(&mut self)->Option<Box<Files>> {
@@ -885,6 +934,9 @@ impl Files {
         if self.catalog.as_ref().is_some_and(|c| c.whole) && self.editor.is_some() {
             items.push(("Who Changed This Line", Item::Blame));
         }
+        if self.editor.is_some() && self.table.is_none() {
+            items.push(("Add Note…", Item::Note));
+        }
         if self.tabular() {
             items.push(if self.table.is_some() { ("Source", Item::Source) } else { ("Table", Item::Table) });
         }
@@ -912,6 +964,7 @@ impl Files {
             Item::Table => Action::TableView,
             Item::Find => Action::Find,
             Item::GoTo => Action::OpenGoing,
+            Item::Note => Action::AddNote,
         };
         if self.big().is_some() {
             return self.big_act(view, action);
@@ -1034,6 +1087,17 @@ impl Files {
             CloseCard => self.margin.close(),
             Revert | Card => {}
             TableView => self.show_table(),
+            AddNote => {
+                self.going = None;
+                self.margin.close();
+                self.add_note();
+            }
+            Note(at) => self.edit_note(usize::from(at)),
+            RemoveNote(at) => self.remove_note(usize::from(at)),
+            SaveNote => self.save_note(),
+            CancelNote => self.leave_note(),
+            NoteBody => {}
+            SendNotes => return Outcome::Notes,
             Outline => {
                 self.show_source(None);
                 self.going = None;

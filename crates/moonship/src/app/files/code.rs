@@ -60,10 +60,10 @@ impl Editor {
                 self.scroll(1., b.page())
             }
         }
-        let row = ((y - first) / height + self.top)
+        let shown = ((y - first) / height + self.top)
             .floor()
-            .clamp(0., (self.rows.len() - 1) as f64) as usize;
-        let item = self.rows[row];
+            .clamp(0., (self.shown_rows() - 1) as f64) as usize;
+        let item = self.rows[self.at_shown(shown).0];
         if !drag {
             self.field.dragging = true;
             self.gutter_drag = (x < b.code.x as f64 || clicks >= 3).then_some(if shift {
@@ -91,16 +91,15 @@ impl Editor {
         let top = self.top;
         let cursor = self.row(self.field.cursor);
         c.p.marks.push(Mark::Clip(Some(b.body)));
-        let first = top as usize;
-        for (i, row) in self
-            .rows
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(b.page().ceil() as usize + 1)
-        {
+        let first = self.at_shown(top.max(0.) as usize).0;
+        let last = top + b.page().ceil() + 1.;
+        for (i, row) in self.rows.iter().enumerate().skip(first) {
+            let shown = self.shown(i);
+            if shown as f64 > last {
+                break;
+            }
             let row = *row;
-            let r = b.row(i, top);
+            let r = b.row(shown, top);
             let current = i == cursor;
             let line = &self.field.value[row.range()];
             let margin = rect(
@@ -195,7 +194,7 @@ impl Editor {
             }
         }
         c.p.marks.push(Mark::Clip(None));
-        c.scroll(b, self.top, self.rows.len());
+        c.scroll(b, self.top, self.shown_rows());
         caret
     }
 }

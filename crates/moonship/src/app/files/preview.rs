@@ -310,7 +310,7 @@ impl Files {
             if let Some(line) = at {
                 e.goto(line);
             } else if let Some(line) = preview.start().filter(|_| !preview.both) {
-                e.top = e.rows.partition_point(|r| r.line + 1 < line) as f64;
+                e.top = e.shown(e.rows.partition_point(|r| r.line + 1 < line)) as f64;
                 e.reveal = false;
             }
         }

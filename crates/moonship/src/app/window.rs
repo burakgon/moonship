@@ -414,7 +414,7 @@ fn open(
         bar.foot.on = settings.bar;
         bar
     });
-    for kind in ["notes", "forms", "edits"] {
+    for kind in ["notes", "forms", "edits", "file-notes"] {
         super::kept::tidy(kind);
     }
     let dark = app.dark()?;
@@ -1555,7 +1555,17 @@ impl Viewer {
             Outcome::File(path, line) => self.open_file(view, id, path, line),
             Outcome::Ask(text, notes) => {
                 let notes = notes.then(|| changes.origin());
-                self.ask_agent(view, id, handing::Words { text, notes });
+                // The notes on lines of the project's files go with the
+                // diff's, in one message.
+                let files = notes.as_ref().and_then(|_| changes.files_place()).filter(|place| crate::app::files::notes::count(place) > 0);
+                let text = match &files {
+                    Some(place) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &crate::app::files::notes::waiting(place)),
+                    None => Ok(text),
+                };
+                match text {
+                    Ok(text) => self.ask_agent(view, id, handing::Words { text, notes: notes.filter(|_| changes.has_notes()), files }),
+                    Err(reason) => self.opening_failed(view, reason),
+                }
             }
             Outcome::Menu(under) => self.review_menu(view, under),
         }
@@ -1815,6 +1825,7 @@ impl Viewer {
                         | Command::NextChange
                         | Command::PreviousChange
                         | Command::GoToSymbol => {}
+                        Command::AddNote => {}
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),

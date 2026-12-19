@@ -168,7 +168,7 @@ impl Changes {
         if enter && !key.repeat {
             return match (primary, self.selected.is_some()) {
                 (true, true) => Some(Action::Quote),
-                (true, false) => (!self.review.notes.is_empty()).then_some(Action::Send),
+                (true, false) => (self.notes_waiting() > 0).then_some(Action::Send),
                 (false, chosen) => chosen.then_some(Action::Comment),
             };
         }

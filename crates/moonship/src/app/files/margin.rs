@@ -334,8 +334,9 @@ impl Files {
         let ch = &c.theme.chrome;
         let x = b.code.x - c.px(if b.narrow { 4. } else { 8. });
         let w = c.px(3.).max(2);
-        let first = e.top.max(0.) as usize;
-        let last = first + b.page().ceil() as usize + 1;
+        let first = e.at_shown(e.top.max(0.) as usize).0;
+        let last = e.at_shown(e.top.max(0.) as usize + b.page().ceil() as usize + 1).0;
+        let at = |row: usize| b.row(e.shown(row), e.top).y;
         for (i, h) in self.margin.hunks.iter().enumerate() {
             let color = match h.kind() {
                 Kind::Added => ch.status[3],
@@ -347,7 +348,7 @@ impl Files {
             if h.kind() == Kind::Removed {
                 let row = e.rows.partition_point(|r| r.line < h.start);
                 if (first..=last).contains(&row) {
-                    let y = b.row(row, e.top).y;
+                    let y = at(row);
                     c.p.fill(rect(x - c.px(2.), y - c.px(3.), w + c.px(4.), c.px(6.)), 3., tint(color, alpha));
                 }
                 continue;
@@ -357,7 +358,8 @@ impl Files {
             if end <= first || top > last {
                 continue;
             }
-            let (y0, y1) = (b.row(top.max(first), e.top).y, b.row(end.min(last + 1), e.top).y);
+            // Over the rows of the file alone, not the cards under them.
+            let (y0, y1) = (at(top.max(first)), at(end.min(last + 1) - 1) + b.step);
             c.p.fill(rect(x, y0, w, y1 - y0), 1., tint(color, alpha));
         }
     }
@@ -369,7 +371,11 @@ impl Files {
         if x < strip || x >= f64::from(b.code.x) || !b.body.contains(x, y) {
             return None;
         }
-        let row = (e.top + (y - f64::from(b.body.y)) / f64::from(b.step.max(1))).floor().max(0.) as usize;
+        let shown = (e.top + (y - f64::from(b.body.y)) / f64::from(b.step.max(1))).floor().max(0.) as usize;
+        let (row, card) = e.at_shown(shown);
+        if card {
+            return None;
+        }
         let line = e.rows.get(row)?.line;
         self.margin.hunks.iter().position(|h| match h.kind() {
             Kind::Removed => h.start == line || h.start == line + 1,
@@ -416,8 +422,8 @@ impl Files {
         let step = b.step;
         let height = p(40.) + step * lines.len() as i32 + if lines.is_empty() { 0 } else { p(6.) };
         let width = (b.code.width + (b.code.x - b.body.x) - p(24.)).min(p(620.));
-        let under = b.row(row, e.top).y + step + p(4.);
-        let y = if under + height <= b.body.y + b.body.height { under } else { (b.row(row, e.top).y - height - p(4.)).max(b.body.y) };
+        let under = b.row(e.shown(row), e.top).y + step + p(4.);
+        let y = if under + height <= b.body.y + b.body.height { under } else { (b.row(e.shown(row), e.top).y - height - p(4.)).max(b.body.y) };
         let r = rect(b.code.x - p(8.), y, width, height);
         card::small(r, 10., b.scale, c.theme, c.p.marks);
         // Before its buttons, which are found first.

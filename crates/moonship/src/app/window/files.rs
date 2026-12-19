@@ -59,6 +59,17 @@ impl Viewer {
             return false;
         }
         let area = self.file_area();
+        // A right press, or Control and a press on a Mac, over its text:
+        // the menu of what can be done there.
+        if let Event::Mouse(m) = event
+            && m.kind == MouseKind::Down
+            && (m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0)
+            && let Some(f) = self.files.as_deref_mut().filter(|f| f.menu_at(m.x, m.y).is_some())
+        {
+            f.caret_for_menu(area, self.glyphs.scale, m.x, m.y);
+            view.request_frame();
+            return self.context_menu(view, m.x, m.y, m.modifiers);
+        }
         let Some(f) = &mut self.files else {
             return false;
         };
@@ -121,7 +132,11 @@ impl Viewer {
             }
             Outcome::Ask(text) => {
                 let id = f.id;
-                self.ask_agent(view, id, super::handing::Words { text, notes: None });
+                self.ask_agent(view, id, super::handing::Words { text, notes: None, files: None });
+            }
+            Outcome::Notes => {
+                let (id, connection, place) = (f.id, f.connection.clone(), f.notes_place());
+                self.send_notes(view, id, connection, place);
             }
             Outcome::Menu(under) => {
                 self.more_menu(view, under);

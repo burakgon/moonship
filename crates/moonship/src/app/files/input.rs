@@ -34,7 +34,7 @@ impl Files {
     pub fn typing(&self) -> bool {
         match &self.opening {
             Some(opening) => !opening.confirming,
-            None => self.dialog == Dialog::None && !self.previewing() && self.table.is_none(),
+            None => self.dialog == Dialog::None && (self.writing.is_some() || !self.previewing() && self.table.is_none()),
         }
     }
     /// Whether the keyboard moves through its preview, or its table.
@@ -292,6 +292,19 @@ impl Files {
         }
         None
     }
+    /// A press for a menu puts the caret where it is, unless lines are
+    /// chosen: what the menu does is done there.
+    pub fn caret_for_menu(&mut self, area: Rect, scale: f64, x: f64, y: f64) {
+        let b = Bounds::new(self, area, scale);
+        if self.big().is_some() || self.previewing() || self.table.is_some() || !b.code.contains(x, y) {
+            return;
+        }
+        if let Some(e) = self.current_mut().filter(|e| e.field.selection().is_none_or(|(a, z)| a == z)) {
+            e.locate(b, x, y, false, false, 1);
+            e.field.dragging = false;
+            e.gutter_drag = None;
+        }
+    }
     /// The link of its Markdown under the pointer.
     fn link_at(&self, x: f64, y: f64, b: Bounds) -> Option<String> {
         let preview = self.preview.as_ref().filter(|_| self.dialog == Dialog::None && self.outside.is_none())?;
@@ -455,6 +468,13 @@ impl Files {
             return self.seen_input(view, event, b, theme);
         }
         self.fit(b);
+        // The note being written has the keys, and the presses on it.
+        if self.writing.is_some()
+            && self.dialog == Dialog::None
+            && let Some(outcome) = self.writing_input(view, event, b, theme)
+        {
+            return outcome;
+        }
         if self.dialog != Dialog::None {
             let a = match event {
                 Event::Key(_) | Event::Mouse(_) | Event::Left => self.answer(event, scale),
@@ -517,6 +537,7 @@ impl Files {
                         Some(Command::FindAndReplace) => a = Some(OpenReplace),
                         Some(Command::BlameLine) => a = Some(Blame),
                         Some(Command::GoToSymbol) => a = Some(Outline),
+                        Some(Command::AddNote) => a = Some(AddNote),
                         Some(Command::NextChange) => a = Some(NextChange),
                         Some(Command::PreviousChange) => a = Some(PrevChange),
                         Some(Command::SelectAll) => self.select_all(),

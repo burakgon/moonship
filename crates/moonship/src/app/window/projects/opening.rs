@@ -668,11 +668,15 @@ impl Viewer {
                 self.project_actions.opening = Some(job);
                 return;
             }
+            let files = job.words.as_ref().and_then(|words| words.files.clone());
             let notes = job.words.and_then(|words| words.notes);
             if job.held.iter().any(Input::multiline_paste) {
                 self.paste_batch(view, self.focused, job.held, None);
                 if let Some(origin) = notes {
                     self.words_given(&origin);
+                }
+                if let Some(place) = files {
+                    crate::app::files::notes::given(&place);
                 }
             } else {
                 for input in job.held {
