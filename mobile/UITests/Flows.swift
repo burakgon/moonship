@@ -5849,6 +5849,8 @@ final class Flows: XCTestCase {
             sleep(2)
             button("keyboard").tap()
             sleep(1)
+            // A neutral prompt: no picture names this computer or its account.
+            app.typeText("PS1='$ '; clear\n")
             app.typeText("printf 'More notes\\n' >> README.md; printf 'one\\ntwo\\n' > notes.md\n")
             app.typeText("clear; seq 1 300; stty size\n")
             sleep(2)
@@ -5945,7 +5947,7 @@ final class Flows: XCTestCase {
         XCTAssertTrue(grid.waitForExistence(timeout: 20), app.debugDescription)
         let id = grid.identifier
         button("keyboard").tap()
-        app.typeText("clear; seq 1 300\n")
+        app.typeText("PS1='$ '; clear; seq 1 300\n")
         sleep(2)
         capture("Fold, terminal")
         sleep(2)
