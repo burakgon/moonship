@@ -505,11 +505,12 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     d.p.marks.push(Mark::Clip(Some(list)));
     d.clip = Some(list);
     let rule = d.px(0.5).max(1);
-    d.p.fill(Rect { y: list.y, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
     for row in &lines {
         at += d.px(row.gap);
         let rect = Rect { x: area.x + d.px(12. + row.indent), y: at, width: area.width - d.px(24. + row.indent), height: line };
-        if rect.y + rect.height > list.y && rect.y < list.y + list.height {
+        // Whole lines only: where the panel is drawn under the Terminals,
+        // nothing cuts a line in two at the rule or the foot.
+        if rect.y >= list.y && rect.y + rect.height <= list.y + list.height {
             if row.fold {
                 let mark = Rect { x: rect.x - d.px(12.), width: d.px(12.), ..rect };
                 d.p.text(mark, "↪", Style::Note, Align::Start, c.tertiary);
@@ -523,6 +524,8 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     }
     d.p.marks.push(Mark::Clip(None));
     d.clip = None;
+    // Over what scrolls under it.
+    d.p.fill(Rect { y: list.y, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
     if most > 0. {
         let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
         let at = list.y + (f64::from(list.height - height) * (work.scroll / most).clamp(0., 1.)) as i32;
