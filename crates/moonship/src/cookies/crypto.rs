@@ -154,13 +154,13 @@ impl Aes128 {
     pub fn encrypt(&self, block: &mut [u8; 16]) {
         let add = |block: &mut [u8; 16], key: &[u8; 16]| block.iter_mut().zip(key).for_each(|(b, k)| *b ^= k);
         add(block, &self.rounds[0]);
-        for round in 1..11 {
+        for (round, key) in self.rounds.iter().enumerate().skip(1) {
             block.iter_mut().for_each(|b| *b = SBOX[*b as usize]);
             shift(block, false);
             if round < 10 {
                 mix(block, [2, 3, 1, 1]);
             }
-            add(block, &self.rounds[round]);
+            add(block, key);
         }
     }
 

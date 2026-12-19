@@ -129,16 +129,32 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     app.ask(&format!("page title {number} Orbit · Flight control"));
     until(|| app.scene().contains(" front Orbit · Flight control\n"));
     app.click(&format!("button {key}.page-menu"));
-    // A blank page has nothing to open elsewhere.
+    // A blank page has nothing to open elsewhere. The stand-in browser
+    // keeps profiles as the Mac's does: the page is in Default.
     assert_eq!(
         app.menu(),
-        ["Point at an Element", "Mark Up Screenshot…", "Record Page", "Full Size", "Phone Size", "Tablet Size", "Developer Tools", "Put Beside Terminal"]
+        [
+            "Mark Up Screenshot…",
+            "Record Page",
+            "Full Size",
+            "Phone Size",
+            "Tablet Size",
+            "Developer Tools",
+            "Reload Without Cache",
+            "Find in Page…",
+            "Mute Page",
+            "Point at Elements",
+            "In Default",
+            "In Private",
+            "Browser Profiles…",
+            "Put Beside Terminal"
+        ]
     );
-    assert_eq!(ticked(&mut app), ["Full Size"]);
+    assert_eq!(ticked(&mut app), ["Full Size", "In Default"]);
     app.choose("Phone Size");
     assert!(done(&mut app).contains(&format!("perform {number} phone")));
     app.click(&format!("button {key}.page-menu"));
-    assert_eq!(ticked(&mut app), ["Phone Size"]);
+    assert_eq!(ticked(&mut app), ["Phone Size", "In Default"]);
     app.choose("Record Page");
     until(|| pages(&mut app)[0].2 == "tab recording |");
     app.click(&format!("button {key}.page-menu"));
@@ -148,7 +164,7 @@ fn the_pages_menu_has_what_the_drawing_has_and_what_can_be_stopped_while_it_can(
     until(|| pages(&mut app)[0].2.starts_with("beside 1"));
     // Its tab's menu now takes it back.
     app.right_click(&format!("header {key}"));
-    assert_eq!(app.menu(), ["Reload", "Copy Address", "Open in Default Browser", "Move to Its Own Tab", "Close"]);
+    assert_eq!(app.menu(), ["Reload", "Reload Without Cache", "Mute Page", "Copy Address", "Open in Default Browser", "Move to Its Own Tab", "Close"]);
     app.choose("Move to Its Own Tab");
     until(|| pages(&mut app)[0].2.starts_with("tab"));
     assert_eq!(tabs(&mut app).0, ["1".to_owned(), key.clone(), "2".into()]);
