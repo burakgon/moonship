@@ -205,6 +205,8 @@ impl Snapshot {
         let saved = super::setup::load();
         // What each project was last started with, and the computer.
         let started = super::started::load();
+        // What a person keeps of each project's actions.
+        let actions = super::actions::load();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -226,6 +228,8 @@ impl Snapshot {
                 // On the row of the project's own folder, as its setup.
                 if of.titles && !w.additional && checkout.as_ref().is_none_or(|(root, _)| *root == w.folder) {
                     flags += &started.row(&w.folder);
+                    // Since 0.29 its actions, its setup among them.
+                    flags += &super::actions::row(&w.folder, &actions, &saved);
                 }
                 w.json(ids, &flags, checkout.as_ref())
             }).collect();
@@ -250,6 +254,8 @@ impl Snapshot {
                 // Since 0.27 what was last started there, by the profile:
                 // that it says it at all tells that it notes starts.
                 whole += &started.computer();
+                // Since 0.29 a project's actions are listed and run.
+                whole += r#","actions":true"#;
             }
         }
         whole.push('}');

@@ -2309,6 +2309,10 @@ impl Core {
         // sees, named for them.
         let update = crate::versions::program_of(exe, argv).transpose().map_err(io::Error::other)?;
         let argv = update.as_ref().map_or(argv, |(argv, _)| &argv[..]);
+        // `action:test`: an action of the project the folder is in, in a
+        // Terminal named after it and known by the word.
+        let action = crate::projects::actions::program_of(exe, argv, cwd).transpose().map_err(io::Error::other)?;
+        let argv = action.as_ref().map_or(argv, |(argv, ..)| &argv[..]);
         let id = self.next_id;
         // A secret for its programs to sign how to resume them with; none
         // when Moonship runs as root, where the protocol hears no report.
@@ -2414,6 +2418,10 @@ impl Core {
         }
         if let Some((_, name)) = &update {
             let _ = self.layout.rename(id, name);
+        }
+        if let Some((_, name, word)) = action {
+            let _ = self.layout.rename(id, &name);
+            self.layout.set_program(id, word);
         }
         Ok(id)
     }

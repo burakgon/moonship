@@ -1,5 +1,6 @@
 //! Projects live on the computer that runs the Terminals. Callers provide
 //! a fresh connection already pinned to that computer's Keeper.
+pub(crate) mod actions;
 mod catalog;
 mod checkout;
 mod creation;
@@ -78,6 +79,18 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         show the command a new workspace of the
                                         project runs before its agent, or change it;
                                         --on COMMAND ticks it only if it is that one
+  actions FOLDER                        the project's actions, and what its files propose
+  actions FOLDER add NAME COMMAND [--icon ICON] [--key N] [--opens]
+          [--when made|deleting] [--shared]
+                                        keep an action: --shared in the repository's
+                                        .moonship/actions.json, else on this computer
+  actions FOLDER edit NAME [--name NAME] [--command COMMAND] [--icon ICON]
+          [--key N] [--opens|--no-opens] [--when made|deleting|never]
+          [--shared|--own]              change one, or move it
+  actions FOLDER remove NAME            take one away
+  actions FOLDER allow NAME | deny NAME let the repository's action run at its moment
+  actions FOLDER run NAME [--wait]      run one in a tab of the workspace in FOLDER;
+                                        --wait answers how it ended and its last lines
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
   files ID [KEY]                        the project's files, one to a line: in its
@@ -120,10 +133,11 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let absolute;
     let args = match args {
         // A folder named from here, as `add` takes it.
-        ["setup", folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+        [word @ ("setup" | "actions"), folder, rest @ ..] if !remote && !folder.starts_with('/') => {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-            let mut owned: Vec<&str> = vec!["setup", absolute.as_str()];
+            let absolute = absolute.trim_end_matches("/.");
+            let mut owned: Vec<&str> = vec![word, absolute];
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| println!("{text}"));
         }
@@ -192,6 +206,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             };
         }
     }
+    if let ["actions", folder, change @ ..] = args {
+        return actions_request(stream, route, folder, change);
+    }
     // Files go to another computer only from a person, never from a
     // program in one of the Terminals: checked here, before the first part.
     if matches!(args, ["upload" | "upload-part", ..]) {
@@ -236,6 +253,90 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return deletion::delete(stream, id, Some(key));
     }
     transact(&mut stream, route, args)
+}
+
+/// A project's actions: listed, changed and run on the computer that has
+/// its folder. Who asks is looked at here: a program in one of the
+/// Terminals may list, keep and run them, and set nothing that runs by
+/// itself; another computer is told so by the first word.
+fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &[&str]) -> Result<String, String> {
+    const BY_PROGRAM: &str = "by-program";
+    let (program, change) = match change {
+        [BY_PROGRAM, rest @ ..] => (true, rest),
+        rest => (false, rest),
+    };
+    let changes = !matches!(change, [] | ["run", ..]);
+    let person = !program
+        && (!changes
+            || route == Route::ServingBridge
+            || match route {
+                Route::Remote => crate::cli::local_connection(false).ok().flatten().is_none_or(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
+                _ => stream.try_clone().is_ok_and(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
+            });
+    if route == Route::Remote {
+        let mut words = vec!["actions", folder];
+        if changes && !person {
+            words.push(BY_PROGRAM);
+        }
+        words.extend_from_slice(change);
+        let timeout_long = matches!(change, ["run", _, "--wait"]);
+        return if timeout_long { send_waiting(&mut stream, &words) } else { transact(&mut stream, route, &words) };
+    }
+    let root = setup_root(folder)?;
+    match change {
+        [] => Ok(actions::answer(&root)),
+        ["run", name] => run_action(stream, folder, name, false),
+        ["run", name, "--wait"] => run_action(stream, folder, name, true),
+        change => actions::change(&root, change, person),
+    }
+}
+
+/// Runs action `name` of the project `folder` is in, in a Terminal tab of
+/// the workspace there, named after it; and with `wait`, answers how it
+/// ended and the end of what it said once it did.
+fn run_action(mut stream: UnixStream, folder: &str, name: &str, wait: bool) -> Result<String, String> {
+    let (listed, _) = actions::find(folder, name).ok_or_else(|| format!("This project has no action called {name}."))?;
+    let (_, _, env) = crate::cli::local_shell(&crate::settings::current());
+    let open = Request::Open { argv: vec![format!("{}{}", actions::WORD, listed.id)], cwd: folder.trim_end_matches('/').to_owned(), env };
+    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| UPDATE)?;
+    let id = match crate::cli::exchange(&mut stream, &open) {
+        Ok(Reply::Opened { id }) => id,
+        Ok(Reply::Failed { reason }) => return Err(reason),
+        _ => return Err(UPDATE.into()),
+    };
+    let named = format!(r#""terminal":{id},"name":{}"#, crate::json::quoted(&listed.action.name));
+    if !wait {
+        return Ok(format!(r#"{{"version":1,{named}}}"#));
+    }
+    stream.set_read_timeout(None).map_err(|_| UPDATE)?;
+    let status = match crate::cli::exchange(&mut stream, &Request::Wait { id }) {
+        Ok(Reply::Exited { status }) => status,
+        _ => return Err(format!("{} ran in Terminal {id}, which this computer no longer tells of.", listed.action.name)),
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| UPDATE)?;
+    let rows = match crate::cli::exchange(&mut stream, &Request::Read { id, history: true }) {
+        Ok(Reply::Screen { rows }) => rows,
+        _ => vec![],
+    };
+    let output = actions::tail(&rows, 60);
+    let exit = actions::exit_code(status).map_or_else(|| r#""stopped":true"#.to_owned(), |code| format!(r#""exit":{code}"#));
+    Ok(format!(r#"{{"version":1,{named},{exit},"output":{}}}"#, crate::json::quoted(&output)))
+}
+
+/// Sends a request whose answer comes when a program ends, however long
+/// that takes.
+fn send_waiting(stream: &mut UnixStream, args: &[&str]) -> Result<String, String> {
+    let request = Request::Projects(Call(args.iter().map(|s| (*s).to_owned()).collect()));
+    stream.set_nonblocking(false).map_err(|_| UPDATE)?;
+    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| UPDATE)?;
+    stream.set_read_timeout(None).map_err(|_| UPDATE)?;
+    wire::send(stream, &request.encode()).map_err(|_| CHECK)?;
+    let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| CHECK)?;
+    match Reply::decode(&frame) {
+        Some(Reply::Text { text }) => Ok(text),
+        Some(Reply::Failed { reason }) if reason.len() <= 512 && !reason.chars().any(char::is_control) => Err(reason),
+        _ => Err(CHECK.into()),
+    }
 }
 
 /// The main checkout of the project a folder on this computer is in.
