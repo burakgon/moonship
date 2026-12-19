@@ -34,14 +34,15 @@ const PAD: f64 = 7.;
 const MARK: f64 = 16.;
 const AFTER_MARK: f64 = 8.;
 const RING: f64 = 14.;
-const AFTER_NAME: f64 = 8.;
 const AFTER_RING: f64 = 6.;
-/// A window narrower than this, in points, has no chips at all.
-const LEAST: f64 = 520.;
 
-/// What the bar's start and the cup say.
-const USAGE: &str = "Usage";
+/// What the bar says before the account where no agent is in front, and
+/// at its end while the computer is kept awake.
+const NEW_WORK: &str = "New work starts with";
 const AWAKE: &str = "Kept awake";
+/// The air of the dot between two pieces at its end, and a limit's clock.
+const DOT: f64 = 14.;
+const CLOCK: f64 = 11.;
 
 /// How long what the window asked will do when it becomes the key window
 /// again, and how often it asks while it stays the key window.
@@ -50,9 +51,6 @@ pub const EVERY: Duration = Duration::from_secs(10 * 60);
 /// How often the window looks for the servers of the computer in front
 /// while it is the key window.
 pub const LOOK: Duration = Duration::from_secs(30);
-/// The cup's mark, and the air after it before its words.
-const CUP: f64 = 16.;
-const AFTER_CUP: f64 = 6.;
 
 /// What a profile of the computer in front has left, as a chip says it.
 #[derive(Debug, Clone, PartialEq)]
@@ -71,33 +69,12 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// What it has left, in the words every place says it in, short:
-    /// `12% left`, or `used up until 09:00`; when it starts anew is under
-    /// the pointer.
-    pub fn number(&self) -> String {
-        match new_tab::shown_window(&self.told) {
-            Some(window) => new_tab::left_short(window, super::agents::limits::now(), new_tab::offset()),
-            None => format!("{}% left", self.left),
-        }
-    }
-
     /// How the chip calls it: its own name, or its agent's where it has
     /// none, so that every chip says whose it is.
     pub fn called(&self) -> &str {
         if self.name.is_empty() { self.agent.title() } else { &self.name }
     }
 
-    /// Its name and what it has left, as the chip has them: `Work 12%
-    /// left`, `Claude Code 80% left`.
-    pub fn words(&self) -> String {
-        format!("{} {}", self.called(), self.number())
-    }
-
-    /// What is told of it under the pointer: the start card's row in words,
-    /// and every further window after it, each with when it starts anew.
-    pub fn tip(&self, now: u64, offset: i64) -> String {
-        format!("{}: {}", self.title, new_tab::tip_words(&self.told, now, offset))
-    }
 }
 
 /// The profiles each first of a reading, in their order: one that shares
@@ -120,43 +97,7 @@ pub fn plans(profiles: &[Profile], reading: impl Fn(&str) -> Option<Told>) -> Ve
         .collect()
 }
 
-/// The word the seam says a tone in.
-fn tone_word(tone: Tone) -> &'static str {
-    match tone {
-        Tone::Warning => "waiting",
-        Tone::Error => "failed",
-        Tone::Plain => "plain",
-    }
-}
 
-/// Which chips stand, in the plans' order, and which go into the last one,
-/// `+N`, in theirs: each is `widths` wide, `gap` from the next, and all
-/// that stand, with `+N` where there is one, fit in `room`. Those with most
-/// left go into `+N` first, of two alike the later one. `more` is how
-/// wide `+N` is for N. Where not even `+N` fits, nothing stands.
-pub fn fold(widths: &[i32], lefts: &[f32], room: i32, gap: i32, more: impl Fn(usize) -> i32) -> (Vec<usize>, Vec<usize>) {
-    let mut standing: Vec<usize> = (0..widths.len()).collect();
-    let mut order = standing.clone();
-    order.sort_by(|&a, &b| lefts[b].total_cmp(&lefts[a]).then(b.cmp(&a)));
-    let mut folded = Vec::new();
-    let wide = |standing: &[usize], folded: usize| {
-        let pieces = standing.len() + usize::from(folded > 0);
-        let chips: i32 = standing.iter().map(|&at| widths[at]).sum::<i32>() + if folded > 0 { more(folded) } else { 0 };
-        chips + gap * (pieces as i32 - 1).max(0)
-    };
-    for at in order {
-        if wide(&standing, folded.len()) <= room {
-            break;
-        }
-        standing.retain(|&one| one != at);
-        folded.push(at);
-    }
-    if wide(&standing, folded.len()) > room {
-        return (Vec::new(), Vec::new());
-    }
-    folded.sort_unstable();
-    (standing, folded)
-}
 
 /// What the bar shows, as the window last told it, and where.
 #[derive(Debug, Clone, PartialEq)]
@@ -166,13 +107,20 @@ pub struct Foot {
     /// The computer in front, and what its plans have left.
     computer: String,
     plans: Vec<Plan>,
+    /// The account the session in the tab in front spends, by its plan's
+    /// id, and whether that is the account new work starts with, as no
+    /// agent is in front (0.31).
+    front: Option<(String, bool)>,
+    /// Whether what is said is what was used rather than what is left, as
+    /// the card's Left / Used says.
+    pub used: bool,
     /// What Update All would bring there, each program as the tip says
     /// it: `Codex 0.178.0 → 0.179.0`.
     updates: Vec<String>,
     /// Its development servers, each its tool and port, as last looked.
     servers: Vec<(&'static str, u16)>,
-    /// While it is kept awake: whether it is this computer, whose cup has a
-    /// menu; another's is a sign only.
+    /// While it is kept awake: whether it is this computer, whose words
+    /// have a menu; another's are a sign only.
     awake: Option<bool>,
     /// How many notifications of the computer in front are unread.
     unread: u32,
@@ -181,21 +129,37 @@ pub struct Foot {
 
 impl Default for Foot {
     fn default() -> Self {
-        Foot { on: true, computer: String::new(), plans: Vec::new(), updates: Vec::new(), servers: Vec::new(), awake: None, unread: 0, laid: Laid::default() }
+        Foot { on: true, computer: String::new(), plans: Vec::new(), front: None, used: false, updates: Vec::new(), servers: Vec::new(), awake: None, unread: 0, laid: Laid::default() }
     }
+}
+
+/// How much of a limit the bar has room for: all of it, without when it
+/// resets, or the ring and the percent alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Room {
+    #[default]
+    All,
+    NoReset,
+    Bare,
 }
 
 /// Where its pieces are, in pixels.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Laid {
     pub bar: Rect,
-    /// The word Usage, before the chips, where there is one.
-    pub usage: Option<Rect>,
-    /// The chips that stand, by their place among the plans, and the last
-    /// one, with those that do not.
-    pub chips: Vec<(usize, Rect)>,
-    pub more: Option<(Rect, Vec<usize>)>,
-    /// At its end: how many updates, how many servers, and the cup.
+    /// "New work starts with", where no agent is in front.
+    pub new_work: Option<Rect>,
+    /// The account: its agent's tile and its name, the name where there is
+    /// room for it.
+    pub account: Option<Rect>,
+    pub named: bool,
+    /// Each limit of its plan, by its place among the windows, and how
+    /// much of it shows.
+    pub limits: Vec<(usize, Rect)>,
+    pub room: Room,
+    /// The account that can work, where the one in front is used up.
+    pub can_work: Option<(Rect, usize)>,
+    /// At its end: how many updates, how many servers, and kept awake.
     pub updates: Option<Rect>,
     pub servers: Option<Rect>,
     pub awake: Option<Rect>,
@@ -204,16 +168,102 @@ pub struct Laid {
 /// A piece of the bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Piece {
-    /// The word Usage.
-    Usage,
+    /// The account in front, or one of its limits: the card opens at it.
     Plan(usize),
-    More,
+    /// The account that can work, where the one in front is used up.
+    CanWork(usize),
     Updates,
     Servers,
     Awake,
 }
 
+/// How long until `at`, short, as AI Usage says it: "6d 1h", "2h 9m",
+/// "40m", "5d".
+pub fn until(at: u64, now: u64) -> String {
+    let left = at.saturating_sub(now);
+    let (days, hours, minutes) = (left / 86_400, left % 86_400 / 3600, left % 3600 / 60);
+    match (days, hours, minutes) {
+        (0, 0, minutes) => format!("{}m", minutes.max(1)),
+        (0, hours, 0) => format!("{hours}h"),
+        (0, hours, minutes) => format!("{hours}h {minutes}m"),
+        (days, 0, _) => format!("{days}d"),
+        (days, hours, _) => format!("{days}d {hours}h"),
+    }
+}
+
+/// When `at` is, whole: "Fri 26 Dec 22:00", by this computer's clock.
+pub fn full_when(at: u64) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]; // 1970-01-01 was a Thursday.
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    let local = at as i64 + crate::sys::utc_offset(at);
+    let day = local.div_euclid(86_400);
+    let minutes = local.rem_euclid(86_400) / 60;
+    let (_, month, date) = crate::crash::civil(day.max(0) as u64);
+    format!("{} {date} {} {:02}:{:02}", DAYS[day.rem_euclid(7) as usize], MONTHS[(month as usize).clamp(1, 12) - 1], minutes / 60, minutes % 60)
+}
+
+impl Plan {
+    /// The windows of its plan, in its plan's order; none where it told
+    /// none.
+    pub fn windows(&self) -> &[crate::usage::Window] {
+        match &self.told {
+            Told::Left(usage, _) => &usage.windows,
+            Told::Problem(_) => &[],
+        }
+    }
+
+    /// The plan's name as its agent calls it: "Max", "Pro".
+    pub fn plan_name(&self) -> &str {
+        match &self.told {
+            Told::Left(usage, _) => &usage.plan,
+            Told::Problem(_) => "",
+        }
+    }
+
+    /// The window that holds it back, used up: its plan's shown one where
+    /// nothing is left of it.
+    pub fn used_up(&self) -> Option<&crate::usage::Window> {
+        new_tab::shown_window(&self.told).filter(|window| window.used >= 100.0)
+    }
+}
+
+/// What a limit says in the bar: its percent, of what is left or of what
+/// was used.
+fn percent(window: &crate::usage::Window, used: bool) -> String {
+    if used { format!("{}%", window.used.ceil().min(100.0)) } else { format!("{}%", (100.0 - window.used).floor().max(0.0)) }
+}
+
+/// A limit under a tenth left: the one thing in amber.
+fn low(window: &crate::usage::Window) -> bool {
+    window.used < 100.0 && 100.0 - window.used < 10.0
+}
+
 impl Foot {
+    /// The account the session in front spends: its plan's id, and whether
+    /// it is the one new work starts with. Whether that changes the bar.
+    pub fn tell_front(&mut self, front: Option<(String, bool)>) -> bool {
+        std::mem::replace(&mut self.front, front.clone()) != front
+    }
+
+    /// The plan of the account in front, by its place among the plans.
+    pub fn front_plan(&self) -> Option<usize> {
+        let (id, _) = self.front.as_ref()?;
+        self.plans.iter().position(|plan| &plan.id == id)
+    }
+
+    /// Another account of the same agent that can work, where the one in
+    /// front is used up: the one with most left.
+    fn can_work(&self, front: usize) -> Option<usize> {
+        let plan = self.plans.get(front)?;
+        plan.used_up()?;
+        self.plans
+            .iter()
+            .enumerate()
+            .filter(|(at, other)| *at != front && other.agent == plan.agent && other.used_up().is_none() && !other.windows().is_empty())
+            .max_by(|(_, a), (_, b)| a.left.total_cmp(&b.left))
+            .map(|(at, _)| at)
+    }
+
     /// What the plans of the computer in front have left now: whether that
     /// changes what it shows.
     pub fn tell(&mut self, computer: &str, plans: Vec<Plan>) -> bool {
@@ -281,68 +331,112 @@ impl Foot {
         }
     }
 
-    /// Whether the cup is a button: this computer's, whose setting it
+    /// Whether kept awake is a button: this computer's, whose setting it
     /// changes.
     pub fn awake_here(&self) -> bool {
         self.awake == Some(true)
     }
 
+    /// What the account in front is called in the bar: its agent, and the
+    /// name of its profile where it has one.
+    fn account_words(plan: &Plan) -> (&'static str, &str) {
+        (plan.agent.title(), plan.name.as_str())
+    }
+
+    /// How wide a limit is, as much of it as `room` lets show.
+    fn limit_wide(&self, window: &crate::usage::Window, room: Room, now: u64, scale: f64) -> i32 {
+        let px = |n: f64| (n * scale).round() as i32;
+        let note = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+        let figure = |text: &str| (Style::Figure.wide(text) * scale).ceil() as i32;
+        let mut wide = px(RING + AFTER_RING);
+        if room < Room::Bare {
+            wide += note(&new_tab::window_name(window)) + px(6.);
+        }
+        wide += if window.used >= 100.0 { note("used up") } else { figure(&percent(window, self.used)) };
+        if room == Room::All && let Some(at) = window.resets {
+            wide += px(8. + CLOCK + 3.) + note(&until(at, now));
+        }
+        wide
+    }
+
     /// Lays it out along the bottom of a window `size` pixels, `scale` to a
-    /// point. The Sidebar's width no longer shapes it: nothing of the
-    /// Sidebar stands in it (0.30).
+    /// point: the account in front at its start, each of its limits, and at
+    /// its end the updates, the servers and kept awake (0.31).
     pub fn lay_out(&mut self, size: (usize, usize), scale: f64, _side: Option<i32>) {
         let px = |n: f64| (n * scale).round() as i32;
         let (width, height) = (size.0 as i32, size.1 as i32);
         let bar = Rect { x: 0, y: (height - px(HEIGHT)).max(0), width, height: px(HEIGHT).min(height) };
         let square = px(SQUARE);
         let y = bar.y + (bar.height - square) / 2;
-        let mut laid = Laid { bar, usage: None, chips: Vec::new(), more: None, updates: None, servers: None, awake: None };
+        let mut laid = Laid { bar, ..Laid::default() };
         let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
-        let number = |text: &str| (Style::Figure.wide(text) * scale).ceil() as i32;
-        let mut start = px(AIR);
+        let start = px(AIR);
         // From the window's edge back: kept awake, the servers, then the
-        // updates, each where it fits; the chips end the gap before them.
+        // updates, each where it fits, a dot between two.
         let mut end = width - px(AIR);
-        if self.awake.is_some() {
-            let words = px(CUP + AFTER_CUP) + wide(AWAKE);
-            if end - words >= start {
-                let cup = Rect { x: end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
-                laid.awake = Some(cup);
-                end = cup.x + px(PAD) - px(GAP);
-            }
+        let piece = |words: &str, end: &mut i32| {
+            let words = wide(words);
+            let r = Rect { x: *end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
+            *end = r.x + px(PAD) - px(DOT);
+            r
+        };
+        if self.awake.is_some() && end - wide(AWAKE) >= start {
+            laid.awake = Some(piece(AWAKE, &mut end));
         }
         if !self.servers.is_empty() && end - wide(&self.servers_word()) >= start {
-            let words = wide(&self.servers_word());
-            let servers = Rect { x: end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
-            laid.servers = Some(servers);
-            end = servers.x + px(PAD) - px(GAP);
+            laid.servers = Some(piece(&self.servers_word(), &mut end));
         }
         if !self.updates.is_empty() && end - wide(&self.updates_word()) >= start {
-            let words = wide(&self.updates_word());
-            let updates = Rect { x: end - words - px(PAD), y, width: words + px(2. * PAD), height: square };
-            laid.updates = Some(updates);
-            end = updates.x + px(PAD) - px(GAP);
+            laid.updates = Some(piece(&self.updates_word(), &mut end));
         }
-        if f64::from(width) >= LEAST * scale && !self.plans.is_empty() && end - wide(USAGE) - px(2. * PAD) >= start {
-            let usage = Rect { x: start - px(PAD), y, width: wide(USAGE) + px(2. * PAD), height: square };
-            laid.usage = Some(usage);
-            start = usage.x + usage.width - px(PAD) + px(GAP);
-        }
-        if laid.usage.is_some() {
-            let chip = |plan: &Plan| px(PAD + MARK + AFTER_MARK + RING + AFTER_RING + PAD) + wide(plan.called()) + px(AFTER_NAME) + number(&plan.number());
-            let more = |folded: usize| px(2. * PAD) + wide(&format!("+{folded}"));
-            let widths: Vec<i32> = self.plans.iter().map(chip).collect();
-            let lefts: Vec<f32> = self.plans.iter().map(|plan| plan.left).collect();
-            // From the first words to the last, the chips' own air outside.
-            let (from, to) = (start - px(PAD), end + px(PAD));
-            let (standing, folded) = fold(&widths, &lefts, to - from, px(GAP - 2. * PAD), more);
-            let mut x = from;
-            for at in standing {
-                laid.chips.push((at, Rect { x, y, width: widths[at], height: square }));
-                x += widths[at] + px(GAP - 2. * PAD);
+        let end = end + px(DOT) - px(GAP);
+        // The account in front, and as much of its limits as there is room
+        // for: when each resets goes first, then their names, then the
+        // account's own name.
+        if let Some(front) = self.front_plan() {
+            let plan = &self.plans[front];
+            let now = crate::core::seconds();
+            let new_work = self.front.as_ref().is_some_and(|(_, new)| *new);
+            let can_work = self.can_work(front);
+            let shown: Vec<usize> = match plan.used_up() {
+                // Used up: the limit that holds it back alone.
+                Some(binding) => plan.windows().iter().position(|window| window == binding).into_iter().collect(),
+                None => (0..plan.windows().len()).collect(),
+            };
+            let (agent, name) = Self::account_words(plan);
+            let lead = if new_work { wide(NEW_WORK) + px(8.) } else { 0 };
+            let tile = px(MARK + AFTER_MARK);
+            let named = |named: bool| tile + wide(agent) + if named && !name.is_empty() { px(6.) + wide(name) } else { 0 };
+            let other = can_work.map_or(0, |at| px(GAP) + wide(&format!("{} can work", self.plans[at].called())));
+            let limits = |room: Room| shown.iter().map(|&at| px(GAP) + self.limit_wide(&plan.windows()[at], room, now, scale)).sum::<i32>();
+            let fits = |named_too: bool, room: Room| start + lead + named(named_too) + limits(room) + other <= end;
+            let (named_too, room) = [(true, Room::All), (true, Room::NoReset), (true, Room::Bare), (false, Room::Bare)].into_iter().find(|&(n, r)| fits(n, r)).unwrap_or((false, Room::Bare));
+            let mut x = start;
+            if new_work {
+                laid.new_work = Some(Rect { x, y, width: wide(NEW_WORK), height: square });
+                x += lead;
             }
-            if !folded.is_empty() {
-                laid.more = Some((Rect { x, y, width: more(folded.len()), height: square }, folded));
+            let account = Rect { x: x - px(PAD), y, width: named(named_too) + px(2. * PAD), height: square };
+            laid.account = Some(account);
+            laid.named = named_too;
+            x = account.x + account.width - px(PAD);
+            laid.room = room;
+            for at in shown {
+                let window_wide = self.limit_wide(&plan.windows()[at], room, now, scale);
+                x += px(GAP);
+                let r = Rect { x: x - px(PAD), y, width: window_wide + px(2. * PAD), height: square };
+                if r.x + r.width - px(PAD) > end {
+                    break;
+                }
+                laid.limits.push((at, r));
+                x += window_wide;
+            }
+            if let Some(at) = can_work {
+                let words = format!("{} can work", self.plans[at].called());
+                let r = Rect { x: x + px(GAP) - px(PAD), y, width: wide(&words) + px(2. * PAD), height: square };
+                if r.x + r.width - px(PAD) <= end {
+                    laid.can_work = Some((r, at));
+                }
             }
         }
         self.laid = laid;
@@ -364,33 +458,45 @@ impl Foot {
         if !self.on || !laid.bar.contains(x, y) {
             return None;
         }
-        let chip = laid.chips.iter().find(|(_, r)| r.contains(x, y)).map(|&(at, _)| Piece::Plan(at));
-        let pieces = laid
-            .usage
-            .map(|r| (r, Piece::Usage))
-            .into_iter()
-            .chain(laid.more.as_ref().map(|(r, _)| (*r, Piece::More)))
-            .chain(laid.updates.map(|r| (r, Piece::Updates)))
-            .chain(laid.servers.map(|r| (r, Piece::Servers)))
-            .chain(laid.awake.map(|r| (r, Piece::Awake)));
-        chip.or_else(|| pieces.into_iter().find(|(r, _)| r.contains(x, y)).map(|(_, piece)| piece))
+        let front = self.front_plan();
+        let account = laid.account.iter().chain(laid.limits.iter().map(|(_, r)| r)).any(|r| r.contains(x, y));
+        if account && let Some(front) = front {
+            return Some(Piece::Plan(front));
+        }
+        if let Some((r, at)) = laid.can_work
+            && r.contains(x, y)
+        {
+            return Some(Piece::CanWork(at));
+        }
+        [(laid.updates, Piece::Updates), (laid.servers, Piece::Servers), (laid.awake, Piece::Awake)].into_iter().find_map(|(r, piece)| r.filter(|r| r.contains(x, y)).map(|_| piece))
     }
 
-    /// What is told of a chip under the pointer: the start card's row in
-    /// words; and of `+N`, that of each in it, a line each.
+    /// What is told of a piece under the pointer: of the account, its
+    /// plan and each limit with what is left and the day and hour it
+    /// resets.
     pub fn tip(&self, piece: Piece) -> Option<String> {
-        let (now, offset) = (new_tab::now(), new_tab::offset());
         match piece {
-            Piece::Plan(at) => Some(self.plans.get(at)?.tip(now, offset)),
-            Piece::More => {
-                let (_, folded) = self.laid.more.as_ref()?;
-                Some(folded.iter().filter_map(|&at| self.plans.get(at)).map(|plan| plan.tip(now, offset)).collect::<Vec<_>>().join("\n"))
+            Piece::Plan(at) => {
+                let plan = self.plans.get(at)?;
+                let (agent, name) = Self::account_words(plan);
+                let head = [agent, name, plan.plan_name()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                let limits = plan
+                    .windows()
+                    .iter()
+                    .map(|window| {
+                        let left = if window.used >= 100.0 { "used up".to_owned() } else if self.used { format!("{} used", percent(window, true)) } else { format!("{} left", percent(window, false)) };
+                        let resets = window.resets.map(|at| format!(" · resets {}", full_when(at))).unwrap_or_default();
+                        format!("{} {left}{resets}", new_tab::window_name(window))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                Some(format!("{head}\n{limits}\nPress for every account"))
             }
+            Piece::CanWork(at) => Some(format!("Ask whether to go on with {}", self.plans.get(at)?.title)),
             Piece::Updates => Some(self.updates_tip()),
             Piece::Servers => Some(self.servers.iter().map(|(tool, port)| format!("{tool} on {port}")).collect::<Vec<_>>().join(", ")),
             Piece::Awake if self.awake_here() => Some("Kept awake while agents work".into()),
             Piece::Awake => Some(format!("{} is kept awake while its agents work", self.computer)),
-            Piece::Usage => Some("What each plan has left, on the Agents page".into()),
         }
     }
 
@@ -403,79 +509,96 @@ impl Foot {
         let c = &theme.chrome;
         let laid = &self.laid;
         let mut p = Paint { marks, scale };
-        let quiet = |piece: Piece| if over == Some(piece) { c.label } else { c.secondary };
         let [r, g, b] = c.window;
         // The window's own colour, painted: nothing shows through it, and
         // the rule over it parts it from what is above.
         p.marks.push(super::card::filled(laid.bar, 0., scale, [r, g, b, 255]));
         p.marks.push(super::card::filled(Rect { height: p.px(1.).max(1), ..laid.bar }, 0., scale, c.edge));
-        if let Some(r) = laid.usage {
-            if over == Some(Piece::Usage) {
-                p.fill(r, 8., c.hover);
+        let note = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
+        if let (Some(front), Some(account)) = (self.front_plan(), laid.account) {
+            let plan = &self.plans[front];
+            let lit = over == Some(Piece::Plan(front));
+            if let Some(r) = laid.new_work {
+                p.text(r, NEW_WORK, Style::Note, Align::Start, c.tertiary);
             }
-            p.text(Rect { x: r.x + p.px(PAD), width: r.width - p.px(2. * PAD), ..r }, USAGE, Style::Note, Align::Start, if over == Some(Piece::Usage) { c.label } else { c.tertiary });
-        }
-        for &(at, r) in &laid.chips {
-            let Some(plan) = self.plans.get(at) else { continue };
-            let piece = Piece::Plan(at);
-            if over == Some(piece) {
-                p.fill(r, 8., c.hover);
-            }
-            let ink = quiet(piece);
-            let mut x = r.x + p.px(PAD);
-            let tile = Rect { x, y: r.y + (r.height - p.px(MARK)) / 2, width: p.px(MARK), height: p.px(MARK) };
+            let mut x = account.x + p.px(PAD);
+            let tile = Rect { x, y: account.y + (account.height - p.px(MARK)) / 2, width: p.px(MARK), height: p.px(MARK) };
             super::marks::tile(&mut p, tile, Some(plan.agent), theme);
             x += p.px(MARK + AFTER_MARK);
-            {
-                let wide = (Style::Note.wide(plan.called()) * scale).ceil() as i32;
-                p.text(Rect { x, width: wide + 1, ..r }, plan.called(), Style::Note, Align::Start, ink);
-                x += wide + p.px(AFTER_NAME);
+            let (agent, name) = Self::account_words(plan);
+            p.text(Rect { x, width: note(agent) + 1, ..account }, agent, Style::Note, Align::Start, c.label);
+            x += note(agent);
+            if laid.named && !name.is_empty() {
+                x += p.px(6.);
+                p.text(Rect { x, width: note(name) + 1, ..account }, name, Style::Note, Align::Start, c.tertiary);
             }
-            // A plan used up is no failure: in the waiting colour.
-            let tone = if plan.tone == Tone::Error { Tone::Warning } else { plan.tone };
-            let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
-            super::marks::ring(&mut p, ring, plan.left / 100., tone, theme);
-            x += p.px(RING + AFTER_RING);
-            let number = if tone == Tone::Plain { ink } else { new_tab::ink(tone, theme) };
-            p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Figure, Align::Start, number);
+            let now = crate::core::seconds();
+            for &(at, r) in &laid.limits {
+                let Some(window) = plan.windows().get(at) else { continue };
+                let mut x = r.x + p.px(PAD);
+                let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
+                let left = (100.0 - window.used).max(0.0) / 100.0;
+                let tone = if low(window) { Tone::Warning } else { Tone::Plain };
+                super::marks::ring(&mut p, ring, left, tone, theme);
+                x += p.px(RING + AFTER_RING);
+                if laid.room < Room::Bare {
+                    let name = new_tab::window_name(window);
+                    p.text(Rect { x, width: note(&name) + 1, ..r }, &name, Style::Note, Align::Start, if lit { c.label } else { c.secondary });
+                    x += note(&name) + p.px(6.);
+                }
+                let (words, style) = if window.used >= 100.0 { ("used up".to_owned(), Style::Note) } else { (percent(window, self.used), Style::Figure) };
+                let ink = if low(window) { new_tab::ink(Tone::Warning, theme) } else if window.used >= 100.0 { c.secondary } else { c.label };
+                let words_wide = (style.wide(&words) * scale).ceil() as i32;
+                p.text(Rect { x, width: words_wide + 1, ..r }, &words, style, Align::Start, ink);
+                x += words_wide;
+                if laid.room == Room::All && let Some(at) = window.resets {
+                    x += p.px(8.);
+                    let clock = Rect { x, y: r.y + (r.height - p.px(CLOCK)) / 2, width: p.px(CLOCK), height: p.px(CLOCK) };
+                    p.sized(clock, Icon::Clock, CLOCK, c.tertiary);
+                    x += p.px(CLOCK + 3.);
+                    let time = until(at, now);
+                    p.text(Rect { x, width: note(&time) + 1, ..r }, &time, Style::Note, Align::Start, c.tertiary);
+                }
+            }
+            if let Some((r, at)) = laid.can_work {
+                let lit = over == Some(Piece::CanWork(at));
+                if lit {
+                    p.fill(r, 8., c.hover);
+                }
+                let words = format!("{} can work", self.plans[at].called());
+                p.text(Rect { x: r.x + p.px(PAD), width: r.width - p.px(2. * PAD), ..r }, &words, Style::Note, Align::Start, if lit { c.label } else { c.secondary });
+            }
         }
-        if let Some((r, folded)) = &laid.more {
-            if over == Some(Piece::More) {
+        let quiet = |piece: Piece| if over == Some(piece) { c.label } else { c.tertiary };
+        let ends: Vec<(Rect, Piece, String)> = [(laid.updates, Piece::Updates, self.updates_word()), (laid.servers, Piece::Servers, self.servers_word()), (laid.awake, Piece::Awake, AWAKE.to_owned())]
+            .into_iter()
+            .filter_map(|(r, piece, words)| Some((r?, piece, words)))
+            .collect();
+        for (at, (r, piece, words)) in ends.iter().enumerate() {
+            let button = *piece != Piece::Awake || self.awake_here();
+            if over == Some(*piece) && button {
                 p.fill(*r, 8., c.hover);
             }
-            p.text(*r, &format!("+{}", folded.len()), Style::Note, Align::Center, quiet(Piece::More));
-        }
-        for (r, piece, words) in [(laid.updates, Piece::Updates, self.updates_word()), (laid.servers, Piece::Servers, self.servers_word())] {
-            let Some(r) = r else { continue };
-            if over == Some(piece) {
-                p.fill(r, 8., c.hover);
+            p.text(*r, words, Style::Note, Align::Center, quiet(*piece));
+            // A dot between two.
+            if at + 1 < ends.len() {
+                let dot = Rect { x: r.x + r.width - p.px(PAD), width: p.px(DOT) + 2 * p.px(PAD) - r.width.min(0), ..*r };
+                p.text(Rect { width: p.px(DOT), ..dot }, "·", Style::Note, Align::Center, c.tertiary);
             }
-            p.text(r, &words, Style::Note, Align::Center, quiet(piece));
-        }
-        if let Some(r) = laid.awake {
-            // Another computer's is a sign, which lights for nothing.
-            let lit = over == Some(Piece::Awake) && self.awake_here();
-            if lit {
-                p.fill(r, 8., c.hover);
-            }
-            let ink = if lit { c.label } else { c.secondary };
-            let cup = Rect { x: r.x + p.px(PAD), y: r.y + (r.height - p.px(CUP)) / 2, width: p.px(CUP), height: p.px(CUP) };
-            p.icon(cup, Icon::Cup, ink);
-            let x = cup.x + p.px(CUP + AFTER_CUP);
-            p.text(Rect { x, width: r.x + r.width - p.px(PAD) - x, ..r }, AWAKE, Style::Note, Align::Start, ink);
         }
     }
 
-    /// Where the chip of the plan at `at` stands, and `+N`.
-    pub fn chip(&self, at: usize) -> Option<Rect> {
-        self.laid.chips.iter().find(|(plan, _)| *plan == at).map(|(_, r)| *r)
-    }
+    /// Where the account in front stands: what the card opens over.
     pub fn more_chip(&self) -> Option<Rect> {
-        self.laid.more.as_ref().map(|(r, _)| *r)
+        self.laid.account.filter(|_| self.on)
     }
-    /// Every chip, `+N` too.
+    /// Where the plan at `at` stands: the account in front's.
+    pub fn chip(&self, at: usize) -> Option<Rect> {
+        self.laid.account.filter(|_| self.front_plan() == Some(at))
+    }
+    /// Every piece of the account, its limits too.
     pub fn chips(&self) -> Vec<Rect> {
-        self.laid.chips.iter().map(|(_, r)| *r).chain(self.more_chip()).collect()
+        self.laid.account.into_iter().chain(self.laid.limits.iter().map(|(_, r)| *r)).collect()
     }
     /// The id of the profile of the plan at `at`.
     pub fn plan_id(&self, at: usize) -> Option<String> {
@@ -487,7 +610,7 @@ impl Foot {
     }
 
     /// Where it is and what it says, a line each, as the window's tests
-    /// read it: Computers and Settings as the Sidebar's foot named them.
+    /// read it.
     pub fn describe(&self, out: &mut String) {
         use std::fmt::Write as _;
         if !self.on {
@@ -495,16 +618,21 @@ impl Foot {
         }
         let laid = &self.laid;
         let _ = writeln!(out, "foot bar {}", laid.bar);
-        if let Some(r) = laid.usage {
-            let _ = writeln!(out, "foot-usage usage {r} {USAGE}");
-        }
-        for &(at, r) in &laid.chips {
-            if let Some(plan) = self.plans.get(at) {
-                let _ = writeln!(out, "foot-plan {}.{} {r} {} {}", self.computer, plan.id, tone_word(plan.tone), plan.words());
+        if let (Some(front), Some(r)) = (self.front_plan(), laid.account) {
+            let plan = &self.plans[front];
+            let new_work = if laid.new_work.is_some() { " new-work" } else { "" };
+            let _ = writeln!(out, "foot-account {}.{} {r}{new_work} {}", self.computer, plan.id, plan.called());
+            let now = crate::core::seconds();
+            for &(at, r) in &laid.limits {
+                let Some(window) = plan.windows().get(at) else { continue };
+                let said = if window.used >= 100.0 { "used up".to_owned() } else { percent(window, self.used) };
+                let when = window.resets.filter(|_| laid.room == Room::All).map(|at| format!(" {}", until(at, now))).unwrap_or_default();
+                let tone = if low(window) { "low" } else { "plain" };
+                let _ = writeln!(out, "foot-limit {}.{}.{at} {r} {tone} {} {said}{when}", self.computer, plan.id, new_tab::window_name(window));
             }
-        }
-        if let Some((r, folded)) = &laid.more {
-            let _ = writeln!(out, "foot-more more {r} +{}", folded.len());
+            if let Some((r, at)) = laid.can_work {
+                let _ = writeln!(out, "foot-can-work {}.{} {r} {} can work", self.computer, self.plans[at].id, self.plans[at].called());
+            }
         }
         if let Some(r) = laid.updates {
             let _ = writeln!(out, "foot-updates updates {r} {} {}", self.updates.len(), self.updates_tip());
@@ -707,228 +835,93 @@ mod tests {
     }
 
     #[test]
-    fn a_chip_says_what_is_left_of_the_window_the_start_card_shows_in_its_tone() {
-        let profiles = [
-            profile("claude", Agent::Claude, ""),
-            profile("claude@work", Agent::Claude, "Work"),
-            profile("claude@away", Agent::Claude, "Away"),
-            profile("codex", Agent::Codex, ""),
-            profile("codex@spare", Agent::Codex, "Spare"),
-            profile("agy", Agent::Antigravity, ""),
-            profile("opencode", Agent::OpenCode, ""),
-        ];
-        let reading = |id: &str| match id {
-            "claude" => Some(left(&[(Kind::Week, "", 88.2), (Kind::Week, "Opus", 41.)], Some(0))),
-            "claude@work" => Some(left(&[(Kind::Week, "", 19.), (Kind::Week, "Opus", 41.)], Some(0))),
-            "claude@away" => Some(Told::Problem(crate::usage::Problem::SignedOut)),
-            "codex" => Some(left(&[(Kind::Week, "", 100.)], Some(0))),
-            // No window to show, and nothing read yet.
-            "codex@spare" => Some(left(&[(Kind::Week, "", 10.)], None)),
-            "agy" => Some(Told::Problem(crate::usage::Problem::Failed("Could not read it.".into()))),
-            _ => None,
-        };
-        let plans = plans(&profiles, reading);
-        let said: Vec<_> = plans.iter().map(|plan| (plan.id.as_str(), plan.words(), tone_word(plan.tone))).collect();
-        assert_eq!(said, [("claude", "Claude Code 11% left".into(), "waiting"), ("claude@work", "Work 81% left".into(), "plain"), ("codex", "Codex used up".into(), "failed")]);
-        // As its row on the start card says it, every window after it.
-        assert_eq!(plans[1].tip(0, 0), "Claude Code · Work: Week 81% left · Opus week 59% left");
-        assert_eq!(plans[2].tip(0, 0), "Codex: Week used up");
-        // When a window starts anew is told however much is left: once for
-        // windows that start anew together, each where they do not.
-        // Thursday 2026-12-17 12:00 UTC, in a zone three hours east.
-        let (now, east) = (1_797_508_800, 3 * 3600);
-        let window = |scope: &str, used: f32, resets: u64| Window { kind: Kind::Week, scope: scope.into(), used, resets: Some(now + resets * 3600), binds: false };
-        let told = |windows: Vec<Window>| Told::Left(Usage { plan: "Max".into(), windows }, Some(0));
-        let work = super::plans(&profiles[1..2], |_| Some(told(vec![window("", 19., 30), window("Opus", 41., 30)]))).remove(0);
-        assert_eq!(work.tip(now, east), "Claude Code · Work: Week 81% left · Opus week 59% left · resets Fri 21:00");
-        let apart = super::plans(&profiles[1..2], |_| Some(told(vec![window("", 19., 30), window("Opus", 41., 54)]))).remove(0);
-        assert_eq!(apart.tip(now, east), "Claude Code · Work: Week 81% left · resets Fri 21:00 · Opus week 59% left · resets Sat 21:00");
-        // At 25 left it is plain, under it the warning's.
-        let quarter = plans_of(left(&[(Kind::Week, "", 75.)], Some(0)));
-        let under = plans_of(left(&[(Kind::Week, "", 75.5)], Some(0)));
-        assert_eq!((quarter.number(), quarter.tone, under.number(), under.tone), ("25% left".into(), Tone::Plain, "24% left".into(), Tone::Warning));
-        // A whole window used is red, and a moment before it not yet.
-        let almost = plans_of(left(&[(Kind::Week, "", 99.5)], Some(0)));
-        assert_eq!((almost.number(), almost.tone), ("0% left".into(), Tone::Warning));
+    fn the_time_to_go_is_said_in_two_units_at_most_and_never_below_a_minute() {
+        let now = 1_797_508_800;
+        assert_eq!(until(now + 6 * 86400 + 3600 + 59, now), "6d 1h");
+        assert_eq!(until(now + 5 * 86400, now), "5d");
+        assert_eq!(until(now + 2 * 3600 + 9 * 60, now), "2h 9m");
+        assert_eq!(until(now + 40 * 60, now), "40m");
+        assert_eq!(until(now + 20, now), "1m");
+        assert_eq!(until(now - 20, now), "1m");
     }
 
     #[test]
-    fn a_reading_two_profiles_share_is_one_chip_named_by_the_profile_it_is_first_of() {
+    fn a_reading_two_profiles_share_is_one_plan_named_by_the_profile_it_is_first_of() {
         let of = |id: &str, name: &str, usage_of: &str| Profile { usage_of: usage_of.into(), ..profile(id, Agent::Claude, name) };
         let profiles = [of("claude", "", "claude"), of("claude@work", "Work", "claude@work"), of("claude@nightly", "Nightly", "claude@work"), of("claude@spare", "Spare", "claude")];
         let reading = |_: &str| Some(left(&[(Kind::Week, "", 40.)], Some(0)));
-        let ids = |plans: Vec<Plan>| plans.into_iter().map(|plan| (plan.words(), plan.id)).map(|(words, id)| (id, words)).collect::<Vec<_>>();
-        assert_eq!(ids(plans(&profiles, reading)), [("claude".into(), "Claude Code 60% left".into()), ("claude@work".into(), "Work 60% left".into())]);
+        let ids = |plans: Vec<Plan>| plans.into_iter().map(|plan| plan.id).collect::<Vec<_>>();
+        assert_eq!(ids(plans(&profiles, reading)), ["claude", "claude@work"]);
         // A computer of before tells no reading's first: each is its own,
         // as is one whose first is not among those told.
         let before = [of("claude", "", ""), of("claude@work", "Work", ""), of("claude@nightly", "Nightly", "claude@gone")];
         assert_eq!(ids(plans(&before, reading)).len(), 3);
     }
 
-    fn plans_of(told: Told) -> Plan {
-        plans(&[profile("claude", Agent::Claude, "")], |_| Some(told.clone())).remove(0)
-    }
-
     #[test]
-    fn chips_that_do_not_fit_go_into_the_last_one_those_with_most_left_first() {
-        let more = |n: usize| if n < 10 { 20 } else { 26 };
-        // All fit.
-        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 160, 5, more), (vec![0, 1, 2], vec![]));
-        // One goes, the one with most left, and +1 takes its place.
-        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 159, 5, more), (vec![0, 2], vec![1]));
-        // Two go; those that stand keep their order.
-        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 100, 5, more), (vec![0], vec![1, 2]));
-        // Of two alike, the later one first.
-        assert_eq!(fold(&[50, 50, 50], &[40., 10., 40.], 130, 5, more), (vec![0, 1], vec![2]));
-        // Nothing stands but +3, and where not even that fits, nothing.
-        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 30, 5, more), (vec![], vec![0, 1, 2]));
-        assert_eq!(fold(&[50, 50, 50], &[10., 80., 40.], 10, 5, more), (vec![], vec![]));
-        assert_eq!(fold(&[], &[], 0, 5, more), (vec![], vec![]));
-    }
-
-    #[test]
-    fn the_bar_says_usage_then_each_plan_in_words_and_holds_no_navigation() {
+    fn the_bar_shows_the_account_in_front_alone_and_lets_its_words_go_before_its_rings() {
         let mut foot = Foot::default();
-        let profiles: Vec<_> = (0..8).map(|n| profile(&format!("claude@{n}"), Agent::Claude, &format!("Account {n}"))).collect();
-        assert!(foot.tell("local", plans(&profiles, |id| Some(left(&[(Kind::Week, "", if id.ends_with('3') { 90. } else { 40. })], Some(0))))));
-        assert!(!foot.tell("local", foot.plans.clone()));
-        foot.lay_out((1000, 800), 1., Some(284));
+        let profiles = [profile("claude", Agent::Claude, ""), profile("claude@third", Agent::Claude, "third")];
+        let reading = |id: &str| Some(if id == "claude" { left(&[(Kind::Week, "", 100.), (Kind::Week, "Fable", 82.)], Some(0)) } else { left(&[(Kind::FiveHours, "", 62.), (Kind::Week, "", 30.), (Kind::Week, "Fable", 95.)], Some(1)) });
+        foot.tell("local", plans(&profiles, reading));
+        // Nothing in front: nothing of any account.
+        foot.lay_out((1400, 800), 1., Some(284));
+        assert!(foot.laid().account.is_none() && foot.laid().limits.is_empty());
+        assert!(foot.tell_front(Some(("claude@third".into(), false))));
+        assert!(!foot.tell_front(Some(("claude@third".into(), false))));
+        foot.lay_out((1400, 800), 1., Some(284));
         let laid = foot.laid().clone();
-        assert_eq!(laid.bar, Rect { x: 0, y: 770, width: 1000, height: 30 });
-        // The word Usage 12 points from the window's edge, whatever the
-        // Sidebar's width; the first chip's words 14 after it.
-        let usage = laid.usage.unwrap();
-        assert_eq!(usage.x + 7, 12);
-        let (first, second) = (laid.chips[0].1, laid.chips[1].1);
-        assert_eq!((first.x + 7 - (usage.x + usage.width - 7), second.x + 7 - (first.x + first.width - 7)), (14, 14));
-        assert_eq!(foot.plans[0].words(), "Account 0 60% left");
-        // Not all fit: the one with least left stands, and the last chip
-        // ends 12 points before the window's.
-        let (more, folded) = laid.more.clone().unwrap();
-        assert!(laid.chips.iter().any(|&(at, _)| at == 3) && !folded.contains(&3), "{laid:?}");
-        assert!(more.x + more.width - 7 <= 1000 - 12 && laid.chips.len() + folded.len() == 8);
-        assert_eq!(foot.at(f64::from(first.x + 2), 785.), Some(Piece::Plan(laid.chips[0].0)));
-        assert_eq!(foot.at(f64::from(more.x + 2), 785.), Some(Piece::More));
-        assert_eq!(foot.at(f64::from(usage.x + 2), 785.), Some(Piece::Usage));
-        assert_eq!(foot.at(20., 760.), None);
-        assert_eq!(foot.tip(Piece::More).unwrap().lines().count(), folded.len());
-        // The Sidebar put away changes nothing of it.
-        foot.lay_out((1000, 800), 1., None);
-        assert_eq!(foot.laid(), &laid);
-        // A narrow window has none; one that is off has nothing.
-        foot.lay_out((519, 800), 1., None);
-        assert!(foot.laid().chips.is_empty() && foot.laid().more.is_none() && foot.laid().usage.is_none());
-        foot.lay_out((1040, 1600), 2., None);
-        assert!(!foot.laid().chips.is_empty());
+        assert_eq!((laid.limits.len(), laid.named, laid.room, laid.new_work), (3, true, Room::All, None));
+        assert_eq!(foot.at(f64::from(laid.limits[1].1.x + 2), 785.), Some(Piece::Plan(1)));
+        assert_eq!(foot.at(f64::from(laid.account.unwrap().x + 2), 785.), Some(Piece::Plan(1)));
+        // The one under a tenth is said so.
+        let mut said = String::new();
+        foot.describe(&mut said);
+        assert!(said.contains(" low Fable week 5%"), "{said}");
+        // Narrower: the times go first, then the names; every ring stays.
+        let rooms: Vec<_> = (200..1400).rev().step_by(20).map(|width| {
+            foot.lay_out((width, 800), 1., None);
+            (foot.laid().room, foot.laid().limits.len())
+        }).collect();
+        let rank = |room: Room| match room { Room::All => 0, Room::NoReset => 1, Room::Bare => 2 };
+        assert!(rooms.windows(2).all(|two| rank(two[0].0) <= rank(two[1].0)) && rooms.iter().any(|seen| seen.0 == Room::Bare), "{rooms:?}");
+        // Down to a window of 400 points every ring stands.
+        assert!(rooms[..rooms.len() - 10].iter().all(|seen| seen.1 == 3), "{rooms:?}");
+        // The account in front used up: its binding limit alone, and the
+        // one of the same agent with most left can work.
+        foot.tell_front(Some(("claude".into(), false)));
+        foot.lay_out((1400, 800), 1., Some(284));
+        let laid = foot.laid().clone();
+        assert_eq!(laid.limits.len(), 1);
+        assert_eq!(laid.can_work.map(|(_, at)| at), Some(1));
+        assert_eq!(foot.at(f64::from(laid.can_work.unwrap().0.x + 2), 785.), Some(Piece::CanWork(1)));
+        // Off: nothing at all.
         foot.on = false;
-        assert_eq!(foot.at(20., 785.), None);
-        let mut said = String::new();
-        foot.describe(&mut said);
-        assert!(said.is_empty());
+        assert_eq!(foot.at(f64::from(laid.limits[0].1.x + 2), 785.), None);
     }
 
     #[test]
-    fn the_servers_and_the_cup_stand_at_the_bars_end_and_the_chips_end_before_them() {
+    fn the_servers_and_kept_awake_stand_at_the_bars_end_and_say_whose_they_are() {
         let mut foot = Foot::default();
-        let profiles: Vec<_> = (0..8).map(|n| profile(&format!("claude@{n}"), Agent::Claude, &format!("Account {n}"))).collect();
-        let readings = |id: &str| Some(left(&[(Kind::Week, "", if id.ends_with('3') { 90. } else { 40. })], Some(0)));
-        foot.tell("local", plans(&profiles, readings));
-        foot.lay_out((1000, 800), 1., Some(284));
-        let before = foot.laid().clone();
-        assert!(before.servers.is_none() && before.awake.is_none());
+        foot.tell("local", plans(&[profile("claude", Agent::Claude, "")], |_| Some(left(&[(Kind::Week, "", 40.)], Some(0)))));
+        foot.tell_front(Some(("claude".into(), true)));
         assert!(foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some(true)));
-        // A look under way keeps the number as it was.
         assert!(!foot.tell_end(None, Some(true)));
-        foot.lay_out((1000, 800), 1., Some(284));
+        assert!(foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]));
+        foot.lay_out((1400, 800), 1., Some(284));
         let laid = foot.laid().clone();
-        let (servers, cup) = (laid.servers.unwrap(), laid.awake.unwrap());
-        // Kept awake's words end 12 points before the window's edge, the
-        // servers' words 14 before its mark, and the last chip 14 before
-        // those.
-        assert_eq!(cup.x + cup.width - 7, 1000 - 12);
-        assert_eq!(servers.x + servers.width - 7, cup.x + 7 - 14);
-        let (last, _) = laid.more.clone().unwrap();
-        assert!(last.x + last.width - 7 <= servers.x + 7 - 14, "{laid:?}");
-        // Chips that say what is left in words fold sooner: never more stand.
-        assert!(laid.chips.len() <= before.chips.len());
-        assert_eq!(foot.at(f64::from(cup.x + 2), 785.), Some(Piece::Awake));
-        assert_eq!(foot.at(f64::from(servers.x + 2), 785.), Some(Piece::Servers));
+        let (updates, servers, awake) = (laid.updates.unwrap(), laid.servers.unwrap(), laid.awake.unwrap());
+        assert!(updates.x < servers.x && servers.x < awake.x && laid.new_work.is_some());
+        assert_eq!(foot.at(f64::from(awake.x + 2), 785.), Some(Piece::Awake));
         assert_eq!(foot.tip(Piece::Servers).unwrap(), "Vite on 5173, Python on 8000");
-        assert_eq!(foot.tip(Piece::Awake).unwrap(), "Kept awake while agents work");
-        let mut said = String::new();
-        foot.describe(&mut said);
-        assert!(said.contains(&format!("\nfoot-servers servers {servers} 2 servers\nfoot-awake awake {cup} button\n")), "{said}");
-        // Another computer in front: none of this one's servers, and its cup
-        // a sign that says whose it is.
+        assert_eq!(foot.tip(Piece::Updates).unwrap(), "Codex 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0");
+        assert_eq!(foot.updates_word(), "2 agents to update");
         foot.tell("studio", Vec::new());
-        assert!(foot.tell_end(None, Some(false)));
-        foot.lay_out((1000, 800), 1., Some(284));
-        assert!(foot.laid().servers.is_none() && !foot.awake_here());
-        assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is kept awake while its agents work");
-        assert!(foot.tell_end(Some(vec![("Node.js", 3000)]), Some(false)));
-        foot.lay_out((1000, 800), 1., Some(284));
-        let mut said = String::new();
-        foot.describe(&mut said);
-        assert!(said.contains(" 1 server\nfoot-awake awake ") && said.ends_with(" sign\n"), "{said}");
-        // Not kept awake: the servers stand at the end.
-        foot.tell_end(None, None);
-        foot.lay_out((1000, 800), 1., Some(284));
-        let laid = foot.laid();
-        assert!(laid.awake.is_none() && laid.servers.unwrap().x + laid.servers.unwrap().width - 7 == 1000 - 12);
-        // Where nothing fits, nothing stands.
         foot.tell_end(None, Some(false));
+        assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is kept awake while its agents work");
+        // Where nothing fits, nothing stands.
         foot.lay_out((60, 800), 1., None);
         assert!(foot.laid().servers.is_none() && foot.laid().awake.is_none());
-    }
-
-    #[test]
-    fn the_updates_stand_before_the_servers_and_go_before_them_as_the_window_narrows() {
-        let mut foot = Foot::default();
-        let profiles: Vec<_> = (0..3).map(|n| profile(&format!("claude@{n}"), Agent::Claude, &format!("Account {n}"))).collect();
-        foot.tell("local", plans(&profiles, |_| Some(left(&[(Kind::Week, "", 40.)], Some(0)))));
-        foot.tell_end(Some(vec![("Vite", 5173), ("Python", 8000)]), Some(true));
-        assert!(foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]));
-        assert!(!foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]));
-        foot.lay_out((1400, 800), 1., Some(284));
-        let laid = foot.laid().clone();
-        let (updates, servers) = (laid.updates.unwrap(), laid.servers.unwrap());
-        assert_eq!(foot.updates_word(), "2 agents to update");
-        // As far before the servers' words as those are before the cup, and
-        // the chips all standing before them.
-        assert_eq!(updates.x + updates.width - 7, servers.x + 7 - 14);
-        assert!(laid.more.is_none() && laid.chips.len() == 3);
-        let (_, chip) = laid.chips[2];
-        assert!(chip.x + chip.width - 7 <= updates.x + 7 - 14, "{laid:?}");
-        assert_eq!(foot.at(f64::from(updates.x + 2), 785.), Some(Piece::Updates));
-        assert_eq!(foot.tip(Piece::Updates).unwrap(), "Codex 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0");
-        let mut said = String::new();
-        foot.describe(&mut said);
-        assert!(said.contains(&format!("\nfoot-updates updates {updates} 2 Codex 0.178.0 → 0.179.0, Pi 1.9.0 → 1.10.0\nfoot-servers servers ")), "{said}");
-        // One says so, and more than three are cut.
-        foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into()]);
-        foot.lay_out((1400, 800), 1., Some(284));
-        assert!(said_of(&foot).contains(" 1 Codex 0.178.0 → 0.179.0\n"));
-        assert_eq!(foot.updates_word(), "1 agent to update");
-        let four: Vec<String> = ["A 1.0.0 → 1.0.1", "B 1.0.0 → 1.0.1", "C 1.0.0 → 1.0.1", "D 1.0.0 → 1.0.1"].map(String::from).to_vec();
-        foot.tell_updates(four);
-        assert_eq!(foot.tip(Piece::Updates).unwrap(), "A 1.0.0 → 1.0.1, B 1.0.0 → 1.0.1, C 1.0.0 → 1.0.1, …");
-        foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]);
-        // Narrower: the chips fold first, then the updates go, then the
-        // servers; kept awake stays last.
-        let widths = |foot: &mut Foot, width: usize| {
-            foot.lay_out((width, 800), 1., None);
-            let laid = foot.laid();
-            (laid.chips.len() + laid.more.as_ref().map_or(0, |_| 1), laid.updates.is_some(), laid.servers.is_some(), laid.awake.is_some())
-        };
-        let seen: Vec<_> = (60..1400).rev().step_by(10).map(|width| widths(&mut foot, width)).collect();
-        let (chips_gone, updates_gone, servers_gone) = (seen.iter().position(|s| s.0 == 0).unwrap(), seen.iter().position(|s| !s.1).unwrap(), seen.iter().position(|s| !s.2).unwrap());
-        assert!(chips_gone < updates_gone && updates_gone < servers_gone, "{seen:?}");
-        assert!(seen[..servers_gone].iter().all(|s| s.3), "{seen:?}");
-        assert!(seen[updates_gone..].iter().all(|s| !s.1) && seen[chips_gone..].iter().all(|s| s.0 == 0), "{seen:?}");
-        // None: nothing stands for it.
-        assert!(foot.tell_updates(Vec::new()));
-        foot.lay_out((1400, 800), 1., Some(284));
-        assert!(foot.laid().updates.is_none() && !said_of(&foot).contains("foot-updates"));
     }
 
     #[test]
@@ -986,12 +979,6 @@ mod tests {
         assert_eq!(updates.updating(), ["Claude Code"]);
         // Of another computer, nothing.
         assert!(updates.following("studio", |_| Some(true), at(10)).is_empty() && updates.followed("studio").is_empty());
-    }
-
-    fn said_of(foot: &Foot) -> String {
-        let mut said = String::new();
-        foot.describe(&mut said);
-        said
     }
 
     #[test]

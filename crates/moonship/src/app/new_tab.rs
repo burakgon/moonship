@@ -406,20 +406,27 @@ fn low(window: &crate::usage::Window) -> bool {
     (100.0 - window.used).floor() < 25.0
 }
 
-/// A window of a plan in words, the same in every place: its scope and
-/// kind, what is left, and where `resets`, when it starts anew:
-/// `Week 24% left · resets Sat 00:00`, `5 hours 97% left`.
-fn words_of(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
+/// What a window of a plan is called, the same in every place: "5 hours",
+/// "Week", "Fable week" (0.31: the bar says it beside its ring).
+pub fn window_name(window: &crate::usage::Window) -> String {
     let kind = match window.kind {
         Kind::FiveHours => "5 hours",
         Kind::Week => "week",
         Kind::Month => "month",
         Kind::Other => "limit",
     };
-    let name = match window.scope.as_str() {
+    match window.scope.as_str() {
         "" => format!("{}{}", kind[..1].to_uppercase(), &kind[1..]),
         scope => format!("{scope} {kind}"),
-    };
+    }
+}
+
+/// A window of a plan in words, the same in every place: its scope and
+/// kind, what is left, and where `resets`, when it starts anew:
+/// `Week 24% left · resets Sat 00:00`, `5 hours 97% left`.
+#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
+fn words_of(window: &crate::usage::Window, resets: bool, now: u64, offset: i64) -> (String, Tone) {
+    let name = window_name(window);
     let when = window.resets.filter(|_| resets).map(|at| format!(" · resets {}", crate::usage::when(at, now, offset))).unwrap_or_default();
     match left_of(window) {
         (_, Tone::Error) => (format!("{name} used up{when}"), Tone::Error),
@@ -453,6 +460,7 @@ pub fn left_words(window: &crate::usage::Window, now: u64, offset: i64) -> Strin
 
 /// The same, short, where there is no room for when: `19% left`, or
 /// `used up until 09:00`, which says when it is used up for.
+#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
 pub fn left_short(window: &crate::usage::Window, now: u64, offset: i64) -> String {
     match left_of(window) {
         (_, Tone::Error) => left_words(window, now, offset),
@@ -480,11 +488,13 @@ pub fn shown_window(told: &Told) -> Option<&crate::usage::Window> {
 /// it; where every one that says so starts anew at the same moment, and
 /// they stand together, it is said once, after the last of them:
 /// `Fable week 14% left · Week 24% left · resets Sat 00:00`.
+#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
 pub fn reading(usage: &Usage, show: Option<usize>, now: u64, offset: i64) -> Vec<(String, Tone)> {
     reading_as(usage, show, now, offset, low)
 }
 
 /// The same, saying when a window starts anew wherever `resets` says.
+#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
 fn reading_as(usage: &Usage, show: Option<usize>, now: u64, offset: i64, resets: fn(&crate::usage::Window) -> bool) -> Vec<(String, Tone)> {
     let first = show.and_then(|at| usage.windows.get(at));
     let rest = usage.windows.iter().enumerate().filter(|(at, _)| Some(*at) != show.filter(|_| first.is_some())).map(|(_, window)| window);
@@ -514,6 +524,7 @@ pub fn ink(tone: Tone, theme: &Theme) -> Rgb {
 
 /// What the options' head says of a profile's plan: its windows, or
 /// `signed out`.
+#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
 pub fn head_parts(told: &Told, now: u64, offset: i64) -> Vec<(String, Tone)> {
     match told {
         Told::Problem(Problem::SignedOut) => vec![("signed out".into(), Tone::Plain)],
@@ -525,6 +536,7 @@ pub fn head_parts(told: &Told, now: u64, offset: i64) -> Vec<(String, Tone)> {
 /// Every window of a plan in words, the shown one first, each saying when
 /// it starts anew, however much is left: what a chip of the bar at the
 /// bottom tells under the pointer.
+#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
 pub fn tip_words(told: &Told, now: u64, offset: i64) -> String {
     match told {
         Told::Left(usage, show) => reading_as(usage, *show, now, offset, |_| true).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · "),
@@ -533,6 +545,7 @@ pub fn tip_words(told: &Told, now: u64, offset: i64) -> String {
 }
 
 /// The same as words alone.
+#[allow(dead_code)] // The words of a plan as its chips said them; no chip says them since 0.31.
 pub fn head_words(told: &Told, now: u64, offset: i64) -> String {
     head_parts(told, now, offset).into_iter().map(|(words, _)| words).collect::<Vec<_>>().join(" · ")
 }

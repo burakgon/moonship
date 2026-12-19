@@ -28,6 +28,7 @@ mod agent_chosen;
 mod agents_card;
 mod tasks_page;
 mod middle;
+mod bar_account;
 mod pull_tabs;
 mod issues_page;
 mod pulls_page;
@@ -1609,7 +1610,7 @@ impl Viewer {
         let Event::Mouse(mouse) = event else { return false };
         matches!(mouse.kind, MouseKind::Down | MouseKind::Up)
             && mouse.button == 0
-            && self.bar.as_ref().and_then(|bar| bar.foot.at(mouse.x, mouse.y)).is_some_and(|piece| matches!(piece, Piece::Plan(_) | Piece::More))
+            && self.bar.as_ref().and_then(|bar| bar.foot.at(mouse.x, mouse.y)).is_some_and(|piece| matches!(piece, Piece::Plan(_)))
     }
 
     fn claim_size(&mut self) {
@@ -3657,6 +3658,8 @@ impl Viewer {
     fn draw(&mut self, view: View) {
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
+        // The bar shows the account of the session in front (0.31).
+        self.tend_front_account();
         // The card under a chat's name goes once another surface takes the
         // front: a page, a card, Settings, a file or a review (0.31).
         if self.has_dialog() {

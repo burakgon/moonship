@@ -1775,6 +1775,12 @@ impl Bar {
         self.lay_out_foot();
     }
 
+    /// Lays out the bar at the window's bottom anew, as what it shows
+    /// changed.
+    pub fn lay_out_foot_now(&mut self) {
+        self.lay_out_foot();
+    }
+
     /// Lays out the bar at the window's bottom: its first part as wide as
     /// the Sidebar while that stands beside the work.
     fn lay_out_foot(&mut self) {
@@ -2073,6 +2079,12 @@ impl Bar {
         let facts = self.facts.get(&id)?;
         let agent = crate::app::new_workspace::agent_title(facts.agent())?;
         Some(self.profile_title(id).unwrap_or(agent))
+    }
+
+    /// The profile a Terminal runs in, by its id, where its computer says
+    /// one (0.31: the bar shows that account).
+    pub fn profile_id(&self, id: u32) -> Option<&str> {
+        self.sidebar.profiles.iter().find(|(terminal, _)| *terminal == id).map(|(_, profile)| profile.as_str())
     }
 
     /// The title of the profile a Terminal runs in, where it is not the
