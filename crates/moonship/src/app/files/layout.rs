@@ -362,7 +362,7 @@ impl Files {
         if self.outside.is_none() {
             use crate::app::line_notes::head;
             let room = (end - head.x - p(260.)).max(0);
-            let (parts, start) = head::lay_out(&self.notes_head, end, middle(p(26.)), room, b.scale);
+            let (parts, start) = head::lay_out(&self.notes_head, end, middle(p(24.)) + p(12.), room, b.scale);
             let hover = match self.hover {
                 Some(NotesList) => Some(head::Part::List),
                 Some(NotesSend) => Some(head::Part::Send),

@@ -64,7 +64,7 @@ pub fn lay_out(shown: &Shown, end: i32, mid: i32, room: i32, scale: f64) -> (Vec
     if shown.unresolved + shown.resolved == 0 {
         return (Vec::new(), end);
     }
-    let high = px(26.);
+    let high = px(24.);
     let list = list_words(shown);
     let list_wide = look::select_wide(&list, scale);
     let more = px(26.);

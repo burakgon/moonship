@@ -37,7 +37,9 @@ impl Viewer {
     /// The list of notes under their button: those not resolved, and, on
     /// request, the resolved ones.
     fn notes_list(&mut self, view: View, place: PathBuf, under: Rect, resolved: bool) {
-        let notes = line_notes::with(&place, |book| book.notes.clone());
+        let mut notes = line_notes::with(&place, |book| book.notes.clone());
+        // By file and line, as they are read.
+        notes.sort_by(|a, b| (a.path(), a.span().0).cmp(&(b.path(), b.span().0)));
         let shown = self.files.as_deref().map(|f| f.notes_head.clone()).unwrap_or_default();
         let mut menu = Menu::new();
         menu.caption(&line_notes::head::caption(&shown));

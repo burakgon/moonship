@@ -70,7 +70,9 @@ impl Viewer {
         let main = self.main_workspace();
         let width = crate::app::look::toast_wide(&toast, self.glyphs.scale).min(main.width - px(24.)).max(0);
         let height = px(38.);
-        let area = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
+        // At the top of the middle, under the tabs: a chat's field, where the
+        // words went, stays in sight under it (0.31).
+        let area = Rect { x: main.x + (main.width - width) / 2, y: main.y + px(64.), width, height };
         let undo = (Style::Heading.wide("Undo") * self.glyphs.scale).ceil() as i32;
         let button = Rect { x: area.x + area.width - px(12.) - undo - px(6.), y: area.y, width: undo + px(12.), height: area.height };
         Some((area, button, words))

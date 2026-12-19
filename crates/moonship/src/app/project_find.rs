@@ -526,7 +526,9 @@ impl ProjectFind {
         let with = Rect { x, y, width: (inner - button_w - px(6.)).max(0), height: px(FIELD) };
         let replace_all = Rect { x: with.x + with.width + px(6.), y, width: button_w, height: px(FIELD) };
         let files = Rect { x, y: with.y + with.height + px(6.), width: inner, height: px(FIELD) };
-        let status = Rect { x, y: files.y + files.height + px(6.), width: inner, height: px(STATUS) };
+        // What is said under the fields, on as many rows as it needs.
+        let said = super::talk::text::wrap_words(&self.status().0, Style::Note, f64::from(inner - px(100.)).max(40.) / scale).len().max(1);
+        let status = Rect { x, y: files.y + files.height + px(6.), width: inner, height: px(STATUS) + px(17.) * (said as f64 - 1.).max(0.) as i32 };
         let list = Rect { x: area.x, y: status.y + status.height + px(4.), width: area.width, height: (area.y + area.height - status.y - status.height - px(4.)).max(0) };
         let rows = self.rows();
         let mut y = list.y;
@@ -637,7 +639,9 @@ impl ProjectFind {
             _ => Outcome::Stay,
         };
         if self.question() != before {
+            // Another search: what the last Replace did is said no more.
             self.undoes = false;
+            self.replaced = None;
             self.ask(view);
         }
         if matches!(event, Event::Key(key) if key.kind == Some(KeyKind::Down)) {
@@ -891,7 +895,11 @@ impl ProjectFind {
         let (status, bad) = self.status();
         let undo = self.undo_at(&form, scale);
         let status_r = undo.map_or(form.status, |u| Rect { width: u.x - form.status.x - p.px(6.), ..form.status });
-        p.text(status_r, &status, Style::Note, Align::Start, if bad { theme.status_label("error") } else { c.secondary });
+        let rows = super::talk::text::wrap_words(&status, Style::Note, f64::from(status_r.width).max(40.) / scale);
+        let step = if rows.len() > 1 { p.px(17.) } else { status_r.height };
+        for (n, row) in rows.iter().enumerate() {
+            p.text(Rect { y: status_r.y + n as i32 * step + if rows.len() > 1 { p.px(3.) } else { 0 }, height: step, ..status_r }, row, Style::Note, Align::Start, if bad { theme.status_label("error") } else { c.secondary });
+        }
         if let Some(u) = undo {
             p.text(u, "Undo", Style::Heading, Align::Center, the::link_ink(theme));
         }
