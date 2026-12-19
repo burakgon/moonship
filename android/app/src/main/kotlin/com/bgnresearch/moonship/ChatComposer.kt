@@ -445,7 +445,7 @@ private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue,
     if (rows.isEmpty()) return
     Column(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
         .background(ink.card).border(1.dp, ink.hairline, RoundedCornerShape(16.dp)).padding(vertical = 4.dp).testTag("chat-suggestions")) {
-        for ((value, about) in rows) Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(role = Role.Button) {
+        for ((value, about) in rows) Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = about != Slash.COMPUTER_ONLY, role = Role.Button) {
             // Moonship's own that takes nothing runs at once; the rest go into the field to go on.
             val own = if (at == null) Slash.ALL.firstOrNull { it.name == value } else null
             if (own != null && own.hint == null) return@clickable run(own, "")
@@ -456,10 +456,13 @@ private fun Suggestions(room: ChatRoom, session: Session, field: TextFieldValue,
         }.padding(horizontal = 14.dp).testTag("suggest-$value"), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (at != null) Glyph(G.FileText, tint = ink.quiet, size = 16.dp)
-            Text(if (at != null) value.substringAfterLast('/') else value, color = ink.text, fontSize = 15.sp, maxLines = 1,
+            // One the window has and the phone not yet stands dimmed, with where it is (0.31).
+            val elsewhere = about == Slash.COMPUTER_ONLY
+            Text(if (at != null) value.substringAfterLast('/') else value, color = if (elsewhere) ink.quiet else ink.text, fontSize = 15.sp, maxLines = 1,
                 fontFamily = if (at == null) FontFamily.Monospace else null)
             // An agent's own command comes with the engine's line, said by its table; a file's line is its folder.
-            Text(if (at == null) said(about) else about, color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(when { elsewhere -> t(R.string.slash_on_computer); at == null -> said(about); else -> about }, color = ink.quiet,
+                fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

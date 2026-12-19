@@ -46,6 +46,12 @@ internal class Slash(
         /** The agent's own the phone leaves out this round: the window has them as panels of its own. */
         val ELSEWHERE = setOf("/memory", "/permissions", "/agents", "/review")
 
+        /** What the window has and the phone not yet, listed dimmed with "On your computer" (0.31). */
+        val ON_COMPUTER = listOf("/drafts", "/memory", "/permissions", "/agents", "/review")
+
+        /** The line of one of [ON_COMPUTER] in what [offered] gives: the list draws it dimmed and pressing it does nothing. */
+        const val COMPUTER_ONLY = "\u0000computer"
+
         /** The command of Moonship's that [text] runs, with the words after it. */
         fun typed(text: String, agent: String, state: ChatState?): Pair<Slash, String>? {
             state ?: return null
@@ -67,7 +73,9 @@ internal class Slash(
                 if (name.length < 2 || name in ELSEWHERE || ours.any { it.first == name }) null
                 else Triple(name, command.optString("about"), null as Slash?)
             }.distinctBy { it.first }
-            val all = ours + theirs
+            val dimmed = ON_COMPUTER.filter { name -> ours.none { it.first == name } && theirs.none { it.first == name } }
+                .map { Triple(it, COMPUTER_ONLY, null as Slash?) }
+            val all = ours + theirs + dimmed
             fun bare(name: String) = name.trimStart('/').lowercase()
             val first = all.filter { bare(it.first).startsWith(lower) }
             val inside = if (lower.isEmpty()) emptyList() else all.filter { (name, about, _) ->
