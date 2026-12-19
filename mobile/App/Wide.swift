@@ -25,7 +25,13 @@ struct WideWorkspace: View {
             MainArea(host: host, titleAtLeadingEdge: false, wide: room, panel: $panel)
                 .clipShape(.rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
-            if panel && room, let terminal = host.selectedTerminal, host.profile.mode == .moonship {
+            if fleet.taskDraft.open && !book {
+                // A task's form in the third column, as drawn (0.31).
+                TaskFormSheet()
+                    .frame(width: min(420, max(320, width * 0.4)))
+                    .clipShape(.rect(cornerRadius: 12))
+                    .transition(.move(edge: .trailing))
+            } else if panel && room, let terminal = host.selectedTerminal, host.profile.mode == .moonship {
                 WidePanel(host: host, terminal: terminal)
                     .frame(width: min(360, max(300, width * 0.36)))
                     .transition(.move(edge: .trailing))
@@ -39,6 +45,10 @@ struct WideWorkspace: View {
         .padding(.leading, 8 + fold).padding(.trailing, 8).padding(.vertical, 8)
         .background(theme.backdrop)
         .animation(.snappy, value: panel)
+        .animation(.snappy, value: fleet.taskDraft.open)
+        .onAppear { fleet.formInColumn = !book }
+        .onChange(of: book) { _, book in fleet.formInColumn = !book }
+        .onDisappear { fleet.formInColumn = false }
     }
 }
 

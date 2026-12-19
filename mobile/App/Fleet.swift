@@ -110,6 +110,9 @@ final class Fleet {
     /// "New Tab" of the tabs' sheet: the strip opens its chooser once the
     /// sheet is away.
     var newTabRequested = false
+    /// A wide screen's work stands beside the list: a task's form opens in
+    /// its third column there, not as a card over everything (0.31).
+    var formInColumn = false
     var taskBooks = [UUID: TaskBook]()
     var pendingClose: DeferredClose?
     var panel: Panel? {

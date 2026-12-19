@@ -384,9 +384,10 @@ struct ScheduledTasksPage: View {
         ) {
             TaskFormSheet()
         }
-        .onChange(of: fleet.taskDraft.open) { _, open in forming = open }
+        // Beside the work on a wide screen (0.31): the third column holds the form.
+        .onChange(of: fleet.taskDraft.open) { _, open in forming = open && !fleet.formInColumn }
         .task {
-            guard fleet.taskDraft.open, !forming else { return }
+            guard fleet.taskDraft.open, !forming, !fleet.formInColumn else { return }
             try? await Task.sleep(for: .milliseconds(450))
             forming = fleet.taskDraft.open
         }
