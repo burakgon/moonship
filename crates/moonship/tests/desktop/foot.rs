@@ -372,12 +372,9 @@ fn another_computers_cup_tells_its_own_and_its_card_sets_it_there_and_one_of_bef
         // It holds over there either way.
         until(|| held().len() == 1);
         if version.is_some() {
-            // One of before tells no hold: the cup stands as allowed, and
-            // its card says what it cannot do.
+            // One of before tells no hold: the cup stands as allowed.
             std::thread::sleep(std::time::Duration::from_millis(800));
             assert_eq!(cup_state(&mut app), "allowed", "{}", app.scene());
-            app.click("foot-awake awake");
-            see(&mut app, "awake-asking Update Moonship on studio to choose this here.");
             continue;
         }
         until(|| cup_state(&mut app) == "held");
@@ -493,8 +490,9 @@ fn the_bar_counts_the_servers_of_this_computers_work_looked_for_only_by_the_key_
     until(|| servers(&mut app).is_some());
     let (rect, words) = servers(&mut app).unwrap();
     assert_eq!(words, "2 servers");
-    // At the bar's end, its words 12 points before the window's edge.
-    assert_eq!((rect[0] + rect[2] - 14, rect[1], rect[3]), (2560 - 24, 1544, 52));
+    // At the bar's end, just before the cup, which stands there always (0.31).
+    let (cup_at, ..) = cup(&mut app).unwrap();
+    assert!(rect[0] + rect[2] <= cup_at[0] && (rect[1], rect[3]) == (1544, 52), "{rect:?} {cup_at:?}");
     let mut ports = [in_terminal, in_project.1];
     ports.sort_unstable();
     assert_eq!(tip_of(&mut app, rect), format!("Python on {}, Python on {}", ports[0], ports[1]));

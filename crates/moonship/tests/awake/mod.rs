@@ -88,6 +88,7 @@ fn the_computer_is_kept_awake_while_an_agent_works_and_a_while_after_the_last_on
 #[test]
 fn always_holds_only_while_something_follows_the_core_or_an_agent_works_and_ends_after_the_last() {
     let (ms, held) = holding(2000);
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
     std::fs::write(ms.dir.join("config/settings"), "awake = always\n").unwrap();
     ms.ok(&["list"]);
     // Nothing follows and nothing works: no hold, also a while on.

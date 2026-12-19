@@ -1047,9 +1047,12 @@ mod tests {
         assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is kept awake now");
         foot.tell_end(None, Some((Cup::Never, false)));
         assert_eq!(foot.tip(Piece::Awake).unwrap(), "studio is never kept awake");
-        // Where nothing fits, nothing stands.
+        // Where nothing fits, nothing stands but the small cup, and then
+        // not even it.
         foot.lay_out((60, 800), 1., None);
-        assert!(foot.laid().servers.is_none() && foot.laid().awake.is_none());
+        assert!(foot.laid().servers.is_none());
+        foot.lay_out((20, 800), 1., None);
+        assert!(foot.laid().awake.is_none());
     }
 
     #[test]
