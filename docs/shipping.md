@@ -106,7 +106,9 @@ moonship projects push WORKSPACE KEY replace LEASE
 where the remote wants one, it says so and fetches nothing. It has 30
 seconds, or the number given, up to 180; one that takes longer says so,
 and the panel gives its next look twice the time. A look the remote did
-not answer stops the panel's own looks until a Fetch from the menu goes
+not answer, the second look in a row that took longer, one that had the
+whole 180 seconds, and a repository whose own settings name a program
+stop the panel's own looks, said once, until a Fetch from the menu goes
 through. The pull and
 update previews name the branch, where the commits come from (`from`),
 `incoming` and `outgoing` counts, `how` it goes (`fast-forward`, `merge`
@@ -120,7 +122,9 @@ pushed since is never lost; with the `LEASE` the question showed, a fetch
 since that moved the remote-tracking branch refuses it with "changed
 while you were asked". It replaces only a branch that was rewritten: the
 remote's tip was this branch's once, or each commit only the remote has is
-here again with the same patch.
+here again with the same patch; a merge only the remote has never is. Where
+someone pushed since this computer last looked, the remote refuses the
+push and the answer says that the remote branch moved.
 
 ## Conflicts
 
@@ -135,9 +139,11 @@ moonship projects refused WORKSPACE
 
 The previews of `continue`, `abort` and `resolve` name the operation and
 its files, and that of `continue` says in `hooks` whether going on runs the
-repository's hooks. Their key holds each file of the conflict as it is in
-the folder: a file resolved or written to after the preview refuses the
-key. `resolve` takes `ours` or `theirs` (that side's whole file, as
+repository's hooks and lists in `commands` what a rebase still runs between
+its commits (`git rebase --exec`). Their key holds each file of the
+conflict as it is in the folder, by size, times and file number, and what
+a rebase still has to do: a file resolved or written to after the preview,
+or a changed list of the rebase, refuses the key. `resolve` takes `ours` or `theirs` (that side's whole file, as
 Git's `checkout --ours` and `--theirs` name the sides), `keep` (the file as
 it is in the folder) or `delete`. `undo` puts a settled file back in
 conflict with the text it had just before, hand edits included, at any
@@ -160,9 +166,12 @@ moonship projects switch WORKSPACE KEY sound-effects keep
 moonship projects switch WORKSPACE KEY sound new carry
 ```
 
-A discard first keeps the changes in Git's stash as "Discarded from" the
+The discard preview lists in `files` each changed file with what a
+discard does to it (`kind` is `new`, `deleted` or `changed`). A discard
+first keeps the changes in Git's stash as "Discarded from" the
 workspace's name; its answer gives the stash, and `restore` brings it
-back. `amend` with `--` alone changes only the message; its preview says
+back. Both find and drop a stash entry by its commit, never by its place,
+so that an entry another program makes meanwhile is never taken. `amend` with `--` alone changes only the message; its preview says
 in `on` which remote branch has the commit already. `branches` lists the
 branches of the project's own folder, local and on its remotes, and in
 `held` those checked out in other folders, which a switch refuses.
@@ -173,7 +182,10 @@ entry it made, only that one and only on the branch it was made on;
 otherwise the files stay in the stash and the answer says so. A workspace
 with a folder of its own keeps its branch. `discard`, `restore`,
 `resolve`, `continue` and `abort` refuse a repository whose own settings
-name a program of their own, as commit and push do.
+name a program of their own, as commit, push, pull, update and switch do:
+a filter, a merge driver, a hook in its settings, a credential helper, an
+SSH, proxy or password program, a signing program, an HTTP setting, or
+a program for a remote's other end. No step goes into a submodule.
 
 ## Open or view a pull request
 
@@ -262,19 +274,22 @@ What it tells by itself goes only through `moonship chat send` to a
 Terminal that holds a chat, or an agent whose conversation Moonship
 follows, at that moment. Nothing is typed into a Terminal. Where there is
 no such agent, or the send is refused, nothing is sent: `untold` in the
-`pull-page` answer says why, the page shows it with **Tell the Agent**, and
+`pull-page` answer says why, the page shows it with **Hand to the Agent**, and
 `pull-ask WORKSPACE NUMBER news` gives the text for you to send. A send
 that runs out of time is not repeated, and `untold` says so.
 
 Comments are told by themselves only when GitHub names their writer the
 repository's owner, a member of its organization or a collaborator
-(`authorAssociation` `OWNER`, `MEMBER` or `COLLABORATOR`), or an app
-installed on it (an author of type `Bot`). Each is quoted with who wrote
-it. Comments by everyone else are counted in `outside` and go to the
-agent only through `pull-ask` with `review`, `thread` or `news`. Failed
-checks and conflicts are the repository's own and are told as they are.
-Control characters other than line breaks and tabs are dropped from every
-comment, review and check note as GitHub's answer is read. `pulls` lists what was seen of each workspace's pull
+(`authorAssociation` `OWNER`, `MEMBER` or `COLLABORATOR`), people and apps
+alike: an app installed on a repository may write what a stranger asked
+it to. Each is quoted with who wrote it. Comments by everyone else are
+counted in `outside` and go to the agent only through `pull-ask` with
+`review`, `thread` or `news`. Failed checks and conflicts are the
+repository's own and are told as they are. Control and format characters
+(Unicode's Cc and Cf, such as an escape or a turn of the writing's
+direction) other than line breaks and tabs are dropped from every comment,
+review and check note as GitHub's answer is read, and every other way of
+breaking a line becomes a line break, so that each line is quoted. `pulls` lists what was seen of each workspace's pull
 request: `number`, `state`, `checks`, `conflict`, `event`, `what` and
 `news`, the last thing that changed. The watcher looks only at
 workspaces with a terminal open, and the token stays with GitHub CLI.

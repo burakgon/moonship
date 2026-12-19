@@ -77,7 +77,26 @@ fn file(path: &Path, folder: &Path, kind: &str, about: &str) -> J {
     if let Some(text) = text {
         row.set("lines", text.lines().count());
     }
+    if let Some(to) = leads_out(path) {
+        row.set("link", to);
+    }
     row
+}
+
+/// Where a listed file leads, as a person reads it, when it is a link out
+/// of the folder it is listed from ("" for one that leads nowhere): such a
+/// file is shown as the link it is, and a press does not open it. None
+/// for a file, or a link within its folder.
+pub fn leads_out(path: &Path) -> Option<String> {
+    if !path.symlink_metadata().ok()?.file_type().is_symlink() {
+        return None;
+    }
+    let dir = path.parent().and_then(|dir| std::fs::canonicalize(dir).ok());
+    match std::fs::canonicalize(path) {
+        Ok(real) if dir.is_some_and(|dir| real.starts_with(dir)) => None,
+        Ok(real) => Some(homely(&real)),
+        Err(_) => Some(String::new()),
+    }
 }
 
 /// The agent's memory files for `folder`, in the order it reads them, and
@@ -172,44 +191,206 @@ pub fn remember(agent: &str, folder: &str, homes: &Homes, path: &str, line: &str
     if !known.arr("targets").iter().chain(known.arr("files")).any(|t| t.str("path") == Some(path)) {
         return Err("That is not one of the agent's memory files.".into());
     }
+    let listed: Vec<PathBuf> = known.arr("targets").iter().chain(known.arr("files")).filter_map(|t| t.str("path")).map(PathBuf::from).collect();
     let path = Path::new(path);
-    let before = match std::fs::metadata(path) {
-        Ok(meta) if meta.len() > MOST => return Err("That memory file is too large to add to here.".into()),
-        Ok(_) => std::fs::read_to_string(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?,
-        Err(_) => String::new(),
-    };
-    let mut after = before.clone();
-    if !after.is_empty() && !after.ends_with('\n') {
-        after.push('\n');
-    }
-    after.push_str(&format!("- {line}\n"));
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("Could not make {}: {e}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not make {}: {e}", homely(parent)))?;
     }
-    write_whole(path, &after)?;
+    let after = change_file(path, Path::new(folder), homes, &listed, |before| {
+        let mut after = before.to_owned();
+        if !after.is_empty() && !after.ends_with('\n') {
+            after.push('\n');
+        }
+        after.push_str(&format!("- {line}\n"));
+        Ok(after)
+    })?;
     Ok(J::obj().with("path", path.display().to_string()).with("line", after.lines().count()))
 }
 
-/// Writes `text` in place of `path`'s content, whole or not at all: a
-/// file beside it, then renamed over it, keeping its permissions.
-fn write_whole(path: &Path, text: &str) -> Result<(), String> {
-    use std::io::Write as _;
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let beside = path.with_file_name(format!(".{name}.moonship-{}", std::process::id()));
-    let mode = std::fs::metadata(path).ok().map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()));
-    let result = (|| {
-        let mut out = std::fs::File::create(&beside)?;
-        out.write_all(text.as_bytes())?;
-        out.sync_all()?;
-        if let Some(mode) = mode {
-            std::fs::set_permissions(&beside, std::os::unix::fs::PermissionsExt::from_mode(mode))?;
+/// The files being changed now, each by one change at a time.
+static CHANGING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static CHANGED: std::sync::Condvar = std::sync::Condvar::new();
+/// How long a change waits for another to the same file.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A file held for one change; let go when dropped.
+struct Held(PathBuf);
+
+impl Held {
+    fn of(path: &Path) -> Result<Held, String> {
+        let changing = CHANGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut changing, waited) = CHANGED.wait_timeout_while(changing, WAIT, |all| all.iter().any(|p| p == path)).unwrap_or_else(std::sync::PoisonError::into_inner);
+        if waited.timed_out() {
+            return Err(format!("Another change to {} is still being made. Try again.", homely(path)));
         }
-        std::fs::rename(&beside, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&beside);
+        changing.push(path.to_owned());
+        Ok(Held(path.to_owned()))
     }
-    result.map_err(|e| format!("Could not write {}: {e}", path.display()))
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut changing = CHANGING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        changing.retain(|p| *p != self.0);
+        CHANGED.notify_all();
+    }
+}
+
+/// The project a chat's folder is in: its repository, unless that is the
+/// home folder or one above it (a home kept in git), then the folder.
+fn project(folder: &Path) -> PathBuf {
+    let homes: Vec<PathBuf> = home().into_iter().flat_map(|h| [std::fs::canonicalize(&h).ok(), Some(h)]).flatten().collect();
+    let above = |top: &PathBuf| [Some(top.to_owned()), std::fs::canonicalize(top).ok()].into_iter().flatten().any(|top| homes.iter().any(|h| h.starts_with(&top)));
+    repository(folder).filter(|top| !above(top)).unwrap_or_else(|| folder.to_owned())
+}
+
+/// The file a change to `path` is written to: where it really is, the file
+/// a link leads to, so that the link stays a link. Where the path is in an
+/// agent's own folder, it is the person's (a dotfiles folder links there);
+/// where it is in the project, the file must really be in the project too,
+/// whether a link leads there or a folder on its way; above the project,
+/// within the project its link is in. Or it is a file the panel lists
+/// (`listed`). A link that leads nowhere is not made into a file, and a file
+/// this user may not write is not changed.
+fn target(path: &Path, folder: &Path, homes: &Homes, listed: &[PathBuf]) -> Result<PathBuf, String> {
+    let shown = homely(path);
+    let canonical = |p: &Path| std::fs::canonicalize(p).ok();
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return Err(format!("{shown} is not a file, so it was not changed.")) };
+    let at = canonical(parent).ok_or_else(|| format!("Could not find the folder of {shown}, so it was not changed."))?;
+    let (real, there) = match path.symlink_metadata() {
+        // Made where its folder really is.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (at.join(name), false),
+        Err(e) => return Err(format!("Could not read {shown}: {e}")),
+        Ok(meta) if meta.file_type().is_symlink() => (std::fs::canonicalize(path).map_err(|_| format!("{shown} is a link to a file that is not there, so it was not changed."))?, true),
+        Ok(_) => (canonical(path).ok_or_else(|| format!("Could not read {shown}."))?, true),
+    };
+    let top = project(folder);
+    let own = [&homes.claude, &homes.codex].into_iter().flatten().any(|h| path.starts_with(h));
+    let within = own
+        || if path.starts_with(&top) {
+            canonical(&top).is_some_and(|top| real.starts_with(top))
+        } else {
+            real.starts_with(project(&at))
+        };
+    let regular = |p: &&PathBuf| p.as_path() != path && p.symlink_metadata().is_ok_and(|m| m.is_file());
+    let named = listed.iter().filter(regular).filter_map(|p| canonical(p)).any(|p| p == real);
+    if !(within || named) {
+        let how = if path.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) { "is a link to" } else { "is in a linked folder that leads to" };
+        return Err(format!("{shown} {how} {}, outside the project, so it was not changed.", homely(&real)));
+    }
+    if !there {
+        return Ok(real);
+    }
+    let meta = std::fs::metadata(&real).map_err(|e| format!("Could not read {}: {e}", homely(&real)))?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a file, so it was not changed.", homely(&real)));
+    }
+    // What this user may do, not what the mode says its owner may.
+    if !crate::sys::writable(&real) {
+        return Err(format!("{} is read-only, so it was not changed.", homely(&real)));
+    }
+    Ok(real)
+}
+
+/// How long a file a change was written to may wait beside its file
+/// before it is taken for one a change left behind.
+const LEFT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Deletes what changes left beside `real` (`.<name>.moonship-<pid>-<n>`)
+/// where their program has ended, or long ago.
+fn sweep(real: &Path, name: &str) {
+    let (Some(dir), prefix) = (real.parent(), format!(".{name}.moonship-")) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten().take(10_000) {
+        let file = entry.file_name();
+        let Some(rest) = file.to_str().and_then(|f| f.strip_prefix(&prefix)) else { continue };
+        let Some(pid) = rest.split_once('-').and_then(|(pid, n)| n.parse::<u64>().ok().and(pid.parse::<crate::sys::Pid>().ok())) else { continue };
+        let ended = pid <= 0 || matches!(crate::sys::signal_process(pid, 0), Err(e) if e.raw_os_error() == Some(3));
+        let old = entry.metadata().ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > LEFT);
+        if (ended || old) && entry.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// What the file at `path` holds now; none where it is not.
+fn now_in(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Could not read {}: {e}", homely(path))),
+        Ok(meta) if meta.len() > MOST => return Err(format!("{} is too large to change here.", homely(path))),
+        Ok(_) => {}
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Could not read {}: {e}", homely(path))),
+    }
+}
+
+/// Changes the file at `path` whole or not at all, where `target` says:
+/// `change` makes its new text from the text it holds now ("" where there
+/// is none yet). One change to a file at a time here; and should another
+/// program change it meanwhile, it is read and changed again, so that
+/// neither change is lost. Its new text.
+fn change_file(path: &Path, folder: &Path, homes: &Homes, listed: &[PathBuf], change: impl Fn(&str) -> Result<String, String>) -> Result<String, String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let real = target(path, folder, homes, listed)?;
+    let _held = Held::of(&real)?;
+    let name = real.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_owned();
+    sweep(&real, &name);
+    for _ in 0..3 {
+        let before = now_in(&real)?;
+        let text = std::str::from_utf8(before.as_deref().unwrap_or_default()).map_err(|_| format!("{} is not text, so it was not changed.", homely(&real)))?;
+        let after = change(text)?;
+        // A file of more than one name (CLAUDE.md and AGENTS.md as one) is
+        // written where it is: one put in its place would part the names.
+        if std::fs::metadata(&real).is_ok_and(|m| std::os::unix::fs::MetadataExt::nlink(&m) > 1) {
+            if now_in(&real)? != before {
+                continue;
+            }
+            let mut out = std::fs::OpenOptions::new().write(true).open(&real).map_err(|e| format!("Could not write {}: {e}", homely(&real)))?;
+            out.write_all(after.as_bytes()).and_then(|()| out.set_len(after.len() as u64)).and_then(|()| out.sync_all()).map_err(|e| format!("Could not write {}: {e}", homely(&real)))?;
+            return Ok(after);
+        }
+        let mode = std::fs::metadata(&real).ok().map(|m| m.permissions().mode() & 0o7777);
+        // A name of its own, never one another write has.
+        let (beside, mut out) = (0..100)
+            .find_map(|_| {
+                let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let beside = real.with_file_name(format!(".{name}.moonship-{}-{n}", std::process::id()));
+                match std::fs::OpenOptions::new().write(true).create_new(true).mode(mode.unwrap_or(0o666)).open(&beside) {
+                    Ok(out) => Some(Ok((beside, out))),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+                    Err(e) => Some(Err(e)),
+                }
+            })
+            .unwrap_or_else(|| Err(std::io::ErrorKind::AlreadyExists.into()))
+            .map_err(|e| format!("Could not write {}: {e}", homely(&real)))?;
+        let written = out.write_all(after.as_bytes()).and_then(|()| out.sync_all()).and_then(|()| match mode {
+            Some(mode) => std::fs::set_permissions(&beside, std::fs::Permissions::from_mode(mode)),
+            None => Ok(()),
+        });
+        drop(out);
+        // Changed by another program since it was read: read again.
+        let same = written.is_ok() && now_in(&real).is_ok_and(|now| now == before);
+        let result = match written {
+            Ok(()) if same => std::fs::rename(&beside, &real),
+            Ok(()) => {
+                let _ = std::fs::remove_file(&beside);
+                continue;
+            }
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&beside);
+            return Err(format!("Could not write {}: {e}", homely(&real)));
+        }
+        return Ok(after);
+    }
+    Err(format!("{} kept changing while Moonship changed it, so it was not changed. Try again.", homely(&real)))
 }
 
 /// The front matter of a Markdown file: `name: value` lines between the
@@ -278,6 +459,9 @@ pub fn agents(agent: &str, folder: &str, homes: &Homes, told: &[J]) -> Result<J,
             if let Some(tools) = field(&fields, "tools") {
                 row.set("tools", tools);
             }
+            if let Some(to) = leads_out(&path) {
+                row.set("link", to);
+            }
             rows.push(row);
         }
     }
@@ -345,7 +529,7 @@ pub fn rules(agent: &str, folder: &str, homes: &Homes) -> Result<J, String> {
                 let Some(text) = read(&path) else { continue };
                 files.push(J::obj().with("path", path.display().to_string()).with("shown", shown(&path, folder)).with("kind", kind));
                 let Some(settings) = J::parse(&text) else {
-                    rows.push(J::obj().with("rule", "").with("list", "unread").with("file", path.display().to_string()).with("shown", shown(&path, folder)).with("where", place).with("fixed", true));
+                    rows.push(J::obj().with("rule", "").with("list", "unread").with("file", path.display().to_string()).with("shown", shown(&path, folder)).with("where", place).with("fixed", true).with("why", "Not strict JSON"));
                     continue;
                 };
                 let permissions = settings.get("permissions").cloned().unwrap_or_default();
@@ -375,8 +559,13 @@ pub fn rules(agent: &str, folder: &str, homes: &Homes) -> Result<J, String> {
                 let Some(text) = read(&path) else { continue };
                 files.push(J::obj().with("path", path.display().to_string()).with("shown", shown(&path, folder)).with("kind", "user"));
                 for line in text.lines() {
-                    let Some((words, list)) = prefix_rule(line) else { continue };
-                    rows.push(J::obj().with("rule", words).with("list", list).with("file", path.display().to_string()).with("shown", shown(&path, folder)).with("where", "Yours, in every project").with("line", line.trim()));
+                    let row = match prefix_rule(line) {
+                        None => continue,
+                        Some(Ok((words, list))) => J::obj().with("rule", words).with("list", list),
+                        // Listed as it is written, and never changed here.
+                        Some(Err(())) => J::obj().with("rule", line.trim()).with("list", "unread").with("fixed", true).with("why", "A rule Moonship cannot read whole"),
+                    };
+                    rows.push(row.with("file", path.display().to_string()).with("shown", shown(&path, folder)).with("where", "Yours, in every project").with("line", line.trim()));
                 }
             }
         }
@@ -386,37 +575,102 @@ pub fn rules(agent: &str, folder: &str, homes: &Homes) -> Result<J, String> {
 }
 
 /// A line of Codex's rules, `prefix_rule(pattern=["npm", "test"],
-/// decision="allow")`: the command's words and the list it is in.
-fn prefix_rule(line: &str) -> Option<(String, &'static str)> {
-    let rest = line.trim().strip_prefix("prefix_rule(")?;
-    let pattern = rest.split_once("pattern")?.1.trim_start().strip_prefix('=')?.trim_start().strip_prefix('[')?;
-    let end = pattern.find(']')?;
-    let words: Vec<String> = pattern[..end].split(',').map(|w| w.trim().trim_matches('"').trim_matches('\'').to_owned()).filter(|w| !w.is_empty()).collect();
-    if words.is_empty() {
-        return None;
+/// decision="allow")`: the command's words and the list it is in; `Err`
+/// for a rule this cannot read whole (more than one on a line, a pattern
+/// of alternatives, a decision Codex does not know), which is never
+/// changed here; none for a line that is no rule.
+fn prefix_rule(line: &str) -> Option<Result<(String, &'static str), ()>> {
+    let call = line.trim().strip_prefix("prefix_rule(")?;
+    if call.contains("prefix_rule(") {
+        return Some(Err(()));
     }
-    let decision = rest.split_once("decision").map(|(_, d)| d.trim_start().trim_start_matches('=').trim_start().trim_start_matches(['"', '\'']));
-    let list = match decision {
-        Some(d) if d.starts_with("forbidden") => "deny",
-        Some(d) if d.starts_with("prompt") => "ask",
-        _ => "allow",
+    let read = || -> Option<(String, &'static str)> {
+        // Its words, each in quotes, to the bracket that closes the list.
+        let mut rest = named(call, "pattern")?.strip_prefix('[')?;
+        let mut words = Vec::new();
+        loop {
+            rest = rest.trim_start();
+            if let Some(after) = rest.strip_prefix(']') {
+                rest = after;
+                break;
+            }
+            if !words.is_empty() {
+                rest = rest.strip_prefix(',')?.trim_start();
+            }
+            let (word, after) = quoted(rest)?;
+            words.push(word.to_owned());
+            rest = after;
+        }
+        if words.is_empty() {
+            return None;
+        }
+        // The decision is one of the call's arguments after its pattern.
+        let list = match named(rest, "decision").map(quoted) {
+            None => "allow",
+            Some(Some(("allow", _))) => "allow",
+            Some(Some(("prompt", _))) => "ask",
+            Some(Some(("forbidden", _))) => "deny",
+            Some(_) => return None,
+        };
+        Some((words.join(" "), list))
     };
-    Some((words.join(" "), list))
+    Some(read().ok_or(()))
+}
+
+/// What follows `name =` among a call's arguments `text`, looked for
+/// outside their strings.
+fn named<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let (mut quote, mut escaped, mut before) = (None, false, ',');
+    for (at, c) in text.char_indices() {
+        match quote {
+            Some(q) => {
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if !(before.is_alphanumeric() || before == '_') => {
+                if let Some(value) = text.get(at..).and_then(|rest| rest.strip_prefix(name)).map(str::trim_start).and_then(|rest| rest.strip_prefix('=')) {
+                    return Some(value.trim_start());
+                }
+            }
+            None => {}
+        }
+        before = c;
+    }
+    None
+}
+
+/// A string in quotes at the start of `text`, with no escape in it, and
+/// what follows it.
+fn quoted(text: &str) -> Option<(&str, &str)> {
+    let q = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let body = text.get(1..)?;
+    let end = body.find(q)?;
+    let word = body.get(..end)?;
+    (!word.contains('\\')).then_some(())?;
+    Some((word, body.get(end + 1..)?))
 }
 
 /// Takes rule `rule` out of list `list` of file `file`, which must be one
-/// of the agent's for `folder` that Moonship may change; the rest of the
-/// file stays as it was. A file that cannot be read whole is not touched.
+/// of the agent's for `folder` that Moonship may change; every other byte
+/// of the file stays as it was. A file that cannot be read whole, or where
+/// the rule cannot be cut out alone, is not touched.
 pub fn forget(agent: &str, folder: &str, homes: &Homes, file: &str, list: &str, rule: &str) -> Result<J, String> {
     let known = rules(agent, folder, homes)?;
     let found = known.arr("rules").iter().find(|r| r.str("file") == Some(file) && r.str("list") == Some(list) && r.str("rule") == Some(rule)).cloned().ok_or("That rule is no longer there.")?;
     if found.flag("fixed") {
-        return Err("Your organization set that rule: it cannot be taken out here.".into());
+        return Err(if agent == "claude" { "Your organization set that rule: it cannot be taken out here." } else { "That line cannot be read whole, so it is not changed here." }.into());
     }
+    let listed: Vec<PathBuf> = known.arr("files").iter().filter_map(|f| f.str("path")).map(PathBuf::from).collect();
     let path = Path::new(file);
-    let text = std::fs::read_to_string(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-    let after = match agent {
-        "claude" => without_rule(&text, list, rule).ok_or_else(|| format!("{} could not be read, so it was not changed.", path.display()))?,
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or(file).to_owned();
+    change_file(path, Path::new(folder), homes, &listed, |text| match agent {
+        "claude" => without_rule(text, list, rule).map_err(|why| format!("{name} was not changed: {why}.")),
         _ => {
             let line = found.str("line").unwrap_or_default();
             let mut taken = false;
@@ -431,30 +685,47 @@ pub fn forget(agent: &str, folder: &str, homes: &Homes, file: &str, list: &str, 
             if !taken {
                 return Err("That rule is no longer there.".into());
             }
-            kept.concat()
+            Ok(kept.concat())
         }
-    };
-    write_whole(path, &after)?;
+    })?;
     Ok(J::obj().with("file", file))
 }
 
 /// A settings file of Claude Code's without `rule` in `permissions.list`
-/// (`additionalDirectories` for "folder"); none where it is not strict
-/// JSON. Every other member keeps its place; written as Claude Code
-/// writes it, two spaces in.
-fn without_rule(text: &str, list: &str, rule: &str) -> Option<String> {
-    let mut settings = J::parse(text)?;
+/// (`additionalDirectories` for "folder"), cut out of the text where it
+/// stands, with its comma and the white space that went with it: every
+/// other byte stays. Why not, where it cannot be cut out alone.
+fn without_rule(text: &str, list: &str, rule: &str) -> Result<String, &'static str> {
+    use crate::json::{self, Kind};
+    let root = json::parse(text).ok_or("it is not strict JSON")?;
     let key = if list == "folder" { "additionalDirectories" } else { list };
-    let J::Obj(members) = &mut settings else { return None };
-    let (_, permissions) = members.iter_mut().find(|(name, _)| name == "permissions")?;
-    let J::Obj(lists) = permissions else { return None };
-    let (_, values) = lists.iter_mut().find(|(name, _)| name == key)?;
-    let J::Arr(values) = values else { return None };
-    let at = values.iter().position(|v| v.as_str() == Some(rule))?;
-    values.remove(at);
-    let mut out = settings.pretty();
-    out.push('\n');
-    Some(out)
+    let values = root.get("permissions").and_then(|p| p.get(key)).ok_or("the rule is no longer there")?;
+    let Kind::Array(items) = &values.kind else { return Err("its list is not a list") };
+    let at: Vec<usize> = items.iter().enumerate().filter(|(_, v)| v.as_str() == Some(rule)).map(|(n, _)| n).collect();
+    let [at] = at[..] else { return Err(if at.is_empty() { "the rule is no longer there" } else { "the rule is written there more than once" }) };
+    let span = |n: usize| items.get(n).map(|v| (v.start, v.end));
+    let cut = match (items.len(), at) {
+        (1, _) => Some((values.start + 1, values.end.saturating_sub(1))),
+        (n, i) if i + 1 == n => span(i.wrapping_sub(1)).zip(span(i)).map(|(before, it)| (before.1, it.1)),
+        (_, i) => span(i).zip(span(i + 1)).map(|(it, after)| (it.0, after.0)),
+    };
+    let unsafe_cut = "the rule could not be cut out alone";
+    let (from, to) = cut.filter(|(from, to)| from <= to && text.is_char_boundary(*from) && text.is_char_boundary(*to)).ok_or(unsafe_cut)?;
+    let mut after = text.to_owned();
+    after.replace_range(from..to, "");
+    // What is left reads as it did, but for the rule.
+    let mut expected = J::parse(text).ok_or(unsafe_cut)?;
+    if let J::Obj(members) = &mut expected
+        && let Some((_, J::Obj(lists))) = members.iter_mut().find(|(n, _)| n == "permissions")
+        && let Some((_, J::Arr(values))) = lists.iter_mut().find(|(n, _)| n == key)
+        && at < values.len()
+    {
+        values.remove(at);
+    }
+    if J::parse(&after).is_none_or(|read| read != expected) {
+        return Err(unsafe_cut);
+    }
+    Ok(after)
 }
 
 /// The commands and skills Claude Code is given for `folder` by files:
@@ -577,15 +848,19 @@ mod tests {
         // In the order it was, written as Claude Code writes it.
         assert_eq!(after, "{\n  \"model\": \"opus\",\n  \"permissions\": {\n    \"allow\": [\n      \"Read\"\n    ],\n    \"deny\": [\n      \"Bash(rm -rf *)\"\n    ]\n  },\n  \"hooks\": {\n    \"Stop\": []\n  },\n  \"env\": {\n    \"A\": \"1\"\n  }\n}\n");
         // What is not strict JSON, or holds no such rule, is not changed.
-        assert!(without_rule("{\"permissions\":{\"allow\":[\"Read\"]},}", "allow", "Read").is_none());
-        assert!(without_rule(text, "allow", "Write").is_none());
+        assert!(without_rule("{\"permissions\":{\"allow\":[\"Read\"]},}", "allow", "Read").is_err());
+        assert!(without_rule(text, "allow", "Write").is_err());
     }
 
     #[test]
     fn a_codex_rule_is_read_by_its_words_and_taken_out_alone() {
-        assert_eq!(prefix_rule(r#"prefix_rule(pattern=["npm", "test"], decision="allow")"#), Some(("npm test".to_owned(), "allow")));
-        assert_eq!(prefix_rule(r#"prefix_rule(pattern = ['git','push'], decision = "forbidden")"#), Some(("git push".to_owned(), "deny")));
+        assert_eq!(prefix_rule(r#"prefix_rule(pattern=["npm", "test"], decision="allow")"#), Some(Ok(("npm test".to_owned(), "allow"))));
+        assert_eq!(prefix_rule(r#"prefix_rule(pattern = ['git','push'], decision = "forbidden")"#), Some(Ok(("git push".to_owned(), "deny"))));
         assert_eq!(prefix_rule("# prefix_rule(pattern=[\"x\"])"), None);
+        // The decision is read after the pattern, never in its words; two
+        // rules on a line are not read.
+        assert_eq!(prefix_rule(r#"prefix_rule(pattern=["make", "decision-log"], justification="no decision=x", decision="forbidden")"#), Some(Ok(("make decision-log".to_owned(), "deny"))));
+        assert_eq!(prefix_rule(r#"prefix_rule(pattern=["ls"]); prefix_rule(pattern=["rm"], decision="forbidden")"#), Some(Err(())));
         let home = std::env::temp_dir().join(format!("ms-holds-{}", std::process::id()));
         let homes = Homes { claude: None, codex: Some(home.clone()), managed: home.join("none") };
         let rules_dir = home.join("rules");
@@ -598,6 +873,14 @@ mod tests {
         forget("codex", "/tmp", &homes, &file.display().to_string(), "allow", "npm test").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# kept\nprefix_rule(pattern=[\"ls\"], decision=\"allow\")\n");
         assert!(forget("codex", "/tmp", &homes, &file.display().to_string(), "allow", "npm test").is_err());
+        // Two rules on a line are listed as unread, and Remove leaves both.
+        let two = "prefix_rule(pattern=[\"ls\"]); prefix_rule(pattern=[\"rm\"], decision=\"forbidden\")\n";
+        std::fs::write(&file, two).unwrap();
+        let listed = rules("codex", "/tmp", &homes).unwrap();
+        let row = listed.arr("rules").first().cloned().unwrap();
+        assert_eq!((row.str("list"), row.flag("fixed")), (Some("unread"), true));
+        assert!(forget("codex", "/tmp", &homes, &file.display().to_string(), "unread", row.str("rule").unwrap()).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), two);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -618,5 +901,116 @@ mod tests {
         remember("claude", &f, &homes, &own.display().to_string(), "Answer in English").unwrap();
         assert_eq!(std::fs::read_to_string(&own).unwrap(), "- Answer in English\n");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A folder of its own for a test, made anew.
+    fn lab(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("ms-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("project/.claude")).unwrap();
+        std::fs::create_dir_all(base.join("own")).unwrap();
+        base
+    }
+
+    #[test]
+    fn a_linked_file_stays_a_link_and_the_file_it_leads_to_gets_the_change() {
+        use std::os::unix::fs::symlink;
+        let base = lab("links");
+        let project = base.join("project");
+        let f = project.display().to_string();
+        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
+        let is_link = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink());
+        // CLAUDE.md -> AGENTS.md, so that two agents read one file.
+        std::fs::write(project.join("AGENTS.md"), "# Shared\n").unwrap();
+        symlink("AGENTS.md", project.join("CLAUDE.md")).unwrap();
+        let claude = project.join("CLAUDE.md").display().to_string();
+        remember("claude", &f, &homes, &claude, "Use tabs").unwrap();
+        assert!(is_link(&project.join("CLAUDE.md")));
+        assert_eq!(std::fs::read_to_string(project.join("AGENTS.md")).unwrap(), "# Shared\n- Use tabs\n");
+        // A link that leads nowhere is not made into a file.
+        std::fs::remove_file(project.join("AGENTS.md")).unwrap();
+        assert!(remember("claude", &f, &homes, &claude, "Again").is_err());
+        assert!(is_link(&project.join("CLAUDE.md")) && !project.join("AGENTS.md").exists());
+        // Nor is one that leads out of the project to a file no panel lists.
+        std::fs::create_dir_all(base.join("elsewhere")).unwrap();
+        std::fs::write(base.join("elsewhere/.zshrc"), "export A=1\n").unwrap();
+        symlink(base.join("elsewhere/.zshrc"), project.join("CLAUDE.local.md")).unwrap();
+        let local = project.join("CLAUDE.local.md").display().to_string();
+        assert!(remember("claude", &f, &homes, &local, "No").is_err());
+        assert_eq!(std::fs::read_to_string(base.join("elsewhere/.zshrc")).unwrap(), "export A=1\n");
+        assert!(is_link(&project.join("CLAUDE.local.md")));
+        // The person's own settings, linked from a dotfiles folder: the
+        // rule goes from the file there.
+        std::fs::create_dir_all(base.join("dotfiles")).unwrap();
+        std::fs::write(base.join("dotfiles/settings.json"), "{\"permissions\": {\"allow\": [\"Read\", \"Write\"]}}\n").unwrap();
+        symlink(base.join("dotfiles/settings.json"), base.join("own/settings.json")).unwrap();
+        let own = base.join("own/settings.json").display().to_string();
+        forget("claude", &f, &homes, &own, "allow", "Read").unwrap();
+        assert!(is_link(&base.join("own/settings.json")));
+        assert_eq!(std::fs::read_to_string(base.join("dotfiles/settings.json")).unwrap(), "{\"permissions\": {\"allow\": [\"Write\"]}}\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_file_of_two_names_stays_one_file() {
+        use std::os::unix::fs::MetadataExt;
+        let base = lab("names");
+        let project = base.join("project");
+        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
+        // CLAUDE.md and AGENTS.md are one file, so that two agents read it.
+        std::fs::write(project.join("AGENTS.md"), "# Shared\n").unwrap();
+        std::fs::hard_link(project.join("AGENTS.md"), project.join("CLAUDE.md")).unwrap();
+        remember("claude", &project.display().to_string(), &homes, &project.join("CLAUDE.md").display().to_string(), "Use tabs").unwrap();
+        let (claude, agents) = (std::fs::metadata(project.join("CLAUDE.md")).unwrap(), std::fs::metadata(project.join("AGENTS.md")).unwrap());
+        assert_eq!((claude.ino(), claude.nlink()), (agents.ino(), 2));
+        assert_eq!(std::fs::read_to_string(project.join("AGENTS.md")).unwrap(), "# Shared\n- Use tabs\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_read_only_file_is_not_changed_and_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = lab("read-only");
+        let project = base.join("project");
+        let f = project.display().to_string();
+        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
+        let settings = project.join(".claude/settings.json");
+        let text = "{\"permissions\": {\"allow\": [\"Read\"]}}\n";
+        std::fs::write(&settings, text).unwrap();
+        std::fs::set_permissions(&settings, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let why = forget("claude", &f, &homes, &settings.display().to_string(), "allow", "Read").unwrap_err();
+        assert!(why.contains("read-only"), "{why}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), text);
+        assert_eq!(std::fs::metadata(&settings).unwrap().permissions().mode() & 0o777, 0o444);
+        let memory = project.join("CLAUDE.md");
+        std::fs::write(&memory, "# Notes\n").unwrap();
+        std::fs::set_permissions(&memory, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let why = remember("claude", &f, &homes, &memory.display().to_string(), "Use tabs").unwrap_err();
+        assert!(why.contains("read-only"), "{why}");
+        assert_eq!(std::fs::read_to_string(&memory).unwrap(), "# Notes\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_rule_is_cut_out_of_the_settings_and_every_other_byte_stays() {
+        // Tabs, spaces where none are needed, a number larger than a
+        // float holds, a decimal's zero and a list after the rules.
+        let text = "{\n\t\"permissions\" : {\n\t\t\"allow\":[ \"Bash(npm test)\" ,\"Read\",\n\t\t\t\"Write\"   ],\n\t\t\"deny\": [\"Bash(rm -rf *)\"]\n\t},\n\t\"cleanupPeriodDays\": 12345678901234567890,\n\t\"price\": 1.50,\n\t\"after\": [1, 2]\n}";
+        assert_eq!(without_rule(text, "allow", "Read").unwrap(), text.replace("\"Read\",\n\t\t\t", ""));
+        assert_eq!(without_rule(text, "allow", "Write").unwrap(), text.replace(",\n\t\t\t\"Write\"", ""));
+        assert_eq!(without_rule(text, "allow", "Bash(npm test)").unwrap(), text.replace("\"Bash(npm test)\" ,", ""));
+        assert_eq!(without_rule(text, "deny", "Bash(rm -rf *)").unwrap(), text.replace("[\"Bash(rm -rf *)\"]", "[]"));
+        // A rule written twice is not cut: which of them was meant is not
+        // known.
+        let base = lab("twice");
+        let project = base.join("project");
+        let homes = Homes { claude: Some(base.join("own")), codex: None, managed: base.join("none") };
+        let settings = project.join(".claude/settings.local.json");
+        let twice = "{\"permissions\":{\"allow\":[\"Read\",\"Read\"]}}";
+        std::fs::write(&settings, twice).unwrap();
+        let why = forget("claude", &project.display().to_string(), &homes, &settings.display().to_string(), "allow", "Read").unwrap_err();
+        assert!(why.contains("more than once"), "{why}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), twice);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

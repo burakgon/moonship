@@ -384,7 +384,7 @@ impl Bar {
                 let folder = self.works_in(ids[0]).map(|folder| self.abbreviate(folder)).unwrap_or_default();
                 let title = self.tab_title(&item.tab);
                 // The profile it runs in, where the title does not say it.
-                let profile = self.profile_title(ids[0]).filter(|profile| !title.contains(profile)).unwrap_or_default();
+                let profile = self.profile_title(ids[0]).or_else(|| self.page_profile_name(ids[0])).filter(|profile| !title.contains(profile)).unwrap_or_default();
                 if folder.is_empty() && profile.is_empty() {
                     return Some(title);
                 }
@@ -450,6 +450,10 @@ impl Bar {
             && self.browsers.page(key).is_some()
         {
             self.page_icon(key, Rect { x: r.x + self.px(10.), width: self.px(14.), ..r }, 14., theme, marks);
+            let end = match self.tab_rect(key).filter(|tab| (tab.x, tab.y) == (r.x, r.y)) {
+                Some(tab) => self.page_tab_end(key, tab, end, theme, marks),
+                None => end,
+            };
             let who = self.page_agents(key);
             let wide = if who.is_empty() { end - x } else { self.wide(Style::Tab, &title).min(end - x) + 1 };
             let mut p = Paint { marks, scale: self.scale };

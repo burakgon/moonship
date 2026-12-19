@@ -28,6 +28,9 @@ pub(super) struct Starting {
     /// has it for the next window.
     draft: String,
     written: String,
+    /// Why that file could not be read, where it could not: it is never
+    /// written over, and the page says so.
+    unread: Option<String>,
     /// The pictures and files that were on it, by their paths: for as long
     /// as the window is open, never in the file.
     files: Vec<String>,
@@ -81,17 +84,39 @@ impl Starting {
         self.card.as_ref()
     }
 
+    /// The page, for talking to write on (voice, 0.29).
+    pub(super) fn card_mut(&mut self) -> Option<&mut NewWorkspace> {
+        self.card.as_mut()
+    }
+
+    /// Keeps what the page says, as typing does.
+    pub(super) fn keep(&mut self) {
+        self.keep_words();
+    }
+
     fn words_file() -> Option<PathBuf> {
         kept::path("drafts", &["new workspace"])
     }
 
-    /// The words of last time, also of a window that is gone.
+    /// The words of last time, also of a window that is gone. A file of them
+    /// that is there and cannot be read is not taken for none.
     fn take_words(&mut self) -> String {
         if self.draft.is_empty() && self.written.is_empty() {
-            self.draft = Self::words_file().and_then(|path| kept::get(&path)).and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+            let read = Self::words_file().map_or(Ok(None), |path| kept::read(&path));
+            let read = read.and_then(|bytes| bytes.map(|b| String::from_utf8(b).map_err(|_| "they are not text".to_owned())).transpose());
+            (self.draft, self.unread) = match read {
+                Ok(words) => (words.unwrap_or_default(), None),
+                Err(why) => (String::new(), Some(why)),
+            };
             self.written = self.draft.clone();
         }
         std::mem::take(&mut self.draft)
+    }
+
+    /// What the page says where the words of last time could not be read.
+    fn unread_words(&self) -> Option<String> {
+        let why = self.unread.as_deref()?;
+        Some(format!("The words written here last time could not be read ({why}): what you write now is not kept until they can be."))
     }
 
     fn take_files(&mut self) -> Vec<String> {
@@ -99,6 +124,10 @@ impl Starting {
     }
 
     fn keep_words(&mut self) {
+        // Never over words that could not be read.
+        if self.unread.is_some() {
+            return;
+        }
         let words = self.card.as_ref().map_or(self.draft.as_str(), |card| card.composer.text());
         if words != self.written && Self::words_file().is_some_and(|path| kept::put(&path, words.as_bytes()).is_ok()) {
             self.written = words.to_owned();
@@ -178,7 +207,8 @@ impl Viewer {
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
         let chosen = self.starting.chosen.take();
-        let card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen);
+        let mut card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen);
+        card.composer.warning = self.starting.unread_words();
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
         self.pressed = None;

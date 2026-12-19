@@ -9,6 +9,7 @@ pub(super) mod tidy;
 pub mod foot_row;
 mod tabs;
 mod actions;
+mod page_marks;
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -92,6 +93,10 @@ pub enum Button {
     /// Both of them in one, where even their icons would leave a tab no
     /// room: how the action stands on it, both menus in its one.
     Folded,
+    /// A page's sound: pressed, it is muted or plays again.
+    PageSound(u32),
+    /// A page's errors since it loaded: pressed, they are shown.
+    PageErrors(u32),
 }
 
 impl Button {
@@ -113,6 +118,8 @@ impl Button {
             Button::OpenIn => Icon::OpenOut,
             Button::Actions | Button::Editors => Icon::Down,
             Button::Folded => Icon::More,
+            Button::PageSound(_) => Icon::Speaker,
+            Button::PageErrors(_) => Icon::Warn,
         }
     }
 
@@ -136,6 +143,8 @@ impl Button {
             Button::OpenIn => "actions.open-in".into(),
             Button::Editors => "actions.editors".into(),
             Button::Folded => "actions.folded".into(),
+            Button::PageSound(id) => format!("{id}.page-sound"),
+            Button::PageErrors(id) => format!("{id}.page-errors"),
         }
     }
 
@@ -161,6 +170,8 @@ impl Button {
             Button::Run | Button::Actions => "Run an action of this project",
             Button::OpenIn | Button::Editors => "Open in an editor",
             Button::Folded => "Actions and Open In",
+            Button::PageSound(_) => "Mute this page, or let it play sound again",
+            Button::PageErrors(_) => "Errors on this page since it loaded: press to see them",
         })
     }
 }
@@ -798,6 +809,7 @@ impl Bar {
         }
         found(&self.tabs.actions)
             .or_else(|| found(&self.sections()))
+            .or_else(|| self.page_mark_at(x, y))
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
             .or_else(|| self.shown.iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
@@ -2171,7 +2183,7 @@ impl Bar {
             p.fill(dot, 4., tint(theme.chrome.status[4], 255));
         } else if !self.browsers.agents(key).is_empty() {
             p.sized(r, Icon::Agent, points - 1., theme.accent());
-        } else {
+        } else if !self.page_profile_mark(key, r, points, theme, p.marks) {
             p.sized(r, Icon::Browser, points, theme.chrome.secondary);
         }
     }
@@ -2215,7 +2227,7 @@ impl Bar {
         self.page_icon(key, Rect { x: line.x + self.px(12.), width: self.px(13.), ..line }, 13., theme, marks);
         let front = self.selection() == Some(key);
         let x = line.x + self.px(32.);
-        let end = more.x - self.px(6.);
+        let end = self.draw_page_marks(key, line, more.x - self.px(4.), theme, marks).min(more.x - self.px(6.));
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
         let mut p = Paint { marks, scale: self.scale };
         let title = self.name(key);
@@ -2348,6 +2360,7 @@ impl Bar {
         if let Some(page) = self.browsers.active {
             let _ = writeln!(text, "browser-focus {page}");
         }
+        self.describe_page_marks(&mut text);
         for key in self.browsers.keys() {
             let (page, dock) = (self.browsers.page(key).unwrap_or_default(), self.browsers.dock_of(key));
             let place = match dock {

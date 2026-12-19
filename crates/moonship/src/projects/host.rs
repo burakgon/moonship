@@ -72,9 +72,9 @@ pub(crate) struct Comment {
     pub url: String,
     /// comment, or a review's word: approved, changes, commented.
     pub kind: &'static str,
-    /// Who the writer is to the repository: owner, member, collaborator,
-    /// app (one installed on it); none for everyone else. Only the words
-    /// of the first four reach an agent without a press.
+    /// Who the writer is to the repository: owner, member, collaborator;
+    /// none for everyone else, apps too. Only the words of the first three
+    /// reach an agent without a press.
     pub role: &'static str,
 }
 
@@ -90,7 +90,6 @@ impl Comment {
             "owner" => "the repository's owner",
             "member" => "a member of the repository's organization",
             "collaborator" => "a collaborator on the repository",
-            "app" => "an app installed on the repository",
             _ => "someone outside the repository",
         };
         format!("{} ({role})", self.author)
@@ -358,7 +357,7 @@ fn said(j: &J, key: &str) -> String {
 
 const CHECKS: [&str; 8] = ["neutral", "passing", "failing", "running", "waiting", "skipped", "cancelled", "approval"];
 const KINDS: [&str; 5] = ["comment", "approved", "changes", "commented", "dismissed"];
-const ROLES: [&str; 5] = ["", "owner", "member", "collaborator", "app"];
+const ROLES: [&str; 4] = ["", "owner", "member", "collaborator"];
 
 impl Comment {
     fn read(j: &J) -> Option<Self> {

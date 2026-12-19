@@ -14,6 +14,7 @@ use crate::review::{self, Answer, Call, File, List};
 use desktop::window::View;
 use diff::{Diff, Kind, Row, visible};
 pub use notes::{Notebooks, Origin};
+pub use notes::{waiting, waiting_count};
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -252,6 +253,9 @@ pub struct Changes {
     review: notes::Review,
     /// The notes as their file has them.
     kept: Vec<u8>,
+    /// Why their file could not be read, where it could not: it is never
+    /// written over, and the bar says so.
+    unread: Option<String>,
     find: find::Find,
     rows: Vec<Row>,
     display: rows::Display,
@@ -295,6 +299,7 @@ impl Changes {
             dragging: false,
             review: notes::Review::default(),
             kept: Vec::new(),
+            unread: None,
             find: find::Find::default(),
             rows: vec![],
             display: rows::Display::default(),

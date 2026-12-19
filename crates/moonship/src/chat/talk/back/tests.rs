@@ -92,13 +92,13 @@ fn going_back_takes_the_rest_away_until_an_undo_brings_each_item_back_as_it_was_
     let (journal, head, seen) = Journal::open(&dir.join("c.jsonl")).unwrap();
     let mut talk = Talk::with(&chat, head, journal, seen);
     assert_eq!(ids(&talk).len(), 4);
-    talk.undo_back(&mut driver).unwrap();
+    talk.undo_back(&mut driver, None).unwrap();
     assert_eq!(driver.undone, 1);
     let after: Vec<J> = ["u2", "t2", "s2", "r2", "u3", "t3", "r3"].iter().map(|id| talk.item(id).unwrap()).collect();
     assert_eq!(before, after);
     assert_eq!(ids(&talk), ["u1", "t1", "r1", "u2", "t2", "s2", "r2", "u3", "t3", "r3"]);
     assert!(talk.rewound().is_none());
-    assert!(talk.undo_back(&mut driver).is_err());
+    assert!(talk.undo_back(&mut driver, None).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -115,7 +115,7 @@ fn a_message_after_going_back_makes_it_final_and_the_note_loses_its_undo() {
     assert!(talk.rewound().is_none());
     assert!(talk.item(&note).unwrap().get("action").is_none());
     assert!(talk.item("u3").is_none() && talk.item("r3").is_none());
-    assert!(talk.undo_back(&mut driver).is_err());
+    assert!(talk.undo_back(&mut driver, None).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -128,5 +128,29 @@ fn a_turns_checkpoint_stays_on_its_item_when_its_agent_tells_it_again() {
     let turn = talk.item("t3").unwrap();
     assert_eq!(turn.get(CHECKPOINT).and_then(|c| c.str("after")), Some("dd"));
     assert_eq!((turn.num("files"), turn.num("add"), turn.num("ms")), (Some(2.0), Some(5.0), Some(41.0)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
+    let (mut talk, dir) = lab("left");
+    let mut driver = Back::default();
+    let back = talk.back_to("u3", &driver).unwrap();
+    let left_out: Vec<String> = (0..502).map(|n| format!("big/f{n}.bin")).collect();
+    let files = Files { before: "ee".into(), to: "cc".into(), stayed: Vec::new(), failed: Vec::new(), new_left: false, left_out, unnamed: vec!["by-the-turn.txt".into()] };
+    talk.go_back(back, Some(files), &mut driver).unwrap();
+    let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
+    let text = talk.item(&note).unwrap().str("text").unwrap().to_owned();
+    assert!(text.contains(" 502 files were not kept (over 10 MB, unreadable or not a regular file) and stay as they are: big/f0.bin, big/f1.bin, big/f2.bin and 499 more."), "{text}");
+    assert!(text.contains(" 1 file the checkpoint did not hold stays as it is, as it left out more files than it could name: by-the-turn.txt."), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_turn_whose_checkpoint_could_not_be_made_says_so_once() {
+    let (mut talk, dir) = lab("unrecorded");
+    talk.unrecorded("t3", "Git could not keep the files.", false);
+    talk.unrecorded("t3", "Git could not keep the files.", true);
+    assert_eq!(talk.item("unrecorded-t3").unwrap().str("text"), Some("This turn could not be recorded, so it cannot be taken back: Git could not keep the files."));
     let _ = std::fs::remove_dir_all(&dir);
 }

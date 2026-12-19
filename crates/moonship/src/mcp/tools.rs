@@ -144,7 +144,7 @@ const ACTION_RUN: Tool = Tool {
     name: "action_run",
     purpose: "Run one of this project's actions in a visible Terminal tab named after it, as the user's Run button does. With wait, answers its exit code and the end of its output once it ends; omit wait for a server that keeps running.",
     fields: &[
-        Field::new("name", Text, "Name or id from moonship_actions."),
+        Field::new("name", Text, "Id from moonship_actions, or a name one action alone has."),
         Field::new("wait", Boolean, "Wait until it ends. Default false.").optional(),
     ],
     read_only: false,

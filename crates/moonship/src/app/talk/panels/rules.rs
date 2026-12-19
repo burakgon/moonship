@@ -76,35 +76,39 @@ impl Kind for Rules {
             return lines;
         }
         for (list, heading) in LISTS {
-            let of: Vec<(usize, &J)> = rules.iter().enumerate().filter(|(_, r)| r.str("list") == Some(list)).collect();
+            let of: Vec<&J> = rules.iter().filter(|r| r.str("list") == Some(list)).collect();
             if of.is_empty() {
                 continue;
             }
+            let heading = if list == "unread" && self.agent == "codex" { "Rules that could not be read" } else { heading };
             lines.push(Line::Heading(heading.into()));
-            for (n, rule) in of {
+            for rule in of {
                 let fixed = rule.flag("fixed");
                 let title = match rule.str("rule").unwrap_or_default() {
                     "" => rule.str("shown").unwrap_or_default().to_owned(),
                     words => words.to_owned(),
                 };
-                let note = if list == "unread" { "Not strict JSON".to_owned() } else { format!("{} · {}", rule.str("where").unwrap_or_default(), rule.str("shown").unwrap_or_default()) };
-                let buttons = if fixed { vec![] } else { vec![button("Remove", format!("remove:{n}"))] };
+                let why = rule.str("why").unwrap_or("Not strict JSON");
+                let written = !rule.str("rule").unwrap_or_default().is_empty();
+                let note = if list == "unread" && !written { why.to_owned() } else if list == "unread" { format!("{why} · {}", rule.str("shown").unwrap_or_default()) } else { format!("{} · {}", rule.str("where").unwrap_or_default(), rule.str("shown").unwrap_or_default()) };
+                // The act names the rule, never its place: the list may
+                // change before it is done.
+                let named = J::obj().with("file", rule.str("file").unwrap_or_default()).with("list", list).with("rule", rule.str("rule").unwrap_or_default());
+                let buttons = if fixed { vec![] } else { vec![button("Remove", format!("remove:{}", named.text()))] };
                 let value = if fixed && list != "unread" { "Set by your organization".to_owned() } else { String::new() };
                 lines.push(Line::Row(Row { dot: Some(match list {
                     "allow" => Tone::Good,
                     "deny" | "unread" => Tone::Bad,
                     "ask" => Tone::Warn,
                     _ => Tone::Quiet,
-                }), title, code: list != "unread", note, value, buttons, ..Row::default() }));
+                }), title, code: written, note, value, buttons, ..Row::default() }));
             }
         }
         lines
     }
 
     fn act(&mut self, act: &str, _typed: &str) -> Vec<Do> {
-        let Some(n) = act.strip_prefix("remove:").and_then(|n| n.parse::<usize>().ok()) else { return vec![] };
-        // By what it says, not by its place: the list may change meanwhile.
-        let Some(rule) = self.told.as_ref().and_then(|t| t.arr("rules").get(n)) else { return vec![] };
+        let Some(rule) = act.strip_prefix("remove:").and_then(J::parse) else { return vec![] };
         let ask = J::obj().with("do", "forget").with("file", rule.str("file").unwrap_or_default()).with("list", rule.str("list").unwrap_or_default()).with("rule", rule.str("rule").unwrap_or_default());
         vec![Do::Ask(ask)]
     }

@@ -39,8 +39,10 @@ app=$out/Moonship.app
 # the bundle's file layout compatible with existing delta updaters.
 /usr/bin/plutil -insert BGNMoonshipReleaseNotes -string "$(cat "$out/release-notes.md")" "$app/Contents/Info.plist"
 /usr/bin/plutil -extract BGNMoonshipReleaseNotes raw -o - "$app/Contents/Info.plist" | cmp - "$out/release-notes.md"
-# The hardened runtime and a secure timestamp, as notarization requires.
-codesign --force --options runtime --timestamp --sign "$identity" "$app"
+# The hardened runtime and a secure timestamp, as notarization requires;
+# the microphone, which the hardened runtime keeps from an app not
+# entitled to it, for talking instead of typing.
+codesign --force --options runtime --timestamp --entitlements tools/moonship.entitlements --sign "$identity" "$app"
 codesign --verify --deep --strict -R="$trust" "$app"
 
 # Exercise Chromium, its sandbox and V8 under the release signatures.

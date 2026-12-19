@@ -18,18 +18,44 @@ struct Held {
     chats: Vec<String>,
     /// The session of each Terminal as it was last told.
     had: Vec<(u32, String)>,
+    /// Why their file could not be read, where it could not: it is never
+    /// written over, and what is chosen holds in this window alone.
+    unread: Option<String>,
 }
 
 impl Held {
     fn of(computer: &str) -> Held {
-        let kept = file(computer).and_then(|path| kept::get(&path)).and_then(|bytes| String::from_utf8(bytes).ok());
-        Held { chats: kept.unwrap_or_default().lines().map(str::to_owned).collect(), had: vec![] }
+        Held::at(file(computer).as_deref())
+    }
+
+    /// Those kept at `path`. A file that is there and cannot be read is not
+    /// taken for none.
+    fn at(path: Option<&std::path::Path>) -> Held {
+        let read = path.map_or(Ok(None), kept::read);
+        let read = read.and_then(|bytes| bytes.map(|b| String::from_utf8(b).map_err(|_| "it is not text".to_owned())).transpose());
+        let (chats, unread) = match read {
+            Ok(text) => (text.unwrap_or_default().lines().map(str::to_owned).collect(), None),
+            Err(why) => {
+                // Nowhere in the window lists them: said where the window's
+                // words for what went wrong go.
+                eprintln!("moonship: which conversations show as chats could not be read ({why}): what is chosen now holds in this window alone");
+                (Vec::new(), Some(why))
+            }
+        };
+        Held { chats, had: vec![], unread }
     }
 
     fn keep(&mut self, computer: &str) {
+        self.keep_at(file(computer).as_deref());
+    }
+
+    fn keep_at(&mut self, path: Option<&std::path::Path>) {
         self.chats.drain(..self.chats.len().saturating_sub(MOST));
-        if let Some(path) = file(computer)
-            && let Err(e) = kept::put(&path, self.chats.join("\n").as_bytes())
+        if self.unread.is_some() {
+            return;
+        }
+        if let Some(path) = path
+            && let Err(e) = kept::put(path, self.chats.join("\n").as_bytes())
         {
             eprintln!("moonship: which conversations show as chats could not be kept: {e}");
         }
@@ -98,7 +124,7 @@ mod tests {
     #[test]
     fn a_conversation_begun_anew_in_its_terminal_shows_as_the_one_before() {
         let told = |of: &[(u32, &str)]| of.iter().map(|(id, session)| (*id, (*session).to_owned())).collect::<Vec<_>>();
-        let mut held = Held { chats: vec!["a".into(), "b".into()], had: vec![] };
+        let mut held = Held { chats: vec!["a".into(), "b".into()], had: vec![], unread: None };
         // After a restart the sessions are found where they are now.
         assert!(!held.told(&told(&[(3, "a"), (4, "c")])));
         assert!(held.told(&told(&[(3, "d"), (4, "e")])));
@@ -108,5 +134,30 @@ mod tests {
         assert!(!held.told(&told(&[(4, "e")])));
         assert!(!held.told(&told(&[(3, "f"), (4, "e")])));
         assert_eq!(held.chats, ["d", "b"]);
+    }
+
+    #[test]
+    fn a_list_that_cannot_be_read_is_never_written_over() {
+        let folder = std::env::temp_dir().join(format!("ms-forms-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("forms");
+        // More than is ever read back: not taken for none, and a choice
+        // made now holds here without writing over it.
+        let big = vec![b'a'; 5 << 20];
+        std::fs::write(&path, &big).unwrap();
+        let mut held = Held::at(Some(&path));
+        assert!(held.unread.is_some() && held.chats.is_empty());
+        held.chats.push("s1".into());
+        held.keep_at(Some(&path));
+        assert!(std::fs::read(&path).unwrap() == big, "the list was written over");
+        // None there: it is made.
+        std::fs::remove_file(&path).unwrap();
+        let mut held = Held::at(Some(&path));
+        assert!(held.unread.is_none());
+        held.chats.push("s1".into());
+        held.keep_at(Some(&path));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "s1");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

@@ -16,6 +16,7 @@ mod codex;
 mod cli;
 mod consult;
 mod conversations;
+mod cookies;
 mod directory;
 mod core;
 mod crash;
@@ -52,6 +53,9 @@ mod update;
 #[path = "update/linux.rs"]
 mod update;
 mod wire;
+#[cfg(test)]
+#[path = "../tests/harness/started.rs"]
+mod started;
 
 use std::process::ExitCode;
 use wire::{Reply, Request};
