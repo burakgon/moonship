@@ -205,6 +205,12 @@ pub struct Talk {
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
     pub(super) waker: desktop::window::Waker,
+    /// The panel a command opened over the field (0.29), and where the
+    /// pointer is, for it to light what it is over.
+    pub panel: Option<super::panel::Open>,
+    pub panel_pointer: Option<(f64, f64)>,
+    /// A picture being marked up in the chat's place (0.29).
+    pub marking: Option<Box<super::marking::Marking>>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -230,6 +236,14 @@ pub enum Want {
     /// A picture of the conversation, by its name, to be opened as the
     /// system opens one.
     Picture(String, std::sync::Arc<Vec<u8>>),
+    /// A command of Moonship's the window does, typed in the chat of a
+    /// Terminal: its name and the words after it (0.29).
+    Slash(u32, String, String),
+    /// A menu of the chat's own, under a place: each line's title, whether
+    /// it holds now, and the key it answers `Talk::picked` with.
+    Pick(u32, Vec<(String, bool, String)>, Rect),
+    /// A file of this computer to read, as the system opens one.
+    Read(String),
 }
 
 impl Talk {
@@ -307,6 +321,9 @@ impl Talk {
             files_at: None,
             files_due: None,
             files_failed: 0,
+            panel: None,
+            panel_pointer: None,
+            marking: None,
         }
     }
 
@@ -325,7 +342,7 @@ impl Talk {
     }
 
     pub fn dock_pressed_any(&self) -> bool {
-        self.dock_pressed.is_some() || self.card_pressed.is_some()
+        self.dock_pressed.is_some() || self.card_pressed.is_some() || self.panel.as_ref().is_some_and(|o| o.pressed)
     }
 
     pub fn resting(&self) -> bool {
@@ -357,7 +374,7 @@ impl Talk {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
         let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some();
-        let made = self.pictures.poll() || again;
+        let made = self.pictures.poll() | self.marking_poll() || again;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() {
@@ -704,10 +721,12 @@ impl Talk {
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
                     Act::SendAgain(id) => {
-                        if let Some(text) = self.conv.get(id).map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()) {
-                            self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(vec![])).with("when", "now"));
-                            self.follow_end();
-                        }
+                        let id = id.clone();
+                        self.send_again(&id);
+                    }
+                    Act::Reply(id) => {
+                        let id = id.clone();
+                        self.reply(&id);
                     }
                     _ => {}
                 }
@@ -853,6 +872,11 @@ impl Talk {
         self.spin = spin;
         self.pictures.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
+        if self.marking.is_some() {
+            self.paint_marking(frame, p, t);
+            self.caret = None;
+            return;
+        }
         if self.looks() {
             self.paint_look(frame, p, t);
             self.caret = None;
@@ -949,6 +973,9 @@ impl Talk {
         if let Some(Hit::Act(Act::Copy(id))) = &self.hover {
             let _ = writeln!(out, "talk-copies {id} 0 0 0 0");
         }
+        if let Some(Hit::Act(Act::Reply(id))) = &self.hover {
+            let _ = writeln!(out, "write-replies {id} 0 0 0 0");
+        }
         let ready = self.ready.map_or("no".to_owned(), |d| format!("{:.1}", d.as_secs_f64() * 1000.));
         let _ = writeln!(
             out,
@@ -963,6 +990,10 @@ impl Talk {
         if self.jump_shown(end) {
             let r = jump(frame);
             let _ = writeln!(out, "talk-jump {} {} {} {} {}", self.terminal, r.x, r.y, r.width, r.height);
+        }
+        if self.marking.is_some() {
+            self.describe_marking(frame, out);
+            return;
         }
         if self.looking.is_some() {
             self.describe_look(frame, out);
@@ -1179,7 +1210,23 @@ fn copy_place(row: &Row) -> Option<(f64, f64)> {
     }
 }
 
+/// Where a message's Reply is, beside its Copy: after it under an answer,
+/// before it beside one's own message (0.29).
+fn reply_place(row: &Row) -> Option<(f64, f64)> {
+    match &row.body {
+        Body::Foot => Some((feed::FOOT + 2., (row.height - feed::FOOT) / 2.)),
+        Body::Bubble { .. } => Some((-2. * feed::FOOT - 6., (row.height.min(39.) - feed::FOOT) / 2.)),
+        _ => None,
+    }
+}
+
 fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
+    if let Some((left, top)) = reply_place(row)
+        && (left..=left + feed::FOOT).contains(&x)
+        && (top..=top + feed::FOOT).contains(&y)
+    {
+        return Some(Hit::Act(Act::Reply(row.id.clone())));
+    }
     if let Some((left, top)) = copy_place(row)
         && (left..=left + feed::FOOT).contains(&x)
         && (top..=top + feed::FOOT).contains(&y)
@@ -1283,6 +1330,14 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.sized(r, Icon::Copy, 14., if pressed { c.label } else { c.tertiary });
         }
     }
+    if near.over && let Some((left, top)) = reply_place(row) {
+        let r = Rect { x: x + px(left), y: y + px(top), width: px(feed::FOOT), height: px(feed::FOOT) };
+        let pressed = matches!(hovered, Some(Act::Reply(id)) if *id == row.id);
+        if pressed {
+            p.fill(r, 8., tint(c.label, 0x10));
+        }
+        p.sized(r, Icon::Reply, 14., if pressed { c.label } else { c.tertiary });
+    }
     match &row.body {
         Body::Bubble { laid, width, unsure, failed } => {
             let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
@@ -1291,7 +1346,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             shown += found_in(laid, found, p, t, x + px(14.), y + px(9.), scale);
             text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover, pans);
             if *unsure || *failed {
-                let words = if *unsure { "It may have arrived." } else { "It was not sent." };
+                let words = if *unsure { "It may have arrived." } else { "Not sent." };
                 let again = "Send Again";
                 let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
                 let right = x + px(*width);

@@ -382,6 +382,23 @@ impl Files {
     fn dirty(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::dirty)
     }
+    /// What is selected in the file in front, for a chat's quote (0.29):
+    /// its place as `path:lines`, its words, and the language its
+    /// extension names; the caret's line where nothing is selected.
+    pub fn chat_quote(&self) -> Option<(String, String, String)> {
+        let e = self.current()?;
+        let (a, b) = e.line_span();
+        let text = match e.field.selected_text() {
+            Some(text) => text.to_owned(),
+            None => e.field.value.get(e.range(a, b))?.to_owned(),
+        };
+        if text.trim().is_empty() {
+            return None;
+        }
+        let code = std::path::Path::new(&e.doc.path).extension().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        Some((e.reference(), text, code))
+    }
+
     fn current(&self) -> Option<&Editor> {
         if self.on_disk {
             self.outside.as_ref()

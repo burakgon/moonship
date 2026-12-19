@@ -117,6 +117,9 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// Quote what is selected in front in the field of the chat it is
+    /// about (0.29).
+    AddToChat = 160,
     /// The browser's profiles: each its own cookies, storage and cache.
     BrowserProfiles = 370,
     /// Signed-in sessions from the person's own browsers, into a profile.
@@ -129,7 +132,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 73] = [
+    const ALL: [Command; 74] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -199,6 +202,7 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::AddToChat,
         Command::BrowserProfiles,
         Command::ImportCookies,
         Command::PrivateBrowser,
@@ -242,7 +246,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
@@ -317,6 +321,8 @@ const EDIT: Menu = Menu {
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
+        Separator,
+        Do("Add to Chat", Command::AddToChat as isize, "l", COMMAND | SHIFT),
     ],
 };
 

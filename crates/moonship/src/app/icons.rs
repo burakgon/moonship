@@ -79,6 +79,8 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// A message quoted in a reply: an arrow back.
+    Reply,
     /// A page that plays sound, and one muted: a speaker, with its waves or
     /// a cross.
     Speaker,
@@ -421,6 +423,12 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Reply => {
+            let mut tail = vec![(2.8, 8.0), (10.2, 8.0)];
+            tail.extend(arc((10.2, 11.0), 3.0, -0.25, 0.0));
+            tail.push((13.2, 12.6));
+            vec![line([(6.4, 4.4), (2.8, 8.0), (6.4, 11.6)]), stroke(tail)]
+        }
         Icon::Speaker | Icon::Muted => {
             let body = Part { form: Form::Fill(vec![vec![(1.8, 6.0), (4.4, 6.0), (7.8, 3.0), (7.8, 13.0), (4.4, 10.0), (1.8, 10.0)]]), ink: 1.0 };
             if icon == Icon::Muted {
@@ -443,7 +451,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 53] = [
+    const ALL: [Icon; 54] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -494,6 +502,7 @@ mod tests {
         Icon::Chat,
         Icon::Cup,
         Icon::Eye,
+        Icon::Reply,
         Icon::Speaker,
         Icon::Muted,
         Icon::Private,

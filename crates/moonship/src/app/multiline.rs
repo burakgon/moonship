@@ -317,6 +317,11 @@ impl Editor {
         let (l, pos) = self.layout(self.area(rect, scale));
         l.row(pos) == 0
     }
+    /// Whether the cursor is on the last of its lines.
+    pub fn at_last_line(&self, rect: Rect, scale: f64) -> bool {
+        let (l, pos) = self.layout(self.area(rect, scale));
+        l.row(pos) + 1 >= l.rows.len()
+    }
     fn changed(&mut self) {
         self.column = None;
         self.reveal.set(true);

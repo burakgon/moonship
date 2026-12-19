@@ -338,3 +338,23 @@ pub trait Driver {
     /// How many clients the program has now.
     fn clients(&mut self, _count: usize) {}
 }
+
+/// A mode of the agent's as a choice of the field's one permission control
+/// (0.29): in Moonship's words for every agent, by its `kind` ("ask",
+/// "edits", "auto" or "full"), with what it means for this agent.
+pub fn access_choice(id: &str, kind: &str, about: &str) -> J {
+    let name = match kind {
+        "ask" => "Ask First",
+        "edits" => "Accept Edits",
+        "auto" => "Auto",
+        "full" => "Full Access",
+        _ => kind,
+    };
+    J::obj().with("id", id).with("name", name).with("about", about).with("access", kind)
+}
+
+/// The agent's mode that plans first and changes nothing, beside them: the
+/// switch by the control.
+pub fn plan_choice(id: &str, about: &str) -> J {
+    J::obj().with("id", id).with("name", "Plan First").with("about", about).with("plan", true)
+}

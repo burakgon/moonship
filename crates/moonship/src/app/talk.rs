@@ -4,7 +4,9 @@
 //! chat` (`crate::chat`), on this computer or over a Bridge; a Terminal
 //! whose program it is shows as its chat while the chat's form is a chat.
 
+mod access;
 mod asking;
+pub(crate) mod chips;
 pub(crate) mod composer;
 mod feed;
 mod find;
@@ -12,9 +14,14 @@ mod forms;
 pub(crate) mod pictures;
 mod line;
 mod looking;
+mod marking;
 pub mod markdown;
 mod model;
+mod drafts;
+pub(crate) mod panel;
 mod question;
+mod queue;
+pub(crate) mod slash;
 pub(super) mod text;
 mod view;
 mod writing;
@@ -31,6 +38,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 use view::{Frame, Hit, Talk};
 pub(crate) use view::Want;
+pub(crate) use chips::{Fill, Quote};
 
 /// Who holds the conversation of Terminal `id`, as its computer tells:
 /// the account it runs in and what that has left where its computer lists
@@ -75,6 +83,12 @@ pub(crate) struct Talks {
     wants: Vec<Want>,
     /// A chat went, with all it drew.
     closed: bool,
+    /// Return makes a message wait its turn while the agent works, as the
+    /// settings say.
+    pub return_waits: bool,
+    /// What other parts put in the fields of chats not yet made, by their
+    /// Terminal (0.29).
+    fills: Vec<(Connection, u32, Fill)>,
 }
 
 impl Talks {
@@ -175,8 +189,44 @@ impl Talks {
         self.closed |= talks.len() < before;
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
-            if talk.poll() && visible {
-                redraw = true;
+            if talk.poll() {
+                redraw |= visible;
+                if let Some(open) = &mut talk.panel {
+                    open.panel.state(&talk.conv.state);
+                }
+            }
+            talk.composer.return_waits = self.return_waits;
+            if talk.route.same(route) {
+                talk.composer.project = bar.workspace_of(talk.terminal).map(|ws| (route.name().to_owned(), ws.project.clone()));
+                let changes = chips::parked_changes();
+                if talk.composer.parked == usize::MAX || talk.composer.parked_seen != changes {
+                    talk.composer.parked = talk.composer.project.as_ref().map_or(0, |(computer, project)| chips::Parked::of(computer, project).drafts.len());
+                    talk.composer.parked_seen = changes;
+                    redraw |= visible;
+                }
+            }
+            // What was put in its field before it was made.
+            if talk.conv.ready {
+                let mut at = 0;
+                while at < self.fills.len() {
+                    if self.fills[at].1 == talk.terminal && self.fills[at].0.same(&talk.route) {
+                        let (_, _, fill) = self.fills.remove(at);
+                        talk.fill(&fill);
+                        redraw = true;
+                    } else {
+                        at += 1;
+                    }
+                }
+            }
+            // The draft as the chat's program tells it, and what is written
+            // here, once nothing was typed for a moment.
+            if talk.conv.drafts_new {
+                talk.heard_draft();
+                redraw |= visible;
+            }
+            talk.say_draft(false);
+            if !talk.composer.restore.is_empty() && talk.conv.ready {
+                talk.restore_files();
             }
             if talk.composer.menu.is_some() || talk.files_coming.is_some() {
                 let before = talk.files_coming.is_some();
@@ -244,6 +294,11 @@ impl Talks {
             talk.files = files;
         }
         let frame = Self::frame(talk, &shown, scale);
+        if talk.marking.is_some() && talk.mark_input(view, &frame, event) {
+            let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
+            self.wants.append(&mut talk.wants);
+            return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
+        }
         if talk.looks() && talk.look_input(view, &frame, event) {
             let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
             self.wants.append(&mut talk.wants);
@@ -255,8 +310,13 @@ impl Talks {
                 if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
                     focus = Some(shown.id);
                 }
-                let in_dock = talk.dock_at(m.x, m.y).is_some() || talk.card_at(m.x, m.y).is_some() || talk.dock.card.contains(m.x, m.y);
+                let in_dock = talk.dock_at(m.x, m.y).is_some() || talk.card_at(m.x, m.y).is_some() || talk.dock.card.contains(m.x, m.y) || talk.panel_at(m.x, m.y);
                 if m.kind == MouseKind::Moved {
+                    // A panel lights what the pointer is over.
+                    if talk.panel_at(m.x, m.y) || talk.panel_pointer.is_some_and(|(x, y)| talk.panel_at(x, y)) {
+                        talk.panel_pointer = Some((m.x, m.y));
+                        view.request_frame();
+                    }
                     let card = talk.card_at(m.x, m.y);
                     if talk.card_hover != card {
                         talk.card_hover = card.clone();
@@ -280,6 +340,10 @@ impl Talks {
                         view.tool_tip(match (&dock, &lit) {
                             (Some(composer::Press::Room), _) => talk.fullness(),
                             (_, Some(Hit::Act(feed::Act::Copy(_)))) => Some("Copy".to_owned()),
+                            (_, Some(Hit::Act(feed::Act::Reply(_)))) => Some("Reply".to_owned()),
+                            (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
+                            (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
+                            (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;
@@ -289,6 +353,17 @@ impl Talks {
                     if talk.over != over {
                         talk.over = over;
                         view.request_frame();
+                    }
+                    return Some(None);
+                }
+                // A right click on what is selected: Copy, and Add to Chat,
+                // which quotes it in this chat's field (0.29).
+                let right = m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0;
+                if m.kind == MouseKind::Down && right && !in_dock {
+                    if talk.selection.is_some() {
+                        let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
+                        let at = crate::app::sidebar::Rect { x: m.x as i32, y: m.y as i32, width: 1, height: 1 };
+                        talk.wants.push(Want::Pick(talk.terminal, lines, at));
                     }
                     return Some(None);
                 }
@@ -314,7 +389,13 @@ impl Talks {
                 let field = talk.field_place();
                 // One's own words scroll within their row only where they are
                 // more than it shows.
-                if field.contains(s.x, s.y) && (!talk.writing_own() || talk.field().overflows(field, scale)) {
+                if talk.panel_at(s.x, s.y) {
+                    if let Some(open) = &mut talk.panel
+                        && !open.panel.scroll(-s.dy * if s.precise { 1. } else { 24. })
+                    {
+                        return Some(None);
+                    }
+                } else if field.contains(s.x, s.y) && (!talk.writing_own() || talk.field().overflows(field, scale)) {
                     talk.field().scroll(s.dy, s.precise, field, scale);
                 } else if talk.card_rect.is_some_and(|r| r.contains(s.x, s.y)) {
                     talk.scroll_card(s.dy * step, f64::from(frame.column.width) / scale, scale);
@@ -361,7 +442,7 @@ impl Talks {
             Event::Paste(text) => match view.pasteboard_files() {
                 // Files copied in the Finder go along, as dropped ones.
                 files if !files.is_empty() && !talk.writing_own() => talk.attach(&files),
-                _ => talk.insert(text),
+                _ => talk.paste(text),
             },
             Event::Marked { text, selected } => {
                 if !text.is_empty() {
@@ -510,6 +591,55 @@ impl Talks {
                 talk.paint_cards(p, theme, column, foot, true);
             }
         }
+    }
+
+    /// Puts words, quotes and files in the field of the chat of Terminal
+    /// `terminal`, as another part of Moonship asks: what stands there is
+    /// parked first where `fill.replace` says, else they go after it. A
+    /// chat not yet made takes them once it is (FOR-NEIGHBOURS.md).
+    pub fn fill(&mut self, route: &Connection, terminal: u32, fill: Fill) {
+        if fill.is_empty() {
+            return;
+        }
+        match self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready) {
+            Some(talk) => talk.fill(&fill),
+            None => {
+                // At most a few wait, the newest kept.
+                if self.fills.len() >= 8 {
+                    self.fills.remove(0);
+                }
+                self.fills.push((route.clone(), terminal, fill));
+            }
+        }
+    }
+
+    /// A choice of a menu a chat asked for with `Want::Pick`, by its key.
+    pub fn picked(&mut self, route: &Connection, terminal: u32, key: &str) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.picked(key);
+        }
+    }
+
+    /// Something the chat of `terminal` is told by the window, under its
+    /// field: why a command of the window's did not do what was asked.
+    pub fn warn(&mut self, route: &Connection, terminal: u32, why: &str) {
+        if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
+            talk.composer.warning = Some(why.to_owned());
+        }
+    }
+
+    /// The agent of the chat of `terminal` and the state its program told,
+    /// for a command of another part to read what it can do.
+    pub fn state(&self, route: &Connection, terminal: u32) -> Option<(String, crate::chat::js::J)> {
+        let talks = self.talks.borrow();
+        let talk = talks.iter().find(|t| t.terminal == terminal && t.route.same(route))?;
+        Some((talk.conv.hello.str("agent").unwrap_or_default().to_owned(), talk.conv.state.clone()))
+    }
+
+    /// The words selected in the chat of `terminal`, as written.
+    pub fn selected(&self, route: &Connection, terminal: u32) -> Option<String> {
+        let mut talks = self.talks.borrow_mut();
+        talks.iter_mut().find(|t| t.terminal == terminal && t.route.same(route))?.copied()
     }
 
     pub fn describe(&self, route: &Connection, bar: &Bar, scale: f64, rows: &mut String) {

@@ -55,6 +55,8 @@ pub enum Part {
     Awake,
     Updates,
     OpenAs,
+    /// What Return does in a chat while its agent works.
+    Return,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
     /// The card that sets up Moonship's skill and hook in the agents.
@@ -118,6 +120,7 @@ enum Row {
     Awake,
     Updates,
     OpenAs,
+    Return,
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
@@ -128,7 +131,7 @@ enum Row {
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Return]),
     ("Agents", &[Row::Profiles, Row::Skill]),
 ];
 
@@ -152,6 +155,7 @@ impl Row {
             Row::Awake => "Keep awake while agents work",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
+            Row::Return => "Return while an agent works",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
             Row::Browser => "Profiles and cookies",
@@ -176,6 +180,7 @@ impl Row {
             Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
+            Row::Return => return_line(settings.return_waits).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
@@ -196,6 +201,7 @@ impl Row {
             "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
+            "return-while-working" => Row::Return,
             _ => return None,
         })
     }
@@ -215,6 +221,7 @@ impl Row {
             Part::Awake => Row::Awake,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
+            Part::Return => Row::Return,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
             Part::Browser => Row::Browser,
@@ -261,6 +268,20 @@ fn open_as_line(chat: bool) -> &'static str {
         "A chat: the conversation as messages, where the agent can be one. Its own screen shows the same conversation; either switches to the other."
     } else {
         "The agent's own screen. A chat shows the same conversation as messages; either switches to the other."
+    }
+}
+
+/// What Return does in a chat while its agent works, as the menu says it.
+fn return_label(waits: bool) -> &'static str {
+    if waits { "Waits its turn" } else { "Adds to its turn" }
+}
+
+/// What Return does while an agent works, in a sentence.
+fn return_line(waits: bool) -> &'static str {
+    if waits {
+        "A message written while the agent works waits until it is done; ⌘↩ adds it to what it does now."
+    } else {
+        "A message written while the agent works goes into what it does now; ⌘↩ makes it wait its turn. One that cannot take it makes it wait."
     }
 }
 
@@ -543,6 +564,10 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
+            Part::Return => [(false, "adds"), (true, "waits")]
+                .into_iter()
+                .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -579,6 +604,7 @@ impl SettingsScreen {
             Part::Option => option_label(settings.option).into(),
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
+            Part::Return => return_label(settings.return_waits).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
             Part::Browser => "Open Profiles".into(),
@@ -672,6 +698,7 @@ impl SettingsScreen {
                     Row::Option => controls.push(pop(Part::Option)),
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
+                    Row::Return => controls.push(pop(Part::Return)),
                 }
                 let mut first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
                 let mut state = None;
@@ -767,6 +794,7 @@ impl SettingsScreen {
             Part::Awake,
             Part::Updates,
             Part::OpenAs,
+            Part::Return,
             Part::Profiles,
             Part::Agents,
             Part::Browser,
@@ -843,7 +871,7 @@ impl SettingsScreen {
         match part {
             Part::Close => Outcome::Close.into(),
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => match form.rect(part) {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Return => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -939,7 +967,7 @@ impl SettingsScreen {
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs)) => {
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Return)) => {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
@@ -1024,7 +1052,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs))) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Return))) => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -1190,7 +1218,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Return => {
                 p.fill(r, 8., face);
                 let ink = if usable { c.label } else { c.tertiary };
                 let text = Rect { x: r.x + p.px(11.), width: r.width - p.px(37.) + 1, ..r };
@@ -1225,6 +1253,7 @@ impl SettingsScreen {
                 Part::Awake => "awake",
                 Part::Updates => "updates",
                 Part::OpenAs => "agents-open-as",
+                Part::Return => "return-while-working",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
                 Part::Browser => "browser-profiles",
@@ -1397,7 +1426,7 @@ mod tests {
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
         let browser: &[Part] = if BROWSER.is_empty() { &[] } else { &[Part::Browser] };
-        for _ in 0..17 + browser.len() {
+        for _ in 0..18 + browser.len() {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1407,7 +1436,7 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        let tail = [&[Part::OpenAs, Part::Profiles, Part::Agents][..], browser, &[Part::File]].concat();
+        let tail = [&[Part::OpenAs, Part::Return, Part::Profiles, Part::Agents][..], browser, &[Part::File]].concat();
         assert_eq!(seen[12..12 + tail.len()], tail[..]);
         assert_eq!(seen[12 + tail.len()], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
@@ -1437,7 +1466,8 @@ mod tests {
         let options: Vec<String> = settings::OPTION_KEYS.iter().map(|(key, _)| option_line(*key)).collect();
         let updates: Vec<&str> = [Mode::Download, Mode::Check, Mode::Off].into_iter().map(updates_line).collect();
         let open_as: Vec<&str> = [true, false].into_iter().map(open_as_line).collect();
-        for lines in [options.iter().map(String::as_str).collect::<Vec<_>>(), updates, open_as] {
+        let returns: Vec<&str> = [true, false].into_iter().map(return_line).collect();
+        for lines in [options.iter().map(String::as_str).collect::<Vec<_>>(), updates, open_as, returns] {
             assert!(lines.iter().all(|line| line.ends_with('.') && line.len() > 20), "{lines:?}");
             let mut seen = lines.clone();
             seen.sort_unstable();
