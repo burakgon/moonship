@@ -263,9 +263,11 @@ impl Bar {
                 p.icon(chevron, Icon::Down, ink);
                 let mark = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
                 let words = Rect { x: mark.x + p.px(24.), width: chevron.x - p.px(6.) - (mark.x + p.px(24.)), ..r };
-                // Narrow, the name goes before the mark does.
-                if words.width >= p.px(24.) {
-                    p.text(words, &self.computer_words(), Style::Message, Align::Start, ink);
+                // Narrow, the name goes whole before the mark does: never
+                // cut in a word.
+                let name = self.computer_words();
+                if self.wide(Style::Message, &name) <= words.width {
+                    p.text(words, &name, Style::Message, Align::Start, ink);
                 }
                 p.icon(mark, Icon::Monitor, ink);
                 true
