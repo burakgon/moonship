@@ -503,8 +503,8 @@ list`: `done`, `snooze`, `archive`, `restore`, `mute`, `notify`,
 `notifications`, `read`, `unread` and `rows`, answered `Text`, JSON, or
 `Failed`. A Core of 0.28 answers `Failed "malformed request"` and keeps
 the connection: the window then says "studio runs a Moonship before
-0.29, which cannot do this.", and `moonship list` prints those words of
-the Core's. The `Sidebar` answer of 0.29 grows at its end, after 0.26's
+0.29, which cannot do this.", and `moonship list` prints the Core's
+`malformed request`. The `Sidebar` answer of 0.29 grows at its end, after 0.26's
 awake flag, where a reader of 0.28 stops: each Terminal in a workspace
 with that workspace's id, then the rows put away, the workspaces muted
 and the rows looked at lately, then how the notifications changed and
