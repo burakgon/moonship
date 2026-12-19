@@ -253,25 +253,27 @@ fn a_message_sent_now_into_a_turn_begins_one_of_its_own_with_its_files_kept_and_
     // The files are kept in their own thread, one job after another: once
     // the last turn's end is told, so is every checkpoint before it.
     if let Some(last) = turns_in(&lines.join("\n")).pop() {
-        lines.extend(client.until(|l| l.contains(&format!(r#"{{"id":"{last}","kind":"turn""#)) && l.contains(r#""after":""#)));
+        lines.extend(client.until(|l| item(l, &last).is_some_and(|turn| turn.contains(r#""after":""#))));
     }
     let all = lines.join("\n");
+    // An item as it was told last, within its line.
+    let last = |id: &str| all.lines().rev().find_map(|l| item(l, id)).unwrap_or_else(|| panic!("{id}: {all}"));
     assert!(logged(&ms, "steer ").contains("steer now say: second"));
     let turns = turns_in(&all);
     assert_eq!(turns.len(), 3, "{all}");
     // The answer it cut short says so where it was cut; its turn stopped
     // for the message, never done by itself.
-    let cut = item(&all, &turns[0]).unwrap();
+    let cut = last(&turns[0]);
     assert!(cut.contains(r#""end":"stopped""#) && cut.contains(r#""by":"message""#), "{cut}");
-    let note = item(&all, &format!("cut-{}", turns[0])).unwrap();
+    let note = last(&format!("cut-{}", turns[0]));
     assert!(note.contains(&format!(r#""turn":"{}""#, turns[0])) && note.contains("Cut short by the message you sent."), "{note}");
     // The message stands as one sent while nothing ran, and begins a turn
     // of its own whose files were kept before it went; so does the one
     // that waited after it.
-    let message = item(&all, &steer).unwrap();
+    let message = last(&steer);
     assert!(!message.contains(r#""turn":"#) && message.contains(r#""state":"sent""#), "{message}");
     for turn in &turns {
-        let told = all.lines().filter(|l| l.contains(&format!(r#"{{"id":"{turn}","kind":"turn""#))).collect::<Vec<_>>().join("\n");
+        let told = all.lines().filter_map(|l| item(l, turn)).collect::<Vec<_>>().join("\n");
         assert!(told.contains(r#""checkpoint":{"before":""#), "{turn}: {all}");
     }
     assert!(!all.contains("unrecorded-") && !all.contains("cannot be taken back"), "{all}");
