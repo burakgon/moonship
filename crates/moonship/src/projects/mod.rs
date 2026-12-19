@@ -428,7 +428,12 @@ fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &
         }
         words.extend_from_slice(change);
         let timeout_long = matches!(change, ["run", _, "--wait"]);
-        return if timeout_long { send_waiting(&mut stream, &words) } else { transact(&mut stream, route, &words) };
+        if timeout_long {
+            return send_waiting(&mut stream, &words);
+        }
+        // A run that went out and was not answered may have started there.
+        let running = matches!(change, ["run", ..]);
+        return transact(&mut stream, route, &words).map_err(|e| if running && e == CHECK { "The action may have started. Look at the computer.".into() } else { e });
     }
     let root = setup_root(folder)?;
     match change {
@@ -442,27 +447,32 @@ fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &
 /// Runs action `name` of the project `folder` is in, in a Terminal tab of
 /// the workspace there, named after it; and with `wait`, answers how it
 /// ended and the end of what it said once it did.
-fn run_action(mut stream: UnixStream, folder: &str, name: &str, wait: bool) -> Result<String, String> {
+fn run_action(stream: UnixStream, folder: &str, name: &str, wait: bool) -> Result<String, String> {
     let (listed, _) = actions::find(folder, name)?;
     let (_, _, env) = crate::cli::local_shell(&crate::settings::current());
-    let open = Request::Open { argv: vec![format!("{}{}", actions::WORD, listed.id)], cwd: folder.trim_end_matches('/').to_owned(), env };
-    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| UPDATE)?;
-    let id = match crate::cli::exchange(&mut stream, &open) {
+    run_listed(stream, folder, &listed.id, &listed.action.name, env, wait)
+}
+
+/// Runs the action of `id`, called `name`, as [`run_action`] does, on the
+/// stream to this computer's Core: a Bridge's channel among them.
+fn run_listed(mut stream: UnixStream, folder: &str, id: &str, name: &str, env: Vec<String>, wait: bool) -> Result<String, String> {
+    let open = Request::Open { argv: vec![format!("{}{id}", actions::WORD)], cwd: folder.trim_end_matches('/').to_owned(), env };
+    let id = match ask(&mut stream, &open, Some(Duration::from_secs(15))) {
         Ok(Reply::Opened { id }) => id,
         Ok(Reply::Failed { reason }) => return Err(reason),
-        _ => return Err(UPDATE.into()),
+        Err(Unanswered::Unsent) => return Err(UNREACHED.into()),
+        // It went out: the action may well run.
+        Ok(_) | Err(Unanswered::Sent) => return Err(format!("{name} may have started. Look at the computer.")),
     };
-    let named = format!(r#""terminal":{id},"name":{}"#, crate::json::quoted(&listed.action.name));
+    let named = format!(r#""terminal":{id},"name":{}"#, crate::json::quoted(name));
     if !wait {
         return Ok(format!(r#"{{"version":1,{named}}}"#));
     }
-    stream.set_read_timeout(None).map_err(|_| UPDATE)?;
-    let status = match crate::cli::exchange(&mut stream, &Request::Wait { id }) {
+    let status = match ask(&mut stream, &Request::Wait { id }, None) {
         Ok(Reply::Exited { status }) => status,
-        _ => return Err(format!("{} ran in Terminal {id}, which this computer no longer tells of.", listed.action.name)),
+        _ => return Err(format!("{name} ran in Terminal {id}, which this computer no longer tells of.")),
     };
-    stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| UPDATE)?;
-    let rows = match crate::cli::exchange(&mut stream, &Request::Read { id, history: true }) {
+    let rows = match ask(&mut stream, &Request::Read { id, history: true }, Some(Duration::from_secs(15))) {
         Ok(Reply::Screen { rows }) => rows,
         _ => vec![],
     };
@@ -471,13 +481,42 @@ fn run_action(mut stream: UnixStream, folder: &str, name: &str, wait: bool) -> R
     Ok(format!(r#"{{"version":1,{named},{exit},"output":{}}}"#, crate::json::quoted(&output)))
 }
 
+/// Makes `stream` ready to send a request on and read its answer within
+/// `wait`, or for as long as it takes: the one road of every request this
+/// module asks itself. A Bridge hands its channel to its Core over
+/// non-blocking, where a read returns at once, before any answer.
+fn ready(stream: &UnixStream, wait: Option<Duration>) -> std::io::Result<()> {
+    stream.set_nonblocking(false)?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_read_timeout(wait)
+}
+
+/// Why a request asked on a stream has no answer.
+#[derive(Debug, PartialEq, Eq)]
+enum Unanswered {
+    /// It never went out.
+    Unsent,
+    /// It went out, and no answer came in time: what it asked may be done.
+    Sent,
+}
+
+/// Asks this computer's Core `request` on `stream`, ready as [`ready`]
+/// makes it.
+fn ask(stream: &mut UnixStream, request: &Request, wait: Option<Duration>) -> Result<Reply, Unanswered> {
+    ready(stream, wait).map_err(|_| Unanswered::Unsent)?;
+    wire::send(stream, &request.encode()).map_err(|_| Unanswered::Unsent)?;
+    let frame = wire::receive(stream, wire::MAX_FRAME).map_err(|_| Unanswered::Sent)?;
+    Reply::decode(&frame).ok_or(Unanswered::Sent)
+}
+
+/// What a request that never went out says.
+const UNREACHED: &str = "Moonship on this computer could not be asked. Try again.";
+
 /// Sends a request whose answer comes when a program ends, however long
 /// that takes.
 fn send_waiting(stream: &mut UnixStream, args: &[&str]) -> Result<String, String> {
     let request = Request::Projects(Call(args.iter().map(|s| (*s).to_owned()).collect()));
-    stream.set_nonblocking(false).map_err(|_| UPDATE)?;
-    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| UPDATE)?;
-    stream.set_read_timeout(None).map_err(|_| UPDATE)?;
+    ready(stream, None).map_err(|_| UPDATE)?;
     wire::send(stream, &request.encode()).map_err(|_| CHECK)?;
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| CHECK)?;
     match Reply::decode(&frame) {
@@ -552,6 +591,8 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         // An agent writes for two and a half minutes at most.
         (true, ["write", ..]) => 180,
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
+        // The other computer waits for its Terminal's opening up to 15.
+        (true, ["actions", _, "run", ..] | ["actions", _, _, "run", ..]) => 25,
         // Git can merge, rebase or switch a large tree, and run hooks.
         (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
@@ -561,9 +602,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };
-    stream.set_nonblocking(false).map_err(|_| UPDATE)?;
-    stream.set_write_timeout(Some(Duration::from_secs(5))).map_err(|_| UPDATE)?;
-    stream.set_read_timeout(Some(Duration::from_secs(timeout))).map_err(|_| UPDATE)?;
+    ready(stream, Some(Duration::from_secs(timeout))).map_err(|_| UPDATE)?;
     wire::send(stream, &frame).map_err(|_| fail)?;
     let frame = wire::receive(stream, REPLY_LIMIT).map_err(|_| fail)?;
     match Reply::decode(&frame) {
@@ -618,5 +657,35 @@ impl Call {
 impl std::fmt::Debug for Call {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Projects").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_asked_over_a_bridges_channel_is_answered_with_its_terminal() {
+        // A Bridge keeps the channel to its Core non-blocking; the Core
+        // answers a moment later.
+        let (ours, mut core) = UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let answering = std::thread::spawn(move || {
+            let asked = wire::receive(&mut core, wire::MAX_FRAME).unwrap();
+            assert!(matches!(Request::decode(&asked), Some(Request::Open { argv, .. }) if argv == ["action:test"]));
+            std::thread::sleep(Duration::from_millis(100));
+            wire::send(&mut core, &Reply::Opened { id: 23 }.encode()).unwrap();
+        });
+        let answer = run_listed(ours, "/w/orbit", "test", "Test", vec![], false);
+        assert_eq!(answer.as_deref(), Ok(r#"{"version":1,"terminal":23,"name":"Test"}"#));
+        answering.join().unwrap();
+        // One that went out and was not answered in time may have run.
+        let (ours, mut core) = UnixStream::pair().unwrap();
+        ours.set_nonblocking(true).unwrap();
+        let silent = std::thread::spawn(move || wire::receive(&mut core, wire::MAX_FRAME).map(|_| core));
+        let mut stream = ours;
+        let asked = ask(&mut stream, &Request::Open { argv: vec![], cwd: "/".into(), env: vec![] }, Some(Duration::from_millis(200)));
+        assert_eq!(asked.err(), Some(Unanswered::Sent));
+        drop(silent.join());
     }
 }
