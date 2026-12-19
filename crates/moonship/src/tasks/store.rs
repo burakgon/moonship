@@ -536,6 +536,8 @@ pub struct Run {
     pub met: String,
     /// Its words wait in a conversation's queue.
     pub waits: bool,
+    /// Its message in its chat, by the chat's id of it.
+    pub message: String,
 }
 
 impl Run {
@@ -558,6 +560,7 @@ impl Run {
             session: String::new(),
             met: String::new(),
             waits: false,
+            message: String::new(),
         }
     }
 
@@ -580,6 +583,7 @@ impl Run {
             .with("session", self.session.as_str())
             .with("met", self.met.as_str())
             .with("waits", self.waits)
+            .with("message", self.message.as_str())
     }
 
     pub fn read(j: &J) -> Option<Run> {
@@ -603,6 +607,7 @@ impl Run {
             session: j.str("session").unwrap_or_default().chars().take(128).collect(),
             met: j.str("met").unwrap_or_default().chars().take(200).collect(),
             waits: j.flag("waits"),
+            message: j.str("message").filter(|m| m.len() <= 64 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).unwrap_or_default().to_owned(),
         })
     }
 }

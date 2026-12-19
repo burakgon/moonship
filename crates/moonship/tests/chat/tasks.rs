@@ -475,8 +475,11 @@ fn a_task_s_words_waiting_in_a_chat_of_a_terminal_go_with_it_and_are_not_kept_as
     let task = field(&marked, "id").unwrap_or_else(|| panic!("not sent: {marked}"));
     let (_, first) = Client::reach(&ms, &id);
     let first = first.join("\n");
-    // On its way to the Terminal, which asks something.
-    assert!(item(&first, &task).is_some_and(|i| i.contains("Morning check") && !i.contains(r#""state":"sent""#)), "{first}");
+    // Marked the task's, and on its way to the Terminal, which asks
+    // something: not typed there.
+    let at = first.rfind(&format!(r#"{{"id":"{task}","#)).unwrap_or_else(|| panic!("{first}"));
+    let marked = first.get(at..).and_then(|rest| rest.split_once(r#""name":"Morning check"},"state":""#)).map(|(_, state)| state.split('"').next().unwrap_or_default());
+    assert!(marked.is_some_and(|state| state != "sent"), "{first}");
     drop(client);
     // Moonship goes, and with it the Terminal: the follower ends and keeps
     // what the person could not send, never the task's.
@@ -485,4 +488,53 @@ fn a_task_s_words_waiting_in_a_chat_of_a_terminal_go_with_it_and_are_not_kept_as
     let kept = unsent(&ms);
     assert!(kept.iter().any(|k| k.contains("the person's own words")), "{kept:?}");
     assert!(!kept.iter().any(|k| k.contains("the task's words") || k.contains("Morning check")), "{kept:?}");
+}
+
+#[test]
+fn a_task_s_words_the_person_sends_into_their_own_turn_leave_that_turn_to_them() {
+    let ms = agents();
+    let (task, _, mut person, message) = busy_conversation(&ms);
+    // Sent now, into the person's turn under way: that turn is theirs.
+    person.ask(&format!(r#"{{"do":"now","id":"{message}"}}"#));
+    super::claude::logged(&ms, "steer now Fix it");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while newest(&ms, &task).contains(r#""met":"""#) {
+        assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // A Stop on the page ends the run, and stops nothing of the person's.
+    ms.ok(&["tasks", "stop", &task]);
+    let run = ended(&ms, &task);
+    assert!(run.contains("Stopped by you. The turn of yours its words went into goes on."), "{run}");
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!log(&ms).contains("request interrupt"), "{}", log(&ms));
+    let state = person.ask(r#"{"do":"stop"}"#);
+    assert!(!state.contains(r#""error""#), "{state}");
+}
+
+#[test]
+fn the_words_of_a_run_that_ended_unseen_never_go_by_themselves() {
+    let ms = agents();
+    let (task, _, mut person, message) = busy_conversation(&ms);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !newest(&ms, &task).contains(r#""waits":true"#) {
+        assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // Its process ends unseen, as a kill ends it.
+    let pid = number(&newest(&ms, &task), "pid").unwrap();
+    assert!(Command::new("kill").args(["-KILL", &pid.to_string()]).status().unwrap().success());
+    std::thread::sleep(Duration::from_millis(500));
+    // The person's turn ends, and their queue goes on: the words stay back.
+    person.ask(r#"{"do":"stop","goOn":true}"#);
+    let marked = format!(r#"{{"id":"{message}","#);
+    person.until(|l| l.contains(&marked) && l.contains(r#""state":"failed""#) && l.contains("Its scheduled run ended before its turn came, so it was not sent."));
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(!log(&ms).contains("turn Fix it"), "{}", log(&ms));
+    // Once the clock looks, its history says what came of them.
+    let deadline = Instant::now() + Duration::from_secs(100);
+    while !newest(&ms, &task).contains("It ended unseen while its words waited in its conversation, and the chat held them back, unsent.") {
+        assert!(Instant::now() < deadline, "{}", newest(&ms, &task));
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }

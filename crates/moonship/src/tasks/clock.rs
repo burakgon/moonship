@@ -186,12 +186,14 @@ struct Clock {
     running: BTreeSet<String>,
     /// Whether the history of every task was looked at once.
     swept: bool,
+    /// Tasks whose run stopped too soon after it began to be settled yet.
+    later: BTreeSet<String>,
 }
 
 impl Clock {
     fn new(settle: Duration) -> Clock {
         let now = Instant::now();
-        Clock { settle, settled: now + settle, mono: now, wall: super::run::now(), stamp: None, looked: None, zone: now, running: BTreeSet::new(), swept: false }
+        Clock { settle, settled: now + settle, mono: now, wall: super::run::now(), stamp: None, looked: None, zone: now, running: BTreeSet::new(), swept: false, later: BTreeSet::new() }
     }
 
     fn tick(&mut self) {
@@ -226,8 +228,11 @@ impl Clock {
         // A run that ended without saying so: its process is gone.
         let ended: Vec<String> = if self.swept { self.running.difference(&running).cloned().collect() } else { book.tasks.iter().filter(|t| !running.contains(&t.id)).map(|t| t.id.clone()).collect() };
         self.swept = true;
-        for task in ended {
-            settle_lost(&task, now);
+        let later = std::mem::take(&mut self.later);
+        for task in ended.into_iter().chain(later.into_iter().filter(|t| !running.contains(t))) {
+            if !settle_lost(&task, now) {
+                self.later.insert(task);
+            }
         }
         self.running = running.clone();
         // A time claimed whose run never took its token: the Moonship
@@ -343,15 +348,43 @@ fn fold(task: &str, slot: i64, now: i64, end: End, why: &str, count: u32) {
 
 /// A run still said to go whose process is gone: ended by a restart of the
 /// computer, or by something that ended its process.
-fn settle_lost(task: &str, now: i64) {
-    let Some(mut run) = store::history(task).pop() else { return };
-    if !run.end.open() || now - run.began < 60 {
-        return;
+/// False where it began too short a time ago to be settled yet: it is
+/// looked at again.
+fn settle_lost(task: &str, now: i64) -> bool {
+    let Some(mut run) = store::history(task).pop() else { return true };
+    if !run.end.open() {
+        return true;
     }
-    // Words that waited in a conversation stay there, for the person.
-    let why = if run.waits { "It ended unseen while its words waited in its conversation: they wait there still, for you to send or take out." } else { "It ended unseen: Moonship or this computer stopped while it ran." };
-    (run.end, run.why, run.ended, run.pid) = (End::Stopped, why.into(), now, 0);
+    if now - run.began < 60 {
+        return false;
+    }
+    if !run.waits {
+        (run.end, run.why, run.ended, run.pid) = (End::Stopped, "It ended unseen: Moonship or this computer stopped while it ran.".into(), now, 0);
+        let _ = store::note(task, &run);
+        return true;
+    }
+    // Words that waited in a conversation never go by themselves: they are
+    // taken out, on a thread of their own, as the chat may be slow to say.
+    (run.end, run.why, run.ended, run.pid) = (End::Stopped, "It ended unseen while its words waited in its conversation.".into(), now, 0);
     let _ = store::note(task, &run);
+    let task = task.to_owned();
+    let _ = std::thread::Builder::new().name("tasks-take-out".into()).spawn(move || {
+        use super::run::TakenOut;
+        let then = match super::run::take_out(run.terminal, &run.chat, &run.message) {
+            TakenOut::Out => "so they were taken out of the queue.",
+            TakenOut::Held => "and the chat held them back, unsent.",
+            TakenOut::Went => "and they went before they could be taken out.",
+            TakenOut::Gone => "and they no longer wait there.",
+            TakenOut::Unreached => "and they could not be taken out: they are in the conversation's queue, for you to send or take out.",
+        };
+        run.waits = false;
+        run.why = format!("It ended unseen while its words waited in its conversation, {then}");
+        if then.starts_with("and they could not") {
+            run.waits = true;
+        }
+        let _ = store::note(&task, &run);
+    });
+    true
 }
 
 /// What the clock does for a task.

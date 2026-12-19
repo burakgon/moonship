@@ -852,6 +852,13 @@ fn tell(listener: &std::os::unix::net::UnixListener, path: &std::path::Path, why
     let _ = std::fs::remove_file(path);
 }
 
+/// The chat of Terminal `terminal` where one runs now: none is started
+/// for it.
+pub fn reach_running(terminal: u32) -> Option<UnixStream> {
+    let path = host::socket_path(&terminal.to_string());
+    UnixStream::connect(&path).ok().filter(|_| !gave_way(&path))
+}
+
 /// A connection to the chat of Terminal `terminal` on this computer: its
 /// own program's, else one that follows the Claude Code conversation that
 /// goes on there, started for it, in 3 seconds at most.

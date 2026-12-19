@@ -239,7 +239,7 @@ fn finish(task: &Task, run: &mut Run, end: End, why: &str) {
         End::Quiet => super::tell::done(run.terminal),
         End::Paused => super::tell::notify(&format!("{name} switched itself off"), why, 0, &run.id),
         End::Failed => super::tell::notify(&format!("{name} failed"), why, run.terminal, &run.id),
-        End::Stopped if why != "Stopped by you." && why != "Stopped in its conversation." => super::tell::notify(&format!("{name} was stopped"), why, run.terminal, &run.id),
+        End::Stopped if !why.starts_with("Stopped by you.") && why != "Stopped in its conversation." => super::tell::notify(&format!("{name} was stopped"), why, run.terminal, &run.id),
         _ => {}
     }
 }
@@ -391,10 +391,9 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
     for path in task.file_paths() {
         files.push(J::from(chat.upload(&path)?));
     }
-    let turns = chat.turns();
     let sent = chat.ask(J::obj().with("do", "send").with("text", task.words.as_str()).with("files", J::Arr(files)).with("when", "now"))?;
     let message = sent.str("id").ok_or("The chat did not take the words.")?.to_owned();
-    let (end, said) = follow(task, run, &mut chat, &message, turns, true)?;
+    let (end, said) = follow(task, run, &mut chat, &message, true)?;
     why.push_str(&said);
     Ok((end, why.trim().to_owned()))
 }
@@ -410,11 +409,10 @@ fn in_conversation(task: &Task, run: &mut Run, chat: &mut Chat) -> Result<(End, 
         files.push(J::from(chat.upload(&path)?));
     }
     let name = if task.name.is_empty() { "A scheduled task" } else { task.name.as_str() };
-    let turns = chat.turns();
-    let mine = J::obj().with("id", task.id.as_str()).with("name", name);
+    let mine = J::obj().with("id", task.id.as_str()).with("name", name).with("run", u64::from(std::process::id()));
     let sent = chat.ask(J::obj().with("do", "send").with("text", task.words.as_str()).with("files", J::Arr(files)).with("when", "after").with("task", mine))?;
     let message = sent.str("id").ok_or("The chat did not take the words.")?.to_owned();
-    follow(task, run, chat, &message, turns, false)
+    follow(task, run, chat, &message, false)
 }
 
 /// Runs the check in the folder: none but exit 0 lets the run go.
@@ -546,23 +544,28 @@ fn resume(agent: &str, id: &str) -> Result<u32, String> {
 /// answer), and stops it when asked. Words that wait in a queue are the
 /// run's until they go: taken out by the person, the run ends so; and on
 /// every way out on which they did not go, the run takes them out, so that
-/// nothing of a run goes once it is over. `turns` are those there were as
-/// the words were sent; `own` says the conversation is the run's own, where
-/// a stop may be hard.
-fn follow(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, turns: Vec<String>, own: bool) -> Result<(End, String), String> {
-    let result = following(task, run, chat, message, turns, own);
+/// nothing of a run goes once it is over. It follows, limits and stops
+/// only the turn its words are in, and never a turn of the person's they
+/// went into; `own` says the conversation is the run's own, where a stop
+/// may be hard.
+fn follow(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, own: bool) -> Result<(End, String), String> {
+    run.message = message.chars().take(64).collect();
+    let _ = store::note(&task.id, run);
+    let result = following(task, run, chat, message, own);
     if chat.state_of(message) == Some("waiting") {
-        let before = chat.turns();
         if chat.ask(J::obj().with("do", "drop").with("id", message)).is_ok() {
             run.waits = false;
         } else {
-            // They went the moment it ended: the turn they began is asked
-            // to stop, as your Stop asks it, so nothing of the run goes on.
-            // A chat that closed keeps them waiting, as its why says.
+            // They went the moment it ended: the turn they began, and no
+            // other, is asked to stop, as your Stop asks it, so nothing of
+            // the run goes on; one of yours they went into goes on. A chat
+            // that closed keeps them waiting, as its why says.
             let until = Instant::now() + Duration::from_secs(5);
-            while chat.turn_after(&before).is_none() && Instant::now() < until && matches!(chat.pump(Duration::from_millis(200)), Ok(true)) {}
-            if let Some(turn) = chat.turn_after(&before) {
-                chat.stop_turn(&turn, false);
+            while chat.turn_of(message, own).is_none() && Instant::now() < until && matches!(chat.pump(Duration::from_millis(200)), Ok(true)) {}
+            if let Some((turn, persons)) = chat.turn_of(message, own) {
+                if !persons {
+                    chat.stop_turn(&turn, false);
+                }
                 run.waits = false;
             }
         }
@@ -570,17 +573,19 @@ fn follow(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, turns: Vec
     result
 }
 
-fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut turns: Vec<String>, own: bool) -> Result<(End, String), String> {
+fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, own: bool) -> Result<(End, String), String> {
     let limit = Duration::from_secs(u64::from(task.limit) * 60);
     let began = Instant::now();
     let mut worked = Duration::ZERO;
     let mut last = Instant::now();
     let mut looked = Instant::now();
     let mut told_asks: Vec<String> = Vec::new();
-    let (mut seen, mut waited) = (false, false);
-    // Since its words left the queue, and the turn they began.
+    let mut seen = false;
+    // Since its words left the queue, and the turn they are in: the
+    // person's, where their Send Now put them into one under way.
     let mut went: Option<Instant> = None;
     let mut ours: Option<String> = None;
+    let mut persons = false;
     let name = if task.name.is_empty() { "A scheduled task" } else { task.name.as_str() };
     loop {
         if !chat.pump(Duration::from_millis(500))? {
@@ -610,23 +615,14 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut tur
             run.waits = waiting;
             let _ = store::note(&task.id, run);
         }
-        if waiting {
-            waited = true;
-        } else if went.is_none() {
+        if !waiting && went.is_none() {
             went = Some(Instant::now());
-            // The turns of others that went before its words are not its.
-            if waited {
-                turns = chat.turns();
-            }
         }
-        // Its own turn: the one its words went into where the person sent
-        // them now, else the first one begun once they went.
-        let steered = || chat.items.iter().find(|i| i.str("id") == Some(message)).and_then(|i| i.str("turn")).map(str::to_owned);
         if ours.is_none()
             && went.is_some()
-            && let Some(turn) = steered().or_else(|| chat.turn_after(&turns))
+            && let Some((turn, of_person)) = chat.turn_of(message, own)
         {
-            ours = Some(turn);
+            (ours, persons) = (Some(turn), of_person);
             run.met = chat.met();
             let _ = store::note(&task.id, run);
         }
@@ -674,7 +670,13 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut tur
             }
         }
         let passed = !limit.is_zero() && worked > limit;
-        let why = if let Some(why) = asked_to_stop(&task.id) {
+        let asked = asked_to_stop(&task.id);
+        // A turn of the person's is never stopped for a task.
+        if persons && ours.is_some() && (asked.is_some() || passed) {
+            let why = if asked.is_some() { "Stopped by you. The turn of yours its words went into goes on." } else { "Its time limit passed in your turn, which goes on." };
+            return Ok((End::Stopped, why.into()));
+        }
+        let why = if let Some(why) = asked {
             why
         } else if passed {
             let passed = format!("Its time limit of {} passed", super::schedule::plural(i64::from(task.limit), "minute"));
@@ -698,6 +700,46 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut tur
             None if went.is_some_and(|at| at.elapsed() < Duration::from_secs(30)) => {}
             None => return Ok((End::Stopped, why)),
         }
+    }
+}
+
+/// What came of taking out the words of a run that ended unseen.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TakenOut {
+    /// Out of the queue now.
+    Out,
+    /// They no longer waited: the chat held them back, they had gone, or
+    /// they are not there.
+    Held,
+    Went,
+    Gone,
+    /// The chat did not answer: they are in its queue.
+    Unreached,
+}
+
+/// Takes the words `message` of a run that ended unseen out of the queue
+/// of chat `chat` in Terminal `terminal`, where it still runs: only that
+/// chat, reached where it is and never started for it.
+pub fn take_out(terminal: u32, chat: &str, message: &str) -> TakenOut {
+    if terminal == 0 || chat.is_empty() || message.is_empty() {
+        return TakenOut::Unreached;
+    }
+    let Some(stream) = crate::chat::reach_running(terminal) else { return TakenOut::Unreached };
+    let Ok(mut open) = Chat::open(stream) else { return TakenOut::Unreached };
+    if open.hello.str("chat") != Some(chat) {
+        return TakenOut::Unreached;
+    }
+    let queued = open.state.arr("queue").iter().any(|id| id.as_str() == Some(message));
+    if queued || open.state_of(message) == Some("waiting") {
+        return match open.ask(J::obj().with("do", "drop").with("id", message)) {
+            Ok(_) => TakenOut::Out,
+            Err(_) => TakenOut::Unreached,
+        };
+    }
+    match open.state_of(message) {
+        Some("failed") => TakenOut::Held,
+        Some(_) => TakenOut::Went,
+        None => TakenOut::Gone,
     }
 }
 
@@ -778,6 +820,11 @@ impl Chat {
                 Err(e) => return Err(e),
             }
         };
+        Self::open(stream)
+    }
+
+    /// Says hello to the chat on `stream` and reads what it shows.
+    fn open(stream: UnixStream) -> Result<Chat, String> {
         stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
         let mut writer = stream.try_clone().map_err(|e| e.to_string())?;
         let hello = J::obj().with("hello", 1u64).with("app", format!("tasks {}", env!("CARGO_PKG_VERSION"))).with("by", "Scheduled task").with("last", 50u64);
@@ -989,14 +1036,22 @@ impl Chat {
         Ok(id)
     }
 
-    /// The ids of the turns it has heard of.
-    fn turns(&self) -> Vec<String> {
-        self.items.iter().filter(|i| i.str("kind") == Some("turn")).filter_map(|t| t.str("id")).map(str::to_owned).collect()
-    }
-
-    /// The first turn begun that is not among `before`.
-    fn turn_after(&self, before: &[String]) -> Option<String> {
-        self.turns().into_iter().find(|t| !before.contains(t))
+    /// The turn message `message` is in, by the chat's own order, as Take
+    /// Back reads it: the one it names, where it went into a turn under
+    /// way (the person's, as only their Send Now puts a task's words into
+    /// one, but in the run's own conversation); else the first begun after
+    /// it, which it began. None while it waits.
+    fn turn_of(&self, message: &str, own: bool) -> Option<(String, bool)> {
+        let item = self.items.iter().find(|i| i.str("id") == Some(message))?;
+        if matches!(item.str("state"), Some("waiting") | None) {
+            return None;
+        }
+        if let Some(turn) = item.str("turn") {
+            return Some((turn.to_owned(), !own));
+        }
+        let at = item.num("at")?;
+        let turn = self.items.iter().filter(|i| i.str("kind") == Some("turn")).filter(|t| t.num("at").is_some_and(|t| t > at)).min_by(|a, b| a.num("at").partial_cmp(&b.num("at")).unwrap_or(std::cmp::Ordering::Equal))?;
+        Some((turn.str("id")?.to_owned(), false))
     }
 
     /// How a turn ended, once it has.

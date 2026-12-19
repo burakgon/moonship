@@ -861,11 +861,20 @@ impl Talk {
         if !self.next_goes(driver) || self.gate {
             return;
         }
-        if let Some(id) = self.queue().first().cloned() {
+        while let Some(id) = self.queue().first().cloned() {
             let Some(mut item) = self.memory(&id).cloned() else { return };
+            // The words of a scheduled run that is gone never go by
+            // themselves: the person may send them again.
+            if item.get("task").and_then(|task| task.num("run")).is_some_and(|run| crate::sys::process(run as i32).is_none()) {
+                item.set("state", "failed");
+                item.set("why", "Its scheduled run ended before its turn came, so it was not sent.");
+                self.put(item);
+                continue;
+            }
             let at = self.new_at();
             item.set("at", at);
             self.dispatch(item, false, driver);
+            return;
         }
     }
 
@@ -953,7 +962,14 @@ impl Talk {
     /// What a driver tells, taken in.
     pub fn apply(&mut self, event: Event, driver: &mut dyn Driver) {
         match event {
-            Event::Set(item) => {
+            Event::Set(mut item) => {
+                // A scheduled task's mark is the chat's own: a driver's
+                // copy of the message keeps it.
+                if item.get("task").is_none()
+                    && let Some(task) = item.str("id").and_then(|id| self.memory(id)).and_then(|old| old.get("task")).cloned()
+                {
+                    item.set("task", task);
+                }
                 self.put(item);
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
@@ -1453,7 +1469,12 @@ impl Talk {
         let task = request.get("task").filter(|_| !who.inside).and_then(|task| {
             let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
             let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
-            Some(J::obj().with("id", id).with("name", name))
+            let mut marked = J::obj().with("id", id).with("name", name);
+            // The run's process, while its words wait.
+            if let Some(run) = task.num("run").filter(|n| *n >= 1.0 && *n <= f64::from(i32::MAX)) {
+                marked.set("run", run.floor());
+            }
+            Some(marked)
         });
         let when = if task.is_some() { "after" } else { when };
         let of_task = task.is_some();
