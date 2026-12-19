@@ -565,7 +565,11 @@ internal class PhonesTwoTest : ProjectClient() {
         ui.runOnUiThread { fleet.back() }
         Thread.sleep(500)
         // Changes where the repository has no remote: Commit, off, and the computer's reason.
-        answered(open("ingest"))
+        val ingest = row("ingest")!!.id
+        node("workspace-list").performScrollToNode(hasTestTag("workspace-$ingest"))
+        tap("workspace-$ingest")
+        waitFor("workspace ingest") { fleet.selected?.projects?.active?.id == ingest }
+        answered(ingest)
         if (exists("workspace-changes")) {
             press("workspace-changes")
             waitFor("its step", 20_000) { (fleet.panel as? ReviewPage)?.desk?.status?.step != null }
