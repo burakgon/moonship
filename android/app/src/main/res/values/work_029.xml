@@ -22,7 +22,10 @@
     <string name="pull_refresh">Refresh</string>
     <string name="pull_github">Open on GitHub</string>
     <string name="pull_none">This branch has no pull request yet.</string>
-    <string name="pull_outside">%1$d comments by people outside the repository are not told by themselves.</string>
+    <plurals name="pull_outside">
+        <item quantity="one">1 comment is from outside the repository: read it before your agent does.</item>
+        <item quantity="other">%d comments are from outside the repository: read them before your agent does.</item>
+    </plurals>
     <string name="pull_hand">Hand to the Agent</string>
     <string name="pull_checks">Checks</string>
     <string name="pull_rerun_failed">Rerun Failed</string>

@@ -36,6 +36,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import com.bgnresearch.moonship.bridge.CommitChoice
+import com.bgnresearch.moonship.bridge.GitPaused
+import com.bgnresearch.moonship.bridge.ShipStatus
+import com.bgnresearch.moonship.bridge.conflictHas
 import com.bgnresearch.moonship.bridge.PullAnswer
 import com.bgnresearch.moonship.bridge.PullRequest
 import com.bgnresearch.moonship.bridge.Shipping
@@ -101,6 +104,7 @@ internal fun ChangesList(fleet: Fleet, page: ReviewPage, panel: Boolean = false)
         }
         }
     }
+    desk.asking?.let { GitAsk(desk, it) }
     desk.committing?.let { CommitSheet(page, it) }
     desk.pulling?.let { PullSheet(page, it) }
     desk.pushing?.let { preview ->
@@ -171,7 +175,7 @@ private fun PullLine(pr: PullRequest, open: (() -> Unit)? = null) {
 }
 
 /** The step a button names, and its label for this answer. */
-internal enum class Step { Commit, Push, Open, View, Delete }
+internal enum class Step { Continue, Commit, Push, Pull, Replace, Update, Open, View, Discard, Delete }
 
 @Composable
 private fun label(step: Step, page: ReviewPage): String {
@@ -182,6 +186,11 @@ private fun label(step: Step, page: ReviewPage): String {
         Step.Open -> t(R.string.ship_open)
         Step.View -> t(R.string.ship_view, ship?.pr?.number ?: 0)
         Step.Delete -> t(R.string.ship_delete)
+        Step.Pull -> pluralStringResource(R.plurals.git_pull_step, ship?.behind ?: 0, ship?.behind ?: 0)
+        Step.Update -> t(R.string.git_update_step, visibleText(ship?.baseName.orEmpty()))
+        Step.Replace -> t(R.string.git_replace_step)
+        Step.Continue -> t(R.string.git_continue, ship?.paused?.operation.orEmpty()).trim()
+        Step.Discard -> t(R.string.git_discard_step)
     }
 }
 
@@ -189,7 +198,11 @@ private fun label(step: Step, page: ReviewPage): String {
 internal fun ReviewPage.pullPage(number: Long): PullPage? =
     desk.workspace?.takeIf { host.board.able }?.let { PullPage(host, it, number.takeIf { n -> n > 0 }) }
 
-internal fun ReviewPage.next(): Step? = when (desk.status?.next) {
+internal fun ReviewPage.next(): Step? = when (desk.status?.let { it.step ?: it.next }) {
+    "pull" -> Step.Pull
+    "update" -> Step.Update
+    "replace" -> Step.Replace
+    "continue" -> Step.Continue
     "commit" -> Step.Commit
     "push" -> Step.Push
     "open" -> Step.Open
@@ -201,6 +214,24 @@ internal fun ReviewPage.next(): Step? = when (desk.status?.next) {
 /** What else can be done now, for the caret's menu. */
 internal fun ReviewPage.others(main: Step?): List<Step> {
     val ship = desk.status ?: return emptyList()
+    // A computer of 0.29 names its steps: the window's list, the phone's part of it.
+    if (ship.step != null) {
+        val stuck = ship.next == "none" && !(ship.reason.isEmpty() && ship.files == 0)
+        val paused = ship.paused
+        val calm = paused == null
+        return listOf(
+            Step.Continue to (paused != null && paused.unresolved.isEmpty()),
+            Step.Commit to (ship.files > 0 && !stuck && calm),
+            Step.Push to (ship.ahead > 0 && ship.remote.isNotEmpty() && !stuck && calm && ship.behind == 0),
+            Step.Pull to (calm && ship.behind > 0 && !ship.rewritten),
+            Step.Replace to (calm && ship.behind > 0 && ship.rewritten && ship.ahead > 0),
+            Step.Update to (calm && ship.head.isNotEmpty() && ship.branch.isNotEmpty() && ship.baseNew > 0),
+            Step.Open to (ship.checked && ship.pr == null && ship.published && ship.ahead == 0 && ship.commits?.list?.isNotEmpty() == true && !stuck),
+            Step.View to (ship.pr != null),
+            Step.Discard to (calm && ship.files > 0),
+            Step.Delete to (desk.workspace?.deletable == true),
+        ).filter { (step, can) -> can && step != main }.map { it.first }
+    }
     return buildList {
         if (ship.files > 0) add(Step.Commit)
         if (ship.ahead > 0 || !ship.published && ship.remote.isNotEmpty()) add(Step.Push)
@@ -219,6 +250,11 @@ private fun take(fleet: Fleet, page: ReviewPage, step: Step, open: (String) -> U
         // A computer of 0.29 has the pull request's page; an older one, GitHub's.
         Step.View -> desk.status?.pr?.let { pr -> page.pullPage(pr.number.toLong())?.let(fleet::open) ?: open(pr.url) }
         Step.Delete -> desk.workspace?.let { fleet.open(DeleteWorkspace(page.host, it)) }
+        Step.Pull -> desk.bring(update = false)
+        Step.Update -> desk.bring(update = true)
+        Step.Replace -> desk.replace()
+        Step.Continue -> desk.proceed()
+        Step.Discard -> desk.discard(desk.status?.changes.orEmpty().flatMap { listOf(it.from, it.path) }.filter { it.isNotEmpty() }.distinct(), all = true)
     }
 }
 
@@ -230,7 +266,7 @@ private fun StepsMenu(fleet: Fleet, page: ReviewPage, steps: List<Step>, open: B
         try { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) } catch (_: ActivityNotFoundException) {}
     }
     Menu(open, dismiss) {
-        for (step in steps.filter { it != Step.Delete }) DropdownMenuItem(text = { Text(label(step, page)) },
+        for (step in steps.filter { it != Step.Delete }) DropdownMenuItem(text = { Text(label(step, page), color = if (step == Step.Discard) ink.danger else ink.text) },
             modifier = Modifier.testTag("step-" + step.name.lowercase()), onClick = { dismiss(); take(fleet, page, step, link) })
         if (Step.Delete in steps) {
             if (steps.size > 1) HorizontalDivider(color = ink.hairline)
@@ -253,8 +289,9 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
     }
     val busy = desk.working
     Column(Modifier.padding(horizontal = 2.dp, vertical = 2.dp)) {
-        // No button when there is nothing to do.
-        if (main != null || busy != null) Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp))
+        ship.paused?.let { paused -> Paused(fleet, page, paused) }
+        // No button when there is nothing to do; while Git waits, the block above has the steps.
+        if (ship.paused == null && (main != null || busy != null)) Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp))
             .background(ink.text), verticalAlignment = Alignment.CenterVertically) {
             val title = busy?.let { t(it) } ?: main?.let { label(it, page) } ?: t(R.string.ship_more)
             Row(Modifier.weight(1f).fillMaxHeight().clickable(enabled = busy == null, role = Role.Button) {
@@ -277,8 +314,11 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
                 StepsMenu(fleet, page, others, menu) { menu = false }
             }
         }
+        desk.discarded?.let { kept -> Discarded(desk, kept) }
+        // A computer of 0.29 says one line on the step, or why there is none.
+        val line = if (ship.step != null) ship.why.takeIf { ship.paused == null } else ship.reason
         val lines = listOfNotNull(desk.note?.let { it to true }, page.done?.let { it to false },
-            ship.reason.takeIf { it.isNotBlank() }?.let { it to false })
+            line?.takeIf { it.isNotBlank() }?.let { it to false })
         for ((said, wrong) in lines) Text(visibleText(said), Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp).testTag("next-note"),
             color = if (wrong) ink.danger else ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
     }
@@ -325,18 +365,34 @@ private fun LazyListScope.files(fleet: Fleet, page: ReviewPage, changed: List<Ch
     }
     items(changed, key = { "file/" + it.path }) { file ->
         val counts = page.desk.counts[file.path]
-        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = page.ready, role = Role.Button) {
-                // From a wide screen's panel the diff opens over the card.
-                if (panel) fleet.open(ReviewPage(page.terminal, focus = file.path))
-                else page.preview(file.changes.first { !it.staged || file.changes.size == 1 })
+        val ship = page.desk.status
+        val paused = ship?.paused
+        // A computer of 0.29 discards with a long press, as the window's file menu does; not while Git waits.
+        val discardable = ship?.step != null && paused == null && page.desk.working == null
+        var menu by remember { mutableStateOf(false) }
+        Box {
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                .combinedClickable(enabled = page.ready, role = Role.Button, onLongClick = if (discardable) ({ menu = true }) else null) {
+                    // From a wide screen's panel the diff opens over the card.
+                    if (panel) fleet.open(ReviewPage(page.terminal, focus = file.path))
+                    else page.preview(file.changes.first { !it.staged || file.changes.size == 1 })
+                }
+                .background(if (page.detail?.file?.path == file.path) activeTab else Color.Transparent)
+                .padding(horizontal = 10.dp).testTag("change-${file.path}"),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                LetterOf(file)
+                FileName(file, Modifier.weight(1f))
+                if (ship != null && paused != null) Settle(page, ship, paused, file.path)
+                else if (counts != null) Counts(counts.first, counts.second, 13)
             }
-            .background(if (page.detail?.file?.path == file.path) activeTab else Color.Transparent)
-            .padding(horizontal = 10.dp).testTag("change-${file.path}"),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            LetterOf(file)
-            FileName(file, Modifier.weight(1f))
-            if (counts != null) Counts(counts.first, counts.second, 13)
+            Menu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text(t(R.string.git_discard_file), color = ink.danger) }, modifier = Modifier.testTag("discard-${file.path}"),
+                    onClick = {
+                        menu = false
+                        val row = ship?.changes?.firstOrNull { it.path == file.path }
+                        page.desk.discard(listOfNotNull(row?.from?.takeIf { it.isNotEmpty() }, file.path), all = false)
+                    })
+            }
         }
     }
 }
@@ -528,4 +584,179 @@ private fun PullSheet(page: ReviewPage, answer: PullAnswer) {
 private fun Pill(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(modifier.height(38.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .07f)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+}
+
+/** What Git waits in, as the window's panel says it: what it does, how many files are in conflict, Hand to the Agent while
+ * one is, then Continue (dim until none is) and Abort. */
+@Composable
+private fun Paused(fleet: Fleet, page: ReviewPage, paused: GitPaused) {
+    val desk = page.desk
+    val ship = desk.status ?: return
+    val open = paused.unresolved.size
+    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp).testTag("git-paused"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            Sign(if (open > 0) S.Failed else S.Check, tint = if (open > 0) ink.danger else ink.good, size = 17.dp)
+            Text(pausedTitle(paused), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Text(if (open == 0) t(R.string.git_conflict_none, paused.operation) else pluralStringResource(R.plurals.git_conflicts, open, open),
+            color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+        val busy = desk.working
+        if (busy != null) Row(Modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(ink.text.copy(alpha = .08f)),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            CircularProgressIndicator(Modifier.size(16.dp), color = ink.text, strokeWidth = 2.dp)
+            Spacer(Modifier.width(9.dp))
+            Text(t(busy), fontSize = 15.sp)
+        } else {
+            val words = remember(ship, paused) { conflictWords(ship, paused) }
+            if (open > 0) GitButton(t(R.string.pull_hand), "git-hand", strong = true) {
+                desk.workspace?.let { handToAgent(fleet, page.host, it, words) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GitButton(t(R.string.git_continue, paused.operation), "git-continue", Modifier.weight(1f), strong = open == 0,
+                    enabled = open == 0) { desk.proceed() }
+                GitButton(t(R.string.git_abort_step), "git-abort") { desk.abort() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GitButton(words: String, tag: String, modifier: Modifier = Modifier.fillMaxWidth(), strong: Boolean = false, enabled: Boolean = true,
+    press: () -> Unit) {
+    Box(modifier.heightIn(min = 46.dp).clip(RoundedCornerShape(12.dp))
+        .background(if (strong) ink.text else ink.text.copy(alpha = if (enabled) .1f else .05f))
+        .clickable(enabled = enabled, role = Role.Button, onClick = press).padding(horizontal = 16.dp)
+        .semantics { contentDescription = words }.testTag(tag), contentAlignment = Alignment.Center) {
+        Text(words, color = if (strong) ink.base else if (enabled) ink.text else ink.quiet, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+@Composable
+private fun pausedTitle(paused: GitPaused): String {
+    val onto = visibleText(paused.onto)
+    val place = if (paused.of > 1 && paused.at > 0) t(R.string.git_place, paused.at, paused.of) else ""
+    return when (paused.operation) {
+        "merge" -> if (onto.isEmpty()) t(R.string.git_title_merge_bare) else t(R.string.git_title_merge, onto)
+        "rebase" -> if (onto.isEmpty()) t(R.string.git_title_rebase_bare, place) else t(R.string.git_title_rebase, onto, place)
+        "cherry-pick" -> if (onto.isEmpty()) t(R.string.git_title_pick_bare, place) else t(R.string.git_title_pick, onto, place)
+        else -> if (onto.isEmpty()) t(R.string.git_title_revert_bare, place) else t(R.string.git_title_revert, onto, place)
+    }
+}
+
+/** The two sides of a file in conflict, as names, each with Git's side it is: the branch the work is on, and what comes in.
+ * A rebase puts the branch's own commits on top of the other, so Git's ours is then the other's (the window's `sides`). */
+@Composable
+private fun sides(ship: ShipStatus, paused: GitPaused): List<Pair<String, Boolean>> {
+    val branch = visibleText(paused.branch.ifEmpty { ship.branch }).ifEmpty { "HEAD" }
+    val onto = when (paused.operation) {
+        "merge", "rebase" -> visibleText(paused.onto).ifEmpty { t(R.string.git_side_incoming) }
+        "cherry-pick" -> t(R.string.git_side_picked)
+        else -> t(R.string.git_side_revert)
+    }
+    return if (paused.operation == "rebase") listOf(onto to false, branch to true) else listOf(branch to false, onto to true)
+}
+
+/** A file in conflict: its choices, folded into one Resolve where the row is narrow; a settled one says what was taken, with Undo. */
+@Composable
+private fun Settle(page: ReviewPage, ship: ShipStatus, paused: GitPaused, path: String) {
+    val desk = page.desk
+    val sides = sides(ship, paused)
+    val side = { theirs: Boolean -> sides.firstOrNull { it.second == theirs }?.first.orEmpty() }
+    val settled = paused.settled(path)
+    if (settled != null) {
+        val both = conflictHas(settled.kind, false) && conflictHas(settled.kind, true)
+        Text(when {
+            settled.took == "deleted" -> t(R.string.git_kept_deleted)
+            settled.took == "edited" -> t(R.string.git_resolved)
+            !both -> t(R.string.git_kept_file)
+            else -> t(R.string.git_took, side(settled.took == "theirs"))
+        }, color = ink.muted, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (settled.undo) Chip(t(R.string.undo), "settle-undo-$path", desk.working == null) { desk.resolve(path, "undo") }
+        return
+    }
+    if (path !in paused.unresolved) return
+    val kind = paused.kind(path)
+    val takes = if (conflictHas(kind, false) && conflictHas(kind, true)) sides.map { (name, theirs) ->
+        Triple(t(R.string.git_use, name), if (theirs) "theirs" else "ours", t(R.string.git_takes, side(theirs), side(!theirs)))
+    } else buildList {
+        val keeper = conflictHas(kind, true)
+        add(Triple(t(R.string.git_keep_deleted), "delete",
+            if (kind == "both-deleted") t(R.string.git_takes_both_deleted) else t(R.string.git_takes_delete, side(keeper))))
+        if (kind != "both-deleted") add(Triple(t(R.string.git_keep_file), "keep", t(R.string.git_takes_keep, side(keeper), side(!keeper))))
+    }
+    BoxWithConstraints {
+        // Both chips where the page is wide (an open fold); one Resolve with the choices and what each does on a phone.
+        if (maxWidth >= 420.dp) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((words, how, _) in takes) Chip(words, "settle-$how-$path", desk.working == null) { desk.resolve(path, how) }
+        } else Box {
+            var open by remember { mutableStateOf(false) }
+            Chip(t(R.string.git_resolve), "settle-$path", desk.working == null) { open = true }
+            Menu(open, { open = false }) {
+                for ((words, how, tip) in takes) DropdownMenuItem(text = {
+                    Column {
+                        Text(words, fontSize = 15.sp)
+                        Text(tip, color = ink.muted, fontSize = 13.sp, lineHeight = 17.sp)
+                    }
+                }, modifier = Modifier.testTag("settle-$how-$path"), onClick = { open = false; desk.resolve(path, how) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chip(words: String, tag: String, enabled: Boolean, press: () -> Unit) {
+    Box(Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(9.dp)).background(ink.text.copy(alpha = .09f))
+        .clickable(enabled = enabled, role = Role.Button, onClick = press).padding(horizontal = 11.dp).testTag(tag),
+        contentAlignment = Alignment.Center) {
+        Text(words, color = ink.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+    }
+}
+
+/** "Discarded 3 files." with Undo, while it is the last thing done here. */
+@Composable
+private fun Discarded(desk: ShipDesk, kept: com.bgnresearch.moonship.bridge.Discarded) {
+    val count = desk.discardedCount
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 8.dp).testTag("git-discarded"), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (count > 0) pluralStringResource(R.plurals.git_discarded, count, count) else visibleText(kept.message),
+            Modifier.weight(1f), color = ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
+        TextButton({ desk.undoDiscard() }, Modifier.testTag("git-discard-undo"), enabled = desk.working == null) { Text(t(R.string.undo)) }
+    }
+}
+
+/** A question before a step that rewrites or throws away: what it changes, in the window's words. */
+@Composable
+private fun GitAsk(desk: ShipDesk, question: GitQuestion) {
+    AlertDialog(onDismissRequest = { desk.asking = null },
+        title = { Text(question.title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((line, lost) in question.lines) Text(line, color = if (lost) ink.danger else ink.muted, fontSize = 15.sp, lineHeight = 21.sp)
+            }
+        },
+        confirmButton = {
+            TextButton({ desk.answer(question) }, Modifier.testTag("git-confirm")) {
+                Text(question.accept, color = if (question.danger) ink.danger else ink.text, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = { TextButton({ desk.asking = null }, Modifier.testTag("git-cancel")) { Text(t(R.string.cancel)) } })
+}
+
+/** What the agent is sent for a conflict, as the window words it: the operation, its files, and how to finish it. */
+internal fun conflictWords(ship: ShipStatus, paused: GitPaused): String {
+    val branch = visibleText(paused.branch.ifEmpty { ship.branch })
+    val onto = visibleText(paused.onto)
+    val what = when (paused.operation) {
+        "merge" -> if (onto.isEmpty()) "a merge into $branch" else "merging $onto into $branch"
+        "rebase" -> if (onto.isEmpty()) "a rebase of $branch" else "rebasing $branch onto $onto"
+        "cherry-pick" -> "a cherry-pick of \u201c$onto\u201d onto $branch"
+        else -> "a revert of \u201c$onto\u201d on $branch"
+    }
+    val step = if (paused.of > 1 && paused.at > 0) ", at commit ${paused.at} of ${paused.of}" else ""
+    val files = paused.conflicts.ifEmpty { paused.unresolved }
+    val count = if (files.size == 1) "this file" else "these ${files.size} files"
+    val listed = files.take(40).joinToString("") { "- ${visibleText(it)}\n" } + if (files.size > 40) "- and ${files.size - 40} more\n" else ""
+    var words = "Git paused $what$step because of conflicts in $count:\n$listed" +
+        "Resolve each conflict so that the result keeps what both sides meant, remove the conflict markers, stage the files and run `git ${paused.operation} --continue`."
+    if (paused.operation != "merge") words += " If it stops at another conflict, resolve that one the same way until it is done."
+    return words
 }

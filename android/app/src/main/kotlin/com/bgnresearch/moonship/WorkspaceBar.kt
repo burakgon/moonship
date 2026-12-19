@@ -56,7 +56,7 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
         }
         val ship = row?.id?.let { host.ships.answers[it] }
         // The pill stands when there is something: changes, commits to push, or a pull request.
-        if (ship != null && (ship.files > 0 || ship.ahead > 0 || ship.pr != null) && current != null) {
+        if (ship != null && (ship.files > 0 || ship.ahead > 0 || ship.pr != null || ship.paused != null) && current != null) {
             val label = t(R.string.changes)
             Row(Modifier.height(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
                 .clickable(role = Role.Button) { state.openChanges() }
@@ -64,7 +64,13 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 .testTag("workspace-changes").padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 val pr = ship.pr
+                val conflicts = ship.paused?.unresolved?.size ?: 0
                 when {
+                    // While Git waits in a merge, the pill says so in red, as the window's button does.
+                    conflicts > 0 -> {
+                        Sign(S.Failed, tint = ink.danger, size = 16.dp)
+                        Text(t(R.string.git_conflicts_mark, conflicts), color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     ship.files > 0 && ship.linesComplete && ship.added + ship.removed > 0 -> {
                         // Zero is never shown: "+2", not "+2 −0".
                         if (ship.added > 0) Text("+${ship.added}", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -121,13 +127,18 @@ private fun RowScope.WideTools(state: WorkspaceState) {
     val ship = host.projects.active?.id?.let { host.ships.answers[it] }
     val room = LocalPanelRoom.current
     val pr = ship?.pr
-    if ((!fleet.panelOpen || !room) && ship != null && (ship.files > 0 || ship.ahead > 0 || pr != null)) {
+    if ((!fleet.panelOpen || !room) && ship != null && (ship.files > 0 || ship.ahead > 0 || pr != null || ship.paused != null)) {
         Row(Modifier.height(32.dp).clip(RoundedCornerShape(9.dp)).clickable {
             // Without room for the panel, Changes opens over the card.
             if (room) { fleet.panelOpen = true; fleet.panelFiles = false } else state.openChanges()
         }.testTag("workspace-changes")
             .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val conflicts = ship.paused?.unresolved?.size ?: 0
             when {
+                conflicts > 0 -> {
+                    Sign(S.Failed, tint = ink.danger, size = 15.dp)
+                    Text(t(R.string.git_conflicts_mark, conflicts), color = ink.danger, fontSize = 13.sp)
+                }
                 ship.files > 0 && ship.linesComplete && ship.added + ship.removed > 0 -> {
                     if (ship.added > 0) Text("+${ship.added}", color = ink.good, fontSize = 13.sp)
                     if (ship.removed > 0) Text("−${ship.removed}", color = ink.danger, fontSize = 13.sp)

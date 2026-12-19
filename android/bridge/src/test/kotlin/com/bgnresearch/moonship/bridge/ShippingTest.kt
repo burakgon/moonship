@@ -68,4 +68,55 @@ class ShippingTest {
         client("""{"version":1,"message":"Committed on ms/flaky."}""", seen).commit(choice, "Fix", listOf("notes.txt"))
         assertEquals(sent + 1, seen.size)
     }
+
+    @Test fun aBranchGitWaitsInIsReadWithItsConflictsAndSettledFilesAndTheStepsOfItGoWithTheirKey() = runBlocking {
+        val paused = answer.removeSuffix("}") + """,
+            "behind":2,"baseNew":0,"baseFrom":"origin/main","rewritten":false,"step":"none","why":"2 files are in conflict.",
+            "kept":null,"recent":[],
+            "paused":{"operation":"merge","onto":"origin/main","branch":"ms/flaky","at":0,"of":0,
+              "conflicts":["README.md","src/draw.rs","gone.rs"],"unresolved":["README.md","src/draw.rs"],
+              "kinds":["deleted-by-them","both-changed","both-changed"],
+              "settled":[{"path":"gone.rs","took":"theirs","kind":"both-changed","undo":true},{"path":"../x\u0000","took":"ours"},
+                         {"path":"odd.rs","took":"sideways"}]}}""".trimIndent()
+        val status = client(paused).status("w1")!!
+        assertEquals("none", status.step)
+        assertEquals("2 files are in conflict.", status.why)
+        val git = status.paused!!
+        assertEquals("merge", git.operation)
+        assertEquals(listOf("README.md", "src/draw.rs"), git.unresolved)
+        assertEquals("deleted-by-them", git.kind("README.md"))
+        assertFalse(conflictHas(git.kind("README.md"), theirs = true))
+        // A row that is not whole, or names what this version does not know, is left out and the others stay.
+        assertEquals(listOf("gone.rs"), git.settled.map { it.path })
+        assertTrue(git.settled("gone.rs")!!.undo)
+        assertEquals("main", status.baseName.ifEmpty { "main" })
+        // An older computer tells none of it.
+        val older = client(answer).status("w1")!!
+        assertNull(older.step)
+        assertNull(older.paused)
+
+        // Settling a file sends the preview's key with the way and the path, once.
+        val seen = mutableListOf<Request>()
+        var reply = """{"version":1,"key":"$key","operation":"merge","onto":"origin/main","branch":"ms/flaky","kinds":{}}"""
+        val shipping = Shipping { request -> seen.add(request); Reply.Text(reply) }
+        val preview = shipping.preview("resolve", "w1")
+        reply = """{"version":1,"message":"Took origin/main for src/draw.rs."}"""
+        assertEquals("Took origin/main for src/draw.rs.", shipping.confirm(preview, "theirs", "src/draw.rs"))
+        assertArrayEquals(Request.projects(arrayOf("resolve", "w1", key, "theirs", "src/draw.rs")).frame, seen.last().frame)
+        // A discard gives the stash it kept, which brings the files back.
+        reply = """{"version":1,"key":"$key","branch":"ms/flaky","paths":["a.rs"]}"""
+        val discard = shipping.preview("discard", "w1")
+        reply = """{"version":1,"message":"Discarded 1 file.","kept":"${"c".repeat(40)}","stash":"Discarded from Flaky test"}"""
+        val kept = shipping.discard(discard, listOf("a.rs"))
+        assertArrayEquals(Request.projects(arrayOf("discard", "w1", key, "--", "a.rs")).frame, seen.last().frame)
+        assertEquals("c".repeat(40), kept.stash)
+        reply = """{"version":1,"message":"Brought back 1 file."}"""
+        shipping.restore("w1", kept.stash)
+        assertArrayEquals(Request.projects(arrayOf("restore", "w1", "c".repeat(40))).frame, seen.last().frame)
+        // A verb this phone does not take, and a stash that is not one, never leave it.
+        val sent = seen.size
+        assertThrows(LinkException::class.java) { runBlocking { shipping.preview("switch", "w1") } }
+        assertThrows(LinkException::class.java) { runBlocking { shipping.restore("w1", "../stash") } }
+        assertEquals(sent, seen.size)
+    }
 }

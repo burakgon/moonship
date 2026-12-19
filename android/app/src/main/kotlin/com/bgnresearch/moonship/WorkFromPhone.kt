@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -305,7 +306,7 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
             if (page.untold.isNotEmpty() || page.outside > 0) item("untold") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(ink.layer).padding(12.dp)) {
                     if (page.untold.isNotEmpty()) Text(said(page.untold), color = ink.text, fontSize = 14.5.sp, lineHeight = 19.sp)
-                    if (page.outside > 0) Text(t(R.string.pull_outside, page.outside), color = ink.muted, fontSize = 13.5.sp, lineHeight = 18.sp)
+                    if (page.outside > 0) Text(pluralStringResource(R.plurals.pull_outside, page.outside.toInt().coerceAtMost(9999), page.outside.toInt().coerceAtMost(9999)), color = ink.muted, fontSize = 13.5.sp, lineHeight = 18.sp)
                     TextButton({ page.hand(fleet, "news") }, Modifier.testTag("pull-hand-news")) { Text(t(R.string.pull_hand)) }
                 }
             }

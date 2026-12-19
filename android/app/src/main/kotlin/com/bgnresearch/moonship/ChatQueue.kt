@@ -107,6 +107,7 @@ private fun Card(room: ChatRoom, item: ChatItem, place: Int, count: Int, cards: 
     var menu by remember(item.id) { mutableStateOf(false) }
     val editing = room.editing == item.id
     val files = item.json.optJSONArray("files")?.length() ?: 0
+    val unsent = item.state == "failed"
     fun change() {
         room.editing = item.id
         room.write(item.text)
@@ -118,9 +119,12 @@ private fun Card(room: ChatRoom, item: ChatItem, place: Int, count: Int, cards: 
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(item.text.ifEmpty { " " }, color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (editing) Text(t(R.string.queue_changing), color = ink.tint, fontSize = 13.sp)
+            // One whose chat's follower ended stays to be read, as not sent.
+            else if (unsent) Text(said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }, color = ink.danger, fontSize = 13.sp,
+                lineHeight = 17.sp)
             else if (files > 0) Text(pluralStringResource(R.plurals.queue_files, files, files), color = ink.quiet, fontSize = 13.sp)
         }
-        if (cards) QueueButton(t(R.string.chat_send_now), "waiting-now-${item.id}", strong = true) { room.now(item.id) }
+        if (cards && !unsent) QueueButton(t(R.string.chat_send_now), "waiting-now-${item.id}", strong = true) { room.now(item.id) }
         else Tool(G.X, t(R.string.chat_drop), color = ink.quiet) { room.drop(item.id) }
         if (cards) Box {
             val label = t(R.string.queue_more_actions)

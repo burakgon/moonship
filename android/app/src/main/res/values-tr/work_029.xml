@@ -22,7 +22,10 @@
     <string name="pull_refresh">Yenile</string>
     <string name="pull_github">GitHub’da Aç</string>
     <string name="pull_none">Bu dalın henüz çekme isteği yok.</string>
-    <string name="pull_outside">Depo dışındaki kişilerin %1$d yorumu kendiliğinden iletilmez.</string>
+    <plurals name="pull_outside">
+        <item quantity="one">1 yorum deponun dışından: ajanınızdan önce siz okuyun.</item>
+        <item quantity="other">%d yorum deponun dışından: ajanınızdan önce siz okuyun.</item>
+    </plurals>
     <string name="pull_hand">Ajana Ver</string>
     <string name="pull_checks">Denetimler</string>
     <string name="pull_rerun_failed">Başarısızları Yeniden Çalıştır</string>
