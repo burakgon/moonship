@@ -49,6 +49,11 @@ impl Core {
             // it, and files go to another computer: only a person's, by the
             // table beside `who`, which refused a program before this.
             ["setup-access" | "upload-access" | "settings-access" | "actions-access"] => Ok(Reply::Text { text: String::new() }),
+            // Since 0.29 what a repository's own Git programs may run is
+            // changed in the window alone: the App on this computer, or
+            // another computer's App through this one's Bridge.
+            ["app-access"] => if self.as_app(client) { Ok(Reply::Text { text: String::new() }) } else { Err(crate::projects::WINDOW_ONLY.into()) },
+            ["bridge-access"] => if self.as_bridge(client) { Ok(Reply::Text { text: String::new() }) } else { Err(crate::projects::WINDOW_ONLY.into()) },
             // Who makes or changes a scheduled task: a person, or a program
             // in one of the Terminals, which may give it less.
             // Told as the shared check tells a person from a program (0.29):

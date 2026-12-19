@@ -277,6 +277,10 @@ pub struct Section {
     pub repositories: Option<Result<Vec<Repo>, String>>,
     /// Whether this computer is the one the window has in front.
     pub here: bool,
+    /// Of each project, what its repository's own Git settings run that a
+    /// person allowed, each setting and its value: empty where nothing is
+    /// allowed, or its computer does not tell (before 0.29).
+    pub programs: HashMap<String, Vec<(String, String)>>,
 }
 
 impl Section {
@@ -296,6 +300,7 @@ impl Section {
             polling: false,
             repositories: None,
             here,
+            programs: HashMap::new(),
         }
     }
 
@@ -348,6 +353,10 @@ enum Asked {
     Publish(String),
     Relocate(String, String),
     Remove(String),
+    /// What the repository's own Git settings run that a person allowed,
+    /// and Stop Allowing of it.
+    Programs(String),
+    Disallow(String),
 }
 
 struct Answer {
@@ -519,6 +528,13 @@ impl ProjectsPage {
                 }
                 if again || !section.about.contains_key(&root) {
                     self.ask(at, Asked::About(root.clone()), words(&["about", &root]), waker);
+                }
+                // Asked of the project's own folder, as the Changes panel
+                // asks it.
+                if (again || !section.programs.contains_key(&root))
+                    && let Some(own) = section.listed(&root).map(|listed| listed.workspace.clone()).filter(|own| !own.is_empty())
+                {
+                    self.ask(at, Asked::Programs(root.clone()), words(&["programs", &own]), waker);
                 }
             }
             Pick::Add => {
@@ -846,6 +862,30 @@ impl ProjectsPage {
                         }
                     }
                     Err(why) => self.refused = Some(("relocate".into(), why)),
+                }
+            }
+            Asked::Programs(root) => {
+                let allowed = said.ok().and_then(|body| read_allowed(&body)).unwrap_or_default();
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.programs.insert(root, allowed);
+                }
+            }
+            Asked::Disallow(root) => {
+                self.on_way.remove("stop-allowing");
+                match said {
+                    Ok(_) => {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.programs.insert(root.clone(), Vec::new());
+                        }
+                        if in_front && self.root() == Some(root.as_str()) {
+                            self.note = Some(("Stopped allowing: Moonship runs none of this repository’s own Git programs until you allow them again in the Changes panel.".into(), Ink::Done));
+                        }
+                        let own = self.sections.get(at).and_then(|section| section.listed(&root)).map(|listed| listed.workspace.clone()).unwrap_or_default();
+                        if !own.is_empty() {
+                            self.ask(at, Asked::Programs(root), words(&["programs", &own]), waker);
+                        }
+                    }
+                    Err(why) => self.refused = Some(("stop-allowing".into(), why)),
                 }
             }
             Asked::Remove(root) => {
@@ -1267,6 +1307,33 @@ fn key_of(control: Control) -> String {
 
 fn on_off(on: bool) -> String {
     if on { "on".into() } else { "off".into() }
+}
+
+/// What a repository's own Git settings run that a person allowed, as
+/// `projects programs` tells it: nothing where it is not allowed now.
+fn read_allowed(body: &str) -> Option<Vec<(String, String)>> {
+    let root = json::parse(body)?;
+    if !flag(body, &root, "allowed")? {
+        return Some(Vec::new());
+    }
+    let Some(Value { kind: Kind::Array(list), .. }) = root.get("list") else { return None };
+    let named = |item: &Value| {
+        let key = item.get("key")?.as_str()?;
+        Some(if flag(body, item, "hook").unwrap_or(false) { format!("hook {key}") } else { key.to_owned() })
+    };
+    Some(list.iter().filter_map(|item| Some((named(item)?, item.get("value")?.as_str()?.to_owned()))).collect())
+}
+
+/// Stop Allowing of the project shown: its computer forgets every set of
+/// its settings a person allowed.
+impl ProjectsPage {
+    fn stop_allowing(&mut self, waker: &Waker) {
+        let Some(root) = self.root().map(str::to_owned) else { return };
+        let Some(own) = self.section().and_then(|section| section.listed(&root)).map(|listed| listed.workspace.clone()).filter(|own| !own.is_empty()) else { return };
+        self.on_way.insert("stop-allowing".into());
+        self.refused = None;
+        self.ask(self.tab, Asked::Disallow(root), words(&["forget-programs", &own]), waker);
+    }
 }
 
 fn words(all: &[&str]) -> Vec<String> {

@@ -9,17 +9,20 @@ use std::time::Duration;
 mod chosen;
 pub(crate) use chosen::{amend, amend_preview, choice, commit_files};
 mod discard;
-pub(crate) use discard::{discard, discard_preview, kept, restore};
+pub(crate) use discard::{discard, discard_preview, kept, not_put_back, restore};
 mod paused;
-pub(crate) use paused::{Paused, Settle, abort, paused, proceed, resume_preview, settle};
+pub(crate) use paused::{Operation, Paused, Resume, Settle, abort, commit_first, paused, proceed, resume_preview, runs_commands, settle, shown};
 mod progress;
 pub(crate) use progress::{Progress, progress};
+pub(crate) mod programs;
+pub(crate) use programs::{UNALLOWED, allow, disallow, programs};
 mod publish;
 pub use publish::{Push, push, push_preview, replace};
+pub(crate) use publish::NO_ORIGIN;
 mod switch;
 pub(crate) use switch::{branches, switch};
 mod sync;
-pub(crate) use sync::{SLOW, UNREACHABLE, Way, bring, bring_preview, fetch};
+pub(crate) use sync::{OFFLINE, SLOW, UNREACHABLE, Way, bring, bring_preview, fetch};
 #[cfg(test)]
 pub(super) mod tests;
 #[cfg(test)]
@@ -27,8 +30,6 @@ mod onward_tests;
 
 const READ: &str = "Cannot inspect this checkout. Refresh Changes or check Git in Terminal.";
 const STALE: &str = "Git changed since the preview. Refresh Changes and review again.";
-const UNTRUSTED: &str =
-    "This repository configures an external Git command. Review it in Terminal.";
 const IN_PROGRESS: &str = "Finish the current Git operation in Terminal first.";
 const DETACHED: &str = "Check out a branch in Terminal first.";
 const INVALID: &str = "Git cannot show this name safely. Use Terminal instead.";
@@ -104,13 +105,15 @@ struct Settings {
     config: [u8; 32],
     stamps: Vec<(u64, u64, i64, i64)>,
     hooks: bool,
+    /// The settings that run programs, as the person allowed them.
+    programs: [u8; 32],
 }
 
 impl Settings {
     /// What a preview's key holds of them: a change of the settings or of a
-    /// hook makes another key.
+    /// hook, or of what was allowed, makes another key.
     fn seal(&self, w: &mut crate::wire::Writer) {
-        w.bytes(&self.config).u32(self.hooks as u32).u32(self.stamps.len() as u32);
+        w.bytes(&self.config).bytes(&self.programs).u32(self.hooks as u32).u32(self.stamps.len() as u32);
         for &(dev, ino, sec, nanos) in &self.stamps {
             w.u64(dev).u64(ino).u64(sec as u64).u64(nanos as u64);
         }
@@ -126,14 +129,15 @@ impl std::fmt::Debug for Settings {
 // Read-only plumbing never runs a hook, filter, credential helper or
 // transport. Confirmed commands retain user signing and hooks. Neither
 // stderr nor the contents of Git config ever enter a UI or log message.
-fn command(root: &str) -> Command {
-    let mut git = Command::new("/usr/bin/git");
-    git.current_dir(root).args([
+// No program of the repository's own settings runs before a person
+// allowed it, nor the fsmonitor unless its hook was: where its settings
+// cannot be read, no Git runs.
+fn command(root: &str) -> Result<Command> {
+    let mut git = programs::git(Path::new(root))?;
+    git.args([
         "--no-pager",
         "--no-optional-locks",
         "--no-replace-objects",
-        "-c",
-        "core.fsmonitor=false",
         "-c",
         "color.ui=false",
         "-c",
@@ -145,24 +149,15 @@ fn command(root: &str) -> Command {
         "-c",
         "submodule.recurse=false",
     ]);
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"GIT_") {
-            git.env_remove(key);
-        }
-    }
-    git.env("LC_ALL", "C")
-        .env("GIT_ALLOW_PROTOCOL", "")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_ASKPASS", "/usr/bin/false")
+    git.env("GIT_ASKPASS", "/usr/bin/false")
         .env("SSH_ASKPASS", "/usr/bin/false")
         .env("SSH_ASKPASS_REQUIRE", "never");
-    git
+    Ok(git)
 }
 
 fn read(root: &str, args: &[&str]) -> Result<String> {
     let output = capture(
-        command(root).args(args),
+        command(root)?.args(args),
         None,
         Duration::from_secs(8),
         LIMIT,
@@ -170,6 +165,83 @@ fn read(root: &str, args: &[&str]) -> Result<String> {
         READ,
     )?;
     String::from_utf8(output).map_err(|_| INVALID)
+}
+
+/// Every setting, as `git config --null --show-scope --list` has them: the
+/// listing exactly, and its settings, a value that is not text shown as
+/// near as it can be.
+fn listing(root: &str) -> Result<(Vec<u8>, Config)> {
+    let raw = capture(command(root)?.args(["config", "--null", "--show-scope", "--list"]), None, Duration::from_secs(8), LIMIT, false, READ)?;
+    let config = Config::parse(&String::from_utf8_lossy(&raw))?;
+    Ok((raw, config))
+}
+
+/// A step whose keeping in Git's stash was stopped after Git had kept the
+/// files there: the Core names the entry where it answers.
+pub(crate) const KEPT_CUT: &str = "Git was stopped while it kept the files in its stash, after it had put them there. They are its newest entry: look at the folder and at git stash list in Terminal.";
+
+/// The newest entry of Git's stash: its commit and its words.
+pub(crate) fn newest_entry(root: &str) -> Option<(String, String)> {
+    discard::entries(root).into_iter().next()
+}
+
+/// A file Git was told to take as unchanged that changed: Git would write
+/// over it. The Core names the files where it answers.
+pub(crate) const HIDDEN: &str = "A file Git was told to take as unchanged (assume-unchanged) has changed, and Git would write over it. Undo the mark in Terminal with git update-index --no-assume-unchanged and the file, then try again.";
+
+/// The files Git was told to take as unchanged (`git update-index
+/// --assume-unchanged`) whose text in the folder is not what the index
+/// holds. Every check of Git passes them by, and an abort, a skip or a
+/// stash would write over them. A file that is gone loses nothing.
+pub(crate) fn hidden(root: &str) -> Result<Vec<String>> {
+    let listed = capture(command(root)?.args(["ls-files", "-v", "-s", "-z"]), None, Duration::from_secs(20), 64 << 20, false, READ)?;
+    let mut marked: Vec<(String, String, bool)> = Vec::new();
+    for entry in listed.split(|&b| b == 0).filter(|entry| !entry.is_empty()) {
+        let Some(tab) = entry.iter().position(|&b| b == b'\t') else { continue };
+        let (head, path) = (&entry[..tab], &entry[tab + 1..]);
+        let mut fields = head.split(|&b| b == b' ');
+        let (Some([tag]), Some(mode), Some(id), Some(b"0")) = (fields.next(), fields.next(), fields.next(), fields.next()) else { continue };
+        // Lowercase is assume-unchanged; a file also outside the sparse
+        // checkout is never written, nor is a submodule.
+        if !tag.is_ascii_lowercase() || *tag == b's' || !matches!(mode, b"100644" | b"100755" | b"120000") {
+            continue;
+        }
+        let (Ok(path), Ok(id)) = (std::str::from_utf8(path), std::str::from_utf8(id)) else { return Err(INVALID) };
+        marked.push((path.to_owned(), id.to_owned(), mode == b"120000"));
+    }
+    let mut changed = Vec::new();
+    let mut files = Vec::new();
+    for (path, id, link) in marked {
+        let at = Path::new(root).join(&path);
+        let Ok(meta) = fs::symlink_metadata(&at) else { continue };
+        if link || meta.file_type().is_symlink() || path.contains('\n') {
+            // A link is the text it points to; one that is now a file, or a
+            // name Git reads no list of, counts as changed.
+            let same = link && meta.file_type().is_symlink() && fs::read_link(&at).is_ok_and(|to| {
+                command(root).and_then(|mut git| capture(git.args(["cat-file", "blob", &id]), None, Duration::from_secs(8), LIMIT, false, READ)).is_ok_and(|blob| blob == to.as_os_str().as_encoded_bytes())
+            });
+            if !same {
+                changed.push(path);
+            }
+            continue;
+        }
+        files.push((path, id));
+    }
+    if !files.is_empty() {
+        // Each file as Git would add it, through the repository's filters
+        // where they were allowed.
+        let names: String = files.iter().map(|(path, _)| format!("{path}\n")).collect();
+        let hashed = capture(command(root)?.args(["hash-object", "--stdin-paths"]), Some(names.as_bytes()), Duration::from_secs(60), LIMIT, false, READ)?;
+        let hashed = String::from_utf8(hashed).map_err(|_| INVALID)?;
+        let mut ids = hashed.lines();
+        for (path, id) in files {
+            if ids.next() != Some(id.as_str()) {
+                changed.push(path);
+            }
+        }
+    }
+    changed.sort();
+    Ok(changed)
 }
 
 fn update(
@@ -202,39 +274,17 @@ fn oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Whether a setting of the repository's own names a program that Git runs
-/// by itself in a step of the panel: an SSH or proxy command, a password
-/// prompt, a credential helper, a hook, a filter, a merge driver, a signing
-/// program, an HTTP setting, or a program of a remote's other end. The
-/// others cannot run in these steps: every diff is made without textconv
-/// and external diff, Git's editors and pagers are off, an alias never
-/// stands for one of Git's own commands, `ext::` is no protocol they may
-/// use, and no step goes into a submodule.
-fn names_a_program(key: &str, value: &str) -> bool {
-    let under = |section: &str, names: &[&str]| key.starts_with(section) && names.iter().any(|name| key.ends_with(name));
-    matches!(key, "core.sshcommand" | "core.gitproxy" | "core.askpass" | "core.alternaterefscommand")
-        || key == "core.fsmonitor"
-            && !matches!(value.to_ascii_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0")
-        || ["credential.", "hook.", "filter.", "http."].iter().any(|section| key.starts_with(section))
-        || under("merge.", &[".driver"])
-        || under("gpg.", &[".program", ".defaultkeycommand"])
-        || under("remote.", &[".receivepack", ".uploadpack", ".vcs"])
-}
-
 struct Config(Vec<(String, String)>);
 
 impl Config {
+    /// Of `git config --null --show-scope --list`: the scope, the setting
+    /// and its value.
     fn parse(data: &str) -> Result<Self> {
         let mut fields = data.split_terminator('\0');
         let mut values = Vec::new();
-        while let Some(scope) = fields.next() {
+        while let Some(_scope) = fields.next() {
             let entry = fields.next().ok_or(READ)?;
             let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
-            // What an included file holds is listed with the scope of the
-            // file that includes it, and judged as that file is.
-            if matches!(scope, "local" | "worktree") && names_a_program(key, value) {
-                return Err(UNTRUSTED);
-            }
             values.push((key.to_owned(), value.to_owned()));
         }
         Ok(Self(values))
@@ -286,8 +336,13 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
             Err(_) => return Err(READ),
         }
     }
-    let raw = read(root, &["config", "--null", "--show-scope", "--list"])?;
-    let config = Config::parse(&raw)?;
+    // A repository whose own settings run a program is refused until a
+    // person allowed exactly those settings.
+    let programs = programs(root)?;
+    if !programs.clear() {
+        return Err(if programs.bare { programs::REMOTE_PROGRAMS } else { UNALLOWED });
+    }
+    let (raw, config) = listing(root)?;
     // Newer Git also accepts user-defined hooks in configuration.
     let configured = config.0.iter().any(|(key, event)| {
         key.starts_with("hook.") && key.ends_with(".event") && hooks.contains(&event.as_str())
@@ -295,9 +350,10 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
     Ok((
         config,
         Settings {
-            config: crate::sys::sha256(raw.as_bytes()),
+            config: crate::sys::sha256(&raw),
             hooks: configured || !stamps.is_empty(),
             stamps,
+            programs: programs.hash,
         },
     ))
 }
@@ -490,7 +546,7 @@ impl Commit {
         if message.trim().is_empty() || message.contains('\0') || message.len() > 64 * 1024 {
             return Err("Enter a commit message of up to 64 KB.");
         }
-        let mut git = command(&self.state.root);
+        let mut git = command(&self.state.root)?;
         git.args([
             "-c",
             "user.useConfigOnly=true",
@@ -537,6 +593,10 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     const KEEP: usize = 32 << 10;
+    // How often it is looked whether Git ended while the pipes are open,
+    // and how long what is still written after is waited for.
+    const LOOK: Duration = Duration::from_millis(250);
+    const GRACE: Duration = Duration::from_millis(500);
     let spawned = cmd
         .process_group(0)
         .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
@@ -553,7 +613,15 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
     let mut bytes = input.unwrap_or_default();
     let deadline = std::time::Instant::now() + timeout;
     let mut block = [0; 16384];
+    // Git ended, and when what it said is taken as all of it: a hook can
+    // leave a child of its own that holds the pipes open long after.
+    let mut gone: Option<(std::process::ExitStatus, std::time::Instant)> = None;
     let result = loop {
+        if let Some((status, grace)) = gone
+            && std::time::Instant::now() >= grace
+        {
+            break if status.success() { Ok(()) } else { Err(READ) };
+        }
         if std::time::Instant::now() >= deadline {
             break Err(super::BUSY);
         }
@@ -597,9 +665,17 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
                 Ok(None) => Err(super::BUSY),
             };
         }
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if gone.is_none()
+            && let Ok(Some(status)) = child.try_wait()
+        {
+            gone = Some((status, std::time::Instant::now() + GRACE));
+        }
         // Nothing moves now: wait on the pipes themselves until one does,
-        // or the time is up.
+        // Git ends, or the time is up.
+        let left = match gone {
+            Some((_, grace)) => grace.saturating_duration_since(std::time::Instant::now()),
+            None => deadline.saturating_duration_since(std::time::Instant::now()).min(LOOK),
+        };
         let wanted = [(out.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (err.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (stdin.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLOUT)];
         let mut pipes: Vec<crate::sys::PollFd> = wanted.into_iter().filter_map(|(fd, events)| Some(crate::sys::PollFd { fd: fd?, events, revents: 0 })).collect();
         if crate::sys::poll(&mut pipes, left).is_err() {

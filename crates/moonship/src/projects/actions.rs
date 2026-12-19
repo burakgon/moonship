@@ -238,7 +238,23 @@ pub struct Kept {
     pub last: String,
     /// The repository's keys the person has seen, by [`key_mark`].
     pub seen: Vec<String>,
+    /// The programs of the repository's own Git settings a person allowed
+    /// to run, newest first: each set by its fingerprint, and the settings
+    /// themselves, so that a set that changed shows what changed.
+    pub programs: Vec<Programs>,
 }
+
+/// One set of a repository's own Git settings that run programs, as a
+/// person allowed it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Programs {
+    pub hash: String,
+    pub set: Vec<(String, String)>,
+}
+
+/// How many sets of a project are kept, and how many settings a set has.
+const PROGRAMS_KEPT: usize = 8;
+const PROGRAMS_SET: usize = 256;
 
 /// Where the saved actions are: beside the projects' own file.
 fn path() -> Option<PathBuf> {
@@ -246,6 +262,39 @@ fn path() -> Option<PathBuf> {
     let mut name = file.into_os_string();
     name.push(".actions");
     Some(name.into())
+}
+
+/// The file the actions and what was allowed are kept in.
+pub fn store_path() -> Option<PathBuf> {
+    path()
+}
+
+/// The sets of a repository's own Git settings that a person allowed to
+/// run programs, newest first, of the project `root`.
+pub fn allowed_programs(root: &str) -> Vec<Programs> {
+    load().remove(root).map(|kept| kept.programs).unwrap_or_default()
+}
+
+/// Keeps that a person allowed the set `hash` of the project `root`'s own
+/// Git settings, which are `set`, to run programs. Only a person allows:
+/// the caller has looked at who asks.
+pub fn allow_programs(root: &str, hash: &str, set: Vec<(String, String)>) -> Result<(), String> {
+    let mut all = load();
+    let kept = all.entry(root.to_owned()).or_default();
+    kept.programs.retain(|p| p.hash != hash);
+    kept.programs.insert(0, Programs { hash: hash.to_owned(), set: set.into_iter().take(PROGRAMS_SET).collect() });
+    kept.programs.truncate(PROGRAMS_KEPT);
+    store(&all).map_err(|_| "Moonship could not keep what you allowed.".to_owned())
+}
+
+/// Forgets every set of a repository's own Git settings that a person
+/// allowed to run programs, of the project `root`: they are asked for
+/// again, and run nothing until then.
+pub fn forget_programs(root: &str) -> Result<(), String> {
+    let mut all = load();
+    let Some(kept) = all.get_mut(root).filter(|kept| !kept.programs.is_empty()) else { return Ok(()) };
+    kept.programs.clear();
+    store(&all).map_err(|_| "Moonship could not forget what you allowed.".to_owned())
 }
 
 /// Everything kept on this computer, by the project's root.
@@ -277,6 +326,23 @@ fn decode(body: &str) -> BTreeMap<String, Kept> {
         kept.allowed = hashes("allowed");
         kept.seen = hashes("seen");
         kept.last = project.get("last").and_then(Value::as_str).filter(|id| id.len() <= 64).unwrap_or_default().to_owned();
+        if let Some(Value { kind: Kind::Array(items), .. }) = project.get("programs") {
+            for item in items.iter().take(PROGRAMS_KEPT) {
+                let Some(hash) = item.get("hash").and_then(Value::as_str).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())) else { continue };
+                let mut set = Vec::new();
+                if let Some(Value { kind: Kind::Array(pairs), .. }) = item.get("set") {
+                    for pair in pairs.iter().take(PROGRAMS_SET) {
+                        if let Value { kind: Kind::Array(two), .. } = pair
+                            && let [key, value] = two.as_slice()
+                            && let (Some(key), Some(value)) = (key.as_str(), value.as_str())
+                        {
+                            set.push((key.to_owned(), value.to_owned()));
+                        }
+                    }
+                }
+                kept.programs.push(Programs { hash: hash.to_owned(), set });
+            }
+        }
         out.insert(member.name.clone(), kept);
     }
     out
@@ -290,7 +356,25 @@ fn encode(all: &BTreeMap<String, Kept>) -> String {
             let actions: Vec<String> = kept.actions.iter().map(Action::json).collect();
             let allowed: Vec<String> = kept.allowed.iter().map(|h| quoted(h)).collect();
             let seen: Vec<String> = kept.seen.iter().map(|h| quoted(h)).collect();
-            format!(r#"{}:{{"actions":[{}],"allowed":[{}],"last":{},"seen":[{}]}}"#, quoted(root), actions.join(","), allowed.join(","), quoted(&kept.last), seen.join(","))
+            // Since 0.29: the programs of the repository's own Git
+            // settings that were allowed, after what was there before.
+            let programs: Vec<String> = kept
+                .programs
+                .iter()
+                .map(|p| {
+                    let set: Vec<String> = p.set.iter().map(|(key, value)| format!("[{},{}]", quoted(key), quoted(value))).collect();
+                    format!(r#"{{"hash":{},"set":[{}]}}"#, quoted(&p.hash), set.join(","))
+                })
+                .collect();
+            let programs = if programs.is_empty() { String::new() } else { format!(r#","programs":[{}]"#, programs.join(",")) };
+            format!(
+                r#"{}:{{"actions":[{}],"allowed":[{}],"last":{},"seen":[{}]{programs}}}"#,
+                quoted(root),
+                actions.join(","),
+                allowed.join(","),
+                quoted(&kept.last),
+                seen.join(",")
+            )
         })
         .collect();
     format!("{{\"version\":1,\"projects\":{{{}}}}}\n", rows.join(","))
@@ -1543,7 +1627,7 @@ mod tests {
         let mut all = BTreeMap::new();
         let dev = Action { name: "Dev".into(), command: "pnpm dev --port 3000 \"x\"\nnext".into(), icon: "play".into(), key: 1, opens: true, when: When::Made };
         let test = Action { name: "Test".into(), command: "pnpm test".into(), icon: "test".into(), ..Action::default() };
-        all.insert("/w/orbit".to_owned(), Kept { actions: vec![dev.clone(), test.clone()], allowed: vec!["a".repeat(64)], last: "test".into(), seen: vec!["b".repeat(64)] });
+        all.insert("/w/orbit".to_owned(), Kept { actions: vec![dev.clone(), test.clone()], allowed: vec!["a".repeat(64)], last: "test".into(), seen: vec!["b".repeat(64)], ..Kept::default() });
         let text = encode(&all);
         assert_eq!(decode(&text), all);
         // One action that cannot be read leaves the others.

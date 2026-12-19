@@ -335,6 +335,65 @@ pub struct State {
     pub kept: Option<(String, String)>,
     /// It told the steps of 0.29: it knows their requests too.
     pub onward: bool,
+    /// The repository's own settings that run programs no person allowed
+    /// yet: the panel asks for them in place of the changes.
+    pub programs: Option<Programs>,
+    /// A person allowed them as they are: the panel offers to stop.
+    pub programs_allowed: bool,
+    /// The repository has no remote at all: no step pushes, and none says
+    /// it would. A computer before 0.29 does not tell it.
+    pub remoteless: bool,
+}
+
+/// The settings of a repository that run programs, as its computer tells
+/// them, to be allowed by their fingerprint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Programs {
+    pub hash: String,
+    /// The repository's settings file.
+    pub file: String,
+    pub list: Vec<Program>,
+    /// Settings that were there when the person allowed them last, and are
+    /// not any more.
+    pub gone: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub key: String,
+    pub value: String,
+    pub file: String,
+    /// It changes with what is pulled.
+    pub moves: bool,
+    /// What it was when the person allowed it last: none where it was as it
+    /// is, or nothing was allowed; empty where it was not there.
+    pub was: Option<String>,
+    /// A hook of the Git folder, by its name, whose value is its sha256.
+    pub hook: bool,
+}
+
+impl Programs {
+    pub fn read(body: &str, value: &Value) -> Option<Self> {
+        let hash = text(value, "hash")?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || flag(body, value, "allowed")? {
+            return None;
+        }
+        let list: Vec<Program> = array(value, "list")?
+            .iter()
+            .map(|item| {
+                Some(Program {
+                    key: name(item, "key")?,
+                    value: name(item, "value")?,
+                    file: name(item, "file").unwrap_or_default(),
+                    moves: flag(body, item, "moves").unwrap_or(false),
+                    was: item.get("was").and_then(Value::as_str).map(str::to_owned),
+                    hook: flag(body, item, "hook").unwrap_or(false),
+                })
+            })
+            .collect::<Option<_>>()?;
+        let gone = array(value, "gone").map(|gone| gone.iter().filter_map(|key| key.as_str().map(str::to_owned)).collect()).unwrap_or_default();
+        (!list.is_empty()).then(|| Self { hash, file: text(value, "file").unwrap_or_default(), list, gone })
+    }
 }
 
 pub(super) fn flag(body: &str, value: &Value, key: &str) -> Option<bool> {
@@ -452,6 +511,11 @@ impl State {
             why: text(&root, "why").unwrap_or_default(),
             kept: root.get("kept").and_then(|kept| Some((text(kept, "stash")?, text(kept, "to")?))).filter(|(stash, _): &(String, String)| stash.len() >= 40 && stash.bytes().all(|b| b.is_ascii_hexdigit())),
             onward: onward.is_some(),
+            programs: root.get("programs").and_then(|value| Programs::read(body, value)),
+            programs_allowed: root
+                .get("programs")
+                .is_some_and(|value| flag(body, value, "allowed") == Some(true) && array(value, "list").is_some_and(|list| !list.is_empty())),
+            remoteless: flag(body, &root, "remoteless") == Some(true),
         })
     }
 
@@ -460,7 +524,7 @@ impl State {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
             next: None, reason: String::new(), commits: None, recent: Vec::new(), behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
-            why: String::new(), kept: None, onward: false,
+            why: String::new(), kept: None, onward: false, programs: None, programs_allowed: false, remoteless: false,
         }
     }
 
@@ -594,7 +658,8 @@ impl State {
         match &self.paused {
             Some(paused) => format!("Continue {}", paused.operation.word()),
             None if !self.files.is_empty() => self.says(Step::Commit),
-            None if self.ahead > 0 => self.says(Step::Push),
+            // Nowhere to push: no count of commits to push.
+            None if self.ahead > 0 && !self.remoteless => self.says(Step::Push),
             // Pushed, with commits of its own and no pull request yet: one
             // is what would come, where this computer can open one.
             None if self.published && self.has_commits() && self.pull.is_none() => "Open pull request".into(),

@@ -229,8 +229,9 @@ impl Viewer {
                 }
                 return true;
             }
-            Event::Key(_) | Event::Mouse(_) | Event::Left => {}
-            Event::Text(_) | Event::Marked { .. } | Event::Drop { .. } | Event::Scroll(_) | Event::Paste(_) => return true,
+            // A question's block that holds more than it shows scrolls.
+            Event::Key(_) | Event::Mouse(_) | Event::Left | Event::Scroll(_) => {}
+            Event::Text(_) | Event::Marked { .. } | Event::Drop { .. } | Event::Paste(_) => return true,
             _ => return false,
         }
         let answer = asked.question.input(event, self.size, self.glyphs.scale);

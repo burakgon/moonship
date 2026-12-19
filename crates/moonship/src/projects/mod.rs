@@ -46,10 +46,16 @@ const REPLY_LIMIT: usize = 8 << 20;
 /// The verbs of 0.29 that go to the worker of a workspace's changes, as
 /// ship, commit, push and pr do.
 fn shipping_verb(verb: &str) -> bool {
-    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve")
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve" | "programs" | "allow-programs" | "forget-programs")
 }
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
+/// Since 0.29: what a repository's own Git programs may run is allowed, and
+/// stopped, in the Moonship window alone.
+pub(crate) const WINDOW_ONLY: &str = "Only the Moonship window allows a repository’s own Git programs, or stops allowing them: Allow for This Repository, or Stop Allowing, in the Changes panel of its project.";
+/// The last word of an Allow, or of its Stop, that another computer's
+/// window sends through its Bridge once its own Core knew it as the App.
+const FROM_THE_WINDOW: &str = "from-the-window";
 pub(crate) const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 pub(crate) const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
 const REMOVED: &str =
@@ -318,11 +324,33 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock" | "app-access" | "bridge-access", ..]
     ) {
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
+    // Only the window allows what a repository's own Git settings and hooks
+    // run, and stops it. Here the Core knows the App by its process. Another
+    // computer's Core knows it by the word this one adds once its own Core
+    // knew the App, and by the Bridge that carries it, which only a person's
+    // ssh starts there.
+    if matches!(args.first(), Some(&("allow-programs" | "forget-programs"))) {
+        match route {
+            Route::Local => {
+                stream.try_clone().ok().is_some_and(|mut local| exchange(&mut local, false, &["app-access"]).is_ok()).then_some(()).ok_or(WINDOW_ONLY)?;
+            }
+            Route::Remote => {
+                let mut local = crate::cli::local_connection(false).ok().flatten().ok_or(WINDOW_ONLY)?;
+                exchange(&mut local, false, &["app-access"]).map_err(|_| WINDOW_ONLY)?;
+                return transact(&mut stream, route, &[args, &[FROM_THE_WINDOW]].concat());
+            }
+            Route::ServingBridge => {
+                let Some((&FROM_THE_WINDOW, args)) = args.split_last() else { return Err(WINDOW_ONLY.into()) };
+                stream.try_clone().ok().is_some_and(|mut local| exchange(&mut local, false, &["bridge-access"]).is_ok()).then_some(()).ok_or(WINDOW_ONLY)?;
+                return shipping::run(stream, args);
+            }
+        }
+    }
     if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command) || shipping_verb(command)) {
         if !remote {
             return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
