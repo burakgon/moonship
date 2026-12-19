@@ -297,8 +297,8 @@ fn settle(job: &mut Job, core: &mut UnixStream) {
         let added = if job.workspace.is_empty() { listed(core, &folder) } else { Some(true) };
         job.said = match added {
             Some(true) => String::new(),
-            Some(false) => format!("The clone is at {}, but Moonship could not add it as a project: Add Project… takes it.", tilde(&folder)),
-            None => format!("The clone is at {}. Where it is not among the projects, Add Project… takes it.", tilde(&folder)),
+            Some(false) => format!("The clone ended before Moonship noted it as a project. Its folder is at {}: Add Project… takes it.", tilde(&folder)),
+            None => format!("The clone ended before Moonship noted it as a project. Look in Projects; if it is not there, add its folder at {}.", tilde(&folder)),
         };
         job.save();
         return;
@@ -458,7 +458,7 @@ pub fn run(id: &str) -> Result<(), String> {
     // Git ended well, and that is on the disk before anything else is
     // done: a clone whose file still says Git runs is never a project.
     if !job.save() {
-        let said = format!("The clone is at {}, but Moonship could not record it: Add Project… takes it.", tilde(&folder));
+        let said = format!("Git ended, but Moonship could not note it, so the project was not added. Its folder is at {}: add it with Add Project…, or remove it and clone again.", tilde(&folder));
         finish_at_last(&mut job, "failed", &said);
         return Ok(());
     }
