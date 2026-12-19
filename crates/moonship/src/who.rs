@@ -212,6 +212,13 @@ pub const TABLE: &[Line] = &[
     line(Request::PROFILES_TAG, &["values"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["value"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["always"], 3, Need::Person("change what a project starts with")),
+    // tasks. Only a person takes a run's turn: the clock's own run, which it
+    // starts outside every Terminal, is one. A program's change of a task is
+    // marked as a program's wherever it goes; the computer the tasks are on
+    // decides by who made the task (`tasks::caller`). `tasks-access` asks who
+    // asks, and is answered to anyone.
+    line(Request::PROJECTS_TAG, &["tasks-take"], 1, Need::Person("take a scheduled task's turn")),
+    Line { tag: Request::PROJECTS_TAG, words: &["tasks", "*"], least: 2, only: Some(tasks_changed), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
     // helpers. The person's own answer, and a Helper or a tab they start.
     line(CONSULT, &["human-reply"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
@@ -243,6 +250,12 @@ fn actions_by_a_person(words: &[&str]) -> bool {
 
 fn actions_changed(words: &[&str]) -> bool {
     !matches!(words[2..], [] | ["run", ..]) && words[2] != crate::projects::actions::BY_PROGRAM
+}
+
+/// A change of scheduled tasks, not yet marked as a program's: what only
+/// reads is anyone's.
+fn tasks_changed(words: &[&str]) -> bool {
+    !matches!(words.get(1), None | Some(&("list" | "show" | "history" | "when" | "conversation"))) && !words.contains(&crate::tasks::BY_PROGRAM)
 }
 
 /// A request as the table reads it: its tag, and its words.
@@ -513,6 +526,27 @@ mod tests {
             let chain = [(900, Some(800), "moonship", 800, 0), (800, Some(700), "bash", 800, 0), (700, Some(1), other, 700, 0)];
             assert_eq!(judge(Some(900), &made(&chain)), Who::Person, "{other}");
         }
+    }
+
+    #[test]
+    fn a_programs_change_of_a_scheduled_task_is_marked_as_one_and_only_a_person_takes_a_runs_turn() {
+        let projects = |w: &[&str]| Request::Projects(crate::projects::Call(w.iter().map(|word| (*word).to_owned()).collect()));
+        // A change goes on marked, after its last word, once.
+        let add = projects(&["tasks", "add", "Nightly review", "--words", "Review the commits.", "--may", "ask"]);
+        assert_eq!(for_program(&add, Who::Program(Some(3))), Ok(Some(projects(&["tasks", "add", "Nightly review", "--words", "Review the commits.", "--may", "ask", "--by-program"]))));
+        for verb in ["edit", "run", "stop", "pause", "resume", "remove", "duplicate"] {
+            assert_eq!(for_program(&projects(&["tasks", verb, "t1"]), Who::Unseen), Ok(Some(projects(&["tasks", verb, "t1", "--by-program"]))), "{verb}");
+        }
+        let marked = projects(&["tasks", "remove", "t1", "--by-program"]);
+        assert_eq!(for_program(&marked, Who::Multiplexed), Ok(None));
+        // What only reads goes on as it is.
+        for read in [&["tasks", "list"][..], &["tasks", "show", "t1"], &["tasks", "history", "t1"], &["tasks", "when", "weekdays", "09:00"], &["tasks", "conversation", "claude", "c1"]] {
+            assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
+        }
+        // Who asks is told to anyone; a run's turn is a person's to take.
+        assert_eq!(need(&projects(&["tasks-access"])), Need::Anyone);
+        assert_eq!(need(&projects(&["tasks-take", "t1", "0123456789abcdef0123456789abcdef"])), Need::Person("take a scheduled task's turn"));
+        assert!(for_program(&projects(&["tasks-take", "t1", "x"]), Who::Program(Some(3))).is_err());
     }
 
     #[test]

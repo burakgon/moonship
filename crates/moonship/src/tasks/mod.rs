@@ -155,6 +155,10 @@ pub fn clock(core: &mut UnixStream) -> Option<Result<(), String>> {
     }
 }
 
+/// The word a change of tasks comes with from a program, as the Bridge of
+/// the computer it was asked on adds it (`who::TABLE`).
+pub const BY_PROGRAM: &str = "--by-program";
+
 /// A `["tasks", …]` request on the computer the tasks are on: from its
 /// command line, its window, or another computer over a Bridge, whose own
 /// check of its caller came with it as `--by-program`.
