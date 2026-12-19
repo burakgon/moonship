@@ -185,6 +185,8 @@ pub struct Told {
     pub merged: Option<bool>,
     pub days: Option<u32>,
     pub auto: Option<bool>,
+    /// Its computer keeps a Hidden tick of each variable (0.31).
+    pub hides: bool,
 }
 
 /// What a project is on disk, as its computer reads it.
@@ -1251,6 +1253,16 @@ impl ProjectsPage {
         }
     }
 
+    /// The Hidden tick of a variable: its value told only to its eye, or
+    /// shown though it looks like a key.
+    fn hide(&mut self, at: usize, waker: &Waker) {
+        let Some(root) = self.root().map(str::to_owned) else { return };
+        let Some(row) = self.env.get(at) else { return };
+        let Some(held) = row.held.clone() else { return };
+        let how = if row.hidden { "off" } else { "on" };
+        self.change(Some(root), "hide", vec![held, how.into()], format!("var:{at}"), waker);
+    }
+
     /// Takes a variable away.
     fn unset(&mut self, at: usize, waker: &Waker) {
         let Some(root) = self.root().map(str::to_owned) else { return };
@@ -1581,6 +1593,7 @@ fn read_told(body: &str) -> Option<(Told, All)> {
         merged,
         days,
         auto,
+        hides: flag(body, &value, "hides") == Some(true),
     };
     Some((told, all))
 }

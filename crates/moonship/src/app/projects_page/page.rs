@@ -70,6 +70,8 @@ pub enum Spot {
     Jump(&'static str),
     /// Whether the setup runs before the agent.
     SetupOn,
+    /// A variable's Hidden tick, by its row.
+    Hide(usize),
 }
 
 /// What a button does.
@@ -945,9 +947,11 @@ impl ProjectsPage {
     /// The rows of the variables, an empty one last, and what they are.
     fn env_parts(&self, form: &mut Form) {
         let (x, w) = (form.x, form.w);
+        let hides = self.root().and_then(|root| self.section()?.told.get(root)).is_some_and(|told| told.hides);
+        let tick_w = if hides { wide(Style::Quiet, "Hidden", form.scale) + form.px(34.) } else { 0 };
         let name_w = (w * 2 / 5).min(form.px(220.));
         let value_x = x + name_w + form.px(8.);
-        let value_w = w - name_w - form.px(8.) - form.px(32.);
+        let value_w = w - name_w - form.px(8.) - form.px(32.) - tick_w;
         form.push(Part::Column("Name".into()), Rect { x, y: form.y, width: name_w, height: form.px(14.) });
         form.push(Part::Column("Value".into()), Rect { x: value_x, y: form.y, width: value_w, height: form.px(14.) });
         form.y += form.px(20.);
@@ -960,8 +964,11 @@ impl ProjectsPage {
                 let eye = Rect { x: value_x + value_w - form.px(30.), y: y + form.px(2.), width: form.px(26.), height: form.px(24.) };
                 form.push(Part::Eye(at, row.shown), eye);
             }
+            if hides && row.held.is_some() {
+                form.push(Part::Check(Spot::Hide(at), row.hidden, "Hidden".into()), Rect { x: value_x + value_w + form.px(10.), y, width: tick_w - form.px(10.), height: form.px(CONTROL) });
+            }
             if row.held.is_some() || !row.name.value.is_empty() || !row.value.value.is_empty() {
-                form.push(Part::Cross(at), Rect { x: value_x + value_w + form.px(4.), y, width: form.px(28.), height: form.px(CONTROL) });
+                form.push(Part::Cross(at), Rect { x: value_x + value_w + tick_w + form.px(4.), y, width: form.px(28.), height: form.px(CONTROL) });
             }
             let key = format!("var:{at}");
             if let Some(Part::Saved) = self.state_of(&key) {
@@ -995,7 +1002,8 @@ impl ProjectsPage {
             form.button(Spot::Act(Act::ImportEnv), "Import .env…", Look::Plain, add.x + add.width + form.px(8.), y);
         }
         form.y += form.px(CONTROL + 8.);
-        form.words("Where a profile sets the same name, the profile’s value wins. A value that looks like a key is shown as dots until its eye. Paste NAME=value lines into a name to add them all.", Ink::Secondary, Style::Note, 3);
+        let hidden = if hides { "Hidden ones show as dots until their eye, here and on every other screen; one that looks like a key is hidden until you untick it." } else { "A value that looks like a key is shown as dots until its eye." };
+        form.words(&format!("{hidden} Where a profile sets the same name, the profile’s value wins. Paste NAME=value lines into a name to add them all."), Ink::Secondary, Style::Note, 3);
     }
 
     fn add_parts(&self, section: &Section, form: &mut Form) {
@@ -1475,6 +1483,7 @@ impl ProjectsPage {
             Spot::Act(act) => return self.act(act, waker),
             Spot::Jump(name) => self.jump(name, layout),
             Spot::SetupOn => self.setup_on(waker),
+            Spot::Hide(at) => self.hide(at, waker),
         }
         Outcome::Stay
     }
@@ -2196,7 +2205,11 @@ impl ProjectsPage {
                     let _ = writeln!(out, "projects-aside {r}{hidden} | {words}");
                 }
                 Part::Check(spot, on, words) => {
-                    let what = if *spot == Spot::SetupOn { "setup-runs" } else { "check" };
+                    let what = match spot {
+                        Spot::SetupOn => "setup-runs".to_owned(),
+                        Spot::Hide(at) => format!("hidden-{at}"),
+                        _ => "check".to_owned(),
+                    };
                     let _ = writeln!(out, "projects-check {what} {r} {}{}{hidden} | {words}", if *on { "on" } else { "off" }, focused(spot));
                 }
                 Part::Label(words) => {
