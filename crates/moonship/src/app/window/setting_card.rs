@@ -180,7 +180,7 @@ impl Viewer {
     pub(super) fn draw_settings(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let Some(card) = &self.screen else { return };
         if let Some(page) = &card.keys {
-            if let Some(at) = page.draw(&crate::app::shortcuts::now(), self.settings.ghostty_keys, self.size, self.glyphs.scale, &self.theme, marks) {
+            if let Some(at) = self.draw_shortcuts(page, marks) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             return;
@@ -193,7 +193,7 @@ impl Viewer {
 
     pub(super) fn describe_settings(&self) -> String {
         if let Some(page) = self.screen.as_ref().and_then(|card| card.keys.as_ref()) {
-            return page.describe(&crate::app::shortcuts::now(), self.settings.ghostty_keys, self.size, self.glyphs.scale);
+            return page.describe(&crate::app::shortcuts::now(), self.settings.ghostty_keys, self.shortcuts_card(page), self.glyphs.scale);
         }
         let now = Now { settings: &self.settings, chosen: self.remembered };
         self.screen.as_ref().map(|card| card.describe(&now, self.size, self.glyphs.scale)).unwrap_or_default()

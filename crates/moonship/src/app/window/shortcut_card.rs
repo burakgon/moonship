@@ -2,10 +2,33 @@
 //! there is written to the settings file as `keybind` lines, and the menus
 //! are made again with what the file says then.
 use super::*;
+use crate::app::picker;
 use crate::app::shortcuts::{self, Change};
 use crate::app::shortcuts_page::{Asked, ShortcutsPage};
 
+/// The tallest the page's card grows, in points: its rows scroll in it.
+const TALLEST: f64 = 680.;
+
+fn px(n: f64, scale: f64) -> i32 {
+    (n * scale).round() as i32
+}
+
 impl Viewer {
+    /// Where the page is today: a card over the window, as tall as its rows
+    /// want and the window has room for.
+    pub(super) fn shortcuts_card(&self, page: &ShortcutsPage) -> Rect {
+        let scale = self.glyphs.scale;
+        picker::place(self.size, scale, page.height(&shortcuts::now(), scale).min(px(TALLEST, scale)))
+    }
+
+    /// Draws the page on its card, over the window a little out of reach.
+    pub(super) fn draw_shortcuts(&self, page: &ShortcutsPage, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let area = self.shortcuts_card(page);
+        picker::behind(self.size, &self.theme, marks);
+        crate::app::card::frame(area, self.glyphs.scale, &self.theme, marks);
+        page.draw(&shortcuts::now(), self.settings.ghostty_keys, area, self.glyphs.scale, &self.theme, marks)
+    }
+
     /// Opens the Shortcuts page: in place of the rows of Settings where
     /// they show, or over the window with Settings behind it.
     pub(super) fn open_shortcuts(&mut self, view: View, from_settings: bool) {
@@ -77,9 +100,10 @@ impl Viewer {
             _ => return false,
         }
         let map = shortcuts::now();
-        let asked = page.input(view, event, &map, self.size, self.glyphs.scale);
+        let area = picker::place(self.size, self.glyphs.scale, page.height(&map, self.glyphs.scale).min(px(TALLEST, self.glyphs.scale)));
+        let asked = page.input(view, event, &map, area, self.glyphs.scale);
         if let Event::Mouse(mouse) = event {
-            self.pointer = page.pointer(&map, self.size, self.glyphs.scale, mouse.x, mouse.y);
+            self.pointer = page.pointer(&map, area, self.glyphs.scale, mouse.x, mouse.y);
         }
         view.take_every_key(page.recording());
         view.request_frame();

@@ -214,6 +214,22 @@ impl Chord {
         }
     }
 
+    /// The words it is found by: as it is shown and written, and its
+    /// modifiers by every name they go by (as T3 Code's settings find keys:
+    /// apps/web/src/components/settings/KeybindingsSettings.logic.ts).
+    pub fn words(&self) -> String {
+        let mut words = vec![self.label(), self.written(), self.caps().join(" ")];
+        for (flag, names) in [(COMMAND, "cmd command super ⌘"), (CONTROL, "ctrl control ⌃"), (OPTION, "alt opt option ⌥"), (SHIFT, "shift ⇧")] {
+            if self.pressed_as().held & flag != 0 || self.held & flag != 0 {
+                words.push(names.into());
+            }
+        }
+        if let Some(named) = self.named() {
+            words.extend(named.names.iter().map(|name| name.replace('_', " ")));
+        }
+        words.join(" ").to_lowercase()
+    }
+
     /// As one word, as a menu shows it: ⇧⌘K, Ctrl+Shift+K.
     pub fn label(&self) -> String {
         self.caps().join(if cfg!(target_os = "linux") { "+" } else { "" })
@@ -458,6 +474,9 @@ pub enum Does {
     Bind(Command),
     /// The keys go to no command.
     Unbind,
+    /// `keybind = clear`: every command has no keys, its own included, until
+    /// a later line gives it some (Ghostty's own word).
+    Clear,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -481,25 +500,37 @@ fn trigger(text: &str) -> Result<Chord, String> {
     if text.trim_end_matches('>').contains('>') {
         return Err(format!("{text} is keys pressed one after another; Moonship takes keys pressed together"));
     }
-    let (held, key) = match text.strip_suffix("++") {
-        Some(rest) => (rest, "+"),
-        None if text == "+" => ("", "+"),
-        None => match text.rsplit_once('+') {
-            Some((held, key)) => (held, key),
-            None => ("", text),
-        },
+    // Modifiers and the key, in any order, as Ghostty takes them; `++`
+    // ends with the plus key.
+    let (words, plus) = match text.strip_suffix("++") {
+        Some(rest) => (rest, true),
+        None if text == "+" => ("", true),
+        None => (text, false),
     };
     let mut flags = 0;
-    for word in held.split('+').filter(|word| !word.is_empty()) {
-        flags |= match word.trim().to_lowercase().as_str() {
+    let mut key: Option<String> = plus.then(|| "+".to_owned());
+    for word in words.split('+').map(str::trim).filter(|word| !word.is_empty()) {
+        let flag = match word.to_lowercase().as_str() {
             "super" | "cmd" | "command" => COMMAND,
             "ctrl" | "control" => CONTROL,
             "alt" | "opt" | "option" => OPTION,
             "shift" => SHIFT,
-            other => return Err(format!("{other:?} is no key held with others: they are super, ctrl, alt and shift")),
+            _ => 0,
         };
+        if flag != 0 {
+            flags |= flag;
+            continue;
+        }
+        if key.is_some() {
+            return Err(format!("{text} has two keys that are not held with others: a line takes one, with super, ctrl, alt and shift"));
+        }
+        key = Some(key_named(word).ok_or_else(|| match word.len() {
+            // A word is a modifier wished for, or a key's name.
+            2.. if !words.ends_with(word) => format!("{word:?} is no key held with others: they are super, ctrl, alt and shift"),
+            _ => format!("there is no key called {word:?}"),
+        })?);
     }
-    let key = key_named(key.trim()).ok_or_else(|| format!("there is no key called {:?}", key.trim()))?;
+    let key = key.ok_or_else(|| format!("{text} names no key"))?;
     Ok(Chord { key, held: flags })
 }
 
@@ -511,19 +542,24 @@ fn key_named(name: &str) -> Option<String> {
     }
     let lower = name.to_lowercase();
     let lower = lower.strip_prefix("physical:").unwrap_or(&lower);
-    if let Some(named) = NAMED.iter().find(|named| named.names.contains(&lower)) {
+    // Ghostty takes the W3C names of keys too, as written there
+    // (`BracketLeft`, `KeyA`) or in its own snake case (`bracket_left`,
+    // `key_a`): src/config/Config.zig, the comment on `keybind`.
+    let word = lower.replace('_', "");
+    let same = |name: &str| name.replace('_', "") == word;
+    if let Some(named) = NAMED.iter().find(|named| named.names.iter().any(|name| same(name))) {
         return Some(named.key.into());
     }
     if let Some(n) = lower.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=F.len()).contains(n)) {
         return Some(function_key(n));
     }
-    if let Some((_, key)) = PUNCTUATION.iter().find(|(word, _)| *word == lower) {
+    if let Some((_, key)) = PUNCTUATION.iter().find(|(name, _)| same(name)) {
         return Some((*key).into());
     }
-    if let Some(n) = DIGITS.iter().position(|word| *word == lower) {
+    if let Some(n) = DIGITS.iter().position(|name| same(name)) {
         return Some(n.to_string());
     }
-    if let Some(rest) = lower.strip_prefix("digit_").or_else(|| lower.strip_prefix("key_")) && rest.chars().count() == 1 {
+    if let Some(rest) = word.strip_prefix("digit").or_else(|| word.strip_prefix("key")) && rest.chars().count() == 1 {
         return Some(rest.into());
     }
     let mut chars = lower.chars();
@@ -542,6 +578,9 @@ fn split(value: &str) -> Option<(Chord, &str)> {
 /// What a `keybind` line of the settings says, or why it says nothing.
 pub fn parse(value: &str) -> Result<Line, String> {
     let value = value.trim();
+    if value == "clear" {
+        return Ok(Line { chord: Chord { key: String::new(), held: 0 }, does: Does::Clear });
+    }
     let Some((chord, action)) = split(value) else {
         let keys = value.split('=').next().unwrap_or(value);
         return Err(match trigger(keys) {
@@ -619,6 +658,10 @@ impl Keymap {
     }
 
     fn apply(&mut self, line: &Line) {
+        if line.does == Does::Clear {
+            self.keys.iter_mut().for_each(Vec::clear);
+            return;
+        }
         for keys in &mut self.keys {
             keys.retain(|chord| !chord.same(&line.chord));
         }
@@ -778,23 +821,32 @@ pub enum Refused {
     Why(String),
 }
 
+/// The keys pressed, as the keyboard names them, whatever they do: none
+/// for a key that only begins a character.
+pub fn pressed(key: &Key) -> Option<Chord> {
+    let held = key.modifiers & HELD;
+    if let Some(named) = NAMED.iter().find(|named| named.code == key.code || named.code == 0x24 && key.code == 0x4c) {
+        return Some(Chord { key: named.key.into(), held });
+    }
+    if let Some(n) = function_of(key.code) {
+        return Some(Chord { key: function_key(n), held });
+    }
+    let base = key.base.to_lowercase();
+    let mut chars = base.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if !c.is_control() && !c.is_whitespace() => Some(Chord { key: base, held }),
+        _ => None,
+    }
+}
+
 /// The keys pressed for a command on the Shortcuts page, as the keyboard
 /// names them, or why they cannot be one: a shortcut never takes a
 /// character the person types.
 pub fn recorded(key: &Key) -> Result<Chord, Refused> {
     let held = key.modifiers & HELD;
     let named = NAMED.iter().find(|named| named.code == key.code || named.code == 0x24 && key.code == 0x4c);
-    let chord = if let Some(named) = named {
-        Chord { key: named.key.into(), held }
-    } else if let Some(n) = function_of(key.code) {
-        Chord { key: function_key(n), held }
-    } else {
-        let base = key.base.to_lowercase();
-        let mut chars = base.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) if !c.is_control() && !c.is_whitespace() => Chord { key: base, held },
-            _ => return Err(Refused::Why("That key begins a character on this keyboard. Choose another.".into())),
-        }
+    let Some(chord) = pressed(key) else {
+        return Err(Refused::Why("That key begins a character on this keyboard. Choose another.".into()));
     };
     let alone = held & !SHIFT == 0;
     if alone && named.is_some_and(|named| named.code == 0x35) {
@@ -831,12 +883,39 @@ fn kept(chord: &Chord) -> Option<String> {
     if chord.key == "\t" && chord.held & COMMAND != 0 {
         return Some(format!("{} switches between apps.", chord.label()));
     }
+    if cfg!(target_os = "macos")
+        && let Some((.., what)) = MACOS.iter().find(|(key, held, _)| *key == chord.key && *held == chord.held)
+    {
+        return Some(format!("{} is the system’s, for {what}. Choose another.", chord.label()));
+    }
     let action = menus::APP.iter().flat_map(|menu| menu.items.iter()).find_map(|item| match *item {
         MenuItem::Action(title, _, key, held) if !key.is_empty() && Chord::of_menu(key, held) == *chord => Some(title),
         _ => None,
     })?;
     Some(format!("{} is {action}. Choose another.", chord.label()))
 }
+
+/// Keys macOS keeps for itself as it comes: the App is never told of them.
+/// Orca refuses them for the same reason ("Blocked by Mission Control",
+/// src/shared/keybindings/macos-symbolic-hotkeys.ts).
+const MACOS: [(&str, usize, &str); 16] = [
+    (" ", COMMAND, "Spotlight"),
+    (" ", COMMAND | OPTION, "searching in Finder"),
+    (" ", CONTROL, "the next input source"),
+    (" ", CONTROL | OPTION, "the input source menu"),
+    ("3", COMMAND | SHIFT, "a picture of the screen"),
+    ("4", COMMAND | SHIFT, "a picture of part of the screen"),
+    ("5", COMMAND | SHIFT, "pictures and recordings of the screen"),
+    ("3", COMMAND | SHIFT | CONTROL, "a picture of the screen"),
+    ("4", COMMAND | SHIFT | CONTROL, "a picture of part of the screen"),
+    ("\u{f700}", CONTROL, "Mission Control"),
+    ("\u{f701}", CONTROL, "the windows of the app in front"),
+    ("\u{f702}", CONTROL, "the Space to the left"),
+    ("\u{f703}", CONTROL, "the Space to the right"),
+    ("\u{1b}", COMMAND | OPTION, "Force Quit"),
+    ("q", COMMAND | CONTROL, "locking the screen"),
+    ("d", COMMAND | OPTION, "hiding the Dock"),
+];
 
 /// The line that gives a command keys.
 pub fn line(chord: &Chord, command: Command) -> String {
@@ -852,12 +931,13 @@ pub fn unbound(chord: &Chord) -> String {
 /// A change the Shortcuts page makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// These keys, and no others, for the command; the command that had
-    /// them has them no more.
-    Give(Command, Chord),
-    /// The command has no keys.
-    Clear(Command),
-    /// The command has the keys Moonship gives it again.
+    /// These keys for the command, in place of the ones named, or besides
+    /// those it has; the command that had them has them no more.
+    Give(Command, Chord, Option<Chord>),
+    /// The command no longer has these keys.
+    Drop(Command, Chord),
+    /// The command has the keys it has without the person's lines again:
+    /// Moonship's, or Ghostty's where they are used.
     Reset(Command),
     /// Every command has, and every line of keys goes.
     ResetAll,
@@ -873,27 +953,44 @@ pub fn change(lines: &[String], ghostty: &[String], change: &Change) -> (Option<
     match change {
         Change::ResetAll => (None, Vec::new()),
         Change::Reset(command) => {
-            let given = row_of(*command).and_then(|at| table().get(at)).map(|row| row.defaults.clone()).unwrap_or_default();
+            let given = Keymap::of(&[], ghostty).keys(*command).to_vec();
             let gone = gone(&|line: &Line| line.does == Does::Bind(*command) || given.iter().any(|chord| chord.same(&line.chord)));
-            (Some(gone), Vec::new())
-        }
-        Change::Clear(command) => {
-            let gone = gone(&|line: &Line| line.does == Does::Bind(*command));
             let map = Keymap::of(&left(&gone), ghostty);
-            (Some(gone), map.keys(*command).iter().map(unbound).collect())
+            (Some(gone), wanted(&map, *command, &given))
         }
-        Change::Give(command, chord) => {
-            let gone = gone(&|line: &Line| line.does == Does::Bind(*command) || line.chord.same(chord));
+        Change::Drop(command, chord) => {
+            let gone = gone(&|line: &Line| line.does == Does::Bind(*command) && line.chord.same(chord));
             let map = Keymap::of(&left(&gone), ghostty);
-            let keys = map.keys(*command);
-            if keys.len() == 1 && keys[0].same(chord) {
-                return (Some(gone), Vec::new());
+            let still = map.keys(*command).iter().any(|has| has.same(chord));
+            (Some(gone), if still { vec![unbound(chord)] } else { Vec::new() })
+        }
+        Change::Give(command, chord, instead) => {
+            let mut want = Keymap::of(lines, ghostty).keys(*command).to_vec();
+            match instead.as_ref().and_then(|old| want.iter().position(|has| has.same(old))) {
+                Some(at) => want[at] = chord.clone(),
+                None => want.push(chord.clone()),
             }
-            let mut added: Vec<String> = keys.iter().filter(|key| !key.same(chord)).map(unbound).collect();
-            added.push(line(chord, *command));
-            (Some(gone), added)
+            let mut kept: Vec<Chord> = Vec::new();
+            for chord in want {
+                if !kept.iter().any(|has| has.same(&chord)) {
+                    kept.push(chord);
+                }
+            }
+            let gone = gone(&|line: &Line| line.chord.same(chord) || line.does == Does::Bind(*command) && !kept.iter().any(|want| want.same(&line.chord)));
+            let map = Keymap::of(&left(&gone), ghostty);
+            (Some(gone), wanted(&map, *command, &kept))
         }
     }
+}
+
+/// The lines that leave a command with these keys, the first of them the
+/// one its menu shows, where it has others now.
+fn wanted(map: &Keymap, command: Command, want: &[Chord]) -> Vec<String> {
+    let has = map.keys(command);
+    let mut added: Vec<String> = has.iter().filter(|chord| !want.iter().any(|want| want.same(chord))).map(unbound).collect();
+    // A later line comes first, as Ghostty's do.
+    added.extend(want.iter().rev().filter(|want| !has.iter().any(|chord| chord.same(want))).map(|chord| line(chord, command)));
+    added
 }
 
 /// The keys the settings give every command: with Ghostty's, if they say
@@ -1004,6 +1101,11 @@ mod tests {
         for chord in [Chord { key: "=".into(), held: COMMAND }, Chord { key: "\u{f704}".into(), held: 0 }, Chord { key: "[".into(), held: COMMAND | OPTION }, Chord { key: "\t".into(), held: CONTROL | SHIFT }] {
             assert_eq!(parse(&line(&chord, Command::Help)).unwrap().chord, chord);
         }
+        // Ghostty's names of keys, W3C's among them.
+        for (value, key) in [("cmd+KeyA=new_tab", "a"), ("super+digit_1=new_tab", "1"), ("super+BracketLeft=new_tab", "["), ("ctrl+ArrowUp=new_tab", "\u{f700}"), ("shift+k+super=new_tab", "k"), ("super+PageUp=new_tab", "\u{f72c}")] {
+            assert_eq!(parse(value).map(|line| line.chord.key), Ok(key.to_owned()), "{value}");
+        }
+        assert_eq!(parse("clear").unwrap().does, Does::Clear);
     }
 
     #[test]
@@ -1036,26 +1138,39 @@ mod tests {
         let k = Chord { key: "k".into(), held: COMMAND | SHIFT };
         let t = Chord { key: "t".into(), held: COMMAND };
         // New keys: the old ones go, and the new ones are New Tab's alone.
-        let (gone, added) = change(&[], &[], &Change::Give(Command::NewTerminal, k.clone()));
+        let (gone, added) = change(&[], &[], &Change::Give(Command::NewTerminal, k.clone(), Some(t.clone())));
         assert_eq!((gone, added), (Some(vec![]), vec!["super+t=unbind".to_owned(), "super+shift+k=new_tab".to_owned()]));
         let lines = vec!["super+t=unbind".to_owned(), "super+shift+k=new_tab".to_owned(), "ctrl+alt+x=toggle_split_zoom".to_owned()];
         let map = Keymap::of(&lines, &[]);
-        assert_eq!(map.keys(Command::NewTerminal), [k.clone()]);
+        assert_eq!(map.keys(Command::NewTerminal), std::slice::from_ref(&k));
         // Keys another command had go from it, by taking its line.
-        let (gone, added) = change(&lines, &[], &Change::Give(Command::NewPaneRight, k.clone()));
+        let d = Chord { key: "d".into(), held: COMMAND };
+        let (gone, added) = change(&lines, &[], &Change::Give(Command::NewPaneRight, k.clone(), Some(d.clone())));
         assert_eq!(gone, Some(vec!["super+shift+k=new_tab".to_owned()]));
         assert_eq!(added, vec!["super+d=unbind".to_owned(), "super+shift+k=new_split:right".to_owned()]);
         // Its own keys again need no line, and take the one that unbinds them.
-        let (gone, added) = change(&lines, &[], &Change::Give(Command::NewTerminal, t.clone()));
+        let (gone, added) = change(&lines, &[], &Change::Give(Command::NewTerminal, t.clone(), Some(k.clone())));
         assert_eq!((gone, added), (Some(vec!["super+t=unbind".to_owned(), "super+shift+k=new_tab".to_owned()]), vec![]));
         // Reset takes out the lines of the command and of its keys.
         let (gone, added) = change(&lines, &[], &Change::Reset(Command::NewTerminal));
         assert_eq!((gone, added), (Some(vec!["super+t=unbind".to_owned(), "super+shift+k=new_tab".to_owned()]), vec![]));
-        let (gone, added) = change(&lines, &[], &Change::Clear(Command::NewTerminal));
+        let (gone, added) = change(&lines, &[], &Change::Drop(Command::NewTerminal, k.clone()));
         assert_eq!((gone, added), (Some(vec!["super+shift+k=new_tab".to_owned()]), vec![]));
-        let (gone, added) = change(&[], &[], &Change::Clear(Command::ZoomPane));
+        let enter = Chord { key: "\r".into(), held: COMMAND | SHIFT };
+        let (gone, added) = change(&[], &[], &Change::Drop(Command::ZoomPane, enter));
         assert_eq!((gone, added), (Some(vec![]), vec!["super+shift+enter=unbind".to_owned()]));
         assert_eq!(change(&lines, &[], &Change::ResetAll), (None, vec![]));
+        // Keys added beside those a command has, and one of them taken away.
+        let (gone, added) = change(&[], &[], &Change::Give(Command::NewTerminal, k.clone(), None));
+        assert_eq!((gone, added), (Some(vec![]), vec!["super+shift+k=new_tab".to_owned()]));
+        let both = vec!["super+shift+k=new_tab".to_owned()];
+        assert_eq!(Keymap::of(&both, &[]).keys(Command::NewTerminal), [k.clone(), t.clone()]);
+        assert_eq!(change(&both, &[], &Change::Drop(Command::NewTerminal, k.clone())), (Some(both.clone()), vec![]));
+        assert_eq!(change(&both, &[], &Change::Drop(Command::NewTerminal, t.clone())), (Some(vec![]), vec!["super+t=unbind".to_owned()]));
+        // After a line that clears every key, Reset writes the command's own.
+        let cleared = vec!["clear".to_owned()];
+        assert!(Keymap::of(&cleared, &[]).keys(Command::NewTerminal).is_empty());
+        assert_eq!(change(&cleared, &[], &Change::Reset(Command::NewTerminal)), (Some(vec![]), vec!["super+t=new_tab".to_owned()]));
         // A file's lines of keys that say nothing are told by their number.
         assert_eq!(problems("theme = dark\nkeybind = super+k=new_tab\nkeybind = super+k=nothing # mine\n").len(), 1);
         assert_eq!(problems("keybind = super+k=nothing\n")[0].0, 1);
@@ -1076,6 +1191,9 @@ mod tests {
         assert_eq!(recorded(&key(0x35, 0, "", "")), Err(Refused::Stop));
         assert_eq!(recorded(&key(0x33, 0, "", "")), Err(Refused::Clear));
         assert!(matches!(recorded(&key(0x08, COMMAND, "c", "c")), Err(Refused::Why(why)) if why.contains("Copy")));
+        if cfg!(target_os = "macos") {
+            assert!(matches!(recorded(&key(0x15, COMMAND | SHIFT, "4", "$")), Err(Refused::Why(why)) if why.contains("the system’s")));
+        }
         // What is recorded is matched where the keyboard types it.
         let map = Keymap::of(&["super+alt+8=new_tab".into()], &[]);
         assert_eq!(map.pressed(&key(0x1c, COMMAND | OPTION, "8", "[")), Some(Command::NewTerminal));

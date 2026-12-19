@@ -14,7 +14,8 @@ pub(super) struct TextField {
     pub(super) composing_cursor: usize,
     pub(super) dragging: bool,
     scrolled: Scrolled,
-    history: History,
+    /// Kept aside, so that a form of many fields stays small.
+    history: Box<History>,
 }
 
 /// A field's text, and where its cursor and selection were.
@@ -86,7 +87,7 @@ impl TextField {
             composing_cursor: 0,
             dragging: false,
             scrolled: Scrolled::default(),
-            history: History::default(),
+            history: Box::default(),
         }
     }
 
@@ -123,7 +124,7 @@ impl TextField {
     pub(super) fn undo(&mut self, redo: bool) -> bool {
         let history = &mut self.history;
         if history.after.as_ref().is_some_and(|after| *after != self.value) {
-            *history = History::default();
+            **history = History::default();
             return false;
         }
         let (from, to) = if redo { (&mut history.redo, &mut history.undo) } else { (&mut history.undo, &mut history.redo) };
