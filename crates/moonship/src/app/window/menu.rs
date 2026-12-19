@@ -90,6 +90,11 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// Since 0.29: the one picker for what the project of that workspace
+    /// always starts with; and where the work of the project at that root
+    /// always goes, in the words of `moonship profiles always`.
+    StartWith(String),
+    AlwaysPlace(String, &'static str),
 }
 
 /// What a chat's menu does.
@@ -542,6 +547,26 @@ impl Viewer {
                 if bar.projects.ready && bar.projects.setups && ws.git {
                     menu.add("Setup Command…", Offer::Setup(workspace.clone()));
                 }
+                // What the project always starts with, and where its work
+                // always goes: on a computer that keeps them.
+                if let Some(last) = bar.projects.last_start.as_ref().filter(|last| last.carries && ws.main() && bar.projects.ready) {
+                    let called = |id: &str| bar.projects.profiles.iter().flatten().find(|profile| profile.id == id).map(|profile| profile.title.clone());
+                    menu.add(match last.always(&ws.root).and_then(called) {
+                        Some(title) => format!("Always Starts With {title}…"),
+                        None => "Always Start With…".to_owned(),
+                    }, Offer::StartWith(workspace.clone()));
+                    if ws.git {
+                        let holds = match last.always_in_folder(&ws.root) {
+                            Some(true) => "folder",
+                            Some(false) => "branch",
+                            None => "none",
+                        };
+                        menu.items.push(MenuItem::Heading("New Work Goes In".into()));
+                        for (word, title) in super::carry_on::PLACES {
+                            menu.choose(title, holds == word, Offer::AlwaysPlace(ws.root.clone(), word));
+                        }
+                    }
+                }
                 menu.rule();
                 // A project's own folder goes by the project's name.
                 if bar.projects.ready && bar.projects.tasks && !ws.main() {
@@ -650,6 +675,11 @@ impl Viewer {
             Offer::Tab(Tab::File(key)) => self.show_document(view, key),
             Offer::From(workspace) => self.new_workspace(view, &workspace),
             Offer::Setup(workspace) => self.setup_command(view, &workspace),
+            Offer::StartWith(workspace) => self.pick_always(view, &workspace),
+            Offer::AlwaysPlace(root, place) => {
+                let connection = self.connection.clone();
+                self.set_always_place(view, &connection, &root, place);
+            }
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),

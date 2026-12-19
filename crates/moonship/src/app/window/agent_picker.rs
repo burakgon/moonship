@@ -30,6 +30,23 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// The menu of a project's row: what it always starts with opens the
+    /// one picker under the row; where its work goes is a choice there.
+    pub(super) fn pick_always(&mut self, view: View, workspace: &str) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return };
+        let (root, project) = (ws.root.clone(), bar.called(&ws.root, &ws.project));
+        let now = bar.projects.last_start.as_ref().and_then(|last| last.always(&root)).map(str::to_owned);
+        let under = bar.workspace_row(workspace).unwrap_or_default();
+        let connection = self.connection.clone();
+        let offers = self.offers_of(&connection);
+        self.finding = None;
+        self.agent_picker = Some(crate::app::agent_picker::AgentPicker::choose_always(view, connection, offers, under, &root, &project, now.as_deref()));
+        self.pressed = None;
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
     /// What the picker of a fallback took: the Agents page sets it, and the
     /// picker goes.
     fn fallback_chosen(&mut self, view: View, chosen: &Chosen) {
@@ -211,6 +228,8 @@ impl Viewer {
             Outcome::Stay => {}
             Outcome::Close => self.close_agent_picker(view),
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.fallback_of().is_some()) => self.fallback_chosen(view, &chosen),
+            Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.always_of().is_some()) => self.always_chosen(view, &chosen),
+            Outcome::Always(profile) => self.page_always(view, profile),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
             Outcome::Open(start) => self.start_from_picker(view, start),
             Outcome::Agent(agent) => {

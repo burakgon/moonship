@@ -3,6 +3,8 @@
 //! The picker's start, the new-work page's and the Agents page's form
 //! call in here; what each says is drawn as a small card over the bottom
 //! of the main area of the Terminal it opened, until it is put away.
+//! What a project always starts with, and where its work always goes, is
+//! set from here too: the project's menu, its page's picker and place.
 use super::*;
 use crate::app::agent_picker::Start;
 use crate::app::card::{self, Paint};
@@ -22,7 +24,14 @@ pub(super) struct Carry {
     said: Vec<(u32, String)>,
     /// Its close button, where it was drawn last.
     close: std::cell::Cell<Option<Rect>>,
+    /// Why a computer did not keep what a project always starts with,
+    /// said over the Terminal in front until it is put away.
+    refused: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
+
+/// What the project's menu offers of where its work always goes: the
+/// place used last, a folder of its own, or the project's own folder.
+pub(super) const PLACES: [(&str, &str); 3] = [("none", "Where It Went Last"), ("branch", "A Folder of Its Own"), ("folder", "The Project's Own Folder")];
 
 impl Viewer {
     /// The start of `start.profile` on `connection`, or, where that one's
@@ -76,10 +85,82 @@ impl Viewer {
         }
     }
 
-    /// What is said over the Terminal in front, where something is.
-    fn fall_in_front(&self) -> Option<(u32, &str)> {
+    /// What is said over the Terminal in front, where something is: a
+    /// refusal first.
+    fn fall_in_front(&self) -> Option<(u32, String)> {
         let id = self.bar.as_ref().and_then(Bar::selection)?;
-        self.carry.said.iter().find(|(known, _)| *known == id).map(|(id, words)| (*id, words.as_str()))
+        if let Some(why) = self.carry.refused.lock().ok().and_then(|refused| refused.clone()) {
+            return Some((id, why));
+        }
+        self.carry.said.iter().find(|(known, _)| *known == id).map(|(id, words)| (*id, words.clone()))
+    }
+
+    /// The project at `root` on `connection` always starts with `profile`,
+    /// or with the one used last again where none: the window shows it at
+    /// once, and its computer keeps it.
+    pub(super) fn set_always(&mut self, view: View, connection: &Connection, root: &str, profile: Option<&str>) {
+        if let Some(last) = self.bar_of(connection).and_then(|bar| bar.projects.last_start.as_mut()) {
+            last.set_always(root, profile);
+        }
+        self.send_always(view, connection, root, "profile", profile.unwrap_or("none"));
+    }
+
+    /// The same of where its work goes: its own folder, a folder of its
+    /// own, or where it went last again.
+    pub(super) fn set_always_place(&mut self, view: View, connection: &Connection, root: &str, place: &str) {
+        let folder = match place {
+            "folder" => Some(true),
+            "branch" => Some(false),
+            _ => None,
+        };
+        if let Some(last) = self.bar_of(connection).and_then(|bar| bar.projects.last_start.as_mut()) {
+            last.set_always_place(root, folder);
+        }
+        self.send_always(view, connection, root, "place", place);
+    }
+
+    /// Tells the computer, off the window's thread; a refusal is said.
+    fn send_always(&mut self, view: View, connection: &Connection, root: &str, key: &str, value: &str) {
+        let words = vec!["always".to_owned(), root.to_owned(), key.to_owned(), value.to_owned()];
+        let (connection, refused, waker) = (connection.clone(), self.carry.refused.clone(), view.waker());
+        if let Ok(mut said) = refused.lock() {
+            *said = None;
+        }
+        let _ = std::thread::Builder::new().name("project-always".into()).spawn(move || {
+            if let Err(why) = connection.profiles(&words) {
+                if let Ok(mut said) = refused.lock() {
+                    *said = Some(why);
+                }
+                waker.wake();
+            }
+        });
+        view.request_frame();
+    }
+
+    /// What the picker of a project's own profile took.
+    pub(super) fn always_chosen(&mut self, view: View, chosen: &crate::app::agent_picker::Chosen) {
+        let root = self.agent_picker.as_ref().and_then(|picker| picker.always_of()).map(str::to_owned);
+        self.close_agent_picker(view);
+        if let Some(root) = root {
+            let connection = self.connection.clone();
+            self.set_always(view, &connection, &root, chosen.profile.as_deref());
+        }
+    }
+
+    /// The press at the foot of the new-work page's picker.
+    pub(super) fn page_always(&mut self, view: View, profile: Option<String>) {
+        let Some((connection, root)) = self.starting.card().and_then(|card| Some((card.connection.clone(), card.source.as_ref()?.root.clone()))) else { return };
+        self.set_always(view, &connection, &root, profile.as_deref());
+    }
+
+    /// The project the new-work page starts in, for its picker's foot,
+    /// where its computer keeps what it always starts with.
+    pub(super) fn page_project(&self) -> Option<crate::app::agent_picker::ForProject> {
+        let card = self.starting.card()?;
+        let source = card.source.as_ref()?;
+        let bar = if self.connection.same(&card.connection) { self.bar.as_ref() } else { self.fleet.bar(&card.connection) }?;
+        let last = bar.projects.last_start.as_ref().filter(|last| last.carries)?;
+        Some(crate::app::agent_picker::ForProject { root: source.root.clone(), name: source.project.clone(), always: last.always(&source.root).map(str::to_owned) })
     }
 
     /// Where it is drawn: as the notice of a Terminal on its way is, over
@@ -96,6 +177,7 @@ impl Viewer {
     pub(super) fn draw_fall(&self, marks: &mut Vec<Mark<'_>>) {
         self.carry.close.set(None);
         let Some((_, words)) = self.fall_in_front() else { return };
+        let words = words.as_str();
         if self.opening() {
             return;
         }
@@ -126,7 +208,10 @@ impl Viewer {
         }
         let Some(close) = self.carry.close.get().filter(|close| close.contains(mouse.x, mouse.y)) else { return false };
         let _ = close;
-        if let Some((id, _)) = self.fall_in_front() {
+        let refused = self.carry.refused.lock().ok().and_then(|mut refused| refused.take());
+        if refused.is_none()
+            && let Some((id, _)) = self.fall_in_front()
+        {
             self.carry.said.retain(|(known, _)| *known != id);
         }
         self.carry.close.set(None);
@@ -136,7 +221,7 @@ impl Viewer {
 
     pub(super) fn describe_fall(&self) -> String {
         match self.fall_in_front() {
-            Some((id, words)) if !self.opening() => format!("profiles fallen {id} {} | {words}\n", self.fall_area(words)),
+            Some((id, words)) if !self.opening() => format!("profiles fallen {id} {} | {words}\n", self.fall_area(&words)),
             _ => String::new(),
         }
     }

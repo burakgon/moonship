@@ -145,6 +145,8 @@ pub struct LastStart {
     /// folder, until a person takes either off.
     pub always: Vec<(String, String)>,
     pub always_places: Vec<(String, bool)>,
+    /// Its computer keeps what a project always starts with: since 0.29.
+    pub carries: bool,
 }
 
 impl LastStart {
@@ -181,7 +183,9 @@ impl LastStart {
                 Some((text(row, "root")?, folder))
             })
             .collect();
-        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places, always, always_places })
+        // A literal true, as a flag of the answer is.
+        let carries = root.get(crate::profiles::CARRY).is_some_and(|flag| matches!(flag.kind, crate::json::Kind::Bool) && flag.end - flag.start == 4);
+        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places, always, always_places, carries })
     }
 
     /// The profile the project at `root` always starts with, where a

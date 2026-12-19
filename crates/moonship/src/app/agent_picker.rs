@@ -226,6 +226,27 @@ pub enum Outcome {
     /// The chat's option of that id takes that value; and whether that
     /// was the last step, which closes it.
     Talk(String, String, bool),
+    /// Since 0.29: the project the page starts in always starts with that
+    /// profile from now, or, none, with the one used last again.
+    Always(Option<String>),
+}
+
+/// What it chooses in place of a start, since 0.29: the fallback of a
+/// profile, by its id; or what a project always starts with, by its root
+/// and name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+    Fallback(String),
+    Always { root: String, project: String },
+}
+
+/// The project a page's picker starts in: its root, its name, and the
+/// profile it always starts with, where one is said.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForProject {
+    pub root: String,
+    pub name: String,
+    pub always: Option<String>,
 }
 
 /// A row of the agent column.
@@ -446,6 +467,8 @@ enum Part {
     Agents,
     OpenAs(bool),
     Open,
+    /// "Always Start <project> With This", at the foot of a page's picker.
+    Always,
 }
 
 /// What the agent column holds, top to bottom.
@@ -496,6 +519,8 @@ struct Layout {
     /// "Open as" and its two sides, and Open.
     open_as: Option<[Rect; 2]>,
     open: Option<Rect>,
+    /// What a page's project always starts with, at its foot.
+    always: Option<Rect>,
     /// Where it is too high for its place: the band the middle shows in,
     /// how far that is scrolled, and how far it can be.
     band: Option<Rect>,
@@ -571,7 +596,8 @@ pub struct AgentPicker {
     /// Since 0.29, in *choose* from a profile's form: the profile whose
     /// fallback is chosen, which it does not offer itself; a choice is
     /// taken with Return or a press, and Esc leaves it as it was.
-    fallback_of: Option<String>,
+    setting: Option<Setting>,
+    project: Option<ForProject>,
 }
 
 impl std::fmt::Debug for AgentPicker {
@@ -603,7 +629,7 @@ impl AgentPicker {
     /// profiles but that one, then "None".
     pub fn choose_fallback(view: View, connection: Connection, offers: Offers, under: Rect, of: &str, now: &str) -> Self {
         let mut this = Self::new(connection, offers, Use::Choose, under);
-        this.fallback_of = Some(of.to_owned());
+        this.setting = Some(Setting::Fallback(of.to_owned()));
         this.at = this.row_of(now).unwrap_or(Row::Shell);
         this.opened_on = Some(of.to_owned());
         this.ask_profiles(view);
@@ -613,7 +639,37 @@ impl AgentPicker {
 
     /// The profile whose fallback it chooses, where it does.
     pub fn fallback_of(&self) -> Option<&str> {
-        self.fallback_of.as_deref()
+        match &self.setting {
+            Some(Setting::Fallback(of)) => Some(of),
+            _ => None,
+        }
+    }
+
+    /// Opens in *choose* for what the project at `root` always starts
+    /// with, under `under`, on the one it has now: its profiles, then "The
+    /// One Used Last".
+    pub fn choose_always(view: View, connection: Connection, offers: Offers, under: Rect, root: &str, project: &str, now: Option<&str>) -> Self {
+        let mut this = Self::new(connection, offers, Use::Choose, under);
+        this.setting = Some(Setting::Always { root: root.to_owned(), project: project.to_owned() });
+        this.at = now.and_then(|id| this.row_of(id)).unwrap_or(Row::Shell);
+        this.opened_on = now.map(str::to_owned);
+        this.ask_profiles(view);
+        this.ask(view);
+        this
+    }
+
+    /// The root of the project whose profile it chooses, where it does.
+    pub fn always_of(&self) -> Option<&str> {
+        match &self.setting {
+            Some(Setting::Always { root, .. }) => Some(root),
+            _ => None,
+        }
+    }
+
+    /// The project the page that opened it starts in: its foot offers to
+    /// start it always with the profile lit.
+    pub fn for_project(&mut self, project: ForProject) {
+        self.project = Some(project);
     }
 
     /// Opens in *open*, slim, under the "+" at `under`, on the account
@@ -661,7 +717,8 @@ impl AgentPicker {
             within: Cell::new(Rect::default()),
             scroll: Cell::new(0),
             gone: Cell::new(false),
-            fallback_of: None,
+            setting: None,
+            project: None,
         }
     }
 
@@ -856,7 +913,7 @@ impl AgentPicker {
     /// Whether the model and effort columns show: where the computer has
     /// profiles, and under "+" once it is wide.
     fn columns(&self) -> bool {
-        self.offers.profiles.is_some() && !matches!(self.use_, Use::Open { wide: false }) && self.fallback_of.is_none()
+        self.offers.profiles.is_some() && !matches!(self.use_, Use::Open { wide: false }) && self.setting.is_none()
     }
 
     /// Makes it wide or slim, under "+".
@@ -896,7 +953,7 @@ impl AgentPicker {
     /// Whether a profile has a row: not one hidden from pickers, nor, for
     /// a fallback, the profile it is one of.
     fn offered(&self, profile: &Profile) -> bool {
-        !profile.hidden && self.fallback_of.as_deref() != Some(profile.id.as_str())
+        !profile.hidden && self.fallback_of() != Some(profile.id.as_str())
     }
 
     /// What a new tab can be besides an agent, under "+".
@@ -1092,7 +1149,8 @@ impl AgentPicker {
         match row {
             Row::Account(at) => self.profile(at).map(|profile| [profile.agent.title(), profile.name.as_str()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ")).unwrap_or_default(),
             Row::Agent(agent) => agent.title().to_owned(),
-            Row::Shell if self.fallback_of.is_some() => "None".to_owned(),
+            Row::Shell if self.fallback_of().is_some() => "None".to_owned(),
+            Row::Shell if self.always_of().is_some() => "The One Used Last".to_owned(),
             Row::Shell if self.opens() => "Terminal".to_owned(),
             Row::Shell => "Terminal only".to_owned(),
             Row::Resume => "Resume a conversation…".to_owned(),
@@ -1114,7 +1172,7 @@ impl AgentPicker {
         let mut rows: Vec<(usize, Found)> = self.rows().into_iter().filter_map(|row| Some((graded(&self.name_of(row), &self.id_of(row).unwrap_or_default())?, Found::Row(row)))).collect();
         let mut models = vec![];
         for (at, profile) in self.offers.profiles.iter().flatten().enumerate() {
-            let Some(listed) = self.models(profile.agent).filter(|_| self.offered(profile) && self.fallback_of.is_none()) else { continue };
+            let Some(listed) = self.models(profile.agent).filter(|_| self.offered(profile) && self.setting.is_none()) else { continue };
             let account = self.name_of(Row::Account(at));
             for model in listed.iter() {
                 // Its own name has one of the words at least: the account
@@ -1265,7 +1323,7 @@ impl AgentPicker {
             Line::Rule => px(RULED),
         };
         let add = self.offers.profiles.is_some();
-        let add = add && self.fallback_of.is_none();
+        let add = add && self.setting.is_none();
         let agent_high = px(PAD) + heading + lines.iter().map(tall).sum::<i32>() + if add { px(END) } else { 0 } + px(PAD);
         let options = self.most_options().max(OPTIONS) as i32;
         // As high as the account with most values needs in one line each,
@@ -1374,6 +1432,10 @@ impl AgentPicker {
         }
         // Under the composer "Edit profile…" and "New profile…" are its
         // doors to the Agents page.
+        if let Some((words, holds)) = self.always_words() {
+            let wide = px(Style::Message.wide(&words) + 20. + if holds { 12. + 6. } else { 0. }).min(foot.width - px(28.));
+            layout.always = Some(button(foot.x + foot.width - px(8.) - wide, wide));
+        }
         if columns && opens {
             let wide = px(Style::Pill.wide("Open") + 7. + Style::Pill.wide("↵") + 20.);
             layout.open = Some(button(foot.x + foot.width - px(14.) - wide, wide));
@@ -1522,6 +1584,9 @@ impl AgentPicker {
         if layout.agents.is_some_and(|r| r.contains(x, y)) {
             return Some(Part::Agents);
         }
+        if layout.always.is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::Always);
+        }
         if self.finding() {
             return layout.found.iter().find(|(_, r)| r.contains(x, y)).map(|&(at, _)| Part::Found(at));
         }
@@ -1566,6 +1631,14 @@ impl AgentPicker {
         let layout = self.lay_out(size, scale);
         match self.part_at(&layout, x, y, scale)? {
             Part::Edit => Some("Opens this profile in Agents".to_owned()),
+            // What the press does, and that it lasts.
+            Part::Always => {
+                let (project, profile) = (self.project.as_ref()?, self.account(self.at)?);
+                Some(match project.always.as_deref() == Some(profile.id.as_str()) {
+                    true => format!("Press to take it off: new work in {} starts with the profile used last.", project.name),
+                    false => format!("New work in {} starts with {} from now, whatever was used last, until you take it off.", project.name, profile.title),
+                })
+            }
             Part::Starts => {
                 let profile = self.account(self.at)?;
                 let own = profile.arguments.trim();
@@ -1603,7 +1676,7 @@ impl AgentPicker {
     fn changed(&self) -> Outcome {
         match self.use_ {
             // A fallback is taken with Return or a press alone.
-            Use::Choose if self.fallback_of.is_some() => Outcome::Stay,
+            Use::Choose if self.setting.is_some() => Outcome::Stay,
             Use::Choose => Outcome::Chosen(self.chosen()),
             Use::Open { .. } | Use::Fixed => Outcome::Stay,
         }
@@ -1815,7 +1888,7 @@ impl AgentPicker {
             // Nothing is typed but what is looked for.
             (TAB, _) => Outcome::Stay,
             _ if returned && self.opens() => self.open_at(),
-            _ if returned && self.fallback_of.is_some() => Outcome::Chosen(self.chosen()),
+            _ if returned && self.setting.is_some() => Outcome::Chosen(self.chosen()),
             (RETURN | ENTER | ESCAPE, _) if !key.repeat => Outcome::Close,
             // Held to clear what was typed, it stops at nothing.
             (0x33, _) => Outcome::Stay,
@@ -1912,11 +1985,33 @@ impl AgentPicker {
                         Outcome::OpenAs(chat)
                     }
                     Some(Part::Open) => self.open_at(),
+                    Some(Part::Always) => self.press_always(),
                     None => Outcome::Stay,
                 }
             }
             _ => Outcome::Stay,
         }
+    }
+
+    /// What the foot of a page's picker says of its project's own profile,
+    /// for the profile lit: whether the project always starts with it.
+    fn always_words(&self) -> Option<(String, bool)> {
+        let project = self.project.as_ref().filter(|_| self.use_ == Use::Choose && self.setting.is_none() && !self.finding())?;
+        let profile = self.account(self.at)?;
+        let name = super::text_field::visible(&project.name);
+        Some(match project.always.as_deref() == Some(profile.id.as_str()) {
+            true => (format!("{name} Always Starts With This"), true),
+            false => (format!("Always Start {name} With This"), false),
+        })
+    }
+
+    /// The press on it: the project starts with the profile lit from now,
+    /// or with the one used last again where it did already.
+    fn press_always(&mut self) -> Outcome {
+        let Some(id) = self.account(self.at).map(|profile| profile.id.clone()) else { return Outcome::Stay };
+        let Some(project) = &mut self.project else { return Outcome::Stay };
+        project.always = if project.always.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+        Outcome::Always(project.always.clone())
     }
 
     /// A press on a row: under the composer it is chosen; under "+" what
@@ -2329,7 +2424,7 @@ impl AgentPicker {
         let c = &theme.chrome;
         let foot = layout.foot;
         let mut x = foot.x + p.px(14.);
-        let stop = layout.agents.or(layout.open).map_or(foot.x + foot.width - p.px(14.), |r| r.x - p.px(8.));
+        let stop = layout.agents.or(layout.open).or(layout.always).map_or(foot.x + foot.width - p.px(14.), |r| r.x - p.px(8.));
         // How agents open, under "+".
         if let Some([chat, terminal]) = layout.open_as {
             p.text(Rect { x, width: chat.x - x, ..foot }, "Open as", Style::Message, Align::Start, c.secondary);
@@ -2349,8 +2444,25 @@ impl AgentPicker {
         // What each window of the plan of the account in front has left,
         // with no name: the row in front says whose it is, under the
         // composer as under "+".
-        if let Some(profile) = self.account(self.at).filter(|_| self.columns() || self.fallback_of.is_some()) {
+        if let Some(profile) = self.account(self.at).filter(|_| self.columns() || self.setting.is_some()) {
             draw_meters(p, theme, Rect { x, width: stop - x, ..foot }, self.connection.reading(&profile.id).as_ref());
+        }
+        if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {
+            let lit = self.hover == Some(Part::Always);
+            if lit {
+                p.fill(r, 7., c.hover);
+            }
+            let ink = if lit || holds { c.label } else { c.secondary };
+            match holds {
+                // What holds says so with the tick of a choice.
+                true => {
+                    let tick = Rect { x: r.x + p.px(10.), width: p.px(12.), ..r };
+                    p.sized(tick, Icon::Check, 12., theme.accent());
+                    let x = tick.x + tick.width + p.px(6.);
+                    p.text(Rect { x, width: (r.x + r.width - p.px(10.) - x).max(0), ..r }, &words, Style::Message, Align::Start, ink);
+                }
+                false => p.text(r, &words, Style::Message, Align::Center, ink),
+            }
         }
         if let Some(r) = layout.agents {
             let lit = self.hover == Some(Part::Agents);
@@ -2383,8 +2495,14 @@ impl AgentPicker {
             Use::Fixed => "fixed",
         };
         let mut out = format!("agent-picker {use_} {} {}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" });
-        if let Some(of) = &self.fallback_of {
-            out += &format!("profiles picker-fallback-of {of}\n");
+        match &self.setting {
+            Some(Setting::Fallback(of)) => out += &format!("profiles picker-fallback-of {of}\n"),
+            Some(Setting::Always { root, .. }) => out += &format!("profiles picker-always {root}\n"),
+            None => {}
+        }
+        if let (Some(r), Some((words, holds))) = (layout.always, self.always_words()) {
+            let lit = if self.hover == Some(Part::Always) { " lit" } else { "" };
+            out += &format!("button profiles-always {r}{}{lit} | {words}\n", if holds { " holds" } else { "" });
         }
         out += &format!("picker-find field {}{} focused | {}\n", layout.field, self.find.describe(), self.find.value);
         let column = match (self.door, self.column) {
