@@ -994,7 +994,7 @@ private fun LineSheet(page: PullPage, path: String) {
 
 /** Whether [waiting] has held for four seconds: then a page says it is still reading from GitHub. */
 @Composable
-private fun slow(waiting: Boolean): Boolean {
+internal fun slow(waiting: Boolean): Boolean {
     var long by remember { mutableStateOf(false) }
     LaunchedEffect(waiting) {
         long = false
