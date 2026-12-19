@@ -496,6 +496,13 @@ impl Work {
 
     /// A hook refused: why, and what it said, for the agent.
     fn refuse(&mut self, reason: String, said: String) {
+        // Its reason first, as the hook said it: the first line that says
+        // something, in the panel's words around it (0.31).
+        let line = crate::review::ship::refusal_plain(&said).lines().map(str::trim).find(|line| line.chars().any(char::is_alphanumeric)).map(|line| line.chars().take(160).collect::<String>());
+        let reason = match line {
+            Some(line) if reason == crate::review::ship::REFUSED => format!("A hook stopped the commit: {}", visible(&line)),
+            _ => reason,
+        };
         self.fail(reason);
         match &mut self.form {
             Some(form) => form.refused = Some(said),
@@ -1783,6 +1790,14 @@ impl Shipping {
     pub fn under_button(&self, look: &Seeing, theme: &Theme) -> Option<Rect> {
         let scene = self.scene(look, theme);
         scene.place(Action::Next).or_else(|| scene.place(Action::More))
+    }
+
+    /// What the file menu stages: its paths, and whether they are staged
+    /// whole already, so that it offers to take them out.
+    pub fn staging_of(&self, path: &str) -> Option<(Vec<String>, bool)> {
+        let state = self.work()?.state.as_ref().filter(|state| state.paused.is_none())?;
+        let row = state.files.iter().find(|row| row.paths().any(|of| of == path))?;
+        Some((row.paths().map(str::to_owned).collect(), row.staged && !row.unstaged))
     }
 
     /// The branches a commit can be picked onto, once read: the commit's

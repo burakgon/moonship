@@ -318,6 +318,29 @@ impl Viewer {
         self.offer_at(view, menu, Some(under));
     }
 
+    /// Stage, or Unstage, of a changed file's right-click menu.
+    pub(super) fn staging_items(&self, menu: &mut menu::Menu, path: &str) {
+        if let Some((paths, staged)) = self.shipping.staging_of(path) {
+            if staged {
+                menu.add("Unstage", menu::Offer::Ship(Pick::Unstage(paths)));
+            } else {
+                menu.add("Stage", menu::Offer::Ship(Pick::Stage(paths)));
+            }
+        }
+    }
+
+    /// Its path from the repository's top, and the file where this computer
+    /// shows files.
+    pub(super) fn path_items(&self, menu: &mut menu::Menu, path: &str) {
+        menu.add("Copy Relative Path", menu::Offer::Copy(path.to_owned()));
+        if !self.connection.remote()
+            && let Some(folder) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.folder.clone())
+            && let Some(full) = Path::new(&folder).join(path).to_str()
+        {
+            menu.add(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in Files" }, menu::Offer::Reveal(full.to_owned()));
+        }
+    }
+
     /// A choice of one of the panel's menus.
     pub(super) fn ship_pick(&mut self, view: View, pick: Pick) {
         let pressed = self.shipping.pick(view, pick);

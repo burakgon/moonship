@@ -476,8 +476,11 @@ impl Viewer {
                 self.editor_items(&mut menu, target);
             }
         }
+        // Stage or Unstage, as its row offers (0.31, `window/shipping.rs`).
+        self.staging_items(&mut menu, &path);
         menu.rule();
         menu.add("Copy Path", Offer::CopyPath(path.clone()));
+        self.path_items(&mut menu, &path);
         let settles = self.shipping.resolutions(&path);
         if !settles.is_empty() {
             menu.rule();

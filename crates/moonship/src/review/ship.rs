@@ -699,3 +699,7 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
 
 mod refusal;
 pub(crate) use refusal::refused;
+/// What a hook printed, as a person reads it (0.31: the panel says its first line).
+pub(crate) fn refusal_plain(text: &str) -> String {
+    refusal::plain(text)
+}
