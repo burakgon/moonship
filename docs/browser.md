@@ -108,7 +108,7 @@ for a profile of yours, a hat and glasses for Private. Rest the pointer on
 the tab to read the profile's name. To move a page, choose **In Work** (or
 another profile) in its **…** menu: it opens again at its address there.
 
-**A private page** opens with **View ▸ New Private Browser Page** (⇧⌘N) or
+**A private page** opens with **View ▸ New Private Browser Page** (⌃⌘N) or
 **New Private Page** on the Private profile.
 
 ## Bring your sign-ins along
@@ -157,7 +157,7 @@ where to save its file.
 | Go to the page used last, or back to the Terminal | ⇧⌘B |
 | Open a new page while you type in one | ⌘T |
 | Open the page closed last again | ⇧⌘T |
-| Open a private page | ⇧⌘N |
+| Open a private page | ⌃⌘N |
 | Reload without the cache | ⇧⌘R |
 | Find in the page | ⌘F |
 | Select the address | ⌘L |

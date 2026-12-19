@@ -91,6 +91,7 @@ as 145% and 175% work without changing the terminal font setting.
 | Action | Shortcut |
 | --- | --- |
 | New workspace | Ctrl+Shift+N |
+| New temp project | Ctrl+Alt+N |
 | New tab, close tab | Ctrl+Shift+T, Ctrl+Shift+W |
 | Choose what a new tab starts: an agent, its account, model and arguments | Ctrl+Alt+Shift+N |
 | Search, search commands | Ctrl+Shift+O, Ctrl+Shift+P |
