@@ -491,14 +491,18 @@ impl Talk {
         self.in_terminal() || self.taking_up
     }
 
-    /// Why waiting messages wait, where only the form holds them.
+    /// Why waiting messages wait, where the form holds them: in one line
+    /// with the turn under way where that holds them too, the nearer first.
+    /// Back from the Terminal they still wait for the turn; the chat goes
+    /// on in the conversation the Terminal began only once it is over.
     fn held_by_form(&self) -> Option<&'static str> {
-        if self.in_terminal() {
-            Some("They go once the chat is back from the Terminal.")
-        } else if self.taking_up {
-            Some("They go once the chat goes on in the conversation the Terminal began.")
-        } else {
-            None
+        let turn = self.running.is_some();
+        match (self.in_terminal(), self.taking_up) {
+            (true, _) if turn => Some("They go once the chat is back from the Terminal and the turn under way is over."),
+            (true, _) => Some("They go once the chat is back from the Terminal."),
+            (false, true) if turn => Some("They go once the turn under way is over and the chat goes on in the conversation the Terminal began."),
+            (false, true) => Some("They go once the chat goes on in the conversation the Terminal began."),
+            (false, false) => None,
         }
     }
 

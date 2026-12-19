@@ -354,7 +354,7 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     client.until(|l| l.contains("word40"));
     // What is said meanwhile waits, and says why: the Terminal may hold
     // another conversation by the time the chat is back.
-    let (waiting, held) = send_held(&mut client, "meanwhile", "They go once the chat is back from the Terminal.");
+    let (waiting, held) = send_held(&mut client, "meanwhile", "They go once the chat is back from the Terminal and the turn under way is over.");
     assert!(held.contains(&format!(r#""queue":["{waiting}"]"#)), "{held}");
     std::thread::sleep(Duration::from_millis(300));
     assert!(!log(&ms).contains("meanwhile"), "{}", log(&ms));
@@ -448,7 +448,7 @@ fn a_conversation_begun_in_its_terminal_while_codex_works_is_the_chats_once_the_
     ms.ok(&["write", &id, "typed in the new one\r"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("typed: typed in the new one")));
     assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
-    let (waiting, held) = send_held(&mut client, "after the return", "They go once the chat goes on in the conversation the Terminal began.");
+    let (waiting, held) = send_held(&mut client, "after the return", "They go once the turn under way is over and the chat goes on in the conversation the Terminal began.");
     assert!(held.contains(&format!(r#""queue":["{waiting}"]"#)), "{held}");
     // The turn before ends by itself, with nothing else to come.
     std::fs::write(ms.dir.join("home/.codex/stand-in-end"), "").unwrap();

@@ -251,7 +251,7 @@ STATE:
                                           its Terminal at any time and comes back, a turn and all (Codex, 0.23);
                                           without it a client stops a turn first. What is sent while the form is
                                           terminal waits for the chat to be back, for every agent (0.29), `held`
-                                          saying so
+                                          saying so, in one line with the turn under way where that holds it too
      "context":{"used":84000,"of":1000000}?,   the tokens it holds and how many it may: only where the agent tells
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
