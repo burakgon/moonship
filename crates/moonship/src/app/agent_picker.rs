@@ -1340,7 +1340,15 @@ impl AgentPicker {
         };
         // Flush with what opened it; under "+" inside the main area where
         // it fits there; inside the window always.
-        let x = if opens && width <= area.width - 2 * air { self.under.x.min(area.x + area.width - air - width).max(area.x + air) } else { self.under.x };
+        // Under the line over a chat's field, flush with the right of its
+        // Continue button, over the field.
+        let x = if opens && width <= area.width - 2 * air {
+            self.under.x.min(area.x + area.width - air - width).max(area.x + air)
+        } else if self.carried().is_some() {
+            self.under.x + self.under.width - width
+        } else {
+            self.under.x
+        };
         let x = x.min(wide - margin - width).max(margin);
         // How high each column is.
         let lines = self.lines();
