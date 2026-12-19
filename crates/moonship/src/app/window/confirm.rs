@@ -32,6 +32,8 @@ pub(super) enum Matter {
     Rewind { route: Connection, terminal: u32, item: String, files: bool },
     /// A step of the panel's Changes that throws away or rewrites.
     Ship(crate::app::shipping::Asking),
+    /// A browser profile's data to clear, or the profile to delete.
+    Browser(super::browser_more::Asked),
 }
 
 pub(super) struct Asked {
@@ -259,6 +261,7 @@ impl Viewer {
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
             Matter::Rewind { route, terminal, item, files } => self.rewind_now(&route, terminal, &item, files),
             Matter::Ship(asking) => self.step_answered(view, asking, matches!(question.check, Some((_, true)))),
+            Matter::Browser(asked) => self.browser_go_on(view, asked),
         }
     }
 }

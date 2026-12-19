@@ -393,3 +393,49 @@ impl Termios {
         self.c_oflag = saved.c_oflag;
     }
 }
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    fn SecKeychainFindGenericPassword(
+        keychain: *const c_void,
+        service_length: u32,
+        service: *const u8,
+        account_length: u32,
+        account: *const u8,
+        password_length: *mut u32,
+        password: *mut *mut c_void,
+        item: *mut *mut c_void,
+    ) -> i32;
+    fn SecKeychainItemFreeContent(attributes: *mut c_void, data: *mut c_void) -> i32;
+}
+
+/// The password of a generic item of the person's keychains, by its
+/// service and account, or the status the keychain answered. The system
+/// asks the person first, naming Moonship, and this waits for their answer:
+/// never call it on the window's thread.
+pub fn keychain_password(service: &str, account: &str) -> Result<Vec<u8>, i32> {
+    let mut length = 0u32;
+    let mut data: *mut c_void = ptr::null_mut();
+    // SAFETY: the names are read for their lengths only; the password the
+    // call gives is copied, then given back once.
+    let status = unsafe {
+        SecKeychainFindGenericPassword(
+            ptr::null(),
+            service.len() as u32,
+            service.as_ptr(),
+            account.len() as u32,
+            account.as_ptr(),
+            &mut length,
+            &mut data,
+            ptr::null_mut(),
+        )
+    };
+    if status != 0 || data.is_null() {
+        return Err(if status == 0 { -25300 } else { status });
+    }
+    // SAFETY: the keychain gave `length` bytes at `data`.
+    let password = unsafe { std::slice::from_raw_parts(data.cast::<u8>(), length as usize) }.to_vec();
+    // SAFETY: given back as the keychain asks.
+    unsafe { SecKeychainItemFreeContent(ptr::null_mut(), data) };
+    Ok(password)
+}

@@ -110,6 +110,9 @@ pub(super) enum Offer {
     /// always goes, in the words of `moonship profiles always`.
     StartWith(String),
     AlwaysPlace(String, &'static str),
+    /// What a menu of the browser's profiles, elements or a project's
+    /// pages chose.
+    Browser(super::browser_more::Do),
 }
 
 /// What a chat's menu does.
@@ -432,6 +435,7 @@ impl Viewer {
             Button::Actions => return self.actions_menu(view),
             Button::Editors => return self.open_in_menu(view),
             Button::Folded => return self.folded_menu(view),
+            Button::PageErrors(key) => return self.page_errors_menu(view, key),
             _ => return false,
         }
         let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
@@ -632,6 +636,7 @@ impl Viewer {
                 if bar.projects.ready && bar.projects.setups && ws.git {
                     menu.add("Setup Command…", Offer::Setup(workspace.clone()));
                 }
+                self.project_browser_item(&mut menu, &computer, &ws.root);
                 // What the project always starts with, and where its work
                 // always goes: on a computer that keeps them.
                 if let Some(last) = bar.projects.last_start.as_ref().filter(|last| last.carries && ws.main() && bar.projects.ready) {
@@ -827,6 +832,7 @@ impl Viewer {
                 }
             }
             offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
+            Offer::Browser(what) => self.browser_offer(view, what),
             Offer::Close(id) => self.close(view, id),
             Offer::CloseTab(ids) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();

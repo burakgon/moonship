@@ -189,10 +189,19 @@ pub enum Command {
     /// Talk instead of typing into the field or Terminal in front, or
     /// stop (voice, 0.29: 390 to 399).
     Talk = 390,
+    /// The browser's profiles: each its own cookies, storage and cache.
+    BrowserProfiles = 370,
+    /// Signed-in sessions from the person's own browsers, into a profile.
+    ImportCookies = 371,
+    /// A page that keeps nothing once it closes.
+    PrivateBrowser = 372,
+    /// Elements of the page in front pointed at one after another, to send
+    /// to an agent.
+    PointAtElements = 373,
 }
 
 impl Command {
-    const ALL: [Command; 113] = [
+    const ALL: [Command; 117] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -306,6 +315,10 @@ impl Command {
         Command::NotificationSettings,
         Command::Welcome,
         Command::Talk,
+        Command::BrowserProfiles,
+        Command::ImportCookies,
+        Command::PrivateBrowser,
+        Command::PointAtElements,
     ];
 
     /// Every command, in the order of their numbers.
@@ -315,7 +328,13 @@ impl Command {
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
     pub fn browser(self) -> bool {
-        matches!(self, Self::Browser | Self::BrowserTab | Self::ReopenBrowser | Self::MarkupBrowser)
+        matches!(self, Self::Browser | Self::BrowserTab | Self::ReopenBrowser | Self::MarkupBrowser) || self.browser_more()
+    }
+
+    /// Whether it is of the browser's profiles, cookies and elements: of
+    /// macOS's browser alone for now.
+    pub fn browser_more(self) -> bool {
+        matches!(self, Self::BrowserProfiles | Self::ImportCookies | Self::PrivateBrowser | Self::PointAtElements)
     }
 
     /// The command a menu item gives by its number.
@@ -347,12 +366,12 @@ impl Command {
             | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation => Reach::Terminal,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation | PrivateBrowser | PointAtElements => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject | BrowserProfiles | ImportCookies => Reach::Front,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
             RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
@@ -484,6 +503,14 @@ const APP_VIEW: Menu = view!(
     Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
+    #[cfg(target_os = "macos")]
+    Do("New Private Browser Page", Command::PrivateBrowser as isize, "n", COMMAND | SHIFT),
+    #[cfg(target_os = "macos")]
+    Do("Point at Elements", Command::PointAtElements as isize, "", 0),
+    #[cfg(target_os = "macos")]
+    Do("Browser Profiles…", Command::BrowserProfiles as isize, "", 0),
+    #[cfg(target_os = "macos")]
+    Do("Import Cookies…", Command::ImportCookies as isize, "", 0),
     Separator,
     Do("Agent Status", Command::AgentStatus as isize, "", 0),
     Do("Agent Context", Command::AgentContext as isize, "", 0),

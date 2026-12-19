@@ -51,6 +51,7 @@ mod carry_on;
 mod tidying;
 mod welcome;
 mod voice;
+mod browser_more;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -521,6 +522,7 @@ fn open(
         trail: Trail::default(),
         context: None,
         stand_in: Default::default(),
+        browser_more: Default::default(),
         offers: Default::default(),
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
@@ -1221,6 +1223,8 @@ struct Viewer {
     control: bool,
     /// Pages kept as words where there is no browser to test with.
     stand_in: pages::StandIn,
+    /// The browser's profiles, imports, elements and pages' marks.
+    browser_more: browser_more::BrowserMore,
     controls: Controls,
     /// Where to write the next frame drawn, for the control channel.
     capture: Option<PathBuf>,
@@ -1691,7 +1695,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.welcome_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1937,6 +1941,7 @@ impl Viewer {
                         Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenBrowser => {
                             self.browser_command(view, command);
                         }
+                        Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements => self.browser_more_command(view, command),
                         Command::Help => self.open(HELP),
                         Command::Welcome => self.open_welcome(view, None),
                         Command::SetUpAgents => self.ask_about_agents(view),
@@ -3391,6 +3396,7 @@ impl Viewer {
         rows.push_str(&self.describe_pull_page());
         rows.push_str(&self.describe_pull_marks());
         rows.push_str(&self.describe_welcome());
+        rows.push_str(&self.describe_browser_more());
         rows.push_str(&self.describe_usage());
         rows.push_str(&self.describe_tidy());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
@@ -3666,6 +3672,7 @@ impl Viewer {
         self.draw_actions_page(view, &mut over);
         self.draw_pull_page(view, &mut over);
         self.draw_agent_picker_over_page(view, &mut over);
+        self.draw_browser_more(view, &mut over);
         self.draw_usage(&mut over);
         self.draw_tidy(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }

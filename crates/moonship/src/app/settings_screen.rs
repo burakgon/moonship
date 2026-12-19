@@ -83,6 +83,8 @@ pub enum Part {
     Sends,
     Silence,
     Words,
+    /// The Browser Profiles page.
+    Browser,
 }
 
 /// What the window is to do after an event.
@@ -103,6 +105,8 @@ pub enum Outcome {
     Shortcuts,
     /// The page of what rings.
     Notifications,
+    /// The Browser Profiles page.
+    Browser,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -157,6 +161,8 @@ enum Row {
     Sends,
     Silence,
     Words,
+    /// The browser's profiles and the cookies brought into them.
+    Browser,
 }
 
 /// The group of talking's rows: only where this Mac can hear.
@@ -169,6 +175,9 @@ const GROUPS: [(&str, &[Row]); 5] = [
     ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
     (VOICE, &[Row::Voice, Row::Language, Row::TalkKey, Row::Sends, Row::Silence, Row::Words]),
 ];
+
+/// The browser's group: of macOS's browser alone for now.
+const BROWSER: &[(&str, &[Row])] = if cfg!(target_os = "macos") { &[("Browser", &[Row::Browser])] } else { &[] };
 
 impl Row {
     fn label(self) -> &'static str {
@@ -202,6 +211,7 @@ impl Row {
             Row::Sends => "Send when I stop",
             Row::Silence => "Stop after silence",
             Row::Words => "Your words",
+            Row::Browser => "Profiles and cookies",
         }
     }
 
@@ -233,6 +243,7 @@ impl Row {
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty’s.".into(),
             Row::Notifications => "What rings for each kind, your own sound, quiet hours.".into(),
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words => voice_line(self, settings),
+            Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
         })
     }
 
@@ -296,6 +307,7 @@ impl Row {
             Part::Sends => Row::Sends,
             Part::Silence => Row::Silence,
             Part::Words => Row::Words,
+            Part::Browser => Row::Browser,
             Part::Close | Part::File => return None,
         })
     }
@@ -762,6 +774,7 @@ impl SettingsScreen {
             Part::Dark => look(now.settings) != Look::Light,
             // Talking off, its choices wait.
             Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words => now.settings.voice.on,
+            Part::Browser => !BROWSER.is_empty(),
             _ => true,
         }
     }
@@ -783,6 +796,7 @@ impl SettingsScreen {
             Part::Writer => writer_label(&settings.writer),
             Part::Shortcuts => "Open Shortcuts".into(),
             Part::Notifications => "Choose…".into(),
+            Part::Browser => "Open Profiles".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -837,7 +851,7 @@ impl SettingsScreen {
         let mut said = 0;
         let (mut heads, mut rows) = (Vec::new(), Vec::new());
         let hears = crate::app::voice::known().possible;
-        for (name, group) in GROUPS {
+        for &(name, group) in GROUPS.iter().chain(BROWSER) {
             if name == VOICE && !hears {
                 continue;
             }
@@ -884,6 +898,7 @@ impl SettingsScreen {
                     Row::Shortcuts => controls.push((Part::Shortcuts, at(right, wide(Style::Tab, "Open Shortcuts") + px(24.), CONTROL))),
                     Row::Notifications => controls.push((Part::Notifications, at(right, wide(Style::Tab, "Choose…") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
+                    Row::Browser => controls.push((Part::Browser, at(right, wide(Style::Tab, "Open Profiles") + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
                     Row::Font => controls.push(pop(Part::Font)),
@@ -1003,6 +1018,7 @@ impl SettingsScreen {
             Part::Sends,
             Part::Silence,
             Part::Words,
+            Part::Browser,
             Part::File,
         ];
         let hears = crate::app::voice::known().possible;
@@ -1114,6 +1130,7 @@ impl SettingsScreen {
             Part::Profiles => Outcome::Profiles.into(),
             Part::Shortcuts => Outcome::Shortcuts.into(),
             Part::Notifications => Outcome::Notifications.into(),
+            Part::Browser => Outcome::Browser.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1446,7 +1463,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles | Part::Shortcuts | Part::Notifications => {
+            Part::Agents | Part::Profiles | Part::Shortcuts | Part::Notifications | Part::Browser => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1494,6 +1511,7 @@ impl SettingsScreen {
                 Part::Profiles => "agent-profiles",
                 Part::Shortcuts => "shortcuts",
                 Part::Notifications => "notifications",
+                Part::Browser => "browser-profiles",
                 Part::File => "open-file",
                 Part::Close => "close",
                 Part::Voice => "voice",
@@ -1681,7 +1699,8 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..24 {
+        let browser: &[Part] = if BROWSER.is_empty() { &[] } else { &[Part::Browser] };
+        for _ in 0..24 + browser.len() {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1691,8 +1710,9 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..23], [Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Notifications, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
-        assert_eq!(seen[23], Part::Look(Look::Dark));
+        let tail = [&[Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Notifications, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents][..], browser, &[Part::File]].concat();
+        assert_eq!(seen[12..12 + tail.len()], tail[..]);
+        assert_eq!(seen[12 + tail.len()], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
