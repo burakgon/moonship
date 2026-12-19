@@ -106,7 +106,9 @@ moonship projects push WORKSPACE KEY replace LEASE
 where the remote wants one, it says so and fetches nothing. It has 30
 seconds, or the number given, up to 180; one that takes longer says so,
 and the panel gives its next look twice the time. A look the remote did
-not answer stops the panel's own looks until a Fetch from the menu goes
+not answer, the second look in a row that took longer, one that had the
+whole 180 seconds, and a repository whose own settings name a program
+stop the panel's own looks, said once, until a Fetch from the menu goes
 through. The pull and
 update previews name the branch, where the commits come from (`from`),
 `incoming` and `outgoing` counts, `how` it goes (`fast-forward`, `merge`
@@ -120,7 +122,9 @@ pushed since is never lost; with the `LEASE` the question showed, a fetch
 since that moved the remote-tracking branch refuses it with "changed
 while you were asked". It replaces only a branch that was rewritten: the
 remote's tip was this branch's once, or each commit only the remote has is
-here again with the same patch.
+here again with the same patch; a merge only the remote has never is. Where
+someone pushed since this computer last looked, the remote refuses the
+push and the answer says that the remote branch moved.
 
 ## Conflicts
 

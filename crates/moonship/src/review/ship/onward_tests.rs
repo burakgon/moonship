@@ -96,7 +96,8 @@ fn a_rewritten_branch_replaces_its_remote_copy_only_when_asked_and_while_the_lea
         other.git(&["add", "theirs"]);
         other.git(&["commit", "-qm", "theirs"]);
         other.git(&["push", "-q", "origin", "topic"]);
-        assert!(replace(preview).is_err());
+        // The remote refuses the lease, and that is what the panel says.
+        assert_eq!(replace(preview).err(), Some(publish::MOVED));
         let server = repo.git(&["ls-remote", "origin", "refs/heads/topic"]);
         assert!(server.starts_with(other.git(&["rev-parse", "HEAD"]).trim()));
 
@@ -316,6 +317,62 @@ fn a_repository_whose_own_settings_run_a_program_is_never_discarded_in() {
         assert_eq!(discard_preview(root).err(), Some(UNTRUSTED));
         assert!(!ran.exists());
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "changed\n");
+    });
+}
+
+/// What `replace` says where the remote branch has a commit that this one
+/// never had.
+const NEVER_HAD: &str = "The remote branch has commits this one never had. Pull them first.";
+
+#[test]
+fn a_branch_that_was_never_rewritten_replaces_nothing_while_the_lease_holds() {
+    isolated(|repo, root| {
+        quiet(repo);
+        let (_, other) = remote(repo);
+        repo.save("a", "one\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "first"]);
+        repo.git(&["branch", "main"]);
+        push(push_preview(root).unwrap()).unwrap();
+        repo.git(&["push", "-q", "origin", "main"]);
+
+        // A teammate's commit, fetched before the question: the branches
+        // went apart, and nothing of this one was rewritten.
+        other.git(&["fetch", "-q", "origin"]);
+        other.git(&["checkout", "-q", "-B", "topic", "origin/topic"]);
+        other.save("theirs", "theirs\n");
+        other.git(&["add", "theirs"]);
+        other.git(&["commit", "-qm", "theirs"]);
+        other.git(&["push", "-q", "origin", "topic"]);
+        repo.save("b", "mine\n");
+        repo.git(&["add", "b"]);
+        repo.git(&["commit", "-qm", "mine"]);
+        repo.git(&["fetch", "-q", "origin"]);
+        let tip = repo.git(&["rev-parse", "origin/topic"]);
+        let preview = push_preview(root).unwrap();
+        assert!(preview.replaces && preview.tip() == tip.trim());
+        assert_eq!(replace(preview).err(), Some(NEVER_HAD));
+        assert!(repo.git(&["ls-remote", "origin", "refs/heads/topic"]).starts_with(tip.trim()));
+
+        // A merge someone pushed has no twin here, even where every other
+        // commit of theirs has one after a rebase.
+        repo.git(&["reset", "-q", "--hard", "origin/topic"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("m", "news\n");
+        repo.git(&["add", "m"]);
+        repo.git(&["commit", "-qm", "news"]);
+        repo.git(&["push", "-q", "origin", "main"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        other.git(&["fetch", "-q", "origin"]);
+        other.git(&["merge", "-q", "--no-ff", "--no-edit", "-m", "merge main", "origin/main"]);
+        other.git(&["push", "-q", "origin", "topic"]);
+        repo.git(&["rebase", "-q", "main"]);
+        repo.git(&["fetch", "-q", "origin"]);
+        let tip = repo.git(&["rev-parse", "origin/topic"]);
+        let preview = push_preview(root).unwrap();
+        assert!(preview.replaces && preview.tip() == tip.trim());
+        assert_eq!(replace(preview).err(), Some(NEVER_HAD));
+        assert!(repo.git(&["ls-remote", "origin", "refs/heads/topic"]).starts_with(tip.trim()));
     });
 }
 

@@ -19,7 +19,7 @@ pub use publish::{Push, push, push_preview, replace};
 mod switch;
 pub(crate) use switch::{branches, switch};
 mod sync;
-pub(crate) use sync::{SLOW, Way, bring, bring_preview, fetch};
+pub(crate) use sync::{SLOW, UNREACHABLE, Way, bring, bring_preview, fetch};
 #[cfg(test)]
 pub(super) mod tests;
 #[cfg(test)]

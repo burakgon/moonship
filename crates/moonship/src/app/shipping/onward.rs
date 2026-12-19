@@ -8,7 +8,7 @@ use super::scene::capital;
 use super::state::{Operation, Paused, State, count, flag};
 use super::{Asked, Asking, Done, UPDATE, made};
 use crate::app::{connection::Connection, projects::{array, read, request, text}, text_field::visible};
-use crate::{projects, review::ship::{REFUSED, SLOW}};
+use crate::{projects, review::ship::{REFUSED, SLOW, UNREACHABLE}};
 
 /// A key from a preview's answer.
 fn key(body: &str) -> Result<String, String> {
@@ -215,17 +215,21 @@ pub fn fetch(connection: &Connection, id: &str, seconds: u64) -> Fetched {
         Ok(_) => Fetched::Looked,
         Err(reason) if reason == projects::UNKNOWN => Fetched::Never,
         Err(reason) if reason == SLOW => Fetched::Slow,
-        Err(_) => Fetched::Refused,
+        Err(reason) if reason == UNREACHABLE || reason.trim().is_empty() => Fetched::Refused,
+        Err(reason) => Fetched::Failed(reason),
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     Looked,
     /// It took longer than it was given: the next look is given more.
     Slow,
     /// The remote did not answer without a password or a prompt.
     Refused,
+    /// What else its computer said, such as a repository whose own settings
+    /// name a program.
+    Failed(String),
     Never,
 }
 

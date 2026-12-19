@@ -192,6 +192,8 @@ struct Work {
     /// A look the remote did not answer stops the looks by themselves, until
     /// one the person asked for goes through.
     fetch_stopped: bool,
+    /// Looks in a row that ran out of time.
+    fetch_slow: u8,
     /// A question that came, for the window to ask.
     question: Option<Asking>,
     /// The branches read for a switch, for the window to show.
@@ -234,6 +236,7 @@ impl Work {
             fetch_asked: false,
             fetch_limit: FETCH_LIMIT,
             fetch_stopped: false,
+            fetch_slow: 0,
             question: None,
             branches: None,
         }
@@ -342,6 +345,57 @@ impl Work {
         let due = self.fetch_soon && since >= FETCH_SOON || since >= FETCH_EVERY;
         due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && !self.fetch_stopped
             && self.fetching.is_none() && self.job.is_none() && self.question.is_none()
+    }
+
+    /// What came of a look at its remote, `None` where the answer was lost,
+    /// and what the panel says of it: all of it where the person asked for
+    /// it, and of a look by itself only that the looks stop.
+    fn looked(&mut self, answer: Option<Fetched>, asked: bool) -> Option<String> {
+        let remote = self.state.as_ref().map(|state| visible(&state.remote)).unwrap_or_default();
+        let stopped = format!("Moonship stops looking at {remote} by itself until Fetch from {remote} goes through.");
+        if !matches!(answer, Some(Fetched::Slow)) {
+            self.fetch_slow = 0;
+        }
+        match answer {
+            // What it saw is read as soon as nothing else is done.
+            Some(Fetched::Looked) => {
+                (self.fetch_never, self.fetch_stopped) = (false, false);
+                self.clock.again(Look::Here);
+                asked.then(|| format!("Fetched from {remote}."))
+            }
+            Some(Fetched::Never) => {
+                self.fetch_never = true;
+                asked.then(|| UPDATE.to_owned())
+            }
+            // A large first look is given twice the time the next time. A
+            // second look in a row that runs out of time, or one that had
+            // the most time, stops the looks: a key that waits for a touch
+            // or an approval is not asked for again and again.
+            Some(Fetched::Slow) => {
+                let given = self.fetch_limit;
+                self.fetch_limit = (given * 2).min(FETCH_MOST);
+                self.fetch_slow = self.fetch_slow.saturating_add(1);
+                let stops = !self.fetch_stopped && (self.fetch_slow >= 2 || given >= FETCH_MOST);
+                self.fetch_stopped |= stops;
+                if stops {
+                    Some(format!("{remote} did not answer in time. {stopped}"))
+                } else if asked && self.fetch_limit > given {
+                    Some(format!("{remote} took longer to answer than it was given. The next look waits longer."))
+                } else {
+                    asked.then(|| format!("{remote} did not answer in time."))
+                }
+            }
+            Some(Fetched::Refused) | None => {
+                let first = !std::mem::replace(&mut self.fetch_stopped, true);
+                (asked || first).then(|| format!("{remote} did not answer without a password or a prompt. {stopped}"))
+            }
+            // The repository's own settings, or what else its computer
+            // said: the same each time, so it is not asked again by itself.
+            Some(Fetched::Failed(reason)) => {
+                let first = !std::mem::replace(&mut self.fetch_stopped, true);
+                (asked || first).then(|| format!("{reason} {stopped}"))
+            }
+        }
     }
 
     /// Whether its remote can be looked at by hand now.
@@ -470,32 +524,7 @@ impl Work {
                 answer => {
                     self.fetching = None;
                     let asked = std::mem::take(&mut self.fetch_asked);
-                    let remote = self.state.as_ref().map(|state| visible(&state.remote)).unwrap_or_default();
-                    let words = match answer {
-                        // What it saw is read as soon as nothing else is done.
-                        Ok(Fetched::Looked) => {
-                            (self.fetch_never, self.fetch_stopped) = (false, false);
-                            self.clock.again(Look::Here);
-                            asked.then(|| format!("Fetched from {remote}."))
-                        }
-                        Ok(Fetched::Never) => {
-                            self.fetch_never = true;
-                            asked.then(|| UPDATE.to_owned())
-                        }
-                        // A large first look is given twice the time the
-                        // next time, rather than the same again.
-                        Ok(Fetched::Slow) => {
-                            self.fetch_limit = (self.fetch_limit * 2).min(FETCH_MOST);
-                            asked.then(|| format!("{remote} took longer to answer than it was given. The next look waits longer."))
-                        }
-                        // A key that wants a touch or an approval is not
-                        // asked for again and again: the panel says so once.
-                        Ok(Fetched::Refused) | Err(_) => {
-                            let first = !std::mem::replace(&mut self.fetch_stopped, true);
-                            (asked || first).then(|| format!("{remote} did not answer without a password or a prompt. Moonship stops looking at it by itself until Fetch from {remote} goes through."))
-                        }
-                    };
-                    if let Some(words) = words {
+                    if let Some(words) = self.looked(answer.ok(), asked) {
                         self.notice = Some((words, None));
                         came = true;
                     }
