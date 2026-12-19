@@ -64,6 +64,45 @@ def check(bundle, tables):
     print(f"Turkish • {bundle.name} • {read} rows read")
 
 
+def said(english, turkish):
+    """A row of a phone's section as the other phone writes it: %s and %d are
+    %@ and %lld, and a plural ("one: %d step | other: %d steps") is each form."""
+    def plain(text):
+        text = re.sub(r"%(\d+\$)?s", lambda m: "%" + (m.group(1) or "") + "@", text)
+        return re.sub(r"%(\d+\$)?d", lambda m: "%" + (m.group(1) or "") + "lld", text)
+    if " | " in english and re.match(r"(zero|one|two|few|many|other): ", english):
+        forms = dict(form.split(": ", 1) for form in english.split(" | "))
+        told = dict(form.split(": ", 1) for form in turkish.split(" | ") if ": " in form)
+        return [(plain(words), plain(told.get(kind, ""))) for kind, words in forms.items()]
+    return [(plain(english), plain(turkish))]
+
+
+def one_voice(paper):
+    """The phones' sections of a Turkish paper (key, where, English, Turkish,
+    mark) joined by their English: the same words say the same Turkish on
+    both, but for the case of the first letter, which follows where each app
+    shows them."""
+    sides, side = ({}, {}), None
+    for number, line in enumerate(paper.read_text(encoding="utf-8").split("\n"), 1):
+        if line.startswith("## "):
+            side = {"## iOS": 0, "## Android": 1}.get(line.strip())
+            continue
+        cells = line.split("\t")
+        if side is None or line.startswith("#") or len(cells) < 4:
+            continue
+        for english, turkish in said(cells[2], cells[3]):
+            if turkish:
+                sides[side].setdefault(english, (number, turkish))
+    ios, android = sides
+    both = [english for english in ios if english in android]
+    first = lambda text: text[:1].lower() + text[1:]
+    other = [f"{ios[e][0]}/{android[e][0]} {e!r}: {ios[e][1]!r} / {android[e][1]!r}"
+             for e in both if first(ios[e][1]) != first(android[e][1])]
+    if other:
+        raise SystemExit(f"Said otherwise on the two phones in {paper}:\n  " + "\n  ".join(other))
+    print(f"Turkish • {paper.name} • {len(both)} rows of the same English, said the same on both phones")
+
+
 def main(app):
     build = app.parents[2] / "Intermediates.noindex"
     phone = app.parent.name
@@ -80,4 +119,11 @@ def main(app):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    # A Turkish paper of a release's road, where there is one: its two phones
+    # say the same English alike. "--paper FILE" reads that alone, no build.
+    if sys.argv[1] == "--paper":
+        one_voice(Path(sys.argv[2]))
+    else:
+        main(Path(sys.argv[1]).resolve())
+        for paper in sorted(Path(__file__).resolve().parents[2].glob("target/parity/*/phones/TURKISH.tsv")):
+            one_voice(paper)
