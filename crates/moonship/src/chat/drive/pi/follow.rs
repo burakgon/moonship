@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{EVERY, Told, Watch};
+use crate::chat::drive::watch::{CLOSED, OUT_OF_REACH, Told, Watch};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -41,6 +41,7 @@ struct Out {
     id: String,
     key: String,
     text: String,
+    files: Vec<J>,
     words: String,
     step: Step,
     at: Instant,
@@ -253,21 +254,24 @@ impl Follow {
 
     fn hear(&mut self, now: Instant) {
         match self.watch.hear(now) {
-            Some(Ok(told)) if told.pid != self.told.pid => self.end(),
+            Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE),
             Some(Ok(told)) => self.heard(told),
-            Some(Err(_)) => self.end(),
+            Some(Err(why)) => self.end(if Watch::closed(&why) { CLOSED } else { ELSEWHERE }),
+            // Only a Core out of reach for longer than an update takes ends
+            // it: never one read that failed.
+            None if self.watch.lost(now) => self.end(OUT_OF_REACH),
             None => {}
         }
     }
 
     /// The Terminal, its conversation or its program is gone: what was not
-    /// typed yet never is.
-    fn end(&mut self) {
+    /// typed yet never is, and its messages say `why`.
+    fn end(&mut self, why: &str) {
         while let Some(out) = self.out.pop_front() {
             if out.step == Step::Lands {
                 self.told_of(out.id, Event::Unsure);
             } else {
-                self.failed(out, ELSEWHERE);
+                self.failed(out, why);
             }
         }
         self.over = true;
@@ -294,7 +298,7 @@ impl Follow {
             return;
         }
         self.expected.retain(|(id, _, _)| *id != out.id);
-        let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(Vec::new())).with("key", out.key.as_str()).with("state", "failed").with("why", why);
+        let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files)).with("key", out.key.as_str()).with("state", "failed").with("why", why);
         self.events.push(Event::Set(item));
     }
 
@@ -312,26 +316,14 @@ impl Follow {
             return;
         }
         let (step, until) = (out.step, out.until);
-        // Its Terminal gone and nobody here: what was not typed is not, so
-        // the chat can end, also where Pi asked something when it went.
-        if self.watch.left(now)
-            && self.screen().is_err()
-            && let Some(out) = self.out.pop_front()
-        {
-            if step == Step::Lands {
-                self.told_of(out.id, Event::Unsure);
-            } else {
-                self.failed(out, "The Terminal is gone.");
-            }
-            return self.next_at(now);
-        }
-        // Held while it asks: the answer is the person's.
+        // Held while it asks: the answer is the person's. Looked at again
+        // once the Core has told more.
         if step == Step::Waits && self.told.status == "blocked" {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         };
         let draft = editor(&screen);
@@ -462,12 +454,22 @@ fn drawn(rows: &[String]) -> Option<Vec<String>> {
 }
 
 impl Driver for Follow {
+    /// The program ends, also to give way: what is on its way and not
+    /// typed is not, and says so; one typed may have gone.
+    fn end(&mut self) {
+        Follow::end(self, crate::chat::unsent::NOT_TYPED);
+    }
+
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("It goes on in its Terminal already.".into())
     }
 
     fn follows(&self) -> bool {
         true
+    }
+
+    fn conversation(&self) -> Option<String> {
+        Some(self.told.session.clone()).filter(|s| !s.is_empty())
     }
 
     fn serves(&mut self, session: &str) -> bool {
@@ -529,7 +531,7 @@ impl Driver for Follow {
         }
         let now = Instant::now();
         self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
-        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), words, step: Step::Waits, at: now, until: now });
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now });
         Ok(false)
     }
 
@@ -546,7 +548,7 @@ impl Driver for Follow {
         }
         let words: String = format!("{}{command}", if hidden { "!!" } else { "!" }).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
         let now = Instant::now();
-        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), words, step: Step::Waits, at: now, until: now });
+        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now });
         Ok(Some(J::obj()))
     }
 

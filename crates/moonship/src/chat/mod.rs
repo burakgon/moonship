@@ -22,6 +22,7 @@ mod show;
 mod talk;
 pub mod checkpoint;
 mod turns;
+mod unsent;
 mod brief;
 mod copy;
 /// What a message, and a draft's words or quotes, may say (0.29: the

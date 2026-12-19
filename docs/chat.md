@@ -24,8 +24,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   followed there, and offers no change of form that stops an agent. A client that remembers how a person looks at a
   conversation remembers it by its session: a Terminal's number is given again after a reboot. Such a Terminal holds no
   chat of its own: a client that finds no socket for it runs `moonship chat follow TERMINAL`, which serves the same
-  socket and lines for as long as it has clients and a minute more, keeps nothing on the disk, and ends when the
-  Terminal, its conversation or its program ends, or a chat takes the Terminal. Started twice at once, one serves both.
+  socket and lines for as long as it has clients and a minute more, and while a message waits to be typed, keeps
+  nothing on the disk, and ends when the Terminal, its conversation or its program ends, a chat takes the Terminal, or
+  Moonship stays out of reach for a minute (the moments of an update are waited through). What it could not type then
+  (0.29) is kept by the agent's conversation, `failed` with its words and `why`, and the next chat of that conversation
+  on the computer shows it after what was said. Started twice at once, one serves both.
   Which conversation a Terminal shows (0.19.1): the one its program told of (OSC 7577, or the hook), until that program
   takes its Status back. Claude Code does as it leaves a session to the background (`←`), where the session goes on in a
   process of its own, under another id, with a transcript that begins with a copy. From then on `talks` has the

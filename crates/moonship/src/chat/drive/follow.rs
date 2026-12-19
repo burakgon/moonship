@@ -10,7 +10,7 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
-use super::watch::{EVERY, Told, Watch};
+use super::watch::{CLOSED, OUT_OF_REACH, Told, Watch};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -452,13 +452,16 @@ impl Follow {
     /// Asks the Core what goes on in the Terminal.
     fn hear(&mut self, now: Instant) {
         match self.watch.hear(now) {
-            Some(Ok(told)) if told.pid != self.told.pid => self.end(now),
+            Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
                 self.heard(told);
                 self.landed(now);
                 self.look();
             }
-            Some(Err(_)) => self.end(now),
+            Some(Err(why)) => self.end(if Watch::closed(&why) { CLOSED } else { ELSEWHERE }, now),
+            // Only a Core out of reach for longer than an update takes ends
+            // it: never one read that failed.
+            None if self.watch.lost(now) => self.end(OUT_OF_REACH, now),
             None => return,
         }
         if self.held.is_some() {
@@ -467,14 +470,15 @@ impl Follow {
     }
 
     /// The Terminal, its conversation or its program is gone, or it shows
-    /// another: what was not typed yet never is, and its messages say so.
-    fn end(&mut self, now: Instant) {
+    /// another: what was not typed yet never is, and its messages say
+    /// `why`.
+    fn end(&mut self, why: &str, now: Instant) {
         while let Some(out) = self.out.front() {
             if out.step == Step::Lands {
                 self.events.push(Event::Unsure(out.id.clone()));
                 self.next_out(now);
             } else {
-                self.fail(ELSEWHERE, now);
+                self.fail(why, now);
             }
         }
         self.over = true;
@@ -508,18 +512,14 @@ impl Follow {
             }
             return;
         }
-        // Its Terminal gone and nobody here: what was not typed is not, so
-        // the chat can end.
-        if self.watch.left(now) && self.screen().is_err() {
-            return self.fail("The Terminal is gone.", now);
-        }
-        // Held while it asks: the answer is the person's.
+        // Held while it asks: the answer is the person's. Looked at again
+        // once the Core has told more.
         if step == Step::Waits && self.told.status == "blocked" {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         };
         let modes = screen.modes();
@@ -661,6 +661,10 @@ impl Follow {
     /// file took its place or it is shorter.
     fn grow(&mut self) {
         use std::os::unix::fs::MetadataExt;
+        // A Terminal that tells no conversation has no transcript.
+        if self.told.session.is_empty() {
+            return;
+        }
         if self.path.is_none() {
             self.path = super::claude::transcript_of(self.told.pid, &self.told.session);
         }
@@ -734,12 +738,22 @@ pub fn said_with(ask: &J, words: &str, state: &str) -> J {
 }
 
 impl Driver for Follow {
+    /// The program ends, also to give way: what is on its way and not
+    /// typed is not, and says so; one typed may have gone.
+    fn end(&mut self) {
+        Follow::end(self, crate::chat::unsent::NOT_TYPED, Instant::now());
+    }
+
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("It goes on in its Terminal already.".into())
     }
 
     fn follows(&self) -> bool {
         true
+    }
+
+    fn conversation(&self) -> Option<String> {
+        Some(self.told.session.clone()).filter(|s| !s.is_empty())
     }
 
     /// Every session it went on in since it was first followed. One begun a
@@ -960,5 +974,147 @@ mod tests {
         assert!(shows("[Image #7]", "/tmp/a.png", true) && shows("/tmp/a.png", "/tmp/a.png", true));
         assert!(!shows("[Image #7]", "Look at this\n/tmp/a.png", false), "its words are not there yet");
         assert!(!shows("", "/tmp/a.png", true) && !shows("half a thought", "/tmp/a.png", true));
+    }
+}
+
+/// The follower's turns, each at the time it asked for, on a clock of the
+/// test's own: whatever ends it, it never asks for a time it has served.
+#[cfg(test)]
+mod turns {
+    use super::super::Driver;
+    use super::super::watch::{CLOSED, OUT_OF_REACH, SLOWEST, Told, Watch};
+    use super::{Event, Follow, Out, Step};
+    use crate::wire::{Reply, Request};
+    use std::os::unix::net::UnixStream;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// What the stand-in Core answers: the Terminal's Status, that the
+    /// Terminal is gone, or nothing any more, out of reach.
+    #[derive(Clone, Copy)]
+    enum Core {
+        Tells(&'static str),
+        Closed,
+        Away,
+    }
+
+    fn told(status: &str) -> Told {
+        Told { agent: "claude".into(), pid: 4242, session: String::new(), folder: "/nowhere".into(), status: status.into(), kind: "auth".into(), message: String::new(), reports: 1 }
+    }
+
+    /// A follower whose Core answers as `core` says, with nobody there
+    /// since `start`.
+    fn follower(core: &Arc<Mutex<Core>>, start: Instant) -> Follow {
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let core = Arc::clone(core);
+        std::thread::spawn(move || {
+            while let Ok(frame) = crate::wire::receive(&mut theirs, crate::wire::MAX_FRAME) {
+                let reply = match (*core.lock().unwrap(), Request::decode(&frame)) {
+                    (Core::Away, _) => return,
+                    (Core::Closed, Some(Request::Talk { id })) => Reply::Failed { reason: format!("no terminal {id}") },
+                    (Core::Tells(status), Some(Request::Talk { .. })) => {
+                        let told = told(status);
+                        Reply::Talk { session: told.session, folder: told.folder, pid: told.pid, status: told.status, kind: told.kind, message: told.message, reports: told.reports, agent: told.agent }
+                    }
+                    _ => Reply::Failed { reason: "Not in this test.".into() },
+                };
+                if crate::wire::send(&mut theirs, &reply.encode()).is_err() {
+                    return;
+                }
+            }
+        });
+        Follow::new(Watch::stand_in(7, ours, start), told("blocked"))
+    }
+
+    /// A message of a client's that waits to be typed.
+    fn waits(follow: &mut Follow, id: &str, now: Instant) {
+        let words = format!("the words of {id}");
+        follow.out.push_back(Out { id: id.into(), key: format!("key-{id}"), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now });
+    }
+
+    /// Turns it as the chat's loop does, from `from` until `until` or its
+    /// end, each at the time the one before asked for, which is always
+    /// later: the times served.
+    fn turns(follow: &mut Follow, from: Instant, until: Instant) -> Vec<Instant> {
+        let mut served = Vec::new();
+        let mut now = from;
+        while now < until {
+            follow.tick(now);
+            served.push(now);
+            if follow.over() {
+                break;
+            }
+            let wake = follow.wake().unwrap();
+            assert!(wake > now, "after its turn at {:?} it asked to wake at {:?}", now - from, wake.saturating_duration_since(from));
+            now = wake;
+        }
+        served
+    }
+
+    fn failed(events: &[Event]) -> Vec<(String, String)> {
+        let item = |event: &Event| match event {
+            Event::Set(item) if item.str("state") == Some("failed") => Some((item.str("text")?.to_owned(), item.str("why")?.to_owned())),
+            _ => None,
+        };
+        events.iter().filter_map(item).collect()
+    }
+
+    #[test]
+    fn nobody_there_and_nothing_waiting_it_ends_a_minute_on_and_wakes_once_meanwhile() {
+        let core = Arc::new(Mutex::new(Core::Tells("idle")));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        let served = turns(&mut follow, start, start + Duration::from_secs(600));
+        assert!(follow.over());
+        assert_eq!(served.len(), 2, "{served:?}");
+        assert_eq!(served[1] - start, Duration::from_secs(60));
+        assert!(failed(&follow.events()).is_empty());
+    }
+
+    #[test]
+    fn nobody_there_and_a_message_waiting_it_stays_quietly_until_the_terminal_is_closed() {
+        let core = Arc::new(Mutex::new(Core::Tells("blocked")));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        waits(&mut follow, "m1", start);
+        waits(&mut follow, "m2", start);
+        // Ten minutes while the agent asks the person something there.
+        let ten = start + Duration::from_secs(600);
+        let served = turns(&mut follow, start, ten);
+        assert!(!follow.over());
+        assert!(served.len() <= 600 + 10, "{} turns in ten minutes", served.len());
+        let late: Vec<Duration> = served.windows(2).filter(|w| w[0] - start > Duration::from_secs(10)).map(|w| w[1] - w[0]).collect();
+        assert!(late.iter().all(|gap| *gap >= SLOWEST), "{late:?}");
+        assert!(failed(&follow.events()).is_empty());
+        // The Core says the Terminal was closed: both are told not sent.
+        *core.lock().unwrap() = Core::Closed;
+        let last = *served.last().unwrap();
+        let next = follow.wake().unwrap();
+        let end = turns(&mut follow, next, ten + Duration::from_secs(600));
+        assert!(follow.over() && *end.last().unwrap() - last <= SLOWEST * 2, "{:?}", end.last().map(|e| *e - last));
+        let failed = failed(&follow.events());
+        assert_eq!(failed, [("the words of m1".to_owned(), CLOSED.to_owned()), ("the words of m2".to_owned(), CLOSED.to_owned())]);
+    }
+
+    #[test]
+    fn a_core_out_of_reach_for_a_minute_ends_it_with_its_message_told_not_sent_and_it_waits_ever_longer_meanwhile() {
+        let core = Arc::new(Mutex::new(Core::Tells("blocked")));
+        let start = Instant::now();
+        let mut follow = follower(&core, start);
+        // A client is there: asked four times a second.
+        follow.clients(1);
+        waits(&mut follow, "m1", start);
+        let there = turns(&mut follow, start, start + Duration::from_secs(5));
+        assert!(there.len() >= 15, "{} turns", there.len());
+        *core.lock().unwrap() = Core::Away;
+        let (gone, next) = (*there.last().unwrap(), follow.wake().unwrap());
+        let served = turns(&mut follow, next, gone + Duration::from_secs(600));
+        assert!(follow.over());
+        let lasted = *served.last().unwrap() - gone;
+        assert!(lasted >= Duration::from_secs(60) && lasted <= Duration::from_secs(62), "{lasted:?}");
+        assert!(served.len() <= 70, "{} turns while the Core was away", served.len());
+        let gaps: Vec<Duration> = served.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.iter().skip(4).all(|gap| *gap >= SLOWEST / 2), "{gaps:?}");
+        assert_eq!(failed(&follow.events()), [("the words of m1".to_owned(), OUT_OF_REACH.to_owned())]);
     }
 }
