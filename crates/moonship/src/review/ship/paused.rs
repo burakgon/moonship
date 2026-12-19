@@ -783,7 +783,10 @@ fn already_in(root: &str, operation: Operation) -> bool {
         Operation::CherryPick => dir(root).is_some_and(|git| git.join("CHERRY_PICK_HEAD").is_file()),
         _ => false,
     };
-    picked && read(root, &["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "HEAD", "--"]).is_ok()
+    let flags = ["--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all"];
+    picked
+        && read(root, &[&["diff"][..], &flags, &["HEAD", "--"]].concat()).is_ok()
+        && read(root, &[&["diff", "--cached"][..], &flags, &["HEAD", "--"]].concat()).is_ok()
 }
 
 /// A character that draws as nothing or as blank space, or turns the
