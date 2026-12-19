@@ -194,6 +194,7 @@
 - Hold ⇧⌘Space, or click the microphone beside Send, and say what you want. The words stand in the chat’s field, the New workspace page or a Terminal, the newest dim until they settle. A short press starts and a second one stops; Edit ▸ Start Talking does the same.
 - Your words wait for you to read, correct and send. In a Terminal they are typed as one line, never with a Return.
 - What you say is heard by the Mac’s own speech recognition, and nothing is sent anywhere.
+- What goes wrong is said in one line with the way to put it right: no microphone connected, a microphone that changed while you talked (what was heard stays), a language macOS cannot hear yet.
 - In Settings you choose the language (the keyboard’s, at first), holding or pressing the key, sending when you stop, stopping after silence, and Your words: names to write your way.
 
 ### Scheduled tasks and issues
