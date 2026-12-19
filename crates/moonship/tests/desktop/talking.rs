@@ -1931,6 +1931,37 @@ fn a_picture_sent_is_shown_as_itself_and_one_to_send_too() {
 }
 
 #[test]
+fn a_picture_in_the_field_is_marked_up_and_goes_as_the_marked_one() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-said i1 ");
+    app.ask("focus in");
+    let picture = host.0.join("window.png");
+    std::fs::write(&picture, png(300, 200)).unwrap();
+    app.ask(&format!("paste-picture {}", picture.display()));
+    see(&mut app, "\ntalk-dock mark-up-0 ");
+    app.click("talk-dock mark-up-0");
+    see(&mut app, "says \"Drag a box");
+    // A box dragged over it; Esc once only says what a second would do.
+    let scene = app.scene();
+    let line = scene.lines().find_map(|l| l.strip_prefix("write-markup ")).unwrap();
+    let place: Vec<i32> = line.split(' ').take(4).map(|n| n.parse().unwrap()).collect();
+    let [x, y, w, h] = place[..] else { panic!("{line}") };
+    app.ask(&format!("mouse down 0 {} {}", x + w / 4, y + h / 4));
+    app.ask(&format!("mouse drag 0 {} {}", x + w / 2, y + h / 2));
+    app.ask(&format!("mouse up 0 {} {}", x + w / 2, y + h / 2));
+    see(&mut app, " marks 1 tool Box");
+    app.ask("key down 35 0 1b 1b 1b");
+    see(&mut app, "Esc again leaves without the marks");
+    // Done: the marked picture takes the place of the one marked.
+    app.click("write-markup-done");
+    see(&mut app, " marked.png");
+    let scene = app.scene();
+    assert!(!scene.contains("write-markup ") && !scene.contains("Picture 1.png,"), "{scene}");
+}
+
+#[test]
 fn a_photo_is_read_as_a_drawing_is() {
     let host = Client::new();
     let folder = host.0.join("Orbit");
