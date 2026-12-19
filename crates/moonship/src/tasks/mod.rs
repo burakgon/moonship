@@ -40,7 +40,8 @@ each time on this computer's clock. ID may be the first 8 letters of one.
 --may says what the agent may do while nobody watches: ask (the default)
 asks before it edits a file or runs a command, and the run waits for you.
 A program in a Terminal may make a task that asks first at most, with no
-check, and may not change or remove a task a person made.
+check; it waits switched off until a person switches it on in the App. It
+may not run, stop, switch, change, copy or remove a task a person made.
 Commands return JSON."#;
 
 /// What a computer of an earlier version answers.
@@ -53,8 +54,9 @@ pub fn command(args: &[&str]) -> Result<(), String> {
             println!("{HELP}");
             return Ok(());
         }
-        ["start", task, slot, how] => return run::hand_on(task, slot, how),
-        ["go", task, slot, how] => return run::go(task, slot, how),
+        // The clock's, with the token it left: no caller starts a run so.
+        ["start", task, token] => return run::hand_on(task, token),
+        ["go", task, token] => return run::go(task, token),
         _ => {}
     }
     let remote = crate::bridge::selected().is_some();
@@ -95,11 +97,12 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
-/// Who asks: a person, or a program in a Terminal (which one, if known).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Who asks: a person, or a program in a Terminal, with who it is in a
+/// person's words ("Claude Code in Terminal 3").
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Caller {
     Person,
-    Program(u32),
+    Program(String),
 }
 
 /// A `["tasks", …]` request on the computer the tasks are on: from its
@@ -109,15 +112,18 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
     let program = args.contains(&"--by-program");
     let args: Vec<&str> = args.iter().copied().filter(|a| *a != "--by-program").collect();
     let caller = |core: &mut UnixStream| -> Caller {
-        if program {
-            return Caller::Program(0);
+        let told = crate::projects::access(core, "tasks-access").ok().and_then(|text| J::parse(&text));
+        if !program && told.as_ref().is_some_and(|t| t.flag("person")) {
+            return Caller::Person;
         }
-        match crate::projects::access(core, "tasks-access").as_deref().ok().and_then(J::parse) {
-            Some(told) if told.flag("person") => Caller::Person,
-            Some(told) => Caller::Program(told.num("terminal").filter(|n| *n >= 0.0 && *n <= f64::from(u32::MAX)).map_or(0, |n| n as u32)),
-            // A Core that cannot tell is taken to speak for a program.
-            None => Caller::Program(0),
-        }
+        // A Core that cannot tell is taken to speak for a program.
+        let terminal = told.as_ref().and_then(|t| t.num("terminal")).filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX)).map(|n| n as u32);
+        let agent = told.as_ref().and_then(|t| t.str("agent")).filter(|a| !a.is_empty() && a.len() <= 40 && !a.chars().any(char::is_control)).map(str::to_owned);
+        Caller::Program(match (agent, terminal) {
+            (Some(agent), Some(terminal)) => format!("{agent} in Terminal {terminal}"),
+            (None, Some(terminal)) => format!("A program in Terminal {terminal}"),
+            _ => "A program in a Terminal".into(),
+        })
     };
     let now = run::now();
     match args.as_slice() {
@@ -146,11 +152,11 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
             let caller = caller(&mut core);
             let mut task = Task::new(crate::chat::journal_id(), now);
             task.name = name.trim().chars().take(100).collect();
-            if let Caller::Program(terminal) = caller {
-                task.by = if terminal == 0 { "A program in a Terminal".into() } else { format!("Terminal {terminal}") };
+            if let Caller::Program(by) = &caller {
+                task.by.clone_from(by);
             }
             let files = shape(&mut task, options, now, &mut core)?;
-            allowed(&task, caller, None)?;
+            allowed(&task, &caller, None)?;
             if task.name.is_empty() {
                 return Err("Give the task a name.".into());
             }
@@ -158,9 +164,19 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
             if locked.book.tasks.len() >= store::MOST {
                 return Err(format!("A computer keeps at most {} tasks. Remove one first.", store::MOST));
             }
+            if let Caller::Program(_) = caller {
+                // It waits for a person to look at it and switch it on.
+                task.on = false;
+                waiting_room(&locked.book)?;
+            }
             task.files = keep_files(&task.id, &files, &[])?;
             locked.book.tasks.push(task.clone());
             locked.save()?;
+            drop(locked);
+            if !task.by.is_empty() {
+                let body = format!("“{}”, {}. Switch it on in Scheduled Tasks to let it run.", task.name, task.when.words(&Local, now));
+                tell::notify(&format!("Made by {}", made_by(&task.by)), &body, 0, &task.id);
+            }
             Ok(J::obj().with("version", 1u64).with("task", told(&task, now)).text())
         }
         ["edit", id, options @ ..] => {
@@ -169,12 +185,16 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
             let before = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
             let mut task = before.clone();
             let files = shape(&mut task, options, now, &mut core)?;
-            allowed(&task, caller, Some(&before))?;
+            allowed(&task, &caller, Some(&before))?;
             if task.name.is_empty() {
                 return Err("Give the task a name.".into());
             }
             task.files = keep_files(&task.id, &files, if options.contains(&"--no-files") { &[] } else { &before.files })?;
             task.changed = now;
+            // What a program changed waits for a person's look again.
+            if matches!(caller, Caller::Program(_)) {
+                task.on = false;
+            }
             if let Some(slot) = locked.book.find_mut(&before.id) {
                 *slot = task.clone();
             }
@@ -186,6 +206,9 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
             let mut locked = store::lock()?;
             let task = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
             let program = matches!(caller, Caller::Program(_));
+            if program {
+                refused_to_program(&task, verb)?;
+            }
             match *verb {
                 "run" => {
                     if run::running(&task.id) || task.now != 0 {
@@ -213,8 +236,8 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
                     }
                 }
                 "duplicate" => {
-                    if program && task.by.is_empty() {
-                        return Err("A program in a Terminal cannot copy a task a person made. Duplicate it in the App.".into());
+                    if program {
+                        waiting_room(&locked.book)?;
                     }
                     if locked.book.tasks.len() >= store::MOST {
                         return Err(format!("A computer keeps at most {} tasks. Remove one first.", store::MOST));
@@ -230,9 +253,6 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
                     return Ok(J::obj().with("version", 1u64).with("task", told(&copy, now)).text());
                 }
                 _ => {
-                    if program && task.by.is_empty() {
-                        return Err("A program in a Terminal cannot remove a task a person made. Remove it in the App.".into());
-                    }
                     if run::running(&task.id) {
                         return Err(format!("{} runs now. Stop it first.", task.name));
                     }
@@ -357,9 +377,56 @@ pub fn widens(profile: &str) -> Option<String> {
     (!wide.is_empty()).then(|| wide.join(" "))
 }
 
+/// Who made a task, as "Made by" goes on: a program's words of before
+/// 0.29 named its Terminal alone.
+pub fn made_by(by: &str) -> String {
+    if by.starts_with("Terminal ") {
+        return format!("a program in {by}");
+    }
+    match by.strip_prefix("A program") {
+        Some(rest) => format!("a program{rest}"),
+        None => by.to_owned(),
+    }
+}
+
+/// The most tasks programs made that wait for a person to switch them on.
+const WAITING: usize = 20;
+
+/// Whether one more task a program made may wait for a person.
+fn waiting_room(book: &store::Book) -> Result<(), String> {
+    if book.tasks.iter().filter(|t| !t.by.is_empty() && !t.on).count() >= WAITING {
+        return Err(format!("{WAITING} tasks that programs made wait for a person already. Switch them on or remove them in the App first."));
+    }
+    Ok(())
+}
+
+/// What a program in a Terminal may not do to a task: anything to one a
+/// person made, and switch on or run one that waits for a person to switch
+/// it on.
+fn refused_to_program(task: &Task, verb: &str) -> Result<(), String> {
+    let doing = match verb {
+        "run" => "run",
+        "stop" => "stop",
+        "pause" => "switch off",
+        "resume" => "switch on",
+        "remove" => "remove",
+        _ => "copy",
+    };
+    if task.by.is_empty() {
+        return Err(format!("A program in a Terminal cannot {doing} a task a person made. Do it in the App."));
+    }
+    if verb == "resume" {
+        return Err("A program in a Terminal cannot switch a task on: a person does, on the Scheduled Tasks page of the App.".into());
+    }
+    if verb == "run" && !task.on {
+        return Err(format!("{} waits for a person to switch it on in the App.", task.name));
+    }
+    Ok(())
+}
+
 /// Whether the caller may make the task so: a program in a Terminal no
 /// more than one that asks first, with no check and none of a person's.
-fn allowed(task: &Task, caller: Caller, before: Option<&Task>) -> Result<(), String> {
+fn allowed(task: &Task, caller: &Caller, before: Option<&Task>) -> Result<(), String> {
     let Caller::Program(_) = caller else { return Ok(()) };
     if before.is_some_and(|b| b.by.is_empty()) {
         return Err("A program in a Terminal cannot change a task a person made. Change it in the App.".into());

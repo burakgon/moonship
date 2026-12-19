@@ -891,6 +891,16 @@ fn limit_words(minutes: u32) -> String {
     }
 }
 
+/// What a task a program made says while it waits for a person.
+fn waiting_words(by: &str) -> String {
+    format!("Made by {}. Switch it on to let it run.", crate::tasks::made_by(by))
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).collect())
+}
+
 /// Where a task runs, in words.
 fn place_words(section: &Section, task: &J) -> String {
     let Some(place) = task.get("place") else { return String::new() };
@@ -1035,8 +1045,12 @@ impl TasksPage {
             parts.push((Part::Pair(label.to_owned(), said, tone), Rect { x, y: *y, width: room, height: h }));
             *y += h + p(6.);
         };
+        if let Some(by) = task.str("by").filter(|b| !b.is_empty() && !task.flag("on")) {
+            pair("Made By", waiting_words(by), Ink::Blocked, &mut y, &mut l.parts);
+        }
         pair("Next", next.to_owned(), if task.flag("on") { Ink::Label } else { Ink::Secondary }, &mut y, &mut l.parts);
         pair("When", task.str("whenWords").unwrap_or_default().to_owned(), Ink::Label, &mut y, &mut l.parts);
+        pair("Says", task.str("words").unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" "), Ink::Label, &mut y, &mut l.parts);
         pair("Where", place_words(section, task), Ink::Label, &mut y, &mut l.parts);
         pair("Agent", profile_words(section, task), Ink::Label, &mut y, &mut l.parts);
         let may = task.str("may").and_then(May::named).unwrap_or(May::Ask);
@@ -1053,8 +1067,8 @@ impl TasksPage {
         pair("Limits", format!("{limit}; if the last run still goes: {}", overlap.title().to_lowercase()), Ink::Label, &mut y, &mut l.parts);
         let sleep = if task.flag("catchUp") { "A time missed while asleep runs once at wake" } else { "A time missed while asleep is noted, not run" };
         pair("After Sleep", sleep.to_owned(), Ink::Label, &mut y, &mut l.parts);
-        if let Some(by) = task.str("by").filter(|b| !b.is_empty()) {
-            pair("Made By", format!("A program in {by}: its agent asks first at most"), Ink::Secondary, &mut y, &mut l.parts);
+        if let Some(by) = task.str("by").filter(|b| !b.is_empty() && task.flag("on")) {
+            pair("Made By", format!("{}: its agent asks first at most", capital(&crate::tasks::made_by(by))), Ink::Secondary, &mut y, &mut l.parts);
         }
         y += p(10.);
         if self.deleting {
@@ -1788,8 +1802,12 @@ impl TasksPage {
                         Some(next) => format!("Next {next}"),
                         None => "No more runs".to_owned(),
                     };
-                    let second = format!("{next} · {}", task.str("whenWords").unwrap_or_default());
-                    p.text(Rect { x: tx, y: r.y + p.px(27.), width: room, height: p.px(18.) }, &fit(&second, Style::Message, room, scale), Style::Message, Align::Start, c.tertiary);
+                    // One a program made waits for a person's look.
+                    let (second, tone) = match task.str("by").filter(|b| !b.is_empty() && !on) {
+                        Some(by) => (waiting_words(by), ink(Ink::Blocked, theme)),
+                        None => (format!("{next} · {}", task.str("whenWords").unwrap_or_default()), c.tertiary),
+                    };
+                    p.text(Rect { x: tx, y: r.y + p.px(27.), width: room, height: p.px(18.) }, &fit(&second, Style::Message, room, scale), Style::Message, Align::Start, tone);
                     let knob = Rect { x: r.x + r.width - p.px(44.), y: r.y + (r.height - p.px(20.)) / 2, width: p.px(34.), height: p.px(20.) };
                     let spot = Spot::Switch(*section, id.clone());
                     switch(&mut p, knob, on, lit(&spot), theme);

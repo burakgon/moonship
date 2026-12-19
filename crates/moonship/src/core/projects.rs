@@ -59,7 +59,12 @@ impl Core {
             ["tasks-access"] => Ok(Reply::Text {
                 text: match sys::peer_pid(client).map(|pid| self.owner_of(pid as Pid)) {
                     Some(None) => r#"{"person":true}"#.into(),
-                    Some(Some(terminal)) => format!(r#"{{"terminal":{terminal}}}"#),
+                    // The agent at work there, by the name a person knows it by.
+                    Some(Some(terminal)) => {
+                        let app = self.terminals.get(&terminal).map(|t| facts(terminal, t, &self.layout).app).unwrap_or_default();
+                        let agent = Agent::offered(&app).map_or_else(String::new, |agent| format!(r#","agent":"{}""#, agent.title()));
+                        format!(r#"{{"terminal":{terminal}{agent}}}"#)
+                    }
                     None => r#"{"terminal":0}"#.into(),
                 },
             }),

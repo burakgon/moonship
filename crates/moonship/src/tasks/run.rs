@@ -72,14 +72,65 @@ fn asked_to_stop(task: &str) -> Option<String> {
     Some(why.chars().take(300).collect::<String>()).filter(|w| !w.trim().is_empty()).or(Some("Stopped by you.".into()))
 }
 
+/// Where the clock leaves a token for each run it claimed.
+fn tokens(task: &str) -> Option<std::path::PathBuf> {
+    crate::projects::valid_id(task).then_some(())?;
+    Some(store::folder()?.join(task).join("go"))
+}
+
+/// Leaves a token for one run of the task, at its time and as it comes: the
+/// clock does, under the tasks' lock, as it claims the time. `tasks go`
+/// starts nothing without one, and takes it as it starts, so that a run
+/// comes only of the clock, and of each token once.
+pub fn leave_token(task: &str, slot: i64, how: &str) -> Result<String, String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    let folder = tokens(task).ok_or("This task has no place to run from.")?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(|e| e.to_string())?;
+    let mut bytes = [0u8; 16];
+    crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
+    let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(folder.join(&name)).map_err(|e| e.to_string())?;
+    file.write_all(format!("{slot} {how}").as_bytes()).map_err(|e| e.to_string())?;
+    Ok(name)
+}
+
+/// Takes a token: the time and the way of the run it is for, once.
+fn take_token(task: &str, token: &str) -> Option<(i64, &'static str)> {
+    crate::projects::valid_id(token).then_some(())?;
+    let path = tokens(task)?.join(token);
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::Read::take(std::fs::File::open(&path).ok()?, 64), &mut text).ok()?;
+    std::fs::remove_file(&path).ok()?;
+    let (slot, how) = text.trim().split_once(' ')?;
+    let how = ["clock", "now", "late", "queued"].into_iter().find(|h| *h == how)?;
+    Some((slot.parse().ok()?, how))
+}
+
+/// The tokens left longer ago than `older` that no run took, taken now: the
+/// Moonship that left them stopped before it started their runs. The time
+/// of each.
+pub fn untaken(task: &str, older: Duration) -> Vec<i64> {
+    let Some(folder) = tokens(task) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(&folder) else { return Vec::new() };
+    let mut slots = Vec::new();
+    for entry in entries.flatten().take(100) {
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age >= older);
+        let name = entry.file_name();
+        if old && let Some((slot, _)) = name.to_str().and_then(|token| take_token(task, token)) {
+            slots.push(slot);
+        }
+    }
+    slots
+}
+
 /// Starts a run apart from the calling process: a process that starts the
 /// run and ends at once, so that the run belongs to no Terminal and to no
 /// Core (a chat lets a process below the Keeper do no more than a program
 /// in a Terminal may). The caller collects the first one.
-pub fn start(task: &str, slot: i64, how: &str) -> Result<(), String> {
+pub fn start(task: &str, token: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = std::process::Command::new(exe);
-    command.args(["tasks", "start", task, &slot.to_string(), how]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command.args(["tasks", "start", task, token]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     for name in ["MOONSHIP_TERMINAL", "MOONSHIP_HELPER", "MOONSHIP_CONSULT"] {
         command.env_remove(name);
     }
@@ -89,20 +140,16 @@ pub fn start(task: &str, slot: i64, how: &str) -> Result<(), String> {
 }
 
 /// `tasks start`: starts `tasks go` in a session of its own and ends.
-pub fn hand_on(task: &str, slot: &str, how: &str) -> Result<(), String> {
+pub fn hand_on(task: &str, token: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = std::process::Command::new(exe);
-    command.args(["tasks", "go", task, slot, how]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command.args(["tasks", "go", task, token]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     crate::sys::detached(&mut command).map(drop).map_err(|e| e.to_string())
 }
 
-/// `tasks go`: the run.
-pub fn go(task_id: &str, slot: &str, how: &str) -> Result<(), String> {
-    let slot: i64 = slot.parse().map_err(|_| "A run needs its time.")?;
-    let how = match how {
-        "clock" | "now" | "late" | "queued" => how,
-        _ => return Err("A run comes by the clock, now, late or queued.".into()),
-    };
+/// `tasks go`: the run, of a token the clock left.
+pub fn go(task_id: &str, token: &str) -> Result<(), String> {
+    let (slot, how) = take_token(task_id, token).ok_or("A run starts only as the clock of this computer's Moonship starts it.")?;
     let Some(task) = store::read().find(task_id).cloned() else { return Ok(()) };
     let Some(_lock) = take_lock(&task.id)? else {
         let mut run = Run::new(slot, how, now());

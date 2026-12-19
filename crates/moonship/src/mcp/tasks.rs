@@ -1,6 +1,7 @@
 //! Scheduled tasks for an agent in a Terminal, as `moonship tasks` gives
 //! them: the agent speaks for a program, so a task it makes asks first at
-//! most, has no check, and it changes none a person made.
+//! most, has no check and waits switched off for the person to switch it
+//! on, and it runs, switches or changes none a person made.
 use super::{
     schema::{Args, Field, Tool, Type::*},
     tools::Output,
@@ -23,7 +24,7 @@ pub const TOOLS: &[&Tool] = &[
     },
     &Tool {
         name: "tasks_add",
-        purpose: "Schedule words for an agent in a new workspace of this project, only when the user asked for it. Its agent asks the person before it edits or runs anything.",
+        purpose: "Schedule words for an agent in a new workspace of this project, only when the user asked for it. It waits switched off until the person switches it on in Moonship's Scheduled Tasks page: tell them so. Its agent asks the person before it edits or runs anything.",
         fields: &[
             Field::new("name", Text, "A short name the person will recognise, up to 100 characters."),
             Field::new("when", Text, "once 2026-12-20 09:30, every 30m, every 2h, daily 09:00, weekdays 09:00, weekly mon,fri 09:00, monthly 15 09:00 or cron 0 9 * * 1-5, on this computer's clock."),
@@ -35,14 +36,14 @@ pub const TOOLS: &[&Tool] = &[
     },
     &Tool {
         name: "tasks_run",
-        purpose: "Run a scheduled task now, only when the user asked for it. It runs as its form says, without its check.",
+        purpose: "Run now a scheduled task that a program made and the person switched on, only when the user asked for it. It runs as its form says, without its check.",
         fields: &[ID],
         read_only: false,
     },
     &Tool {
         name: "tasks_pause",
-        purpose: "Switch a scheduled task off, or on again with on set to true.",
-        fields: &[ID, Field::new("on", Boolean, "True switches it on again.").optional()],
+        purpose: "Switch off a scheduled task that a program made. Only the person switches a task on, in Moonship.",
+        fields: &[ID],
         read_only: false,
     },
 ];
@@ -54,7 +55,7 @@ pub fn run(name: &str, a: &Args<'_>) -> Result<Output, String> {
         "tasks_list" => args.push("list".into()),
         "tasks_history" => args.extend(["history".into(), id.into()]),
         "tasks_run" => args.extend(["run".into(), id.into()]),
-        "tasks_pause" => args.extend([if a.flag("on", false) { "resume" } else { "pause" }.into(), id.into()]),
+        "tasks_pause" => args.extend(["pause".into(), id.into()]),
         "tasks_add" => {
             let folder = std::env::current_dir().map_err(|e| e.to_string())?.to_str().ok_or("Use a UTF-8 project folder")?.to_owned();
             args.extend(["add".into(), a.text("name").into(), "--when".into(), a.text("when").into(), "--words".into(), a.text("words").into(), "--project".into(), folder]);

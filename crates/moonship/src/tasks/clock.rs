@@ -23,6 +23,8 @@ pub const GRACE: i64 = 10 * 60;
 const SETTLE: Duration = Duration::from_secs(30);
 /// How often it looks at every task, the file changed or not.
 const LOOK: Duration = Duration::from_secs(10);
+/// How long a token waits for its run before it counts as missed.
+const UNTAKEN: Duration = Duration::from_secs(120);
 /// The most missed times counted one by one.
 const COUNTED: usize = 1000;
 
@@ -124,6 +126,13 @@ impl Clock {
             settle_lost(&task, now);
         }
         self.running = running.clone();
+        // A time claimed whose run never took its token: the Moonship
+        // that claimed it stopped first.
+        for task in &book.tasks {
+            for slot in super::run::untaken(&task.id, UNTAKEN) {
+                fold(&task.id, slot, now, End::Missed, "Moonship stopped before it could start this run.", 1);
+            }
+        }
         let wanted = book.tasks.iter().any(|t| {
             let mut copy = t.clone();
             !due(&mut copy, &Local, now, running.contains(&t.id)).is_empty()
@@ -142,11 +151,16 @@ impl Clock {
         if acts.is_empty() || locked.save().is_err() {
             return;
         }
+        // Each run claimed gets its token while the lock is held.
+        let tokens: Vec<Option<Result<String, String>>> = acts.iter().map(|(task, act)| match act {
+            Act::Start { slot, how } => Some(super::run::leave_token(&task.id, *slot, how)),
+            _ => None,
+        }).collect();
         drop(locked);
-        for (task, act) in acts {
+        for ((task, act), token) in acts.into_iter().zip(tokens) {
             match act {
                 Act::Start { slot, how } => {
-                    if let Err(why) = super::run::start(&task.id, slot, how) {
+                    if let Err(why) = token.unwrap_or_else(|| Err("It had no token.".into())).and_then(|token| super::run::start(&task.id, &token)) {
                         let mut run = Run::new(slot, how, now);
                         (run.end, run.why, run.ended) = (End::Failed, why, now);
                         let _ = store::note(&task.id, &run);
