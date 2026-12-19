@@ -121,6 +121,8 @@ enum Action {
     RemoveNote(u16),
     /// The note just deleted comes back.
     UndoNote,
+    /// The lines of a large file are counted again.
+    CountAgain,
     SaveNote,
     CancelNote,
     NoteBody,
@@ -1129,6 +1131,8 @@ impl Files {
             Note(at) => self.edit_note(usize::from(at)),
             RemoveNote(at) => self.remove_note(usize::from(at)),
             UndoNote => self.undelete_note(),
+            // Of a large file's head: taken there.
+            CountAgain => {}
             SaveNote => self.save_note(),
             CancelNote => self.leave_note(),
             NoteBody => {}

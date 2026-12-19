@@ -418,7 +418,7 @@ fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
     let read = |from: u64| act(&repo, Act::Read { path: "big.log".into(), from, most: 4096 });
     let Ok(Answer::Piece(first)) = read(0) else { panic!() };
     assert_eq!((first.data.len(), first.info.size), (4096, 18_000));
-    let Ok(Answer::Lines(lines)) = act(&repo, Act::Lines { path: "big.log".into() }) else { panic!() };
+    let Ok(Answer::Lines(lines)) = act(&repo, Act::Lines { path: "big.log".into(), from: Mark { at: 0, line: 0, start: true } }) else { panic!() };
     assert_eq!((lines.count, lines.info.stamp), (1001, first.info.stamp));
     // Shorter now: a piece past its end is empty, and its stamp is new.
     repo.save("big.log", "short\n");
@@ -429,7 +429,7 @@ fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
     // Gone: every call says so, and nothing else.
     fs::remove_file(repo.0.join("big.log")).unwrap();
     assert_eq!(read(0), Err(Issue::Gone));
-    assert_eq!(act(&repo, Act::Lines { path: "big.log".into() }), Err(Issue::Gone));
+    assert_eq!(act(&repo, Act::Lines { path: "big.log".into(), from: Mark { at: 0, line: 0, start: true } }), Err(Issue::Gone));
     assert_eq!(act(&repo, Act::Find { path: "big.log".into(), query: "a".into(), from: 0, most: 10 }), Err(Issue::Gone));
 }
 

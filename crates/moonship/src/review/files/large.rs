@@ -8,9 +8,29 @@
 //! one, and from any mark it lays out the same rows.
 use super::{Info, Issue, Result};
 use crate::wire::{Reader, Writer};
+use std::cell::RefCell;
 use std::fs::File;
 use std::os::unix::fs::FileExt;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::{Duration, Instant};
+
+thread_local! {
+    /// What stops a scan on this thread once a newer one is wanted: given
+    /// by a window that reads its own computer's files on the thread.
+    static STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Does `f` on this thread with scans stopped once `stop` is set.
+pub fn stopping<T>(stop: Arc<AtomicBool>, f: impl FnOnce() -> T) -> T {
+    STOP.with(|s| *s.borrow_mut() = Some(stop));
+    let out = f();
+    STOP.with(|s| *s.borrow_mut() = None);
+    out
+}
+
+fn stopped() -> bool {
+    STOP.with(|s| s.borrow().as_ref().is_some_and(|stop| stop.load(Ordering::Relaxed)))
+}
 
 /// The largest file read this way.
 pub const MOST_SIZE: u64 = 2 << 30;
@@ -69,24 +89,47 @@ fn read(file: &File, at: u64, buffer: &mut [u8]) -> Result<usize> {
     Ok(got)
 }
 
-/// The lines of `file`, as `info` says it is.
-pub fn lines(file: &File, info: Info) -> Result<Lines> {
-    lines_within(file, info, LINES_TIME)
+/// The lines of `file`, as `info` says it is, from mark `from`: its start,
+/// or the last mark of a file that only grew since. From a mark, the marks
+/// after it are those a count from the start finds.
+pub fn lines(file: &File, info: Info, from: Mark) -> Result<Lines> {
+    lines_within(file, info, from, LINES_TIME)
 }
 
-fn lines_within(file: &File, info: Info, time: Duration) -> Result<Lines> {
+/// Whether `from` can be a mark of `file`: where a line starts, or within
+/// one at the start of a character.
+fn a_mark(file: &File, info: &Info, from: Mark) -> Result<bool> {
+    if from.at == 0 {
+        return Ok(from.line == 0 && from.start);
+    }
+    if from.at >= info.size {
+        return Ok(false);
+    }
+    let mut two = [0u8; 2];
+    let got = read(file, from.at - 1, &mut two)?;
+    Ok(got == 2 && (two[0] == b'\n') == from.start && two[1] & 0xc0 != 0x80)
+}
+
+fn lines_within(file: &File, info: Info, from: Mark, time: Duration) -> Result<Lines> {
     if info.size > MOST_SIZE {
         return Err(Issue::Large);
     }
+    // Not a mark of this file as it is: it is another than it was.
+    if !a_mark(file, &info, from)? {
+        return Err(Issue::Changed);
+    }
     let began = Instant::now();
-    let mut marks = vec![Mark { at: 0, line: 0, start: true }];
-    let (mut line, mut last) = (0u64, 0u64);
-    let mut next_mid = SPAN;
+    let mut marks = vec![from];
+    let (mut line, mut last) = (from.line, from.at);
+    let mut next_mid = from.at + SPAN;
     let mut buffer = vec![0u8; CHUNK];
-    let mut base = 0u64;
+    let mut base = from.at;
     while base < info.size {
         if began.elapsed() > time {
             return Err(Issue::Slow);
+        }
+        if stopped() {
+            return Err(Issue::Changed);
         }
         let got = read(file, base, &mut buffer[..CHUNK.min((info.size - base) as usize)])?;
         if got == 0 {
@@ -149,7 +192,7 @@ fn find_within(file: &File, info: Info, query: &str, from: u64, most: u32, time:
     // Matches never overlap, also across chunks.
     let mut after = base;
     while base < info.size {
-        if began.elapsed() > time {
+        if began.elapsed() > time || stopped() {
             return Ok(Found { info, hits, reached: base, done: false });
         }
         let want = (CHUNK + q.len() - 1).min((info.size - base) as usize);
@@ -192,8 +235,8 @@ impl Lines {
         }
     }
     /// What a Core sent, if it holds together: marks in order, within the
-    /// file, the first at its start.
-    pub(super) fn read(r: &mut Reader<'_>, info: Info) -> Option<Lines> {
+    /// file, the first the one asked from.
+    pub(super) fn read(r: &mut Reader<'_>, info: Info, from: Mark) -> Option<Lines> {
         let count = r.u64()?;
         let n = r.u32()? as usize;
         if n == 0 || n > MOST_MARKS || n > r.0.len() / 20 || info.size > MOST_SIZE {
@@ -207,7 +250,7 @@ impl Lines {
                 _ => return None,
             } };
             let fits = match marks.last() {
-                None => m == Mark { at: 0, line: 0, start: true },
+                None => m == from,
                 Some(p) => m.at > p.at && m.at < info.size && m.line >= p.line && m.line < count && (m.line > p.line || !m.start),
             };
             if !fits {
@@ -273,7 +316,8 @@ mod tests {
         text.push_str("last");
         std::fs::write(&path, &text).unwrap();
         let file = File::open(&path).unwrap();
-        let lines = lines(&file, info(&file)).unwrap();
+        let start = Mark { at: 0, line: 0, start: true };
+        let lines = lines(&file, info(&file), start).unwrap();
         assert_eq!(lines.count, text.split('\n').count() as u64);
         for w in lines.marks.windows(2) {
             assert!(w[1].at - w[0].at >= SPAN && w[1].at - w[0].at < 2 * SPAN + 8, "{w:?}");
@@ -289,14 +333,22 @@ mod tests {
         lines.write(w.tag(0));
         let bytes = w.finish();
         // After the length and tag a writer puts first.
-        assert_eq!(Lines::read(&mut Reader(&bytes[5..]), info(&file)), Some(lines.clone()));
+        assert_eq!(Lines::read(&mut Reader(&bytes[5..]), info(&file), start), Some(lines.clone()));
         // Rubbish, and marks out of order, are refused.
-        assert_eq!(Lines::read(&mut Reader(&bytes[5..bytes.len() / 2]), info(&file)), None);
+        assert_eq!(Lines::read(&mut Reader(&bytes[5..bytes.len() / 2]), info(&file), start), None);
         let mut swapped = lines.clone();
         swapped.marks.swap(1, 2);
         let mut w = Writer::default();
         swapped.write(w.tag(0));
-        assert_eq!(Lines::read(&mut Reader(&w.finish()[5..]), info(&file)), None);
+        assert_eq!(Lines::read(&mut Reader(&w.finish()[5..]), info(&file), start), None);
+        // From any mark, the marks after it are those counted from the start.
+        for from in [lines.marks[3], *lines.marks.iter().rfind(|m| !m.start).unwrap(), *lines.marks.last().unwrap()] {
+            let on = super::lines(&file, info(&file), from).unwrap();
+            assert_eq!((on.count, on.marks.as_slice()), (lines.count, &lines.marks[lines.marks.iter().position(|m| *m == from).unwrap()..]));
+        }
+        // A mark that is not one of this file says the file is another.
+        let wrong = Mark { at: lines.marks[3].at + 1, ..lines.marks[3] };
+        assert_eq!(super::lines(&file, info(&file), wrong), Err(Issue::Changed));
 
         // A word is found in each chunk and across chunks, of either case.
         let found = find(&file, info(&file), "OF THE log\nline 19999", 0, FIND_MOST).unwrap();
@@ -311,7 +363,7 @@ mod tests {
         assert!(later.hits[0] > some.hits[6] && rest.hits[0] > later.hits[9_999]);
         let slow = find_within(&file, info(&file), "nowhere", 0, FIND_MOST, Duration::ZERO).unwrap();
         assert!(!slow.done && slow.hits.is_empty());
-        assert_eq!(lines_within(&file, info(&file), Duration::ZERO).map(|_| ()), Err(Issue::Slow));
+        assert_eq!(lines_within(&file, info(&file), start, Duration::ZERO).map(|_| ()), Err(Issue::Slow));
 
         // The file shrinks under the window: what was told stays as it was,
         // and the file says what it is now.
@@ -322,7 +374,7 @@ mod tests {
         f.write_all(b"one\ntwo").unwrap();
         let file = File::open(&path).unwrap();
         assert_ne!(info(&file).stamp, before.stamp);
-        assert_eq!(super::lines(&file, info(&file)).unwrap().count, 2);
+        assert_eq!(super::lines(&file, info(&file), start).unwrap().count, 2);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

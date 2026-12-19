@@ -151,8 +151,9 @@ pub enum Act {
     Base { path: String },
     /// Who wrote line `line` (from 1); of `text` where it is not saved.
     Blame { path: String, line: u32, text: Option<String> },
-    /// Where the lines of a file too large to edit are.
-    Lines { path: String },
+    /// Where the lines of a file too large to edit are, counted from a
+    /// mark told before: its start, or the last mark of a file that grew.
+    Lines { path: String, from: super::Mark },
     /// Where `query` is in such a file from byte `from`, `most` at most.
     Find { path: String, query: String, from: u64, most: u32 },
 }
@@ -197,6 +198,9 @@ pub struct Info {
     pub size: u64,
     pub modified: u64,
     pub stamp: Key,
+    /// Which file it is, whatever its size and time: its device and inode
+    /// (0: not told), so that a file that only grew is told from another.
+    pub file: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,8 +291,11 @@ impl Act {
             Act::Folder { path, hidden } => {
                 w.str(path).u32(u32::from(*hidden));
             }
-            Act::Open { path } | Act::Look { path } | Act::Duplicate { path } | Act::Trash { path } | Act::Base { path } | Act::Lines { path } => {
+            Act::Open { path } | Act::Look { path } | Act::Duplicate { path } | Act::Trash { path } | Act::Base { path } => {
                 w.str(path);
+            }
+            Act::Lines { path, from } => {
+                w.str(path).u64(from.at).u64(from.line).u32(u32::from(from.start));
             }
             Act::Find { path, query, from, most } => {
                 w.str(path).str(query).u64(*from).u32(*most);
@@ -344,7 +351,7 @@ impl Act {
                 let text = r.str().filter(|t| valid_text(t))?;
                 Act::Blame { path, line, text: some.then_some(text) }
             }
-            13 => Act::Lines { path: path(r)? },
+            13 => Act::Lines { path: path(r)?, from: super::Mark { at: r.u64()?, line: r.u64()?, start: flag(r)? } },
             14 => Act::Find {
                 path: path(r)?,
                 query: r.str().filter(|q| !q.is_empty() && q.len() <= super::FIND_LONGEST)?,
@@ -358,17 +365,19 @@ impl Act {
 
 impl Info {
     fn write(&self, w: &mut Writer) {
-        w.u32(self.kind.number()).u64(self.size).u64(self.modified).bytes(&self.stamp);
+        w.u32(self.kind.number()).u64(self.size).u64(self.modified).bytes(&self.stamp).u64(self.file);
     }
     fn read(r: &mut Reader<'_>) -> Option<Info> {
-        Some(Info { kind: Kind::from(r.u32()?)?, size: r.u64()?, modified: r.u64()?, stamp: r.bytes()?.try_into().ok()? })
+        Some(Info { kind: Kind::from(r.u32()?)?, size: r.u64()?, modified: r.u64()?, stamp: r.bytes()?.try_into().ok()?, file: r.u64()? })
     }
     pub(super) fn of(meta: &fs::Metadata) -> Info {
         let mut bytes = Vec::with_capacity(64);
         for v in [meta.dev(), meta.ino(), meta.len(), meta.mtime() as u64, meta.mtime_nsec() as u64, u64::from(meta.mode()), meta.nlink()] {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
-        Info { kind: Kind::of(meta.file_type()), size: meta.len(), modified: meta.mtime().max(0) as u64, stamp: sys::sha256(&bytes) }
+        let which = sys::sha256(&[meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat());
+        let file = u64::from_le_bytes(which[..8].try_into().unwrap_or_default()) | 1;
+        Info { kind: Kind::of(meta.file_type()), size: meta.len(), modified: meta.mtime().max(0) as u64, stamp: sys::sha256(&bytes), file }
     }
 }
 
@@ -493,9 +502,9 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
             let text = r.str().filter(|t| valid_text(t))?;
             Answer::Base(some.then_some(text))
         }
-        (11, Act::Lines { .. }) => {
+        (11, Act::Lines { from, .. }) => {
             let info = Info::read(r)?;
-            Answer::Lines(Lines::read(r, info)?)
+            Answer::Lines(Lines::read(r, info, *from)?)
         }
         (12, Act::Find { from, most, .. }) => {
             let info = Info::read(r)?;
@@ -770,7 +779,7 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
             data.truncate(got);
             Ok(Answer::Piece(Piece { info: Info::of(&meta), from: *from, data }))
         }
-        Act::Lines { path } | Act::Find { path, .. } => {
+        Act::Lines { path, .. } | Act::Find { path, .. } => {
             let (dir, base) = parent(root, path, false)?;
             let file = document::read(&dir, base).map_err(|e| missing(&e))?;
             let meta = file.metadata()?;
@@ -780,7 +789,8 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
             let info = Info::of(&meta);
             match act {
                 Act::Find { query, from, most, .. } => super::large::find(&file, info, query, *from, *most).map(Answer::Found),
-                _ => super::large::lines(&file, info).map(Answer::Lines),
+                Act::Lines { from, .. } => super::large::lines(&file, info, *from).map(Answer::Lines),
+                _ => Err(Issue::Unknown),
             }
         }
         Act::Make { path, folder } => {

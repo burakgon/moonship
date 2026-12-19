@@ -12,7 +12,7 @@ use std::path::Path;
 mod large;
 mod manage;
 mod protocol;
-pub use large::{FIND_LONGEST, FIND_MOST, Found, Lines, MOST_SIZE};
+pub use large::{FIND_LONGEST, FIND_MOST, Found, Lines, MOST_SIZE, Mark, stopping};
 pub use manage::{Act, Blame, Info, Kind, Lazy, PIECE, Piece, wide};
 pub use protocol::{Call, REQUEST_LIMIT, run, serve};
 #[cfg(test)]
