@@ -74,11 +74,13 @@ internal fun Queue(room: ChatRoom) {
                 QueueButton(t(if (cards) R.string.queue_resume else R.string.chat_send_waiting), "chat-go", strong = true) { room.go() }
             }
         }
-        val shown = if (all || waiting.size <= 3) waiting else waiting.take(3)
+        // Three stand; on a phone held sideways one, so that the conversation keeps a few lines over them.
+        val most = if (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480) 1 else 3
+        val shown = if (all || waiting.size <= most) waiting else waiting.take(most)
         for ((place, item) in shown.withIndex()) Card(room, item, place, waiting.size, cards)
-        if (waiting.size > 3 || cards && waiting.size > 1 && chat.held == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (waiting.size > 3) QueueButton(if (all) t(R.string.queue_fewer)
-                else pluralStringResource(R.plurals.queue_more, waiting.size - 3, waiting.size - 3), "queue-all") { all = !all }
+        if (waiting.size > most || cards && waiting.size > 1 && chat.held == null) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (waiting.size > most) QueueButton(if (all) t(R.string.queue_fewer)
+                else pluralStringResource(R.plurals.queue_more, waiting.size - most, waiting.size - most), "queue-all") { all = !all }
             Spacer(Modifier.weight(1f))
             if (cards && waiting.size > 1 && chat.held == null) QueueButton(t(R.string.queue_send_all), "queue-send-all") {
                 for (item in waiting) room.now(item.id)
