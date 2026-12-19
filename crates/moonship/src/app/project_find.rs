@@ -14,6 +14,7 @@ use super::{
     connection::Connection,
     glyphs::Style,
     icons::Icon,
+    place_keys,
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::TextField,
@@ -461,7 +462,6 @@ impl ProjectFind {
     }
 
     fn key(&mut self, view: View, key: &window::Key, form: &Form, scale: f64) -> Outcome {
-        let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
         let rows: Vec<Row> = form.rows.iter().map(|(row, _)| *row).collect();
         let lines: Vec<(usize, usize)> = rows.iter().filter_map(|row| if let Row::Line(f, l) = row { Some((*f, *l)) } else { None }).collect();
         let chosen = self.chosen(&rows);
@@ -472,36 +472,36 @@ impl ProjectFind {
             field.edit_key(view, key);
             return Outcome::Stay;
         }
-        let option_command = modifiers::OPTION | modifiers::COMMAND;
-        match key.code {
-            0x35 => return Outcome::Close,
+        // What the key means here, as the table of each place's keys says:
+        // ⌥⌘C and ⌥⌘W as VS Code has them.
+        match place_keys::place("find-in-project").and_then(|here| here.act(key, |_| true)) {
+            Some("close") => return Outcome::Close,
             // Tab goes between the words and the pattern of files.
-            0x30 if held & !modifiers::SHIFT == 0 => {
+            Some("files") => {
                 self.in_files = !self.in_files;
                 return Outcome::Stay;
             }
-            0x24 | 0x4c if !key.repeat => {
-                return match chosen {
-                    Some((f, l)) => self.opened(f, l, held & modifiers::COMMAND != 0),
+            Some(act @ ("open" | "editor")) => {
+                return match chosen.filter(|_| !key.repeat) {
+                    Some((f, l)) => self.opened(f, l, act == "editor"),
                     None => Outcome::Stay,
                 };
             }
-            0x7e | 0x7d if held == 0 => {
+            Some("step") => {
                 let to = if key.code == 0x7e { place.saturating_sub(1) } else { (place + 1).min(lines.len().saturating_sub(1)) };
                 self.at = lines.get(to).copied();
                 return Outcome::Stay;
             }
-            0x74 | 0x79 => {
+            Some("page") => {
                 let to = if key.code == 0x74 { place.saturating_sub(page) } else { (place + page).min(lines.len().saturating_sub(1)) };
                 self.at = lines.get(to).copied();
                 return Outcome::Stay;
             }
-            // ⌥⌘C and ⌥⌘W, as VS Code has them.
-            0x08 if held == option_command => {
+            Some("case") => {
                 self.case = !self.case;
                 return Outcome::Stay;
             }
-            0x0d if held == option_command => {
+            Some("word") => {
                 self.word = !self.word;
                 return Outcome::Stay;
             }
