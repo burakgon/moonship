@@ -453,10 +453,11 @@ internal class PhonesTwoTest : ProjectClient() {
             waitFor("the tasks", 30_000) { (host.schedule.tasks?.size ?: 0) >= 4 }
             Thread.sleep(1_200)
         }
-        fun task(name: String) {
+        fun task(name: String, ran: Boolean = true) {
             val id = ui.runOnUiThread { host.schedule.tasks!!.first { it.optString("name") == name }.optString("id") }
             ui.runOnUiThread { fleet.open(TaskPage(host, id)) }
-            waitFor("its history", 30_000) { host.schedule.histories[id]?.isNotEmpty() == true }
+            if (ran) waitFor("its history", 30_000) { host.schedule.histories[id]?.isNotEmpty() == true }
+            else waitFor("its history read", 30_000) { host.schedule.histories.containsKey(id) }
             Thread.sleep(1_200)
         }
         fun issues(): IssueProject {
@@ -548,7 +549,7 @@ internal class PhonesTwoTest : ProjectClient() {
         task("Monthly changelog")
         shot("task-paused")
         ui.runOnUiThread { fleet.back() }
-        task("Rerun the flaky tests")
+        task("Rerun the flaky tests", ran = false)
         shot("task-program")
         ui.runOnUiThread { fleet.back() }
         ui.runOnUiThread { fleet.back() }
