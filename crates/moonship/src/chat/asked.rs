@@ -23,6 +23,14 @@ pub fn ours(what: &str) -> bool {
     ASKED.contains(&what)
 }
 
+/// Whether one of them is asked of the agent's program itself, which may
+/// start it, rather than read from its files here or from what the chat
+/// knows (as `ask` answers each).
+pub fn of_the_agent(request: &J) -> bool {
+    let at = request.str("at").unwrap_or_default();
+    !matches!((request.str("do").unwrap_or_default(), at), ("look", "memory" | "rules" | "agents" | "review" | "status") | ("remember" | "forget" | "new-agent", _))
+}
+
 /// A look at files under way: its key, whether its answer is kept, what it
 /// will answer, and when it is given up.
 type Job = (String, bool, Receiver<Result<J, String>>, Instant);

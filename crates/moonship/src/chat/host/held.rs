@@ -21,6 +21,9 @@
 //! the chat (which it does not take back for), holds a new one then.
 //! Where nothing tells, the chat says so once for that return, and goes on
 //! at no reset; an answer that comes later still takes the conversation up.
+//! Where the chat's agent still works in the conversation before, it goes
+//! on in the other once it is quiet, and what is sent meanwhile waits for
+//! that.
 
 use super::*;
 use crate::chat::drive::{Recorder, Said};
@@ -61,10 +64,15 @@ enum Holds {
     Earlier,
 }
 
-/// A return whose answer is awaited.
+/// A return whose answer is awaited, or whose conversation the chat goes
+/// on in once it is quiet.
 #[derive(Debug)]
 pub(super) struct Holding {
-    heard: mpsc::Receiver<Held>,
+    /// The Core's answer, while its thread still asks.
+    heard: Option<mpsc::Receiver<Held>>,
+    /// The conversation the Terminal held, which the chat's agent was too
+    /// busy to go on in yet.
+    then: Option<String>,
     /// How the agent names itself where it tells.
     agent: &'static str,
     /// The agent's own record of what its program held, the last read.
@@ -129,6 +137,8 @@ pub const BEGAN: &str = "A new conversation began in the Terminal.";
 pub const UNTOLD: &str = "This agent does not say which conversation its Terminal holds: the chat shows the one it knew.";
 /// Where the Core is of before 0.29, as for the minute of an update.
 pub const EARLIER: &str = "This computer's Moonship is still an earlier version: the chat cannot tell which conversation its Terminal holds until Moonship restarts.";
+/// Where the chat could not go on in the one the Terminal held.
+const NOT_TAKEN: &str = "The Terminal began another conversation, and the chat could not go on in it: it shows the one it knew.";
 
 /// How long each question to the Core may take.
 const ASKED: Duration = Duration::from_secs(2);
@@ -281,72 +291,92 @@ impl Host {
         self.late = None;
         let knew = self.talk.head.str("session").unwrap_or_default().to_owned();
         let ended = std::mem::take(&mut self.ended_front);
+        let mut holding = Holding { heard: None, then: None, agent: "", said, knew, ended };
         let (Some(agent), Some(terminal)) = (self.driver.tells(), terminal()) else {
-            let holds = decide(Held::Unheard, "", ended, said.as_ref(), &knew);
-            self.held(holds, &knew);
+            self.held(Held::Unheard, holding);
             return;
         };
+        holding.agent = agent;
         let folder = self.talk.head.str("folder").unwrap_or_default().to_owned();
         let mark = mark();
         let mark = if self.show.mark(&self.talk.chat, &folder, mark) { mark } else { 0 };
         let (tell, heard) = mpsc::channel();
-        let asked = std::thread::Builder::new().name("chat-held".into()).spawn(move || watch(terminal, pid, mark, &tell));
-        match asked {
-            Ok(_) => self.holding = Some(Holding { heard, agent, said, knew, ended }),
-            Err(_) => {
-                let holds = decide(Held::Unheard, agent, ended, said.as_ref(), &knew);
-                self.held(holds, &knew);
+        match std::thread::Builder::new().name("chat-held".into()).spawn(move || watch(terminal, pid, mark, &tell)) {
+            Ok(_) => {
+                holding.heard = Some(heard);
+                self.holding = Some(holding);
             }
+            Err(_) => self.held(Held::Unheard, holding),
         }
     }
 
-    /// Looked at from the loop: what the Core told, once it did; and an
-    /// answer that came late, once the chat is quiet.
+    /// Looked at from the loop: what the Core told, once it did; then, once
+    /// the chat is quiet, an answer that came late, and the conversation to
+    /// go on in.
     pub(super) fn held_heard(&mut self) {
-        if let Some(holding) = &self.holding {
-            let held = match holding.heard.try_recv() {
+        if let Some(heard) = self.holding.as_ref().and_then(|holding| holding.heard.as_ref()) {
+            let held = match heard.try_recv() {
                 Ok(held) => held,
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(mpsc::TryRecvError::Disconnected) => Held::Unheard,
             };
-            let Some(holding) = self.holding.take() else { return };
-            let unheard = matches!(held, Held::Unheard);
-            let holds = decide(held, holding.agent, holding.ended, holding.said.as_ref(), &holding.knew);
-            self.held(holds, &holding.knew);
-            if unheard {
-                self.late = Some(holding);
+            let Some(mut holding) = self.holding.take() else { return };
+            // Its thread asks on only after Unheard.
+            if !matches!(held, Held::Unheard) {
+                holding.heard = None;
+            }
+            self.held(held, holding);
+        } else {
+            self.held_later();
+        }
+        // What is sent waits while the chat is to go on in another.
+        self.talk.taking_up(self.late.as_ref().is_some_and(|late| late.then.is_some()));
+    }
+
+    /// Once the chat is quiet and still in the one it knew: an answer that
+    /// came late, and the conversation to go on in.
+    fn held_later(&mut self) {
+        let quiet = self.front.is_none() && self.going.is_none() && self.reading.is_none() && !self.talk.working() && !self.driver.busy();
+        let Some(late) = self.late.as_mut().filter(|_| quiet) else { return };
+        if let Some(heard) = &late.heard {
+            match heard.try_recv() {
+                Ok(held) => {
+                    late.heard = None;
+                    if let Holds::Another(session) = decide(held, late.agent, late.ended, late.said.as_ref(), &late.knew) {
+                        late.then = Some(session);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => late.heard = None,
+            }
+        }
+        let Some(session) = late.then.take() else {
+            if late.heard.is_none() {
+                self.late = None;
             }
             return;
-        }
-        let quiet = self.front.is_none() && self.going.is_none() && self.reading.is_none() && !self.talk.working();
-        let Some(late) = self.late.as_ref().filter(|_| quiet) else { return };
-        let held = match late.heard.try_recv() {
-            Ok(held) => held,
-            Err(mpsc::TryRecvError::Empty) => return,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.late = None;
-                return;
-            }
         };
-        let Some(late) = self.late.take() else { return };
+        let Some(mut late) = self.late.take() else { return };
         // The chat went on in another meanwhile: that is the person's.
         if self.talk.head.str("session").unwrap_or_default() != late.knew {
             return;
         }
-        if let Holds::Another(session) = decide(held, late.agent, late.ended, late.said.as_ref(), &late.knew) {
-            self.held(Holds::Another(session), &late.knew);
+        if self.take_up(session, &mut late) {
+            self.settle();
+            self.read_back(None);
         }
     }
 
-    /// The Terminal held what `holds` says, the chat having known `knew`:
-    /// the chat goes on in it, or says that it cannot tell; then what was
-    /// said there is read.
-    fn held(&mut self, holds: Holds, knew: &str) {
+    /// The Terminal held what the Core told as `held`: the chat goes on in
+    /// that conversation, now or once its agent is quiet, or says that it
+    /// cannot tell; then what was said there is read.
+    fn held(&mut self, held: Held, mut holding: Holding) {
+        let holds = decide(held, holding.agent, holding.ended, holding.said.as_ref(), &holding.knew);
         let mut after = self.talk.last_key();
         match holds {
             Holds::Same => {}
             // Nothing was the chat's yet: there is nothing to tell apart.
-            Holds::Untold | Holds::Earlier if knew.is_empty() => {}
+            Holds::Untold | Holds::Earlier if holding.knew.is_empty() => {}
             Holds::Untold => self.untold(UNTOLD, None),
             Holds::Earlier => {
                 if !self.earlier_told {
@@ -356,22 +386,41 @@ impl Host {
                     self.talk.going_untold();
                 }
             }
-            Holds::Another(session) => match self.driver.take_up(&session) {
-                Ok(()) => {
-                    // A conversation of the chat's own begun there is no other.
-                    if !knew.is_empty() {
-                        let named = if session.is_empty() { crate::chat::journal_id() } else { session };
-                        let id = format!("note-{}", named.chars().take(8).collect::<String>());
-                        let note = J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", BEGAN);
-                        self.talk.apply(crate::chat::drive::Event::Set(note), self.driver.as_mut());
-                    }
+            Holds::Another(session) => {
+                if self.take_up(session, &mut holding) {
                     after = None;
                 }
-                Err(_) => self.untold(UNTOLD, None),
-            },
+            }
         }
         self.settle();
         self.read_back(after);
+        if holding.heard.is_some() || holding.then.is_some() {
+            self.late = Some(holding);
+        }
+    }
+
+    /// Goes on in `session`, which the Terminal held, under the note that
+    /// says so: now, or, while the chat's agent still works in the one
+    /// before, once it is quiet. Whether it did now.
+    fn take_up(&mut self, session: String, holding: &mut Holding) -> bool {
+        if self.talk.working() || self.driver.busy() {
+            holding.then = Some(session);
+            self.talk.taking_up(true);
+            return false;
+        }
+        self.talk.taking_up(false);
+        if self.driver.take_up(&session).is_err() {
+            self.untold(NOT_TAKEN, None);
+            return false;
+        }
+        // A conversation of the chat's own begun there is no other.
+        if !holding.knew.is_empty() {
+            let named = if session.is_empty() { crate::chat::journal_id() } else { session };
+            let id = format!("note-{}", named.chars().take(8).collect::<String>());
+            let note = J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", BEGAN);
+            self.talk.apply(crate::chat::drive::Event::Set(note), self.driver.as_mut());
+        }
+        true
     }
 
     /// Which conversation the Terminal held cannot be told: said in one

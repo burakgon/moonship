@@ -160,6 +160,9 @@ pub struct Talk {
     gated: Option<J>,
     /// Whether it goes on when its plan starts anew.
     going: going_on::GoingOn,
+    /// parity: whether messages wait for the chat to go on in the
+    /// conversation its Terminal form held.
+    taking_up: bool,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -291,6 +294,7 @@ impl Talk {
             gate: false,
             gated: None,
             going: going_on::GoingOn::default(),
+            taking_up: false,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -461,9 +465,27 @@ impl Talk {
     }
 
     /// Messages wait while the agent's own program has the conversation,
-    /// unless it shares it with this one's: what is said here is there.
-    fn holds(&self, driver: &dyn Driver) -> bool {
-        self.in_terminal() && !driver.keeps()
+    /// whichever agent it is: it may hold another by the time the chat is
+    /// back (parity). And while the chat waits to go on in that one.
+    fn holds(&self) -> bool {
+        self.in_terminal() || self.taking_up
+    }
+
+    /// Why waiting messages wait, where only the form holds them.
+    fn held_by_form(&self) -> Option<&'static str> {
+        if self.in_terminal() {
+            Some("They go once the chat is back from the Terminal.")
+        } else if self.taking_up {
+            Some("They go once the chat goes on in the conversation the Terminal began.")
+        } else {
+            None
+        }
+    }
+
+    /// Messages wait for the chat to go on in the conversation its
+    /// Terminal form held, while its agent finishes in the one before.
+    pub fn taking_up(&mut self, on: bool) {
+        self.taking_up = on;
     }
 
     /// Whether a turn runs.
@@ -854,7 +876,7 @@ impl Talk {
     /// Whether a waiting message would go now: none goes, and nothing
     /// holds the queue. The files are kept first.
     pub fn next_goes(&self, driver: &dyn Driver) -> bool {
-        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds(driver) && !driver.blocked() && !self.queue().is_empty()
+        self.running.is_none() && self.gated.is_none() && self.held.is_none() && !self.holds() && !driver.blocked() && !self.queue().is_empty()
     }
 
     /// The files are kept: the message that waited for them goes, sent or
@@ -1130,8 +1152,8 @@ impl Talk {
         let waiting = !queue.is_empty();
         state.set("queue", J::Arr(queue.into_iter().map(J::Str).collect()));
         // Held is told only while something waits to go.
-        if let Some(held) = self.held.as_ref().filter(|_| waiting) {
-            state.set("held", held.as_str());
+        if let Some(held) = self.held.as_deref().or_else(|| self.held_by_form()).filter(|_| waiting) {
+            state.set("held", held);
         }
         let mut can = self.told.arr("can").to_vec();
         if self.in_terminal() {
@@ -1359,6 +1381,9 @@ impl Talk {
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                // Nor is the chat's own program asked, which would start a
+                // second beside it (parity): what is read from files is.
+                what if super::asked::ours(what) && self.in_terminal() && super::asked::of_the_agent(request) => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 // What the chat's panels ask (0.29): later by its key, or now.
                 what if super::asked::ours(what) => {
                     if self.later.waits(&key) {
@@ -1427,17 +1452,17 @@ impl Talk {
         // The chat's own "continue" at its plan's reset is no person's.
         if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() {
             self.held = None;
-            if self.running.is_none() && waiting && !self.holds(driver) {
+            if self.running.is_none() && waiting && !self.holds() {
                 item.set("state", "waiting");
                 self.put(item);
                 self.next(driver);
                 return Ok(J::obj().with("id", id));
             }
         }
-        let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        let steer = self.running.is_some() && when == "now" && !self.holds() && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
-        } else if self.running.is_some() || self.gated.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
+        } else if self.running.is_some() || self.gated.is_some() || self.holds() || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
             // A message changed out of the queue goes back to its place.
             if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
@@ -1723,10 +1748,13 @@ impl Talk {
         let item = self.waiting(request)?;
         let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
         let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        if let Some(why) = self.held_by_form() {
+            return Err(why.replace("They go", "It goes"));
+        }
         if self.running.is_some() && !steer {
             return Err(format!("{name} reads no message while it works: this one goes next."));
         }
-        if self.running.is_none() && (self.holds(driver) || driver.blocked()) {
+        if self.running.is_none() && driver.blocked() {
             return Err(format!("{name} can't take it yet."));
         }
         let at = self.new_at();

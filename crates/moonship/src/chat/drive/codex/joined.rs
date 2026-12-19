@@ -1386,6 +1386,10 @@ impl Driver for Joined {
         if self.own_ref().is_none() {
             return Err("It goes on in the Terminal already.".into());
         }
+        // A turn of the conversation before is followed to its end first.
+        if self.active || self.turn.is_some() {
+            return Err("Codex is working: stop it first.".into());
+        }
         self.there = None;
         self.session = session.to_owned();
         self.context = None;

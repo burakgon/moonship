@@ -241,8 +241,18 @@ impl Claude {
     /// Terminal holds since the person began it there ("" for one where
     /// nothing was said yet): from its next message on, as `/clear` does.
     pub(super) fn take_up_session(&mut self, session: &str) -> Result<(), String> {
-        if self.working || self.process.is_some() {
+        if self.working || self.background || self.parity.shell.is_some() || self.behind_now().is_some() {
             return Err("Claude Code is working: stop it first.".into());
+        }
+        // One at rest in the conversation before goes: the next message
+        // starts it in this one.
+        if let Some(mut process) = self.process.take() {
+            self.panels_lost();
+            process.rest();
+            self.stop_behind();
+            self.ready = false;
+            self.held.clear();
+            self.sent.clear();
         }
         self.session = if crate::resume::uuid(session) { session.to_owned() } else { super::uuid_of(&crate::chat::journal_id()) };
         self.begun = super::transcript(&self.session).is_some();
