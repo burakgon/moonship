@@ -32,7 +32,7 @@ fn a_chat_that_went_in_the_middle_of_its_setup_says_it_may_have_run_and_runs_it_
         lines.extend(client.until(|l| l.contains(r#""setup":{"doing""#)));
     }
     let state = lines.iter().rev().find(|l| l.contains(r#""setup":{"doing""#)).unwrap();
-    assert!(state.contains(r#""can":["stop","move","draft"]"#), "{state}");
+    assert!(state.contains(r#""can":["stop","move","draft","status","memory","agents","rules"]"#), "{state}");
     client.until(|l| l.contains("installing"));
     let deadline = Instant::now() + Duration::from_secs(8);
     while process("sleep 6087").is_none() {
