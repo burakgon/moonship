@@ -196,6 +196,8 @@ pub struct Joined {
     wanted: Option<String>,
     /// Changes of mode sent and not yet answered.
     changing: usize,
+    /// What the person chose last that it may do, as the chat kept it.
+    kept: Option<String>,
     /// What the thread was told it may do last, other than in Plan First:
     /// its approval policy, reviewer and sandbox, as Codex said them.
     told: Option<(J, J, J)>,
@@ -315,6 +317,7 @@ impl Joined {
             planning: false,
             wanted: None,
             changing: 0,
+            kept: None,
             told: None,
             asks: HashMap::new(),
             kin: HashMap::new(),
@@ -342,6 +345,11 @@ impl Joined {
 
     /// Begins as a copy of another conversation up to a turn, as the head
     /// says; a side question's, not kept in Codex's list.
+    /// What the person chose last that it may do, as the chat kept it.
+    pub fn kept(&mut self, access: Option<String>) {
+        self.kept = access.filter(|access| policy_of(access).is_some());
+    }
+
     pub fn forked(&mut self, fork: Option<crate::chat::drive::back::Fork>, side: bool) {
         self.fork = fork;
         self.side = side;
@@ -416,6 +424,20 @@ impl Joined {
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.active = thread.get("status").and_then(|s| s.str("type")) == Some("active");
         self.chosen(&joined, joined.str("reasoningEffort"));
+        // Plan First's own settings, left by a chat that ended in its turn:
+        // what the person chose before holds again, and the thread takes it
+        // back as the turn's end would have given it.
+        let sandbox = joined.get("sandboxPolicy").or_else(|| joined.get("sandbox")).cloned().unwrap_or_default();
+        let left = joined.str("approvalPolicy") == Some(PLANNING.0) && matches!(sandbox.str("type").or_else(|| sandbox.as_str()), Some("readOnly" | "read-only"));
+        if let Some(kept) = self.kept.clone().filter(|_| left && self.access.is_empty()) {
+            self.access = kept;
+            self.planning = true;
+            if !self.active {
+                let mut params = self.thread();
+                self.chosen_again(&mut params);
+                self.call("thread/settings/update", params, For::Choice);
+            }
+        }
         if self.mode == "plan" && self.base == J::Null {
             let config = self.exchange("config/read", J::obj().with("cwd", self.folder.as_str()), until)?;
             self.base = config.get("config").and_then(|config| config.get("model_reasoning_effort")).cloned().unwrap_or_default();
@@ -1908,6 +1930,7 @@ impl Driver for Joined {
                     self.mode = "default".to_owned();
                     self.wanted = Some("default".to_owned());
                     self.access_next = Some(value.to_owned());
+                    self.events.push(Event::Chosen("access", value.to_owned()));
                 }
                 _ => {
                     self.mode = if value == "plan" { "plan" } else { "default" }.to_owned();
@@ -1936,6 +1959,7 @@ impl Driver for Joined {
             // keeps for those after; planning, if on, ends.
             "mode" if policy_of(value).is_some() => {
                 self.access_next = (value != self.access).then(|| value.to_owned());
+                self.events.push(Event::Chosen("access", value.to_owned()));
                 if !self.planning_now() {
                     self.tell_state();
                     return Ok(());
