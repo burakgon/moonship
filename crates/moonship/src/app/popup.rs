@@ -636,6 +636,8 @@ pub fn icon_for(title: &str) -> Option<Icon> {
         "Try Again…" | "Refresh" => Icon::Refresh,
         "Connect" | "Disconnect" | "Computers…" | "Show" => Icon::Computers,
         "Computer Settings…" => Icon::Settings,
+        "Open In…" => Icon::OpenOut,
+        _ if title.starts_with("Open in ") => Icon::OpenOut,
         _ => return None,
     })
 }

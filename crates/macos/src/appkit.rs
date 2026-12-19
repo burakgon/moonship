@@ -262,6 +262,7 @@ methods! {
     fn submenu() -> Id = Instance c"NSMenuItem" c"submenu";
     fn set_item_title(title: Id) = Instance c"NSMenuItem" c"setTitle:";
     fn set_item_state(state: isize) = Instance c"NSMenuItem" c"setState:";
+    fn set_subtitle(text: Id) = Instance c"NSMenuItem" c"setSubtitle:";
     fn item_state() -> isize = Instance c"NSMenuItem" c"state";
     fn windows_menu() -> Id = Instance c"NSApplication" c"windowsMenu";
     fn set_windows_menu(menu: Id) = Instance c"NSApplication" c"setWindowsMenu:";
@@ -2142,7 +2143,12 @@ fn show_menu(view: Id, items: &[MenuItem], at: Option<(f64, f64)>) -> Result<(),
                     }
                     MenuItem::Hidden(..) | MenuItem::Services => continue,
                 };
+                // The dim line under the title, where it has one.
+                let (title, detail) = title.split_once(MENU_DETAIL).map_or((title, None), |(title, detail)| (title, Some(detail)));
                 let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string("")?.as_id());
+                if let Some(detail) = detail {
+                    set_subtitle(added, cf::string(detail)?.as_id());
+                }
                 if let Some(tag) = tag {
                     set_tag(added, tag);
                     set_target(added, view);

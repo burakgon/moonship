@@ -617,13 +617,20 @@ impl Transcript {
             }
             Some("compact_boundary") => {
                 let uuid = record.str("uuid").unwrap_or_default();
+                let mut note = J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact");
                 if let Some(told) = record.get("compactMetadata") {
                     if told.str("trigger") == Some("auto") {
                         self.room = told.num("preTokens").filter(|full| *full > 0.0);
                     }
                     self.used = told.num("postTokens").or(self.used);
+                    if let Some(from) = told.num("preTokens").filter(|n| *n > 0.) {
+                        note.set("before", from);
+                    }
+                    if let Some(to) = told.num("postTokens").filter(|n| *n > 0.) {
+                        note.set("after", to);
+                    }
                 }
-                self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted."));
+                self.set(note);
             }
             _ => {}
         }

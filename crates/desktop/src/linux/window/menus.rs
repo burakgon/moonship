@@ -288,6 +288,9 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // The card that starts an agent: Ctrl+Shift+T is a plain new tab,
         // and with Alt it changes a conversation's form.
         ("t", CONTROL_COMMAND) => ("n", CS | OPTION),
+        // A project's actions by their keys: Ctrl+Alt and a digit, which
+        // GNOME and KDE leave to the window.
+        ("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9", CONTROL_COMMAND) => (key, CONTROL | OPTION),
         // Konsole goes from pane to pane with Ctrl+Shift and an arrow.
         (_, COMMAND_OPTION) if arrow => (key, CS),
         (_, CONTROL_COMMAND) if arrow => (key, OPTION | SHIFT),
@@ -865,6 +868,10 @@ impl View {
                 },
                 MenuItem::Hidden(..) | MenuItem::Services => continue,
             };
+            // GTK's rows dim no part of themselves: the line under the
+            // title follows it.
+            let joined = title.split_once(MENU_DETAIL).map(|(title, detail)| format!("{title} · {detail}"));
+            let title = joined.as_deref().unwrap_or(title);
             let label = linux_label(title, title, s.fullscreen.get());
             // A row can target a different terminal from the one with
             // focus. Only show a shortcut if it invokes the same action.

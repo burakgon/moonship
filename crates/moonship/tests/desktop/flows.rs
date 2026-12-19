@@ -39,6 +39,8 @@ mod placing;
 mod reading;
 #[path = "readable.rs"]
 mod readable;
+#[path = "pull_page.rs"]
+mod pull_page;
 #[path = "resuming.rs"]
 mod resuming;
 #[path = "return_to_work.rs"]

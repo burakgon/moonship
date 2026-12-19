@@ -203,6 +203,9 @@ impl Bar {
             strip.actions.push((Button::Panel, Rect { width, ..square(end) }));
             end -= px(GAP);
         }
+        if panes {
+            end = self.place_actions(&mut strip, x, end, y);
+        }
         let mut tabs: Vec<_> = tabs.into_iter().map(Tab::Panes).collect();
         tabs.extend(self.documents.iter().map(|document| Tab::File(document.key)));
         if panes && end - x >= px(230.) {
@@ -296,7 +299,7 @@ impl Bar {
         let agents = self.browsers.keys().map(|key| (Style::Tab, self.page_agents(key)));
         let lines = self.browsers.slots.iter().filter(|slot| slot.line > 0).map(|slot| (Style::Helper, self.name(slot.key).into_owned()));
         let forms = FORMS.map(|(_, name)| (Style::Tab, name.to_owned()));
-        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).collect()
+        titles.chain(agents).chain(lines).chain(Bar::panel_texts()).chain(forms).chain([(Style::Tab, NEW.to_owned())]).chain(self.action_texts()).collect()
     }
 
     /// Whether a tab is of what the card shows.
@@ -524,6 +527,10 @@ impl Bar {
                 self.pill_marks(r, theme, marks);
                 continue;
             }
+            if matches!(button, Button::Run | Button::Actions | Button::OpenIn | Button::Editors | Button::Folded) {
+                self.action_marks(button, r, theme, marks);
+                continue;
+            }
             if let Button::Form(form) = button
                 && r.width > r.height
             {
@@ -574,6 +581,7 @@ impl Bar {
                 let words = match button {
                     Button::Panel if rect.width > self.px(size::TAB) => self.pill_words(),
                     Button::Form(form) if self.form == Some(*form) => " shown".into(),
+                    Button::Run | Button::OpenIn | Button::Folded => self.action_words(*button),
                     _ if self.lit.get() == Some(*button) => " open".into(),
                     _ => String::new(),
                 };

@@ -25,7 +25,10 @@ mod agents;
 mod new_workspace;
 mod starts;
 mod projects;
+mod pull_marks;
+mod pull_page;
 mod pull_request;
+mod writer;
 mod files;
 mod first_message;
 mod chat;
@@ -58,6 +61,8 @@ mod text_field;
 mod text_keys;
 mod undo;
 pub mod window;
+mod actions;
+mod editors;
 
 use std::path::Path;
 

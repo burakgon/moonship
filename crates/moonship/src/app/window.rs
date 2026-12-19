@@ -38,6 +38,11 @@ mod setting_card;
 mod hooking;
 mod pages;
 mod floating;
+mod reading;
+mod actions;
+mod pull_marks;
+mod pull_page;
+mod writer;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -495,6 +500,7 @@ fn open(
         agent_picker: None,
         agents_card: None,
         usage_popover: None,
+        desk: Default::default(),
         started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
@@ -527,6 +533,11 @@ fn open(
         review_split: !control && native::remembered(REVIEW_SPLIT),
         pull_request: None,
         pull_requests: Vec::new(),
+        pull_page: None,
+        pull_pages: Vec::new(),
+        commit_writing: None,
+        writer_tip: false,
+        pull_marks: Default::default(),
         foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
@@ -1128,6 +1139,8 @@ struct Viewer {
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
     usage_popover: Option<super::agents::usage::Popover>,
+    /// A project's actions and Open In: what they found and asked.
+    desk: actions::Desk,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
@@ -1173,6 +1186,15 @@ struct Viewer {
     /// The card for a pull request, and those closed on their way.
     pull_request: Option<super::pull_request::PullRequest>,
     pull_requests: Vec<super::pull_request::PullRequest>,
+    /// The page of a pull request, and those closed, with what was written.
+    pull_page: Option<super::pull_page::PullPage>,
+    pull_pages: Vec<super::pull_page::PullPage>,
+    /// The agent writing a commit message, and whether the pointer's tip
+    /// over its button is shown.
+    commit_writing: Option<super::writer::Writing>,
+    writer_tip: bool,
+    /// What the computer in front noted of its pull requests.
+    pull_marks: super::pull_marks::Poll,
     /// For each tab to close, how many Terminals the Core is asked about,
     /// and what it has told of them.
     foregrounds: Vec<(usize, pane::Foregrounds)>,
@@ -1306,12 +1328,12 @@ impl Handler for Viewer {
             view.request_frame();
         }
         if let Some(bar) = &mut self.bar {
-            let mut changed = self.talks.sync(view, &self.connection, bar, wake);
+            let mut changed = self.talks.show_steps(self.settings.steps) | self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
             }
             changed |= bar.show_new_work(self.starting.writing());
-            let form = self.starting.form().unwrap_or_else(|| bar.selection().and_then(|id| self.talks.shows(&self.connection, bar, id)));
+            let form = self.starting.form().unwrap_or_else(|| bar.selection().and_then(|id| self.talks.forms(&self.connection, bar, id)));
             changed |= bar.show_form(form);
             if changed {
                 view.request_frame();
@@ -1609,6 +1631,7 @@ impl Viewer {
                     }
                     super::talk::Want::Clipboard(_) => {}
                     super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
+                    super::talk::Want::Reading(read) => self.reading_asks(view, read),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1631,7 +1654,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1639,7 +1662,7 @@ impl Viewer {
         }
         if self.file_menu_input(view,&event) || self.tree_search_input(view,&event) {return;}
         if self.chrome_input(view, &event) { return; }
-        if self.shipping_input(view, &event) { return; }
+        if self.writer_input(view, &event) || self.shipping_input(view, &event) { return; }
         if self.document_input(view,&event) {return;}
         if self.explorer_input(view, &event) { return; }
         if self.file_input(view, &event)
@@ -1701,10 +1724,14 @@ impl Viewer {
                 self.tend_starts(view);
                 self.tend_drops(view);
                 self.tend_requests(view);
+                self.tend_pull_page(view);
+                self.tend_pull_marks(view);
+                self.tend_writer(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
                 self.tend_empty(view);
                 self.sync_explorer(view);
+                self.tend_actions(view);
             }
             Event::Browser { id, action } => self.page_told(view, id, action),
             Event::Appearance => self.apply(view, self.settings.clone()),
@@ -1807,7 +1834,11 @@ impl Viewer {
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
+                        Command::PullRequest => self.open_pull_page_in_front(view),
+                        Command::PullRequests => self.search(view, super::finder::Scope::PullRequests),
                         Command::NewTabCard => self.open_agent_picker(view),
+                        // A chat's own: nothing where none is in front.
+                        Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -1857,6 +1888,10 @@ impl Viewer {
                         }
                         Command::Help => self.open(HELP),
                         Command::SetUpAgents => self.ask_about_agents(view),
+                        Command::RunAction | Command::ActionsMenu | Command::EditActions | Command::StopAction | Command::HandFailure
+                        | Command::Action1 | Command::Action2 | Command::Action3 | Command::Action4 | Command::Action5
+                        | Command::Action6 | Command::Action7 | Command::Action8 | Command::Action9
+                        | Command::OpenInEditor | Command::OpenInMenu => self.actions_command(view, command),
                         Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
                         Command::CopyMode => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
@@ -2597,6 +2632,7 @@ impl Viewer {
             self.finding = None;
             self.agent_picker = None;
             self.agents_card = None;
+            self.desk.page = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3277,8 +3313,8 @@ impl Viewer {
         };
         let context: String = self.context.iter().flatten().enumerate().filter_map(|(i, item)| match item {
             MenuItem::Action(title, ..) | MenuItem::Command(title, ..) => Some(format!("context {i} 0 0 0 0 {title}\n")),
-            MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {title}\n")),
-            MenuItem::Chosen(title, _) => Some(format!("context {i} 0 0 0 0 {title}\ncontext-holds {i} 0 0 0 0 {title}\n")),
+            MenuItem::Choice(title, _) => Some(format!("context {i} 0 0 0 0 {}\n", shown_title(title))),
+            MenuItem::Chosen(title, _) => Some(format!("context {i} 0 0 0 0 {0}\ncontext-holds {i} 0 0 0 0 {0}\n", shown_title(title))),
             MenuItem::Heading(title) => Some(format!("context-heading {i} 0 0 0 0 {title}\n")),
             _ => None,
         }).collect();
@@ -3287,6 +3323,9 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_actions_page());
+        rows.push_str(&self.describe_pull_page());
+        rows.push_str(&self.describe_pull_marks());
         rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3553,6 +3592,8 @@ impl Viewer {
         }
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_actions_page(view, &mut over);
+        self.draw_pull_page(view, &mut over);
         self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
@@ -3646,7 +3687,7 @@ impl Viewer {
     /// frame for each step, some 24 a second, and none while it is hidden.
     fn turn(&mut self, view: View, now: Instant) {
         let shown = self.control || view.on_screen();
-        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns()) {
+        if !self.turning || !shown || self.next_step.is_some() || !(self.bar.as_ref().is_some_and(Bar::spinning) || self.shipping_turns() || self.pull_page_turns() || self.commit_writing.is_some()) {
             return;
         }
         let step = icons::STEP.as_micros();
@@ -3850,7 +3891,11 @@ impl Viewer {
                 let title = title.join(" ");
                 let chosen = self.context.take().into_iter().flatten().find_map(|item| match item {
                     MenuItem::Command(shown, command, ..) if shown == title => Some(command),
-                    MenuItem::Choice(shown, command) | MenuItem::Chosen(shown, command) if shown == title => Some(command),
+                    MenuItem::Choice(shown, command) | MenuItem::Chosen(shown, command)
+                        if shown == title || shown_title(&shown) == title || shown.split(desktop::window::MENU_DETAIL).next() == Some(title.as_str()) =>
+                    {
+                        Some(command)
+                    }
                     _ => None,
                 });
                 // The menu the test chose from is put away, as a choice does.
@@ -4227,6 +4272,12 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, rest: &
         _ => return Err(format!("not a mouse event: {kind}")),
     };
     view.mouse(kind, number(button)?, number(x)?, number(y)?, held, number(clicks)?)
+}
+
+/// A menu item's title as `describe` says it: the dim line under it, where
+/// it has one, after a middle dot.
+fn shown_title(title: &str) -> String {
+    title.replace(desktop::window::MENU_DETAIL, " · ")
 }
 
 /// The command a key is the shortcut of, by its place on the keyboard: the

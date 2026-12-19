@@ -218,6 +218,9 @@ impl Viewer {
 
     /// The menu of a control, ticked where it holds.
     pub(super) fn settings_choices(&mut self, part: Part) -> Vec<(String, bool, &'static str, String)> {
+        if part == Part::Writer {
+            return self.writer_choices();
+        }
         let now = Now { settings: &self.settings, chosen: self.remembered };
         self.screen.as_mut().map(|card| card.menu(part, &now)).unwrap_or_default()
     }

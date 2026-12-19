@@ -131,6 +131,9 @@ impl Moonship {
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
+            // The editors Open In finds: none but a test's stand-ins, never
+            // those of whoever runs the tests.
+            .env("MOONSHIP_EDITORS", self.dir.join("editors"))
             // Nothing keeps the computer awake for a test, but the
             // stand-in one names in `awake-tool`.
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.dir.join("awake-tool")).unwrap_or_default().trim())
@@ -7184,6 +7187,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "folder = ~",
             "agents-open-as = terminal",
             "agent-updates = check",
+            "chat-steps = everything",
+            "pull-watch = on",
+            "writer =",
             "chat-width = medium"
         ]
     );
@@ -7211,6 +7217,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "folder = ~/code",
             "agents-open-as = terminal",
             "agent-updates = check",
+            "chat-steps = everything",
+            "pull-watch = on",
+            "writer =",
             "chat-width = medium"
         ]
     );
@@ -7242,6 +7251,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "folder = ~",
             "agents-open-as = terminal",
             "agent-updates = check",
+            "chat-steps = everything",
+            "pull-watch = on",
+            "writer =",
             "chat-width = medium"
         ]
     );
@@ -7650,7 +7662,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-width = medium\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nchat-width = medium\n"
         )
     );
     // Changed, one that is not there is made with that setting alone.

@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 13] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-width"];
+pub const NAMES: [&str; 16] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "chat-width"];
 
 /// How wide a chat's column may be, by the names the settings give it, in
 /// points: as wide as the chat is for `full`.
@@ -77,6 +77,14 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// How much of an agent's work a chat shows.
+    pub steps: Steps,
+    /// Whether this computer looks at GitHub every two minutes for the
+    /// pull requests of its open workspaces.
+    pub pull_watch: bool,
+    /// The profile that writes commit messages and pull requests; none
+    /// for the workspace's own agent.
+    pub writer: String,
     /// How wide a chat's column may be, in points, from `CHAT_WIDTHS`.
     pub chat_width: f64,
 }
@@ -96,6 +104,9 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            steps: Steps::Everything,
+            pull_watch: true,
+            writer: String::new(),
             chat_width: 720.,
         }
     }
@@ -223,6 +234,23 @@ impl Settings {
                     _ => return Err(format!("agent-updates is check or off, not {value:?}")),
                 };
             }
+            "chat-steps" => {
+                self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
+            }
+            "pull-watch" => {
+                self.pull_watch = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("pull-watch is on or off, not {value:?}")),
+                };
+            }
+            "writer" => {
+                let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_@".contains(&b));
+                if !fine {
+                    return Err(format!("writer is the name of a profile, such as claude or codex@work, or nothing for the workspace's own agent; not {value:?}"));
+                }
+                self.writer = value.into();
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -254,6 +282,9 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "chat-steps" => self.steps = now.steps,
+            "pull-watch" => self.pull_watch = now.pull_watch,
+            "writer" => self.writer.clone_from(&now.writer),
             "chat-width" => self.chat_width = now.chat_width,
             _ => {}
         }
@@ -284,7 +315,56 @@ impl fmt::Display for Settings {
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
         writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        writeln!(f, "chat-steps = {}", self.steps.word())?;
+        writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
+        if self.writer.is_empty() {
+            writeln!(f, "writer =")?;
+        } else {
+            writeln!(f, "writer = {}", self.writer)?;
+        }
         writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))
+    }
+}
+
+/// How much of an agent's work a chat shows: all of it, folded as it goes;
+/// only what failed and what needs the person; or only what was said.
+/// Nothing a person must allow is ever left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Steps {
+    #[default]
+    Everything,
+    HideWorked,
+    Messages,
+}
+
+impl Steps {
+    pub const ALL: [Steps; 3] = [Steps::Everything, Steps::HideWorked, Steps::Messages];
+
+    /// As the settings file says it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Steps::Everything => "everything",
+            Steps::HideWorked => "hide-worked",
+            Steps::Messages => "messages-only",
+        }
+    }
+
+    /// As the screen says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Steps::Everything => "Everything",
+            Steps::HideWorked => "Hide What Worked",
+            Steps::Messages => "Only Messages",
+        }
+    }
+
+    /// What it shows, in one line.
+    pub fn about(self) -> &'static str {
+        match self {
+            Steps::Everything => "Every step the agent takes, folded as it goes.",
+            Steps::HideWorked => "Only steps that failed and what needs you.",
+            Steps::Messages => "Only what was asked and the answers.",
+        }
     }
 }
 
@@ -677,6 +757,21 @@ mod tests {
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
         assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
+        assert!(Settings::default().to_string().contains("\npull-watch = on\n"));
+        assert!(Settings::default().to_string().contains("\nwriter =\n"));
+    }
+
+    /// The writer chosen in Settings is a profile as it is named, of the
+    /// agent's own account or of another: both come back from the file.
+    #[test]
+    fn the_writer_named_comes_back_as_written() {
+        for id in ["claude", "codex@work"] {
+            let (settings, problems) = Settings::parse(&format!("writer = {id}\n"), &Settings::default());
+            assert!(problems.is_empty() && settings.writer == id, "{problems:?}");
+            assert_eq!(Settings::parse(&settings.to_string(), &Settings::default()).0.writer, id);
+        }
+        let (settings, problems) = Settings::parse("writer = codex work\n", &Settings::default());
+        assert!(problems.len() == 1 && settings.writer.is_empty(), "{problems:?}");
     }
 
     #[test]

@@ -87,6 +87,12 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
             }
             MenuItem::Hidden(..) | MenuItem::Services => continue,
         };
+        // A choice that says what it runs under its title, as the menus of
+        // a project's actions and Open In give it.
+        let (title, detail) = match title.split_once(desktop::window::MENU_DETAIL) {
+            Some((title, detail)) => (title.to_owned(), detail.to_owned()),
+            None => (title, String::new()),
+        };
         let icon = look.and_then(|look| look.icon).or_else(|| popup::icon_for(&title));
         lines.push(Line::Row(Row {
             icon,
@@ -94,7 +100,7 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
             key: look.and_then(|look| look.key.clone()).unwrap_or(key),
             danger: look.is_some_and(|look| look.danger) || popup::destroys(&title),
             off: look.is_some_and(|look| look.off),
-            line: look.map(|look| look.line.clone()).unwrap_or_default(),
+            line: look.map(|look| look.line.clone()).filter(|line| !line.is_empty()).unwrap_or(detail),
             sub: look.and_then(|look| look.sub.as_ref().map(|(lines, _)| lines.clone())).unwrap_or_default(),
             title,
             tick,

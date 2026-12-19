@@ -414,7 +414,9 @@ pub fn read(profile: &str, runs: &crate::usage::Runs, places: &Places, fresh: bo
     };
     let system = system();
     let way = way::way(runs.agent, &program, version, &Here { home: places.home, channel, system: &system });
-    let newest = places.checks.then(|| newest_in(places.kept, &way.source.address(), fresh, || newest::ask(&way.source, places.stand_in)));
+    // An agent published nowhere Moonship knows tells its version alone.
+    let checks = places.checks && !(runs.agent.extra() && way::packages_of(runs.agent).is_empty());
+    let newest = checks.then(|| newest_in(places.kept, &way.source.address(), fresh, || newest::ask(&way.source, places.stand_in)));
     let newest_version = newest.as_ref().and_then(|newest| newest.version.clone());
     let installed_version = installed.as_ref().ok().cloned();
     let state = compare(installed_version.as_deref(), newest_version.as_deref());

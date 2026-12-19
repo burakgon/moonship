@@ -730,7 +730,7 @@ impl Theme {
             (Some(Agent::Antigravity), false) => ([0xdf, 0xe6, 0xff], [0x3d, 0x5b, 0xd6]),
             (Some(Agent::Pi), true) => (over([170, 130, 255], 0.20), [0xc0, 0xa8, 0xff]),
             (Some(Agent::Pi), false) => ([0xec, 0xe4, 0xff], [0x6a, 0x45, 0xc4]),
-            (Some(Agent::OpenCode), _) => (plain, c.secondary),
+            (Some(Agent::OpenCode | Agent::Acp(_)), _) => (plain, c.secondary),
             (Some(Agent::Codex) | None, _) => (plain, c.label),
         }
     }

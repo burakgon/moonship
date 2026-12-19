@@ -6,6 +6,8 @@
 pub(crate) mod antigravity;
 pub(crate) mod claude;
 mod codex;
+mod opencode;
+mod pi;
 
 use crate::json::quoted;
 use std::collections::{HashMap, HashSet};
@@ -22,7 +24,8 @@ const TITLE: usize = 120;
 /// A conversation that can be resumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
-    /// As `chatAgents` names it: `claude`, `codex`, `antigravity`.
+    /// As `chatAgents` names it: `claude`, `codex`, `pi`, `opencode`,
+    /// `antigravity`.
     pub agent: &'static str,
     pub id: String,
     /// The person's own words, one line.
@@ -86,9 +89,11 @@ struct Agent {
     locks: fn(&Path) -> Option<PathBuf>,
 }
 
-const AGENTS: [Agent; 3] = [
+const AGENTS: [Agent; 5] = [
     Agent { name: "claude", title: "Claude Code", program: "claude", home: crate::claude::home, read: claude::read, running: claude::running, locks: |_| None },
     Agent { name: "codex", title: "Codex", program: "codex", home: codex::home, read: codex::read, running: codex::running, locks: codex::locks },
+    Agent { name: "pi", title: "Pi", program: "pi", home: pi::home, read: pi::read, running: pi::running, locks: |_| None },
+    Agent { name: "opencode", title: "OpenCode", program: "opencode", home: opencode::home, read: opencode::read, running: opencode::running, locks: |_| None },
     Agent { name: "antigravity", title: "Antigravity", program: crate::directory::ANTIGRAVITY, home: antigravity::home, read: antigravity::read, running: antigravity::running, locks: antigravity::locks },
 ];
 
@@ -231,7 +236,7 @@ pub fn find(agent: &str, id: &str, others: &[Elsewhere]) -> Option<Conversation>
 }
 
 fn find_in(agent: &'static Agent, home: &Path, profile: &str, id: &str) -> Option<Conversation> {
-    if !crate::resume::uuid(id) {
+    if !crate::chat::session_id(agent.name, id) {
         return None;
     }
     let mut found = (agent.read)(home, &mut Memo::default(), Some(id));
@@ -248,6 +253,8 @@ pub fn command(agent: &str, id: &str) -> Option<Vec<String>> {
         "claude" => ["claude", "--resume", id].map(str::to_owned).to_vec(),
         "codex" => ["codex", "resume", id].map(str::to_owned).to_vec(),
         "antigravity" => crate::antigravity::resumed(id),
+        "pi" => ["pi", "--session", id].map(str::to_owned).to_vec(),
+        "opencode" => ["opencode", "--session", id].map(str::to_owned).to_vec(),
         _ => return None,
     };
     crate::resume::trusted(&argv)

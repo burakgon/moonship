@@ -47,6 +47,22 @@ pub enum Goal {
     /// A conversation of an agent on the computer it was found on, to go on
     /// with: as a chat, in a Terminal, or as agents open.
     Resume(Connection, Conversation, Option<bool>),
+    /// A project's action to run in a workspace, by their ids.
+    Action(String, String),
+    /// The page of a workspace's pull request, by its number and address.
+    Pull(String, u64, String),
+}
+
+/// An action Search offers to run: "Run Test in orbit".
+pub struct Run {
+    pub workspace: String,
+    /// The workspace's name.
+    pub place: String,
+    pub id: String,
+    pub name: String,
+    pub icon: Icon,
+    /// Of the workspace in front: found by its name alone.
+    pub front: bool,
 }
 
 /// What is looked through.
@@ -56,6 +72,8 @@ pub enum Scope {
     Commands,
     Servers,
     Conversations,
+    /// The pull requests of the workspaces of the computer in front.
+    PullRequests,
 }
 
 /// Where the conversations of the computer in front belong: the folders of
@@ -184,8 +202,10 @@ impl Finder {
             for (at, (computer, bar)) in bars.into_iter().enumerate() {
                 places.extend(found_on(computer, bar, several, at == 0));
             }
+        } else if scope == Scope::PullRequests {
+            places.extend(bars.take(1).flat_map(|(_, bar)| pulls_of(bar, false)));
         }
-        let commands = if matches!(scope, Scope::Servers | Scope::Conversations) { vec![] } else { commands(remote) };
+        let commands = if matches!(scope, Scope::Servers | Scope::Conversations | Scope::PullRequests) { vec![] } else { commands(remote) };
         let mut this = Self {
             list: Picker::default(),
             places,
@@ -201,6 +221,30 @@ impl Finder {
         };
         this.find();
         this
+    }
+
+    /// The actions of the workspaces of the computer in front.
+    pub fn with_actions(mut self, runs: Vec<Run>) -> Self {
+        if matches!(self.scope, Scope::Servers | Scope::Conversations) {
+            return self;
+        }
+        for Run { workspace, place, id, name, icon, front } in runs {
+            let title = format!("Run {name} in {place}");
+            let words = [fold(&title), fold(if front { "action run script" } else { "action run script workspace" }), fold(&format!("{name} {place} dev test lint build"))];
+            self.commands.push(Entry {
+                goal: Goal::Action(workspace, id),
+                face: Face::Icon(icon),
+                name: title,
+                aside: String::new(),
+                end: String::new(),
+                state: Default::default(),
+                inferred: false,
+                words,
+                tab: false,
+            });
+        }
+        self.find();
+        self
     }
 
     /// The agents of the computer in front, or its profiles where it has
@@ -429,6 +473,7 @@ impl Finder {
                 Scope::Commands => (0..self.commands.len()).map(Row::Command).collect(),
                 Scope::Servers => self.servers.iter().flat_map(|servers| servers.matches("")).map(Row::Server).collect(),
                 Scope::Everything => self.places.iter().enumerate().filter(|(_, place)| !place.tab).map(|(at, _)| Row::Place(at)).collect(),
+                Scope::PullRequests => (0..self.places.len()).map(Row::Place).collect(),
                 Scope::Conversations => vec![],
             };
             return;
@@ -574,6 +619,7 @@ impl Finder {
             Scope::Commands => "Run a command",
             Scope::Servers => "Find a development server by name or port",
             Scope::Conversations => "Find a conversation to resume",
+            Scope::PullRequests => "Find a pull request by its number or title",
         }
     }
 
@@ -587,6 +633,8 @@ impl Finder {
                 None if self.typed().is_empty() => "No conversations to resume here yet",
                 None => "Nothing found",
             }
+        } else if self.scope == Scope::PullRequests && self.places.is_empty() {
+            "No workspace here has a pull request Moonship has seen yet"
         } else if self.names.as_ref().is_some_and(|names| names.reading.is_some() || names.search.as_ref().is_some_and(|search| search.waiting)) {
             "Looking…"
         } else {
@@ -606,6 +654,7 @@ impl Finder {
             Scope::Commands => "commands",
             Scope::Servers => "servers",
             Scope::Conversations => "conversations",
+            Scope::PullRequests => "pull-requests",
         };
         let note = if self.rows.is_empty() { format!("search-note 0 0 0 0 {}\n", self.note()) } else { String::new() };
         format!("search {mode} {}\n{note}{}", layout.card, self.list.describe(&layout, |at| self.item(at, None)))
@@ -664,7 +713,9 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
         let tabs: Vec<_> = ws.terminals.iter().copied().filter(|&id| bar.has_terminal(id)).collect();
         // A page is found as a tab of its workspace.
         let pages = bar.browsers.keys().filter(|&key| bar.workspace_id(key) == Some(ws.id.as_str()));
-        let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder];
+        // Its pull request finds it too, by "#128" and by its title.
+        let pull = bar.pulls.get(&ws.id).map(|mark| format!("#{} {}", mark.number, mark.title)).unwrap_or_default();
+        let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder, &pull];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
         found.push(Entry {
             goal: Goal::Row(Action::Open { computer: computer.to_owned(), workspace: ws.id.clone(), terminal: row.terminal }),
@@ -695,6 +746,46 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
             });
         }
     }
+    if front {
+        found.extend(pulls_of(bar, true));
+    }
+    found
+}
+
+/// The pull requests of the workspaces of a computer, each leading to its
+/// page: found by their number whole, "#12" is not "#128", and by title.
+/// Among the workspaces of Search they are found only by what is typed.
+fn pulls_of(bar: &Bar, typed: bool) -> Vec<Entry> {
+    let mut found: Vec<Entry> = bar
+        .projects
+        .workspaces
+        .iter()
+        .filter_map(|ws| {
+            let mark = bar.pulls.get(&ws.id)?;
+            let state = match (mark.state.as_str(), mark.checks.as_str()) {
+                ("merged" | "closed", _) => super::sidebar::State::Quiet,
+                _ if mark.conflict => super::sidebar::State::Failed,
+                (_, "failing") => super::sidebar::State::Failed,
+                (_, "running" | "waiting") => super::sidebar::State::Working,
+                _ => super::sidebar::State::Quiet,
+            };
+            Some(Entry {
+                goal: Goal::Pull(ws.id.clone(), mark.number, mark.url.clone()),
+                face: Face::Icon(Icon::PullRequest),
+                name: mark.title.clone(),
+                aside: format!("#{} · {}", mark.number, if ws.main() || ws.name == ws.branch { &ws.project } else { &ws.name }),
+                end: mark.words(),
+                state,
+                inferred: false,
+                words: [fold(&mark.title), format!("#{}", mark.number), fold(&format!("{} {} {}", ws.name, ws.branch, mark.words()))],
+                tab: typed,
+            })
+        })
+        .collect();
+    found.sort_by_key(|entry| match &entry.goal {
+        Goal::Pull(_, number, _) => std::cmp::Reverse(*number),
+        _ => std::cmp::Reverse(0),
+    });
     found
 }
 

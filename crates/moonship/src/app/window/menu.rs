@@ -90,6 +90,10 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// What a menu of a project's actions or of Open In does.
+    Act(super::actions::Act),
+    /// What a menu of the page of a pull request does, in its word.
+    Pull(String),
     /// A link in a Terminal, opened as a ⌘-click opens it.
     Link(u32, String),
 }
@@ -219,10 +223,20 @@ impl Menu {
         self.offers.push(offer);
     }
 
+    /// One of several with a dim line under its title: what it runs.
+    pub(super) fn choose_with(&mut self, title: &str, detail: &str, holds: bool, offer: Offer) {
+        self.choose(format!("{title}{}{detail}", desktop::window::MENU_DETAIL), holds, offer);
+    }
+
     /// One the menu bar has too: with its shortcut.
     pub(super) fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
         self.items.push(MenuItem::Command(title, FIRST + self.offers.len() as isize, key, held));
         self.offers.push(offer);
+    }
+
+    /// Whether it has no item yet.
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.iter().all(|item| matches!(item, MenuItem::Separator))
     }
 
     pub(super) fn rule(&mut self) {
@@ -368,6 +382,9 @@ impl Viewer {
         menu.add("Open Diff", Offer::Diff(path.clone()));
         if !gone {
             menu.add("Open File", Offer::Changed(path.clone()));
+            if let Some(target) = self.target_in_front(&path, None) {
+                self.editor_items(&mut menu, target);
+            }
         }
         menu.rule();
         menu.add("Copy Path", Offer::CopyPath(path));
@@ -385,6 +402,9 @@ impl Viewer {
             menu.add(items[0].0, Offer::File(items[0].1));
             if !self.connection.remote() {
                 menu.add(REVEAL, Offer::Reveal(full));
+            }
+            if let Some(target) = self.file_target(file) {
+                self.editor_items(&mut menu, target);
             }
         }
         menu.rule();
@@ -457,6 +477,9 @@ impl Viewer {
                 }
             }
             Button::PageMenu(key) => return self.page_menu(view, key),
+            Button::Actions => return self.actions_menu(view),
+            Button::Editors => return self.open_in_menu(view),
+            Button::Folded => return self.folded_menu(view),
             _ => return false,
         }
         let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
@@ -523,6 +546,9 @@ impl Viewer {
                     Some(id) => self.beside_items(&mut menu, id),
                     None => return false,
                 },
+                Some(Button::Run) => return self.actions_menu(view),
+                Some(Button::OpenIn) => return self.open_in_menu(view),
+                Some(Button::Folded) => return self.folded_menu(view),
                 Some(button) => return self.press_menu(view, button),
                 None => return false,
             },
@@ -562,7 +588,7 @@ impl Viewer {
         menu.caption(&bar.name(id));
         // A conversation that has two forms shows in the other.
         let shows = self.talks.shows(&self.connection, bar, id);
-        match shows {
+        match self.talks.forms(&self.connection, bar, id) {
             Some(true) => menu.add("Show Terminal", Offer::Show(id, false)),
             Some(false) => menu.add("Show as Chat", Offer::Show(id, true)),
             None => {}
@@ -621,6 +647,9 @@ impl Viewer {
                 if !self.connection.remote() {
                     menu.add(REVEAL, Offer::Reveal(full));
                 }
+                if let Some(target) = self.file_target(file) {
+                    self.editor_items(&mut menu, target);
+                }
             }
             menu.rule();
         }
@@ -675,6 +704,9 @@ impl Viewer {
                 fold(&mut menu);
                 if !self.connection.remote() && !ws.folder.is_empty() {
                     menu.add(REVEAL, Offer::Reveal(ws.folder.clone()));
+                }
+                if !ws.folder.is_empty() {
+                    self.editor_items(&mut menu, Self::folder_target(&ws.folder));
                 }
                 if bar.projects.ready {
                     menu.rule();
@@ -754,6 +786,7 @@ impl Viewer {
         }
         let there = |id: &u32| self.bar.as_ref().is_some_and(|bar| bar.ids().contains(id));
         match offer {
+            Offer::Act(act) => self.take_act(view, act),
             Offer::Command(command) => self.handle(view, Event::Command(command as isize)),
             Offer::List(action) => self.list_action(view, action),
             Offer::Shell(workspace) => self.open_workspace_tab(view, workspace),
@@ -792,6 +825,7 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::Pull(word) => self.pull_pick(view, &word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),

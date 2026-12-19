@@ -6,6 +6,7 @@ pub(super) mod documents;
 pub(super) mod list;
 pub(super) mod panel;
 mod tabs;
+mod actions;
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -79,6 +80,15 @@ pub enum Button {
     Form(bool),
     NewWorkspace,
     OpenFolder,
+    /// The project's action used last, and the caret for the others.
+    Run,
+    Actions,
+    /// Open In: the editor used last, and the caret for the others.
+    OpenIn,
+    Editors,
+    /// Both of them in one, where even their icons would leave a tab no
+    /// room: how the action stands on it, both menus in its one.
+    Folded,
 }
 
 impl Button {
@@ -96,6 +106,10 @@ impl Button {
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) => Icon::Close,
             Button::OpenFolder => Icon::Folder,
+            Button::Run => Icon::Play,
+            Button::OpenIn => Icon::OpenOut,
+            Button::Actions | Button::Editors => Icon::Down,
+            Button::Folded => Icon::More,
         }
     }
 
@@ -114,6 +128,11 @@ impl Button {
             Button::Form(false) => "show-terminal".into(),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
+            Button::Run => "actions.run".into(),
+            Button::Actions => "actions.menu".into(),
+            Button::OpenIn => "actions.open-in".into(),
+            Button::Editors => "actions.editors".into(),
+            Button::Folded => "actions.folded".into(),
         }
     }
 
@@ -138,6 +157,9 @@ impl Button {
             Button::Form(false) => "Show the agent in its terminal (⌥⌘T)",
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
+            Button::Run | Button::Actions => "Run an action of this project",
+            Button::OpenIn | Button::Editors => "Open in an editor",
+            Button::Folded => "Actions and Open In",
         }
     }
 }
@@ -478,6 +500,11 @@ pub struct Bar {
     update: Option<(&'static str, String, bool)>,
     /// The bar at the window's bottom.
     pub foot: super::foot::Foot,
+    /// The editor Open In opens the workspace in front with: none where
+    /// none is found that reaches it.
+    pub editor: Option<&'static str>,
+    /// The pull request of each workspace, as its computer last saw it.
+    pub pulls: super::pull_marks::Marks,
 }
 
 impl Bar {
@@ -534,6 +561,8 @@ impl Bar {
             measured: false,
             update: None,
             foot: Default::default(),
+            editor: None,
+            pulls: Default::default(),
         }
     }
 
@@ -614,7 +643,7 @@ impl Bar {
 
     /// Whether the window shows a working Agent's arc, which turns.
     pub fn spinning(&self) -> bool {
-        self.list_turns() || self.tabs_turn()
+        self.list_turns() || self.tabs_turn() || self.actions_turn()
     }
 
     /// Whether the window is too narrow for the list and the work beside it.
@@ -864,6 +893,9 @@ impl Bar {
             return None;
         }
         if let Some(button) = self.button_at(x, y) {
+            if let Some(tip) = self.action_tip(button) {
+                return Some(Cow::Owned(tip));
+            }
             return Some(Cow::Borrowed(button.tip()));
         }
         if self.browsers.slots.iter().any(|slot| slot.grabbed(x, y, self.scale)) {

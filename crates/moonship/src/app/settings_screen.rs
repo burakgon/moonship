@@ -62,6 +62,12 @@ pub enum Part {
     OpenAs,
     /// How wide a chat's column may be.
     ChatWidth,
+    /// How much of an agent's work a chat shows.
+    Steps,
+    /// The profile that writes commit messages and pull requests.
+    Writer,
+    /// Whether the computer looks at its workspaces' pull requests.
+    PullWatch,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
     /// The card that sets up Moonship's skill and hook in the agents.
@@ -138,6 +144,9 @@ enum Row {
     Updates,
     OpenAs,
     ChatWidth,
+    Steps,
+    Writer,
+    PullWatch,
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
@@ -153,20 +162,24 @@ pub enum Section {
     General,
     Appearance,
     Terminal,
+    Chat,
     Profiles,
     Notifications,
+    Git,
     Computers,
     About,
 }
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 7] = [
+const SECTIONS: [(Section, Option<&str>); 9] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Terminal, None),
+    (Section::Chat, None),
     (Section::Profiles, Some("Agents")),
     (Section::Notifications, Some("Agents")),
+    (Section::Git, Some("Code")),
     (Section::Computers, Some("Devices")),
     (Section::About, Some("Devices")),
 ];
@@ -180,6 +193,8 @@ impl Section {
             Section::General => "General",
             Section::Appearance => "Appearance",
             Section::Terminal => "Terminal",
+            Section::Chat => "Chat",
+            Section::Git => "Git and Pull Requests",
             Section::Profiles => "Profiles",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
@@ -192,6 +207,8 @@ impl Section {
             Section::General => Icon::Gear,
             Section::Appearance => Icon::Palette,
             Section::Terminal => Icon::Prompt,
+            Section::Chat => Icon::Chat,
+            Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
@@ -210,6 +227,8 @@ impl Section {
             Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar]), ("Chat", &[Row::ChatWidth])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
+            Section::Chat => &[("Conversation", &[Row::Steps])],
+            Section::Git => &[("Writing", &[Row::Writer]), ("Pull Requests", &[Row::PullWatch])],
             Section::Profiles => &[("Agents", &[Row::Profiles, Row::Skill])],
             Section::Notifications => &[("Sounds", &[Row::Sounds])],
             Section::Computers => &[("Computers and Phones", &[Row::Computers])],
@@ -253,6 +272,9 @@ impl Row {
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::ChatWidth => "Chat width",
+            Row::Steps => "Chats show",
+            Row::Writer => "Writes commit messages and pull requests",
+            Row::PullWatch => "Watch pull requests",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
             Row::Computers => "Computers and phones",
@@ -279,6 +301,9 @@ impl Row {
             Row::Updates => "updates update version upgrade download install",
             Row::OpenAs => "chat terminal open as conversation agent",
             Row::ChatWidth => "chat width wide narrow column messages reading line length",
+            Row::Steps => "chat steps tools tool calls work hide show messages only collapse",
+            Row::Writer => "writer commit message pull request generate sparkle text agent model",
+            Row::PullWatch => "pull requests github checks ci review merge watch poll status",
             Row::Profiles => "profiles agents accounts models arguments quota login",
             Row::Skill => "skill hook claude codex set up mcp",
             Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
@@ -309,6 +334,9 @@ impl Row {
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
+            Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
+            Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
+            Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
@@ -361,6 +389,9 @@ impl Row {
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
             "chat-width" => Row::ChatWidth,
+            "chat-steps" => Row::Steps,
+            "writer" => Row::Writer,
+            "pull-watch" => Row::PullWatch,
             _ => return None,
         })
     }
@@ -381,6 +412,9 @@ impl Row {
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::ChatWidth => Row::ChatWidth,
+            Part::Steps => Row::Steps,
+            Part::Writer => Row::Writer,
+            Part::PullWatch => Row::PullWatch,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
             Part::Computers => Row::Computers,
@@ -433,6 +467,15 @@ fn updates_line(mode: Mode) -> &'static str {
 }
 
 /// What an agent opens as, in a sentence.
+/// The writer a setting names, as the card shows it: by its agent where
+/// it is one as installed.
+fn writer_label(writer: &str) -> String {
+    match writer {
+        "" => "The Workspace's Agent".into(),
+        _ => agents::Agent::named(writer).map_or_else(|| visible(writer), |agent| agent.title().to_owned()),
+    }
+}
+
 /// What the chat width's menu calls a width the settings name.
 fn chat_width_label(name: &str) -> &'static str {
     match name {
@@ -830,6 +873,7 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
+            Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
             Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
             _ => Vec::new(),
         }
@@ -867,6 +911,8 @@ impl SettingsScreen {
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
+            Part::Steps => settings.steps.name().into(),
+            Part::Writer => writer_label(&settings.writer),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
             Part::Computers => "Open Computers".into(),
@@ -877,7 +923,7 @@ impl SettingsScreen {
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
             Part::Section(section) => section.title().into(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -1003,6 +1049,7 @@ impl SettingsScreen {
                     Row::Bar => controls.push((Part::Bar, the::switch_at(right, 0, scale))),
                     Row::Sounds => controls.push((Part::Sounds, the::switch_at(right, 0, scale))),
                     Row::Awake => controls.push((Part::Awake, the::switch_at(right, 0, scale))),
+                    Row::PullWatch => controls.push((Part::PullWatch, the::switch_at(right, 0, scale))),
                     Row::Profiles => controls.push(button(Part::Profiles)),
                     Row::Skill => controls.push(button(Part::Agents)),
                     Row::Computers => controls.push(button(Part::Computers)),
@@ -1016,6 +1063,8 @@ impl SettingsScreen {
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
                     Row::ChatWidth => controls.push(pop(Part::ChatWidth)),
+                    Row::Steps => controls.push(pop(Part::Steps)),
+                    Row::Writer => controls.push(pop(Part::Writer)),
                     Row::Command | Row::Folder => {
                         let part = if row == Row::Command { Part::Command } else { Part::Folder };
                         controls.push((part, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL)));
@@ -1131,6 +1180,9 @@ impl SettingsScreen {
                     Row::Updates => vec![Part::Updates],
                     Row::OpenAs => vec![Part::OpenAs],
                     Row::ChatWidth => vec![Part::ChatWidth],
+                    Row::Steps => vec![Part::Steps],
+                    Row::Writer => vec![Part::Writer],
+                    Row::PullWatch => vec![Part::PullWatch],
                     Row::Profiles => vec![Part::Profiles],
                     Row::Skill => vec![Part::Agents],
                     Row::Computers => vec![Part::Computers],
@@ -1231,7 +1283,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth => match form.rect(part) {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -1248,6 +1300,7 @@ impl SettingsScreen {
             Part::Bar => write("bar", if settings.bar { "off" } else { "on" }.into()),
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
+            Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
             Part::File => Outcome::File.into(),
@@ -1344,7 +1397,7 @@ impl SettingsScreen {
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth)) => {
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer)) => {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
@@ -1504,7 +1557,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth))) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer))) => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -1702,10 +1755,11 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() { (empty.to_owned(), c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Quiet, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch => {
                 let on = match part {
                     Part::Bar => now.settings.bar,
                     Part::Awake => now.settings.awake,
+                    Part::PullWatch => now.settings.pull_watch,
                     _ => now.settings.sounds,
                 };
                 the::switch(p, r, on, state, theme);
@@ -1713,7 +1767,7 @@ impl SettingsScreen {
             Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth => {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer => {
                 the::select(p, r, &Self::shows(part, now), state, theme);
             }
             Part::Close | Part::Search | Part::Section(_) => {}
@@ -1747,6 +1801,9 @@ impl SettingsScreen {
                 Part::Updates => "updates".to_owned(),
                 Part::OpenAs => "agents-open-as".to_owned(),
                 Part::ChatWidth => "chat-width".to_owned(),
+                Part::Steps => "chat-steps".to_owned(),
+                Part::Writer => "writer".to_owned(),
+                Part::PullWatch => "pull-watch".to_owned(),
                 Part::Agents => "agents".to_owned(),
                 Part::Profiles => "agent-profiles".to_owned(),
                 Part::File => "open-file".to_owned(),
@@ -1764,6 +1821,7 @@ impl SettingsScreen {
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
+                Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 // The text size is said once, beside the larger.
                 Part::Smaller => String::new(),
                 _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
@@ -1845,7 +1903,7 @@ mod tests {
         assert!(groups.iter().all(|r| r.width == 720 && r.x == 180 + 233 + (767 - 720) / 2), "{groups:?}");
         // Every section in the list, under its caption.
         assert_eq!(form.sections.len(), SECTIONS.len());
-        assert!(form.captions.iter().map(|(name, _)| *name).eq(["Agents", "Devices"]));
+        assert!(form.captions.iter().map(|(name, _)| *name).eq(["Agents", "Code", "Devices"]));
         // A bare row is 52 high, its control in its middle at the right.
         let font = form.rows.iter().find(|laid| laid.row == Row::Font).unwrap();
         let select = font.controls[0].1;

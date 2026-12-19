@@ -79,10 +79,11 @@ fn server(ms: &Moonship) -> String {
 fn codex_is_offered_as_a_chat_where_it_is_installed() {
     let ms = agents();
     let list = ms.ok(&["projects", "list"]);
-    assert!(list.contains(r#""chatAgents":["claude","codex"]"#), "{list}");
+    // Pi and OpenCode are chats too since 0.29, and their stand-ins are installed.
+    assert!(list.contains(r#""chatAgents":["claude","codex","pi","opencode"]"#), "{list}");
     std::fs::remove_file(ms.dir.join("bin/codex")).unwrap();
     let list = ms.ok(&["projects", "list"]);
-    assert!(list.contains(r#""chatAgents":["claude"]"#), "{list}");
+    assert!(list.contains(r#""chatAgents":["claude","pi","opencode"]"#), "{list}");
 }
 
 #[test]

@@ -117,10 +117,41 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// In a chat: the person's message before the one at the top, the one
+    /// after it; the card about the conversation.
+    PreviousMessage = 180,
+    NextMessage = 181,
+    AboutConversation = 182,
+    /// actions: the project's action used last runs in the workspace in
+    /// front, or comes in front while it runs; the menu of all of them;
+    /// the page where they are kept; the one that runs stops; and the
+    /// failure of the one that failed goes to the workspace's agent.
+    RunAction = 210,
+    ActionsMenu = 211,
+    EditActions = 212,
+    StopAction = 213,
+    HandFailure = 214,
+    /// actions: the action that has key 1 to 9 runs.
+    Action1 = 215,
+    Action2 = 216,
+    Action3 = 217,
+    Action4 = 218,
+    Action5 = 219,
+    Action6 = 220,
+    Action7 = 221,
+    Action8 = 222,
+    Action9 = 223,
+    /// actions: Open In, with the editor used last, and the menu of all.
+    OpenInEditor = 224,
+    OpenInMenu = 225,
+    /// The page of the pull request of the workspace in front.
+    PullRequest = 120,
+    /// Search among the pull requests of the workspaces.
+    PullRequests = 121,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 90] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +221,27 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::PreviousMessage,
+        Command::NextMessage,
+        Command::AboutConversation,
+        Command::RunAction,
+        Command::ActionsMenu,
+        Command::EditActions,
+        Command::StopAction,
+        Command::HandFailure,
+        Command::Action1,
+        Command::Action2,
+        Command::Action3,
+        Command::Action4,
+        Command::Action5,
+        Command::Action6,
+        Command::Action7,
+        Command::Action8,
+        Command::Action9,
+        Command::OpenInEditor,
+        Command::OpenInMenu,
+        Command::PullRequest,
+        Command::PullRequests,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -224,15 +276,19 @@ impl Command {
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew => Reach::Window,
-            ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
-                Reach::Behind
-            }
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
+            | NextMessage => Reach::Behind,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests => Reach::Front,
+            // A run comes in front in its tab; an editor opens beside the
+            // window, which keeps what it shows.
+            RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
+            | Action5 | Action6 | Action7 | Action8 | Action9 => Reach::Front,
+            OpenInEditor | OpenInMenu => Reach::Window,
         }
     }
 }
@@ -336,7 +392,11 @@ const APP_VIEW: Menu = view!(
     Hidden(Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
+    Do("Pull Request", Command::PullRequest as isize, "", 0),
     Do("Switch Between Chat and Terminal", Command::SwitchForm as isize, "t", COMMAND | OPTION),
+    Do("About This Conversation", Command::AboutConversation as isize, "", 0),
+    Do("Previous Message", Command::PreviousMessage as isize, "", 0),
+    Do("Next Message", Command::NextMessage as isize, "", 0),
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),
@@ -361,6 +421,23 @@ pub const APP: [Menu; 7] = [
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
+            Do("Open in Editor", Command::OpenInEditor as isize, "o", COMMAND | OPTION),
+            Do("Open In…", Command::OpenInMenu as isize, "", 0),
+            Separator,
+            Do("Run Action", Command::RunAction as isize, "r", COMMAND),
+            Do("Run Another Action…", Command::ActionsMenu as isize, "r", COMMAND | OPTION),
+            Do("Stop Action", Command::StopAction as isize, "", 0),
+            Do("Hand Failure to the Agent", Command::HandFailure as isize, "", 0),
+            Do("Edit Actions…", Command::EditActions as isize, "", 0),
+            Hidden(Command::Action1 as isize, "1", CONTROL | COMMAND),
+            Hidden(Command::Action2 as isize, "2", CONTROL | COMMAND),
+            Hidden(Command::Action3 as isize, "3", CONTROL | COMMAND),
+            Hidden(Command::Action4 as isize, "4", CONTROL | COMMAND),
+            Hidden(Command::Action5 as isize, "5", CONTROL | COMMAND),
+            Hidden(Command::Action6 as isize, "6", CONTROL | COMMAND),
+            Hidden(Command::Action7 as isize, "7", CONTROL | COMMAND),
+            Hidden(Command::Action8 as isize, "8", CONTROL | COMMAND),
+            Hidden(Command::Action9 as isize, "9", CONTROL | COMMAND),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
@@ -373,6 +450,7 @@ pub const APP: [Menu; 7] = [
         items: &[
             Do("Search…", Command::GoToTerminal as isize, "p", COMMAND),
             Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
+            Do("Pull Requests…", Command::PullRequests as isize, "", 0),
             Do("Next Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Separator,
             Do("Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),

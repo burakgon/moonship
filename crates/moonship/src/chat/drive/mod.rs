@@ -12,6 +12,8 @@ pub mod codex;
 pub mod process;
 pub mod follow;
 pub mod join;
+pub mod dialect;
+pub mod pi;
 pub mod prompt;
 pub mod setup;
 pub mod socket;

@@ -940,7 +940,7 @@ impl Talk {
             can.push(J::from("stop"));
         }
         state.set("can", J::Arr(can));
-        for key in ["context", "limit", "signin", "setup", "background", "follows"] {
+        for key in ["context", "limit", "signin", "setup", "background", "follows", "usage"] {
             if let Some(value) = self.told.get(key) {
                 state.set(key, value.clone());
             }

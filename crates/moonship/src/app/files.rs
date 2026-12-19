@@ -254,6 +254,11 @@ impl Files {
     pub fn path(&self) -> Option<&str> {
         self.current().map(|editor| editor.doc.path.as_str())
     }
+    /// The line the caret is on, from 1: where an editor of the person's
+    /// own opens it.
+    pub fn line_now(&self) -> Option<usize> {
+        self.current().map(|editor| editor.line_span().0 + 1)
+    }
     /// Another file in its place. A refreshed directory can introduce new
     /// paths, but never rebind the active editor to a different project.
     pub fn select(&mut self, view: View, tree: Arc<Catalog>, path: &str, line: usize) {

@@ -955,10 +955,10 @@ impl AgentPicker {
         Chosen { profile: self.id_of(self.at), model: self.model.clone(), effort: self.effort.clone() }
     }
 
-    /// Whether a profile starts with its arguments: a chat of Claude Code
-    /// alone does, of the agents that open as chats under "+".
+    /// Whether a profile starts with its arguments: a chat of Codex or
+    /// Antigravity does not, of the agents that open as chats under "+".
     fn takes_arguments(&self, profile: &Profile) -> bool {
-        !(self.opens() && self.as_chat(profile) && profile.agent != Agent::Claude)
+        !(self.opens() && self.as_chat(profile) && !crate::profiles::chat_takes_arguments(profile.agent))
     }
 
     /// Whether a profile opens as a chat from "+".

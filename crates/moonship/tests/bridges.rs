@@ -72,6 +72,10 @@ impl Client {
             // folders it adds are this one of the test's own, empty unless
             // the test puts a stand-in there.
             .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
+            // The editors Open In finds: the stand-ins in this folder of the
+            // test's own, none unless a test puts one there; never those of
+            // whoever runs the tests.
+            .env("MOONSHIP_EDITORS", self.lab().join("editors"))
             // The addresses that tell the newest version of each agent:
             // files here, never the network.
             .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"));

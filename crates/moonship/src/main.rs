@@ -123,6 +123,10 @@ fn main() -> ExitCode {
         ["agent", args @ ..] => launch::run(args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),
         ["begin", args @ ..] => begin::run(args),
+        ["act", args @ ..] => match projects::actions::act(args) {
+            Ok(code) => return ExitCode::from(code),
+            Err(message) => Err(message),
+        },
         ["agents"] => directory::show(false),
         ["agents", "--json"] => directory::show(true),
         ["agents", "versions", args @ ..] => versions::run(args),

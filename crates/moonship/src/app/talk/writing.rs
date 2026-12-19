@@ -151,6 +151,7 @@ impl Talk {
             placeholder,
             who: self.held_by.as_ref().map(super::composer::HeldBy::who),
         };
+        let mut heading = None;
         if fresh {
             let folder = self.conv.hello.str("folder").unwrap_or_default();
             let name = std::path::Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -162,10 +163,17 @@ impl Talk {
             let card_y = foot - (foot - frame.column.y) / 2 - card_h / 2 + px(20.);
             let x = frame.column.x + (frame.column.width - px(a + b)) / 2;
             let line = Rect { x, y: card_y - px(36.), width: px(a) + 2, height: px(22.) };
+            heading = Some((line, lead, name, px(a), px(b)));
+        }
+        // Drawn once the cards are, above the highest of them: a sign-in
+        // bar of an agent signed out stands where it would.
+        let head = |p: &mut Paint<'_, '_>, heading: Option<(Rect, String, String, i32, i32)>, top: i32| {
+            let Some((line, lead, name, a, b)) = heading else { return };
+            let line = Rect { y: line.y.min(top - frame.px(36.)), ..line };
             let c = &t.chrome;
             p.text(line, &lead, crate::app::glyphs::Style::Body, crate::app::renderer::Align::Start, c.secondary);
-            p.text(Rect { x: x + px(a), width: px(b) + px(4.), ..line }, &name, crate::app::glyphs::Style::Strong, crate::app::renderer::Align::Start, c.label);
-        }
+            p.text(Rect { x: line.x + a, width: b + frame.px(4.), ..line }, &name, crate::app::glyphs::Style::Strong, crate::app::renderer::Align::Start, c.label);
+        };
         let foot = frame.dock.y + frame.dock.height - frame.px(18.);
         if self.question_shown() {
             // The question stands where the composer was; its own words are
@@ -173,7 +181,8 @@ impl Talk {
             self.dock = Default::default();
             self.dock_hits = vec![];
             self.cards_place = Some((frame.column, foot + frame.px(8.)));
-            let (hits, _) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
+            let (hits, top) = self.paint_cards(p, t, frame.column, foot + frame.px(8.), false);
+            head(p, heading, top);
             self.card_hits = hits;
             return self.own_caret;
         }
@@ -181,7 +190,8 @@ impl Talk {
         self.dock = dock;
         self.dock_hits = hits;
         self.cards_place = Some((frame.column, self.dock.top + frame.px(6.)));
-        let (mut cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
+        let (mut cards, top) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
+        head(p, heading, top);
         if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, self.dock.top) {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
@@ -620,7 +630,8 @@ impl Talk {
 
     fn dock_press(&mut self, press: Press) {
         match press {
-            Press::Field | Press::Room => {}
+            Press::Field => {}
+            Press::Room => self.reading.toggle_about(super::reading::Anchor::Ring),
             Press::Plus => self.wants.push(Want::Choose),
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),

@@ -375,5 +375,9 @@ fn a_conversation_is_told_with_where_it_is_open() {
     assert_eq!(Conversation { running: false, ..c.clone() }.json(false, None), format!(r#"{{"agent":"claude","id":"{ONE}","title":"Fix \"it\" 🚀","folder":"/w/o","used":1797000000000}}"#));
     assert_eq!(command("claude", ONE), Some(vec!["claude".into(), "--resume".into(), ONE.into()]));
     assert_eq!(command("claude", "--dangerously-skip-permissions"), None);
-    assert_eq!(command("pi", ONE), None);
+    // Pi's and OpenCode's are resumed since 0.29, each as its program does.
+    assert_eq!(command("pi", ONE), Some(vec!["pi".into(), "--session".into(), ONE.into()]));
+    assert_eq!(command("pi", "--yolo"), None);
+    assert_eq!(command("opencode", "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1"), Some(vec!["opencode".into(), "--session".into(), "ses_4f2a9c1e7b3dFfKq2LmN8pQrS1".into()]));
+    assert_eq!(command("gemini", ONE), None);
 }

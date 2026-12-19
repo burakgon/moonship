@@ -21,7 +21,7 @@ impl Viewer {
                 .map(|agent| Starts { title: agent.title().to_owned(), agent, chat: can_chat(agent), profile: None })
                 .collect(),
         };
-        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents);
+        let mut finder = Finder::open(bars, scope, self.connection.remote()).with_agents(&agents).with_actions(self.action_runs());
         if scope == Scope::Servers {
             finder = finder.with_servers(self.read_servers(view));
         }
@@ -57,7 +57,7 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
-                Some(Command::GoToTerminal | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation) => return false,
+                Some(Command::GoToTerminal | Command::Commands | Command::DevelopmentServers | Command::ResumeConversation | Command::PullRequests) => return false,
                 Some(Command::CloseTerminal) => {
                     self.put_search_away(view);
                     return true;
@@ -147,6 +147,8 @@ impl Viewer {
                 }
             }
             Goal::Resume(route, conversation, chat) => self.resume_conversation(view, route, conversation, chat),
+            Goal::Action(workspace, id) => self.run_found(view, &workspace, &id),
+            Goal::Pull(workspace, number, url) => self.open_pull_page_of(view, workspace, number, url),
             Goal::Command(command) => {
                 self.return_to_document(view);
                 self.handle(view, Event::Command(command as isize));
