@@ -369,6 +369,9 @@ fn a_task_for_a_computer_that_is_lost_can_be_written_and_starts_once_it_is_back(
 #[test]
 fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
     let pair = Pair::new();
+    // The rows in sight of its low window are the list's alone (0.30).
+    std::fs::create_dir_all(pair.here.0.join("config")).unwrap();
+    std::fs::write(pair.here.0.join("config/settings"), "sidebar-rows = none\n").unwrap();
     let mut app = both(&pair);
     for host in [&pair.here, &pair.there] {
         for _ in 3..=6 {
@@ -397,8 +400,6 @@ fn a_name_whose_field_goes_out_of_sight_is_kept_and_takes_no_more_keys() {
     called(&mut app, "Logs");
     // The Terminal of the same number on another computer keeps its own.
     hide(&mut app, "Server");
-    // Its row in sight, the list's named rows standing under it.
-    app.ask("resize 1800 900");
     app.click("workspace studio.Orbit");
     works_in(&mut app, &pair, "studio.Orbit", "1", "over-there");
     called(&mut app, "Another shell");
