@@ -185,6 +185,8 @@ pub struct Joined {
     base: J,
     elsewhere: Elsewhere,
     context: Option<J>,
+    /// The tokens the whole conversation used, as Codex counts them.
+    usage: Option<J>,
     state: J,
     over: bool,
     notes: u64,
@@ -279,6 +281,7 @@ impl Joined {
             base: J::Null,
             elsewhere: Elsewhere::default(),
             context: None,
+            usage: None,
             state: J::obj(),
             over: false,
             notes: 0,
@@ -847,7 +850,10 @@ impl Joined {
                 self.set(J::obj().with("id", format!("plan-{}", items::id(turn))).with("kind", "plan").with("steps", J::Arr(steps)).with("turn", named(turn)));
             }
             "turn/completed" => self.completed(params.get("turn").cloned().unwrap_or_default()),
-            "thread/tokenUsage/updated" => self.context = items::context(params).or(self.context.take()),
+            "thread/tokenUsage/updated" => {
+                self.context = items::context(params).or(self.context.take());
+                self.usage = items::usage(params).or(self.usage.take());
+            }
             "thread/name/updated" => self.called(params.str("threadName")),
             "thread/settings/updated" => {
                 let chosen = params.get("threadSettings").cloned().unwrap_or_default();
@@ -1245,6 +1251,9 @@ impl Joined {
         }
         if let Some(context) = &self.context {
             state.set("context", context.clone());
+        }
+        if let Some(usage) = &self.usage {
+            state.set("usage", usage.clone());
         }
         if state.text() != self.state.text() {
             self.state = state.clone();

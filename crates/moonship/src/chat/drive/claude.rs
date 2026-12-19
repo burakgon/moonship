@@ -34,6 +34,9 @@ struct Tool {
     inside: Option<String>,
 }
 
+/// How often what a command in the background printed is read again.
+const TAILED: Duration = Duration::from_secs(1);
+
 /// A step that goes on in the background past its result: a sub-agent or
 /// a command Claude started there or moved there, until Claude says how it
 /// ended.
@@ -43,8 +46,10 @@ struct Behind {
     input: J,
     began: Instant,
     item: J,
-    /// Where a command's output is written, on this computer.
+    /// Where a command's output is written, on this computer, and how
+    /// long it was when it was last read.
     output: Option<String>,
+    seen: u64,
 }
 
 /// How a task ended before its result came, kept until it comes.
@@ -159,6 +164,13 @@ pub struct Claude {
     /// Work Claude said ended before its step's result came.
     early: HashMap<String, Early>,
     tasks: HashMap<String, Task>,
+    /// When what commands in the background print was last read.
+    tailed: Option<Instant>,
+    /// The tokens the conversation used, as Claude tells them with each
+    /// result: read fresh, read from its cache, written; and what Claude
+    /// counts it cost, where it says.
+    spent: (f64, f64, f64),
+    cost: Option<f64>,
     /// The last words said inside each step of a sub-agent.
     said_inside: HashMap<String, String>,
     /// What the conversation was last found to be named.
@@ -220,6 +232,9 @@ impl Claude {
             ended: HashMap::new(),
             early: HashMap::new(),
             tasks: HashMap::new(),
+            tailed: None,
+            spent: (0., 0., 0.),
+            cost: None,
             said_inside: HashMap::new(),
             called: String::new(),
             fork: None,
@@ -548,11 +563,23 @@ impl Claude {
             },
             "compact_boundary" => {
                 let meta = frame.get("compact_metadata").cloned().unwrap_or_default();
-                let text = match (meta.num("pre_tokens"), meta.num("post_tokens")) {
+                let (pre, post) = (meta.num("pre_tokens"), meta.num("post_tokens"));
+                let text = match (pre, post) {
                     (Some(pre), Some(post)) => format!("Context compacted: {} → {} tokens.", thousands(pre), thousands(post)),
                     _ => "Context compacted.".to_owned(),
                 };
                 self.note("plain", &text, None);
+                // Told as a compaction, with its sizes, for a client that
+                // draws it as one (0.29).
+                if let Some(Event::Set(note)) = self.events.last_mut() {
+                    note.set("of", "compact");
+                    if let Some(pre) = pre.filter(|n| *n > 0.) {
+                        note.set("from", pre);
+                    }
+                    if let Some(post) = post.filter(|n| *n > 0.) {
+                        note.set("to", post);
+                    }
+                }
             }
             "api_retry" => {
                 let doing = match (frame.num("attempt"), frame.num("max_retries")) {
@@ -574,6 +601,13 @@ impl Claude {
             "task_started" => {
                 if let (Some(task), Some(tool)) = (frame.str("task_id"), frame.str("tool_use_id")) {
                     self.tasks.insert(task.to_owned(), Task { tool: tool.to_owned(), behind: frame.flag("is_backgrounded") });
+                    // Known by its task now: it can be stopped alone.
+                    if let Some(behind) = self.behind.get_mut(tool)
+                        && !behind.item.flag("stop")
+                    {
+                        behind.item.set("stop", true);
+                        self.events.push(Event::Set(behind.item.clone()));
+                    }
                 }
             }
             "task_updated" => {
@@ -673,10 +707,14 @@ impl Claude {
         let began = js::now_ms() - tool.began.elapsed().as_millis() as f64;
         item.set("background", true);
         item.set("began", began.round());
+        // Claude stops one task alone, by the id it gave it.
+        if self.task_of(&tool.id).is_some() || result.str("backgroundTaskId").is_some_and(|t| !t.is_empty()) {
+            item.set("stop", true);
+        }
         self.events.push(Event::Set(item.clone()));
         let output = result.str("backgroundOutputPath").filter(|p| !p.is_empty()).map(str::to_owned);
         let id = tool.id.clone();
-        self.behind.insert(tool.id, Behind { name: tool.name, input: tool.input, began: tool.began, item, output });
+        self.behind.insert(tool.id, Behind { name: tool.name, input: tool.input, began: tool.began, item, output, seen: 0 });
         if let Some(early) = self.early.remove(&id) {
             let said = early.said.as_deref().map(|text| if early.report { Said::Report(text) } else { Said::Summary(text) });
             self.finish(&id, early.how, early.output.as_deref(), said);
@@ -700,6 +738,7 @@ impl Claude {
         let (mut item, name, file, before) = match self.behind.remove(tool) {
             Some(behind) => {
                 let mut item = behind.item;
+                item.remove("stop");
                 item.set("state", how);
                 item.set("ms", behind.began.elapsed().as_millis() as f64);
                 let (_, _, done, _) = describe(&behind.name, &behind.input, &self.folder);
@@ -758,6 +797,35 @@ impl Claude {
             self.events.push(Event::Set(item.clone()));
         }
         self.ended.insert(tool.to_owned(), item);
+    }
+
+    /// The task Claude gave the work of tool `tool`, by its id.
+    fn task_of(&self, tool: &str) -> Option<String> {
+        self.tasks.iter().find(|(_, task)| task.tool == tool).map(|(id, _)| id.clone())
+    }
+
+    /// What the commands in the background printed since it was last read,
+    /// once a second: their steps write as they run.
+    fn tail_behind(&mut self, now: Instant) {
+        if self.tailed.is_some_and(|at| now < at + TAILED) {
+            return;
+        }
+        self.tailed = Some(now);
+        for behind in self.behind.values_mut().filter(|b| b.name == "Bash") {
+            let Some(path) = &behind.output else { continue };
+            let Ok(size) = std::fs::metadata(path).map(|m| m.len()) else { continue };
+            if size == behind.seen {
+                continue;
+            }
+            behind.seen = size;
+            if let Some((out, cut, _)) = output_of(path) {
+                behind.item.set("out", out);
+                if cut > 0 {
+                    behind.item.set("cut", cut as f64);
+                }
+                self.events.push(Event::Set(behind.item.clone()));
+            }
+        }
     }
 
     /// Whether a step is inside work in the background: a sub-agent's,
@@ -861,6 +929,27 @@ impl Claude {
             "message_delta" => self.usage(event.get("usage")),
             _ => {}
         }
+    }
+
+    /// Adds what a result says was used, and tells it: the tokens read
+    /// fresh and from the cache, those written, and what Claude counts it
+    /// cost so far, where it says.
+    fn spend(&mut self, frame: &J) {
+        let Some(usage) = frame.get("usage") else { return };
+        let n = |k: &str| usage.num(k).filter(|v| v.is_finite() && *v >= 0.).unwrap_or(0.);
+        let (fresh, cached, written) = (n("input_tokens") + n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens"));
+        if fresh + cached + written <= 0. {
+            return;
+        }
+        self.spent = (self.spent.0 + fresh, self.spent.1 + cached, self.spent.2 + written);
+        if let Some(cost) = frame.num("total_cost_usd").filter(|c| c.is_finite() && *c >= 0.) {
+            self.cost = Some(self.cost.map_or(cost, |was| was.max(cost)));
+        }
+        let mut told = J::obj().with("input", self.spent.0).with("cached", self.spent.1).with("output", self.spent.2);
+        if let Some(cost) = self.cost {
+            told.set("cost", (cost * 10000.).round() / 10000.);
+        }
+        self.events.push(Event::State(J::obj().with("usage", told)));
     }
 
     fn usage(&mut self, usage: Option<&J>) {
@@ -1019,6 +1108,7 @@ impl Claude {
     }
 
     fn result(&mut self, frame: &J) {
+        self.spend(frame);
         // Small models help on the way: the conversation's is the largest.
         let window = frame.get("modelUsage").and_then(|u| u.members().iter().filter_map(|(_, m)| m.num("contextWindow")).reduce(f64::max));
         if window.is_some() && window != self.window {
@@ -1289,10 +1379,14 @@ impl Driver for Claude {
     fn wake(&self) -> Option<Instant> {
         let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
         let boot = self.booted.map(|at| at + BOOT);
-        closed.into_iter().chain(boot).min()
+        let tail = self.behind.values().any(|b| b.output.is_some()).then(|| self.tailed.map_or_else(Instant::now, |at| at + TAILED));
+        closed.into_iter().chain(boot).chain(tail).min()
     }
 
     fn tick(&mut self, now: Instant) {
+        if !self.behind.is_empty() {
+            self.tail_behind(now);
+        }
         if self.process.as_mut().is_some_and(Process::gone) {
             self.lost();
         } else if self.booted.is_some_and(|at| now >= at + BOOT) {
@@ -1474,8 +1568,15 @@ impl Driver for Claude {
         Ok(())
     }
 
-    fn act(&mut self, _item: &J, action: &str) -> Result<(), String> {
+    fn act(&mut self, item: &J, action: &str) -> Result<(), String> {
         match action {
+            // One step that goes on by itself, and nothing else.
+            "stop" => {
+                let tool = item.str("id").unwrap_or_default();
+                let task = self.task_of(tool).filter(|_| self.behind.contains_key(tool)).ok_or("It has ended already, or cannot be stopped alone.")?;
+                self.control("stop_task", J::obj().with("task_id", task));
+                Ok(())
+            }
             "continue-at-reset" => Err("Send a message once the limit resets.".into()),
             _ => Err("Sign in with claude in a Terminal, then send again.".into()),
         }

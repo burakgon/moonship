@@ -60,6 +60,8 @@ pub enum Part {
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
+    /// How much of an agent's work a chat shows.
+    Steps,
 }
 
 /// What the window is to do after an event.
@@ -117,12 +119,13 @@ enum Row {
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
+    Steps,
 }
 
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps]),
     ("Agents", &[Row::Profiles, Row::Skill]),
 ];
 
@@ -145,6 +148,7 @@ impl Row {
             Row::OpenAs => "Agents open as",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
+            Row::Steps => "Chats show",
         }
     }
 
@@ -168,6 +172,7 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
         })
     }
 
@@ -185,6 +190,7 @@ impl Row {
             "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
+            "chat-steps" => Row::Steps,
             _ => return None,
         })
     }
@@ -206,6 +212,7 @@ impl Row {
             Part::OpenAs => Row::OpenAs,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
+            Part::Steps => Row::Steps,
             Part::Close | Part::File => return None,
         })
     }
@@ -531,6 +538,7 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
+            Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
             _ => Vec::new(),
         }
     }
@@ -566,6 +574,7 @@ impl SettingsScreen {
             Part::Option => option_label(settings.option).into(),
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
+            Part::Steps => settings.steps.name().into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
             Part::Command => visible(&settings.command),
@@ -657,6 +666,7 @@ impl SettingsScreen {
                     Row::Option => controls.push(pop(Part::Option)),
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
+                    Row::Steps => controls.push(pop(Part::Steps)),
                 }
                 let mut first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
                 let mut state = None;
@@ -752,6 +762,7 @@ impl SettingsScreen {
             Part::Awake,
             Part::Updates,
             Part::OpenAs,
+            Part::Steps,
             Part::Profiles,
             Part::Agents,
             Part::File,
@@ -827,7 +838,7 @@ impl SettingsScreen {
         match part {
             Part::Close => Outcome::Close.into(),
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => match form.rect(part) {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -922,7 +933,7 @@ impl SettingsScreen {
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs)) => {
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps)) => {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
@@ -1007,7 +1018,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs))) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps))) => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -1173,7 +1184,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps => {
                 p.fill(r, 8., face);
                 let ink = if usable { c.label } else { c.tertiary };
                 let text = Rect { x: r.x + p.px(11.), width: r.width - p.px(37.) + 1, ..r };
@@ -1208,6 +1219,7 @@ impl SettingsScreen {
                 Part::Awake => "awake",
                 Part::Updates => "updates",
                 Part::OpenAs => "agents-open-as",
+                Part::Steps => "chat-steps",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
                 Part::File => "open-file",
@@ -1378,7 +1390,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..17 {
+        for _ in 0..18 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1388,8 +1400,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..16], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[16], Part::Look(Look::Dark));
+        assert_eq!(seen[12..17], [Part::OpenAs, Part::Steps, Part::Profiles, Part::Agents, Part::File]);
+        assert_eq!(seen[17], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
