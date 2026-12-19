@@ -14,7 +14,8 @@
 //! and the window takes that as a computer to update, doing what 0.28 did.
 use super::*;
 use crate::wire::{Reader, Writer};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::PathBuf;
 /// The trash of the computer, or a lab's: what a lab puts in the trash
 /// never goes to the trash of whoever runs it.
 #[cfg(not(test))]
@@ -652,16 +653,33 @@ fn measure(path: &Path, items: &mut usize, bytes: &mut u64) -> Result<()> {
     Ok(())
 }
 
+/// The folder `place` of the project at `root`.
+fn dir_path(root: &Path, place: &str) -> PathBuf {
+    if place.is_empty() { root.to_path_buf() } else { root.join(place) }
+}
+
+/// Takes away a copy that was not finished: it was made under a name of
+/// its own, by this call alone.
+fn remove_partial(path: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 /// A copy of `from` at `to`, where nothing is: folders and files with their
-/// modes; links are left out.
+/// modes, a folder's set once what it holds is in; links are left out.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
     if meta.is_dir() {
-        fs::DirBuilder::new().mode(meta.mode() & 0o7777).create(to)?;
+        fs::DirBuilder::new().mode(0o700).create(to)?;
         for entry in fs::read_dir(from)? {
             let entry = entry?;
             copy(&entry.path(), &to.join(entry.file_name()))?;
         }
+        fs::set_permissions(to, fs::Permissions::from_mode(meta.mode() & 0o7777))?;
     } else if meta.is_file() {
         let mut source = fs::OpenOptions::new().read(true).custom_flags(nofollow()).open(from)?;
         let mut target = fs::OpenOptions::new().write(true).create_new(true).mode(meta.mode() & 0o7777).open(to)?;
@@ -794,16 +812,29 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
             let (mut items, mut bytes) = (0, 0);
             measure(&root.join(path), &mut items, &mut bytes)?;
             let place = folder_of(path);
-            for n in 1..1000 {
-                let name = copy_name(base, n);
-                let copied = if place.is_empty() { name.clone() } else { format!("{place}/{name}") };
-                match copy(&root.join(path), &root.join(&copied)) {
-                    Ok(()) => return Ok(Answer::Made(copied)),
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists && fs::symlink_metadata(root.join(&copied)).is_ok() => continue,
-                    Err(e) => return Err(missing(&e)),
+            // The copy is made whole under a hidden name of its own beside
+            // it, then moved to the first free name, never over anything;
+            // whatever goes wrong, what was made of it goes.
+            let partial = (0..100).map(|n| format!(".moonship-copy-{}-{n}", std::process::id())).find(|p| fs::symlink_metadata(dir_path(root, place).join(p)).is_err()).ok_or(Issue::Exists)?;
+            let partial_path = dir_path(root, place).join(&partial);
+            let made = copy(&root.join(path), &partial_path).and_then(|()| {
+                for n in 1..1000 {
+                    let name = copy_name(base, n);
+                    match document::rename_new(&dir, &partial, &dir, &name) {
+                        Ok(()) => return Ok(if place.is_empty() { name } else { format!("{place}/{name}") }),
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                        Err(e) => return Err(e),
+                    }
+                }
+                Err(io::ErrorKind::AlreadyExists.into())
+            });
+            match made {
+                Ok(copied) => Ok(Answer::Made(copied)),
+                Err(e) => {
+                    let _ = remove_partial(&partial_path);
+                    Err(missing(&e))
                 }
             }
-            Err(Issue::Exists)
         }
         Act::Trash { path } => {
             let (dir, base) = parent(root, path, false)?;
