@@ -627,12 +627,13 @@ impl Changes {
                     let drawn = match gap.who {
                         Who::Notes => self.note_gap(c, g, at, gap.key, rect, clip, keys),
                         Who::Filler => {
+                            // The filler's gap is its own to press in.
+                            c.hit(Action::Gap(at, which), clip);
                             let filler = self.given.as_ref().and_then(|given| given.filler.as_ref());
                             let words = c.words.as_mut();
                             filler.and_then(|filler| filler.draw(gap.key, rect, clip, g.scale, c.theme, keys, c.p.marks, words))
                         }
                     };
-                    c.hit(Action::Gap(at, which), clip);
                     if drawn.is_some() {
                         caret = drawn;
                     }
