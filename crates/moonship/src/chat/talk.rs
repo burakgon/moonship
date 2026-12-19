@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod back;
-pub use back::{Back, CARRY, CHECKPOINT, Copied, Mark, up_to};
+pub use back::{Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
 
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);

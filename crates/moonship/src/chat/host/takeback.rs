@@ -4,7 +4,7 @@
 //! answer comes once they are, after what it changed.
 
 use super::*;
-use crate::chat::talk::{Back, Mark};
+use crate::chat::talk::{Back, Files, Mark};
 use crate::chat::turns::{Done, Turns};
 use std::collections::VecDeque;
 
@@ -13,7 +13,8 @@ const ANSWERS: usize = 64;
 
 #[derive(Debug)]
 enum Pending {
-    Back(Back),
+    /// With the checkpoint the files go back to.
+    Back(Back, String),
     Undo,
     /// The files are put back as they were after a going back failed.
     Mend,
@@ -41,6 +42,8 @@ pub(super) struct Taking {
     /// Keeping them took long this many times in a row, the last then: no
     /// message waits for them for a while.
     slow: (u8, Option<Instant>),
+    /// Why no checkpoints are kept here was told.
+    off_told: bool,
 }
 
 /// After two slow checkpoints in a row, messages go without waiting for
@@ -139,29 +142,32 @@ impl Host {
         let back = self.talk.back_to(id, self.driver.as_ref())?;
         if value.flag("files") {
             let to = back.before.clone().ok_or("This turn has no checkpoint of its files.")?;
+            let check = None;
             let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
-            turns.restore(key, &to, &format!("files as they were before going back to {id}"));
-            self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back) });
+            turns.restore(key, &to, &format!("files as they were before going back to {id}"), check);
+            self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Back(back, to) });
             return Ok(None);
         }
         self.talk.go_back(back, None, self.driver.as_mut()).map(Some)
     }
 
-    /// `{"do":"undo"}`, or the note's Undo: the conversation and the files
-    /// as they were before the going back.
+    /// `{"do":"undo"}`, or the note's Undo: the conversation as it was
+    /// before the going back, and the files it took back, each where it is
+    /// still as the going back left it.
     fn undo(&mut self, fd: RawFd, key: &str) -> Result<Option<J>, String> {
         let record = self.talk.rewound().cloned().ok_or("There is nothing to undo: a message went since.")?;
         if self.talk.working() || self.driver.busy() {
             return Err("It works now: stop it first.".into());
         }
-        match (record.str("files"), self.taking.turns.as_mut()) {
-            (Some(files), Some(turns)) => {
-                turns.restore(key, files, "files as they were before an undo");
-                self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Undo });
-                Ok(None)
-            }
-            _ => self.talk.undo_back(self.driver.as_mut()).map(|()| Some(J::obj())),
-        }
+        let Some(back) = record.str("files") else {
+            return self.talk.undo_back(self.driver.as_mut(), None).map(|()| Some(J::obj()));
+        };
+        let to = record.str("to").ok_or("The files of this going back cannot be undone: go back from the message again instead.")?;
+        let check = None;
+        let turns = self.taking.turns.as_mut().ok_or("This conversation keeps no checkpoints.")?;
+        turns.undo(key, back, to, "files as they were before an undo", check);
+        self.taking.later = Some(Later { fd, key: key.to_owned(), what: Pending::Undo });
+        Ok(None)
     }
 
     /// The answer line of request `key`, kept for the same request again.
@@ -196,6 +202,12 @@ impl Host {
             self.talk.open_gate(self.driver.as_mut());
         }
         let Some(turns) = self.taking.turns.as_mut() else { return };
+        if !self.taking.off_told
+            && let Some(why) = turns.off()
+        {
+            self.taking.off_told = true;
+            self.talk.checkpoints_off(why);
+        }
         for mark in marks {
             match mark {
                 Mark::Began { turn } => turns.began(&turn),
@@ -227,22 +239,23 @@ impl Host {
         let answer = match (later.what, result) {
             (Pending::Mend, _) => return,
             (_, Err(why)) => Err(why),
-            (Pending::Back(back), Ok(restored)) => {
+            (Pending::Back(back, to), Ok(restored)) => {
                 let kept = restored.before.tree.clone();
-                match self.talk.go_back(back, Some((kept.clone(), restored.kept_as_they_are)), self.driver.as_mut()) {
+                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed };
+                match self.talk.go_back(back, Some(files), self.driver.as_mut()) {
                     Ok(answer) => Ok(answer),
                     Err(why) => {
                         // The conversation could not go back: the files are
                         // put back as they were, too.
                         if let Some(turns) = self.taking.turns.as_mut() {
-                            turns.restore(&format!("{}-mend", later.key), &kept, "files put back after a going back failed");
+                            turns.restore(&format!("{}-mend", later.key), &kept, "files put back after a going back failed", None);
                             self.taking.later = Some(Later { fd: later.fd, key: format!("{}-mend", later.key), what: Pending::Mend });
                         }
                         Err(format!("{why} The files are put back as they were."))
                     }
                 }
             }
-            (Pending::Undo, Ok(_)) => self.talk.undo_back(self.driver.as_mut()).map(|()| J::obj()),
+            (Pending::Undo, Ok(restored)) => self.talk.undo_back(self.driver.as_mut(), Some(&restored)).map(|()| J::obj()),
         };
         let line = self.answered(&later.key, answer);
         self.taking.due.push((later.fd, line));
