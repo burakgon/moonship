@@ -587,7 +587,7 @@ impl Follow {
                 out.until = until;
                 out.at = now + STEP;
             }
-            Err(Fault::Behind(words)) => self.behind(words, now),
+            Err(Fault::Behind(_)) => self.behind(crate::wire::held("Claude Code", self.watch.terminal), now),
             Err(Fault::Failed(why)) => self.fail(&why, now),
         }
     }

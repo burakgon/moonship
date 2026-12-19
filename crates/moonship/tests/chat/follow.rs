@@ -417,7 +417,7 @@ fn words_for_claude_code_stopped_in_its_shell_wait_for_it_and_never_reach_the_sh
     ms.ok(&["write", &id, "\x1a"]);
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")));
     client.ask(r#"{"do":"send","text":"echo landed"}"#);
-    let why = format!(r#""why":"Claude Code in Terminal {id} is stopped or behind another program: bring it to the front and try again.""#);
+    let why = format!(r#""why":"Claude Code in Terminal {id} is stopped or behind another program. It is typed once Claude Code is in front again.""#);
     let waits = client.until(|l| l.contains(r#""text":"echo landed""#) && (l.contains(&why) || l.contains(r#""state":"failed""#))).pop().unwrap();
     assert!(waits.contains(&why) && waits.contains(r#""state":"sending""#), "{waits}");
     let screen = ms.ok(&["read", &id]);

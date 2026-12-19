@@ -280,8 +280,9 @@ has no `turn`; a message sent into a running turn has it.
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
             else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
             or another program has the Terminal in front, nothing is typed there: the message stays `sending`
-            with `why` "Claude Code in Terminal 2 is stopped or behind another program: bring it to the front
-            and try again." and goes once Claude Code is in front again. The Core does that check as it writes
+            with `why` "Claude Code in Terminal 2 is stopped or behind another program. It is typed once Claude
+            Code is in front again." and goes then by itself. An answer or a Stop given then is refused with
+            "… is stopped or behind another program: bring it to the front and try again." The Core does that check as it writes
             (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
             chat then looks itself whether the agent's own process is stopped in its terminal, and else types
             as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a

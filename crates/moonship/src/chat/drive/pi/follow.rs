@@ -390,7 +390,7 @@ impl Follow {
                         let out = &mut self.out[0];
                         (out.step, out.until, out.at) = (Step::Pastes, now + SHOWS, now + STEP);
                     }
-                    Err(Fault::Behind(words)) => self.behind(words, now),
+                    Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), now),
                     Err(Fault::Failed(why)) => {
                         let out = self.out.pop_front();
                         if let Some(out) = out {
@@ -408,7 +408,7 @@ impl Follow {
                             let out = &mut self.out[0];
                             (out.step, out.until, out.at) = (Step::Lands, now + LANDS, now + STEP);
                         }
-                        Err(Fault::Behind(words)) => self.behind(words, now),
+                        Err(Fault::Behind(_)) => self.behind(crate::wire::held("Pi", self.watch.terminal), now),
                         Err(Fault::Failed(why)) => {
                             let out = self.out.pop_front();
                             if let Some(out) = out {
