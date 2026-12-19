@@ -297,6 +297,18 @@ impl Follow {
             return;
         }
         let Ok(screen) = self.screen() else {
+            // Its Terminal gone and nobody here: what was not typed is not,
+            // so the chat can end.
+            if self.watch.left(now)
+                && let Some(out) = self.out.pop_front()
+            {
+                if step == Step::Lands {
+                    self.events.push(Event::Unsure(out.id));
+                } else {
+                    self.failed(out, "The Terminal is gone.");
+                }
+                return self.next_at(now);
+            }
             self.out[0].at = now + EVERY;
             return;
         };
