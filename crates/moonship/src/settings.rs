@@ -401,8 +401,8 @@ impl fmt::Display for Settings {
         writeln!(f, "chat-steps = {}", self.steps.word())?;
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
         if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
-        writeln!(f, "new-work-agent = {}", self.new_work_agent)?;
-        writeln!(f, "new-work-place = {}", self.new_work_place)?;
+        if self.new_work_agent.is_empty() { writeln!(f, "new-work-agent =")?; } else { writeln!(f, "new-work-agent = {}", self.new_work_agent)?; }
+        if self.new_work_place.is_empty() { writeln!(f, "new-work-place =")?; } else { writeln!(f, "new-work-place = {}", self.new_work_place)?; }
         writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))?;
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;

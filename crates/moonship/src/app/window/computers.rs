@@ -517,6 +517,19 @@ impl Viewer {
         self.tend_settings_pages(view);
     }
 
+    /// Leaves the computers for one of them: Settings goes where the card
+    /// is its section, and the card with it.
+    fn leave_computers(&mut self, view: View) {
+        if self.computers.as_ref().is_some_and(|card| card.inside.is_some()) {
+            self.close_settings(view, false);
+        }
+        if let Some(card) = self.computers.take() {
+            self.computer_draft = card.into_draft();
+        }
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
     /// Puts the card away. What was written for a new computer is there
     /// again the next time.
     pub(super) fn put_computers_away(&mut self, view: View) {
@@ -607,10 +620,12 @@ impl Viewer {
         if desktop::direct::pair() {
             return self.put_computers_away(view);
         }
-        // Opened for it alone, one step back leaves it.
+        // Opened for it alone, one step back leaves it: a card over what
+        // is in front, not Settings.
         let alone = self.computers.is_none();
         if alone {
-            self.open_computers(view, None);
+            self.computers = Some(Computers::open(None, self.computer_draft.take()));
+            self.pressed = None;
         }
         if let Some(card) = &mut self.computers {
             card.phone(view, !alone);
@@ -623,7 +638,7 @@ impl Viewer {
         let Some(machine) = machines.iter().find(|m| m.name == name) else { return };
         match choice {
             Choice::Show => {
-                self.put_computers_away(view);
+                self.leave_computers(view);
                 self.go_to_computer(view, name, Then::Show);
             }
             Choice::Edit => {
@@ -653,8 +668,7 @@ impl Viewer {
     fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), Trouble>) {
         match (doing, result) {
             (Doing::Add(..), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
-                self.computers = None;
-                self.put_computers_away(view);
+                self.leave_computers(view);
                 self.go_to_computer(view, name, Then::Show);
             }
             (Doing::Add(..), Ok(())) => {

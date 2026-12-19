@@ -476,7 +476,7 @@ const MOONSHIP: Menu = Menu {
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
         Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION),
-        Do("Agents…", Command::Agents as isize, "a", COMMAND | OPTION),
+        Do("Agents…", Command::Agents as isize, "a", COMMAND | SHIFT),
         Do("Install Moonship’s Skill and Hook…", Command::SetUpAgents as isize, "", 0),
         Separator,
         #[cfg(target_os = "macos")]

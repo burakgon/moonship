@@ -1436,7 +1436,10 @@ impl SettingsScreen {
         let wide = |style: Style, text: &str| (style.wide(text) * scale).ceil() as i32;
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(if w < px(700.) || h < px(500.) { 8. } else { 24. });
-        let width = (w - 2 * margin).min(px(1000.)).max(0);
+        // A page of its own has the width it had as a card of its own
+        // beside the list.
+        let widest = if self.section.page() && self.query().is_none() { NAV + 908. } else { 1000. };
+        let width = (w - 2 * margin).min(px(widest)).max(0);
         let height = (h - 2 * margin).min(px(720.)).max(0);
         let card = Rect { x: (w - width) / 2, y: (h - height) / 2, width, height };
         let narrow = width < px(660.);

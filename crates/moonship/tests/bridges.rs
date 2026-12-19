@@ -2187,8 +2187,7 @@ fn set_up_on_the_settings_card_asks_over_it_and_escape_goes_back_to_it() {
     let id = c.ok(&["open", "--", "cat"]);
     let mut app = App::start(&c, &["app", "--control"]);
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    app.ask("settings");
-    app.settings_to_agents();
+    app.ask("settings general");
     see(&mut app, "\nsetting agents ");
     app.click("setting agents");
     see(&mut app, "agents card ");
@@ -2218,7 +2217,7 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
     let (width, height) = (x + w, y + h);
     assert!(app.scene().contains(" scrolls\n") && width <= 640 && height <= 480);
     // Every section in the list, its icon in the card.
-    for word in ["general", "appearance", "terminal", "profiles", "notifications", "computers-and-phones", "about"] {
+    for word in ["general", "appearance", "terminal", "agents", "new-work", "notifications", "computers-and-phones", "about"] {
         let [sx, sy, sw, sh] = rect_of(&app.scene(), &format!("setting section-{word} "));
         assert!(sx >= x && sy >= y && sx + sw <= width && sy + sh <= height, "{word}: {}", app.scene());
     }
