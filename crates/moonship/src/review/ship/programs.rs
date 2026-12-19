@@ -590,9 +590,20 @@ fn neutral(folder: &Path) -> Result<Vec<(String, String)>> {
     {
         return known.off.clone();
     }
+    // A watched file changed at or after the read began may have changed
+    // while it was read: that answer is not kept, and the next call reads
+    // again. This call runs with what was read, which is no wall either.
+    let began = std::time::SystemTime::now();
+    let changed = |file: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(file).ok().and_then(|meta| Some(std::time::UNIX_EPOCH + Duration::new(u64::try_from(meta.ctime()).ok()?, u32::try_from(meta.ctime_nsec()).ok()?)))
+    };
+    let mut settled = true;
     let (stamps, off) = match read_settings(folder) {
         Ok(read) => {
-            let stamps = watched(&read).into_iter().map(|file| { let was = stamp(&file); (file, was) }).collect();
+            let files = watched(&read);
+            settled = files.iter().all(|file| changed(file).is_none_or(|at| at < began));
+            let stamps = files.into_iter().map(|file| { let was = stamp(&file); (file, was) }).collect();
             // The folder is in the work tree Git takes for it, or no Git
             // runs: `core.worktree` can name any other.
             let within = |top: &Path| folder.canonicalize().ok().zip(top.canonicalize().ok()).is_some_and(|(folder, top)| folder.starts_with(top));
@@ -601,7 +612,7 @@ fn neutral(folder: &Path) -> Result<Vec<(String, String)>> {
         }
         Err(reason) => (Vec::new(), Err(reason)),
     };
-    if let Ok(mut kept) = KEPT.lock() {
+    if settled && let Ok(mut kept) = KEPT.lock() {
         let kept = kept.get_or_insert_with(HashMap::new);
         if kept.len() > 256 {
             kept.clear();
