@@ -55,9 +55,10 @@ pub fn told() -> String {
 pub fn start() {
     // Each by where it is, not by which variables are set: a program that
     // lost them is not the person's Core for it.
-    let runtime = crate::runtime::account_dir().is_none_or(|person| crate::runtime::Runtime::locate().dir != person);
+    // A home reached through a link is the same home.
+    let runtime = crate::runtime::account_dir().is_none_or(|person| !crate::runtime::same_place(&crate::runtime::Runtime::locate().dir, &person));
     let restore = match (crate::restore::path(), crate::restore::account_path()) {
-        (Some(path), Some(person)) => path != person,
+        (Some(path), Some(person)) => !crate::runtime::same_place(&path, &person),
         _ => true,
     };
     let verdict = rule(std::env::var("MOONSHIP_TASKS_CLOCK").ok().as_deref(), runtime, restore).err();
@@ -521,7 +522,37 @@ mod tests {
         let person = crate::runtime::account_runtime(Some(OsStr::new(home)), Some(account), os(xdg_runtime), 1000, &dir);
         let file = crate::restore::path_of(os(restore), os(xdg_state), Some(OsStr::new(home)));
         let persons = crate::restore::account_path_of(Some(OsStr::new(home)), Some(account), os(xdg_state));
-        (runtime != person, file != persons)
+        let restore = match (file.as_deref(), persons.as_deref()) {
+            (Some(file), Some(persons)) => !crate::runtime::same_place(file, persons),
+            (file, persons) => file != persons,
+        };
+        (!crate::runtime::same_place(&runtime, &person), restore)
+    }
+
+    #[test]
+    fn a_home_reached_through_a_link_is_the_account_s_own_and_its_paths_stay_as_written() {
+        use std::ffi::OsStr;
+        use std::path::Path;
+        let lab = std::env::temp_dir().join(format!("ms-tasks-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&lab);
+        std::fs::create_dir_all(lab.join("home/ada/.state")).unwrap();
+        std::os::unix::fs::symlink(lab.join("home/ada"), lab.join("ada")).unwrap();
+        let (account, link) = (lab.join("home/ada"), lab.join("ada"));
+        let state = link.join(".state");
+        // HOME through the link: its desktop's state folder is taken, as
+        // written, and the file the Core uses is the account's own.
+        let persons = crate::restore::account_path_of(Some(link.as_os_str()), Some(&account), Some(state.as_os_str())).unwrap();
+        assert_eq!(persons, state.join("moonship/restore"));
+        let file = crate::restore::path_of(None, Some(state.as_os_str()), Some(link.as_os_str())).unwrap();
+        assert!(crate::runtime::same_place(&file, &persons));
+        assert!(crate::runtime::same_place(&link.join("not/yet/there"), &account.join("not/yet/there")));
+        assert!(!crate::runtime::same_place(&lab.join("other"), &account));
+        let xdg = lab.join("run");
+        std::fs::create_dir_all(&xdg).unwrap();
+        let runtime = crate::runtime::account_runtime(Some(link.as_os_str()), Some(&account), Some(xdg.as_os_str()), 1000, &|p: &Path| p.is_dir());
+        assert_eq!(runtime, xdg.join("moonship"));
+        assert_ne!(crate::runtime::account_runtime(Some(OsStr::new("/elsewhere")), Some(&account), Some(xdg.as_os_str()), 1000, &|p: &Path| p.is_dir()), xdg.join("moonship"));
+        let _ = std::fs::remove_dir_all(&lab);
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub fn account_path() -> Option<PathBuf> {
 /// the account's home by its password entry, as a desktop has it; else in
 /// that home's state folder.
 pub(crate) fn account_path_of(home: Option<&OsStr>, account: Option<&Path>, state: Option<&OsStr>) -> Option<PathBuf> {
-    let own = home.is_some_and(|home| Some(Path::new(home)) == account);
+    let own = home.zip(account).is_some_and(|(home, account)| crate::runtime::same_place(Path::new(home), account));
     let state = state.map(PathBuf::from).filter(|path| own && path.is_absolute());
     let state = state.or_else(|| account.map(|home| home.join(".local/state")))?;
     Some(state.join("moonship").join("restore"))

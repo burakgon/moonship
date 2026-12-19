@@ -83,8 +83,31 @@ pub(crate) fn runtime_in(xdg: Option<&OsStr>, uid: u32, is_dir: &dyn Fn(&Path) -
 /// its desktop keeps it; else the one the system keeps for the account.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn account_runtime(home: Option<&OsStr>, account: Option<&Path>, xdg: Option<&OsStr>, uid: u32, is_dir: &dyn Fn(&Path) -> bool) -> PathBuf {
-    let own = home.is_some_and(|home| Some(Path::new(home)) == account);
+    let own = home.zip(account).is_some_and(|(home, account)| same_place(Path::new(home), account));
     runtime_in(xdg.filter(|_| own), uid, is_dir)
+}
+
+/// Whether two paths name one place, each resolved through its links as
+/// far as it is there, and the rest as written: only to compare them, the
+/// paths used stay as they are written.
+pub(crate) fn same_place(a: &Path, b: &Path) -> bool {
+    fn resolved(path: &Path) -> PathBuf {
+        let mut rest = Vec::new();
+        let mut at = path;
+        loop {
+            if let Ok(real) = at.canonicalize() {
+                return rest.iter().rev().fold(real, |real, part| real.join(part));
+            }
+            match (at.parent(), at.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_owned());
+                    at = parent;
+                }
+                _ => return path.components().collect(),
+            }
+        }
+    }
+    a == b || resolved(a) == resolved(b)
 }
 
 /// Where the person's own directory is, by the account as the system keeps
