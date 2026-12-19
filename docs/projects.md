@@ -399,10 +399,12 @@ moonship projects remove FOLDER
   purpose (started with `setsid` and its own terminal taken away, a job
   of launchd or systemd, or a second ssh login is a person here), and one
   that points Moonship at another runtime folder, where no Moonship runs
-  to tell. A ship (`ship`, `push`, `commit`, `pr`) is not asked of a
-  person, here or on another computer, nor is `publish`: agents ship
-  their own work, and `publish` makes the repository with your own `gh`,
-  which a program in a Terminal can run itself. This keeps an agent's own
+  to tell. Shipping is not asked of a person, here or on another
+  computer: `ship`, `push`, `commit`, `pr`, a pull request's verbs and
+  the rest of Git's (`pull`, `switch`, `discard` and the like) go for
+  anything in a Terminal, and so does `publish`. Agents ship their own
+  work, and `publish` makes the repository with your own `gh`, which a
+  program in a Terminal can run itself. This keeps an agent's own
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.
