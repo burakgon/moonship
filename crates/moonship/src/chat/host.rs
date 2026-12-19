@@ -37,6 +37,7 @@ const GOES_ON: Duration = Duration::from_secs(2);
 /// already, and nothing to read and nothing done once woken: a time that
 /// stays in the past would turn it for ever. Past that the loop waits
 /// [`HELD_BACK`] at least each time, and a build for tests stops at once.
+/// A turn whose work took that long is slow, not idle: it counts not.
 const IDLE_MAX: u32 = 4;
 const HELD_BACK: Duration = Duration::from_millis(100);
 
@@ -353,6 +354,7 @@ impl Host {
                 continue;
             }
             self.stirred = false;
+            let turned = Instant::now();
             for event in &events[..n] {
                 let fd = event.ident as RawFd;
                 if event.filter == sys::EVFILT_PROC {
@@ -397,7 +399,7 @@ impl Host {
             if self.yielded || self.driver.over() {
                 return Ok(());
             }
-            self.idle = if passed && n == 0 && !self.stirred { self.idle + 1 } else { 0 };
+            self.idle = if passed && n == 0 && !self.stirred && turned.elapsed() < HELD_BACK { self.idle + 1 } else { 0 };
             self.driver.clients(self.clients.len());
             if !self.rested && self.front.is_none() && self.going.is_none() && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
                 self.rested = true;
