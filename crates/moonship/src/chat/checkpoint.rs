@@ -76,6 +76,9 @@ pub struct Restored {
     pub kept_as_they_are: Vec<String>,
     /// Files that could not be written or removed: each stays as it was.
     pub failed: Vec<String>,
+    /// New files were left out of a checkpoint of either end, too many or
+    /// too large in all: those of either end stay as they are.
+    pub new_left: bool,
     /// Of an undo: files changed since the going back, which stay as they
     /// are now.
     pub changed_since: Vec<String>,
@@ -1043,7 +1046,7 @@ impl Repo {
     /// `.gitignore` files of `to` are written first. With `guard`, a file
     /// changed since `before` was taken stays as it is.
     fn lay(&self, to: &str, record: &Record, before: Taken, only: Option<&HashSet<String>>, guard: bool) -> Result<Restored, String> {
-        let mut restored = Restored { before: before.clone(), ..Restored::default() };
+        let mut restored = Restored { before: before.clone(), new_left: before.new_left || record.unsure, ..Restored::default() };
         if before.tree == to {
             return Ok(restored);
         }
@@ -1246,8 +1249,13 @@ impl Repo {
         }
         let existing = std::fs::symlink_metadata(&target).ok();
         match &existing {
+            // Nothing stood there just before, as far as is known: what
+            // stands there now stays. Where new files were left out of what
+            // was kept just before, it is one of them, and not named.
             Some(_) if fresh => {
-                restored.kept_as_they_are.push(path.to_owned());
+                if !restored.before.new_left {
+                    restored.kept_as_they_are.push(path.to_owned());
+                }
                 return;
             }
             Some(meta) if meta.is_dir() => {

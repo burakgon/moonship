@@ -36,7 +36,13 @@ pub struct Files {
     pub stayed: Vec<String>,
     /// Those that could not be written or removed, and stay as they were.
     pub failed: Vec<String>,
+    /// New files were too many or too large in all to keep: they stay as
+    /// they are.
+    pub new_left: bool,
 }
+
+/// What a note says where new files were left out of a checkpoint.
+const NEW_LEFT: &str = "there were more than 20 000 of them, or more than 200 MB in all";
 
 /// A going back the person asked for, before it is done.
 #[derive(Debug, Clone)]
@@ -164,6 +170,9 @@ impl Talk {
             Some(files) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as they are: {}.", count(files.stayed.len(), "file"), list(&files.stayed))),
             None => text.push_str(" The files stay as they are."),
         }
+        if files.as_ref().is_some_and(|f| f.new_left) {
+            text.push_str(&format!(" New files were not taken back: {NEW_LEFT}."));
+        }
         if let Some(files) = files.as_ref().filter(|f| !f.failed.is_empty()) {
             let one = files.failed.len() == 1;
             text.push_str(&format!(" {} could not be taken back and {}: {}.", capital(&count(files.failed.len(), "file")), if one { "stays as it was" } else { "stay as they were" }, list(&files.failed)));
@@ -232,6 +241,9 @@ impl Talk {
             if !other.is_empty() {
                 text.push_str(&format!(" {} could not be put back and {} as {} {}: {}.", capital(&count(other.len(), "file")), if other.len() == 1 { "stays" } else { "stay" }, they(other.len()), if other.len() == 1 { "is" } else { "are" }, list(&other)));
             }
+            if files.new_left {
+                text.push_str(&format!(" New files were not put back: {NEW_LEFT}."));
+            }
             if !text.is_empty() {
                 let id = format!("undone-{}", self.new_id());
                 let text = format!("The going back was undone.{text}");
@@ -239,6 +251,17 @@ impl Talk {
             }
         }
         Ok(())
+    }
+
+    /// Says, after turn `turn`, that its new files were not kept: going
+    /// back leaves them as they are.
+    pub fn unkept(&mut self, turn: &str) {
+        let id = format!("unkept-{turn}");
+        if self.ids.contains_key(&id) {
+            return;
+        }
+        let text = format!("New files of this turn were not kept: {NEW_LEFT}. Taking its files back leaves new files as they are.");
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
     }
 
     /// Says once that this conversation's turns cannot be taken back with

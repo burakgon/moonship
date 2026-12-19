@@ -16,8 +16,9 @@ enum Pending {
     /// With the checkpoint the files go back to.
     Back(Back, String),
     Undo,
-    /// The files are put back as they were after a going back failed.
-    Mend,
+    /// The files are put back as they were after a going back failed for
+    /// `why`: the answer to request `key` once they are.
+    Mend { key: String, why: String },
 }
 
 #[derive(Debug)]
@@ -227,7 +228,12 @@ impl Host {
         }
         for done in turns.take() {
             match done {
-                Done::Turn { turn, checkpoint, counts } => self.talk.checkpointed(&turn, checkpoint, counts),
+                Done::Turn { turn, checkpoint, counts, unkept } => {
+                    self.talk.checkpointed(&turn, checkpoint, counts);
+                    if unkept {
+                        self.talk.unkept(&turn);
+                    }
+                }
                 Done::Restored { key, result } => {
                     if let Some(later) = self.taking.later.take_if(|later| later.key == key) {
                         self.finish(later, result);
@@ -248,21 +254,48 @@ impl Host {
     /// follows, and the answer goes once what it changed was told.
     fn finish(&mut self, later: Later, result: Result<crate::chat::checkpoint::Restored, String>) {
         let answer = match (later.what, result) {
-            (Pending::Mend, _) => return,
+            // The going back failed and the files are put back: its answer
+            // says how that went.
+            (Pending::Mend { key, why }, result) => {
+                let text = match result {
+                    Ok(mended) => {
+                        let mut stayed = mended.kept_as_they_are;
+                        stayed.extend(mended.failed);
+                        let mut names = stayed.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+                        if stayed.len() > 3 {
+                            names.push_str(&format!(" and {} more", stayed.len() - 3));
+                        }
+                        match stayed.len() {
+                            0 => format!("{why} The files are put back as they were."),
+                            1 => format!("{why} The files are put back as they were, but for 1 that stays as the going back left it: {names}."),
+                            n => format!("{why} The files are put back as they were, but for {n} that stay as the going back left them: {names}."),
+                        }
+                    }
+                    Err(failed) => format!("{why} The files could not be put back as they were ({failed}): they stay as the going back left them."),
+                };
+                let line = self.answered(&key, Err(text));
+                self.taking.due.push((later.fd, line));
+                return;
+            }
             (_, Err(why)) => Err(why),
             (Pending::Back(back, to), Ok(restored)) => {
                 let kept = restored.before.tree.clone();
-                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed };
+                let files = Files { before: kept.clone(), to, stayed: restored.kept_as_they_are, failed: restored.failed, new_left: restored.new_left };
                 match self.talk.go_back(back, Some(files), self.driver.as_mut()) {
                     Ok(answer) => Ok(answer),
                     Err(why) => {
                         // The conversation could not go back: the files are
-                        // put back as they were, too.
-                        if let Some(turns) = self.taking.turns.as_mut() {
-                            turns.restore(&format!("{}-mend", later.key), &kept, "files put back after a going back failed", None);
-                            self.taking.later = Some(Later { fd: later.fd, key: format!("{}-mend", later.key), what: Pending::Mend });
-                        }
-                        Err(format!("{why} The files are put back as they were."))
+                        // put back as they were, too, and the answer waits
+                        // for that.
+                        let Some(turns) = self.taking.turns.as_mut() else {
+                            let line = self.answered(&later.key, Err(format!("{why} The files stay as the going back left them.")));
+                            self.taking.due.push((later.fd, line));
+                            return;
+                        };
+                        let mend = format!("{}-mend", later.key);
+                        turns.restore(&mend, &kept, "files put back after a going back failed", None);
+                        self.taking.later = Some(Later { fd: later.fd, key: mend, what: Pending::Mend { key: later.key, why } });
+                        return;
                     }
                 }
             }
