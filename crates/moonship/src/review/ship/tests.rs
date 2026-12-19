@@ -198,6 +198,9 @@ fn hooks_and_signing_are_reported_but_never_run_until_confirmation() {
         staged(repo);
         repo.git(&["config", "core.hooksPath", ".hooks"]);
         repo.git(&["config", "commit.gpgSign", "true"]);
+        // A hooks folder of the repository's own runs only once allowed.
+        assert_eq!(commit_preview(root).err(), Some(UNALLOWED));
+        allow(root, &programs(root).unwrap().hex()).unwrap();
         let before = commit_preview(root).unwrap();
         assert!(before.signed && !before.hooks);
         fs::create_dir(repo.0.join(".hooks")).unwrap();

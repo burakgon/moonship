@@ -80,7 +80,8 @@ fn standard(key: &str, value: &str) -> bool {
 /// Git's names are without case, as Git lists them; a subsection keeps its
 /// own.
 pub(crate) fn runs(key: &str, value: &str) -> bool {
-    if value.trim().is_empty() || standard(key, value) {
+    // A hooks folder that cannot hold a file is how hooks are turned off.
+    if value.trim().is_empty() || standard(key, value) || key == "core.hookspath" && value.trim() == "/dev/null" {
         return false;
     }
     let (section, rest) = key.split_once('.').unwrap_or((key, ""));
@@ -453,6 +454,7 @@ mod tests {
         for (key, value) in [
             ("http.postbuffer", "524288000"),
             ("http.proxy", "http://proxy.invalid:3128"),
+            ("core.hookspath", "/dev/null"),
             ("credential.usehttppath", "true"),
             ("core.fsmonitor", "true"),
             ("core.editor", "vim"),
