@@ -41,7 +41,7 @@
     <string name="pull_stands_merged">It is merged.</string>
     <string name="pull_stands_closed">It is closed without a merge.</string>
     <string name="pull_stands_conflicts">It conflicts with %1$s: the conflicts are resolved before it can merge.</string>
-    <string name="pull_stands_failing">Checks fail: it merges once they pass.</string>
+    <string name="pull_stands_failing">%1$d of %2$d checks failed.</string>
     <string name="pull_stands_running">Checks are running.</string>
     <string name="pull_stands_draft">It is a draft.</string>
     <string name="pull_stands_ready">Ready to merge.</string>
@@ -50,7 +50,7 @@
     <string name="pull_squash">Squash and Merge</string>
     <string name="pull_rebase">Rebase and Merge</string>
     <string name="pull_merge_title">Merge #%1$d into %2$s?</string>
-    <string name="pull_merge_line">GitHub merges it as it is now. Where new commits came since you looked, nothing is merged.</string>
+    <string name="pull_merge_line">#%1$d goes into %2$s on %3$s as it stands now: %4$s, +%5$d −%6$d. This cannot be undone from here.</string>
     <string name="review_approved">Approved</string>
     <string name="review_changes">Asks for changes</string>
     <string name="review_commented">Commented</string>

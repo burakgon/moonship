@@ -220,7 +220,7 @@ private fun actionGlyph(icon: String) = when (icon) {
 }
 
 /** A workspace's pull request on the phone (part `pr`, 0.29): `pull-page` reads it, `pull-log` a failed check's log,
- * `pull-ask` what goes to the agent, `pull-do` reruns and merges. */
+ * `pull-ask` what goes to the agent, `pull-do` reruns, resolves a thread and merges, `pull-watch` opens or closes the eye. */
 internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val number: Long? = null) : TaskPanel() {
     var pull by mutableStateOf<JSONObject?>(null)
         private set
@@ -231,6 +231,15 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     var outside by mutableStateOf(0L)
         private set
     var words by mutableStateOf<String?>(null)
+    /** What was done, in the quiet ink: "The checks run again.", "Handed to the agent." */
+    var told by mutableStateOf<String?>(null)
+        private set
+    /** Whether the computer tells the agent of failed checks and new comments by itself; null from a computer that cannot. */
+    var watch by mutableStateOf<Boolean?>(null)
+        private set
+    /** The eye as it was just turned, until the page is read again. */
+    var watching by mutableStateOf<Boolean?>(null)
+        private set
     val logs = mutableStateMapOf<String, JSONObject>()
     var merging by mutableStateOf(false)
     private val api = ProjectDirectory(host::request)
@@ -250,15 +259,35 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
         pull = answer.optJSONObject("pull")
         untold = answer.text("untold", 1000)
         outside = answer.whole("outside")
+        watch = answer.opt("watch") as? Boolean
         read = true
     }
 
-    private fun act(work: suspend () -> Unit) = run({ words = host.wordsOf(it); read = true }) { words = null; work() }
+    private fun act(work: suspend () -> Unit) = run({ words = host.wordsOf(it); read = true }) { words = null; told = null; work() }
 
     fun rerun(failed: Boolean) = act {
         val n = shown ?: return@act
         pull = api.answer("pull-do", id, n.toString(), "rerun", if (failed) "failed" else "all").optJSONObject("pull") ?: pull
-        words = host.app.getString(R.string.pull_rerun_done)
+        told = host.app.getString(R.string.pull_rerun_done)
+    }
+
+    /** Marks a review thread answered on GitHub. */
+    fun resolve(thread: String) = act {
+        val n = shown ?: return@act
+        if (thread.isEmpty()) return@act
+        pull = api.answer("pull-do", id, n.toString(), "resolve", thread).optJSONObject("pull") ?: pull
+    }
+
+    /** Opens or closes the eye: the computer then tells the workspace's agent of failed checks, new comments and a conflict
+     * by itself, once for each change. */
+    fun watch(on: Boolean) = act {
+        watching = on
+        try {
+            api.answer("pull-watch", id, if (on) "on" else "off")
+            refresh()
+        } finally {
+            watching = null
+        }
     }
 
     fun merge(method: String) = act {
@@ -284,7 +313,8 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     fun hand(fleet: Fleet, vararg what: String) = act {
         val n = shown ?: return@act
         val text = api.answer("pull-ask", id, n.toString(), *what).text("text", 200_000)
-        handToAgent(fleet, host, ws, text)
+        // A computer that put it into the agent's field itself says no text.
+        if (text.isBlank()) told = host.app.getString(R.string.pull_handed) else handToAgent(fleet, host, ws, text)
     }
 }
 
@@ -301,12 +331,20 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("pull-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp)) {
             page.words?.let { words -> item("words") { Text(said(words), Modifier.padding(vertical = 8.dp), color = ink.warning, fontSize = 15.sp, lineHeight = 20.sp) } }
+            page.told?.let { told -> item("told") { Text(told, Modifier.padding(vertical = 8.dp).testTag("pull-told"), color = ink.muted, fontSize = 15.sp, lineHeight = 20.sp) } }
             if (pull == null) {
                 if (page.read && page.words == null) item("none") { Text(t(R.string.pull_none), Modifier.padding(vertical = 24.dp), color = ink.muted, fontSize = 15.sp) }
                 return@LazyColumn
             }
             item("head") { PullHead(pull) }
             item("stands") { Stands(fleet, page, pull) }
+            val watch = page.watch
+            if (watch != null && pull.text("state") in setOf("open", "draft")) item("watch") {
+                Box(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).background(ink.card)) {
+                    Toggle(t(R.string.pull_watch), page.watching ?: watch, Modifier.testTag("pull-watch"), subtitle = t(R.string.pull_watch_line),
+                        icon = G.Eye, enabled = page.watching == null && !page.busy) { page.watch(it) }
+                }
+            }
             if (page.untold.isNotEmpty() || page.outside > 0) item("untold") {
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).clip(RoundedCornerShape(12.dp)).background(ink.layer).padding(12.dp)) {
                     if (page.untold.isNotEmpty()) Text(said(page.untold), color = ink.text, fontSize = 14.5.sp, lineHeight = 19.sp)
@@ -315,10 +353,20 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
                 }
             }
             val checks = (pull.opt("checks") as? JSONArray).objects(200)
-            if (checks.isNotEmpty()) {
+            if (checks.isEmpty()) item("checks") {
+                Column(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(t(R.string.pull_checks), color = ink.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(t(R.string.pull_no_checks), Modifier.testTag("pull-no-checks"), color = ink.muted, fontSize = 15.sp)
+                }
+            } else {
                 item("checks") {
                     Row(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(t(R.string.pull_checks), Modifier.weight(1f), color = ink.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(t(when (pull.text("checks_state")) {
+                            "failing" -> R.string.ship_checks_failing
+                            "running" -> R.string.ship_checks_running
+                            "passing" -> R.string.pull_checks_passed
+                            else -> R.string.pull_checks
+                        }), Modifier.weight(1f), color = ink.quiet, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         if (pull.optBoolean("write")) {
                             if (checks.any { it.text("state") == "failing" || it.text("state") == "cancelled" })
                                 TextButton({ page.rerun(true) }, Modifier.testTag("pull-rerun-failed")) { Text(t(R.string.pull_rerun_failed)) }
@@ -341,6 +389,16 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
                     }
                 }
                 for ((at, thread) in threads.withIndex()) item("thread/$at") { ThreadCard(fleet, page, thread) }
+            }
+            // What was said of the whole: each review and comment with who wrote it, as the window's "On the whole".
+            val whole = (pull.opt("comments") as? JSONArray).objects(100)
+                .filter { it.text("body", 20_000).isNotBlank() || it.text("kind", 20).let { kind -> kind.isNotEmpty() && kind != "comment" } }.takeLast(30)
+            if (whole.isNotEmpty()) {
+                item("said") {
+                    Text(t(R.string.pull_said), Modifier.padding(top = 16.dp, bottom = 4.dp), color = ink.quiet, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold)
+                }
+                for ((at, comment) in whole.withIndex()) item("said/$at") { SaidRow(pull, comment) }
             }
             val reviewers = (pull.opt("reviewers") as? JSONArray).objects(50)
             if (reviewers.isNotEmpty()) item("reviewers") {
@@ -380,7 +438,36 @@ private fun PullHead(pull: JSONObject) {
     }
 }
 
-/** One sentence on where it stands, and its one next step beside it: Merge with its question, or Resolve the Conflicts. */
+/** A review or a comment on the whole: who wrote it ("(you)" for the one who reads it on GitHub), what the review said, and
+ * its words. */
+@Composable
+private fun SaidRow(pull: JSONObject, comment: JSONObject) {
+    val author = visibleText(comment.text("author", 100))
+    val viewer = pull.text("viewer", 100)
+    val (kind, tone) = when (comment.text("kind", 20)) {
+        "approved" -> t(R.string.review_approved) to ink.good
+        "changes" -> t(R.string.review_changes) to ink.danger
+        "dismissed" -> t(R.string.review_dismissed) to ink.quiet
+        else -> null to ink.quiet
+    }
+    val body = comment.text("body", 20_000).trim()
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {}.testTag("pull-said"),
+        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (viewer.isNotEmpty() && comment.text("author", 100) == viewer) t(R.string.pull_you, author) else author,
+                Modifier.weight(1f, false), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+            if (kind != null) Text(kind, Modifier.clip(RoundedCornerShape(5.dp)).background(tone.copy(alpha = .14f))
+                .padding(horizontal = 6.dp, vertical = 1.dp), color = tone, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+        if (body.isNotEmpty()) Text(visibleText(body), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp, maxLines = 8,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** One sentence on where it stands, and its one next step beside it: Merge with its question, or Resolve the Conflicts.
+ * A merge the repository still blocks, or one with failing checks, is offered quieter, as the window's: GitHub says no
+ * where it will not, and the page shows its words. */
 @Composable
 private fun Stands(fleet: Fleet, page: PullPage, pull: JSONObject) {
     val state = pull.text("state")
@@ -392,7 +479,11 @@ private fun Stands(fleet: Fleet, page: PullPage, pull: JSONObject) {
         state == "closed" -> t(R.string.pull_stands_closed)
         conflicts -> t(R.string.pull_stands_conflicts, pull.text("base", 200))
         blocked.isNotEmpty() -> blocked
-        checks == "failing" -> t(R.string.pull_stands_failing)
+        checks == "failing" -> {
+            // As the window counts them: skipped, neutral and cancelled ones are not.
+            val counted = (pull.opt("checks") as? JSONArray).objects(200).filter { it.text("state") !in setOf("skipped", "neutral", "cancelled") }
+            t(R.string.pull_stands_failing, counted.count { it.text("state") == "failing" }, counted.size)
+        }
         checks == "running" -> t(R.string.pull_stands_running)
         state == "draft" -> t(R.string.pull_stands_draft)
         else -> t(R.string.pull_stands_ready)
@@ -405,8 +496,9 @@ private fun Stands(fleet: Fleet, page: PullPage, pull: JSONObject) {
             conflicts && state == "open" -> Action(t(R.string.pull_resolve), Modifier.testTag("pull-hand-conflicts"), G.Bot, secondary = true) {
                 page.hand(fleet, "conflicts")
             }
-            state == "open" && pull.optBoolean("write") && blocked.isEmpty() && methods.isNotEmpty() && checks != "failing" ->
-                Action(t(mergeWords(methods.first())), Modifier.testTag("pull-merge"), G.GitPullRequest, busy = page.busy) { page.merging = true }
+            state == "open" && pull.optBoolean("write") && methods.isNotEmpty() ->
+                Action(t(mergeWords(methods.first())), Modifier.testTag("pull-merge"), G.GitPullRequest, busy = page.busy,
+                    secondary = blocked.isNotEmpty() || checks == "failing" || checks == "running") { page.merging = true }
         }
     }
 }
@@ -426,7 +518,10 @@ private fun MergeQuestion(page: PullPage, pull: JSONObject) {
         title = { Text(t(R.string.pull_merge_title, pull.whole("number"), pull.text("base", 200))) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(t(R.string.pull_merge_line), color = ink.muted)
+                val files = pull.whole("files").coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                Text(t(R.string.pull_merge_line, pull.whole("number"), visibleText(pull.text("base", 200)),
+                    visibleText(pull.text("host", 40)).ifEmpty { "GitHub" }, pluralStringResource(R.plurals.file_count, files, files),
+                    pull.whole("added"), pull.whole("removed")), color = ink.muted)
                 if (methods.size > 1) for (one in methods) Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.RadioButton) { method = one }.testTag("merge-$one"), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { if (method == one) Glyph(G.Check, tint = ink.tint, size = 18.dp) }
@@ -534,6 +629,10 @@ private fun ThreadCard(fleet: Fleet, page: PullPage, thread: JSONObject) {
         for (comment in (thread.opt("comments") as? JSONArray).objects(40)) {
             Text(visibleText(comment.text("author", 100)), color = ink.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
             Text(said(comment.text("body", 8000)), color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp, maxLines = 12, overflow = TextOverflow.Ellipsis)
+        }
+        val id = thread.text("id", 200)
+        if (page.pull?.optBoolean("write") == true && id.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton({ page.resolve(id) }, Modifier.testTag("thread-resolve"), enabled = !page.busy) { Text(t(R.string.pull_resolve_thread)) }
         }
     }
     HorizontalDivider(color = androidx.compose.ui.graphics.Color.Transparent)

@@ -30,6 +30,8 @@ data class ShipStatus(
     val paused: GitPaused? = null,
     /** The repository has no remote (0.29's last round): nowhere to push, so no step names a push or its count. */
     val remoteless: Boolean = false,
+    /** Git's stash entry of what was kept when the person last switched away from this branch, while it is there (0.29). */
+    val kept: String? = null,
 ) {
     /** The branch it started from, as a person calls it. */
     val baseName get() = base.ifEmpty { baseFrom.substringAfterLast('/') }
@@ -174,6 +176,9 @@ class Shipping(private val send: suspend (Request) -> Reply) {
         }
     }
 
+    /** Asks the remote what it has now, as Fetch does; the computer's sentence on what came. */
+    suspend fun fetch(workspace: String): String = directory.call("fetch", workspace) { optString("message", "").take(1024) }
+
     /** Brings a discard back from Git's stash. */
     suspend fun restore(workspace: String, stash: String): String {
         verify((stash.length == 40 || stash.length == 64) && stash.hexId())
@@ -233,6 +238,7 @@ private fun JSONObject.ship(workspace: String): ShipStatus {
         rewritten = opt("rewritten") == true,
         paused = (opt("paused") as? JSONObject)?.paused(),
         remoteless = opt("remoteless") == true,
+        kept = ((opt("kept") as? JSONObject)?.opt("stash") as? String)?.takeIf { (it.length == 40 || it.length == 64) && it.hexId() },
     )
 }
 

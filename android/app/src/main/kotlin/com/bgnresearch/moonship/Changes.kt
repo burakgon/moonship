@@ -170,12 +170,16 @@ private fun PullLine(pr: PullRequest, open: (() -> Unit)? = null) {
                 WorkSign(size = 14.dp)
                 Text(t(R.string.ship_checks_running), color = ink.muted, fontSize = 14.sp)
             }
+            "passing" -> if (pr.state != "merged") {
+                Box(Modifier.size(7.dp).background(ink.good, CircleShape))
+                Text(t(R.string.ship_checks_passing), color = ink.muted, fontSize = 14.sp)
+            }
         }
     }
 }
 
 /** The step a button names, and its label for this answer. */
-internal enum class Step { Continue, Commit, Push, Pull, Replace, Update, Open, View, Discard, Delete }
+internal enum class Step { Continue, Commit, Push, Pull, Replace, Update, Open, View, Restore, Fetch, Discard, Delete }
 
 @Composable
 private fun label(step: Step, page: ReviewPage): String {
@@ -191,6 +195,8 @@ private fun label(step: Step, page: ReviewPage): String {
         Step.Replace -> t(R.string.git_replace_step)
         Step.Continue -> t(R.string.git_continue, ship?.paused?.operation.orEmpty()).trim()
         Step.Discard -> t(R.string.git_discard_step)
+        Step.Fetch -> t(R.string.git_fetch_step, visibleText(ship?.remote.orEmpty()))
+        Step.Restore -> t(R.string.git_restore_kept)
     }
 }
 
@@ -241,6 +247,8 @@ internal fun ReviewPage.others(main: Step?): List<Step> {
             Step.Update to (calm && ship.head.isNotEmpty() && ship.branch.isNotEmpty() && ship.baseNew > 0),
             Step.Open to (ship.checked && ship.pr == null && ship.published && ship.ahead == 0 && ship.commits?.list?.isNotEmpty() == true && !stuck),
             Step.View to (ship.pr != null),
+            Step.Restore to (calm && ship.kept != null),
+            Step.Fetch to (calm && ship.remote.isNotEmpty()),
             Step.Discard to (calm && ship.files > 0),
             Step.Delete to (desk.workspace?.deletable == true),
         ).filter { (step, can) -> can && step != main }.map { it.first }
@@ -268,6 +276,8 @@ private fun take(fleet: Fleet, page: ReviewPage, step: Step, open: (String) -> U
         Step.Replace -> desk.replace()
         Step.Continue -> desk.proceed()
         Step.Discard -> desk.discard(desk.status?.changes.orEmpty().flatMap { listOf(it.from, it.path) }.filter { it.isNotEmpty() }.distinct(), all = true)
+        Step.Fetch -> desk.fetch()
+        Step.Restore -> desk.restoreKept()
     }
 }
 
