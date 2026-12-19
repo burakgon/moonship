@@ -404,26 +404,20 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
 }
 
 /// A project's actions: listed, changed and run on the computer that has
-/// its folder. Who asks is looked at here: a program in one of the
-/// Terminals may list, keep and run them, and set nothing that runs by
-/// itself; another computer is told so by the first word.
+/// its folder. Who asks is looked at here, by this computer's Core: a
+/// program in one of the Terminals may list, keep and run them, and set
+/// nothing that runs by itself. On the way to another computer this
+/// computer's Bridge looks, and marks a program's change by the first word.
 fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &[&str]) -> Result<String, String> {
-    const BY_PROGRAM: &str = "by-program";
+    use actions::BY_PROGRAM;
     let (program, change) = match change {
         [BY_PROGRAM, rest @ ..] => (true, rest),
         rest => (false, rest),
     };
     let changes = !matches!(change, [] | ["run", ..]);
-    let person = !program
-        && (!changes
-            || route == Route::ServingBridge
-            || match route {
-                Route::Remote => crate::cli::local_connection(false).ok().flatten().is_none_or(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
-                _ => stream.try_clone().is_ok_and(|mut local| exchange(&mut local, false, &["setup-access"]).is_ok()),
-            });
     if route == Route::Remote {
         let mut words = vec!["actions", folder];
-        if changes && !person {
+        if changes && program {
             words.push(BY_PROGRAM);
         }
         words.extend_from_slice(change);
@@ -435,12 +429,24 @@ fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &
         let running = matches!(change, ["run", ..]);
         return transact(&mut stream, route, &words).map_err(|e| if running && e == CHECK { "The action may have started. Look at the computer.".into() } else { e });
     }
+    let who = if program {
+        Err(actions::PERSON.into())
+    } else if !changes || route == Route::ServingBridge {
+        Ok(())
+    } else {
+        let asked = |word: &str| stream.try_clone().map_err(|_| UPDATE.to_owned()).and_then(|mut local| exchange(&mut local, false, &[word]).map(drop));
+        match asked("actions-access") {
+            // A Core of before 0.29 knows the setup's word alone.
+            Err(why) if why == UNKNOWN => asked("setup-access").map_err(|_| actions::PERSON.to_owned()),
+            told => told,
+        }
+    };
     let root = setup_root(folder)?;
     match change {
         [] => Ok(actions::answer(&root)),
         ["run", name] => run_action(stream, folder, name, false),
         ["run", name, "--wait"] => run_action(stream, folder, name, true),
-        change => actions::change(&root, change, person),
+        change => actions::change(&root, change, who),
     }
 }
 
@@ -540,15 +546,14 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
 }
 
 /// Whether this computer's Core grants `word` to the process that asks, by
-/// its Terminals: a person, for settings, setups and files; also for another
-/// computer's project, whose Core sees only its Bridge. Never left unasked:
-/// where no Core runs here, as for a window of another computer alone, one
-/// is started to tell, as any command starts it; where none can be, refused.
+/// `who` and its table: a person, for settings, setups and files. What goes
+/// to another computer is looked at by this computer's Bridge instead, by
+/// the same table, where a program cannot go round it by writing there.
 pub(super) fn granted_here(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
-    let local = if remote { crate::cli::local_connection(true).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-    let Some(mut local) = local else {
-        return Err("Moonship could not start on this computer, so it cannot tell who asks. Open Moonship, and do it there.".into());
-    };
+    if remote {
+        return Ok(());
+    }
+    let mut local = stream.try_clone().map_err(|_| UPDATE)?;
     exchange(&mut local, false, &[word]).map(drop)
 }
 

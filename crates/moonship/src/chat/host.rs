@@ -154,25 +154,12 @@ fn moonship(pid: sys::Pid) -> bool {
     sys::program_path(pid).and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned())).is_some_and(|name| name == "moonship" || name == "moonship (deleted)")
 }
 
-/// Whether process `pid` speaks for a program in one of the Terminals of
-/// `keeper`, and so may read, send and stop only. It does if it descends
-/// from the Keeper; if its session was begun by a Terminal's program, or its
-/// controlling terminal is a Terminal's (a program put in the background
-/// with `&` or `nohup` keeps both, even once its shell has ended); or if it
-/// runs any program but Moonship's own, through which a person's windows,
-/// phones and commands speak. A program that starts a session of its own
-/// on purpose (`setsid`) escapes this: it is no wall against one out to
-/// deceive, only against accidents and simple tricks.
-pub fn inside(pid: sys::Pid, keeper: sys::Pid) -> bool {
-    if descends(pid, keeper) || !moonship(pid) {
-        return true;
-    }
-    let terminals = sys::children(keeper);
-    if sys::session(pid).is_some_and(|sid| terminals.contains(&sid)) {
-        return true;
-    }
-    let tty = sys::process(pid).and_then(|p| p.tty);
-    tty.is_some_and(|tty| terminals.iter().any(|&t| sys::process(t).and_then(|p| p.tty) == Some(tty)))
+/// Whether process `pid` speaks for a program, and so may read, send and
+/// stop only: as this computer's Core places it (`who::told`), the one
+/// answer every part reads; or where it runs any program but Moonship's
+/// own, through which a person's windows, phones and commands speak.
+pub fn inside(pid: sys::Pid) -> bool {
+    !moonship(pid) || !crate::who::told(u32::try_from(pid).ok()).person()
 }
 
 /// Whether process `pid` is `ancestor` or below it.
@@ -719,7 +706,7 @@ impl Host {
             }
             let fd = stream.as_raw_fd();
             let inside = match (self.keeper, sys::peer_pid(fd)) {
-                (Some(keeper), Some(pid)) => inside(pid as sys::Pid, keeper),
+                (Some(_), Some(pid)) => inside(pid as sys::Pid),
                 // A peer that cannot be told is no person's window.
                 (Some(_), None) => true,
                 (None, _) => false,

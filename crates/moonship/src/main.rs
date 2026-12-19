@@ -47,6 +47,7 @@ mod sys;
 mod uploads;
 mod usage;
 mod versions;
+mod who;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "linux")]

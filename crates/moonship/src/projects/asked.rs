@@ -49,8 +49,8 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
 
 /// Only a person changes a project's settings, variables or place: never a
 /// program in one of its Terminals, which every one of them would then be
-/// given. Asked of this computer's Core, which knows its Terminals, also
-/// for another computer's project: where there is none to ask, refused.
+/// given. Asked of this computer's Core, which knows its Terminals; for
+/// another computer's project, this computer's Bridge looks on the way.
 fn person(stream: &UnixStream, remote: bool) -> Result<(), String> {
     super::granted_here(stream, remote, "settings-access")
 }

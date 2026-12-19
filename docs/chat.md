@@ -151,11 +151,12 @@ chat begins a conversation there, as it does for its own program) and the words 
 not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
 once more. People answer it, as any approval.
 
-Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when its process descends
-from the Keeper; when its session was begun by a Terminal's program, or its controlling terminal is a Terminal's (a
-program put in the background with `&` or `nohup` keeps both); when it runs any program but Moonship's own (`moonship`,
-through which windows, phones over the Bridge and a person's commands speak); or when it says `{"inside":true}`, at any
-time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
+Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when the Core does not say a
+person asks, by the one road every person check of Moonship takes (its parents, its session and its terminal, see
+[the command line of projects](projects.md#from-the-command-line)): a program put in the background with `&` or `nohup`, or left behind by a
+parent that ended, is inside, and so is one the Core cannot place; when it runs any program but Moonship's own
+(`moonship`, through which windows, phones over the Bridge and a person's commands speak); or when it says
+`{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
 `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by

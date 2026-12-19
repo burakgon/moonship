@@ -8,117 +8,12 @@ impl Core {
         self.terminals.get(&id).is_some_and(|t| !t.ended && t.exit_status.is_none())
     }
 
-    /// The Terminal process `pid` works for: the one it runs in, or, for
-    /// what an agent runs outside its Terminal, the one that shows the
-    /// conversation it is run for. A session Claude Code took to the
-    /// background runs its own; Codex's are run by the server all of a
-    /// person's Codex share, and name their conversation.
-    pub(super) fn owner_of(&self, pid: Pid) -> Option<u32> {
-        // The Keeper started this Core, as it starts each Terminal's program.
-        let keeper = std::os::unix::process::parent_id() as Pid;
-        // A program the Keeper started that no Terminal is known by yet.
-        let mut unheard = false;
-        let mut at = pid;
-        for _ in 0..64 {
-            if at <= 1 {
-                break;
-            }
-            let here = |id: u32, t: &Terminal| !t.ended && t.exit_status.is_none() && (t.pid == at || self.layout.shown_from_background(id) == Some(at));
-            if let Some((&id, _)) = self.terminals.iter().find(|(id, t)| here(**id, t)) {
-                return Some(id);
-            }
-            // A parent that cannot be read, as root's under `hidepid`: what
-            // is left to place it by is its session and its terminal.
-            let Some(process) = sys::process(at) else { break };
-            let parent = process.parent;
-            unheard |= parent == keeper && at != std::process::id() as Pid;
-            at = parent;
-        }
-        // Gone to the background from a Terminal, as `( command & )` goes:
-        // its parent is launchd, but it is in the Terminal's session still,
-        // or on its terminal.
-        if let Some(id) = self.terminal_of_session(pid) {
-            return Some(id);
-        }
-        // Its Terminal was opened a moment ago and the Keeper's word of its
-        // program is still on its way: a command its shell runs at once is
-        // that Terminal's, where it is the one such Terminal.
-        if unheard {
-            let mut opening = self.terminals.iter().filter(|(_, t)| t.pid == 0 && !t.ended && t.exit_status.is_none());
-            if let (Some((&id, _)), None) = (opening.next(), opening.next()) {
-                return Some(id);
-            }
-        }
-        let thread = codex::runs(pid)?;
-        let shows = |id: &u32| self.layout.conversation(*id).is_some_and(|shown| shown.agent == "codex" && shown.session == thread);
-        let chats = || self.layout.chats().into_iter().map(|(id, _)| id).find(|&id| self.live(id) && crate::chat::session_of(id).as_deref() == Some(&thread));
-        self.terminals.keys().copied().find(|id| self.live(*id) && shows(id)).or_else(chats)
-    }
-
-    /// The live Terminal whose session process `pid` is in, or whose
-    /// terminal is its controlling one.
-    fn terminal_of_session(&self, pid: Pid) -> Option<u32> {
-        let session = sys::session(pid);
-        let tty = sys::process(pid).and_then(|process| process.tty);
-        let live = self.terminals.iter().filter(|(id, _)| self.live(**id));
-        live.into_iter()
-            .find(|(_, t)| session == Some(t.pid) || tty.is_some() && sys::process(t.pid).and_then(|process| process.tty) == tty)
-            .map(|(&id, _)| id)
-    }
-
-    /// Who process `pid` is: a person's, as the App's is, when it is in
-    /// none of the Terminals, by its parents, its session or its controlling
-    /// terminal, nor run for a conversation of one, nor inside tmux or
-    /// screen, whose panes have sessions and terminals of their own. What
-    /// cannot be placed counts as a program's. A guard against an agent's
-    /// own commands, not a wall: a program of the person's own account can
-    /// write the files they guard itself.
-    pub(super) fn requester(&self, pid: Pid) -> Requester {
-        // Up to launchd or init, through root's processes too, as `login`
-        // and `sshd` are: a Terminal of this Core on the way is its.
-        let terminal = |at: Pid| self.terminals.iter().any(|(&id, t)| self.live(id) && (t.pid == at || self.layout.shown_from_background(id) == Some(at)));
-        let names = |at: Pid| {
-            let name = sys::process(at).map(|process| process.name);
-            let path = sys::program_path(at).and_then(|path| Some(path.file_name()?.to_str()?.to_owned()));
-            name.into_iter().chain(path).collect()
-        };
-        match way_up(pid, terminal, sys::parent, names) {
-            Way::Terminal | Way::Long => return Requester::Program,
-            Way::Multiplexer => return Requester::Multiplexed,
-            // Not even its own process reads: not one of the person's.
-            Way::Unread(at) if at == pid => return Requester::Program,
-            // A parent that cannot be read, as root's `sshd` is to a Bridge
-            // where `/proc` hides others' processes: told by its session
-            // and its terminal below.
-            Way::Top | Way::Unread(_) => {}
-        }
-        // A session outlives its leader: one a Terminal began whose program
-        // ended is still that Terminal's, where no process took its number.
-        let Some(session) = sys::session(pid) else { return Requester::Program };
-        let ended = |t: &Terminal| t.pid == session && sys::parent(session).is_none();
-        if self.terminals.values().any(ended) || self.terminal_of_session(pid).is_some() || self.owner_of(pid).is_some() {
-            return Requester::Program;
-        }
-        Requester::Person
-    }
-
-    /// Whether process `pid`, the one at the other end of a request, asks
-    /// as a person; else the words that refuse it: a program in a Terminal
-    /// cannot do what `cannot` says, and `then` says what a person does.
-    pub(super) fn as_person(&self, pid: Option<u32>, cannot: &str, then: &str) -> Result<(), String> {
-        match pid.map(|pid| self.requester(pid as Pid)) {
-            Some(Requester::Person) => Ok(()),
-            Some(Requester::Multiplexed) => Err(format!("A program cannot {cannot}. {INSIDE}")),
-            _ => Err(format!("A program in a Terminal cannot {cannot}. {then}")),
-        }
-    }
-
     /// Unlike the CLI an MCP child can never stand in for a user, name
     /// another opener, or adopt another turn in a reused Helper.
     pub(super) fn tool_call(&mut self, fd: RawFd, terminal: u32, turn: &str, call: Call) -> Result<Option<Reply>, String> {
         let pid = sys::peer_pid(fd).ok_or("could not verify this caller")? as Pid;
         let book = &self.layout.consultations;
-        if self.owner_of(pid) != Some(terminal) || !book.matches_turn(terminal, turn) {
+        if self.who_asks(fd).terminal() != Some(terminal) || !book.matches_turn(terminal, turn) {
             return Err("this agent’s turn ended. Start a new connection from the current turn".into());
         }
         let own = |id: &str| book.all().iter().any(|t| t.id == id && t.question.parent == terminal);
@@ -137,9 +32,9 @@ impl Core {
     /// Bind them to the process that owns this socket and its live turn.
     /// Never substitute the foreground selection or a folder from OSC 7.
     pub(super) fn tool_folder(&self, fd: RawFd, terminal: u32, turn: &str) -> Result<String, &'static str> {
-        let pid = sys::peer_pid(fd).ok_or("cannot verify the calling process")? as Pid;
+        sys::peer_pid(fd).ok_or("cannot verify the calling process")?;
         let book = &self.layout.consultations;
-        if self.owner_of(pid) != Some(terminal) || !self.live(terminal) || !book.matches_turn(terminal, turn) {
+        if self.who_asks(fd).terminal() != Some(terminal) || !self.live(terminal) || !book.matches_turn(terminal, turn) {
             return Err("open the review from your own active Terminal");
         }
         let changed = "the project folder changed. Start the review again from the current project";
@@ -154,7 +49,7 @@ impl Core {
 
     pub(super) fn consult(&mut self, fd: RawFd, call: Call) -> Result<Option<Reply>, String> {
         let pid = sys::peer_pid(fd).ok_or("could not verify this caller")? as Pid;
-        let owner = self.owner_of(pid);
+        let owner = self.who_asks(fd).terminal();
         self.consult_as(fd, call, pid, owner)
     }
 
@@ -189,16 +84,15 @@ impl Core {
         };
         let tab = matches!(call, Call::AskTab { .. } | Call::StartTab { .. } | Call::StartIn {tab:true,..});
         let bound = matches!(call,Call::StartIn{..});
+        // Only a person answers for the person and starts a Helper: the
+        // table beside `who` refused a program before this.
         let human = matches!(call, Call::HumanReply { .. } | Call::Continue { .. });
-        if human && owner.is_some() {
-            return Err("reply as yourself from the App".into());
-        }
         let reply = match call {
             Call::Start { mut question, env } | Call::StartTab { mut question, env }
             | Call::StartIn { mut question,env,.. } => {
                 // Explicit user action in the App. Open in the same folder
                 // as a regular Helper and show the conversation immediately.
-                if owner.is_some() || !self.live(question.parent) || !crate::directory::valid_name(&question.agent) {
+                if !self.live(question.parent) || !crate::directory::valid_name(&question.agent) {
                     return Err("choose a running Terminal in the App".into());
                 }
                 let current=sys::folder(self.terminals[&question.parent].pid);
@@ -513,114 +407,5 @@ impl Core {
             // also refreshes a paused queue without starting a provider.
             self.send(listener, &Reply::Done);
         }
-    }
-}
-
-/// What the person is told where a request came from inside tmux or screen.
-pub(super) const INSIDE: &str = "A shell inside tmux or screen counts as a program here. Use the App, or a shell outside it.";
-
-/// Who asks: a person, a program, or one inside a server of terminals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Requester {
-    Person,
-    Program,
-    Multiplexed,
-}
-
-/// What the way up from a process meets first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Way {
-    /// A Terminal's process.
-    Terminal,
-    /// A server of terminals, as tmux and screen are, which leaves the
-    /// Terminal's session and gives each pane a terminal of its own.
-    Multiplexer,
-    /// launchd or init.
-    Top,
-    /// A process whose parent cannot be read.
-    Unread(Pid),
-    /// More than any real way up: a loop.
-    Long,
-}
-
-/// The way up from process `pid`, as `parent` tells each one's parent:
-/// whether it meets a Terminal's process, as `terminal` knows them, or a
-/// server of terminals, by the names `names` gives each, before the top.
-pub(super) fn way_up(pid: Pid, terminal: impl Fn(Pid) -> bool, parent: impl Fn(Pid) -> Option<Pid>, names: impl Fn(Pid) -> Vec<String>) -> Way {
-    let mut at = pid;
-    for _ in 0..64 {
-        if at <= 1 {
-            return Way::Top;
-        }
-        if terminal(at) {
-            return Way::Terminal;
-        }
-        if names(at).iter().any(|name| multiplexer(name)) {
-            return Way::Multiplexer;
-        }
-        match parent(at) {
-            Some(up) => at = up,
-            None => return Way::Unread(at),
-        }
-    }
-    Way::Long
-}
-
-/// Whether a process or program of this name serves terminals of its own:
-/// tmux, tmate, screen, zellij, dtach, abduco or WezTerm's mux server, by
-/// any version or title, as `tmux: server`, `SCREEN` or `screen-5.0.1` are.
-fn multiplexer(name: &str) -> bool {
-    let name = name.rsplit('/').next().unwrap_or(name);
-    let name = name.split([' ', ':']).next().unwrap_or(name).to_ascii_lowercase();
-    // A version after a dash, as Homebrew names screen's program.
-    let name = match name.split_once('-') {
-        Some((base, version)) if version.starts_with(|c: char| c.is_ascii_digit()) => base,
-        _ => &name,
-    };
-    matches!(name, "tmux" | "tmate" | "screen" | "zellij" | "dtach" | "abduco" | "wezterm-mux-server")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A made-up machine: each process's parent and names.
-    fn way(pid: Pid, terminals: &[Pid], chain: &[(Pid, Option<Pid>, &str)]) -> Way {
-        let parent = |at: Pid| chain.iter().find(|(p, ..)| *p == at).and_then(|(_, up, _)| *up);
-        let names = |at: Pid| chain.iter().filter(|(p, ..)| *p == at).map(|(.., name)| (*name).to_owned()).collect();
-        way_up(pid, |at| terminals.contains(&at), parent, names)
-    }
-
-    #[test]
-    fn a_process_below_tmux_or_screen_is_a_program_wherever_that_server_began() {
-        // An agent's shell in a tmux pane: the server left the Terminal's
-        // session, and its parent is launchd.
-        let tmux = [(900, Some(800), "moonship"), (800, Some(700), "zsh"), (700, Some(1), "tmux: server"), (600, Some(500), "tmux")];
-        assert_eq!(way(900, &[500], &tmux), Way::Multiplexer);
-        // Run in the foreground of a Terminal: the server is met first.
-        let below = [(900, Some(800), "moonship"), (800, Some(700), "zsh"), (700, Some(500), "/usr/bin/tmux"), (500, Some(400), "zsh")];
-        assert_eq!(way(900, &[500], &below), Way::Multiplexer);
-        // Begun from another app's terminal, no Terminal of Moonship near.
-        for server in ["SCREEN", "screen", "/opt/homebrew/Cellar/screen/5.0.1/bin/screen-5.0.1", "zellij", "dtach", "abduco", "tmux", "tmate", "/Applications/WezTerm.app/Contents/MacOS/wezterm-mux-server"] {
-            let chain = [(900, Some(800), "moonship"), (800, Some(700), "bash"), (700, Some(1), server)];
-            assert_eq!(way(900, &[], &chain), Way::Multiplexer, "{server}");
-        }
-        // Names that only begin as one does are not one.
-        for other in ["screencapture", "screen-recorder", "tmuxinator-helper", "zsh", "wezterm-gui", "wezterm"] {
-            let chain = [(900, Some(800), "moonship"), (800, Some(700), "bash"), (700, Some(1), other)];
-            assert_eq!(way(900, &[], &chain), Way::Top, "{other}");
-        }
-        // A person's shell in another app, through root's login.
-        let login = [(900, Some(800), "moonship"), (800, Some(300), "-zsh"), (300, Some(200), "login"), (200, Some(1), "Terminal")];
-        assert_eq!(way(900, &[], &login), Way::Top);
-        // In a Terminal: a program.
-        let terminal = [(900, Some(800), "moonship"), (800, Some(500), "node"), (500, Some(400), "zsh")];
-        assert_eq!(way(900, &[500], &terminal), Way::Terminal);
-        // A parent that does not read stops the way there.
-        let hidden = [(900, Some(800), "moonship"), (800, Some(42), "sshd-session"), (42, None, "")];
-        assert_eq!(way(900, &[], &hidden), Way::Unread(42));
-        // A loop is no way up.
-        let round = [(900, Some(800), "a"), (800, Some(900), "b")];
-        assert_eq!(way(900, &[], &round), Way::Long);
     }
 }

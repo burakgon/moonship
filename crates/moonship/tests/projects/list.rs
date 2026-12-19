@@ -69,10 +69,10 @@ run done "$MOONSHIP_TERMINAL"; run restore "$MOONSHIP_TERMINAL"; echo end"#,
         rest.trim_end().trim_end_matches("end").trim_end().to_owned()
     };
     for asked in [format!("done {other}"), format!("snooze {other} +3600"), format!("restore {other}")] {
-        assert!(answer(&asked).contains("puts away only its own row") && answer(&asked).ends_with("exit 1"), "{said}");
+        assert!(answer(&asked).contains("A program in a Terminal cannot") && answer(&asked).contains("a row not its own. Use the App, or a shell outside Moonship.") && answer(&asked).ends_with("exit 1"), "{said}");
     }
     for asked in [format!("archive {workspace}"), format!("mute {workspace} on"), format!("mute {other} on"), "read all".to_owned()] {
-        assert!(answer(&asked).contains("Only a person archives, mutes and reads notifications") && answer(&asked).ends_with("exit 1"), "{said}");
+        assert!(answer(&asked).contains("A program in a Terminal cannot") && answer(&asked).contains("Use the App, or a shell outside Moonship.") && answer(&asked).ends_with("exit 1"), "{said}");
     }
     assert!(answer("notify asks Claude asks you").contains("posts only checks and tasks"), "{said}");
     assert_eq!(answer("notify checks Checks failed Two of five  0 https://example.com/pull/7 pr-7"), "{\"done\":true}\nexit 0", "{said}");

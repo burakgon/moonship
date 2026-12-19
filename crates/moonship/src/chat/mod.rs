@@ -252,15 +252,13 @@ pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
     });
 }
 
-/// Whether the peer of socket `fd` speaks for a program in one of this
-/// computer's Terminals (`host::inside`), by this computer's Keeper. A peer
-/// that cannot be told counts as inside.
+/// Whether the peer of socket `fd` speaks for a program (`host::inside`),
+/// as this computer's Core places it. A peer that cannot be told counts as
+/// inside.
 pub fn inside_peer(fd: std::os::fd::RawFd) -> bool {
-    let keeper = std::fs::read_to_string(crate::runtime::Runtime::locate().keeper_pid_file()).ok().and_then(|t| t.trim().parse().ok());
-    match (keeper, crate::sys::peer_pid(fd)) {
-        (Some(keeper), Some(pid)) => host::inside(pid as crate::sys::Pid, keeper),
-        (Some(_), None) => true,
-        (None, _) => false,
+    match crate::sys::peer_pid(fd) {
+        Some(pid) => host::inside(pid as crate::sys::Pid),
+        None => !crate::who::told(None).person(),
     }
 }
 

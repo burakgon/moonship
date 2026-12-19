@@ -253,6 +253,116 @@ impl RequestTags {
     }
 }
 
+/// On the way to another computer: a request of the kinds the table beside
+/// `who` names is held back until it is whole, so that it is read before
+/// it goes; the bytes of every other request pass as they come. Once a
+/// first request turned the stream into lines or bytes of another's (a
+/// chat's, a preview's), as the other computer's side takes it, all that
+/// follows passes.
+#[derive(Default)]
+struct Gate {
+    head: Vec<u8>,
+    passing: usize,
+    held: Vec<u8>,
+    holding: usize,
+    seen: bool,
+    after: bool,
+    open: bool,
+}
+
+/// What a client's bytes are on the way.
+enum Piece {
+    Pass(Vec<u8>),
+    Whole(Vec<u8>),
+    /// A held request larger than any of its kind.
+    Large,
+}
+
+/// The requests the table can name, held whole on the way.
+const GATED: [u8; 6] = [Request::LIST_TAG, Request::PROFILES_TAG, Request::PROJECTS_TAG, 40, 38, 54];
+/// Whether a first request of `length` bytes with `tag` turns the stream
+/// into a chat's lines or a preview's bytes, as the other computer's side
+/// of the Bridge takes it.
+fn switches(tag: u8, length: usize) -> bool {
+    tag == Request::CHAT_TAG && length == 9 || matches!(tag, Request::PREVIEW_TAG | 43) && length <= 21
+}
+/// The most of one held request: a project's files, and room for a
+/// Helper's environment.
+const HELD_MOST: usize = crate::projects::FILES_LIMIT + (256 << 10);
+
+impl Gate {
+    fn feed(&mut self, bytes: &[u8]) -> Vec<Piece> {
+        let mut pieces = Vec::new();
+        let pass = |pieces: &mut Vec<Piece>, bytes: &[u8]| match pieces.last_mut() {
+            Some(Piece::Pass(last)) => last.extend_from_slice(bytes),
+            _ => pieces.push(Piece::Pass(bytes.to_vec())),
+        };
+        let mut at = 0;
+        while at < bytes.len() {
+            if self.open {
+                pass(&mut pieces, &bytes[at..]);
+                break;
+            }
+            if self.holding > 0 {
+                let n = (bytes.len() - at).min(self.holding);
+                self.held.extend_from_slice(&bytes[at..at + n]);
+                (self.holding, at) = (self.holding - n, at + n);
+                if self.holding == 0 {
+                    pieces.push(Piece::Whole(std::mem::take(&mut self.held)));
+                    self.open = self.after;
+                }
+                continue;
+            }
+            if self.passing > 0 {
+                let n = (bytes.len() - at).min(self.passing);
+                pass(&mut pieces, &bytes[at..at + n]);
+                (self.passing, at) = (self.passing - n, at + n);
+                if self.passing == 0 {
+                    self.open = self.after;
+                }
+                continue;
+            }
+            // A request's length, then its tag.
+            let n = (5 - self.head.len()).min(bytes.len() - at).min(if self.head.len() < 4 { 4 - self.head.len() } else { 1 });
+            self.head.extend_from_slice(&bytes[at..at + n]);
+            at += n;
+            if self.head.len() < 4 {
+                continue;
+            }
+            let length = u32::from_le_bytes(self.head[..4].try_into().unwrap()) as usize;
+            if length == 0 {
+                pass(&mut pieces, &std::mem::take(&mut self.head));
+                continue;
+            }
+            if self.head.len() < 5 {
+                continue;
+            }
+            let tag = self.head[4];
+            let first = !std::mem::replace(&mut self.seen, true);
+            self.after = first && switches(tag, length);
+            let head = std::mem::take(&mut self.head);
+            if GATED.contains(&tag) {
+                if length > HELD_MOST {
+                    pieces.push(Piece::Large);
+                    return pieces;
+                }
+                (self.held, self.holding) = (head, length - 1);
+                if self.holding == 0 {
+                    pieces.push(Piece::Whole(std::mem::take(&mut self.held)));
+                    self.open = self.after;
+                }
+            } else {
+                pass(&mut pieces, &head);
+                self.passing = length - 1;
+                if self.passing == 0 {
+                    self.open = self.after;
+                }
+            }
+        }
+        pieces
+    }
+}
+
 struct Channel {
     // Only a fresh host stream may become a development preview. Once
     // switched it terminates at the relay, never the Moonship Core.
@@ -262,9 +372,14 @@ struct Channel {
     // relays requests transparently and cannot receive reverse credits.
     duplex: bool,
     outgoing: RequestTags,
-    /// A client here that speaks for a program in one of this computer's
-    /// Terminals: a chat it opens on the other computer is told so.
-    inside: bool,
+    /// Whether a client here speaks for a program: a chat it opens on the
+    /// other computer is told so. Asked once it opens one.
+    inside: Option<bool>,
+    /// The process at the other end of a client here, and who it is, as
+    /// this computer's Core tells: asked once it asks what only a person may.
+    peer: Option<u32>,
+    who: Option<crate::who::Who>,
+    gate: Gate,
     bulk: bool,
     socket: UnixStream,
     read: bool,
@@ -456,7 +571,10 @@ impl Link<'_> {
                 preview: false,
                 duplex: false,
                 outgoing: RequestTags::default(),
-                inside: false,
+                inside: None,
+                peer: None,
+                who: None,
+                gate: Gate::default(),
                 socket,
                 read,
                 bulk: false,
@@ -520,7 +638,8 @@ impl Link<'_> {
                         self.remove(id, true);
                         return Ok(());
                     }
-                    let inside = ch.inside || buffer[9..13] != [0; 4];
+                    let fd = ch.socket.as_raw_fd();
+                    let inside = buffer[9..13] != [0; 4] || *ch.inside.get_or_insert_with(|| crate::chat::inside_peer(fd));
                     buffer[9..13].copy_from_slice(&u32::from(inside).to_le_bytes());
                 }
                 if self.local.is_none() || ch.duplex {
@@ -533,14 +652,42 @@ impl Link<'_> {
                 if negotiate {
                     ch.duplex = true;
                 }
-                self.packet(DATA, id, &buffer[..n]);
+                // From this computer to another: what only a person asks
+                // is read whole first, by the table beside `who`.
+                let n = if self.local.is_some() {
+                    let mut out = Vec::with_capacity(n);
+                    for piece in ch.gate.feed(&buffer[..n]) {
+                        let looked = match piece {
+                            Piece::Pass(bytes) => Ok(bytes),
+                            Piece::Whole(frame) => self.looked_at(id, frame),
+                            Piece::Large => Err("This request is too large to send to another computer.".to_owned()),
+                        };
+                        match looked {
+                            Ok(bytes) => out.extend(bytes),
+                            Err(reason) => {
+                                for chunk in out.chunks(CHUNK) {
+                                    self.packet(DATA, id, chunk);
+                                }
+                                self.refuse(id, reason);
+                                return Ok(());
+                            }
+                        }
+                    }
+                    for chunk in out.chunks(CHUNK) {
+                        self.packet(DATA, id, chunk);
+                    }
+                    out.len()
+                } else {
+                    self.packet(DATA, id, &buffer[..n]);
+                    n
+                };
                 if negotiate {
                     // The zero-byte credit costs no window and is harmless
                     // to an older peer. Send only after the whole request.
                     self.packet(CREDIT, id, &0u32.to_le_bytes());
                 }
                 let blocked = (self.flight.full(), self.flight.blocked(false));
-                if let Some(mark) = self.flight.sent(n) {
+                if n > 0 && let Some(mark) = self.flight.sent(n) {
                     self.packet(MARK, mark, &[]);
                 }
                 if blocked != (self.flight.full(), self.flight.blocked(false)) {
@@ -568,13 +715,46 @@ impl Link<'_> {
         let id = self.next;
         self.next = self.next.checked_add(1).ok_or_else(invalid)?;
         // Who speaks is known here, at the first hop, and nowhere after.
-        let inside = crate::chat::inside_peer(socket.as_raw_fd());
+        let peer = sys::peer_pid(socket.as_raw_fd());
         self.add(id, socket)?;
         if let Some(ch) = self.channels.get_mut(&id) {
-            ch.inside = inside;
+            ch.peer = peer;
         }
         self.packet(OPEN, id, &[]);
         Ok(())
+    }
+
+    /// A whole request of a client here, as it goes on: as it came, or with
+    /// the mark of a program's; or the words that refuse it, where only a
+    /// person asks it and this computer's Core does not say a person asks.
+    fn looked_at(&mut self, id: u32, frame: Vec<u8>) -> Result<Vec<u8>, String> {
+        use crate::who::Need;
+        let request = Request::decode(&frame[4..]);
+        if request.as_ref().is_some_and(|request| crate::who::need(request) == Need::Anyone) {
+            return Ok(frame);
+        }
+        let Some(ch) = self.channels.get_mut(&id) else { return Err(String::new()) };
+        let peer = ch.peer;
+        let who = *ch.who.get_or_insert_with(|| crate::who::told(peer));
+        if who.person() {
+            return Ok(frame);
+        }
+        // One this computer cannot read is not sent for a program.
+        let request = request.ok_or_else(|| who.refusal("send this request to another computer"))?;
+        Ok(crate::who::for_program(&request, who)?.map_or(frame, |marked| marked.encode()))
+    }
+
+    /// Tells a client here why its request does not go, after what the
+    /// other computer answered it before, and closes its channel.
+    fn refuse(&mut self, id: u32, reason: String) {
+        if let Some(ch) = self.channels.get_mut(&id) {
+            let mut told = ch.ready.as_slice().to_vec();
+            told.extend(crate::wire::Reply::Failed { reason }.encode());
+            let _ = ch.socket.set_nonblocking(false);
+            let _ = ch.socket.set_write_timeout(Some(Duration::from_secs(1)));
+            let _ = ch.socket.write_all(&told);
+        }
+        self.remove(id, true);
     }
 
     fn deliver(&mut self, id: u32) -> io::Result<()> {
@@ -1003,7 +1183,7 @@ fn host_request(frame: &[u8]) -> io::Result<Vec<u8>> {
         Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } | Request::Review(_) | Request::Record(_) | Request::Workspace(_) | Request::Projects(_) | Request::Document(_) => return Err(invalid()),
         // Local administrative commands never travel through a Bridge.
         Request::ToolContext { .. } | Request::ToolFolder { .. } | Request::ToolCall { .. } |
-        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Report { .. } | Request::QuestionEvent { .. } | Request::Runs { .. } => return Err(invalid()),
+        Request::Shutdown | Request::Handoff | Request::Owner { .. } | Request::Who { .. } | Request::Report { .. } | Request::QuestionEvent { .. } | Request::Runs { .. } => return Err(invalid()),
         _ => {}
     }
     Ok(request.encode())

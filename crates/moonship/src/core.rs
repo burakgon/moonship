@@ -9,6 +9,7 @@ mod line_editor;
 mod projects;
 mod list;
 mod held;
+mod who;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::claude;
@@ -403,7 +404,7 @@ impl Core {
             self.find_typed(id);
         }
         for (id, pid, started) in self.layout.questions.sources() {
-            if !self.live(id) || self.owner_of(pid) != Some(id)
+            if !self.live(id) || self.who(u32::try_from(pid).ok()).terminal() != Some(id)
                 || sys::process(pid).is_none_or(|p| p.started != started) || !self.hear_end(pid)
             {
                 self.layout.questions.forget(id, pid, started);
@@ -1078,6 +1079,12 @@ impl Core {
                 Ok(None) => return,
                 Err(()) => return self.drop_client(fd),
             };
+            // What only a person asks, by the table beside `who`: refused
+            // to a program here, before any part sees it.
+            if let Some(reason) = request.as_ref().and_then(|request| self.refused(fd, request)) {
+                self.send(fd, &Reply::Failed { reason });
+                continue;
+            }
             let reply = match request {
                 Some(Request::Handoff) => self.begin_handoff(fd),
                 Some(Request::Wait { id }) => self.wait(fd, id),
@@ -1177,8 +1184,7 @@ impl Core {
                 self.respond(client, Request::Write { id, bytes })
             }
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
-                if self.layout.consultations.latest(id).is_some()
-                    && sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid)).is_some() {
+                if self.layout.consultations.latest(id).is_some() && !self.who_asks(client).person() {
                     return Reply::Failed { reason: "send a follow-up with moonship ask or assign".into() };
                 }
                 // However much is written, in messages the link carries.
@@ -1275,11 +1281,13 @@ impl Core {
             Request::Owner { pid } => {
                 // Some agent shells strip MOONSHIP_TERMINAL. Walk the
                 // kernel's process tree once, independent of the environment.
-                match self.owner_of(pid as Pid) {
+                match self.who(Some(pid)).terminal() {
                     Some(id) => Reply::Owner { id },
                     None => Reply::Failed { reason: "no live Terminal owns that process".into() },
                 }
             }
+            // Asked by a Bridge of this computer for the peer of its socket.
+            Request::Who { pid } => Reply::Text { text: self.who(Some(pid)).word() },
             Request::Layout => Reply::Sidebar(self.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
@@ -1384,7 +1392,7 @@ impl Core {
                     Err(reason) => Reply::Failed { reason },
                 }
             }
-            Request::AgentTab(tab) => match self.agent_tab(client, tab) {
+            Request::AgentTab(tab) => match self.agent_tab(tab) {
                 Ok(id) => Reply::Opened { id },
                 Err(reason) => Reply::Failed { reason },
             },
@@ -1393,7 +1401,7 @@ impl Core {
                 Err(reason) => Reply::Failed { reason: reason.into() },
             },
             Request::ToolContext { .. } | Request::Capabilities => {
-                let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid))
+                let owner = self.who_asks(client).terminal()
                     .filter(|&id| match &request {
                         Request::ToolContext { turn } => self.layout.consultations.matches_turn(id, turn),
                         _ => true,
@@ -1403,7 +1411,7 @@ impl Core {
             Request::QuestionEvent { id, event } => {
                 let Some((pid, started)) = sys::peer_pid(client)
                     .and_then(|peer| self.terminals.get(&id).and_then(|t| event.source(peer as Pid, t.pid)))
-                    .filter(|(pid, _)| self.owner_of(*pid) == Some(id) && self.live(id) && self.hear_end(*pid))
+                    .filter(|(pid, _)| self.who(u32::try_from(*pid).ok()).terminal() == Some(id) && self.live(id) && self.hear_end(*pid))
                 else { return Reply::Failed { reason: "question source does not own this Terminal".into() } };
                 let before = self.layout.questions.count(id);
                 let changed = match self.layout.questions.apply(id, pid, started, event) {
@@ -1427,7 +1435,8 @@ impl Core {
                 if revision == 0 || revision != self.layout.questions.revision(id) {
                     return Reply::Failed { reason: "these questions have changed".into() };
                 }
-                if sys::peer_pid(client).is_none_or(|pid| self.owner_of(pid as Pid).is_some_and(|owner| owner != id)) {
+                let who = self.who_asks(client);
+                if !who.person() && who.terminal() != Some(id) {
                     return Reply::Failed { reason: "this reminder belongs to another Terminal".into() };
                 }
                 self.layout.questions.dismiss(id);
@@ -1437,7 +1446,7 @@ impl Core {
                 Reply::Done
             }
             Request::Activity | Request::Directory => {
-                let owner = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
+                let owner = self.who_asks(client).terminal();
                 let mut live: Vec<_> = self.terminals.iter().filter_map(|(&id, t)| {
                     if t.ended || t.exit_status.is_some() || self.layout.gone(id) {
                         return None;
