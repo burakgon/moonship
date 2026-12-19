@@ -15,9 +15,15 @@ use std::fmt::Write as _;
 pub enum State {
     #[default]
     Quiet,
+    /// Its conversation waits for its plan: it goes on by itself at the
+    /// reset, or could once the person sets it to (0.29).
+    Plan,
     /// An answer the user has not looked at yet.
     Done,
     Working,
+    /// Its conversation waits for its plan, and nothing goes on without
+    /// the person: the reset passed, or it will not go on (0.29).
+    PlanNeedsYou,
     Waiting,
     Failed,
 }
@@ -27,6 +33,8 @@ impl State {
     pub fn words(self) -> &'static str {
         match self {
             State::Quiet => "idle boşta",
+            State::Plan => "plan limit reset paused later kota limit sıfırlanma",
+            State::PlanNeedsYou => "plan limit reset needs you kota limit sıfırlandı",
             State::Done => "done finished completed bitti tamamlandı",
             State::Working => "working running çalışıyor",
             State::Waiting => "waiting blocked attention question approval bekliyor soru onay",
@@ -37,6 +45,8 @@ impl State {
     fn word(self) -> &'static str {
         match self {
             State::Quiet => "quiet",
+            State::Plan => "plan",
+            State::PlanNeedsYou => "plan-needs-you",
             State::Done => "done",
             State::Working => "working",
             State::Waiting => "waiting",
@@ -54,6 +64,8 @@ impl State {
             State::Waiting => (Icon::Question, status[2]),
             State::Done => (Icon::Complete, status[3]),
             State::Failed => (Icon::Problem, status[4]),
+            // A plan's stop is no failure: a clock, in the warning colour.
+            State::Plan | State::PlanNeedsYou => (Icon::Clock, status[2]),
         };
         Some((icon, if inferred { theme.chrome.secondary } else { ink }))
     }
@@ -250,7 +262,7 @@ impl Group {
             for (terminal, state, inferred) in agents.chain(helpers) {
                 if state > sum.state {
                     (sum.state, sum.inferred) = (state, inferred);
-                    sum.wants = (!matches!(state, State::Quiet | State::Working)).then_some((first + at, terminal));
+                    sum.wants = (!matches!(state, State::Quiet | State::Plan | State::Working)).then_some((first + at, terminal));
                 }
             }
             if entry.agents.is_empty() && entry.state > sum.state {
@@ -664,12 +676,44 @@ fn first_line(text: &str) -> &str {
 }
 
 impl Bar {
+    /// What its Core told of a Terminal's conversation waiting for its
+    /// plan, while its Status is the error a reader of before shows for it.
+    pub(crate) fn plan_stop(&self, id: u32) -> Option<&crate::plan_stop::PlanStop> {
+        self.agent(id).filter(|facts| facts.exited.is_none() && facts.attention_status() == "error")?;
+        self.sidebar.plans.iter().find(|(terminal, _)| *terminal == id).map(|(_, stop)| stop)
+    }
+
+    /// The Status an Alert hears of a Terminal: "limit" for a conversation
+    /// its plan stopped, which rings as its own kind.
+    pub(crate) fn alert_status(&self, id: u32) -> Option<&str> {
+        let facts = self.facts.get(&id)?;
+        Some(if self.plan_stop(id).is_some() { "limit" } else { facts.attention_status() })
+    }
+
+    /// What a banner of a Terminal's Agent says under its name: what it
+    /// said, or of a plan's stop, its notice's words.
+    pub(crate) fn banner_words(&self, id: u32) -> String {
+        match (self.plan_stop(id), self.facts.get(&id)) {
+            (Some(stop), Some(facts)) => {
+                let agent = crate::conversations::title(facts.agent());
+                let agent = if agent.is_empty() { "An agent" } else { agent };
+                let now = crate::core::seconds();
+                format!("{}. {}.", stop.title(agent), stop.line(now, &crate::plan_stop::clock(now)))
+            }
+            _ => self.message(id).to_owned(),
+        }
+    }
+
     pub fn state(&self, id: u32) -> State {
         let Some(facts) = self.agent(id).filter(|facts| facts.exited.is_none()) else { return State::Quiet };
         match facts.attention_status() {
             "working" => State::Working,
             "blocked" => State::Waiting,
-            "error" => State::Failed,
+            "error" => match self.plan_stop(id) {
+                Some(stop) if stop.needs_you(crate::core::seconds()) => State::PlanNeedsYou,
+                Some(_) => State::Plan,
+                None => State::Failed,
+            },
             "done" if self.needs(id) => State::Done,
             _ => State::Quiet,
         }
@@ -690,6 +734,11 @@ impl Bar {
         }
         if facts.exited.is_some() {
             return "Ended".into();
+        }
+        // Its plan's stop says the way it waits, whatever its agent said.
+        if let Some(stop) = self.plan_stop(id) {
+            let now = crate::core::seconds();
+            return stop.line(now, &crate::plan_stop::clock(now));
         }
         let message = first_line(self.chat_question(id).unwrap_or_else(|| self.message(id)));
         if !message.is_empty() {
@@ -880,7 +929,7 @@ impl Bar {
                 Helper { terminal: id, icon: self.kind(id), under, name, line, state: self.state(id), inferred: self.guessed(id) }
             })
             .collect::<Vec<_>>();
-        let asks = |state: State| usize::from(state >= State::Waiting);
+        let asks = |state: State| usize::from(state >= State::PlanNeedsYou);
         let waiting = open.iter().map(|&id| asks(self.state(id))).sum::<usize>()
             + helpers.iter().map(|helper| asks(helper.state)).sum::<usize>();
         let main = own || ws.main() || ws.name == ws.project;
@@ -1599,7 +1648,7 @@ impl Bar {
             let since = if age.is_empty() { 0 } else { self.wide(Style::Age, age) + 1 };
             p.text(Rect { x: end - since, width: since, ..lower }, age, Style::Age, Align::End, c.tertiary);
             let ink = match said.state {
-                State::Waiting if !said.inferred => theme.status_label("blocked"),
+                State::Waiting | State::PlanNeedsYou if !said.inferred => theme.status_label("blocked"),
                 State::Failed if !said.inferred => theme.status_label("error"),
                 State::Quiet => c.tertiary,
                 _ => c.secondary,
@@ -2301,6 +2350,53 @@ mod tests {
         assert_eq!(said(&rows[2]), ("notes".into(), String::new(), "/code/notes".into(), State::Quiet));
         assert_eq!((rows[1].terminal, rows[2].terminal, rows[1].waiting), (Some(2), None, 1));
         assert_eq!(rows[0].hue, rows[1].hue);
+    }
+
+    #[test]
+    fn a_conversation_its_plan_stopped_waits_for_it_and_needs_the_person_only_where_nothing_goes_on_without_them() {
+        use crate::plan_stop::{Case, Missed, PlanStop};
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 2])]);
+        agent(&mut bar, 1, "working", "Building");
+        agent(&mut bar, 2, "error", "You've hit your limit");
+        let row = |bar: &Bar| {
+            let row = bar.entries().remove(0);
+            (row.terminal, row.line, row.state, row.waiting)
+        };
+        // From a Core of before, which tells no plan's stop: a failure, as
+        // it was.
+        assert_eq!(row(&bar), (Some(2), "You've hit your limit".into(), State::Failed, 1));
+        assert!(bar.needs_reply(2));
+        let now = crate::core::seconds();
+        let at = crate::plan_stop::clock(now);
+        let stop = |case: Case, until: Option<u64>| PlanStop { case, until, limit: "5-hour limit".to_owned() };
+        // One that goes on by itself, or whose plan is used up until a time
+        // told, waits: the one at work speaks for the workspace, and it does
+        // not need the person.
+        for (case, line) in [(Case::GoesOn, format!("Goes on at {}", at(now + 3600))), (Case::UsedUp, format!("Plan used up until {}", at(now + 3600)))] {
+            bar.sidebar.plans = vec![(2, stop(case, Some(now + 3600)))];
+            assert_eq!(row(&bar), (Some(1), "Building".into(), State::Working, 0), "{case:?}");
+            assert_eq!((bar.state(2), bar.says(2), bar.needs_reply(2), bar.alert_status(2)), (State::Plan, line, false, Some("limit")), "{case:?}");
+            assert!(super::super::tidy::Filter::Working.passes(State::Plan, None, 0) && !super::super::tidy::Filter::NeedsYou.passes(State::Plan, None, 0));
+        }
+        // Where nothing goes on without the person, it needs them, and
+        // speaks for the workspace over one at work.
+        for (case, until, line) in [
+            (Case::UsedUp, Some(now - 60), format!("Plan started anew at {}", at(now - 60))),
+            (Case::UsedUp, None, "Plan used up".to_owned()),
+            (Case::Passed, Some(now - 60), "Its reset time passed".to_owned()),
+            (Case::WillNot(Missed::Terminal), Some(now + 3600), format!("Will not go on at {}", at(now + 3600))),
+            (Case::WillNot(Missed::Conversation), Some(now - 60), format!("Did not go on at {}", at(now - 60))),
+        ] {
+            bar.sidebar.plans = vec![(2, stop(case, until))];
+            assert_eq!(row(&bar), (Some(2), line.clone(), State::PlanNeedsYou, 1), "{case:?}");
+            assert_eq!((bar.needs_reply(2), bar.alert_status(2)), (true, Some("limit")), "{case:?}");
+            assert!(super::super::tidy::Filter::NeedsYou.passes(State::PlanNeedsYou, None, 0) && !super::super::tidy::Filter::Working.passes(State::PlanNeedsYou, None, 0));
+        }
+        // Once it works again, what was told of its plan is no more.
+        agent(&mut bar, 2, "working", "Reading");
+        assert_eq!((bar.state(2), bar.alert_status(2)), (State::Working, Some("working")));
+        // Its words find it in the list's search.
+        assert!(State::Plan.words().contains("limit") && State::PlanNeedsYou.words().contains("plan"));
     }
 
     #[test]

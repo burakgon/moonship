@@ -49,6 +49,18 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
+- Words a part of Moonship has for the agent of a Terminal (a pull request's news, a review to hand over) go only
+  through that conversation's chat, as a person's message goes (0.29): `chat::give(terminal, words, by)` in the
+  program, or `moonship chat give TERMINAL [--by NAME] TEXT|-` from another one, which prints `sent ID`, `waiting ID
+  WHY` or `refused WHY` and ends 1 for the last. They go as `"when":"after"`, never into a turn under way, also where
+  the agent could be steered: with a turn under way or others waiting they wait in the queue ("It waits in the
+  conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
+  in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
+  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run in a
+  Terminal, `moonship chat give` says that Terminal ("Terminal 2") and refuses `--by`. A Terminal whose agent has no
+  chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
+  part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
+  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
@@ -122,8 +134,9 @@ ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads
 message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
 its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
 refused, not typed. Neither a message nor a `shell` line is typed while Pi is stopped (Ctrl-Z) or another
-program has the Terminal in front: a message stays `sending` with its `why`, a line gets a note that it waits, and
-each goes once Pi is in front again.
+program has the Terminal in front: a message stays `sending` with its `why` and goes once Pi is in front again,
+within the bounds Claude Code's has. A `shell` line runs within five seconds of its asking or never: a note says
+"… did not run: Pi was not in front."
 
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
 and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
@@ -283,8 +296,11 @@ has no `turn`; a message sent into a running turn has it.
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
             else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
             or another program has the Terminal in front, nothing is typed there: the message stays `sending`
-            with `why` "Claude Code in Terminal 2 is stopped or behind another program: bring it to the front
-            and try again." and goes once Claude Code is in front again. The Core does that check as it writes
+            with `why` "Claude Code in Terminal 2 is stopped or behind another program. It is typed once Claude
+            Code is in front again." and goes then by itself, only while somebody can see it go: a minute after
+            the last client left, or after ten minutes, it is `failed` ("It was not sent: …") with its words
+            kept, as any message that was not sent. An answer or a Stop given then is refused with
+            "… is stopped or behind another program: bring it to the front and try again." The Core does that check as it writes
             (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
             chat then looks itself whether the agent's own process is stopped in its terminal, and else types
             as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a
@@ -431,7 +447,11 @@ other conversation there refuses the request (0.19.1). Versions before take it f
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
     {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
     {"key","do":"edit","id":"i44","text","files"?} {"do":"drop","id":"i44"} {"do":"go"}   the queue; go: send the held ones;
-                                                                     `files` (0.29) as in `send`, in place of its own
+                                                                     `files` (0.29) as in `send`, in place of its own;
+                                                                     drop also takes back (0.29) a `sending` message that
+                                                                     waits with a `why` for the agent to be in front again,
+                                                                     while nothing of it is typed: else "It is not waiting
+                                                                     any more."
     {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
                                                                      from 0; past the end it goes last
     {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that

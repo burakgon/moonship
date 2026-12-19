@@ -683,6 +683,16 @@ impl Layout {
     }
 
     /// How many times an Agent came to need the user.
+    /// The Agent in Terminal `id` came to need the user again while its
+    /// Status stayed as it was: a conversation its plan stopped, which
+    /// could not go on at the reset (0.29). It waits unseen, and counts.
+    pub fn needs_again(&mut self, id: u32) {
+        if self.contains(id) {
+            self.unseen.insert(id);
+            *self.marks.entry(id).or_default() += 1;
+        }
+    }
+
     pub fn marks(&self, id: u32) -> u64 {
         self.marks.get(&id).copied().unwrap_or(0)
     }
@@ -916,6 +926,7 @@ impl Layout {
             workspaces: self.workspaces.iter().map(|(&id, workspace)| (id, workspace.clone())).collect(),
             list: Default::default(),
             notices: (0, 0),
+            plans: Vec::new(),
         }
     }
 
@@ -1623,6 +1634,10 @@ pub struct Sidebar {
     /// them holds any, and then the awake flag once more, so that it still
     /// ends the answer.
     pub notices: (u64, u32),
+    /// Each Terminal whose conversation waits for its plan, which its
+    /// program told beside the error a reader of before shows (0.29). After
+    /// the notifications, with its count, and before the flag again.
+    pub plans: Vec<(u32, crate::plan_stop::PlanStop)>,
 }
 
 impl Sidebar {
@@ -1642,6 +1657,8 @@ impl Sidebar {
             *since = now.saturating_sub(self.clock.saturating_sub(*since));
         }
         self.list = std::mem::take(&mut self.list).by_clock(self.clock, now);
+        let clock = self.clock;
+        self.plans = std::mem::take(&mut self.plans).into_iter().map(|(id, stop)| (id, stop.by_clock(clock, now))).collect();
         self.clock = now;
         self
     }
@@ -1673,7 +1690,7 @@ impl Sidebar {
         w.u64(self.clock);
         // Only where there is one, so that all else is told byte for byte
         // as 0.24 told it.
-        let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0);
+        let tail = !self.workspaces.is_empty() || !self.list.is_empty() || self.notices != (0, 0) || !self.plans.is_empty();
         if !self.profiles.is_empty() || self.awake || tail {
             w.u32(self.profiles.len() as u32);
             for (id, profile) in &self.profiles {
@@ -1687,8 +1704,9 @@ impl Sidebar {
         // 0.28 stops, and only where there is any: each Terminal in a
         // workspace with that workspace's id; then the rows a person put
         // away, the workspaces muted and the rows looked at lately; then how
-        // the notifications changed and how many are unread. Each list is
-        // told with its count first, also where it holds none.
+        // the notifications changed and how many are unread; then each
+        // Terminal whose conversation waits for its plan. Each list is told
+        // with its count first, also where it holds none.
         if tail {
             w.u32(self.workspaces.len() as u32);
             for (id, workspace) in &self.workspaces {
@@ -1696,6 +1714,11 @@ impl Sidebar {
             }
             self.list.write(w);
             w.u64(self.notices.0).u32(self.notices.1);
+            w.u32(self.plans.len() as u32);
+            for (id, stop) in &self.plans {
+                w.u32(*id);
+                stop.write(w);
+            }
             // The awake flag ends the answer, as it has since 0.26: told
             // again after them, and this last one is the one read.
             w.u32(u32::from(self.awake));
@@ -1747,11 +1770,23 @@ impl Sidebar {
         // as they stand.
         let list = crate::rows::Told::read(r).unwrap_or_default();
         let notices = r.u64().zip(r.u32()).unwrap_or_default();
+        // Each takes 24 bytes at least: its number, its case's, the time
+        // and its name's length. One whose case is of a later version is
+        // passed by; one that does not read leaves the flag unread.
+        let mut plans = Vec::new();
+        if let Some(n) = r.u32()
+            && n as usize <= r.0.len() / 24
+        {
+            for _ in 0..n {
+                let Some((id, stop)) = r.u32().zip(crate::plan_stop::PlanStop::read(r)) else { break };
+                plans.extend(stop.map(|stop| (id, stop)));
+            }
+        }
         // The flag told again at the end, where it closes every answer.
         if let Some(last) = r.u32() {
             awake = last == 1;
         }
-        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, workspaces, list, notices })
+        Some(Sidebar { rows, pinned, unseen, helpers, focus, inbox_revision, projects_revision, chats, talks, since, clock, profiles, awake, workspaces, list, notices, plans })
     }
 }
 
@@ -1788,6 +1823,11 @@ impl fmt::Display for Sidebar {
         }
         for (id, profile) in &self.profiles {
             writeln!(f, "profile {id} {profile}")?;
+        }
+        // Its plan's stop: the way it waits, the time (0 for none) and the
+        // limit's name.
+        for (id, stop) in &self.plans {
+            writeln!(f, "plan {id} {} {} {}", stop.case.word(), stop.until.unwrap_or(0), stop.limit)?;
         }
         Ok(())
     }
@@ -1982,8 +2022,9 @@ mod tests {
         // All before is as without it; then no profiles and not awake, as a
         // reader of 0.28 reads them, though the awake mark is told now where
         // it does not hold; then the workspaces, which it leaves unread, an
-        // empty list, the notifications unchanged and the flag again.
-        let more = 4 + 4 + 4 + 4 + 4 + "w1".len() + 3 * 4 + 8 + 4 + 4;
+        // empty list, the notifications unchanged, no plan's stop and the
+        // flag again.
+        let more = 4 + 4 + 4 + 4 + 4 + "w1".len() + 3 * 4 + 8 + 4 + 4 + 4;
         assert_eq!(after[5..after.len() - more], bytes(&plain)[5..]);
         assert_eq!(after[after.len() - more..after.len() - more + 8], [0u8; 8]);
         assert_eq!(Sidebar::read(&mut Reader(&after[5..after.len() - more + 8])), Some(plain));
@@ -2032,11 +2073,14 @@ mod tests {
         let plain = Sidebar { rows: vec![Node::Terminal(3), Node::Terminal(4)], since: vec![(3, 5000)], clock: 5060, profiles: vec![(4, "claude@work".to_owned())], ..Sidebar::default() };
         let workspaces = vec![(3, "w1".to_owned()), (4, "w22".to_owned())];
         let list = Told { marks: vec![(Row::Workspace("w1".to_owned()), Mark { put: Put::Done, at: 5000, why: Why::Merged })], muted: vec!["w22".to_owned()], touched: vec![(Row::Terminal(4), 5050)] };
+        let stop = crate::plan_stop::PlanStop { case: crate::plan_stop::Case::GoesOn, until: Some(9000), limit: "5-hour limit".to_owned() };
+        let plans = vec![(3, stop.clone()), (4, crate::plan_stop::PlanStop { case: crate::plan_stop::Case::WillNot(crate::plan_stop::Missed::Terminal), until: None, ..stop })];
         let cases = [
             plain.clone(),
             Sidebar { workspaces: workspaces.clone(), ..plain.clone() },
             Sidebar { list: list.clone(), notices: (7, 1), ..plain.clone() },
-            Sidebar { workspaces, list, notices: (7, 1), ..plain.clone() },
+            Sidebar { plans: plans.clone(), ..plain.clone() },
+            Sidebar { workspaces, list, notices: (7, 1), plans, ..plain.clone() },
         ];
         for case in cases.into_iter().flat_map(|case| [Sidebar { awake: true, ..case.clone() }, case]) {
             let told = bytes(&case);
@@ -2044,7 +2088,7 @@ mod tests {
             assert_eq!(Sidebar::read(&mut Reader(&told[5..])).as_ref(), Some(&case));
             // As 0.28 told it, byte for byte up to its awake flag, where a
             // reader of 0.28 stops and finds all it knew.
-            let of_0_28 = Sidebar { workspaces: Vec::new(), list: Told::default(), notices: (0, 0), ..case.clone() };
+            let of_0_28 = Sidebar { workspaces: Vec::new(), list: Told::default(), notices: (0, 0), plans: Vec::new(), ..case.clone() };
             // The flag is told, as not held, also where only what comes
             // after it is.
             let before = bytes(&of_0_28);

@@ -123,6 +123,11 @@ pub struct Talk {
     /// nowhere its epoch, too. The next one to follow it counts anew, and
     /// what a client keeps by an id, such as a picture, is not that one's.
     own: String,
+    /// What a chat of before could not type, taken in here: kept again, as
+    /// what is its own, while it is still not sent.
+    taken: Vec<String>,
+    /// The files it took them from, removed once it has them kept.
+    claims: Vec<std::path::PathBuf>,
     next_at: f64,
     out: Vec<String>,
     growth: Vec<Growth>,
@@ -268,6 +273,8 @@ impl Talk {
             gone: Vec::new(),
             next_id: 1,
             own: "i".into(),
+            taken: Vec::new(),
+            claims: Vec::new(),
             next_at: 1.0,
             out: Vec::new(),
             growth: Vec::new(),
@@ -1334,7 +1341,7 @@ impl Talk {
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
                 "edit" => self.edit(who, request),
-                "drop" => self.drop_queued(request),
+                "drop" => self.drop_queued(request, driver),
                 "move" => self.move_queued(request),
                 "now" => self.send_now(request, driver),
                 "draft" => self.draft(who, request),
@@ -1584,14 +1591,15 @@ impl Talk {
     /// What a chat that followed a Terminal ends with of the person's that
     /// did not reach the agent, kept by `session` for the next chat of that
     /// conversation on this computer: each message it took that failed, or
-    /// still waited, as not sent with its words. One on its way (`sending`)
+    /// still waited, as not sent with its words, and what it took in of a
+    /// chat before that is still not sent. One on its way (`sending`)
     /// the driver ends first; one that may have gone (`unsure`) is in the
     /// agent's own record if it did.
     pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
         let items: Vec<J> = self
             .entries
             .iter()
-            .filter(|e| e.kind == "user" && e.id.starts_with(&self.own))
+            .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || self.taken.contains(&e.id)))
             .filter_map(|e| self.item(&e.id))
             .filter_map(|item| {
                 let mut item = match item.str("state") {
@@ -1612,11 +1620,21 @@ impl Talk {
     /// sent, with its words, and kept here from now on.
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
-        for item in super::unsent::take(&agent, &session) {
-            if item.str("id").is_some_and(|id| !self.ids.contains_key(id)) {
+        let (items, claims) = super::unsent::take(&agent, &session);
+        for item in items {
+            if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
+                self.taken.push(id);
             }
         }
+        self.claims.extend(claims);
+    }
+
+    /// What it took in is kept: in its journal, or anew for the next chat
+    /// as a follower ends. Till then its file waits, for the next chat if
+    /// this one ends before.
+    pub fn let_go_unsent(&mut self) {
+        super::unsent::let_go(std::mem::take(&mut self.claims));
     }
 
     /// The program ends: files uploaded for a message that never went are
@@ -1749,8 +1767,15 @@ impl Talk {
         Ok(J::obj())
     }
 
-    fn drop_queued(&mut self, request: &J) -> Result<J, String> {
-        let item = self.waiting(request)?;
+    fn drop_queued(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        // One given to the agent already and waiting there, as for an agent
+        // stopped in its shell, goes back if nothing of it was written.
+        let id = request.str("id").unwrap_or_default();
+        let given = self.memory(id).filter(|i| i.str("kind") == Some("user") && i.str("state") == Some("sending")).cloned();
+        let item = match given {
+            Some(item) if driver.withdraw(id) => item,
+            _ => self.waiting(request)?,
+        };
         if let Some(key) = item.str("key") {
             self.sends.remove(key);
         }
@@ -2033,6 +2058,22 @@ mod tests {
         let (mut one, mut next) = (begin(), begin());
         let ids = [one.new_id(), one.new_id(), next.new_id(), next.new_id()];
         assert!(ids.iter().all(|id| id.starts_with('i') && ids.iter().filter(|other| *other == id).count() == 1), "{ids:?}");
+    }
+
+    /// Words a part of Moonship gives wait for the turn under way, also
+    /// where the agent could be steered: only the person's Send Now puts
+    /// them into it.
+    #[test]
+    fn words_given_by_a_part_wait_for_the_turn_under_way_and_are_never_steered_into_it() {
+        let (mut t, mut d) = (talk("given"), Taker { turns: true, ..Taker::default() });
+        t.put(request(r#"{"id":"t1","kind":"turn","began":1}"#));
+        assert!(t.working() && t.told.arr("can").iter().any(|c| c.as_str() == Some("steer")));
+        let part = Who { inside: true, by: "Pull requests".into() };
+        let answer = t.request(&part, &super::super::giving("give-1", "The checks failed."), &mut d);
+        let id = J::parse(&answer).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_else(|| panic!("{answer}"));
+        let item = t.item(&id).unwrap();
+        assert_eq!((item.str("state"), item.str("by")), (Some("waiting"), Some("Pull requests")), "{}", item.text());
+        assert!(d.sent.is_empty(), "{:?}", d.sent);
     }
 
     #[test]

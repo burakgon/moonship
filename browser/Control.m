@@ -151,6 +151,73 @@ static NSString *const soundScript =
     @"    setTimeout(check, 0); return c; } }); }"
     @"})()";
 
+// While pointing, in the same world in every document of the page and of
+// each frame it can enter, from the document's start: a press that
+// Chromium's inspection lets through (a document just loaded, a press with
+// no move before it) does nothing on the page and is kept, and each frame
+// Moonship names as one it cannot enter lies under a cover of its size, so
+// that a press on it lands here and keeps the frame. The listeners are on
+// the window, before the page's own in a new document; only input of the
+// person (`isTrusted`) is taken. `off` takes listeners and covers away.
+static NSString *const guardScript =
+    @"(() => { const g = globalThis; if (g.__moonshipGuard) { g.__moonshipGuard.on(); return; }"
+    @"const send = () => { const f = g.__moonshipPointed; if (typeof f === 'function') f('press'); }; const pressed = []; const covers = new Map();"
+    @"let on = false, host = null, shadow = null, frame = 0;"
+    @"const stop = e => { if (!on || !e.isTrusted) return; e.preventDefault(); e.stopImmediatePropagation(); };"
+    @"const coverAt = (x, y) => { for (const c of covers.values()) { const r = c.getBoundingClientRect();"
+    @"  if (c.style.display !== 'none' && x >= r.left && x < r.right && y >= r.top && y < r.bottom) return c; } return null; };"
+    @"const press = e => { if (!on || !e.isTrusted) return; stop(e); if (e.button !== 0) return;"
+    @"  const at = e.composedPath()[0]; let el = at === host ? coverAt(e.clientX, e.clientY) : at;"
+    @"  if (el && el.nodeType !== 1) el = el.parentElement; if (!el) return;"
+    @"  if (pressed.length < 16) pressed.push(el); send(); };"
+    @"const types = ['pointerup', 'mousedown', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'dragstart', 'selectstart', 'touchstart', 'touchend'];"
+    @"const how = { capture: true, passive: false };"
+    @"const listen = yes => { const f = yes ? addEventListener : removeEventListener;"
+    @"  f.call(g, 'pointerdown', press, how); for (const t of types) f.call(g, t, stop, how); };"
+    @"const parentOf = n => n.parentElement || (n.parentNode && n.parentNode.host) || null;"
+    // The part of the frame that is seen: its box, cut by each box above it
+    // that clips, and by the view.
+    @"const seen = f => { if (!f.isConnected || getComputedStyle(f).visibility !== 'visible') return null;"
+    @"  const r = f.getBoundingClientRect(); let x1 = r.left, y1 = r.top, x2 = r.right, y2 = r.bottom, n = parentOf(f), depth = 0;"
+    @"  for (; n && n !== document.documentElement && depth < 64; n = parentOf(n), depth++) { const s = getComputedStyle(n);"
+    @"    if (s.overflowX !== 'visible' || s.overflowY !== 'visible' || s.clipPath !== 'none') { const b = n.getBoundingClientRect();"
+    @"      x1 = Math.max(x1, b.left); y1 = Math.max(y1, b.top); x2 = Math.min(x2, b.right); y2 = Math.min(y2, b.bottom); } }"
+    @"  x1 = Math.max(x1, 0); y1 = Math.max(y1, 0); x2 = Math.min(x2, innerWidth); y2 = Math.min(y2, innerHeight);"
+    @"  return x2 > x1 && y2 > y1 ? [x1, y1, x2 - x1, y2 - y1] : null; };"
+    @"const ensure = () => { if (host && host.isConnected) return true; const root = document.documentElement; if (!root) return false;"
+    @"  if (!host) { host = document.createElement('div'); shadow = host.attachShadow({ mode: 'closed' });"
+    @"    host.style.cssText = 'all: initial !important; display: block !important; position: fixed !important; left: 0 !important; top: 0 !important;"
+    @" width: 0 !important; height: 0 !important; overflow: visible !important; z-index: 2147483647 !important; pointer-events: none !important'; }"
+    @"  root.append(host); return true; };"
+    @"const place = () => { if (!covers.size) return; ensure(); for (const [f, c] of covers) { const r = seen(f);"
+    @"  if (!f.isConnected) { c.remove(); covers.delete(f); continue; }"
+    @"  c.style.cssText = r ? 'position: fixed; display: block; margin: 0; padding: 0; border: 0; background: transparent; pointer-events: auto; cursor: default; left: ' + r[0] + 'px; top: ' + r[1] + 'px; width: ' + r[2] + 'px; height: ' + r[3] + 'px' : 'display: none'; } };"
+    @"const loop = () => { place(); frame = covers.size ? requestAnimationFrame(loop) : 0; };"
+    @"g.__moonshipGuard = {"
+    @"  on() { if (!on) { on = true; listen(true); } },"
+    @"  off() { if (on) listen(false); on = false; pressed.length = 0; if (frame) cancelAnimationFrame(frame); frame = 0;"
+    @"    covers.clear(); if (host) host.remove(); host = null; shadow = null; },"
+    @"  take() { return pressed.shift() || null; },"
+    @"  cover(f, address) { if (!on || !f || f.nodeType !== 1 || !ensure()) return false; let c = covers.get(f);"
+    @"    if (!c) { c = document.createElement('div'); shadow.append(c); covers.set(f, c); } c.__moonshipFrame = f;"
+    @"    f.__moonshipAddress = String(address || ''); place(); if (!frame) frame = requestAnimationFrame(loop); return true; },"
+    @"  uncover(f) { const c = covers.get(f); if (c) { c.remove(); covers.delete(f); } return true; },"
+    @"  outside(x) { return x ? (x.__moonshipFrame || (covers.has(x) ? x : null)) : null; } };"
+    @"g.__moonshipGuard.on(); })()";
+// A guard's call on a frame's element, in its world: the guard first, as a
+// document made before pointing began may not have it.
+static NSString *guardCall(NSString *call) {
+  return [NSString stringWithFormat:@"function (a) { %@; const g = globalThis.__moonshipGuard; return g ? %@ : false; }",
+                                    guardScript, call];
+}
+
+// A group of its own for each press: one released does not take the
+// object of another press under way.
+static NSString *pressGroup(void) {
+  static unsigned presses;
+  return [NSString stringWithFormat:@"moonship-element-%u", ++presses];
+}
+
 // What an agent needs of an element pointed at, as Orca's Design Mode
 // gathers it (src/main/browser/element-grab/browser-grab-payload.ts): its
 // selector, text, HTML and the attributes that are safe to share, its
@@ -163,7 +230,8 @@ static NSString *const soundScript =
 // a secret: a key of a known shape, a JSON web token, an Authorization
 // line; addresses lose their query, those in styles too.
 static NSString *const elementScript =
-    @"function () { const el = this; const doc = el.ownerDocument || document, win = doc.defaultView || window;"
+    @"function () { const guard = globalThis.__moonshipGuard; const frameOf = guard ? guard.outside(this) : null;"
+    @"const el = frameOf || this; const doc = el.ownerDocument || document, win = doc.defaultView || window;"
     @"const cs = win.getComputedStyle(el); const r = el.getBoundingClientRect();"
     @"const clip = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };"
     @"const hide = s => String(s || '').replace(/\\b(Authorization\\s*:\\s*)(?:(?:Bearer|Basic|Token)\\s+)?\\S+/gi, '$1[hidden]')"
@@ -214,12 +282,28 @@ static NSString *const elementScript =
     @"return { tag: el.localName, selector, text, html: clip(hide(copy.outerHTML), 4096), attributes, role, name, styles, path: around.join(' > '),"
     @"  rect: { x: r.x + ox, y: r.y + oy, width: r.width, height: r.height }, scroll: { x: top.scrollX, y: top.scrollY },"
     @"  viewport: placed ? { width: top.innerWidth, height: top.innerHeight } : { width: 0, height: 0 },"
-    @"  url: clip(plain(doc.URL), 2048), title: clip(hide(doc.title), 200) }; }";
+    @"  url: clip(plain(doc.URL), 2048), title: clip(hide(doc.title), 200),"
+    // A frame Moonship covered as one it cannot enter: its address as
+    // Chromium told it, and nothing of what is inside.
+    @"  outside: !!frameOf, address: frameOf ? clip(plain(el.__moonshipAddress || el.getAttribute('src') || ''), 2048) : '' }; }";
 
-// Where the pictures of elements go: a folder of this run's own, in this
-// user's temporary folder.
+// The temporary folder as the Rust side takes it: the one TMPDIR names,
+// so that a lab given a folder of its own keeps its pictures there, else
+// this user's of macOS.
+static NSString *temporaryFolder(void) {
+  const char *given = getenv("TMPDIR");
+  if (given && given[0] == '/') {
+    NSString *path = [NSFileManager.defaultManager stringWithFileSystemRepresentation:given length:strlen(given)];
+    BOOL folder = NO;
+    if (path.length && [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&folder] && folder)
+      return path;
+  }
+  return NSTemporaryDirectory();
+}
+// Where the pictures of elements go: a folder of this run's own, in the
+// temporary folder.
 static NSString *elementFolderPath(void) {
-  return [NSTemporaryDirectory()
+  return [temporaryFolder()
       stringByAppendingPathComponent:[NSString stringWithFormat:@"moonship-elements-%d", getpid()]];
 }
 static NSString *elementFolder(void) {
@@ -241,7 +325,7 @@ void forgetElementFolder(void) {
 }
 // The folders of Apps that are gone: their pictures stayed when they died.
 void forgetDeadElementFolders(void) {
-  NSString *temporary = NSTemporaryDirectory();
+  NSString *temporary = temporaryFolder();
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     NSFileManager *files = NSFileManager.defaultManager;
     for (NSString *name in [files contentsOfDirectoryAtPath:temporary error:nil]) {
@@ -266,6 +350,17 @@ void forgetDeadElementFolders(void) {
 // the one in-flight CLI command so a hover cannot consume an agent reply.
 - (void)inspection:(NSString *)method params:(NSDictionary *)params {
   NSData *message = jsonData(@{@"id" : @1000000000, @"method" : method, @"params" : params});
+  if (host && message)
+    host->send_dev_tools_message(host, message.bytes, message.length);
+}
+// A frame of another process held at its start goes on; one never held,
+// or let go before, is left as it is.
+- (void)letGo:(NSString *)session {
+  if (![self.heldFrames containsObject:session])
+    return;
+  [self.heldFrames removeObject:session];
+  NSData *message = jsonData(
+      @{@"id" : @1000000000, @"sessionId" : session, @"method" : @"Runtime.runIfWaitingForDebugger", @"params" : @{}});
   if (host && message)
     host->send_dev_tools_message(host, message.bytes, message.length);
 }
@@ -294,6 +389,7 @@ void forgetDeadElementFolders(void) {
   refreshTabs(self);
   if (self.pickingMany) {
     self.pickingMany = NO;
+    [self endGuard];
     notifyWindow(self.number, PageElements);
   }
 }
@@ -320,9 +416,158 @@ void forgetDeadElementFolders(void) {
   }
   self.picking = YES;
   self.pickingMany = YES;
+  // What was left out before counts with the list it was left out of.
+  if (!self.elements.count)
+    self.elementsDropped = 0;
+  [self startGuard];
   [self armPicking];
   refreshTabs(self);
   notifyWindow(self.number, PageElements);
+}
+// Pointing's guard in every document of the page from now on and in those
+// there are, and the frames of other processes covered as Chromium tells
+// of them: each comes as a target attached to this page.
+- (void)startGuard {
+  if (!self.outsideFrames)
+    self.outsideFrames = [NSMutableDictionary dictionary];
+  if (!self.heldFrames)
+    self.heldFrames = [NSMutableSet set];
+  // Chromium runs a script on new documents only while the Page domain is
+  // on. It stays on: turned off, it would forget the window's other script
+  // of new documents, and an agent's use of the domain.
+  [self inspection:@"Page.enable" params:@{}];
+  [self inspection:@"Runtime.addBinding"
+            params:@{@"name" : @"__moonshipPointed", @"executionContextName" : @"Moonship elements"}];
+  [self ask:@"Page.addScriptToEvaluateOnNewDocument"
+       params:@{@"source" : guardScript, @"worldName" : @"Moonship elements", @"runImmediately" : @YES}
+        limit:16 * 1024
+         done:^(NSDictionary *added, NSString *error) {
+           NSString *identifier = pageText(added[@"identifier"], 256);
+           if (!identifier.length)
+             return;
+           if (self.pickingMany && !self.guardIdentifier)
+             self.guardIdentifier = identifier;
+           else
+             [self inspection:@"Page.removeScriptToEvaluateOnNewDocument" params:@{@"identifier" : identifier}];
+         }];
+  // A frame of another process that starts while pointing waits until
+  // its cover is on: pressed at once, it would have the press itself.
+  [self inspection:@"Target.setAutoAttach"
+            params:@{@"autoAttach" : @YES, @"waitForDebuggerOnStart" : @YES, @"flatten" : @YES}];
+}
+// Pointing over: no new document gets the guard, and each frame's guard
+// takes its listeners and covers away, so the page is as it had itself.
+- (void)endGuard {
+  if (self.guardIdentifier) {
+    [self inspection:@"Page.removeScriptToEvaluateOnNewDocument" params:@{@"identifier" : self.guardIdentifier}];
+    self.guardIdentifier = nil;
+  }
+  [self inspection:@"Target.setAutoAttach" params:@{@"autoAttach" : @NO, @"waitForDebuggerOnStart" : @NO}];
+  for (NSString *session in self.heldFrames.allObjects)
+    [self letGo:session];
+  [self.outsideFrames removeAllObjects];
+  [self frames:^(NSArray<NSString *> *frames) {
+    for (NSString *frame in frames)
+      [self ask:@"Page.createIsolatedWorld"
+           params:@{@"frameId" : frame, @"worldName" : @"Moonship elements"}
+            limit:16 * 1024
+             done:^(NSDictionary *world, NSString *error) {
+               id context = world[@"executionContextId"];
+               if ([context isKindOfClass:NSNumber.class] && !self.pickingMany)
+                 [self guardOffIn:context];
+             }];
+  }];
+}
+// Chromium's inspection forgets the element under the pointer once it has
+// given it: told again where the pointer stands, it takes a press with no
+// move after the last one too, and no listener of the page hears that.
+- (void)hoverAgain:(NSNumber *)node {
+  [self ask:@"DOM.getBoxModel"
+       params:@{@"backendNodeId" : node}
+        limit:64 * 1024
+         done:^(NSDictionary *box, NSString *error) {
+           id quad = pageObject(box[@"model"])[@"border"];
+           if (![quad isKindOfClass:NSArray.class] || [quad count] != 8 || !self.picking || !self.pickingMany)
+             return;
+           double x = 0, y = 0;
+           for (NSUInteger i = 0; i < 8; i += 2) {
+             x += pageNumber(quad[i]) / 4;
+             y += pageNumber(quad[i + 1]) / 4;
+           }
+           if (isfinite(x) && isfinite(y) && x >= 0 && y >= 0)
+             [self inspection:@"Input.dispatchMouseEvent" params:@{@"type" : @"mouseMoved", @"x" : @(x), @"y" : @(y)}];
+         }];
+}
+- (void)guardOffIn:(NSNumber *)context {
+  [self inspection:@"Runtime.evaluate"
+            params:@{@"expression" : @"globalThis.__moonshipGuard && globalThis.__moonshipGuard.off()", @"contextId" : context}];
+}
+// A press the guard took in the world of `context`: kept as one that
+// Chromium's inspection gives, or counted as left out. One after pointing
+// ended finds its guard left on, and turns it off.
+- (void)pressedIn:(NSNumber *)context {
+  if (self.gone)
+    return;
+  if (!self.pickingMany) {
+    [self guardOffIn:context];
+    return;
+  }
+  if (self.elements.count >= 32) {
+    browserNotice(self, @"32 elements are pointed at: send them before pointing at more.");
+    return;
+  }
+  NSString *group = pressGroup();
+  [self ask:@"Runtime.evaluate"
+       params:@{
+         @"expression" : @"globalThis.__moonshipGuard ? globalThis.__moonshipGuard.take() : null",
+         @"contextId" : context,
+         @"objectGroup" : group
+       }
+        limit:64 * 1024
+         done:^(NSDictionary *taken, NSString *error) {
+           NSString *object = pageText(pageObject(taken[@"result"])[@"objectId"], 1024);
+           if (!object.length) {
+             [self dropElement];
+             return;
+           }
+           [self keepElementObject:object group:group hover:nil];
+         }];
+}
+// A frame of another process covered, or its cover taken away: its owner
+// in the page as Chromium names it, the guard's call made in its world.
+// `then` runs once the call is made, or could not be.
+- (void)coverFrame:(NSString *)frame address:(NSString *)address cover:(BOOL)cover then:(void (^)(void))then {
+  [self ask:@"DOM.getFrameOwner"
+       params:@{@"frameId" : frame}
+        limit:16 * 1024
+         done:^(NSDictionary *owner, NSString *error) {
+           id node = owner[@"backendNodeId"];
+           if (![node isKindOfClass:NSNumber.class] || (cover && !self.pickingMany)) {
+             then();
+             return;
+           }
+           NSString *group = pressGroup();
+           [self frames:^(NSArray<NSString *> *frames) {
+             [self resolve:node frames:frames at:0 group:group done:^(NSString *object) {
+               if (!object) {
+                 then();
+                 return;
+               }
+               [self ask:@"Runtime.callFunctionOn"
+                    params:@{
+                      @"objectId" : object,
+                      @"functionDeclaration" : guardCall(cover ? @"g.cover(this, a)" : @"g.uncover(this)"),
+                      @"arguments" : @[ @{@"value" : address} ],
+                      @"returnByValue" : @YES
+                    }
+                     limit:16 * 1024
+                      done:^(NSDictionary *result, NSString *failed) {
+                        [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : group}];
+                        then();
+                      }];
+             }];
+           }];
+         }];
 }
 // A DevTools method of the window's own, answered to `done` on the main
 // thread: its ids are apart from an agent's and from inspection's.
@@ -373,18 +618,8 @@ void forgetDeadElementFolders(void) {
       }, nil);
     });
 }
-// What it shows of the element of `node` now, its picture cut from the
-// page as it is seen. Its script runs in a world of Moonship's own in a
-// frame of the page, where the page's changes to prototypes and globals do
-// not reach: the frames are tried in turn, the main one first, until one
-// holds the element.
-- (void)keepElement:(NSNumber *)node {
-  if (self.gone)
-    return;
-  if (self.elements.count >= 32) {
-    browserNotice(self, @"32 elements are pointed at: send them before pointing at more.");
-    return;
-  }
+// The page's frames this process holds, the main one first.
+- (void)frames:(void (^)(NSArray<NSString *> *frames))done {
   [self ask:@"Page.getFrameTree"
        params:@{}
         limit:1024 * 1024
@@ -403,25 +638,23 @@ void forgetDeadElementFolders(void) {
              if ([children isKindOfClass:NSArray.class] && walk.count < 64)
                [walk addObjectsFromArray:children];
            }
-           // A group of its own for each press: one released does not
-           // take the object of another press under way.
-           static unsigned presses;
-           NSString *group = [NSString stringWithFormat:@"moonship-element-%u", ++presses];
-           [self keepElement:node frames:frames at:0 group:group];
+           done(frames);
          }];
 }
-- (void)keepElement:(NSNumber *)node
-             frames:(NSArray<NSString *> *)frames
-                 at:(NSUInteger)at
-              group:(NSString *)group {
-  if (self.gone)
-    return;
+// The element of `node` as an object of Moonship's world in the frame that
+// holds it, where the page's changes to prototypes and globals do not
+// reach: the frames are tried in turn until one holds it; nil where none.
+- (void)resolve:(NSNumber *)node
+         frames:(NSArray<NSString *> *)frames
+             at:(NSUInteger)at
+          group:(NSString *)group
+           done:(void (^)(NSString *object))done {
   if (at >= frames.count) {
-    [self dropElement];
+    done(nil);
     return;
   }
   void (^next)(void) = ^{
-    [self keepElement:node frames:frames at:at + 1 group:group];
+    [self resolve:node frames:frames at:at + 1 group:group done:done];
   };
   [self ask:@"Page.createIsolatedWorld"
        params:@{@"frameId" : frames[at], @"worldName" : @"Moonship elements"}
@@ -437,22 +670,50 @@ void forgetDeadElementFolders(void) {
                  limit:64 * 1024
                   done:^(NSDictionary *found, NSString *error) {
                     NSString *object = pageText(pageObject(found[@"object"])[@"objectId"], 1024);
-                    if (!object.length) {
+                    if (object.length)
+                      done(object);
+                    else
                       next();
-                      return;
-                    }
-                    [self ask:@"Runtime.callFunctionOn"
-                         params:@{@"objectId" : object, @"functionDeclaration" : elementScript, @"returnByValue" : @YES}
-                          limit:ElementAnswer
-                           done:^(NSDictionary *result, NSString *error) {
-                             [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : group}];
-                             NSMutableDictionary *entry = elementEntry(pageObject(result[@"result"])[@"value"]);
-                             if (entry)
-                               [self keepElement:entry picture:YES];
-                             else
-                               [self dropElement];
-                           }];
                   }];
+         }];
+}
+// What it shows of the element of `node` now, its picture cut from the
+// page as it is seen.
+- (void)keepElement:(NSNumber *)node {
+  if (self.gone)
+    return;
+  if (self.elements.count >= 32) {
+    browserNotice(self, @"32 elements are pointed at: send them before pointing at more.");
+    return;
+  }
+  NSString *group = pressGroup();
+  [self frames:^(NSArray<NSString *> *frames) {
+    [self resolve:node frames:frames at:0 group:group done:^(NSString *object) {
+      if (object)
+        [self keepElementObject:object group:group hover:node];
+      else
+        [self dropElement];
+    }];
+  }];
+}
+// The element of an object in Moonship's world, read by its script there;
+// one the inspection gave has the pointer told where it stands once its
+// picture is cut, so that the inspection's highlight is not in it.
+- (void)keepElementObject:(NSString *)object group:(NSString *)group hover:(NSNumber *)node {
+  if (self.gone)
+    return;
+  [self ask:@"Runtime.callFunctionOn"
+       params:@{@"objectId" : object, @"functionDeclaration" : elementScript, @"returnByValue" : @YES}
+        limit:ElementAnswer
+         done:^(NSDictionary *result, NSString *error) {
+           [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : group}];
+           NSMutableDictionary *entry = elementEntry(pageObject(result[@"result"])[@"value"]);
+           if (entry)
+             [self keepElement:entry picture:YES then:node];
+           else
+             [self dropElement];
+           if (!entry && node)
+             [self hoverAgain:node];
          }];
 }
 // An element pressed but left out: its answer was over its limit, or could
@@ -464,7 +725,7 @@ void forgetDeadElementFolders(void) {
   tellState(self);
   notifyWindow(self.number, PageElements);
 }
-- (void)keepElement:(NSMutableDictionary *)entry picture:(BOOL)picture {
+- (void)keepElement:(NSMutableDictionary *)entry picture:(BOOL)picture then:(NSNumber *)hover {
   entry[@"note"] = @"";
   entry[@"picture"] = @"";
   static int counter;
@@ -473,6 +734,8 @@ void forgetDeadElementFolders(void) {
     if (self.elements.count < 32)
       [self.elements addObject:entry];
     notifyWindow(self.number, PageElements);
+    if (hover)
+      [self hoverAgain:hover];
   };
   NSDictionary *clip = picture ? elementClip(entry) : nil;
   if (!clip) {
@@ -652,18 +915,71 @@ void forgetDeadElementFolders(void) {
     if ([event isEqual:@"Overlay.inspectNodeRequested"] &&
         [info[@"backendNodeId"] isKindOfClass:NSNumber.class]) {
       NSNumber *node = info[@"backendNodeId"];
+      // Inspection stays on for the next press: armed anew, it would forget
+      // the element under the pointer, and a press with no move before it
+      // would reach the page.
       dispatch_async(dispatch_get_main_queue(), ^{
         guarded(self, ^{
           [self keepElement:node];
         }, nil);
-        // On to the next, as long as pointing lasts.
-        if (self.picking)
-          [self armPicking];
       });
     } else
       dispatch_async(dispatch_get_main_queue(), ^{
         [self stopPicking];
       });
+    return;
+  }
+  if ([event isEqual:@"Runtime.bindingCalled"] && [info[@"name"] isEqual:@"__moonshipPointed"]) {
+    id context = info[@"executionContextId"];
+    if ([context isKindOfClass:NSNumber.class])
+      dispatch_async(dispatch_get_main_queue(), ^{
+        guarded(self, ^{
+          [self pressedIn:context];
+        }, nil);
+      });
+    return;
+  }
+  // A frame of another process: covered while pointing lasts.
+  if ([event isEqual:@"Target.attachedToTarget"] || [event isEqual:@"Target.detachedFromTarget"]) {
+    BOOL attached = [event isEqual:@"Target.attachedToTarget"];
+    NSDictionary *target = pageObject(info[@"targetInfo"]);
+    NSString *session = pageText(info[@"sessionId"], 256);
+    NSString *frame = pageText(target[@"targetId"], 256);
+    NSString *address = pageText(target[@"url"], 8192) ?: @"";
+    BOOL held = attached && [info[@"waitingForDebugger"] isEqual:@YES];
+    BOOL iframe = [target[@"type"] isEqual:@"iframe"] && frame.length;
+    if (!session.length)
+      return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      guarded(self, ^{
+        if (!self.heldFrames)
+          self.heldFrames = [NSMutableSet set];
+        if (held)
+          [self.heldFrames addObject:session];
+        NSString *known = self.outsideFrames[session];
+        if (attached && iframe && self.pickingMany) {
+          self.outsideFrames[session] = frame;
+          // Let go once covered, and in two seconds whatever happens: a
+          // parent that does not answer holds no frame of its for long.
+          __weak Page *weak = self;
+          [self coverFrame:frame address:address cover:YES then:^{
+            [weak letGo:session];
+          }];
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            [weak letGo:session];
+          });
+        } else if (attached) {
+          [self letGo:session];
+        } else if (known) {
+          [self.outsideFrames removeObjectForKey:session];
+          [self.heldFrames removeObject:session];
+          // A frame that went to another process is the same frame: its
+          // cover stays while a session of it is attached.
+          if (self.pickingMany && ![self.outsideFrames.allValues containsObject:known])
+            [self coverFrame:known address:@"" cover:NO then:^{}];
+        }
+      }, nil);
+    });
     return;
   }
   if ([event isEqual:@"Runtime.bindingCalled"]) {
@@ -844,23 +1160,25 @@ void forgetDeadElementFolders(void) {
     [self cancel:@"Expected @ followed by the snapshot node id"];
     return;
   }
+  if (!self.response || !host)
+    return;
+  if (!webDocument(self.address)) {
+    [self cancel:@"This command requires a web page"];
+    return;
+  }
   NSString *expression =
       [NSString stringWithFormat:@"document.querySelector(%@)", literal(selector)];
   NSString *group = [NSString stringWithFormat:@"moonship-%lu", (unsigned long)self.generation];
   self.objectGroup = group;
-  NSDictionary *params = node ? @{@"backendNodeId" : ref, @"objectGroup" : group}
-                              : @{@"expression" : expression, @"objectGroup" : group};
-  [self call:node ? @"DOM.resolveNode" : @"Runtime.evaluate"
-      params:params
-        done:^(NSDictionary *r, NSString *error) {
-          NSString *obj = pageText(pageObject(r[node ? @"object" : @"result"])[@"objectId"], 1024);
-          if (error || !obj || r[@"exceptionDetails"]) {
-            [self cancel:error
-                             ?: (r[@"exceptionDetails"]
-                                     ? @"Invalid selector"
-                                     : @"No matching element. Take a fresh snapshot.")];
-            return;
-          }
+  // The element is found and its place read in Moonship's world, where a
+  // page's own changes to `getBoundingClientRect`, `elementFromPoint` or
+  // `querySelector` do not reach: a node in the frame that holds it, a
+  // selector in the main frame. Only answers for this command are taken.
+  NSUInteger generation = self.generation;
+  BOOL (^current)(void) = ^BOOL {
+    return self.generation == generation && self.response != nil;
+  };
+  void (^use)(NSString *) = ^(NSString *obj) {
           NSString *fn =
               @"function(op,v){"
                "const e=this;if(!e.isConnected)throw Error('Element no longer on page');"
@@ -916,7 +1234,54 @@ void forgetDeadElementFolders(void) {
                 else
                   [self point:answer hover:[action isEqual:@"hover"]];
               }];
-        }];
+  };
+  [self frames:^(NSArray<NSString *> *frames) {
+    if (!current())
+      return;
+    if (node) {
+      [self resolve:ref frames:frames at:0 group:group done:^(NSString *object) {
+        if (!current())
+          return;
+        if (object)
+          use(object);
+        else
+          [self cancel:@"No matching element. Take a fresh snapshot."];
+      }];
+      return;
+    }
+    if (!frames.count) {
+      [self cancel:@"No matching element. Take a fresh snapshot."];
+      return;
+    }
+    [self ask:@"Page.createIsolatedWorld"
+         params:@{@"frameId" : frames[0], @"worldName" : @"Moonship elements"}
+          limit:16 * 1024
+           done:^(NSDictionary *world, NSString *error) {
+             if (!current())
+               return;
+             id context = world[@"executionContextId"];
+             if (![context isKindOfClass:NSNumber.class]) {
+               [self cancel:error ?: @"Chromium could not reach the page"];
+               return;
+             }
+             [self ask:@"Runtime.evaluate"
+                  params:@{@"expression" : expression, @"contextId" : context, @"objectGroup" : group}
+                   limit:64 * 1024
+                    done:^(NSDictionary *r, NSString *failed) {
+                      if (!current())
+                        return;
+                      NSString *obj = pageText(pageObject(r[@"result"])[@"objectId"], 1024);
+                      if (failed || !obj || r[@"exceptionDetails"]) {
+                        [self cancel:failed
+                                         ?: (r[@"exceptionDetails"]
+                                                 ? @"Invalid selector"
+                                                 : @"No matching element. Take a fresh snapshot.")];
+                        return;
+                      }
+                      use(obj);
+                    }];
+           }];
+  }];
 }
 - (void)key:(NSString *)key {
   NSDictionary *codes = @{

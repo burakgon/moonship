@@ -34,6 +34,7 @@ mod mcp;
 mod models;
 mod notifications;
 mod palette;
+mod plan_stop;
 mod projects;
 mod profiles;
 mod questions;
@@ -344,6 +345,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship chat list                chats that run here: Terminal, chat, agent, phase, folder
        moonship chat read <id> [--json]  a chat's whole conversation, by Terminal or chat id
        moonship chat send <id> <text|->  send it a message; prints the message's id
+       moonship chat give <terminal> [--by <name>] <text|->
+                                         words for the agent there, after its turn and only
+                                         while it is in front: sent ID, waiting ID WHY or
+                                         refused WHY; in a Terminal they are that Terminal's
        moonship chat stop <id>           stop the turn that runs
        moonship chat go-on <id> [off]    say “continue” once its plan starts anew,
                                          unless you write first; off takes that off
