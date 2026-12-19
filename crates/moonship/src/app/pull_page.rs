@@ -135,10 +135,38 @@ enum Log {
     Failed(String),
 }
 
+/// What a press sent, so that its answer takes away only what was sent:
+/// words typed since stay.
+enum Sent {
+    Reply { thread: String, text: String },
+    Comment(String),
+    Edit(String, String),
+    Other,
+}
+
+/// A press that waits for its second, Merge or Close, with what the page
+/// showed when it was made: the second press does that, or nothing.
+struct Armed {
+    spot: Spot,
+    at: Instant,
+    head: String,
+    method: Option<Method>,
+    /// What changed on GitHub since, said where it stands: its button then
+    /// waits for a fresh press.
+    stale: Option<String>,
+}
+
+/// The presses that change where the pull request stands: one at a time.
+fn changes_state(spot: Spot) -> bool {
+    matches!(spot, Spot::Merge | Spot::Shut | Spot::Auto | Spot::AutoOff | Spot::Enqueue | Spot::Dequeue | Spot::Update | Spot::Ready | Spot::Reopen)
+}
+
+/// What the computers answered, each read and act with the number it was
+/// asked under: an answer older than the page shown never replaces it.
 enum Done {
-    Read(Result<Seen, String>),
+    Read(u64, Result<Seen, String>),
     Log(String, Result<Read, String>),
-    Acted(Spot, Result<Page, String>),
+    Acted(Spot, u64, Sent, Result<Page, String>),
     Asked(Result<String, String>),
     Watch(Result<bool, String>),
 }
@@ -175,10 +203,15 @@ pub struct PullPage {
     hover: Option<Spot>,
     held: Option<Spot>,
     scroll: f64,
-    acting: Option<Spot>,
+    /// The presses whose acts are on their way.
+    acting: Vec<Spot>,
     asking: bool,
     watching: bool,
-    armed: Option<(Spot, Instant)>,
+    armed: Option<Armed>,
+    /// How many reads and acts were asked; the number of the one whose page
+    /// shows.
+    asked: u64,
+    shown: u64,
     method: Option<Method>,
     says: Option<(String, bool)>,
     /// When the next look was asked to wake the window.
@@ -358,10 +391,12 @@ impl PullPage {
             hover: None,
             held: None,
             scroll: 0.,
-            acting: None,
+            acting: Vec::new(),
             asking: false,
             watching: false,
             armed: None,
+            asked: 0,
+            shown: 0,
             method: None,
             says: None,
             alarm: None,
@@ -402,11 +437,13 @@ impl PullPage {
         }
         // Of none yet, the one of its branch.
         let number = (self.number > 0).then(|| self.number.to_string());
+        let asked = self.asked + 1;
         if self.work(view, move |connection, id| {
             let mut args = vec!["pull", id];
             args.extend(number.as_deref());
-            Done::Read(request(connection, &args).map_err(failed).and_then(|body| parse_read(&body).ok_or_else(|| UPDATE.into())))
+            Done::Read(asked, request(connection, &args).map_err(failed).and_then(|body| parse_read(&body).ok_or_else(|| UPDATE.into())))
         }) {
+            self.asked = asked;
             self.reading = Some(Instant::now());
             view.waker().wake_after(PATIENCE + Duration::from_millis(2));
         }
@@ -429,10 +466,25 @@ impl PullPage {
     }
 
     fn act(&mut self, view: View, spot: Spot, words: Vec<String>) {
-        if self.acting.is_some() || self.page.is_none() {
+        self.act_sending(view, spot, words, Sent::Other);
+    }
+
+    /// Whether a press on `spot` waits for an act on its way: its own, or
+    /// another that changes where the pull request stands.
+    fn busy(&self, spot: Spot) -> bool {
+        self.acting.contains(&spot) || changes_state(spot) && self.acting.iter().any(|acting| changes_state(*acting))
+    }
+
+    fn act_sending(&mut self, view: View, spot: Spot, words: Vec<String>, sent: Sent) {
+        if self.page.is_none() {
+            return;
+        }
+        if self.busy(spot) {
+            self.says = Some(("Wait a moment: a change to it is still on its way to GitHub.".into(), true));
             return;
         }
         let number = self.number.to_string();
+        let asked = self.asked + 1;
         if self.work(view, move |connection, id| {
             let mut args = vec!["pull-do", id, &number];
             args.extend(words.iter().map(String::as_str));
@@ -440,9 +492,10 @@ impl PullPage {
                 let root = J::parse(&body).ok_or(UPDATE)?;
                 root.get("pull").and_then(Page::read).ok_or_else(|| UPDATE.into())
             });
-            Done::Acted(spot, page)
+            Done::Acted(spot, asked, sent, page)
         }) {
-            self.acting = Some(spot);
+            self.asked = asked;
+            self.acting.push(spot);
             self.says = None;
         }
     }
@@ -489,9 +542,12 @@ impl PullPage {
         while let Ok(done) = self.rx.try_recv() {
             view.request_frame();
             match done {
-                Done::Read(answer) => {
+                Done::Read(asked, answer) => {
                     (self.reading, self.read) = (None, Some(Instant::now()));
                     match answer {
+                        // A read asked before the act whose page shows is
+                        // older than it.
+                        Ok(_) if asked < self.shown => {}
                         Ok(Seen { page, watch, untold, outside }) => {
                             (self.watch, self.untold, self.outside) = (watch, untold, outside);
                             // What a press did is said until the page is read anew.
@@ -501,7 +557,7 @@ impl PullPage {
                             let none = if self.number == 0 { "This branch has no pull request on GitHub yet. Changes opens one." } else { "This branch has no pull request any more." };
                             self.unread = page.is_none().then(|| none.into());
                             if let Some(page) = page {
-                                self.take(page);
+                                self.take(page, asked);
                             }
                         }
                         Err(reason) => self.unread = Some(reason),
@@ -510,23 +566,42 @@ impl PullPage {
                 Done::Log(job, log) => {
                     self.logs.insert(job, log.map_or_else(Log::Failed, Log::Text));
                 }
-                Done::Acted(spot, answer) => {
-                    self.acting = None;
+                Done::Acted(spot, asked, sent, answer) => {
+                    self.acting.retain(|acting| *acting != spot);
                     match answer {
                         Ok(page) => {
-                            if let Spot::Reply(at) = spot
-                                && let Some(thread) = self.page.as_ref().and_then(|page| page.threads.get(at))
-                            {
-                                self.replies.remove(&thread.id);
-                                self.focus = None;
-                            }
-                            if spot == Spot::Comment {
-                                self.comment = Editor::commit(String::new());
-                                self.focus = None;
-                            }
-                            if spot == Spot::Save {
-                                self.editing = None;
-                                self.focus = None;
+                            // What was sent goes from its field; words typed
+                            // since, and a field the person went on to, stay.
+                            match sent {
+                                Sent::Reply { thread, text } => {
+                                    if self.replies.get(&thread).is_some_and(|editor| editor.field.value == text) {
+                                        self.replies.remove(&thread);
+                                        let typing = self.focus.and_then(|focus| match focus {
+                                            Spot::Field(at) => self.page.as_ref().and_then(|page| page.threads.get(at)),
+                                            _ => None,
+                                        });
+                                        if typing.is_some_and(|typing| typing.id == thread) {
+                                            self.focus = None;
+                                        }
+                                    }
+                                }
+                                Sent::Comment(text) => {
+                                    if self.comment.field.value == text {
+                                        self.comment = Editor::commit(String::new());
+                                        if self.focus == Some(Spot::CommentField) {
+                                            self.focus = None;
+                                        }
+                                    }
+                                }
+                                Sent::Edit(title, body) => {
+                                    if self.editing.as_ref().is_some_and(|(t, b)| t.field.value == title && b.field.value == body) {
+                                        self.editing = None;
+                                        if matches!(self.focus, Some(Spot::TitleField | Spot::BodyField)) {
+                                            self.focus = None;
+                                        }
+                                    }
+                                }
+                                Sent::Other => {}
                             }
                             self.says = match spot {
                                 Spot::Rerun(_) => Some(("Its checks run again. The page follows them.".into(), false)),
@@ -535,7 +610,13 @@ impl PullPage {
                                 Spot::DeleteBranch => Some(("Its branch is deleted on GitHub.".into(), false)),
                                 _ => None,
                             };
-                            self.take(page);
+                            // A page read after a newer one was asked may be
+                            // older than it: the page is read anew.
+                            if asked >= self.shown {
+                                self.take(page, asked);
+                            } else {
+                                self.refresh(view);
+                            }
                         }
                         Err(reason) => self.says = Some((reason, true)),
                     }
@@ -562,7 +643,7 @@ impl PullPage {
                 }
             }
         }
-        if self.armed.is_some_and(|(_, at)| at.elapsed() >= ARMED) {
+        if self.armed.as_ref().is_some_and(|armed| armed.at.elapsed() >= ARMED) {
             self.armed = None;
             view.request_frame();
         }
@@ -578,9 +659,14 @@ impl PullPage {
         told
     }
 
-    fn take(&mut self, page: Page) {
-        // The tab the page would choose: what fails, else what waits.
-        if !self.chosen {
+    /// Shows a page the computer read, without taking away what the person
+    /// has open or typed: the tab, the place in it, a log or thread opened,
+    /// words in a field, a press that waits for its second.
+    fn take(&mut self, page: Page, asked: u64) {
+        self.shown = asked;
+        // The tab the page would choose, on its first look only: what
+        // fails, else what waits.
+        if !self.chosen && self.page.is_none() {
             let review = page.open_threads().next().is_some() || page.review == "changes";
             self.tab = if page.checks.iter().any(|check| check.failed()) || !review { Tab::Checks } else { Tab::Conversation };
         }
@@ -589,17 +675,38 @@ impl PullPage {
         }
         self.number = page.number;
         self.url.clone_from(&page.url);
-        // What a person wrote for a thread that went stays with it.
-        self.open.retain(|name| page.checks.iter().any(|check| check.name == *name && check.failed()));
+        // A log opened stays open while its check is there; what a person
+        // wrote for a thread that went stays with it.
+        self.open.retain(|name| page.checks.iter().any(|check| check.name == *name));
         let threads: HashSet<&str> = page.threads.iter().map(|thread| thread.id.as_str()).collect();
         self.replies.retain(|id, editor| threads.contains(id.as_str()) || !editor.field.value.trim().is_empty());
+        // A press that waits for its second stays; where GitHub changed what
+        // it would do, it says so and waits for a fresh press.
+        if let Some(armed) = &self.armed {
+            if !matches!(page.state, "open" | "draft") {
+                let what = if page.state == "merged" { "It was merged on GitHub meanwhile" } else { "It was closed on GitHub meanwhile" };
+                self.says = Some((format!("{what}, so your press did nothing."), true));
+                self.armed = None;
+            } else if armed.spot == Spot::Merge && armed.stale.is_none() {
+                let stale = if page.head != armed.head {
+                    Some(format!("New commits came to {} since you pressed: press again to merge them too.", page.branch))
+                } else if self.method != armed.method {
+                    Some(format!("It can no longer merge as you chose: press again to {}.", method_words(self.method.unwrap_or(Method::Merge)).to_lowercase()))
+                } else {
+                    None
+                };
+                if let Some(armed) = &mut self.armed {
+                    armed.stale = stale;
+                }
+            }
+        }
         self.page = Some(page);
         self.unread = None;
     }
 
     /// It takes long enough for an arc to turn.
     pub fn turns(&self) -> bool {
-        self.reading.is_some_and(|at| at.elapsed() >= PATIENCE) || self.acting.is_some() || self.asking || self.watching || self.logs.values().any(|log| matches!(log, Log::Reading))
+        self.reading.is_some_and(|at| at.elapsed() >= PATIENCE) || !self.acting.is_empty() || self.asking || self.watching || self.logs.values().any(|log| matches!(log, Log::Reading))
     }
 
     /// Whether keys go to a field.
@@ -844,7 +951,8 @@ impl PullPage {
                 _ => Outcome::Stay,
             };
         };
-        if !matches!(spot, Spot::Merge | Spot::Shut) {
+        // Another press puts a confirmation away; reading it anew does not.
+        if !matches!(spot, Spot::Merge | Spot::Shut | Spot::Refresh) {
             self.armed = None;
         }
         let method = self.method.unwrap_or(Method::Merge).word().to_owned();
@@ -858,17 +966,19 @@ impl PullPage {
             }
             Spot::Files => return Outcome::Files,
             Spot::Methods => return scene.place(Spot::Merge).map_or(Outcome::Stay, Outcome::Methods),
-            // A merge, and a close, ask for a second press.
-            Spot::Merge | Spot::Shut => {
-                if self.armed.is_some_and(|(armed, _)| armed == spot) {
-                    self.armed = None;
-                    let words = if spot == Spot::Merge { vec!["merge".into(), method, page.head.clone()] } else { vec!["close".into()] };
+            // A merge, and a close, ask for a second press, which does what
+            // the first one saw: a merge goes with the head and the method
+            // shown then, and where they changed it waits for a fresh press.
+            Spot::Merge | Spot::Shut => match self.armed.take() {
+                Some(armed) if armed.spot == spot && armed.stale.is_none() => {
+                    let words = if spot == Spot::Merge { vec!["merge".into(), armed.method.unwrap_or(Method::Merge).word().to_owned(), armed.head] } else { vec!["close".into()] };
                     self.act(view, spot, words);
-                } else {
-                    self.armed = Some((spot, Instant::now()));
+                }
+                _ => {
+                    self.armed = Some(Armed { spot, at: Instant::now(), head: page.head.clone(), method: self.method, stale: None });
                     view.waker().wake_after(ARMED + Duration::from_millis(5));
                 }
-            }
+            },
             Spot::Disarm => self.armed = None,
             Spot::Auto => self.act(view, spot, vec!["auto".into(), method, page.head.clone()]),
             Spot::AutoOff => self.act(view, spot, vec!["auto-off".into()]),
@@ -902,11 +1012,12 @@ impl PullPage {
             Spot::Unedit => (self.editing, self.focus) = (None, None),
             Spot::Save => {
                 if let Some((title, body)) = &self.editing {
+                    let sent = Sent::Edit(title.field.value.clone(), body.field.value.clone());
                     let (title, body) = (title.field.value.trim().to_owned(), body.field.value.trim_end().to_owned());
                     if title.is_empty() {
                         self.says = Some(("A pull request needs a title.".into(), true));
                     } else {
-                        self.act(view, spot, vec!["edit".into(), title, body]);
+                        self.act_sending(view, spot, vec!["edit".into(), title, body], sent);
                     }
                 }
             }
@@ -952,17 +1063,19 @@ impl PullPage {
                 }
             }
             Spot::Reply(at) => {
-                let text = self.reply_text(at).trim_end().to_owned();
+                let typed = self.reply_text(at).to_owned();
+                let text = typed.trim_end().to_owned();
                 if let Some(thread) = page.threads.get(at)
                     && !text.trim().is_empty()
                 {
-                    self.act(view, spot, vec!["reply".into(), thread.id.clone(), text]);
+                    self.act_sending(view, spot, vec!["reply".into(), thread.id.clone(), text], Sent::Reply { thread: thread.id.clone(), text: typed });
                 }
             }
             Spot::Comment => {
-                let text = self.comment.field.value.trim_end().to_owned();
+                let typed = self.comment.field.value.clone();
+                let text = typed.trim_end().to_owned();
                 if !text.trim().is_empty() {
-                    self.act(view, spot, vec!["comment".into(), text]);
+                    self.act_sending(view, spot, vec!["comment".into(), text], Sent::Comment(typed));
                 }
             }
             Spot::Field(_) | Spot::CommentField | Spot::TitleField | Spot::BodyField => self.focus = Some(spot),
@@ -1055,7 +1168,7 @@ impl PullPage {
             "request" => return self.menu_at.map_or(Outcome::Stay, Outcome::People),
             "delete-branch" => self.act(view, Spot::DeleteBranch, act(&["delete-branch"])),
             "close" => {
-                self.armed = Some((Spot::Shut, Instant::now()));
+                self.armed = Some(Armed { spot: Spot::Shut, at: Instant::now(), head: head.clone(), method: self.method, stale: None });
                 view.waker().wake_after(ARMED + Duration::from_millis(5));
             }
             "reopen" => self.act(view, Spot::Reopen, act(&["reopen"])),
@@ -1127,7 +1240,7 @@ impl PullPage {
             (all, failed) => format!("{failed} of {all} checks failed."),
         };
         let reviewers = |state: &str| page.reviewers.iter().filter(|r| r.state == state).map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
-        let armed = self.armed.map(|(spot, _)| spot);
+        let armed = self.armed.as_ref().map(|armed| armed.spot);
         let mut buttons = Vec::new();
         let method = self.method.unwrap_or(Method::Merge);
         let merge = |look: Look| match armed {
@@ -1227,6 +1340,10 @@ impl PullPage {
         }
         if !page.write && matches!(page.state, "open" | "draft") {
             second = "Only people who may write to this repository merge it.".into();
+        }
+        // A confirmation whose ground moved says so where it stands.
+        if let Some(stale) = self.armed.as_ref().and_then(|armed| armed.stale.clone()) {
+            second = stale;
         }
         // A press that waits for its second has Cancel beside it, and
         // nothing else.
@@ -1438,7 +1555,7 @@ impl PullPage {
         let mid = strip.y + (strip.height - d.px(BUTTON)) / 2;
         let mut placed = Vec::new();
         for (spot, words, look) in buttons.iter().rev() {
-            let split = *spot == Spot::Merge && page.methods.len() > 1 && !self.armed.is_some_and(|(armed, _)| armed == Spot::Merge);
+            let split = *spot == Spot::Merge && page.methods.len() > 1 && !self.armed.as_ref().is_some_and(|armed| armed.spot == Spot::Merge);
             let more = if split { d.px(28.) } else { 0 };
             let w = d.wide(Style::Tab, words) + d.px(26.) + more;
             let r = Rect { x: end - w, y: mid, width: w, height: d.px(BUTTON) };
@@ -1449,12 +1566,12 @@ impl PullPage {
             end = r.x - d.px(8.);
         }
         for (spot, r, words, look, more) in &placed {
-            let busy = self.acting == Some(*spot);
+            let busy = self.acting.contains(spot);
             let main = Rect { width: r.width - more, ..*r };
-            d.button(*spot, main, if busy { "Working…" } else { words }, *look, self.acting.is_none());
+            d.button(*spot, main, if busy { "Working…" } else { words }, *look, !self.busy(*spot));
             if *more > 0 {
                 let chevron = Rect { x: main.x + main.width, width: *more, ..*r };
-                d.button(Spot::Methods, chevron, "", *look, self.acting.is_none());
+                d.button(Spot::Methods, chevron, "", *look, !self.busy(Spot::Merge));
                 d.icon(chevron, Icon::Down, 11., if *look == Look::Primary { [0xff; 3] } else { c.label });
                 d.fill(Rect { x: chevron.x, y: chevron.y + d.px(7.), width: d.px(1.).max(1), height: chevron.height - d.px(14.) }, 0., tint(if *look == Look::Primary { [0xff; 3] } else { c.secondary }, 0x60));
                 let _ = writeln!(d.words, "pr methods {chevron} {}", self.method.map_or("", Method::word));
@@ -1605,11 +1722,11 @@ impl PullPage {
                 if failed && !page.checks.iter().any(|check| check.failed() || check.state == "cancelled") {
                     continue;
                 }
-                let busy = self.acting == Some(Spot::Rerun(failed));
+                let busy = self.acting.contains(&Spot::Rerun(failed));
                 let shown = if busy { "Asking…" } else { words };
                 let w = d.wide(Style::Tab, shown) + d.px(22.);
                 let r = Rect { x: end - w, y: line.y, width: w, height: line.height };
-                d.button(Spot::Rerun(failed), r, shown, Look::Plain, self.acting.is_none());
+                d.button(Spot::Rerun(failed), r, shown, Look::Plain, !self.busy(Spot::Rerun(failed)));
                 end = r.x - d.px(8.);
             }
         }
@@ -1801,8 +1918,8 @@ impl PullPage {
                 let name = if spot == Spot::TitleField { "edit-title" } else { "edit-body" };
                 let _ = writeln!(d.words, "pr {name} {rect}{} text {}", if focused { " focus" } else { "" }, visible(&editor.field.value.replace('\n', "⏎")));
             }
-            let saving = self.acting == Some(Spot::Save);
-            let ready = !title.field.value.trim().is_empty() && self.acting.is_none();
+            let saving = self.acting.contains(&Spot::Save);
+            let ready = !title.field.value.trim().is_empty() && !saving;
             let save_w = d.wide(Style::Tab, "Save") + d.px(32.);
             let save = Rect { x: buttons.x + buttons.width - save_w, width: save_w, ..buttons };
             let cancel_w = d.wide(Style::Tab, "Cancel") + d.px(26.);
@@ -1828,7 +1945,7 @@ impl PullPage {
                 let who = if page.author.is_empty() { "Its description".to_owned() } else { format!("{} wrote", page.author) };
                 d.text(Rect { width: head.width - edit_w - d.px(8.), ..head }, &who, Style::Tab, Align::Start, c.label);
                 if editable {
-                    d.button(Spot::Edit, edit, "Edit", Look::Quiet, self.acting.is_none());
+                    d.button(Spot::Edit, edit, "Edit", Look::Quiet, !self.acting.contains(&Spot::Save));
                 }
                 if lines.is_empty() {
                     d.text(Rect { x, y: head.y + d.px(30.), width: inner, height: d.px(LINE) }, "No description.", Style::Quiet, Align::Start, c.tertiary);
@@ -1892,7 +2009,7 @@ impl PullPage {
                     (x, line_y) = (row.x + label_w, line_y + d.px(30.));
                 }
                 let r = Rect { x, y: line_y - d.px(1.), width: w, height: d.px(26.) };
-                d.button(Spot::Request, r, words, Look::Quiet, self.acting.is_none());
+                d.button(Spot::Request, r, words, Look::Quiet, !self.busy(Spot::Request));
             }
             let all = Rect { height: line_y + d.px(26.) - row.y, ..row };
             let _ = writeln!(d.words, "pr reviewers {all}{said}");
@@ -1958,7 +2075,7 @@ impl PullPage {
                         d.text(tag, "Outdated", Style::Age, Align::Center, d.theme.status_label("blocked"));
                     }
                 }
-                d.button(Spot::Resolve(index), resolve, if self.acting == Some(Spot::Resolve(index)) { "Working…" } else { resolve_words }, Look::Plain, self.acting.is_none());
+                d.button(Spot::Resolve(index), resolve, if self.acting.contains(&Spot::Resolve(index)) { "Working…" } else { resolve_words }, Look::Plain, !self.busy(Spot::Resolve(index)));
                 for (spot, rect, icon) in [(Spot::ThreadSite(index), site, Icon::Browser), (Spot::Hand(index), hand, Icon::Agent)] {
                     if spot == Spot::Hand(index) && !handy {
                         continue;
@@ -1986,9 +2103,9 @@ impl PullPage {
                     caret = Some(at_caret);
                 }
                 let text = self.reply_text(index);
-                let ready = !text.trim().is_empty() && self.acting.is_none();
+                let ready = !text.trim().is_empty() && !self.busy(Spot::Reply(index));
                 let send = Rect { x: field.x + field.width + d.px(8.), y: field.y + field.height - d.px(34.), width: d.px(82.), height: d.px(34.) };
-                d.button(Spot::Reply(index), send, if self.acting == Some(Spot::Reply(index)) { "Sending…" } else { "Reply" }, if ready { Look::Primary } else { Look::Plain }, ready);
+                d.button(Spot::Reply(index), send, if self.acting.contains(&Spot::Reply(index)) { "Sending…" } else { "Reply" }, if ready { Look::Primary } else { Look::Plain }, ready);
             }
             d.hit(Spot::Field(index), field);
             d.hit(Spot::Resolve(index), resolve);
@@ -2052,8 +2169,8 @@ impl PullPage {
                 if focused {
                     caret = Some(at_caret);
                 }
-                let ready = !self.comment.field.value.trim().is_empty() && self.acting.is_none();
-                d.button(Spot::Comment, send, if self.acting == Some(Spot::Comment) { "Sending…" } else { "Comment" }, if ready { Look::Primary } else { Look::Plain }, ready);
+                let ready = !self.comment.field.value.trim().is_empty() && !self.busy(Spot::Comment);
+                d.button(Spot::Comment, send, if self.acting.contains(&Spot::Comment) { "Sending…" } else { "Comment" }, if ready { Look::Primary } else { Look::Plain }, ready);
             }
             d.hit(Spot::CommentField, field);
             d.hit(Spot::Comment, send);
