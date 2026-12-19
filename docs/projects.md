@@ -328,11 +328,11 @@ moonship projects remove FOLDER
   began, as its panes have sessions and
   terminals of their own: a shell inside tmux or screen counts as a
   program here, so use the App, or a shell outside it. A change, a setup
-  or a file asked of another computer, and anything shipped there, is
-  checked by this computer's Moonship, which is started for it where none
-  runs, and refused where it cannot start. `publish` asks for no person:
-  it makes the repository with your own `gh`, which a program in a Terminal
-  can run itself. This keeps an agent's own
+  or a file asked of another computer is checked by this computer's
+  Moonship, which is started for it where none runs, and refused where it
+  cannot start. Shipping and `publish` ask for no person, as before:
+  agents ship their own work, and `publish` makes the repository with
+  your own `gh`, which a program in a Terminal can run itself. This keeps an agent's own
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.
@@ -371,7 +371,9 @@ moonship projects remove FOLDER
   `clone-stop` ends one and takes away the very folder its Git made, by
   its disk, number and birth, while Git has not ended well; a folder
   there that Git did not make stays, as does one on a disk that tells no
-  birth, and `said` names it;
+  birth, and `said` names it. A clone is added as a project only once its
+  file says Git ended well: where that cannot be written, it fails, and
+  its folder stays for Add Project…;
   `clone-dismiss` forgets one that ended. The project is added once it is
   there. `repositories` lists yours on GitHub through `gh`, last pushed
   first.
@@ -426,17 +428,19 @@ never go into the repository or to a phone. `restore.projects.clones`
 holds the clones in the making and those that ended, one file each, and
 `restore.projects.cleaned` what the last cleanup by itself deleted. Each
 is written whole under a name of its own and then put in place. A clone
-whose process ended before Git did has its Git ended and the folder it
-began taken away, so that it can be tried again: only the very Git it
-started, by its number, its start to the second and its group, and never
-the group of the Core, the Keeper or the one that looks; and only the very
-folder Git made, by its disk, number and birth, and only while Git has not
-ended well. Where the clone's file does not tell, or the disk tells no
-birth, nothing is ended and the folder stays as it is. A clone Git
-finished stays whatever became of its process; where that ended before
-the project was added, `said` says so and Add Project… takes the folder.
-A command of these with too few or too many words after it answers how
-it goes.
+whose process ended while its Git still runs has its Git ended and the
+folder Git began taken away, so that it can be tried again: only the very
+Git it started, by its number, its start to the second and its group, and
+never the group of the Core, the Keeper or the one that looks; only the
+very folder Git made, by its disk, number and birth; and never a folder
+that Moonship lists as a project or a workspace, inside one or holding
+one, nor any where Moonship's list does not answer. Where Git had ended
+too, as after a restart, the folder stays and `said` names it. A clone
+Git finished stays whatever became of its process; where that ended
+before the project was added, `said` says so and Add Project… takes the
+folder. A command of these with too few or too many words after it says
+how it goes on the command line; another computer and the App are told
+it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
 
