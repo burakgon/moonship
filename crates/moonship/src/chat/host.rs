@@ -230,14 +230,14 @@ pub struct Host {
     reading: Option<std::sync::mpsc::Receiver<Vec<J>>>,
     /// parity (0.29): which conversation the Terminal form held, asked of
     /// the Core on a thread; and the same, still asked after the chat came
-    /// back without an answer.
+    /// back without an answer, or to be gone on in once the chat is quiet.
     holding: Option<held::Holding>,
     late: Option<held::Holding>,
     /// The chat said that this computer's Moonship is of before 0.29.
     earlier_told: bool,
-    /// The chat told the agent's program in front to go, rather than it
-    /// ending itself.
-    ended_front: bool,
+    /// When the chat told the agent's program in front to go, in seconds:
+    /// none where it had ended by itself.
+    ended_front: Option<u64>,
     /// When the agent's program in front was started.
     front_begun: Option<std::time::SystemTime>,
     /// The agent's own record of what its program in front holds, read on
@@ -307,7 +307,7 @@ impl Host {
             holding: None,
             late: None,
             earlier_told: false,
-            ended_front: false,
+            ended_front: None,
             front_begun: None,
             recording: None,
             yielded: false,
@@ -334,8 +334,9 @@ impl Host {
             // front: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none()).map(|since| since + self.quiet);
             let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
-            // An answer that comes late is looked for now and then.
-            let later = self.late.as_ref().map(|_| Instant::now() + Duration::from_millis(250));
+            // An answer that comes late is looked for now and then, while
+            // its thread asks.
+            let later = self.late.as_ref().filter(|late| late.asks()).map(|_| Instant::now() + Duration::from_millis(250));
             let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake()), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("soon", soon), ("later", later)];
             let wake = wakes.iter().filter_map(|(_, at)| *at).min();
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
@@ -442,7 +443,7 @@ impl Host {
         }
         let mut command = self.driver.terminal()?;
         self.late = None;
-        self.ended_front = false;
+        self.ended_front = None;
         // A Core of before would take what it tells for the Terminal's own
         // agent: it tells only to one that keeps it for the chat (parity).
         held::told_to(&mut command);
@@ -529,8 +530,8 @@ impl Host {
         }
         let Some(pid) = self.front.as_ref().map(std::process::Child::id) else { return };
         if self.leaving_front.is_none() {
-            // That the chat tells it to go, rather than it ending itself (parity).
-            self.heed();
+            // Whether it ended by itself, before it is told to (parity).
+            self.heed(pid);
             // TERM now; the loop kills it after the grace, if need be.
             let _ = sys::signal_group(pid as sys::Pid, sys::SIGTERM);
             self.leaving_front = Some(Instant::now() + super::drive::process::GRACE);

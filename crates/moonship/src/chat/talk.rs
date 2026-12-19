@@ -160,8 +160,9 @@ pub struct Talk {
     gated: Option<J>,
     /// Whether it goes on when its plan starts anew.
     going: going_on::GoingOn,
-    /// parity: whether messages wait for the chat to go on in the
-    /// conversation its Terminal form held.
+    /// parity: how many messages went to the agent, and whether they wait
+    /// for the chat to go on in the conversation its Terminal form held.
+    sent_count: u64,
     taking_up: bool,
 }
 
@@ -294,6 +295,7 @@ impl Talk {
             gate: false,
             gated: None,
             going: going_on::GoingOn::default(),
+            sent_count: 0,
             taking_up: false,
         };
         let mut seen = seen;
@@ -486,6 +488,11 @@ impl Talk {
     /// Terminal form held, while its agent finishes in the one before.
     pub fn taking_up(&mut self, on: bool) {
         self.taking_up = on;
+    }
+
+    /// How many messages went to the agent.
+    pub fn sent(&self) -> u64 {
+        self.sent_count
     }
 
     /// Whether a turn runs.
@@ -893,6 +900,7 @@ impl Talk {
     /// Writes a message as `sending`, on the disk before the agent has it,
     /// and gives it to the agent.
     fn dispatch(&mut self, mut item: J, steer: bool, driver: &mut dyn Driver) {
+        self.sent_count += 1;
         item.set("state", "sending");
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);

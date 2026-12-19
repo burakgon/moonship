@@ -163,7 +163,8 @@ impl Core {
         let nearest = kept.and_then(|kept| kept.told.iter().rev().filter(|t| t.after == after).filter_map(|t| Some((depth(t)?, t))).min_by_key(|(depth, _)| *depth));
         let text = match nearest.map(|(_, told)| told) {
             None => String::new(),
-            Some(Told { argv: None, .. }) => "clear".to_owned(),
+            // Taken back, and when by its own clock.
+            Some(Told { argv: None, time, .. }) => format!("clear\n{time}\n"),
             // A word over lines could not be told apart: none is told.
             Some(Told { argv: Some(argv), .. }) if argv.iter().any(|word| word.contains('\n')) => String::new(),
             // When it told it, by its own clock, then its words.

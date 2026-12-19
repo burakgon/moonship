@@ -20,10 +20,10 @@
 //! for one without a file and as the person quits it. Only Pi, ended by
 //! the chat (which it does not take back for), holds a new one then.
 //! Where nothing tells, the chat says so once for that return, and goes on
-//! at no reset; an answer that comes later still takes the conversation up.
-//! Where the chat's agent still works in the conversation before, it goes
-//! on in the other once it is quiet, and what is sent meanwhile waits for
-//! that.
+//! at no reset; an answer that comes later still takes the conversation up
+//! while nothing was sent since. Where the chat's agent still works in the
+//! conversation before, it goes on in the other once it is quiet, and what
+//! is sent meanwhile waits for that.
 
 use super::*;
 use crate::chat::drive::{Recorder, Said};
@@ -32,8 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
 /// Whether this computer's Core keeps aside what the agent's own program
-/// tells in a chat's Terminal: a Core of before takes it for the Terminal's
-/// own agent, a second one of the chat's conversation.
+/// tells in a chat's Terminal, as it last answered: a Core of before takes
+/// it for the Terminal's own agent, a second one of the chat's conversation.
 static KEEPS: AtomicBool = AtomicBool::new(false);
 
 /// What the Core told of the agent's own program.
@@ -41,8 +41,9 @@ static KEEPS: AtomicBool = AtomicBool::new(false);
 pub(super) enum Held {
     /// How it is resumed, as it told it, and when, by its own clock.
     Told(Vec<String>, u64),
-    /// It took that back: a new conversation where nothing was said yet.
-    Cleared,
+    /// It took that back, when by its own clock: a new conversation where
+    /// nothing was said yet, or none it can name.
+    Cleared(u64),
     /// It told nothing.
     Nothing,
     /// The Core is of before 0.29: it cannot tell.
@@ -79,8 +80,20 @@ pub(super) struct Holding {
     said: Option<Said>,
     /// The conversation the chat held as it came back.
     knew: String,
-    /// The chat ended the agent's program, rather than it ending itself.
-    ended: bool,
+    /// When the chat told the agent's program to go, in seconds: none
+    /// where it ended by itself.
+    ended: Option<u64>,
+    /// How many messages had gone to the agent as it came back.
+    sent: u64,
+    /// The chat said for this return that it cannot tell.
+    untold: bool,
+}
+
+impl Holding {
+    /// Whether the Core is still asked.
+    pub(super) fn asks(&self) -> bool {
+        self.heard.is_some()
+    }
 }
 
 /// What the agent's own record of its program in front says, read on a
@@ -161,15 +174,17 @@ fn core() -> Option<std::os::unix::net::UnixStream> {
     Some(core)
 }
 
-/// Asks the Core on a thread whether it keeps such reports, unless it is
-/// known to: as the chat starts, and again as it goes to its Terminal form
-/// where the Core did not answer.
+/// Asks the Core on a thread whether it keeps such reports, as the chat
+/// starts and each time it goes to its Terminal form: the answer holds for
+/// the next time, a Core of before taking it back.
 pub(super) fn probe() {
-    let Some(terminal) = terminal().filter(|_| !KEEPS.load(Ordering::Relaxed)) else { return };
+    let Some(terminal) = terminal() else { return };
     let _ = std::thread::Builder::new().name("chat-keeps".into()).spawn(move || {
         let Some(mut core) = core() else { return };
-        if let Ok(crate::wire::Reply::Text { .. }) = crate::cli::exchange(&mut core, &crate::wire::Request::Held { id: terminal, pid: 0, mark: 0 }) {
-            KEEPS.store(true, Ordering::Relaxed);
+        match crate::cli::exchange(&mut core, &crate::wire::Request::Held { id: terminal, pid: 0, mark: 0 }) {
+            Ok(crate::wire::Reply::Text { .. }) => KEEPS.store(true, Ordering::Relaxed),
+            Ok(crate::wire::Reply::Failed { .. }) => KEEPS.store(false, Ordering::Relaxed),
+            _ => {}
         }
     });
 }
@@ -179,24 +194,29 @@ pub(super) fn probe() {
 pub(super) fn told_to(command: &mut std::process::Command) {
     if !KEEPS.load(Ordering::Relaxed) {
         command.env_remove("OSC7577_TOKEN");
-        probe();
     }
+    probe();
 }
 
 /// What the Core answers of program `pid` once it heard `mark`: none while
 /// it did not, or did not answer.
 fn ask(terminal: u32, pid: u32, mark: u64) -> Option<Held> {
     let mut core = core()?;
+    let at = |line: Option<&str>| line.and_then(|time| time.parse().ok());
     match crate::cli::exchange(&mut core, &crate::wire::Request::Held { id: terminal, pid, mark }).ok()? {
         crate::wire::Reply::Text { text } if text == "waiting" => None,
-        crate::wire::Reply::Text { text } if text.trim() == "clear" => Some(Held::Cleared),
         crate::wire::Reply::Text { text } if text.is_empty() => Some(Held::Nothing),
         crate::wire::Reply::Text { text } => {
             let mut lines = text.lines();
-            let time = lines.next().and_then(|time| time.parse().ok());
-            Some(time.map_or(Held::Nothing, |time| Held::Told(lines.map(str::to_owned).collect(), time)))
+            match lines.next() {
+                Some("clear") => Some(Held::Cleared(at(lines.next()).unwrap_or(0))),
+                first => Some(at(first).map_or(Held::Nothing, |time| Held::Told(lines.map(str::to_owned).collect(), time))),
+            }
         }
-        crate::wire::Reply::Failed { .. } => Some(Held::Earlier),
+        crate::wire::Reply::Failed { .. } => {
+            KEEPS.store(false, Ordering::Relaxed);
+            Some(Held::Earlier)
+        }
         _ => Some(Held::Unheard),
     }
 }
@@ -224,24 +244,35 @@ fn watch(terminal: u32, pid: u32, mark: u64, tell: &mpsc::Sender<Held>) {
     }
 }
 
-/// The conversation `argv` resumes, where it is `agent`'s.
+/// The conversation `argv` resumes, where it is `agent`'s. Pi's comes with
+/// where its files are, as it names them, and the words it was started
+/// with that it is resumed with too.
 fn session_of(agent: &str, argv: &[String]) -> Option<String> {
+    if agent == "pi" {
+        let (first, mut rest) = argv.split_first()?;
+        while let [flag, _, more @ ..] = rest
+            && matches!(flag.as_str(), "--agent-dir" | "--session-dir")
+        {
+            rest = more;
+        }
+        let named: Vec<String> = std::iter::once(first.clone()).chain(rest.iter().cloned()).collect();
+        return crate::chat::pi_session(&named).map(str::to_owned);
+    }
     let argv = crate::resume::trusted(argv)?;
     match argv.as_slice() {
         [first, how, id] if first == agent && agent == "claude" && how == "--resume" => Some(id.clone()),
         [first, how, id, ..] if first == agent && agent == "codex" && how == "resume" => Some(id.clone()),
-        [first, how, id] if first == agent && agent == "pi" && how == "--session" => Some(id.clone()),
         _ => None,
     }
 }
 
 /// What the chat that knew `knew` does with what the Core told of `agent`'s
-/// program, which the chat `ended` or not, and what the agent's own record
-/// of that program `said`: where the two differ, the later by its own time,
-/// and the told one where the record does not say when. What Claude Code's
-/// hook told is the same conversation only where the record says so too: a
-/// report of its `/clear` may have been lost.
-fn decide(held: Held, agent: &str, ended: bool, said: Option<&Said>, knew: &str) -> Holds {
+/// program, which the chat told to go at `ended` or not, and what the
+/// agent's own record of that program `said`: where the two differ, the
+/// later by its own time, and the told one where the record does not say
+/// when. What Claude Code's hook told is the same conversation only where
+/// the record says so too: a report of its `/clear` may have been lost.
+fn decide(held: Held, agent: &str, ended: Option<u64>, said: Option<&Said>, knew: &str) -> Holds {
     let by = |session: &str| if session == knew { Holds::Same } else { Holds::Another(session.to_owned()) };
     let (record, since) = match said {
         // Left to a job in the background: none here holds it.
@@ -257,10 +288,11 @@ fn decide(held: Held, agent: &str, ended: bool, said: Option<&Said>, knew: &str)
             Some(told) => by(&told),
             None => recorded(),
         },
-        // Pi takes back what it told only for a conversation without a
-        // file, or as the person quits it: not as it is told to go.
-        Held::Cleared if agent == "pi" && ended => by(""),
-        Held::Cleared | Held::Nothing | Held::Unheard => recorded(),
+        // Pi takes back what it told for a conversation without a file, or
+        // as the person quits it: not as it is told to go. One taken back
+        // within a second of that may have been quitting.
+        Held::Cleared(at) if agent == "pi" && ended.is_some_and(|ended| at + 1 < ended) => by(""),
+        Held::Cleared(_) | Held::Nothing | Held::Unheard => recorded(),
         Held::Earlier => record.map_or(Holds::Earlier, by),
     }
 }
@@ -271,6 +303,11 @@ fn mark() -> u64 {
     id.get(..15).and_then(|hex| u64::from_str_radix(hex, 16).ok()).unwrap_or_else(|| u64::from(std::process::id())).max(1)
 }
 
+/// Now, in seconds since 1970.
+fn seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
 impl Host {
     /// The agent's own program `pid` started in front: its own record of
     /// what it holds is read on a thread meanwhile.
@@ -278,9 +315,12 @@ impl Host {
         self.recording = self.driver.recorder().zip(self.front_begun).and_then(|(read, begun)| Recording::start(read, pid, begun));
     }
 
-    /// Before the agent's own program is told to go.
-    pub(super) fn heed(&mut self) {
-        self.ended_front = true;
+    /// Before the agent's own program `pid` is told to go: whether it
+    /// ended by itself already (not yet collected, it reads as gone), and
+    /// when it is told.
+    pub(super) fn heed(&mut self, pid: u32) {
+        let runs = sys::Pid::try_from(pid).ok().and_then(sys::process).is_some();
+        self.ended_front = runs.then(seconds);
     }
 
     /// The agent's own program `pid` is gone: the chat marks its own report
@@ -290,8 +330,8 @@ impl Host {
         let said = self.recording.take().and_then(|mut recording| recording.last());
         self.late = None;
         let knew = self.talk.head.str("session").unwrap_or_default().to_owned();
-        let ended = std::mem::take(&mut self.ended_front);
-        let mut holding = Holding { heard: None, then: None, agent: "", said, knew, ended };
+        let ended = self.ended_front.take();
+        let mut holding = Holding { heard: None, then: None, agent: "", said, knew, ended, sent: self.talk.sent(), untold: false };
         let (Some(agent), Some(terminal)) = (self.driver.tells(), terminal()) else {
             self.held(Held::Unheard, holding);
             return;
@@ -310,9 +350,9 @@ impl Host {
         }
     }
 
-    /// Looked at from the loop: what the Core told, once it did; then, once
-    /// the chat is quiet, an answer that came late, and the conversation to
-    /// go on in.
+    /// Looked at from the loop: what the Core told, once it did; an answer
+    /// that came late; and the conversation to go on in, once the chat is
+    /// quiet.
     pub(super) fn held_heard(&mut self) {
         if let Some(heard) = self.holding.as_ref().and_then(|holding| holding.heard.as_ref()) {
             let held = match heard.try_recv() {
@@ -333,11 +373,11 @@ impl Host {
         self.talk.taking_up(self.late.as_ref().is_some_and(|late| late.then.is_some()));
     }
 
-    /// Once the chat is quiet and still in the one it knew: an answer that
-    /// came late, and the conversation to go on in.
+    /// An answer that came late, and the conversation to go on in once
+    /// the chat is quiet: taken only while nothing was sent since it came
+    /// back, for then the person went on in the one it knew.
     fn held_later(&mut self) {
-        let quiet = self.front.is_none() && self.going.is_none() && self.reading.is_none() && !self.talk.working() && !self.driver.busy();
-        let Some(late) = self.late.as_mut().filter(|_| quiet) else { return };
+        let Some(late) = self.late.as_mut() else { return };
         if let Some(heard) = &late.heard {
             match heard.try_recv() {
                 Ok(held) => {
@@ -347,18 +387,30 @@ impl Host {
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
+                // Its thread gave up: nothing comes any more.
                 Err(mpsc::TryRecvError::Disconnected) => late.heard = None,
             }
         }
-        let Some(session) = late.then.take() else {
+        if late.then.is_none() {
             if late.heard.is_none() {
                 self.late = None;
             }
             return;
-        };
+        }
+        let quiet = self.front.is_none() && self.going.is_none() && self.reading.is_none() && !self.talk.working() && !self.driver.busy();
+        if !quiet {
+            return;
+        }
         let Some(mut late) = self.late.take() else { return };
+        let Some(session) = late.then.take() else { return };
         // The chat went on in another meanwhile: that is the person's.
         if self.talk.head.str("session").unwrap_or_default() != late.knew {
+            return;
+        }
+        if self.talk.sent() != late.sent {
+            if !late.untold {
+                self.untold(UNTOLD, None);
+            }
             return;
         }
         if self.take_up(session, &mut late) {
@@ -377,8 +429,12 @@ impl Host {
             Holds::Same => {}
             // Nothing was the chat's yet: there is nothing to tell apart.
             Holds::Untold | Holds::Earlier if holding.knew.is_empty() => {}
-            Holds::Untold => self.untold(UNTOLD, None),
+            Holds::Untold => {
+                holding.untold = true;
+                self.untold(UNTOLD, None);
+            }
             Holds::Earlier => {
+                holding.untold = true;
                 if !self.earlier_told {
                     self.earlier_told = true;
                     self.untold(EARLIER, Some("untold-earlier"));
@@ -410,6 +466,7 @@ impl Host {
         }
         self.talk.taking_up(false);
         if self.driver.take_up(&session).is_err() {
+            holding.untold = true;
             self.untold(NOT_TAKEN, None);
             return false;
         }
@@ -463,30 +520,35 @@ mod tests {
     /// differ, the later by its own time holds, the told one where the
     /// record does not say when; the hook alone never says it is the same,
     /// nor does a record left to the background; a report taken back says
-    /// nothing, but where Pi took it back before the chat ended it; and
-    /// where nothing tells, it cannot be told.
+    /// nothing, but where Pi took it back well before the chat ended it;
+    /// and where nothing tells, it cannot be told.
     #[test]
     fn the_later_of_what_the_agent_told_and_its_own_record_says_which_conversation_the_terminal_held() {
-        assert_eq!(decide(told(KNEW, 100), "claude", true, said(KNEW, Some(50)).as_ref(), KNEW), Holds::Same);
-        assert_eq!(decide(told(KNEW, 100), "claude", true, said(OTHER, Some(100)).as_ref(), KNEW), Holds::Another(OTHER.into()));
-        assert_eq!(decide(told(KNEW, 100), "claude", true, said(OTHER, Some(50)).as_ref(), KNEW), Holds::Untold);
-        assert_eq!(decide(told(KNEW, 100), "claude", true, None, KNEW), Holds::Untold);
-        assert_eq!(decide(told(KNEW, 100), "claude", true, Some(&Said::Away), KNEW), Holds::Untold);
-        assert_eq!(decide(told(OTHER, 100), "claude", true, said(KNEW, None).as_ref(), KNEW), Holds::Another(OTHER.into()));
-        assert_eq!(decide(told(OTHER, 100), "claude", true, None, KNEW), Holds::Another(OTHER.into()));
-        assert_eq!(decide(Held::Nothing, "claude", true, said(KNEW, None).as_ref(), KNEW), Holds::Same);
-        assert_eq!(decide(Held::Unheard, "claude", true, said(OTHER, None).as_ref(), KNEW), Holds::Another(OTHER.into()));
-        assert_eq!(decide(Held::Nothing, "claude", true, None, KNEW), Holds::Untold);
-        assert_eq!(decide(Held::Earlier, "claude", true, said(KNEW, None).as_ref(), KNEW), Holds::Same);
-        assert_eq!(decide(Held::Earlier, "claude", true, None, KNEW), Holds::Earlier);
+        let ended = Some(200);
+        assert_eq!(decide(told(KNEW, 100), "claude", ended, said(KNEW, Some(50)).as_ref(), KNEW), Holds::Same);
+        assert_eq!(decide(told(KNEW, 100), "claude", ended, said(OTHER, Some(100)).as_ref(), KNEW), Holds::Another(OTHER.into()));
+        assert_eq!(decide(told(KNEW, 100), "claude", ended, said(OTHER, Some(50)).as_ref(), KNEW), Holds::Untold);
+        assert_eq!(decide(told(KNEW, 100), "claude", ended, None, KNEW), Holds::Untold);
+        assert_eq!(decide(told(KNEW, 100), "claude", ended, Some(&Said::Away), KNEW), Holds::Untold);
+        assert_eq!(decide(told(OTHER, 100), "claude", ended, said(KNEW, None).as_ref(), KNEW), Holds::Another(OTHER.into()));
+        assert_eq!(decide(told(OTHER, 100), "claude", ended, None, KNEW), Holds::Another(OTHER.into()));
+        assert_eq!(decide(Held::Nothing, "claude", ended, said(KNEW, None).as_ref(), KNEW), Holds::Same);
+        assert_eq!(decide(Held::Unheard, "claude", ended, said(OTHER, None).as_ref(), KNEW), Holds::Another(OTHER.into()));
+        assert_eq!(decide(Held::Nothing, "claude", ended, None, KNEW), Holds::Untold);
+        assert_eq!(decide(Held::Earlier, "claude", ended, said(KNEW, None).as_ref(), KNEW), Holds::Same);
+        assert_eq!(decide(Held::Earlier, "claude", ended, None, KNEW), Holds::Earlier);
         // What tells in the Terminal itself is heard whole before the mark.
         let codex = |id: &str| Held::Told(vec!["/bin/codex".into(), "resume".into(), id.into(), "--no-daemon".into()], 100);
-        assert_eq!(decide(codex(KNEW), "codex", true, None, KNEW), Holds::Same);
-        assert_eq!(decide(codex(OTHER), "codex", true, None, KNEW), Holds::Another(OTHER.into()));
-        assert_eq!(decide(Held::Cleared, "codex", true, None, KNEW), Holds::Untold);
-        assert_eq!(decide(Held::Cleared, "pi", true, None, KNEW), Holds::Another(String::new()));
-        assert_eq!(decide(Held::Cleared, "pi", false, None, KNEW), Holds::Untold);
+        assert_eq!(decide(codex(KNEW), "codex", ended, None, KNEW), Holds::Same);
+        assert_eq!(decide(codex(OTHER), "codex", ended, None, KNEW), Holds::Another(OTHER.into()));
+        assert_eq!(decide(Held::Cleared(100), "codex", ended, None, KNEW), Holds::Untold);
+        assert_eq!(decide(Held::Cleared(100), "pi", ended, None, KNEW), Holds::Another(String::new()));
+        assert_eq!(decide(Held::Cleared(199), "pi", ended, None, KNEW), Holds::Untold);
+        assert_eq!(decide(Held::Cleared(100), "pi", None, None, KNEW), Holds::Untold);
+        // Pi's own words around its session, as it writes them.
+        let pi = Held::Told(["pi", "--agent-dir", "/a", "--session-dir", "/s", "--session", OTHER, "--tools", "read"].map(str::to_owned).to_vec(), 100);
+        assert_eq!(decide(pi, "pi", ended, None, KNEW), Holds::Another(OTHER.into()));
         // Another agent's command is no word on this one's.
-        assert_eq!(decide(Held::Told(vec!["codex".into(), "resume".into(), OTHER.into()], 100), "claude", true, None, KNEW), Holds::Untold);
+        assert_eq!(decide(Held::Told(vec!["codex".into(), "resume".into(), OTHER.into()], 100), "claude", ended, None, KNEW), Holds::Untold);
     }
 }
