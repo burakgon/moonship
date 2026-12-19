@@ -99,7 +99,7 @@ A way to go through a Terminal's screen and scrollback and select text with the 
 _Avoid_: mark mode, visual mode
 
 **Theme**:
-The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, Slate, OLED) or one imported from a Ghostty or iTerm2 file. Dark is a neutral grey; Slate is the blue-grey dark that Moonship had before 0.29; OLED is true black. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
+The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, OLED) or one imported from a Ghostty or iTerm2 file. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
 _Avoid_: color scheme, palette (for the user's word)
 
 ### Agents
@@ -133,7 +133,7 @@ A Tab whose program is `moonship chat`: the conversation with an **Agent** drawn
 _Avoid_: thread, session, transcript (for the whole)
 
 **Form**:
-How a conversation with an Agent is shown in its Tab: as a chat or in its **Terminal**, the Agent's own program. An Agent that goes on in its Terminal only looks different as a chat: Moonship joins the server the Agent runs for itself, or reads its transcript and types there what is written. A **Chat** holds its Terminal itself, so its other form starts the Agent's own program, with the Agent's own resume. Both forms hold one conversation: one begun or taken up by hand in a Chat's Terminal is the Chat's when the user comes back, where the Agent says which it holds.
+How a conversation with an Agent is shown in its Tab: as a chat or in its **Terminal**, the Agent's own program. An Agent that goes on in its Terminal only looks different as a chat: Moonship joins the server the Agent runs for itself, or reads its transcript and types there what is written, only while the Agent is in front in its Terminal and asks nothing. A **Chat** holds its Terminal itself, so its other form starts the Agent's own program, with the Agent's own resume. Both forms hold one conversation: one begun or taken up by hand in a Chat's Terminal is the Chat's when the user comes back, where the Agent says which it holds.
 _Avoid_: mode, view
 
 **Card**:
@@ -301,7 +301,7 @@ The Agent that writes a commit message, or a pull request's title and descriptio
 _Avoid_: generate, AI commit
 
 **Eye** (of a pull request):
-Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent through its **Chat**, without a press, of failed checks, new comments and a conflict, once per change (ADR-0034). New comments are those of the repository's owner, members and collaborators; others, a bot's too, are counted on the page and go only with Hand to the Agent.
+Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent without a press of failed checks, new comments and a conflict, once per change and never while it works or asks, as a **Waiting message** from "Pull requests" in its conversation, which never goes into a turn under way (ADR-0034). New comments are those of the repository's owner, members and collaborators; others, a bot's too, are counted on the page and go only with Hand to the Agent.
 _Avoid_: autofix, autopilot
 
 ### Projects, actions and files
@@ -446,12 +446,8 @@ _Avoid_: dictation (but for macOS's own setting), voice input, speech-to-text
 The user's list of names and words that **Talk** is told to expect.
 _Avoid_: vocabulary, dictionary
 
-**Section** (of Settings):
-A page of settings on one subject, listed at the left of Settings.
-_Avoid_: tab; pane (a **Pane** is a Terminal)
-
 **Toast**:
-A short note at the window's bottom right that goes by itself after five seconds.
+A short note at the window's bottom right of what was just done, with Undo where it can be undone, that goes by itself after six seconds.
 _Avoid_: snackbar; banner (an **Alert**'s)
 
 **Short screen**:
@@ -473,7 +469,7 @@ The desktop window. It is one client of the Core: closing, updating or restartin
 _Avoid_: GUI, frontend
 
 **Person** and **Program**:
-Who a request came from, as the **Core** tells it: the user in the **App**, on a phone or in a shell of their own, or a program in a Moonship Terminal, an Agent too. Where the Core cannot see who asked, it was a Program. What only a Person may do, such as changing a **Profile** or allowing what runs by itself, is refused to a Program; one that leaves its Terminal's session on purpose passes, as the check guards an Agent's ordinary commands and is no wall against a program of the user's account.
+Who a request came from, as the **Core** tells it: the user in the **App**, on a phone, through another computer's **Bridge** or in a shell outside Moonship's Terminals, or a program in a Moonship Terminal, an Agent too. Everything below a Moonship Terminal's shell is a Program, a command the user types at its prompt too, and so is a shell inside tmux, screen or the like. Where the Core cannot see who asked, or did not answer, it was a Program. What only a Person may do, such as changing a **Profile**, reading a hidden value or allowing what runs by itself, is refused to a Program. One that leaves its session on purpose (`setsid`, a launchd or systemd job, a second login over ssh) passes: the check guards an Agent's ordinary commands and is no wall against a program of the user's account.
 _Avoid_: human, user (for the asker), trusted caller
 
 **Handoff**:
