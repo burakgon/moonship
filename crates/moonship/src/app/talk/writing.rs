@@ -290,6 +290,7 @@ impl Talk {
             lost: self.lost.as_deref(),
             placeholder,
             who: self.held_by.as_ref().map(super::composer::HeldBy::who),
+            over: if self.line_shown() { super::panels::line::ROOM } else { 0. },
         };
         let mut heading = None;
         if fresh {

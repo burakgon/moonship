@@ -24,7 +24,7 @@ pub mod stream;
 mod record;
 pub mod words;
 
-pub use paint::{covers, dock, room, terminal};
+pub use paint::{covers, dock, noted, room, terminal};
 
 use crate::app::{connection::Connection, sidebar::Rect};
 use desktop::window::{Key, KeyKind, Waker, modifiers};

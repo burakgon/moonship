@@ -160,6 +160,7 @@ impl NewWorkspace {
             lost: None,
             placeholder,
             who: self.who(),
+            over: 0.,
         }
     }
 

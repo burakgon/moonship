@@ -798,6 +798,9 @@ pub struct Shown<'a> {
     /// Who it is held by, where that is known: the model chip shows the
     /// agent's tile, and the account and what it has left.
     pub who: Option<Who<'a>>,
+    /// What the line of the agent's panels takes over the field, in
+    /// points: the words said over the field stand above it (0.30).
+    pub over: f64,
 }
 
 impl Composer {
@@ -993,7 +996,12 @@ impl Composer {
         let chips_end = [plus, model, mode, access_r].iter().filter(|r| r.width > 0).map(|r| r.x + r.width).max().unwrap_or(card.x);
         let keeps = !folded && send.x - chips_end >= px(260.);
         let strip_from = if keeps { Rect { x: chips_end - px(2.), width: card.x + card.width - chips_end + px(2.), ..card } } else { card };
-        let right = crate::app::voice::dock(p, t, strip_from, top, send, here, tint(super::view::composer_face(t), 0xff));
+        // What is said over the field stands above the line of the agent's
+        // panels, and a draft's warning above talking's word: none lies
+        // over another.
+        let lifted = top - px(shown.over);
+        let right = crate::app::voice::dock(p, t, strip_from, lifted, send, here, tint(super::view::composer_face(t), 0xff));
+        let over_note = if crate::app::voice::noted(here) { px(44.) } else { 0 };
         // The ring and the parked drafts go left of the microphone, and
         // none of them is drawn or pressed under its strip.
         let covered = crate::app::voice::covers(here);
@@ -1066,10 +1074,10 @@ impl Composer {
             p.sized(send, Icon::Send, 16., c.tertiary);
         }
         if let Some(why) = shown.lost {
-            let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
+            let r = Rect { x: card.x, y: lifted - over_note - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.tertiary);
         } else if let Some(why) = &self.warning {
-            let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
+            let r = Rect { x: card.x, y: lifted - over_note - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.status[2]);
         }
         (Dock { card, field, model, mode, access: access_r, top, queue_top: laid.cards_top, queue_row: laid.row, folded }, hits, focused.then_some(caret))
@@ -1287,7 +1295,7 @@ mod tests {
             let mut marks = Vec::new();
             let mut p = Paint { marks: &mut marks, scale: 2. };
             let who = Who { agent: crate::agents::Agent::Claude, account, left: Some((40., crate::app::marks::Tone::Plain)) };
-            let shown = Shown { queued: vec![], thumbs: vec![], queue_most: 0, held: None, fresh: true, can_send: false, stop: false, options: &options, full: None, lost: None, placeholder: "", who: Some(who) };
+            let shown = Shown { queued: vec![], thumbs: vec![], queue_most: 0, held: None, fresh: true, can_send: false, stop: false, options: &options, full: None, lost: None, placeholder: "", who: Some(who), over: 0. };
             let column = Rect { x: 0, y: 0, width: 1280, height: 1000 };
             let (_, hits, _) = c.paint(&mut p, &crate::app::theme::DARK, column, 1000, &shown, None, false);
             let r = hits.iter().find(|(press, _)| *press == Press::Model).unwrap().1;
