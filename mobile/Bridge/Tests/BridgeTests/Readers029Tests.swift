@@ -214,7 +214,8 @@ private func line(_ json: String) -> [String: ChatValue] {
                         {"name":"lint","state":"passing","seconds":"slow"}],
               "threads":[{"id":"T1","path":"a.rs","line":3,"resolved":false,"comments":[{"id":"c","author":"ada","body":"Why?"}]},
                          {"path":"b.rs"},{"id":"T2","resolved":true}],
-              "unknown":{"deep":[1,2]}}}
+              "comments":[{"id":"R1","author":"sam","body":"Looks close.","kind":"approved"},{"author":"eve"},7],
+              "viewer":"ada","unknown":{"deep":[1,2]}}}
             """#))
         let page = try #require(PullPage(answer: answer))
         #expect(page.number == 12 && page.head == "abc" && page.methods == ["squash"] && page.write)
@@ -223,6 +224,7 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(page.checks[1].seconds == 0)
         #expect(page.threads.map(\.id) == ["T1", "T2"] && page.openThreads.map(\.id) == ["T1"])
         #expect(page.threads[0].comments.first?.author == "ada")
+        #expect(page.comments.map(\.id) == ["R1"] && page.comments[0].kind == "approved" && page.viewer == "ada")
         #expect(page.untold.hasPrefix("Two checks") && page.outside == 2 && page.page?.host == "example.com")
         // None, or one without a number or head, is no page.
         #expect(PullPage(answer: .object(line(#"{"version":1,"pull":null,"watch":false}"#))) == nil)
@@ -239,6 +241,23 @@ private func line(_ json: String) -> [String: ChatValue] {
             """#)))
         #expect(notes.keys.sorted() == ["w1", "w3"] && notes["w1"]?.conflict == true && notes["w3"]?.state == "open")
         #expect(PullNote.list(.object(line(#"{"version":1}"#))).isEmpty)
+    }
+
+    @Test func aProjectsColourAndMarkAreReadOrLeftOut() throws {
+        // Each row of a project says them; one this app cannot read is
+        // left out alone, never the list.
+        let list = try ProjectCatalog(reading: Data(#"""
+            {"version":1,"workspaces":[
+            {"id":"a","project":"Orbit","root":"/o","name":"Orbit","folder":"/o","branch":"","terminals":[],"color":"teal","mark":"🛰️"},
+            {"id":"b","project":"Ledger","root":"/l","name":"Ledger","folder":"/l","branch":"","terminals":[],"color":"mauve","mark":"LDG"},
+            {"id":"c","project":"Kiln","root":"/k","name":"Kiln","folder":"/k","branch":"","terminals":[],"color":4,"mark":{"x":1}},
+            {"id":"d","project":"Sky","root":"/s","name":"Sky","folder":"/s","branch":"","terminals":[],"mark":" Sk "},
+            {"id":"e","project":"Ink","root":"/i","name":"Ink","folder":"/i","branch":"","terminals":[],"mark":"a\u0007"},
+            {"id":"f","project":"Old","root":"/x","name":"Old","folder":"/x","branch":"","terminals":[]}
+            ],"agents":[]}
+            """#.utf8))
+        #expect(list.workspaces.map(\.colour) == ["teal", nil, nil, nil, nil, nil])
+        #expect(list.workspaces.map(\.letters) == ["🛰️", nil, nil, "Sk", nil, nil])
     }
 
     @Test func aProjectAnswerIsTheComputersWordsOrItsObject() throws {

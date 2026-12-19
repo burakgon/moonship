@@ -249,6 +249,7 @@ fi
 if [[ "${MS_TEST_CHAT_PLAY:-}" == round ]]; then
     python3 -I "$round_chat" waiting "$MS_TEST_DIR/waiting.jsonl"
     python3 -I "$round_chat" limit "$MS_TEST_DIR/limit.jsonl"
+    python3 -I "$round_chat" behind "$MS_TEST_DIR/behind.jsonl"
     where="$MS_TEST_DIR/Projects"
     if [[ -n "${dev:-}" ]]; then
         where="$dev/orbit"
@@ -259,11 +260,20 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == round ]]; then
         fixture projects actions "$where" add Serve "npm run dev" --icon play >/dev/null
         # Its last conversations, for New Workspace with the keyboard up.
         python3 -I "$round_chat" transcripts "$MS_TEST_DIR" "$where"
+        # A colour and a mark of their own (0.29), as a person sets them in
+        # the window's project settings: for the list and New Workspace.
+        for setting in "$where color teal" "$where mark 🛰️" "$dev/atlas color orange" "$dev/atlas mark AT"; do
+            read -r folder key value <<<"$setting"
+            fixture projects settings "$folder" "$key" "$value" >/dev/null ||
+                echo "The lab could not set $key of $(basename "$folder")." >&2
+        done
     fi
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/waiting.jsonl")
     fixture rename "$played" "Waiting"
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/limit.jsonl")
     fixture rename "$played" "Plan ran out"
+    played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/behind.jsonl")
+    fixture rename "$played" "Waits to be written"
 fi
 fixture focus "${scene_focus:-$first}"
 if [[ "${MS_TEST_PROJECTS:-}" == empty || "${MS_TEST_PROJECTS:-}" == none ]]; then

@@ -6157,13 +6157,14 @@ final class Flows: XCTestCase {
     /// MS_TEST_CHAT_PLAY=round, MS_TEST_STAND_INS=1): the list with its
     /// marks, filters and bell; a chat at work, its panels, its queue, what
     /// it may do, going back; a plan that ran out; a project's actions.
-    /// MS_TEST_PARTS (list, chat, work; all by default) names the parts.
+    /// MS_TEST_PARTS (list, chat, work, terminal; all by default) names the
+    /// parts.
     func testThePhonesOf029InPictures() throws {
         let environment = ProcessInfo.processInfo.environment
         guard environment["MS_TEST_SCENE"] == "list", environment["MS_TEST_CHAT_PLAY"] == "round" else {
             throw XCTSkip("Use MS_TEST_SCENE=list MS_TEST_CHAT_PLAY=round MS_TEST_STAND_INS=1.")
         }
-        let parts = Set((environment["MS_TEST_PARTS"] ?? "list,chat,work").components(separatedBy: ","))
+        let parts = Set((environment["MS_TEST_PARTS"] ?? "list,chat,work,terminal").components(separatedBy: ","))
         try start(list: true)
         continueAfterFailure = true
         let orbit = app.buttons["workspace-row-orbit"].firstMatch
@@ -6172,6 +6173,34 @@ final class Flows: XCTestCase {
         if parts.contains("list") { listPictures() }
         if parts.contains("chat") { chatPictures() }
         if parts.contains("work") { workPictures() }
+        if parts.contains("terminal") { terminalPictures() }
+    }
+
+    /// A plain Terminal with the keyboard up: the bar above the keyboard
+    /// keeps every key and the direction key in sight without scrolling.
+    private func terminalPictures() {
+        showList()
+        // The notes folder holds one shell and nothing else.
+        let notes = app.buttons["workspace-row-notes"].firstMatch
+        guard notes.waitForExistence(timeout: 8) else { return XCTFail(app.debugDescription) }
+        notes.tap()
+        let keyboard = app.buttons["keyboard"].firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10), app.debugDescription)
+        sleep(2)
+        capture("A Terminal", fold: false)
+        if !app.keyboards.firstMatch.exists { keyboard.tap() }
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 6), app.debugDescription)
+        sleep(2)
+        let window = app.windows.firstMatch.frame
+        let keys = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'strip-'")).allElementsBoundByIndex
+        let hidden = keys.filter { !$0.isHittable || !window.contains($0.frame) }.map(\.identifier)
+        let pad = app.descendants(matching: .any)["arrow-pad"].firstMatch
+        print(
+            "MEASURE terminal keys: \(keys.count) keys, \(hidden.count) out of sight \(hidden); direction key \(pad.exists && pad.isHittable ? "in sight" : "not in sight"); keyboard \(Int(app.keyboards.firstMatch.frame.height)) pt; window \(Int(window.width))x\(Int(window.height))"
+        )
+        XCTAssertTrue(!keys.isEmpty && hidden.isEmpty, app.debugDescription)
+        XCTAssertTrue(pad.exists && pad.isHittable, app.debugDescription)
+        capture("A Terminal, keyboard", fold: false)
     }
 
     private func listPictures() {
@@ -6501,6 +6530,17 @@ final class Flows: XCTestCase {
             capture("A plan that ran out, keyboard", fold: false)
             keyboardDown()
         }
+        // A message that waits to be written, with why.
+        showList()
+        openPlayed("Waits to be written")
+        keyboardDown()
+        toEnd()
+        if element("chat-message-waits").waitForExistence(timeout: 10) {
+            sleep(1)
+            capture("A message that waits to be written", fold: false)
+        } else {
+            XCTFail(app.debugDescription)
+        }
     }
 
     private func workPictures() {
@@ -6557,6 +6597,16 @@ final class Flows: XCTestCase {
             sleep(3)
             capture("New workspace, keyboard", fold: false)
             print("MEASURE new workspace band: \(app.buttons.matching(identifier: "new-workspace-resume").count) conversations")
+            // The projects to start in, each with its tile.
+            let project = app.buttons["new-workspace-project"].firstMatch
+            if project.exists && project.isHittable {
+                project.tap()
+                sleep(2)
+                capture("New workspace, the projects", fold: false)
+                let beside = app.otherElements["PopoverDismissRegion"].firstMatch
+                if beside.exists { beside.tap() }
+                sleep(1)
+            }
             putAway()
             if task.exists { putAway() }
         }
