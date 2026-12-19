@@ -1,43 +1,64 @@
-//! The notes on lines of files an agent was just given: said at the foot of
-//! what is in front for a few seconds, with Undo, which brings them back
-//! as they were. They go only once the paste is in its Terminal; a paste
-//! cancelled or gone elsewhere leaves them where they were.
+//! The notes an agent was just given, when notes on lines of files were
+//! among them: said at the foot of what is in front for a few seconds,
+//! with Undo, which brings back every note the message took as it was,
+//! the diff's too. They go only once the words are in the agent's prompt
+//! or its chat's field; words cancelled, refused or gone elsewhere leave
+//! them where they were.
 use super::*;
 use crate::app::card::{self, Paint};
+use std::cell::Cell;
 use std::path::PathBuf;
 
-/// How long it is said.
+/// How long it is said, from when it is first in sight.
 const SHOWN: Duration = Duration::from_secs(6);
 
 pub(super) struct Sent {
-    place: PathBuf,
+    places: Vec<PathBuf>,
+    diff: Vec<crate::app::changes::Origin>,
     count: usize,
-    since: Instant,
+    since: Cell<Option<Instant>>,
+    waker: desktop::window::Waker,
 }
 
 impl Sent {
     fn words(&self) -> String {
         if self.count == 1 { "1 note sent".to_owned() } else { format!("{} notes sent", self.count) }
     }
+
+    /// Whether it is said no longer.
+    fn over(&self) -> bool {
+        self.since.get().is_some_and(|since| since.elapsed() >= SHOWN)
+    }
 }
 
 impl Viewer {
-    /// The notes on files kept at `place` are in the agent's prompt.
-    pub(super) fn file_notes_sent(&mut self, view: View, place: PathBuf) {
-        let count = crate::app::files::notes::given(&place);
-        if count > 0 {
-            self.sent_notes = Some(Sent { place, count, since: Instant::now() });
-            view.waker().wake_after(SHOWN + Duration::from_millis(20));
+    /// Words for an Agent are in its prompt or its field: the notes they
+    /// held leave now, the diff's and those on files, and only those that
+    /// were in them. Said, with Undo, where notes on files went.
+    pub(super) fn handed(&mut self, view: View, given: handing::Given) {
+        let diff: usize = given.diff.iter().map(|origin| crate::app::changes::waiting_count(origin, self.changes.iter().chain(self.editors.reviews()), &self.notebooks)).sum();
+        for origin in &given.diff {
+            self.words_given(origin);
+        }
+        let files: usize = given.files.iter().map(crate::app::files::notes::given).sum();
+        if files > 0 {
+            let places = given.files.into_iter().map(|message| message.place).collect();
+            self.sent_notes = Some(Sent { places, diff: given.diff, count: files + diff, since: Cell::new(None), waker: view.waker() });
         }
         view.request_frame();
     }
 
     /// The card and its Undo, while it is said.
     fn sent_area(&self) -> Option<(Rect, Rect, String)> {
-        let sent = self.sent_notes.as_ref().filter(|s| s.since.elapsed() < SHOWN)?;
-        // The card of a Terminal opening is in the same place.
+        let sent = self.sent_notes.as_ref().filter(|s| !s.over())?;
+        // The card of a Terminal opening is in the same place: its time
+        // begins once it is in sight.
         if self.opening() {
             return None;
+        }
+        if sent.since.get().is_none() {
+            sent.since.set(Some(Instant::now()));
+            sent.waker.wake_after(SHOWN + Duration::from_millis(20));
         }
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;
         let words = sent.words();
@@ -70,7 +91,7 @@ impl Viewer {
     /// A press on Undo brings the notes back; once the time is up the card
     /// takes nothing.
     pub(super) fn sent_notes_input(&mut self, view: View, event: &Event) -> bool {
-        if self.sent_notes.as_ref().is_some_and(|s| s.since.elapsed() >= SHOWN) {
+        if self.sent_notes.as_ref().is_some_and(Sent::over) {
             self.sent_notes = None;
             view.request_frame();
         }
@@ -82,7 +103,12 @@ impl Viewer {
         if m.kind == MouseKind::Down && m.button == 0 && button.contains(m.x, m.y)
             && let Some(sent) = self.sent_notes.take()
         {
-            crate::app::files::notes::bring_back(&sent.place);
+            for place in &sent.places {
+                crate::app::files::notes::bring_back(place);
+            }
+            for origin in &sent.diff {
+                self.words_taken_back(origin);
+            }
             view.request_frame();
         }
         // What is under the card is not pressed through it.

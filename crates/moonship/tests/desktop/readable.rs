@@ -39,8 +39,23 @@ fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
     app.click("setting updates");
     app.choose("Never");
     until(|| says(&app.scene(), "setting-line updates ").as_deref() == Some("Moonship looks for a new version only when you choose Check for Updates."));
-    app.settings_to_end();
-    see(&mut app, "\nsetting agents-open-as ");
+    // Every part's rows come after it now, so the card's end is past it:
+    // the wheel goes down a little at a time until its control is in sight
+    // whole, as a person scrolls to it.
+    let card = rect_of(&app.scene(), "setting card ");
+    let in_sight = |scene: &str| {
+        scene.contains("\nsetting agents-open-as ") && {
+            let r = rect_of(scene, "setting agents-open-as ");
+            r[1] >= card[1] && r[1] + r[3] <= card[1] + card[3]
+        }
+    };
+    for _ in 0..40 {
+        if in_sight(&app.scene()) {
+            break;
+        }
+        app.ask(&format!("wheel {} {} -2", card[0] + card[2] / 2, card[1] + card[3] / 2));
+    }
+    assert!(in_sight(&app.scene()), "{}", app.scene());
     app.click("setting agents-open-as");
     app.choose("Chat");
     until(|| says(&app.scene(), "setting-line agents-open-as ").is_some_and(|line| line.starts_with("A chat: the conversation as messages")));

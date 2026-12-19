@@ -26,10 +26,13 @@ pub enum Kind {
     Checks,
     /// A scheduled task ran.
     Tasks,
+    /// An agent's plan stopped its turn: the conversation waits for its
+    /// plan, and is no failure (0.29).
+    Limit,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Done, Kind::Asks, Kind::Failed, Kind::Checks, Kind::Tasks];
+    pub const ALL: [Kind; 6] = [Kind::Done, Kind::Asks, Kind::Failed, Kind::Checks, Kind::Tasks, Kind::Limit];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -38,6 +41,7 @@ impl Kind {
             Kind::Failed => "failed",
             Kind::Checks => "checks",
             Kind::Tasks => "tasks",
+            Kind::Limit => "limit",
         }
     }
 
@@ -244,6 +248,17 @@ impl Notices {
         number
     }
 
+    /// Says anew what the one with `key` says under its title, read or not
+    /// as it was and where it was: whether there is one.
+    pub fn reword(&mut self, key: &str, body: String) -> bool {
+        let Some(notice) = self.list.iter_mut().find(|notice| !key.is_empty() && notice.key == key) else { return false };
+        if notice.body != body {
+            notice.body = body;
+            self.changed();
+        }
+        true
+    }
+
     /// Marks one read or unread: whether it was not so already.
     pub fn mark(&mut self, number: u64, read: bool) -> bool {
         let Some(notice) = self.list.iter_mut().find(|notice| notice.number == number) else { return false };
@@ -332,10 +347,13 @@ impl Notices {
         let mut list = VecDeque::with_capacity(n.min(MOST));
         for _ in 0..n {
             let (number, kind) = (r.u64()?, r.u32()?);
-            let kind = *Kind::ALL.get(kind as usize)?;
             let (title, body, workspace, terminal) = (r.str()?, r.str()?, r.str()?, r.u32()?);
             let (link, key, about, at, read) = (r.str()?, r.str()?, r.str()?, r.u64()?, r.u32()? != 0);
-            list.push_back(Notice { number, kind, title, body, workspace, terminal, link, key, about, at, read });
+            // One of a kind a later version added is passed by: the rest
+            // are kept.
+            if let Some(&kind) = Kind::ALL.get(kind as usize) {
+                list.push_back(Notice { number, kind, title, body, workspace, terminal, link, key, about, at, read });
+            }
         }
         while list.len() > MOST {
             list.pop_front();
@@ -498,13 +516,13 @@ impl Ways {
 
 /// The settings of what rings and of the rows made Done by themselves, as
 /// the settings file names them.
-pub const NAMES: [&str; 10] = ["ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume", "quiet-hours", "done-when-merged", "done-after"];
+pub const NAMES: [&str; 11] = ["ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume", "quiet-hours", "done-when-merged", "done-after", "ring-limit"];
 
 /// What rings, and when a row is made Done by itself.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rings {
     /// The ways each kind rings, in the order of `Kind::ALL`.
-    pub ways: [Ways; 5],
+    pub ways: [Ways; 6],
     /// A sound of one's own, as written: empty for Moonship's.
     pub sound_file: String,
     /// How loud, from 0 to 100.
@@ -523,8 +541,9 @@ impl Default for Rings {
         let all = Ways::SOUND.with(Ways::SYSTEM, true).with(Ways::DOCK, true);
         Rings {
             // As before 0.29: every agent sounds, comes up and counts on the
-            // Dock until it is seen; what other parts post only comes up.
-            ways: [all, all, all, Ways::SYSTEM, Ways::SYSTEM],
+            // Dock until it is seen, a plan's stop as the error it was told
+            // as then; what other parts post only comes up.
+            ways: [all, all, all, Ways::SYSTEM, Ways::SYSTEM, all],
             sound_file: String::new(),
             volume: 100,
             quiet: None,
@@ -647,7 +666,8 @@ fn sound_path(value: &str) -> Option<PathBuf> {
 /// As the settings file says them.
 impl std::fmt::Display for Rings {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        for kind in Kind::ALL {
+        // An agent's kinds together, as the page shows them.
+        for kind in [Kind::Done, Kind::Asks, Kind::Failed, Kind::Limit, Kind::Checks, Kind::Tasks] {
             writeln!(f, "ring-{} = {}", kind.word(), self.ways(kind).words())?;
         }
         // An empty value as the file writes one: no space after the sign.
@@ -692,6 +712,17 @@ mod tests {
         for end in 0..bytes.len() {
             let _ = Notices::decode(&bytes[..end]);
         }
+        // One of a kind a later version adds is passed by, and the others
+        // are kept: its kind's number follows the header's 29 bytes and the
+        // first one's own number.
+        let mut two = Notices::default();
+        two.post(New::new(Kind::Limit, "Claude Code reached its 5-hour limit").terminal(3), String::new(), false, 1);
+        two.post(New::new(Kind::Done, "Claude Code finished").terminal(4), String::new(), false, 2);
+        let mut later = two.encode(owner);
+        assert_eq!(later[37..41], 5u32.to_le_bytes());
+        later[37..41].copy_from_slice(&99u32.to_le_bytes());
+        let (back, _) = Notices::decode(&later).unwrap();
+        assert_eq!(back.list.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["Claude Code finished"]);
         let (unread, read) = parse(&notices.json(50)).unwrap();
         assert_eq!((unread, read.len()), (notices.unread(), 50));
         assert_eq!((read[0].title.as_str(), read[0].read), ("Checks passed", true));

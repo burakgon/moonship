@@ -1478,7 +1478,7 @@ impl Bar {
 
     /// What the Core told of each Terminal's Agent.
     pub fn heard(&self) -> impl Iterator<Item = Heard<'_>> {
-        self.facts.values().map(|facts| Heard { id: facts.id, marks: facts.marks, status: facts.attention_status() })
+        self.facts.values().map(|facts| Heard { id: facts.id, marks: facts.marks, status: self.alert_status(facts.id).unwrap_or_default() })
     }
 
     /// The user looks at Terminal `id`, or at none: whether that changes
@@ -1531,6 +1531,7 @@ impl Bar {
     pub fn needs_reply(&self, id: u32) -> bool {
         self.agent(id)
             .is_some_and(|f| f.exited.is_none() && matches!(f.attention_status(), "blocked" | "error"))
+            && self.plan_stop(id).is_none_or(|stop| stop.needs_you(crate::core::seconds()))
     }
 
     /// Looks at a Terminal: the Main area shows its row, at once, and the
@@ -2004,6 +2005,11 @@ impl Bar {
         self.numbered = numbered;
     }
 
+    /// A Terminal's name as its tab says it, number and all.
+    pub fn terminal_title(&self, id: u32) -> Cow<'_, str> {
+        self.pane_title(id)
+    }
+
     /// Put the distinguishing number first so narrow headers can show it.
     fn pane_title(&self, id: u32) -> Cow<'_, str> {
         let name = self.name(id);
@@ -2109,7 +2115,7 @@ impl Bar {
 
     /// The Alert sound of Terminal `id`'s current Status, if it needs the user.
     pub fn alert_sound(&self, id: u32) -> Option<super::alerts::Sound> {
-        self.agent(id).and_then(|facts| super::alerts::Sound::of(facts.attention_status()))
+        self.agent(id).and_then(|_| self.alert_status(id)).and_then(super::alerts::Sound::of)
     }
 
     /// What the window draws under its Terminals, on its own color, which

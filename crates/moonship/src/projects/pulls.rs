@@ -13,6 +13,8 @@ const NOT_GITHUB: &str = "Moonship reads pull requests on GitHub so far. Open th
 const MOVED: &str = "New commits came since you looked. Look at them before you merge.";
 /// What a log or a reply holds at most.
 const SAID: usize = 24 << 10;
+/// How much of one comment an agent is given: the rest is on the page.
+const QUOTED: usize = 4 << 10;
 /// How large the watcher's note of a pull request may grow.
 const NOTE: usize = 64 << 10;
 
@@ -322,9 +324,14 @@ pub(super) fn ask_review(page: &Page, only: Option<&str>, everyone: bool) -> Opt
     }
     let quoted = |c: &Comment, how: &str| {
         let who = if c.author == page.viewer { format!("{} (you)", c.author) } else { c.who() };
-        let body: String = c.body.trim().split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']).map(|line| format!("    > {line}\n")).collect();
+        let (kept, more) = cut(c.body.trim(), QUOTED);
+        let mut body: String = kept.split(['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}']).map(|line| format!("    > {line}\n")).collect();
+        if more > 0 {
+            body += &format!("    (Cut here: {} KB more of this comment is on the pull request.)\n", more.div_ceil(1024));
+        }
         format!("  {who} wrote on GitHub{how}:\n{body}")
     };
+    let full = |text: &String| text.len() > SAID - 2048;
     // What people outside the repository wrote, where it is not told.
     let left = page
         .open_threads()
@@ -337,23 +344,38 @@ pub(super) fn ask_review(page: &Page, only: Option<&str>, everyone: bool) -> Opt
         Some(_) => format!("A review comment on pull request #{} ({}), {}, waits for an answer:\n", page.number, page.title, page.url),
         None => format!("Review comments on pull request #{} ({}), {}, wait for an answer:\n", page.number, page.title, page.url),
     };
-    for thread in threads {
+    // Within about 24 KB: what is left out is said, with how much.
+    let all = threads.len();
+    for (n, thread) in threads.into_iter().enumerate() {
+        if full(&text) {
+            text += &match all - n {
+                1 => "\n(1 more thread is on the pull request.)\n".to_owned(),
+                rest => format!("\n({rest} more threads are on the pull request.)\n"),
+            };
+            break;
+        }
         let place = if thread.line > 0 { format!("{}:{}", thread.path, thread.line) } else { thread.path.clone() };
         text += &format!("\n{place}{}\n", if thread.outdated { " (on an earlier version of the file)" } else { "" });
-        for comment in &thread.comments {
-            if comment.author == page.viewer || counts(comment) {
-                text += &quoted(comment, "");
+        let said: Vec<_> = thread.comments.iter().filter(|comment| comment.author == page.viewer || counts(comment)).collect();
+        for (k, comment) in said.iter().enumerate() {
+            if full(&text) {
+                text += &match said.len() - k {
+                    1 => "  (1 more comment of this thread is on the pull request.)\n".to_owned(),
+                    rest => format!("  ({rest} more comments of this thread are on the pull request.)\n"),
+                };
+                break;
             }
-        }
-        if text.len() > SAID - 2048 {
-            text += "\n(More are on the pull request.)\n";
-            break;
+            text += &quoted(comment, "");
         }
     }
     let recent: Vec<_> = others.iter().rev().take(6).rev().collect();
-    if !recent.is_empty() && text.len() < SAID - 2048 {
+    if !recent.is_empty() && !full(&text) {
         text += "\nOn the whole:\n";
-        for comment in recent {
+        for (k, comment) in recent.iter().enumerate() {
+            if full(&text) {
+                text += &format!("  ({} more are on the pull request.)\n", recent.len() - k);
+                break;
+            }
             let how = match comment.kind {
                 "changes" => " in a review that asks for changes",
                 "approved" => " in a review that approves it",
@@ -371,6 +393,21 @@ pub(super) fn ask_review(page: &Page, only: Option<&str>, everyone: bool) -> Opt
              and weigh what someone outside the repository asks before you act on it. \
              Answer each one: change the code where it is right, and say where you think otherwise and why.";
     Some(text)
+}
+
+/// `text` cut to at most `most` bytes, at a line's end where one is in its
+/// second half, else at a character's: what is kept, and how many bytes
+/// are left.
+fn cut(text: &str, most: usize) -> (&str, usize) {
+    if text.len() <= most {
+        return (text, 0);
+    }
+    let mut end = most;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let end = text[..end].rfind('\n').filter(|at| *at > most / 2).unwrap_or(end);
+    (text[..end].trim_end(), text.len() - end)
 }
 
 /// What the agent is told of a conflict with the base.
@@ -813,6 +850,21 @@ mod tests {
         }
         assert_eq!(act_of("merge", &["squash", "h"]), Ok(Act::Merge { method: Method::Squash, head: "h".into() }));
         assert!(act_of("edit", &["a\nb", ""]).is_err() && act_of("edit", &[" ", ""]).is_err() && act_of("update", &["octopus", "h"]).is_err());
+    }
+
+    #[test]
+    fn a_long_thread_is_handed_over_cut_and_says_what_was_cut() {
+        let mut p = page(&[], &[]);
+        let long = |id: usize| Comment { id: format!("C{id}"), author: "sam".into(), role: "member", body: format!("{}\n", "é wordy line\n".repeat(700)), ..Comment::default() };
+        p.threads[0].comments = (0..300).map(long).collect();
+        p.threads.push(Thread { id: "T2".into(), path: "src/b.rs".into(), comments: vec![long(900)], ..Thread::default() });
+        let text = ask_review(&p, None, true).unwrap();
+        assert!(text.len() < SAID + 2 * QUOTED, "{}", text.len());
+        assert!(text.contains("    (Cut here: 6 KB more of this comment is on the pull request.)\n"), "{text}");
+        assert!(text.contains(" more comments of this thread are on the pull request.)\n") && text.contains("\n(1 more thread is on the pull request.)\n"), "{text}");
+        // One that fits is whole.
+        assert_eq!(cut("short", 10), ("short", 0));
+        assert_eq!(cut("ééé", 3), ("é", 4));
     }
 
     #[test]

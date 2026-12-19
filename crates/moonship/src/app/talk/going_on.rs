@@ -110,36 +110,35 @@ impl Talk {
     }
 
     /// What it says, the same said shorter for a narrow column, and its
-    /// controls with their words.
+    /// controls with their words: the words of its plan's stop, as every
+    /// place says them (`plan_stop`).
     fn going_forms(&self) -> (String, String, Vec<(Press, String)>) {
+        use crate::plan_stop::{Case, PlanStop};
         let plan = self.going.plan.clone().unwrap_or_default();
-        let name = if plan.name.is_empty() { "Its".to_owned() } else { format!("{}'s", plan.name) };
-        let clock = |ms: f64| crate::usage::when((ms / 1000.) as u64, plan.now, plan.offset);
-        let until = self.limit().and_then(|limit| limit.num("until")).or(self.going_at());
+        let whose = if plan.name.is_empty() { "Its".to_owned() } else { format!("{}'s", plan.name) };
+        let clock = |at: u64| crate::usage::when(at, plan.now, plan.offset);
         let can = self.conv.state.arr("can").iter().any(|c| c.as_str() == Some("go-on"));
         let carry = (Press::Carry, plan.fallback.as_ref().map_or_else(|| "Continue With…".to_owned(), |to| format!("Continue with {to}")));
-        let past = until.is_some_and(|until| until / 1000. <= plan.now as f64);
-        // Where it cannot be known, it did not go on, and says why.
-        if let Some(missed) = self.limit().and_then(|limit| limit.str("missed")) {
-            let then = if past { "Did not go on at the reset".to_owned() } else { until.map_or_else(|| "Will not go on at the reset".to_owned(), |until| format!("Will not go on at {}", clock(until))) };
-            let (why, short) = match missed {
-                "terminal" => ("Moonship could not read the Terminal", "Could not read the Terminal."),
-                _ => ("Moonship could not tell which conversation the chat holds", "Conversation not known."),
-            };
-            let controls = if past { vec![(Press::Now, "Go On Now".to_owned()), carry] } else { vec![carry] };
-            return (format!("{then}: {why}."), short.to_owned(), controls);
-        }
-        if self.limit().is_some_and(|limit| limit.flag("passed")) {
-            return (format!("{name} plan stopped this turn. The reset time it gave has passed: send a message to go on."), "Its reset time passed.".to_owned(), vec![carry]);
-        }
-        match (self.going_at(), until) {
-            (Some(at), _) => (format!("Goes on at {} unless you write first.", clock(at)), format!("Goes on at {}.", clock(at)), vec![(Press::Off, "Don't Go On".to_owned()), carry]),
-            (None, Some(until)) if past => (format!("{name} plan started anew at {}.", clock(until)), format!("Started anew at {}.", clock(until)), vec![(Press::Now, "Go On Now".to_owned())]),
-            // Its button tells the time: the shortest words need not.
-            (None, Some(until)) if can => (format!("{name} plan is used up until {}.", clock(until)), "Used up.".to_owned(), vec![(Press::At, format!("Go On at {}", clock(until))), carry]),
-            (None, Some(until)) => (format!("{name} plan is used up until {}.", clock(until)), format!("Used up until {}.", clock(until)), vec![carry]),
-            (None, None) => (format!("{name} plan is used up."), "Used up.".to_owned(), vec![carry]),
-        }
+        let Some(stop) = PlanStop::of_state(&self.conv.state) else { return (String::new(), String::new(), vec![carry]) };
+        let (now, until) = (plan.now, stop.until);
+        let long = stop.long(now, &whose, &clock);
+        let controls = match stop.case_at(now) {
+            // Where it cannot be known, it did not go on, and says why.
+            Case::WillNot(_) if until.is_some_and(|until| until <= now) => vec![(Press::Now, "Go On Now".to_owned()), carry],
+            Case::WillNot(_) | Case::Passed => vec![carry],
+            Case::GoesOn => vec![(Press::Off, "Don't Go On".to_owned()), carry],
+            Case::Anew => vec![(Press::Now, "Go On Now".to_owned())],
+            Case::UsedUp => match until.filter(|_| can) {
+                Some(until) => vec![(Press::At, format!("Go On at {}", clock(until))), carry],
+                None => vec![carry],
+            },
+        };
+        // Its button tells the time: the shortest words need not.
+        let short = match controls.first() {
+            Some((Press::At, _)) => "Plan used up.".to_owned(),
+            _ => format!("{}.", stop.line(now, &clock)),
+        };
+        (long, short, controls)
     }
 
     /// Draws the line over the dock's top, `top`; where the dock's top is
