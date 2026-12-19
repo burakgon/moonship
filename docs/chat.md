@@ -53,14 +53,19 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   through that conversation's chat, as a person's message goes (0.29): `chat::give(terminal, words, by)` in the
   program, or `moonship chat give TERMINAL [--by NAME] TEXT|-` from another one, which prints `sent ID`, `waiting ID
   WHY` or `refused WHY` and ends 1 for the last. They go as `"when":"after"`, never into a turn under way, also where
-  the agent could be steered: with a turn under way or others waiting they wait in the queue ("It waits in the
-  conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
+  the agent could be steered: with a turn under way or others waiting they wait in the queue, why as the chat's phase
+  tells it ("Claude Code in Terminal 2 is working. It is sent once it can take it.", "typed" where Claude Code or Pi
+  goes on in its Terminal; else "It waits in the conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
   in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
   one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run in a
   Terminal, `moonship chat give` says that Terminal ("Terminal 2") and refuses `--by`. A Terminal whose agent has no
   chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
   part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
-  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's.
+  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's. `moonship chat send ID TEXT|-`
+  is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
+  where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as
+  "Pull requests" (`moonship chat give TERMINAL --by "Pull requests" -`, started outside every Terminal), and counts
+  words that wait in the conversation as told. In the tree nothing else runs `chat send` but tests.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks

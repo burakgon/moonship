@@ -932,6 +932,16 @@ fn in_terminal() -> bool {
     IN_TERMINAL.into_iter().any(|name| std::env::var_os(name).is_some())
 }
 
+/// `command` as a part of Moonship starts it, which gives words by itself
+/// under its own name (`moonship chat give TERMINAL --by NAME`): with
+/// nothing that would tell it it runs in a Terminal.
+pub(crate) fn as_a_part(command: &mut std::process::Command) -> &mut std::process::Command {
+    for name in IN_TERMINAL {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// Answers, a change of form: a person's, never a program's in a Terminal.
 fn person() -> Result<(), String> {
     if in_terminal() { Err("Only a person answers this, in a window or on a phone.".into()) } else { Ok(()) }
