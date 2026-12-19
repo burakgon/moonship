@@ -401,10 +401,15 @@ again." A look is read anew each time; a change counts once for its key.
                                                                      byte as it was; refused, the file untouched, where
                                                                      the rule is written twice in its list
 
-A change (`remember`, `forget`) is made to the file a link leads to, so that the link stays one: a link in the agent's
-own folder wherever it leads, any other within its project or to a file the panel lists; a link that leads nowhere or
-elsewhere is refused, and so is a file whose mode makes it read-only ("settings.json is read-only, so it was not
-changed."). One change to a file at a time; a file another program changed meanwhile is read and changed again.
+A change (`remember`, `forget`) is made to the file a link leads to, so that the link stays one: one in the agent's own
+folder wherever it really is; one in the project only where it really is in the project too, whether a link of its own
+or a linked folder on its way leads there (the project is the repository, or the folder where the repository is the home
+folder or above it); one above the project within the project its link is in; or a file the panel lists. A link that
+leads nowhere or elsewhere is refused, and so is a file this user may not write ("settings.json is read-only, so it was
+not changed."). One change to a file at a time; a file another program changed meanwhile is read and changed again. A
+file of more than one name (`CLAUDE.md` and `AGENTS.md` as one, hard linked) is written where it is, so that it stays
+one file; any other is written beside it and put in its place. What a change left beside a file
+(`.<name>.moonship-<pid>-<n>`) goes at the next change to it, once its program has ended or five minutes after.
     {"key","do":"look","at":"agents"}                                → {"re","agents":[{"name","about","kind","path"?,
                                                                      "shown"?,"model"?,"tools"?,"link"?}]}: the
                                                                      project's, the person's, then the agent's own
@@ -430,7 +435,8 @@ changed."). One change to a file at a time; a file another program changed meanw
                                                                      the head as `thinking`
     {"key","do":"clear"}                                             also for a chat of Claude Code or Codex of its own
                                                                      (0.29): a new conversation begins, said by a note;
-                                                                     refused while Claude Code works in the background
+                                                                     refused while Claude Code runs anything in the
+                                                                     background, with what it runs and how to end it
 
 ## Rules that keep trust
 
