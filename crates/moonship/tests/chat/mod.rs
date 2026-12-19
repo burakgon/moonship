@@ -19,6 +19,7 @@ mod pictures;
 mod review;
 mod second;
 mod setup;
+mod tasks;
 mod trust;
 
 /// A client of a chat's socket, from outside every Terminal: a window's
@@ -285,7 +286,7 @@ fn a_program_in_a_terminal_may_send_and_stop_but_never_answer() {
     let agent = ms.open(&["sh", "-c", &format!("'{exe}' chat answer {id} i4 allow; echo exit $?; env -u MOONSHIP_TERMINAL '{exe}' chat answer {id} i4 allow; echo done $?")]);
     ms.wait_for_screen(&agent, |rows| rows.iter().any(|r| r.starts_with("done ")));
     let screen = ms.ok(&["read", &agent]);
-    assert!(screen.contains("Only a person answers this, in a window or on a phone.") && screen.contains("exit 1"), "{screen}");
+    assert!(screen.contains("Answer in a window or on a phone.") && screen.contains("exit 1"), "{screen}");
     assert!(screen.contains("may read, send and stop") && screen.contains("done 1"), "{screen}");
     // It may send a message, which says who sent it.
     let sender = ms.open(&["sh", "-c", &format!("'{exe}' chat send {id} 'from a program'; echo exit $?")]);
@@ -342,7 +343,7 @@ fn an_orphan_of_a_terminal_may_not_answer_by_command_or_through_connect() {
     ms.open(&["sh", "-c", &script]);
     let read = |name: &str| std::fs::read_to_string(format!("{out}.{name}")).unwrap_or_default();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !read("answer").contains("Only a person answers this") || !read("connect").contains(r#""re":"k1""#) {
+    while !read("answer").contains("so nothing there can answer this") || !read("connect").contains(r#""re":"k1""#) {
         assert!(Instant::now() < deadline, "{} {}", read("answer"), read("connect"));
         std::thread::sleep(Duration::from_millis(50));
     }

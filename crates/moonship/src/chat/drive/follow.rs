@@ -10,7 +10,7 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
-use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, not_sent, worked};
+use super::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, Wrote, not_sent, worked};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -550,6 +550,24 @@ impl Follow {
         if step == Step::Waits && self.told.status == "blocked" {
             self.out[0].at = self.watch.after(now);
             return;
+        }
+        // Stopped with Ctrl-Z, Claude Code leaves the shell's prompt in view,
+        // and behind another program that one's screen: whether it has the
+        // Terminal in front is asked before the screen is judged, with
+        // nothing written, and a message not typed yet waits for it as one
+        // refused as it is typed does.
+        if step == Step::Waits {
+            let pid = self.told.pid;
+            match self.watch.front(|told| told.pid == pid) {
+                Wrote::Yes => {}
+                Wrote::Behind(_) => return self.behind(crate::wire::held("Claude Code", self.watch.terminal), worked(now, began)),
+                Wrote::Elsewhere => return self.fail(ELSEWHERE, now),
+                // The Core is out of reach for a moment: asked again.
+                Wrote::Not => {
+                    self.out[0].at = self.watch.after(worked(now, began));
+                    return;
+                }
+            }
         }
         let Ok(screen) = self.screen() else {
             self.out[0].at = self.watch.after(worked(now, began));

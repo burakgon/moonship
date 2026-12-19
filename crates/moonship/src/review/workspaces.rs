@@ -132,6 +132,10 @@ pub(crate) fn program(agent: &str, task: Option<&str>, choice: &crate::models::C
     if !choice.model.is_empty() && (agent.is_empty() || !crate::models::told(&choice.model, &choice.effort)) {
         return Err(Issue::Invalid);
     }
+    // A mode only a chat takes at its start.
+    if !choice.mode.is_empty() && (!agent.starts_with("chat:") || !crate::models::mode_told(&choice.mode)) {
+        return Err(Issue::Invalid);
+    }
     let (mut argv, _, mut env) = cli::local_shell(&settings::current());
     env.retain(|s| !s.starts_with("SSH_"));
     // A chat: its name is its program, which the Core that opens the

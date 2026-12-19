@@ -11,9 +11,12 @@ use utf8;
 $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my ($session, $resume) = ('', 0);
+# The mode it is in, as Claude Code tells it: its start flag's, then each it is set to.
+our $mode = 'default';
 for my $i (0 .. $#ARGV) {
     $session = $ARGV[$i + 1] if $ARGV[$i] eq '--session-id';
     ($session, $resume) = ($ARGV[$i + 1], 1) if $ARGV[$i] eq '--resume';
+    $mode = $ARGV[$i + 1] if $ARGV[$i] eq '--permission-mode';
 }
 my $home = $ENV{CLAUDE_CONFIG_DIR} // "$ENV{HOME}/.claude";
 my $file = "$home/projects/stand-in/$session.jsonl";
@@ -323,12 +326,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $draw->();
     };
     # Brought back with fg: its modes again, which its shell took back
-    # while it was stopped, as a program of the whole screen sets them.
+    # while it was stopped, as a program of the whole screen sets them. One
+    # that stopped itself gave its screen back: it draws all anew.
+    my $gone = 0;
     local $SIG{CONT} = sub {
         local ($!, $?);
         return unless $box;
         system('stty', '-icanon', '-echo', '-ixon') if -t STDIN;
         print "\e[?2004h";
+        if ($gone) { ($gone, $high) = (0, 0); print "\e[2J\e[1;" . ($rows - 12) . "r" }
         $draw->();
     };
     my $read = sub { my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n };
@@ -449,6 +455,17 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $job = $jobs[$shown]; $job->{name} = $name = $1;
             $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
             $title->($name); $say->('named'); next;
+        }
+        # Stopped as Claude Code stops itself on Ctrl+Z: its screen and modes
+        # given back, its one line, and then its whole group stopped, so that
+        # its shell's prompt is all that shows of it.
+        if ($line eq 'stop itself') {
+            $gone = 1;
+            system('stty', 'icanon', 'echo') if -t STDIN;
+            print "\e[?2004l\e[r\e[2J\e[H", "Claude Code is suspended. Run `fg` to bring it back\n";
+            logged('stopping');
+            kill 'TSTP', -getpgrp();
+            next;
         }
         # Suspended and back: its Status goes, and comes again.
         if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
@@ -669,7 +686,7 @@ sub turn {
     state('running');
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'queued', common() });
     out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'started', common() });
-    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => 'default');
+    system_('init', cwd => $ENV{PWD} // '', model => 'claude-haiku-5-5', permissionMode => $mode);
     out({ type => 'user', message => { role => 'user', content => $in->{message}{content} }, parent_tool_use_id => undef, uuid => $uuid, isReplay => JSON::PP::true, session_id => $session });
     my $msg = 'msg_' . $messages;
     if ($word eq 'die') { exit 3 }
@@ -795,6 +812,8 @@ sub turn {
                 out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
                 begin_message("${msg}s");
                 stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
+                # Steered with "wait", the turn goes on until it is stopped.
+                if (($next->{message}{content}[-1]{text} // '') eq 'wait') { $uuid = $next->{uuid}; next; }
                 return finish($next->{uuid});
             }
             if (($next->{type} // '') eq 'user') {
@@ -940,8 +959,9 @@ while (defined(my $in = take())) {
                 commands => [{ name => 'review', description => 'Review the changes', argumentHint => '[branch]' }, { name => 'compact', description => 'Compact the conversation', argumentHint => '' }],
                 models => [{ value => 'default', resolvedModel => 'claude-opus-5-5', displayName => 'Default (recommended)', description => 'Opus 5.5 · For complex work and everyday tasks', supportedEffortLevels => ['low', 'medium', 'high', 'xhigh', 'max'], supportsAutoMode => JSON::PP::true },
                            { value => 'haiku', resolvedModel => 'claude-haiku-5-5', displayName => 'Haiku 5.5', description => 'Fastest for quick answers', supportedEffortLevels => ['low', 'high'] }],
-                current_permission_mode => 'default', pid => $$ } } });
+                current_permission_mode => $mode, pid => $$ } } });
         } else {
+            $mode = $in->{request}{mode} if $sub eq 'set_permission_mode';
             out({ type => 'control_response', response => { subtype => 'success', request_id => $in->{request_id}, response => {} } });
         }
     } elsif ($type eq 'user') {

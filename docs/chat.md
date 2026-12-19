@@ -53,14 +53,20 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   through that conversation's chat, as a person's message goes (0.29): `chat::give(terminal, words, by)` in the
   program, or `moonship chat give TERMINAL [--by NAME] TEXT|-` from another one, which prints `sent ID`, `waiting ID
   WHY` or `refused WHY` and ends 1 for the last. They go as `"when":"after"`, never into a turn under way, also where
-  the agent could be steered: with a turn under way or others waiting they wait in the queue ("It waits in the
-  conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
+  the agent could be steered: with a turn under way or others waiting they wait in the queue, why as the chat's phase
+  tells it ("Claude Code in Terminal 2 is working. It is sent once it can take it.", "typed" where Claude Code or Pi
+  goes on in its Terminal; else "It waits in the conversation's queue."), where Send Now is the person's. The chat types them only while the agent has its Terminal
   in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
-  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run in a
-  Terminal, `moonship chat give` says that Terminal ("Terminal 2") and refuses `--by`. A Terminal whose agent has no
+  one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run by a
+  program in a Terminal, as the Core tells it, `moonship chat give` says that Terminal ("Terminal 2") and refuses
+  `--by`, and the chat names the words of every such client so, whatever its hello says. A Terminal whose agent has no
   chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
   part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
-  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's.
+  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's. `moonship chat send ID TEXT|-`
+  is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
+  where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as
+  "Pull requests" (`moonship chat give TERMINAL --by "Pull requests" -`, started outside every Terminal), and counts
+  words that wait in the conversation as told. In the tree nothing else runs `chat send` but tests.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
@@ -169,11 +175,15 @@ chat begins a conversation there, as it does for its own program) and the words 
 not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
 once more. People answer it, as any approval.
 
-Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when its process descends
-from the Keeper; when its session was begun by a Terminal's program, or its controlling terminal is a Terminal's (a
-program put in the background with `&` or `nohup` keeps both); when it runs any program but Moonship's own (`moonship`,
-through which windows, phones over the Bridge and a person's commands speak); or when it says `{"inside":true}`, at any
-time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
+Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when the Core does not say a
+person asks, by the one road every person check of Moonship takes (its parents, its session and its terminal, see
+[the command line of projects](projects.md#from-the-command-line)): a program put in the background with `&` or `nohup`, or left behind by a
+parent that ended, is inside, and so is a command typed at a Terminal's prompt, as Moonship cannot tell a person from a
+program there, and one the Core cannot place (one the Core could not answer for, as between an update and its restart,
+is asked of it again at each request but a read or a stop, and, for one inside may not make, told "This computer's
+Moonship has not restarted since it was updated. Quit and reopen Moonship, then try again."); when it runs any program but Moonship's own
+(`moonship`, through which windows, phones over the Bridge and a person's commands speak); or when it says
+`{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,
 `commands`), send a message (with `file` and `part`) and stop, and nothing else; its messages carry `"by":"Terminal
 4"`. Windows, phones and a shell outside Moonship may do everything. This keeps an agent from allowing itself by
@@ -306,7 +316,10 @@ has no `turn`; a message sent into a running turn has it.
             the last client left, or after ten minutes, it is `failed` ("It was not sent: …") with its words
             kept, as any message that was not sent. An answer or a Stop given then is refused with
             "… is stopped or behind another program: bring it to the front and try again." The Core does that check as it writes
-            (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
+            (request `WriteFor`, 0.29), and a message not typed yet asks it first, with a `WriteFor` of no bytes that
+            writes nothing: stopped, the real program gives its screen back and the shell's prompt is all that
+            shows, so the message waits as above, and "The Terminal shows something else now." is said only while
+            the agent is in front and the screen is not its prompt. A Core of 0.28, met for the minutes of an update, does not know it: the
             chat then looks itself whether the agent's own process is stopped in its terminal, and else types
             as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a
             space before them, so that they stay words. Files go as their paths in its words, and stay on
@@ -421,7 +434,10 @@ has no `turn`; a message sent into a running turn has it.
             program keeps one at its start, at each turn's end and after files are taken back). Else, and in a
             folder resting from slow checkpoints, it has no `before`, and its note `unrecorded-TURN` says why ("its
             files were not yet kept when it began." or "its files were not kept when it began, and some had changed
-            since they last were.").
+            since they last were."), also in its `why` (0.29), which a client's question before going back says. A
+            turn typed in the Terminal form comes in whole once the chat is back, with no `before` and a note that
+            says so ("it was typed in the Terminal, where its files are not kept as a turn begins."); the files are
+            kept then for the turns after it. Where the folder is in no Git repository, the hello has `"git":false`.
 
 ### What a client asks
 
@@ -588,6 +604,17 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      continue` from this one, says so: a note
                                                                      `continued-CHAT` names its agent, once. Checked
                                                                      against CHAT's journal; any client may say it
+    {"key","do":"fork-check","at":ITEM,"as"?:"side"}                 (0.29, where `can` has "fork-check") whether a
+                                                                     chat can begin as a copy of this one after ITEM,
+                                                                     as `--from` would begin it with the same agent:
+                                                                     asked before its tab opens, so that one that
+                                                                     cannot opens none and the error says why. Claude
+                                                                     Code's answer is looked up where it stands: after
+                                                                     a going back, in the conversation the copy not
+                                                                     made yet comes from (the head's `fork`), else in
+                                                                     any the journal names that has the record of the
+                                                                     message after it (a message typed in the Terminal
+                                                                     by `u-RECORD`)
 
 The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory", "rules"
 and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", "shell", "background", "thinking",

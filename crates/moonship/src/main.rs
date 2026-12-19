@@ -45,9 +45,12 @@ mod rows;
 mod runtime;
 mod settings;
 mod sys;
+mod tasks;
+mod issues;
 mod uploads;
 mod usage;
 mod versions;
+mod who;
 #[cfg(target_os = "macos")]
 mod update;
 #[cfg(target_os = "linux")]
@@ -126,6 +129,8 @@ fn main() -> ExitCode {
         ["capabilities" | "tools", args @ ..] => capabilities::run(args),
         ["mcp", args @ ..] => mcp::run(args),
         ["projects", args @ ..] => projects::command(args),
+        ["tasks", args @ ..] => tasks::command(args),
+        ["issues", args @ ..] => issues::command(args),
         ["review", args @ ..] => review::tools::run(args),
         ["agent", args @ ..] => launch::run(args),
         ["exec-agent", program, args @ ..] => launch::exec(program, args),
@@ -292,6 +297,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship mcp [--stdio] [--browser] [--review]    agent tools over stdio
        moonship projects list            saved workspaces on this computer as JSON
        moonship projects help            create, share and delete workspaces
+       moonship tasks list               scheduled tasks on this computer as JSON
+       moonship tasks help               schedule words for an agent, run and pause them
+       moonship issues list              the GitHub issues of this folder's project as JSON
+       moonship issues help              read, file and comment on a project's issues
        moonship review [changes|patch|revisions|worktrees] [--json]
                                          inspect this Terminal’s Git project
        moonship capabilities [topic] [--json]

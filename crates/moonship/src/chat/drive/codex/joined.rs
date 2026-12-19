@@ -524,6 +524,11 @@ impl Joined {
         if settings.members().len() > 1
             && let Err(why) = self.exchange("thread/settings/update", settings, until)
         {
+            // The mode it was started in, not taken: no word goes in another.
+            if plan {
+                self.events.extend(self.out.refuse(&format!("Codex did not take the mode it was started in: {why}")));
+                return false;
+            }
             self.notes += 1;
             let id = format!("{}-{}", self.notes, self.tag);
             self.note(&id, "bad", &format!("Codex did not take it: {why}"));

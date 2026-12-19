@@ -178,7 +178,7 @@ enum Ink {
 
 /// How a button looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look {
+pub(crate) enum Look {
     Plain,
     Primary,
     Quiet,
@@ -2742,7 +2742,7 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
 }
 
 /// What dims the window under the Agents page: the mock-up's scrim.
-fn scrim(theme: &Theme) -> [u8; 4] {
+pub(crate) fn scrim(theme: &Theme) -> [u8; 4] {
     match (theme.is_dark(), theme.background == [0, 0, 0]) {
         (true, true) => [0, 0, 0, 0x9e],
         (true, false) => [10, 11, 14, 0x8c],
@@ -2766,7 +2766,7 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, t
 }
 
 /// A button: plain on the tile's ground, the accent's, quiet, or red.
-fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
+pub(crate) fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
     let c = &theme.chrome;
     if focused {
         card::ring(p, r, 8., theme);
@@ -2785,7 +2785,7 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: boo
 }
 
 /// The sheet: its shadow, a hairline edge, and its face, `radius` round.
-pub(super) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+pub(crate) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let px = |points: f64| (points * scale).round() as i32;
     let dark = theme.is_dark();
     let far = if dark { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };

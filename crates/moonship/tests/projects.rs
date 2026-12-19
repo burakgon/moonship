@@ -527,6 +527,9 @@ mod made_up;
 #[path = "projects/last_start.rs"]
 mod last_start;
 
+#[path = "projects/issues.rs"]
+mod issues;
+
 #[path = "projects/watching.rs"]
 mod watching;
 
@@ -535,6 +538,9 @@ mod actions;
 
 #[path = "projects/list.rs"]
 mod list;
+
+#[path = "projects/who.rs"]
+mod who;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

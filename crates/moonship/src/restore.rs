@@ -3,6 +3,7 @@
 //! outlives every process, and brings it back when asked, as the App does
 //! when it opens: never by itself.
 
+use std::ffi::OsStr;
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -17,11 +18,35 @@ pub type Owner = (u32, u64);
 /// Where the file is: `MOONSHIP_RESTORE`, as tests say, or
 /// `moonship/restore` in the user's state folder.
 pub fn path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("MOONSHIP_RESTORE") {
+    let (restore, state, home) = (std::env::var_os("MOONSHIP_RESTORE"), std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"));
+    path_of(restore.as_deref(), state.as_deref(), home.as_deref())
+}
+
+/// The file `MOONSHIP_RESTORE`, `XDG_STATE_HOME` and `HOME` say.
+pub(crate) fn path_of(restore: Option<&OsStr>, state: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    if let Some(path) = restore {
         return Some(path.into());
     }
-    let state = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
-    let state = state.or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))?;
+    let state = state.map(PathBuf::from).filter(|path| path.is_absolute());
+    let state = state.or_else(|| home.map(|home| PathBuf::from(home).join(".local/state")))?;
+    Some(state.join("moonship").join("restore"))
+}
+
+/// Where the person's own file is: in the state folder of the account's
+/// home as the system keeps it, whatever HOME says, so that a program that
+/// lost its variables is not taken for the person's.
+pub fn account_path() -> Option<PathBuf> {
+    let (state, home) = (std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"));
+    account_path_of(home.as_deref(), crate::sys::account_home().as_deref(), state.as_deref())
+}
+
+/// The account's own file: where `XDG_STATE_HOME` says only while HOME is
+/// the account's home by its password entry, as a desktop has it; else in
+/// that home's state folder.
+pub(crate) fn account_path_of(home: Option<&OsStr>, account: Option<&Path>, state: Option<&OsStr>) -> Option<PathBuf> {
+    let own = home.zip(account).is_some_and(|(home, account)| crate::runtime::same_place(Path::new(home), account));
+    let state = state.map(PathBuf::from).filter(|path| own && path.is_absolute());
+    let state = state.or_else(|| account.map(|home| home.join(".local/state")))?;
     Some(state.join("moonship").join("restore"))
 }
 

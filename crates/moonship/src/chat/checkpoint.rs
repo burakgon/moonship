@@ -1554,6 +1554,9 @@ impl Repo {
         let folder_text = folder.to_str().ok_or("Use a folder whose name is UTF-8.")?;
         self.git(&["worktree", "add", "--no-checkout", "-q", "-b", branch, folder_text, head], &[("GIT_LFS_SKIP_SMUDGE", Path::new("1"))], None)?;
         let mut new = Repo::of(folder).ok_or("Git made no work tree there.")?;
+        // Where it began, as a workspace Moonship makes notes it: clean-up
+        // tells its own commits by it, and offers it once they are merged.
+        let _ = new.git(&["config", "--local", &format!("branch.{branch}.moonshipStart"), head], &[], None);
         // Its index as HEAD has it; nothing of the work tree is touched.
         new.git(&["read-tree", head], &[], None)?;
         let head_tree = new.text(&["rev-parse", "--verify", &format!("{head}^{{tree}}")], &[])?;

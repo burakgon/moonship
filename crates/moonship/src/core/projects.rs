@@ -26,9 +26,10 @@ impl Core {
         // A provider's own Ask is never permission to read or administer
         // Projects. Use the socket's process tree, as for the inbox.
         if !self.layout.consultations.all().is_empty()
-            && sys::peer_pid(client).is_none_or(|pid| {
-                self.owner_of(pid as Pid).is_some_and(|id| self.layout.consultations.latest(id).is_some())
-            })
+            && {
+                let who = self.who_asks(client);
+                who == crate::who::Who::Unseen || who.terminal().is_some_and(|id| self.layout.consultations.latest(id).is_some())
+            }
         {
             return Reply::Failed { reason: "Open Projects in the App or a shell.".into() };
         }
@@ -43,14 +44,38 @@ impl Core {
         let result = match args {
             ["ship-name", id] => self.projects.workspace_title(id).map(|text| Reply::Text { text }),
             ["ship-access"] => Ok(Reply::Text { text: String::new() }),
-            // A project's setup runs in every new workspace: only a person
-            // sets or ticks it, never a program in one of the Terminals.
-            ["setup-access"] => self.as_person(sys::peer_pid(client), "change a project's setup", "Change it in the App.").map(|()| Reply::Text { text: String::new() }),
-            // Files go to another computer from a person, as setups change.
-            ["upload-access"] => self.as_person(sys::peer_pid(client), "send files to another computer", "Drop them in the App.").map(|()| Reply::Text { text: String::new() }),
-            // Since 0.29 a project's settings and variables go to every
-            // Terminal of it: only a person changes them, as its setup.
-            ["settings-access"] => self.as_person(sys::peer_pid(client), "change a project's settings or read its variables", "Use the App.").map(|()| Reply::Text { text: String::new() }),
+            // A project's setup runs in every new workspace, its actions by
+            // themselves, its settings and variables in every Terminal of
+            // it, and files go to another computer: only a person's, by the
+            // table beside `who`, which refused a program before this.
+            ["setup-access" | "upload-access" | "settings-access" | "actions-access"] => Ok(Reply::Text { text: String::new() }),
+            // Who makes or changes a scheduled task: a person, or a program
+            // in one of the Terminals, which may give it less.
+            // Told as the shared check tells a person from a program (0.29):
+            // one inside tmux or screen, or one it cannot place, is a
+            // program's.
+            ["tasks-access"] => Ok(Reply::Text {
+                text: match self.who_asks(client) {
+                    crate::who::Who::Person => r#"{"person":true}"#.into(),
+                    // The agent at work there, by the name a person knows it by.
+                    who => match who.terminal() {
+                        Some(terminal) => {
+                            let app = self.terminals.get(&terminal).map(|t| facts(terminal, t, &self.layout).app).unwrap_or_default();
+                            let agent = Agent::offered(&app).map_or_else(String::new, |agent| format!(r#","agent":"{}""#, agent.title()));
+                            format!(r#"{{"terminal":{terminal}{agent}}}"#)
+                        }
+                        None => r#"{"terminal":0}"#.into(),
+                    },
+                },
+            }),
+            // A run takes the token its clock gave it, once: never a program
+            // in one of the Terminals.
+            ["tasks-take", task, token] => match self.who_asks(client) {
+                crate::who::Who::Person => crate::tasks::clock::take(task, token).map(|(slot, how)| Reply::Text { text: format!("{slot} {how}") }).ok_or_else(|| crate::tasks::run::ONLY_THE_CLOCK.to_owned()),
+                _ => Err(crate::tasks::run::ONLY_THE_CLOCK.into()),
+            },
+            // Whether this Core runs the scheduled tasks, and why not.
+            ["tasks-clock"] => Ok(Reply::Text { text: crate::tasks::clock::told() }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {
@@ -158,7 +183,7 @@ impl Core {
 
     fn may_leave(&self, client: RawFd, id: &str) -> Result<crate::projects::Facts, String> {
         let terminals: Vec<u32> = self.layout.workspaces.iter().filter(|(_, w)| *w == id).map(|(&id, _)| id).collect();
-        let asking = sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid));
+        let asking = self.who_asks(client).terminal();
         if asking.is_some_and(|id| terminals.contains(&id)) {
             return Err("This shell closes with its workspace. Use another Terminal to delete it.".into());
         }
