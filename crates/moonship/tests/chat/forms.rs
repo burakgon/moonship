@@ -171,23 +171,31 @@ fn a_claude_code_run_inside_the_terminal_form_is_not_taken_for_the_agents_own() 
 
 /// Ctrl-Z in the chat's own Terminal, which has no shell to type `fg` in:
 /// the program that stopped its own group goes on at once, the same one,
-/// and what is typed after reaches it.
+/// each time, and what is typed after reaches it.
 #[test]
 fn a_program_that_stops_itself_in_the_chats_own_terminal_goes_on_at_once() {
     let (ms, id, mut client) = claude_chat();
-    in_its_terminal(&ms, &id, &mut client);
+    let session = in_its_terminal(&ms, &id, &mut client);
+    let transcript = ms.dir.join(format!("home/.claude/projects/stand-in/{session}.jsonl"));
     let starts = argvs(&ms).len();
-    ms.ok(&["write", &id, "stop\r"]);
-    logged(&ms, "stopping");
-    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("went on")));
-    // And each time after.
-    ms.ok(&["write", &id, "stop\r"]);
-    ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.contains("went on")).count() == 2);
-    ms.ok(&["write", &id, "said after the stop\r"]);
-    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
+    for (n, line) in [(1, "said after one stop"), (2, "said after two stops")] {
+        ms.ok(&["write", &id, "stop itself\r"]);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while log(&ms).matches("stopping").count() < n {
+            assert!(Instant::now() < deadline, "it never stopped itself {n} times:\n{}", ms.ok(&["read", &id]));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        ms.ok(&["write", &id, &format!("{line}\r")]);
+        let answer = format!("Terminal answer to: {line}");
+        while !std::fs::read_to_string(&transcript).unwrap_or_default().contains(&answer) {
+            assert!(Instant::now() < deadline, "it never went on after its stop:\n{}", ms.ok(&["read", &id]));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     assert_eq!(argvs(&ms).len(), starts, "another program started");
     ms.ok(&["chat", "form", &id, "chat"]);
-    client.until(|l| l.contains("Terminal answer to: said after the stop"));
+    let back = client.until(|l| l.contains("Terminal answer to: said after two stops")).join("\n");
+    assert!(back.contains("Terminal answer to: said after one stop"), "{back}");
 }
 
 /// While Claude Code's own program has the conversation in the Terminal,
