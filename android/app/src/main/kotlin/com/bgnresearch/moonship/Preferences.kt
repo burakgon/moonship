@@ -50,6 +50,9 @@ class Preferences(context: Context) {
         private set
     var hideDone by mutableStateOf(file.getBoolean("hideDone", false))
         private set
+    /** The list leaves out workspaces where no agent is. */
+    var hideEmpty by mutableStateOf(file.getBoolean("hideEmpty", false))
+        private set
 
     internal fun chatSteps(value: String) {
         if (value !in CHAT_STEPS) return
@@ -61,6 +64,11 @@ class Preferences(context: Context) {
         if (value !in LIST_FILTERS) return
         listFilter = value
         file.edit { putString("listFilter", value) }
+    }
+
+    internal fun hideEmpty(value: Boolean) {
+        hideEmpty = value
+        file.edit { putBoolean("hideEmpty", value) }
     }
 
     internal fun hideDone(value: Boolean) {
