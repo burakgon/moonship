@@ -145,7 +145,10 @@ fn take_token(task: &str, token: &str) -> Option<(i64, &'static str)> {
 /// Core (a chat lets a process below the Keeper do no more than a program
 /// in a Terminal may). The caller collects the first one.
 pub fn start(task: &str, token: &str) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = match super::clock::program() {
+        Some(program) => program,
+        None => std::env::current_exe().map_err(|e| e.to_string())?,
+    };
     let mut command = std::process::Command::new(exe);
     command.args(["tasks", "start", task, token]).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     for name in ["MOONSHIP_TERMINAL", "MOONSHIP_HELPER", "MOONSHIP_CONSULT"] {
@@ -156,7 +159,8 @@ pub fn start(task: &str, token: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `tasks start`: starts `tasks go` in a session of its own and ends.
+/// `tasks start`: starts `tasks go` in a session of its own and ends,
+/// of its own file, which it was started from a moment ago.
 pub fn hand_on(task: &str, token: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut command = std::process::Command::new(exe);
