@@ -199,12 +199,15 @@
 
 ### Scheduled tasks and issues
 
-- A scheduled task tells an agent the same words on a clock: once, every few minutes or hours, every day, on weekdays, on chosen days, monthly or by cron. Go ▸ Scheduled Tasks, or Search.
-- The computer’s Core runs it with every window closed and through an update, never twice for one time. Its form has a check first, a time limit, what to do if the last run still goes, and one catch-up after sleep.
-- What its agent may do unattended is the form’s choice, from Plan First to Full Access, set before the agent reads a word, and never more.
-- Every run is in the task’s history, with how it ended and why. A press opens its conversation, and a run that asks or fails comes into the notifications.
+- A scheduled task tells an agent the same words on a clock: once, every few minutes or hours, every day, on weekdays, on chosen days, monthly or by cron, and never more often than every five minutes. Go ▸ Scheduled Tasks, or Search.
+- The computer’s Core runs it with every window closed and through an update, never twice for one time. Its form has a check first, a time limit, what to do if the last run still goes, and one catch-up after sleep. Where this computer’s Moonship runs no clock, the page says so and why.
+- A run in a new workspace starts its agent in the form’s mode, from Plan First to Full Access, before it reads a word, and never more. A profile argument Moonship cannot vouch for is named on the form and stops runs below Full Access. When the run ends, its agent and Terminal end too, and a workspace it changed nothing in is deleted. In a folder outside Git each run works in the folder itself, and the form says so.
+- A run in one of your conversations changes nothing of it: its words wait in the queue as the task’s, behind yours, and go as if you had typed them then, with the conversation’s own mode, model and effort.
+- Every run is in the task’s history, with how it ended and why. A press opens its conversation, and a run that asks or fails comes into the notifications. After three failed runs in a row, or while twenty of its workspaces still stand, a task switches itself off and says so.
+- A task an agent made starts switched off and waits for you to switch it on; it asks first at most and runs in a workspace of its own. A program in a Terminal cannot run or change a task you made.
 - Go ▸ Issues lists a project’s GitHub issues: search and filter them, read one with its pictures and comments, comment, close it as done or not planned, reopen it, assign it to yourself, label it, or file a new one.
 - Start a Workspace on an issue fills the New workspace page with its title, its words, its pictures and “Closes #41”, and nothing starts until you press Return. #41 or an issue’s address in Search goes there.
+- An issue an agent files is a draft at the top of the Issues page: nothing goes to GitHub until you press Make Issue.
 - From a shell: moonship tasks and moonship issues. Agents have them as MCP tools.
 
 ### The first minutes
