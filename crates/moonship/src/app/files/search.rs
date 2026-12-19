@@ -211,6 +211,7 @@ mod tests {
             ]
             .map(str::to_owned)
             .to_vec(),
+            ..Catalog::default()
         };
         let mut recent = Recent::default();
         recent.opened(c.project, "b/test.rs");

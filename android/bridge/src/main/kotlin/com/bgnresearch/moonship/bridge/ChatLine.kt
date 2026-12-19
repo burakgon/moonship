@@ -40,10 +40,47 @@ class ChatOption internal constructor(val json: JSONObject) {
     val shown: String = json.optString("shown").ifEmpty { value }
     val locked: Boolean = json.optBoolean("locked")
     val choices: List<Choice> = json.optJSONArray("choices").objects().map {
-        Choice(it.optString("id"), it.optString("name"), it.optString("about").ifEmpty { null })
+        Choice(it.optString("id"), it.optString("name"), it.optString("about").ifEmpty { null },
+            (it.opt("access") as? String)?.takeIf { word -> word in ACCESS }, it.opt("plan") == true)
     }
+    /** While the plan's choice holds: the access choice it goes back to (0.29). */
+    val before: String? = (json.opt("before") as? String)?.ifEmpty { null }
 
-    data class Choice(val id: String, val name: String, val about: String?)
+    /** [access]: what it lets the agent do unasked, the same four words for every agent (0.29): ask, edits, auto, full.
+     * [plan]: the choice that plans first and changes nothing. A choice with neither is the agent's own. */
+    data class Choice(val id: String, val name: String, val about: String?, val access: String? = null, val plan: Boolean = false)
+
+    companion object {
+        val ACCESS = listOf("ask", "edits", "auto", "full")
+    }
+}
+
+/** What the whole conversation used (0.29): tokens read fresh, read from the cache, written; the cost only as the agent
+ * counts it. Each is none where it is not told or is no count. */
+class ChatUsage internal constructor(json: JSONObject) {
+    val input: Long? = json.tally("input")
+    val cached: Long? = json.tally("cached")
+    val output: Long? = json.tally("output")
+    val cost: Double? = (json.opt("cost") as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
+    val any get() = input != null || cached != null || output != null || cost != null
+}
+
+/** What stands in a chat's field, as a client last wrote it (0.29). */
+class ChatDraft internal constructor(json: JSONObject) {
+    val text: String = json.opt("text") as? String ?: ""
+    val at: Long = json.tally("at") ?: 0
+    val by: String = json.opt("by") as? String ?: ""
+    /** Its quotes and files, kept as they came, for a client that writes the draft again. */
+    val quotes: List<JSONObject> = json.optJSONArray("quotes").objects()
+    val files: List<JSONObject> = json.optJSONArray("files").objects()
+    /** The field was emptied: words held for this chat are let go. */
+    val empty get() = text.isEmpty() && quotes.isEmpty() && files.isEmpty()
+}
+
+/** A count that is a whole number of at least 0, or none. */
+internal fun JSONObject.tally(key: String): Long? = (opt(key) as? Number)?.let { n ->
+    val whole = n.toDouble()
+    if (whole.isFinite() && whole >= 0 && whole <= 9.0e15) whole.toLong() else null
 }
 
 /** What the program says of the chat as a whole, each time it changes. */
@@ -61,11 +98,19 @@ class ChatState internal constructor(val json: JSONObject) {
     val of: Long? = json.optJSONObject("context")?.optLong("of")
     val limitUntil: Long? = json.optJSONObject("limit")?.optLong("until")
     val limitName: String? = json.optJSONObject("limit")?.optString("name")?.ifEmpty { null }
+    /** It goes on by itself at this time, unless someone writes first (0.29). */
+    val goOn: Long? = json.optJSONObject("goOn")?.tally("at")?.takeIf { it > 0 }
+    /** Sub-agents and commands still at work in the background (0.29); none where none. */
+    val background: Int = json.tally("background")?.toInt()?.coerceAtMost(9999) ?: 0
+    /** What the whole conversation used (0.29), where the agent tells it. */
+    val usage: ChatUsage? = json.optJSONObject("usage")?.let(::ChatUsage)?.takeIf { it.any }
     val signin: Boolean = json.optBoolean("signin")
     val form: String = json.optString("form", "chat")
     /** The conversation goes on in its Terminal's own program (0.19): this only shows it, and types there. */
     val follows: Boolean = json.optBoolean("follows")
     val working get() = phase in setOf("starting", "working", "asking", "compacting", "stopping")
+    /** The queue waits since a person stopped the agent (0.29), as against a turn that failed: [ChatLine.go] lets it go. */
+    val paused get() = held?.startsWith("Paused") == true
 
     fun option(id: String) = options.firstOrNull { it.id == id }
 }
@@ -78,6 +123,9 @@ class ChatHello internal constructor(json: JSONObject) {
     val agent: String = json.optString("agent")
     val name: String = json.optString("name")
     val folder: String = json.optString("folder")
+    /** Where a fork, a side question or a continuation comes from (0.29): `as` is fork, side or continue. */
+    val from: JSONObject? = json.optJSONObject("from")
+    val side get() = from?.optString("as") == "side"
 }
 
 /** What a batch of lines changed, for whoever draws the chat. */
@@ -89,6 +137,8 @@ class ChatChange internal constructor(
     val gone: Set<String>,
     val state: Boolean,
     val ready: Boolean,
+    /** A `draft` line came (0.29). */
+    val draft: Boolean = false,
 )
 
 /** An answer the program refused, in words a person can read. */
@@ -116,6 +166,9 @@ class ChatLine(
     var n = 0L
         private set
     var state: ChatState? = null
+        private set
+    /** What stands in the field, as a client last wrote it (0.29); none until one is told. */
+    var draft: ChatDraft? = null
         private set
     /** Past the first part of the current connection. */
     var ready = false
@@ -193,9 +246,10 @@ class ChatLine(
         return pending.answer.await()
     }
 
-    suspend fun send(text: String, files: List<String> = emptyList(), now: Boolean = true, key: String? = null) =
-        ask(JSONObject().put("do", "send").put("text", text).put("files", JSONArray(files)).put("when", if (now) "now" else "after")
-            .apply { if (key != null) put("key", key) })
+    /** [kept]: files already on the chat's computer, as a message's `files` name them (0.29, a person's client only). */
+    suspend fun send(text: String, files: List<String> = emptyList(), now: Boolean = true, key: String? = null, kept: List<JSONObject> = emptyList()) =
+        ask(JSONObject().put("do", "send").put("text", text).put("files", JSONArray(files).apply { kept.forEach { put(it) } })
+            .put("when", if (now) "now" else "after").apply { if (key != null) put("key", key) })
     suspend fun stop(hard: Boolean = false) = ask(JSONObject().put("do", "stop").apply { if (hard) put("hard", true) })
     suspend fun answer(ask: String, choice: String, words: String? = null) =
         ask(JSONObject().put("do", "answer").put("ask", ask).put("choice", choice).apply { if (!words.isNullOrBlank()) put("words", words) })
@@ -211,6 +265,27 @@ class ChatLine(
     suspend fun control(what: String, form: String? = null) =
         ask(JSONObject().put("do", what).apply { if (form != null) put("form", form) })
     suspend fun commands(): List<JSONObject> = ask(JSONObject().put("do", "commands")).optJSONArray("commands").objects()
+    /** A waiting message to [place] in the queue, from 0 (0.29). */
+    suspend fun move(id: String, place: Int) = ask(JSONObject().put("do", "move").put("id", id).put("place", place.coerceAtLeast(0)))
+    /** A waiting message goes now: into the turn that runs where it can be steered, else as the next (0.29). */
+    suspend fun now(id: String) = ask(JSONObject().put("do", "now").put("id", id))
+    /** What stands in the field, as this client has it now (0.29): at most 1 MB of words. */
+    suspend fun draft(text: String, quotes: List<JSONObject> = emptyList(), files: List<JSONObject> = emptyList()) =
+        ask(JSONObject().put("do", "draft").put("text", text).apply {
+            if (quotes.isNotEmpty()) put("quotes", JSONArray(quotes))
+            if (files.isNotEmpty()) put("files", JSONArray(files))
+        })
+    /** Back to before a message that began a turn (0.29): its words and files come back, for the field. */
+    suspend fun rewind(id: String, files: Boolean) = ask(JSONObject().put("do", "rewind").put("id", id).apply { if (files) put("files", true) })
+    suspend fun undo() = ask(JSONObject().put("do", "undo"))
+    /** One of the agent's panels as it is now (0.29): status, context, mcp. */
+    suspend fun look(at: String) = ask(JSONObject().put("do", "look").put("at", at))
+    suspend fun mcp(server: String, act: String) = ask(JSONObject().put("do", "mcp").put("server", server).put("act", act))
+    /** A compaction, with what Claude Code is to keep where [words] say it (0.29). */
+    suspend fun compact(words: String = "") =
+        ask(JSONObject().put("do", "compact").apply { if (words.isNotEmpty()) put("words", words) })
+    /** Go on at the plan's reset, or not (0.29). */
+    suspend fun goOn(at: String) = ask(JSONObject().put("do", "go-on").put("at", at))
 
     /** The item whole: a long diff or output, or the true text after growth that didn't fit. */
     suspend fun whole(id: String): ChatItem {
@@ -266,7 +341,7 @@ class ChatLine(
         }
         change.items.addAll(later)
         later.clear()
-        if (change.any) onChange(ChatChange(change.reset, change.items, change.gone, change.state, change.ready))
+        if (change.any) onChange(ChatChange(change.reset, change.items, change.gone, change.state, change.ready, change.draft))
     }
 
     private class Batch {
@@ -275,7 +350,8 @@ class ChatLine(
         val gone = HashSet<String>()
         var state = false
         var ready = false
-        val any get() = reset || items.isNotEmpty() || gone.isNotEmpty() || state || ready
+        var draft = false
+        val any get() = reset || items.isNotEmpty() || gone.isNotEmpty() || state || ready || draft
     }
 
     private fun take(json: JSONObject, change: Batch) {
@@ -286,6 +362,7 @@ class ChatLine(
                 byId.clear()
                 order.clear()
                 state = null
+                draft = null
                 n = 0
                 change.reset = true
                 change.items.clear()
@@ -310,6 +387,10 @@ class ChatLine(
             return
         }
         if (json.has("n")) n = maxOf(n, json.optLong("n"))
+        json.optJSONObject("draft")?.let {
+            draft = ChatDraft(it)
+            change.draft = true
+        }
         json.optJSONArray("gone")?.let { gone ->
             for (id in gone.strings()) {
                 byId.remove(id)?.let { order.remove(it) }

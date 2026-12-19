@@ -290,7 +290,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
-/// A computer's answer to `pull`.
+/// A computer's answer to `pull-page`.
 struct Seen {
     /// The pull request, if there is one.
     page: Option<Page>,

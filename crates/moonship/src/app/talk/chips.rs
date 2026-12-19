@@ -261,6 +261,11 @@ pub struct Parked {
     pub unreadable: Option<String>,
 }
 
+/// Whether a draft says nothing: no words but spaces, no quote, no file.
+pub fn says_nothing(draft: &J) -> bool {
+    draft.str("text").is_none_or(|t| t.trim().is_empty()) && draft.arr("quotes").is_empty() && draft.arr("files").is_empty()
+}
+
 /// No more are kept of a project: the oldest goes.
 const PARKED_MOST: usize = 50;
 
@@ -297,7 +302,9 @@ impl Parked {
         format!("The drafts put aside here could not be read ({why}): none is put aside or let go until they can be.")
     }
 
-    fn keep(&self) -> Result<(), String> {
+    /// Writes the list; `too_large` says why where it would pass what is
+    /// read back.
+    fn keep_saying(&self, too_large: &str) -> Result<(), String> {
         if let Some(why) = &self.unreadable {
             return Err(Self::unreadable_words(why));
         }
@@ -305,9 +312,13 @@ impl Parked {
         let bytes = if self.drafts.is_empty() { Vec::new() } else { J::Arr(self.drafts.clone()).text().into_bytes() };
         PARKED_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         crate::app::kept::put(path, &bytes).map_err(|e| match e.kind() {
-            std::io::ErrorKind::FileTooLarge => format!("The drafts put aside in this project would pass {} MB with this one: let one go first (/drafts).", crate::app::kept::MOST >> 20),
+            std::io::ErrorKind::FileTooLarge => too_large.to_owned(),
             _ => format!("It could not be kept ({e})."),
         })
+    }
+
+    fn keep(&self) -> Result<(), String> {
+        self.keep_saying(&format!("The drafts put aside in this project would pass {} MB with this one: let one go first (/drafts).", crate::app::kept::MOST >> 20))
     }
 
     /// Puts a draft aside; whether it was kept. A full list takes no more
@@ -336,12 +347,28 @@ impl Parked {
         let draft = self.drafts.get(at).cloned().ok_or("That draft is put aside no more.")?;
         if let Some(field) = field {
             self.drafts.push(field.with("parked", crate::chat::js::now_ms()).with("chat", chat));
-            if let Err(why) = self.keep() {
+            let too_large = format!("Taking it up puts the field aside too, and the list would pass {} MB: empty the field or let a draft go first.", crate::app::kept::MOST >> 20);
+            if let Err(why) = self.keep_saying(&too_large) {
                 self.drafts.pop();
                 return Err(why);
             }
         }
         Ok(draft)
+    }
+
+    /// Lets these drafts go, as the list has them, in one write; whether
+    /// it was written. One the list no longer has is gone already.
+    pub fn let_go(&mut self, drafts: &[J]) -> bool {
+        let before = self.drafts.clone();
+        self.drafts.retain(|d| !drafts.iter().any(|gone| gone.text() == d.text()));
+        if self.drafts.len() == before.len() {
+            return true;
+        }
+        if self.keep().is_err() {
+            self.drafts = before;
+            return false;
+        }
+        true
     }
 
     /// Lets a draft go, by its place in the list.

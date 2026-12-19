@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="git_pulling">Pulling…</string>
+    <string name="git_updating">Updating…</string>
+    <string name="git_continuing">Continuing…</string>
+    <string name="git_resolving">Resolving…</string>
+    <string name="git_working">Working…</string>
+    <string name="git_continue_title">Continue the %1$s?</string>
+    <string name="git_continue_hooks_merge">Committing the merge runs this repository’s hooks, as a commit does.</string>
+    <string name="git_continue_hooks">Going on runs this repository’s hooks, as a commit does.</string>
+    <string name="git_continue">Continue %1$s</string>
+    <string name="git_abort_title">Abort the %1$s?</string>
+    <string name="git_abort_line">The branch and its files go back to how they were before the %1$s began.</string>
+    <string name="git_abort_lost">What was resolved so far is lost.</string>
+    <string name="git_abort">Abort %1$s</string>
+    <string name="git_abort_step">Abort</string>
+    <string name="git_replace_nothing">The remote branch has nothing that this one does not have any more. Push it as it is.</string>
+    <string name="git_replace_title">Replace the remote branch?</string>
+    <string name="git_replace_line">%1$s has %2$s that this branch no longer has: how it was before it was rewritten. The push puts this branch in their place.</string>
+    <string name="git_replace_safe">If someone pushed to it since this question opened, nothing is replaced and the page says so.</string>
+    <string name="git_replace">Push and Replace</string>
+    <string name="git_replace_step">Push (replaces the remote branch)…</string>
+    <string name="git_update_step">Update from %1$s</string>
+    <string name="git_discard_step">Discard all changes…</string>
+    <string name="git_discard_file">Discard Changes…</string>
+    <string name="git_restore_title">Restore %1$s?</string>
+    <string name="git_discard_one">Discard the changes to %1$s?</string>
+    <string name="git_and_more">and %1$d more</string>
+    <string name="git_restore_back">It comes back as the last commit has it.</string>
+    <string name="git_discard_back">The files go back to how the last commit has them.</string>
+    <string name="git_discard_new">New files leave the folder.</string>
+    <string name="git_discard_kept">Moonship keeps the changes in Git’s stash first: Undo brings them back.</string>
+    <string name="git_restore">Restore</string>
+    <string name="git_discard">Discard</string>
+    <string name="git_title_merge">Merging %1$s</string>
+    <string name="git_title_merge_bare">Merging</string>
+    <string name="git_title_rebase">Rebasing onto %1$s%2$s</string>
+    <string name="git_title_rebase_bare">Rebasing%1$s</string>
+    <string name="git_title_pick">Cherry-picking “%1$s”%2$s</string>
+    <string name="git_title_pick_bare">Cherry-picking%1$s</string>
+    <string name="git_title_revert">Reverting “%1$s”%2$s</string>
+    <string name="git_title_revert_bare">Reverting%1$s</string>
+    <string name="git_place"> (%1$d of %2$d)</string>
+    <string name="git_conflict_none">Nothing is in conflict. Continue to finish the %1$s.</string>
+    <string name="git_use">Use %1$s</string>
+    <string name="git_keep_deleted">Keep deleted</string>
+    <string name="git_keep_file">Keep the file</string>
+    <string name="git_resolve">Resolve</string>
+    <string name="git_took">Took %1$s</string>
+    <string name="git_kept_deleted">Kept deleted</string>
+    <string name="git_resolved">Resolved</string>
+    <string name="git_kept_file">Kept the file</string>
+    <string name="git_takes">Takes %1$s’s whole file; %2$s’s changes to it are dropped</string>
+    <string name="git_takes_both_deleted">Both sides deleted the file: it stays deleted</string>
+    <string name="git_takes_delete">The file stays deleted; %1$s’s changes to it are dropped</string>
+    <string name="git_takes_keep">Keeps the file as %1$s has it; %2$s’s deletion is dropped</string>
+    <string name="git_side_incoming">Incoming</string>
+    <string name="git_side_picked">Picked</string>
+    <string name="git_side_revert">Revert</string>
+    <string name="git_conflicts_mark">%1$d in conflict</string>
+    <plurals name="git_commits">
+        <item quantity="one">1 commit</item>
+        <item quantity="other">%d commits</item>
+    </plurals>
+    <plurals name="git_pull_step">
+        <item quantity="one">Pull 1 commit</item>
+        <item quantity="other">Pull %d commits</item>
+    </plurals>
+    <plurals name="git_discard_all">
+        <item quantity="one">Discard all changes to 1 file?</item>
+        <item quantity="other">Discard all changes to %d files?</item>
+    </plurals>
+    <plurals name="git_discard_some">
+        <item quantity="one">Discard the changes to 1 file?</item>
+        <item quantity="other">Discard the changes to %d files?</item>
+    </plurals>
+    <plurals name="git_discarded">
+        <item quantity="one">Discarded 1 file.</item>
+        <item quantity="other">Discarded %d files.</item>
+    </plurals>
+    <plurals name="git_conflicts">
+        <item quantity="one">1 file is in conflict. Resolve it here, or hand it to the agent.</item>
+        <item quantity="other">%d files are in conflict. Resolve them here, or hand them to the agent.</item>
+    </plurals>
+</resources>

@@ -62,6 +62,11 @@ impl Editors {
         }
     }
 
+    /// The reviews behind what is in front.
+    pub fn reviews(&self) -> impl Iterator<Item = &Changes> {
+        self.reviews.iter()
+    }
+
     pub fn review(&self, key: u64) -> Option<&Changes> {
         self.reviews.iter().find(|review| review.tab == key)
     }
@@ -411,6 +416,16 @@ impl Viewer {
         }
         self.files = Some(next);
         self.pressed = None;
+        view.request_frame();
+    }
+
+    /// Files of a folder were renamed or moved: their tabs go with them.
+    pub(super) fn files_moved(&mut self, view: View, route: &Connection, folder: &str, from: &str, to: &str) {
+        for file in self.files.iter_mut().map(|f| &mut **f).chain(self.editors.parked.iter_mut().map(|f| &mut **f)) {
+            if file.connection.same(route) && file.folder == folder {
+                file.moved(view, from, to);
+            }
+        }
         view.request_frame();
     }
 

@@ -144,4 +144,8 @@ esac
     assert!(after.contains(r#""watch":false"#) && after.contains(r#""told":[]"#), "{after}");
     assert!(after.contains(r#""untold":"""#) && after.contains(r#""missed":[]"#), "{after}");
     assert!(after.contains(r#""checks":"failing""#), "the look was noted: {after}");
+    // And what it saw is in the bell's list of the computer, which every
+    // window rings.
+    let bell = host.ok(&["notifications"]);
+    assert!(bell.contains("Checks failed"), "{bell}");
 }

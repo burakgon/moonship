@@ -18,6 +18,14 @@ mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
 mod shipping;
+pub(crate) mod address;
+mod asked;
+pub(crate) mod bring;
+mod cleanup;
+mod cloning;
+mod making;
+pub(crate) mod settings;
+pub(crate) mod tools;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, first_after, open_created};
@@ -33,6 +41,11 @@ pub const FILES_LIMIT: usize = 1 << 20;
 pub(crate) const TASK_LIMIT: usize = 16 << 10;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
+/// The verbs of 0.29 that go to the worker of a workspace's changes, as
+/// ship, commit, push and pr do.
+fn shipping_verb(verb: &str) -> bool {
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve")
+}
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
 const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
@@ -78,7 +91,39 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   ship ID [--refresh]                   show the next step, optionally checking GitHub
   commit ID                             preview what is staged, what is not and a message
   commit ID KEY MESSAGE [-- PATH...]    commit what is staged, or exactly these files
-  push ID [KEY]                         preview a push or confirm with its key
+  push ID [KEY [replace [LEASE]]]       preview a push or confirm with its key;
+                                        replace puts a rewritten branch in the
+                                        place of its remote copy, with a lease,
+                                        and refuses when the remote branch is
+                                        no longer at the preview's LEASE
+  fetch ID [SECONDS]                    look at the branch's remote now, never
+                                        asking for a password; SECONDS (30 to
+                                        180) is how long it may take
+  pull ID [KEY]                         preview or bring in the commits of the
+                                        branch's remote copy
+  update ID [KEY [merge|rebase]]        preview or bring in the new commits of
+                                        the branch it started from; rebase only
+                                        while it is not on its remote
+  continue ID [KEY]                     go on with a paused merge, rebase,
+                                        cherry-pick or revert
+  abort ID [KEY]                        go back to before it began
+  resolve ID [KEY ours|theirs|keep|delete|undo PATH]
+                                        settle one file of a paused operation:
+                                        one side's text, the file as it is now,
+                                        or no file; undo puts a settled file
+                                        back in conflict as it was
+  discard ID [KEY [-- PATH...]]         keep the changes in Git's stash and put
+                                        the files back as the last commit has them
+  restore ID STASH                      bring back what a discard or a switch
+                                        of branch kept
+  amend ID [KEY MESSAGE [-- [PATH...]]] amend the last commit: what is staged,
+                                        these files, or with -- alone the message
+  refused ID                            what a hook said when it refused a commit
+  branches ID                           the branches to switch to, with a key
+  switch ID KEY BRANCH [new] [carry|keep]
+                                        switch the project's own folder to a
+                                        branch, or a new one; keep stashes the
+                                        changed files first
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
   pull-page ID [NUMBER]                 the pull request of the branch: its checks,
@@ -142,6 +187,30 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         together), each with the lines that have them;
                                         read for a few seconds: --from READ for more
   resume AGENT ID [chat]                resume one in its folder, or show its tab
+  settings FOLDER|all [KEY VALUE]       a project's own settings, or those of all
+                                        projects here, and change one; --follow
+                                        leaves it to the one above
+  value FOLDER NAME                     the value of one of a project's variables
+  about FOLDER                          its remote, branches and the folders a new
+                                        workspace could bring along
+  clone ADDRESS FOLDER [--by-owner] [--ssh|--https]
+                                        clone a URL or owner/name into FOLDER in the
+                                        background and add it; clones tells how far
+  clones | clone-stop ID | clone-dismiss ID
+  repositories                          your repositories on GitHub, through gh
+  new NAME FOLDER [--ignore KIND] [--github private|public]
+                                        make a project: Git, README, first commit
+  publish FOLDER private|public [NAME]  make its repository on GitHub and push
+  cleanup FOLDER|all                    the workspaces that can go, and why; each
+                                        goes with delete ID KEY
+  cleanup-auto                          delete the merged ones that hold nothing, have
+                                        no Terminal open and were left alone a day,
+                                        where a rule says so
+  locate FOLDER | relocate FOLDER NEW [--anyway]
+                                        where a project's folder moved to, or use
+                                        NEW; one that may be another repository
+                                        asks first
+  remove FOLDER                         take a project out of Moonship; its files stay
 
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.
@@ -149,10 +218,22 @@ Use --task with an interactive agent for a first message up to 16 KB.
 Use --agent chat:AGENT for a chat with an agent that list names in chatAgents.
 With a task, use "" for NAME to name the workspace from its first line.
 Use - for --task, MESSAGE or BODY to read from standard input.
+Anything that rewrites history or throws changes away needs the key of its
+preview; discarded changes stay in Git's stash until restore or git stash drop.
 Deleting closes the workspace's terminals. A folder goes only if Moonship made
 it. Uncommitted files move to Git's stash, and commits stay on their branch."#;
 
 pub fn command(args: &[&str]) -> Result<(), String> {
+    // A command of a project's page with too few or too many words after
+    // it: how it goes, on this command line only. Another computer and
+    // the App are told it is unknown, as an earlier Moonship tells them.
+    typed(args).map_err(|why| match asked::usage(args) {
+        Some(usage) if why == UNKNOWN => usage.into(),
+        _ => why,
+    })
+}
+
+fn typed(args: &[&str]) -> Result<(), String> {
     if matches!(args, ["help" | "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
@@ -163,9 +244,13 @@ pub fn command(args: &[&str]) -> Result<(), String> {
         watch::once();
         return Ok(());
     }
+    // The process a clone runs in, started by the computer that clones.
+    if let ["clone-run", id] = args {
+        return cloning::run(id);
+    }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
@@ -181,11 +266,21 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let absolute;
     let args = match args {
         // A folder named from here, as `add` takes it.
-        [word @ ("setup" | "actions"), folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+        [word @ ("setup" | "actions" | "settings" | "value" | "about" | "cleanup" | "publish" | "locate" | "remove" | "relocate"), folder, rest @ ..]
+            if !remote && !folder.starts_with('/') && *folder != "all" =>
+        {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
             let absolute = absolute.trim_end_matches("/.");
             let mut owned: Vec<&str> = vec![word, absolute];
+            owned.extend_from_slice(rest);
+            return run(stream, false, &owned).map(|text| println!("{text}"));
+        }
+        // Where a clone or a new project goes, named from here.
+        [word @ ("clone" | "new"), first, folder, rest @ ..] if !remote && !folder.starts_with(['/', '~']) => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            let mut owned: Vec<&str> = vec![word, first, absolute.as_str()];
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| println!("{text}"));
         }
@@ -221,17 +316,19 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run", ..]
     ) {
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
-    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command)) {
+    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command) || shipping_verb(command)) {
         if !remote {
             return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
         }
         // The other Core sees its Bridge as the caller. Check this
-        // socket's process tree here too, before sending the request.
+        // socket's process tree here too, before sending the request,
+        // where a Core runs: it grants every caller but a Helper's own
+        // provider, so none is started for it.
         if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
             exchange(&mut local, false, &["ship-access"])?;
         }
@@ -239,10 +336,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if let ["setup", folder, change @ ..] = args {
         // A person changes it, never a program in one of its Terminals.
         if !change.is_empty() {
-            let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-            if let Some(local) = &mut local {
-                exchange(local, false, &["setup-access"])?;
-            }
+            granted_here(&stream, remote, "setup-access")?;
         }
         if !remote {
             let root = setup_root(folder)?;
@@ -260,10 +354,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     // Files go to another computer only from a person, never from a
     // program in one of the Terminals: checked here, before the first part.
     if matches!(args, ["upload" | "upload-part", ..]) {
-        let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-        if let Some(local) = &mut local {
-            exchange(local, false, &["upload-access"])?;
-        }
+        granted_here(&stream, remote, "upload-access")?;
         if !remote {
             return match args {
                 ["upload", name, bytes] => crate::uploads::begin(name, bytes),
@@ -271,6 +362,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
                 _ => Err("Use projects upload NAME BYTES, then projects upload-part ID OFFSET BASE64.".into()),
             };
         }
+    }
+    if let Some(answer) = asked::answer(&mut stream, route, args) {
+        return answer;
     }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
@@ -406,6 +500,19 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
     exchange(stream, false, &["folder", id])
 }
 
+/// Whether this computer's Core grants `word` to the process that asks, by
+/// its Terminals: a person, for settings, setups and files; also for another
+/// computer's project, whose Core sees only its Bridge. Never left unasked:
+/// where no Core runs here, as for a window of another computer alone, one
+/// is started to tell, as any command starts it; where none can be, refused.
+pub(super) fn granted_here(stream: &UnixStream, remote: bool, word: &str) -> Result<(), String> {
+    let local = if remote { crate::cli::local_connection(true).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
+    let Some(mut local) = local else {
+        return Err("Moonship could not start on this computer, so it cannot tell who asks. Open Moonship, and do it there.".into());
+    };
+    exchange(&mut local, false, &[word]).map(drop)
+}
+
 fn exchange(stream: &mut UnixStream, remote: bool, args: &[&str]) -> Result<String, String> {
     transact(stream, if remote { Route::Remote } else { Route::Local }, args)
 }
@@ -432,19 +539,26 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     let frame = request.encode();
     if frame.len() > limit(args.first().copied()) + 4 {
         return Err(match args {
-            ["commit", ..] => "Choose fewer files for one commit.",
+            ["commit" | "amend", ..] => "Choose fewer files for one commit.",
+            ["discard", ..] => "Choose fewer files to discard at once.",
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         // An agent writes for two and a half minutes at most.
         (true, ["write", ..]) => 180,
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
+        // Git can merge, rebase or switch a large tree, and run hooks.
+        (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
+        (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
+        (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;
@@ -486,7 +600,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "upload-part" | "write")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

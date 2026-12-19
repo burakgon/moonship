@@ -21,6 +21,25 @@ final class ChatFeed {
     var refused: [String: String] = [:]
     /// What is being written in the composer.
     var draft = ""
+    /// Quotes and files of the conversation's draft, from a window.
+    var extras = ChatDraftExtras()
+    /// A waiting message being changed in the field.
+    var editing: ChatEditing?
+    /// When the person last typed here: a draft from elsewhere waits.
+    @ObservationIgnored var typedAt: Date?
+    @ObservationIgnored var tellDraft: Task<Void, Never>?
+    /// What this phone last told as the draft, and the last draft heard.
+    @ObservationIgnored var saidDraft = ""
+    @ObservationIgnored var heard: ChatDraft?
+    /// Full Access was asked once in this chat: asked no more while it is open.
+    @ObservationIgnored var fullAccessAsked = false
+    /// The words a going back put in the field, which Undo takes away.
+    @ObservationIgnored var rewound: String?
+    /// A sheet of the chat the phone opens: a panel, the card about it,
+    /// what runs, another agent to go on with.
+    var sheet: ChatSheet?
+    /// A message asked about before going back to it.
+    var rewinding: ChatItem?
     /// Messages written here that the chat hasn't taken yet.
     var outbox: [ChatOutbox.Entry] = []
     /// Why the last message wasn't taken, in the chat's words.
@@ -69,6 +88,9 @@ final class ChatFeed {
             return (data, answer["bytes"]?.int ?? 0, answer["type"]?.string ?? "")
         }
         session.onChange = { [weak self] in self?.sync() }
+        NotificationCenter.default.addObserver(forName: ChatShows.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.shows = ChatShows.current }
+        }
         session.onFailure = { [weak self] error in self?.lost(error) }
     }
 
@@ -126,6 +148,7 @@ final class ChatFeed {
         ready = session.ready
         more = session.more
         if ready { denied = false }
+        if let told = session.draft { draftArrived(told) }
     }
 
     private func lost(_ error: Error) {
@@ -154,9 +177,9 @@ final class ChatFeed {
     /// What the feed draws, in order.
     enum Row: Identifiable {
         case user(ChatItem)
-        /// A turn's head: "Worked for 1 m 12 s ›", open or folded, with the
-        /// pictures folded away.
-        case turn(ChatItem, open: Bool, pictures: [ChatPicture])
+        /// A turn's head: "Worked for 1 m 12 s · 5 steps ›", open or folded,
+        /// with the pictures folded away.
+        case turn(ChatItem, open: Bool, pictures: [ChatPicture], steps: Int)
         case text(ChatItem)
         case thought(ChatItem)
         /// Steps in a row: those folded into one line, "Read 3 files, ran 2
@@ -168,14 +191,20 @@ final class ChatFeed {
         /// Under a finished turn: "4 files +42 −7", and the button that
         /// copies its last words.
         case foot(ChatItem, words: ChatItem?)
+        /// Where the conversation was compacted: a quiet break.
+        case compacted(ChatItem)
+        /// The end, while it compacts.
+        case compacting
 
         var id: String {
             switch self {
             case .user(let item), .text(let item), .thought(let item), .note(let item), .ask(let item):
                 item.id
-            case .turn(let item, _, _): "turn-" + item.id
+            case .turn(let item, _, _, _): "turn-" + item.id
             case .steps(let id, _, _): "steps-" + id
             case .foot(let item, _): "foot-" + item.id
+            case .compacted(let item): item.id
+            case .compacting: "compacting"
             }
         }
     }
@@ -184,7 +213,9 @@ final class ChatFeed {
     /// and what it left running in the background; a running one shows what
     /// comes, with steps beyond the last three of a row folded. Messages
     /// waiting in the queue stand above the composer, not here.
-    var rows: [Row] { Self.rows(items, state: state, opened: opened) }
+    var rows: [Row] { Self.rows(items, state: state, opened: opened, shows: shows, over: over) }
+    /// How much of the work shows: the phone's one choice for every chat.
+    var shows = ChatShows.current
 
     /// What a feed shows of what it holds: while older items may come, a
     /// turn a page cut in two waits for its head. Shown, its rows would fold
@@ -197,7 +228,9 @@ final class ChatFeed {
         return items[start...]
     }
 
-    static func rows(_ all: [ChatItem], state: ChatState?, opened: Set<String>) -> [Row] {
+    static func rows(
+        _ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide, over: Bool = false
+    ) -> [Row] {
         var rows = [Row]()
         // What is inside a step, by that step, apart from the rest.
         var inside = [String: [ChatItem]]()
@@ -217,6 +250,10 @@ final class ChatFeed {
         }
         var running = [String: [ChatItem]]()
         var worked = Set<String>()
+        var counted = [String: Int]()
+        for item in items where item.kind == "step" {
+            if let turn = item.turn { counted[turn, default: 0] += 1 }
+        }
         for item in items {
             guard let turn = item.turn else { continue }
             if item.kind == "text" { lastWords[turn] = item.id }
@@ -249,27 +286,54 @@ final class ChatFeed {
             guard !steps.isEmpty else { return }
             defer { steps = [] }
             let id = steps[0].id
-            if !open && steps.count > 3 && !opened.contains("fold-" + id) {
-                rows.append(.steps(id: id, folded: Array(steps.dropLast(3)), shown: steps.suffix(3).flatMap(lines)))
-            } else {
+            switch shows {
+            case .messages:
+                // Only what a person opened from the strip, and what asks.
+                let kept = steps.filter { opened.contains($0.id) }
+                if !kept.isEmpty { rows.append(.steps(id: id, folded: [], shown: kept.flatMap(lines))) }
+            case .everything:
                 rows.append(.steps(id: id, folded: [], shown: steps.flatMap(lines)))
+            case .hide:
+                // What went well folds into one line; what failed, what still
+                // runs and what was stopped stay in sight.
+                let well = steps.filter { $0.state == "done" && !opened.contains($0.id) }
+                if well.count >= 2 && !opened.contains("fold-" + id) {
+                    let rest = steps.filter { !($0.state == "done" && !opened.contains($0.id)) }
+                    rows.append(.steps(id: id, folded: well, shown: rest.flatMap(lines)))
+                } else if !open && steps.count > 3 && !opened.contains("fold-" + id) {
+                    rows.append(.steps(id: id, folded: Array(steps.dropLast(3)), shown: steps.suffix(3).flatMap(lines)))
+                } else {
+                    rows.append(.steps(id: id, folded: [], shown: steps.flatMap(lines)))
+                }
             }
         }
         for item in items {
-            if item.kind == "user", item.state == "waiting" { continue }
+            // What waits stands over the field, until the conversation ends.
+            if item.kind == "user", item.state == "waiting", !over { continue }
             let turn = item.turn.flatMap { turns[$0] }
             let finished = turn?["end"]?.string != nil
-            let folded = finished && !opened.contains(turn?.id ?? "")
+            // Everything: a finished turn stands open until a press folds it.
+            let folded =
+                shows == .everything
+                ? finished && opened.contains(turn?.id ?? "")
+                : finished && !opened.contains(turn?.id ?? "")
             if item.kind != "step" { flushSteps(open: false) }
             switch item.kind {
             case "user": rows.append(.user(item))
             case "turn":
-                // One that did nothing but answer has no head.
-                if item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id) {
-                    let open = item["end"] == nil || opened.contains(item.id)
-                    rows.append(.turn(item, open: open, pictures: open ? [] : pictures[item.id] ?? []))
+                let open =
+                    item["end"] == nil
+                    || (shows == .everything ? !opened.contains(item.id) : opened.contains(item.id))
+                // One that did nothing but answer has no head; with only
+                // messages shown, a finished turn has none either.
+                let headed = item["end"]?.string != "done" || worked.contains(item.id) || opened.contains(item.id)
+                if headed && !(shows == .messages && item["end"] != nil && item["end"]?.string != "failed") {
+                    rows.append(
+                        .turn(
+                            item, open: open, pictures: open ? [] : pictures[item.id] ?? [],
+                            steps: counted[item.id] ?? 0))
                 }
-                if item["end"]?.string != nil, lastWords[item.id] == nil, !opened.contains(item.id) { foot(item) }
+                if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
             case _ where folded:
                 // Folded: only what the person decided, the turn's last words, its failure and its files.
                 if ChatAsk.decided(item) { rows.append(.ask(item)) }
@@ -278,11 +342,12 @@ final class ChatFeed {
             case "text": rows.append(.text(item))
             case "thought":
                 // While a turn runs, a finished thought under five seconds is no line of its own.
-                if !(quick(item) && turn != nil && !finished) { rows.append(.thought(item)) }
+                if shows != .messages, !(quick(item) && turn != nil && !finished) { rows.append(.thought(item)) }
             case "step":
                 if !(item.state == "doing" && asking.contains(item.id)) { steps.append(item) }
             case "plan": break
-            case "note": rows.append(.note(item))
+            case "note":
+                if item["of"]?.string == "compact" { rows.append(.compacted(item)) } else { rows.append(.note(item)) }
             case "ask": rows.append(.ask(item))
             default:
                 if item["title"]?.string != nil { rows.append(.note(item)) }
@@ -293,6 +358,7 @@ final class ChatFeed {
             }
         }
         flushSteps(open: state?.phase == "working")
+        if state?.phase == "compacting" { rows.append(.compacting) }
         return rows
     }
 
@@ -309,8 +375,19 @@ final class ChatFeed {
 
     /// Waiting messages, in the order they will go.
     var queued: [ChatItem] {
+        if over { return [] }
         let order = state?.queue ?? []
         return order.compactMap { id in items.first { $0.id == id } }
+    }
+
+    /// Nothing more is said here: a followed conversation ended, or its
+    /// program did.
+    var over: Bool { gone || state?.phase == "ended" }
+
+    /// What the person wrote that waited, or was not taken, when the
+    /// conversation ended: readable as not sent, never lost with it.
+    var unsent: [ChatItem] {
+        over ? items.filter { $0.kind == "user" && ($0.state == "waiting" || $0.state == "failed") } : []
     }
 }
 
@@ -358,4 +435,57 @@ extension Terminal {
     /// Whether the chat it holds goes on through a change of form, a turn
     /// and all.
     var chatFeedKeepsItsTurn: Bool { chatID != nil && chatFeed().keepsItsTurn }
+}
+
+/// How much of the agent's work a chat shows, one choice for every chat on
+/// this phone, as the window's "Chats show".
+enum ChatShows: String, CaseIterable, Identifiable {
+    case everything, hide, messages
+    var id: Self { self }
+
+    static let key = "chat-shows"
+    static let changed = Notification.Name("chat-shows")
+
+    /// Chosen for every chat at once.
+    static func choose(_ shows: ChatShows) {
+        UserDefaults.standard.set(shows.rawValue, forKey: key)
+        NotificationCenter.default.post(name: changed, object: nil)
+    }
+    /// Hide What Worked, where nothing was chosen: a phone's height is short.
+    static var current: ChatShows {
+        UserDefaults.standard.string(forKey: key).flatMap(ChatShows.init(rawValue:)) ?? .hide
+    }
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .everything: "Everything"
+        case .hide: "Hide What Worked"
+        case .messages: "Only Messages"
+        }
+    }
+
+    /// What it does, before it is chosen.
+    var about: LocalizedStringResource {
+        switch self {
+        case .everything: "Every step, thought and plan."
+        case .hide: "Steps that went well fold into one line. What failed, runs or asks stays."
+        case .messages: "What you and the agent said. A finished turn has no line."
+        }
+    }
+}
+
+/// The chat's own sheets.
+enum ChatSheet: Identifiable, Equatable {
+    case panel(ChatPanel)
+    case about, running, continueWith, access, shows
+    var id: String {
+        switch self {
+        case .panel(let panel): "panel-" + panel.rawValue
+        case .access: "access"
+        case .shows: "shows"
+        case .about: "about"
+        case .running: "running"
+        case .continueWith: "continue"
+        }
+    }
 }

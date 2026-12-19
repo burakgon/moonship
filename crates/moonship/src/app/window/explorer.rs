@@ -1,13 +1,32 @@
-//! One read-only directory tree beside the live panes. It only asks for
-//! names. Opening a document goes through the editor's normal checks.
+//! The tree of the folder of the Terminal in front, beside the live panes.
+//! It lists what that computer's Core tells, opens a file through the
+//! editor's own checks, and since 0.29 makes, renames, moves, duplicates
+//! and puts in the trash through the same Core: never a path read here as
+//! if it were this computer's.
 mod filter;
+mod manage;
 mod menu;
 mod status;
 use super::*;
-use crate::app::card::{Paint, tint};
+use crate::app::card::{self, Paint, tint};
 use crate::app::icons::Icon;
-use crate::review::files::{self, Answer, Call, Catalog, Issue};
-use std::{collections::HashSet, fmt::Write as _};
+use crate::review::files::{self, Act, Answer, Call, Catalog, Issue, Kind};
+use std::{
+    collections::{BTreeSet, HashSet},
+    fmt::Write as _,
+    time::{Duration, Instant},
+};
+
+/// How often the tree in sight is listed again by itself, at the most:
+/// a project whose listing costs more is listed less often, so that this
+/// takes no more than a fiftieth of what one core can do.
+const AGAIN: Duration = Duration::from_secs(4);
+const SHARE: u32 = 50;
+/// While the agent writes, a share of the time again, every other second
+/// at the most.
+const WRITING_SHARE: u32 = 20;
+const WRITING: Duration = Duration::from_secs(2);
+const LONGEST: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
 struct Source {
@@ -36,8 +55,19 @@ impl Source {
 
 struct Reading {
     source: Source,
-    reply: mpsc::Receiver<files::Result<Catalog>>,
+    /// The list, or none where it is as it was.
+    reply: mpsc::Receiver<files::Result<Option<Catalog>>>,
+    asked: Instant,
     status: mpsc::Receiver<status::Changes>,
+    /// Listed again by itself: what shows stays unless it changed.
+    quiet: bool,
+}
+
+/// A folder the list does not go into, being listed.
+struct Listing {
+    source: Source,
+    path: String,
+    reply: mpsc::Receiver<files::Result<Answer>>,
 }
 
 // Retain just disclosure and scroll positions for recently viewed
@@ -59,7 +89,9 @@ pub(super) struct Explorer {
     menu: Option<menu::Target>,
     catalog: Option<Arc<Catalog>>,
     error: Option<Issue>,
-    revealed: Option<u64>,
+    /// The tab, and its file, revealed last: a tab showing another file,
+    /// as a picture flipped to the next, is revealed again.
+    revealed: Option<(u64, String)>,
     expanded: HashSet<String>,
     rows: Vec<Row>,
     offset: f64,
@@ -67,78 +99,117 @@ pub(super) struct Explorer {
     pressed: Option<Action>,
     /// How often the workspace was looked at when the letters were read.
     looks: u64,
+    /// Names that start with a dot are listed.
+    hidden: bool,
+    /// What the folders listed when opened hold, by their path.
+    folders: HashMap<String, Vec<(String, Kind)>>,
+    listings: Vec<Listing>,
+    /// When the project was last listed, what that cost, and the stamp of
+    /// the list.
+    listed: Option<Instant>,
+    cost: Duration,
+    stamp: Option<files::Key>,
+    /// When it is woken to list again, and whether the window was in front.
+    waking: Option<Instant>,
+    front: bool,
+    /// The paths chosen, the one the keys move from, and the one a range
+    /// with Shift goes from.
+    selected: BTreeSet<String>,
+    cursor: Option<String>,
+    anchor: Option<String>,
+    /// The tree has the keys.
+    focused: bool,
+    manage: manage::Manage,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
     Find,
     Refresh,
+    New,
+    More,
     Row(usize),
+    /// The bar under the tree: its Undo, and the rest of it.
+    Undo,
+    Told,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Row {
-    path: usize,
-    start: usize,
-    end: usize,
+    path: String,
     depth: usize,
-    directory: bool,
+    folder: bool,
+    /// What it holds is listed only when it is opened.
+    lazy: bool,
+    ignored: bool,
 }
 impl Row {
-    fn path<'a>(&self, catalog: &'a Catalog) -> &'a str {
-        &catalog.paths[self.path][..self.end]
-    }
-    fn label<'a>(&self, catalog: &'a Catalog) -> &'a str {
-        &catalog.paths[self.path][self.start..self.end]
+    fn label(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
     }
 }
 
-// Catalog paths are sorted. A directory owns a contiguous run, including
-// when a file such as "app.rs" sits next to "app/". Keep only offsets.
-fn expand(catalog: &Catalog, opened: &HashSet<String>, prefix: &str, depth: usize, rows: &mut Vec<Row>) {
+/// The folder a path is in, or "" at the top.
+fn parent_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// The rows of the folder `prefix` (empty, or ending in "/"), with those of
+/// the folders opened in it. Catalog paths are sorted: a directory owns a
+/// contiguous run, including when a file such as "app.rs" sits next to
+/// "app/".
+fn expand(tree: &Explorer, catalog: &Catalog, prefix: &str, depth: usize, ignored: bool, rows: &mut Vec<Row>) {
     let start = prefix.len();
     let paths = &catalog.paths;
     let first = paths.partition_point(|p| p.as_str() < prefix);
-    let mut dirs = Vec::new();
+    let mut dirs: Vec<Row> = vec![];
+    let mut leaves: Vec<Row> = vec![];
+    let mut names = HashSet::new();
     let mut i = first;
     while let Some(path) = paths.get(i).filter(|path| path.starts_with(prefix)) {
-        let Some(relative) = path[start..].find('/') else {
+        let Some(relative) = path.get(start..).and_then(|rest| rest.find('/')) else {
+            leaves.push(Row { path: path.clone(), depth, folder: false, lazy: false, ignored });
             i += 1;
             continue;
         };
         let end = start + relative;
-        dirs.push(Row {
-            path: i,
-            start,
-            end,
-            depth,
-            directory: true,
-        });
+        let dir = &path[..end];
+        names.insert(dir.to_owned());
+        dirs.push(Row { path: dir.to_owned(), depth, folder: true, lazy: false, ignored });
         let sub = &path[..=end];
         i += paths[i..].partition_point(|p| p.starts_with(sub));
     }
-    let order = |a: &Row, b: &Row| status::natural(a.label(catalog), b.label(catalog));
+    let at = catalog.lazy.partition_point(|l| l.path.as_str() < prefix);
+    for lazy in catalog.lazy[at..].iter().take_while(|l| l.path.starts_with(prefix)) {
+        if lazy.path[start..].contains('/') || !names.insert(lazy.path.clone()) {
+            continue;
+        }
+        let row = Row { path: lazy.path.clone(), depth, folder: lazy.folder, lazy: lazy.folder, ignored: ignored || lazy.ignored };
+        if lazy.folder { dirs.push(row) } else { leaves.push(row) }
+    }
+    if let Some(held) = tree.folders.get(prefix.trim_end_matches('/')) {
+        for (name, kind) in held {
+            let path = format!("{prefix}{name}");
+            if !names.insert(path.clone()) || paths.binary_search(&path).is_ok() {
+                continue;
+            }
+            let folder = *kind == Kind::Folder;
+            let row = Row { path, depth, folder, lazy: folder, ignored };
+            if folder { dirs.push(row) } else { leaves.push(row) }
+        }
+    }
+    let order = |a: &Row, b: &Row| status::natural(a.label(), b.label());
     dirs.sort_unstable_by(order);
+    leaves.sort_unstable_by(order);
     for dir in dirs {
-        let sub = &paths[dir.path][..=dir.end];
-        let show = opened.contains(dir.path(catalog));
+        let show = tree.expanded.contains(&dir.path);
+        let (sub, ignored) = (format!("{}/", dir.path), dir.ignored);
         rows.push(dir);
         if show {
-            expand(catalog, opened, sub, depth + 1, rows);
+            expand(tree, catalog, &sub, depth + 1, ignored, rows);
         }
     }
-    let files_from = rows.len();
-    for (j, path) in paths[first..i].iter().enumerate() {
-        if !path[start..].contains('/') {
-            rows.push(Row {
-                path: first + j,
-                start,
-                end: path.len(),
-                depth,
-                directory: false,
-            });
-        }
-    }
-    rows[files_from..].sort_unstable_by(order);
+    rows.extend(leaves);
 }
 
 impl Explorer {
@@ -156,60 +227,86 @@ impl Explorer {
     }
 
     fn rebuild(&mut self) {
-        self.rows.clear();
         self.pressed = None;
         self.hover = None;
+        let mut rows = vec![];
         if let Some(catalog) = &self.catalog {
-            expand(catalog, &self.expanded, "", 0, &mut self.rows);
+            expand(self, catalog, "", 0, false, &mut rows);
         }
+        self.rows = rows;
+        self.manage.place(&mut self.rows);
     }
 
     /// Reveal a document opened from a diff, search result or another tab
     /// once. Later typing must respect a manual collapse or scroll.
     fn follow_document(&mut self, file: &crate::app::files::Files, panel: Rect, scale: f64) -> bool {
-        if self.revealed == Some(file.tab)
+        if self.revealed.as_ref().is_some_and(|(tab, path)| *tab == file.tab && Some(path.as_str()) == file.path())
             || self.pressed.is_some()
             || self.menu.is_some()
             || self.filter.is_some()
+            || self.manage.busy()
             || !self.source.as_ref().is_some_and(|s| s.same_folder(&file.connection, &file.folder))
         {
             return false;
         }
-        let (Some(path), Some(catalog)) = (file.path(), &self.catalog) else { return false };
-        self.revealed = Some(file.tab);
-        if catalog.paths.binary_search_by(|p| p.as_str().cmp(path)).is_err() {
-            return false;
+        let (Some(path), Some(_)) = (file.path(), &self.catalog) else { return false };
+        let path = path.to_owned();
+        self.revealed = Some((file.tab, path.clone()));
+        self.reveal(&Layout::new(panel, scale, self), &path);
+        if self.rows.iter().any(|r| r.path == path) && !self.focused {
+            self.select_only(&path);
         }
-        self.reveal(&Layout::new(panel, scale), path);
         true
     }
 
-    fn load(&mut self, waker: Waker) {
+    fn select_only(&mut self, path: &str) {
+        self.selected.clear();
+        self.selected.insert(path.to_owned());
+        self.cursor = Some(path.to_owned());
+        self.anchor = Some(path.to_owned());
+    }
+
+    /// Lists the project whole.
+    fn load(&mut self, waker: Waker, quiet: bool) {
+        self.load_since(waker, quiet, None);
+    }
+
+    /// Lists the project; given the stamp of the list it has, a computer
+    /// says only whether that is still it.
+    fn load_since(&mut self, waker: Waker, quiet: bool, known: Option<files::Key>) {
         let Some(source) = &self.source else { return };
         let computer = source.computer.clone();
-        let request = Call::list(source.terminal, &source.folder);
+        let hidden = self.hidden;
+        let list = Call::list(source.terminal, &source.folder);
         let (tx, rx) = mpsc::channel();
-        self.error = None;
-        self.badges_pending = None;
+        if !quiet {
+            self.error = None;
+            self.badges_pending = None;
+        }
         let (tx_badges, rx_badges) = mpsc::channel();
         let at = source.clone();
-        self.pending = Some(Reading {
-            status: rx_badges,
-            source: source.clone(),
-            reply: rx,
-        });
+        self.listed = Some(Instant::now());
+        self.pending = Some(Reading { status: rx_badges, source: source.clone(), reply: rx, quiet, asked: Instant::now() });
         if std::thread::Builder::new()
             .name("explorer".into())
             .spawn(move || {
-                let result = computer
-                    .stream(false)
-                    .map_err(|_| Issue::Offline)
-                    .and_then(|s| files::run(s, computer.remote(), request))
-                    .and_then(|answer| match answer {
-                        Answer::List(catalog) => Ok(catalog),
-                        _ => Err(Issue::Changed),
-                    });
-                let root = result.as_ref().ok().filter(|c| c.git).map(|c| c.root.clone());
+                let ask = |call: Call| {
+                    computer
+                        .stream(false)
+                        .map_err(|_| Issue::Offline)
+                        .and_then(|s| files::run(s, computer.remote(), call))
+                        .and_then(|answer| match answer {
+                            Answer::List(catalog) => Ok(Some(catalog)),
+                            Answer::Unchanged => Ok(None),
+                            _ => Err(Issue::Changed),
+                        })
+                };
+                // A computer of before 0.29 lists its files alone.
+                let result = match ask(list.clone().act([0; 32], Act::List { hidden, known })) {
+                    Err(Issue::Update) => ask(list),
+                    other => other,
+                };
+                let root = result.as_ref().ok().and_then(Option::as_ref).filter(|c| c.git).map(|c| c.root.clone());
                 if tx.send(result).is_ok() {
                     waker.wake();
                     if let Some(root) = root
@@ -227,6 +324,26 @@ impl Explorer {
         }
     }
 
+    /// Asks what a folder the list does not go into holds.
+    fn list_folder(&mut self, waker: Waker, path: &str) {
+        let (Some(source), Some(catalog)) = (&self.source, &self.catalog) else { return };
+        if !catalog.whole || self.listings.iter().any(|l| l.path == path) {
+            return;
+        }
+        let computer = source.computer.clone();
+        let call = Call::list(source.terminal, &source.folder).act(catalog.project, Act::Folder { path: path.to_owned(), hidden: self.hidden });
+        let (tx, rx) = mpsc::channel();
+        let spawned = std::thread::Builder::new().name("explorer-folder".into()).spawn(move || {
+            let result = computer.stream(false).map_err(|_| Issue::Offline).and_then(|s| files::run(s, computer.remote(), call));
+            if tx.send(result).is_ok() {
+                waker.wake();
+            }
+        });
+        if spawned.is_ok() {
+            self.listings.push(Listing { source: source.clone(), path: path.to_owned(), reply: rx });
+        }
+    }
+
     /// The panel looked at the workspace again, `looks` times by now.
     pub(super) fn follow(&mut self, view: View, computer: &Connection, folder: &str, looks: u64) {
         if std::mem::replace(&mut self.looks, looks) != looks && self.pending.is_none() {
@@ -237,22 +354,77 @@ impl Explorer {
     // A successful save changes Git status even when every file name
     // remains the same. Keep the visible tree, filter and expansion.
     pub(super) fn refresh_changes(&mut self, view: View, computer: &Connection, folder: &str) {
-        let Some(source) = self.source.as_ref().filter(|s| s.same_folder(computer,folder)) else { return };
+        let Some(source) = self.source.as_ref().filter(|s| s.same_folder(computer, folder)) else { return };
         if self.pending.is_some() {
-            self.load(view.waker());
             return;
         }
-        let Some(catalog) = self.catalog.as_ref().filter(|c| c.git) else {return};
+        // A file the agent wrote, or one it took away, shows: the list is
+        // asked for again, at most every other second, and less often as
+        // a listing costs more.
+        let wait = self.cost.saturating_mul(WRITING_SHARE).clamp(WRITING, LONGEST);
+        if self.catalog.is_some() && self.listed.is_none_or(|at| at.elapsed() >= wait) {
+            self.fresh(view);
+            return;
+        }
+        let Some(catalog) = self.catalog.as_ref().filter(|c| c.git) else { return };
         let root = catalog.root.clone();
         let at = source.clone();
-        let (tx,rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
         let waker = view.waker();
-        self.badges_pending = Some((source.clone(),rx));
+        self.badges_pending = Some((source.clone(), rx));
         let _ = std::thread::Builder::new().name("file-status".into()).spawn(move || {
-            if let Some(status)=status::read(&at,&root) && tx.send(status).is_ok() {
+            if let Some(status) = status::read(&at, &root)
+                && tx.send(status).is_ok()
+            {
                 waker.wake();
             }
         });
+    }
+
+    /// Lists again what shows, as it may have changed, once in a while:
+    /// as often as what the last listing cost allows, and over a link
+    /// nothing comes back while what the tree shows is as it was; the
+    /// folders open that the listing does not go into, too.
+    fn again(&mut self, view: View) {
+        let wait = self.cost.saturating_mul(SHARE).clamp(AGAIN, LONGEST);
+        let due = self.listed.map(|at| at + wait);
+        if self.pending.is_none() && self.catalog.is_some() && !self.manage.busy() && due.is_none_or(|due| Instant::now() >= due) {
+            self.load_since(view.waker(), true, self.stamp);
+            self.list_open(view);
+            return;
+        }
+        // Woken once for when it is due.
+        if let Some(due) = due.filter(|due| self.waking != Some(*due)) {
+            self.waking = Some(due);
+            view.waker().wake_after(due.saturating_duration_since(Instant::now()) + Duration::from_millis(20));
+        }
+    }
+
+    /// Lists the project whole, and the folders open that it does not go
+    /// into: the window came to the front, or the agent wrote.
+    fn fresh(&mut self, view: View) {
+        if self.pending.is_some() || self.catalog.is_none() || self.manage.busy() {
+            return;
+        }
+        self.load(view.waker(), true);
+        self.list_open(view);
+    }
+
+    /// The folders open that a listing does not go into, listed again.
+    fn list_open(&mut self, view: View) {
+        let open: Vec<String> = self.folders.keys().filter(|p| p.is_empty() || self.expanded.contains(*p)).cloned().collect();
+        self.folders.retain(|p, _| open.contains(p));
+        for path in open {
+            self.list_folder(view.waker(), &path);
+        }
+    }
+
+    /// The window came to the front: what shows is listed again.
+    fn in_front(&mut self, view: View, key: bool) {
+        if key && !std::mem::replace(&mut self.front, key) {
+            self.fresh(view);
+        }
+        self.front = key;
     }
 
     fn clear_details(&mut self) {
@@ -269,6 +441,7 @@ impl Explorer {
     fn leave(&mut self) {
         self.clear_details();
         self.revealed = None;
+        self.focused = false;
         if let Some(source) = self.source.take() {
             self.recent
                 .retain(|p| !p.source.computer.retired() && !p.source.computer.stale());
@@ -288,6 +461,12 @@ impl Explorer {
             self.rows = vec![];
             self.hover = None;
             self.pressed = None;
+            self.folders.clear();
+            self.listings.clear();
+            self.selected.clear();
+            self.cursor = None;
+            self.anchor = None;
+            self.manage = manage::Manage::default();
         }
     }
 
@@ -319,6 +498,9 @@ impl Explorer {
                     self.pressed = None;
                     self.hover = None;
                     self.error = None;
+                    self.folders.clear();
+                    self.listings.clear();
+                    self.manage = manage::Manage::default();
                 } else if let Some(job) = &mut self.pending
                     && job.source.same_folder(computer, folder)
                 {
@@ -362,59 +544,174 @@ impl Explorer {
         }
         if let Some(job) = &self.pending {
             let result = match job.reply.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => Err(Issue::Offline),
-                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(Issue::Offline)),
+                Ok(result) => Some(result),
             };
-            let current = job.source.current(computer, bar);
-            let job = self.pending.take().unwrap();
-            if current {
-                self.clear_details();
-                match result {
-                    Ok(catalog) => {
-                        self.catalog = Some(Arc::new(catalog));
-                        self.badges_pending = Some((job.source, job.status));
-                    }
-                    Err(issue) => {
-                        self.error = Some(issue);
-                        self.catalog = None;
+            if let Some(result) = result {
+                let current = job.source.current(computer, bar);
+                self.cost = job.asked.elapsed();
+                if let Some(job) = self.pending.take()
+                    && current
+                {
+                    match result {
+                        // As it was: nothing to do.
+                        Ok(None) => {}
+                        Ok(Some(catalog)) => self.listed(view, job, Ok(catalog)),
+                        Err(issue) => self.listed(view, job, Err(issue)),
                     }
                 }
-                self.rebuild();
-                view.request_frame();
             }
         }
         if let Some((source, rx)) = &self.badges_pending {
             match rx.try_recv() {
                 Ok(status) if source.same_folder(computer, folder) && source.branch.as_deref() == branch => {
+                    if status.len() != self.badges.len() || status.iter().any(|(k, v)| self.badges.get(k).map(|b| b.label()) != Some(v.label())) {
+                        view.request_frame();
+                    }
                     self.badges = status;
                     self.badges_pending = None;
-                    view.request_frame();
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 _ => self.badges_pending = None,
             }
         }
+        let mut changed = false;
+        let catalog = self.catalog.clone();
+        self.listings.retain(|l| {
+            let result = match l.reply.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                Ok(result) => result,
+                Err(_) => Err(Issue::Offline),
+            };
+            if l.source.same_folder(computer, folder)
+                && catalog.is_some()
+                && let Ok(Answer::Entries(list)) = result
+                && self.folders.get(&l.path) != Some(&list)
+            {
+                self.folders.insert(l.path.clone(), list);
+                changed = true;
+            }
+            false
+        });
+        if changed {
+            self.rebuild();
+            view.request_frame();
+        }
         if self.pending.is_none() && self.catalog.is_none() && self.error.is_none() {
-            self.load(view.waker());
+            self.load(view.waker(), false);
+        }
+    }
+
+    /// The project's list came: a quiet one changes what shows only where
+    /// it differs, and keeps the place, what is open and what is chosen.
+    fn listed(&mut self, view: View, job: Reading, result: files::Result<Catalog>) {
+        if let Ok(catalog) = &result {
+            self.stamp = Some(catalog.stamp).filter(|s| *s != [0; 32]);
+        }
+        match result {
+            Ok(catalog) if job.quiet => {
+                let same = self.catalog.as_deref().is_some_and(|c| c.project == catalog.project && c.paths == catalog.paths && c.lazy == catalog.lazy && c.hidden == catalog.hidden);
+                self.badges_pending = Some((job.source, job.status));
+                if same {
+                    return;
+                }
+                self.catalog = Some(Arc::new(catalog));
+                self.error = None;
+            }
+            Ok(catalog) => {
+                self.clear_details();
+                self.catalog = Some(Arc::new(catalog));
+                self.badges_pending = Some((job.source, job.status));
+            }
+            // A list asked again by itself that did not come leaves the
+            // last one in sight.
+            Err(_) if job.quiet && self.catalog.is_some() => return,
+            Err(issue) => {
+                self.clear_details();
+                self.error = Some(issue);
+                self.catalog = None;
+            }
+        }
+        self.rebuild();
+        self.keep_choice();
+        self.choose_made();
+        view.request_frame();
+    }
+
+    /// What was chosen and is no longer there is chosen no more.
+    fn keep_choice(&mut self) {
+        let shown: HashSet<&str> = self.rows.iter().map(|r| r.path.as_str()).collect();
+        let known = |p: &str| shown.contains(p) || self.catalog.as_deref().is_some_and(|c| c.paths.binary_search_by(|x| x.as_str().cmp(p)).is_ok());
+        self.selected.retain(|p| known(p));
+        if self.cursor.as_deref().is_some_and(|p| !known(p)) {
+            self.cursor = self.selected.iter().next().cloned();
+        }
+    }
+
+    /// Opens or closes a folder.
+    fn toggle(&mut self, view: View, path: &str, open: Option<bool>) {
+        let lazy = self.rows.iter().find(|r| r.path == path).is_some_and(|r| r.lazy);
+        let now = !self.expanded.contains(path);
+        let want = open.unwrap_or(now);
+        if want {
+            self.expanded.insert(path.to_owned());
+            if lazy {
+                self.list_folder(view.waker(), path);
+            }
+        } else {
+            self.expanded.remove(path);
+        }
+        self.rebuild();
+    }
+
+    /// Every folder closes.
+    pub(super) fn collapse_all(&mut self) {
+        self.expanded.clear();
+        self.offset = 0.;
+        self.rebuild();
+        if let Some(cursor) = self.cursor.take() {
+            let top = cursor.split('/').next().unwrap_or_default().to_owned();
+            self.cursor = Some(top);
+        }
+    }
+
+    /// What starts with a dot shows, or not.
+    fn show_hidden(&mut self, view: View, hidden: bool) {
+        if self.hidden == hidden {
+            return;
+        }
+        self.hidden = hidden;
+        self.folders.clear();
+        self.listings.clear();
+        self.pending = None;
+        self.load(view.waker(), true);
+        for path in self.expanded.clone() {
+            if self.rows.iter().any(|r| r.path == path && r.lazy) {
+                self.list_folder(view.waker(), &path);
+            }
         }
     }
 }
 
 struct Layout {
     title: Rect,
+    new: Rect,
+    more: Rect,
     find: Rect,
     refresh: Rect,
     list: Rect,
+    /// The bar under the tree, and its Undo.
+    told: Option<(Rect, Option<Rect>)>,
     step: i32,
 }
 impl Layout {
-    fn new(panel: Rect, scale: f64) -> Self {
+    fn new(panel: Rect, scale: f64, tree: &Explorer) -> Self {
         let px = |n: f64| (scale * n).round() as i32;
         let title = Rect {
             x: panel.x + px(12.),
             y: panel.y + px(4.),
-            width: panel.width - px(52.),
+            width: panel.width - px(104.),
             height: px(26.),
         };
         let refresh = Rect {
@@ -422,6 +719,8 @@ impl Layout {
             width: px(26.),
             ..title
         };
+        let more = Rect { x: refresh.x - px(28.), ..refresh };
+        let new = Rect { x: more.x - px(28.), ..refresh };
         let find = Rect {
             x: panel.x + px(10.),
             y: title.y + title.height + px(4.),
@@ -429,17 +728,30 @@ impl Layout {
             height: px(26.),
         };
         let y = find.y + find.height + px(6.);
+        let bottom = panel.y + panel.height - px(4.);
+        let told = tree.manage.told().map(|undo| {
+            let bar = Rect { x: panel.x + px(6.), y: bottom - px(34.), width: panel.width - px(12.), height: px(34.) };
+            let button = undo.then(|| {
+                let w = px(56.);
+                Rect { x: bar.x + bar.width - w - px(6.), y: bar.y + px(5.), width: w, height: px(24.) }
+            });
+            (bar, button)
+        });
+        let end = told.map_or(bottom, |(bar, _)| bar.y - px(4.));
         let list = Rect {
             x: panel.x + px(6.),
             y,
             width: panel.width - px(12.),
-            height: (panel.y + panel.height - y - px(4.)).max(0),
+            height: (end - y).max(0),
         };
         Self {
             title,
+            new,
+            more,
             refresh,
             find,
             list,
+            told,
             step: px(25.).max(1),
         }
     }
@@ -449,13 +761,21 @@ impl Layout {
     fn offset(&self, tree: &Explorer) -> usize {
         (tree.offset.round() as usize).min(tree.rows.len().saturating_sub(self.count()))
     }
+    fn row(&self, tree: &Explorer, i: usize) -> Option<Rect> {
+        let shown = i.checked_sub(self.offset(tree)).filter(|&n| n < self.count())?;
+        Some(Rect { y: self.list.y + shown as i32 * self.step, height: self.step, ..self.list })
+    }
     fn actions(&self, tree: &Explorer) -> impl Iterator<Item = (Action, Rect)> {
         let skip = self.offset(tree);
         let list = self.list;
         let step = self.step;
+        let told = self.told.into_iter().flat_map(|(bar, undo)| undo.map(|u| (Action::Undo, u)).into_iter().chain([(Action::Told, bar)]));
+        let tools = tree.catalog.as_ref().is_some_and(|c| c.whole);
         [(Action::Find, self.find), (Action::Refresh, self.refresh)]
             .into_iter()
-            .chain((0..self.count().min(tree.rows.len())).map(move |i| {
+            .chain(tools.then_some([(Action::New, self.new), (Action::More, self.more)]).into_iter().flatten())
+            .chain(told)
+            .chain((0..self.count().min(tree.rows.len().saturating_sub(skip))).map(move |i| {
                 (
                     Action::Row(i + skip),
                     Rect {
@@ -470,12 +790,18 @@ impl Layout {
 
 impl Explorer {
     pub(super) fn describe(&self, panel: Rect, scale: f64, out: &mut String) {
-        let l = Layout::new(panel, scale);
+        let l = Layout::new(panel, scale, self);
         if let Some(f) = &self.filter {
             return f.describe(&l, out);
         }
-        if self.rows.is_empty() && self.pending.is_some() {
+        if self.rows.is_empty() && self.pending.as_ref().is_some_and(|p| !p.quiet) {
             let _ = writeln!(out, "explorer loading {}", l.list);
+        }
+        if self.focused {
+            let _ = writeln!(out, "files tree-keys {}", l.list);
+        }
+        if self.hidden {
+            let _ = writeln!(out, "files tree-hidden");
         }
         for (action, r) in l.actions(self) {
             match action {
@@ -485,13 +811,37 @@ impl Explorer {
                 Action::Refresh => {
                     let _ = writeln!(out, "explorer refresh {r}");
                 }
+                Action::New => {
+                    let _ = writeln!(out, "files tree-new {r}");
+                }
+                Action::More => {
+                    let _ = writeln!(out, "files tree-more {r}");
+                }
+                Action::Undo => {
+                    let _ = writeln!(out, "files tree-undo {r}");
+                }
+                Action::Told => {
+                    let _ = writeln!(out, "files tree-told {r} {}", self.manage.words().unwrap_or_default());
+                }
                 Action::Row(i) => {
-                    let Some(catalog) = &self.catalog else { continue };
-                    let row = &self.rows[i];
-                    let kind = if row.directory { "folder" } else { "file" };
-                    let _ = writeln!(out, "explorer-{kind} {} {r}", row.path(catalog));
-                    if let Some(badge) = self.badges.get(row.path(catalog)) {
-                        let _ = writeln!(out, "explorer-status {} {r} {}", row.path(catalog), badge.label());
+                    let Some(row) = self.rows.get(i) else { continue };
+                    if let Some(field) = self.manage.naming_at(i) {
+                        let _ = writeln!(out, "files tree-name {r} {}", field.describe());
+                        continue;
+                    }
+                    let kind = if row.folder { "folder" } else { "file" };
+                    let _ = writeln!(out, "explorer-{kind} {} {r}", row.path);
+                    if let Some(badge) = self.badges.get(&row.path) {
+                        let _ = writeln!(out, "explorer-status {} {r} {}", row.path, badge.label());
+                    }
+                    if row.ignored {
+                        let _ = writeln!(out, "files tree-ignored {}", row.path);
+                    }
+                    if self.selected.contains(&row.path) {
+                        let _ = writeln!(out, "files tree-chosen {}", row.path);
+                    }
+                    if self.manage.target() == Some(row.path.as_str()) {
+                        let _ = writeln!(out, "files tree-drop {}", row.path);
                     }
                 }
             }
@@ -510,7 +860,7 @@ impl Explorer {
         let mut p = Paint { marks, scale };
         let px = |v: f64| (v * scale).round() as i32;
         let c = &theme.chrome;
-        let layout = Layout::new(panel, scale);
+        let layout = Layout::new(panel, scale, self);
         if let Some(f) = &self.filter {
             return f.draw(view, &layout, &mut p, theme);
         }
@@ -523,7 +873,7 @@ impl Explorer {
             .and_then(|f| Path::new(f).file_name()?.to_str())
             .unwrap_or("Files");
         p.text(layout.title, name, Style::Title, Align::Start, c.label);
-        if self.rows.is_empty() {
+        if self.rows.is_empty() && self.manage.naming_at(0).is_none() {
             let label = if let Some(error) = self.error {
                 error.short()
             } else if self.pending.is_some() {
@@ -545,10 +895,17 @@ impl Explorer {
                 c.secondary,
             );
         }
+        // Folders with a change inside get a dot, as the letters of a file.
+        let mut changed: HashSet<&str> = HashSet::new();
+        for path in self.badges.keys() {
+            for (i, _) in path.match_indices('/') {
+                changed.insert(&path[..i]);
+            }
+        }
         for (a, r) in layout.actions(self) {
             let hover = Some(a) == self.hover;
             let ink = if hover { c.label } else { c.secondary };
-            if hover {
+            if hover && !matches!(a, Action::Told | Action::Undo) {
                 p.fill(r, 5., c.tile);
             }
             match a {
@@ -560,16 +917,25 @@ impl Explorer {
                     p.find(r, "Find file", &key, ink);
                 }
                 Action::Refresh => p.icon(r, Icon::Refresh, ink),
+                Action::New => p.icon(r, Icon::Plus, ink),
+                Action::More => p.icon(r, Icon::More, ink),
+                Action::Told => self.manage.draw_told(&mut p, r, layout.told.and_then(|(_, u)| u), self.hover == Some(Action::Undo), theme),
+                Action::Undo => {}
                 Action::Row(i) => {
-                    let Some(catalog) = &self.catalog else { continue };
-                    let row = &self.rows[i];
-                    if !row.directory && Some(row.path(catalog)) == selected {
+                    let Some(row) = self.rows.get(i) else { continue };
+                    let chosen = self.selected.contains(&row.path);
+                    if self.manage.target() == Some(row.path.as_str()) {
+                        p.fill(r, 5., tint(theme.accent(), 70));
+                        card::ring(&mut p, r, 5., theme);
+                    } else if chosen {
+                        p.fill(r, 5., if self.focused { tint(theme.accent(), 60) } else { c.focus });
+                    } else if !row.folder && Some(row.path.as_str()) == selected {
                         p.fill(r, 5., c.focus);
                     }
                     let offset = (px(13.) * row.depth as i32).min(r.width / 2);
                     let start = r.x + offset + px(2.);
-                    if row.directory {
-                        let caret = if self.expanded.contains(row.path(catalog)) {
+                    if row.folder {
+                        let caret = if self.expanded.contains(&row.path) {
                             Icon::Down
                         } else {
                             Icon::Right
@@ -584,8 +950,9 @@ impl Explorer {
                             ink,
                         );
                     }
-                    let icon = if row.directory { Icon::Folder } else { Icon::File };
-                    let color = if row.directory { ink } else { c.secondary };
+                    let dim = row.ignored || self.manage.moving(&row.path);
+                    let icon = if row.folder { Icon::Folder } else { Icon::File };
+                    let color = if dim { c.tertiary } else if row.folder { ink } else { c.secondary };
                     p.icon(
                         Rect {
                             x: start + px(16.),
@@ -595,7 +962,17 @@ impl Explorer {
                         icon,
                         color,
                     );
-                    let badge = self.badges.get(row.path(catalog));
+                    let field = Rect { x: start + px(38.), width: r.width - offset - px(42.), ..r };
+                    if let Some(name) = self.manage.naming_at(i) {
+                        manage::draw_name(view, name, &mut p, field, theme);
+                        continue;
+                    }
+                    let badge = self.badges.get(&row.path);
+                    if row.folder && changed.contains(row.path.as_str()) && !self.expanded.contains(&row.path) {
+                        let d = px(6.);
+                        let dot = Rect { x: r.x + r.width - px(17.) - d / 2, y: r.y + (r.height - d) / 2, width: d, height: d };
+                        p.fill(dot, 3., tint(if theme.is_dark() { [241, 184, 112] } else { [143, 82, 20] }, 230));
+                    }
                     if let Some(b) = badge {
                         b.draw(
                             &mut p,
@@ -613,10 +990,10 @@ impl Explorer {
                             width: r.width - offset - px(if badge.is_some() { 78. } else { 48. }),
                             ..r
                         },
-                        row.label(catalog),
+                        row.label(),
                         Style::Entry,
                         Align::Start,
-                        c.label,
+                        if dim { c.tertiary } else { c.label },
                     );
                 }
             }
@@ -642,8 +1019,10 @@ impl Explorer {
 impl Viewer {
     pub(super) fn sync_explorer(&mut self, view: View) {
         let behind = self.behind();
+        let mut shown = false;
         if let Some(bar) = &self.bar {
             if let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) {
+                shown = true;
                 self.explorer.sync(bar, &self.connection, view);
                 if let Some(file) = behind.and_then(|key| self.editors.file(key)).or(self.files.as_deref()) {
                     if self.explorer.follow_document(file, panel, self.glyphs.scale) {
@@ -652,18 +1031,58 @@ impl Viewer {
                 } else {
                     self.explorer.revealed = None;
                 }
+                self.explorer.in_front(view, self.key);
+                if self.key {
+                    self.explorer.again(view);
+                }
             } else {
                 self.explorer.leave();
             }
         }
+        if !shown {
+            self.explorer.focused = false;
+        }
+        self.tend_tree(view);
+        self.count_diff_notes();
+        let keys = self.explorer.focused;
+        let key = self.key && self.changes.is_none();
+        if let Some(file) = &mut self.files {
+            file.tree_focus = keys;
+            file.watch(view, key);
+        }
     }
+
+    /// A press anywhere but on the tree takes the keys from it; a name
+    /// being written there is kept, as leaving a field keeps it.
+    pub(super) fn tree_pointed(&mut self, view: View, event: &Event) {
+        let Event::Mouse(m) = event else { return };
+        if m.kind != MouseKind::Down {
+            return;
+        }
+        let inside = self
+            .bar
+            .as_ref()
+            .and_then(|bar| bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files))
+            .is_some_and(|panel| panel.contains(m.x, m.y));
+        if !inside {
+            if self.explorer.manage.naming() {
+                self.commit_name(view);
+            }
+            if std::mem::take(&mut self.explorer.focused) {
+                view.request_frame();
+            }
+        }
+    }
+
     pub(super) fn explorer_input(&mut self, view: View, event: &Event) -> bool {
         if matches!(
             event,
             Event::Left | Event::Resized { .. } | Event::Focus(false) | Event::Command(_)
         ) {
             self.explorer.hover = None;
-            self.explorer.pressed = None;
+            if !matches!(event, Event::Focus(false)) {
+                self.explorer.pressed = None;
+            }
         }
         if self.tool_in_front()
             || self.files.as_ref().is_some_and(|file| !file.alongside_tree())
@@ -675,7 +1094,11 @@ impl Viewer {
         }
         let Some(bar) = &self.bar else { return false };
         let Some(panel) = bar.panel_area().filter(|_| bar.panel == sidebar::Panel::Files) else { return false };
-        let layout = Layout::new(panel, self.glyphs.scale);
+        if self.tree_keys(view, event, panel) {
+            return true;
+        }
+        let Some(bar) = &self.bar else { return false };
+        let layout = Layout::new(panel, self.glyphs.scale, &self.explorer);
         let tree = &mut self.explorer;
         if let Event::Scroll(scroll) = event
             && panel.contains(scroll.x, scroll.y)
@@ -687,7 +1110,9 @@ impl Viewer {
             };
             tree.offset = (tree.offset - delta).clamp(0., tree.rows.len().saturating_sub(layout.count()) as f64);
             tree.hover = None;
-            tree.pressed = None;
+            if !tree.manage.dragging() {
+                tree.pressed = None;
+            }
             view.request_frame();
             return true;
         }
@@ -707,50 +1132,110 @@ impl Viewer {
             .as_ref()
             .filter(|source| source.current(&self.connection, bar))
             .map(|s| s.terminal);
+        if tree.manage.naming() && matches!(m.kind, MouseKind::Down | MouseKind::Up | MouseKind::Dragged) && self.name_mouse(view, m, &layout) {
+            return true;
+        }
+        let tree = &mut self.explorer;
         match m.kind {
             MouseKind::Moved | MouseKind::Dragged => {
+                if m.kind == MouseKind::Dragged
+                    && let Some(Action::Row(i)) = tree.pressed
+                {
+                    return self.drag_rows(view, i, m, &layout);
+                }
                 if tree.hover != hit {
                     tree.hover = hit;
                     view.request_frame();
                 }
                 view.tool_tip(match hit {
                     Some(Action::Refresh) => Some("Refresh files"),
-                    Some(Action::Row(i)) => tree.catalog.as_ref().map(|c| tree.rows[i].path(c)),
+                    Some(Action::New) => Some("New File or Folder"),
+                    Some(Action::More) => Some("More"),
+                    Some(Action::Row(i)) => tree.rows.get(i).map(|r| r.path.as_str()),
                     _ => None,
                 });
-                native::set_pointer(if hit.is_some() { Pointer::Link } else { Pointer::Arrow });
+                native::set_pointer(if hit.is_some_and(|a| a != Action::Told) { Pointer::Link } else { Pointer::Arrow });
                 self.forget_pointer(view);
             }
             MouseKind::Down
                 if m.button == 1
                     || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0 =>
             {
-                if let Some(Action::Row(i)) = hit {
-                    self.file_menu(view, i);
+                tree.focused = true;
+                match hit {
+                    Some(Action::Row(i)) => {
+                        if let Some(row) = tree.rows.get(i)
+                            && !tree.selected.contains(&row.path)
+                        {
+                            let path = row.path.clone();
+                            tree.select_only(&path);
+                        }
+                        self.file_menu(view, Some(i));
+                    }
+                    Some(Action::Find | Action::Refresh | Action::New | Action::More | Action::Undo | Action::Told) => {}
+                    None => self.file_menu(view, None),
                 }
+                view.request_frame();
             }
-            MouseKind::Down if m.button == 0 => tree.pressed = hit,
+            MouseKind::Down if m.button == 0 => {
+                tree.pressed = hit;
+                if matches!(hit, None | Some(Action::Row(_))) {
+                    tree.focused = true;
+                }
+                if hit.is_none() && inside && m.y > f64::from(layout.list.y) {
+                    tree.selected.clear();
+                }
+                if let Some(Action::Row(i)) = hit {
+                    tree.manage.press(m.x, m.y, i);
+                    if m.clicks == 2
+                        && let Some(row) = tree.rows.get(i).filter(|r| !r.folder)
+                        && let Some(id) = active
+                    {
+                        // Twice on a file: its text takes the keys.
+                        let path = row.path.clone();
+                        tree.pressed = None;
+                        tree.focused = false;
+                        self.open_file(view, id, path, 1);
+                    }
+                }
+                view.request_frame();
+            }
             MouseKind::Up if m.button == 0 => {
+                if tree.manage.dragging() {
+                    self.drop_rows(view, &layout);
+                    return true;
+                }
+                tree.manage.release();
                 let Some(action) = tree.pressed.take().filter(|a| Some(*a) == hit) else {
                     return true;
                 };
                 let Some(id) = active else { return true };
                 match action {
                     Action::Find => self.find_in_tree(view, None),
-                    Action::Refresh if tree.pending.is_none() => tree.load(view.waker()),
+                    Action::Refresh if tree.pending.is_none() => tree.load(view.waker(), false),
                     Action::Refresh => {}
+                    Action::New => self.new_menu(view, layout.new),
+                    Action::More => self.tree_menu(view, layout.more),
+                    Action::Undo => self.undo_in_tree(view),
+                    Action::Told => tree.manage.dismiss(),
                     Action::Row(i) => {
-                        let Some(catalog) = &tree.catalog else { return true };
-                        let row = &tree.rows[i];
-                        let path = row.path(catalog).to_owned();
-                        if row.directory {
-                            if !tree.expanded.remove(&path) {
-                                tree.expanded.insert(path);
-                            }
-                            tree.rebuild();
-                            tree.offset = layout.offset(tree) as f64;
+                        let Some(row) = tree.rows.get(i) else { return true };
+                        let (path, folder) = (row.path.clone(), row.folder);
+                        let command = m.modifiers & modifiers::COMMAND != 0;
+                        let shift = m.modifiers & modifiers::SHIFT != 0;
+                        if command || shift {
+                            tree.choose(&path, command, shift);
                         } else {
-                            self.open_file(view, id, path, 1);
+                            tree.select_only(&path);
+                            if folder {
+                                tree.toggle(view, &path, None);
+                                tree.offset = layout.offset(tree) as f64;
+                            } else {
+                                // A file takes the keys, as it did before
+                                // the tree had any.
+                                tree.focused = false;
+                                self.open_file(view, id, path, 1);
+                            }
                         }
                     }
                 }
@@ -759,5 +1244,41 @@ impl Viewer {
             _ => {}
         }
         true
+    }
+}
+
+impl Explorer {
+    /// Chooses a row with Command (one more, or one less) or Shift (all
+    /// from the last one chosen).
+    fn choose(&mut self, path: &str, command: bool, shift: bool) {
+        if shift
+            && let Some(anchor) = &self.anchor
+            && let (Some(a), Some(b)) = (self.rows.iter().position(|r| &r.path == anchor), self.rows.iter().position(|r| r.path == path))
+        {
+            if !command {
+                self.selected.clear();
+            }
+            for row in &self.rows[a.min(b)..=a.max(b)] {
+                self.selected.insert(row.path.clone());
+            }
+        } else if !self.selected.remove(path) {
+            self.selected.insert(path.to_owned());
+            self.anchor = Some(path.to_owned());
+        }
+        self.cursor = Some(path.to_owned());
+    }
+
+    /// What is chosen, top first, with what is inside a folder chosen
+    /// too left out: it goes with its folder.
+    fn chosen(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.selected.iter().cloned().collect();
+        if paths.is_empty()
+            && let Some(cursor) = &self.cursor
+        {
+            paths.push(cursor.clone());
+        }
+        let all = paths.clone();
+        paths.retain(|p| !all.iter().any(|q| p.starts_with(&format!("{q}/"))));
+        paths
     }
 }

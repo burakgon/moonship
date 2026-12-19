@@ -129,7 +129,6 @@ fn look() {
         let number = before.as_ref().filter(|note| note.branch == branch && note.repo == gh.repo && matches!(note.state.as_str(), "open" | "draft")).map(|note| note.number);
         let Ok(Some(page)) = gh.page(&branch, number) else { continue };
         let (_, note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
-        #[cfg(any())]
         if before.as_ref().is_none_or(|was| note.event > was.event) {
             post(open, &note);
         }
@@ -211,11 +210,9 @@ fn look() {
             }
             true
         });
-        #[cfg(any())]
         if first && let Told::No(reason) = &told {
             post_untold(open, &note, reason);
         }
-        let _ = first;
     }
 }
 
@@ -224,12 +221,10 @@ fn look() {
 const UNKNOWN: &str = "The agent may not have heard: its chat did not answer in time, and Moonship does not send anything twice.";
 
 /// A change, into the bell's list of this computer, which every window
-/// and phone rings as the person's settings say: written against the
-/// sidebar part's `crate::notifications` (feature/0290-sidebar,
-/// FOR-NEIGHBOURS.md) and left off until the two are joined. Then the
-/// window's `pull_alert` rings nothing itself any more, and a merge marks
-/// the workspace's rows Done with `Why::Merged` through `done`.
-#[cfg(any())]
+/// and phone rings as the person's settings say (`crate::notifications`);
+/// a merge also puts the workspace's row among its project's Done ones,
+/// where the person leaves `done-when-merged` on, which the Core checks.
+/// This process is the Core's own child, no program in a Terminal.
 fn post(open: &Open, note: &Note) {
     use crate::notifications::{Kind, New};
     let title = match note.what.as_str() {
@@ -246,11 +241,14 @@ fn post(open: &Open, note: &Note) {
         .link(note.url.clone())
         .key(format!("pr-{}:{}#{}:{}", note.what, note.repo, note.number, note.event));
     let _ = crate::cli::ask_running(&crate::notifications::request(&new));
+    if note.what == "merged" {
+        use crate::rows::{Row, Why, done};
+        let _ = crate::cli::ask_running(&done(&Row::Workspace(open.id.clone()), Why::Merged));
+    }
 }
 
 /// One notification that the agent was not told what the eye saw, and
-/// why; off as `post` is, until the two are joined.
-#[cfg(any())]
+/// why.
 fn post_untold(open: &Open, note: &Note, reason: &str) {
     use crate::notifications::{Kind, New};
     let what = if note.checks == "failing" { "Checks failed" } else { "Comments came" };

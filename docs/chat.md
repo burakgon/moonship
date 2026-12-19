@@ -197,10 +197,15 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           waited and was taken back, or what came since where the Terminal goes on from
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
-    {"n":821,"draft":{"text","at","by","quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a client
-                                          last wrote it (0.29); `at` and `by` say when and who. An empty `text` with no
-                                          quotes or files is a field emptied: a client that holds older words for this
-                                          chat lets them go rather than bring them back
+    {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
+                                          client last wrote it (0.29); `at` and `by` say when and who, `after` its place
+                                          in the conversation. An empty `text` with no quotes or files is a field emptied:
+                                          a client that holds older words for this chat lets them go rather than bring
+                                          them back. A later message of the person's that says the same words (sent,
+                                          sending, waiting or unsure), from any client or the Terminal, takes a draft of
+                                          words alone along: the chat tells it emptied, at its start and at that message.
+                                          One with quotes or files stays. What a client that keeps no draft (0.28)
+                                          changed or cleared without sending is not known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
@@ -364,11 +369,15 @@ has no `turn`; a message sent into a running turn has it.
             then) and ended (`after`, `then`). `base` is `before` with what commits older than the turn brought in
             (a pull, a merge) and, in a folder of a larger repository, what changed outside the folder, laid over:
             the turn's own changes are those between `base` (else `before`) and `after`, `files`, `add` and `del`
-            their counts. Files Git ignores are not kept, nor a new or changed file over 10 MB (its commit's
-            record names it, `left PATH`), nor any new file where there are more than 20 000 of them or more than
-            200 MB in all (then `"unkept":true`, and a note `unkept-TURN` after the first turn it happens to), nor
-            a file that cannot be read (named in `left` too); files are kept and written back byte for byte, no
-            filter, line end change, hook or signature check of the repository's running. A chain keeps at most
+            their counts. Files Git ignores are not kept, nor a file over 10 MB, one that cannot be read or one
+            that is no regular file or link (a pipe, a socket, a device: never opened): each is left out of the
+            tree, and its commit's record names it (`named PATH`, a backslash before a backslash, line break or
+            carriage return in it; `unnamed` past 20 000 names), nor any new file where there are more than
+            20 000 of them or more than 200 MB in all (then `"unkept":true`, and a note `unkept-TURN` after the
+            first turn it happens to); files are kept and written back byte for byte, no filter, line end change,
+            hook or signature check of the repository's running, and no blob is taken from the index where a
+            filter is set up. A checkpoint that could not be made is said once on its turn, in a note
+            `unrecorded-TURN` with the reason. A chain keeps at most
             200 checkpoints and none older than 30 days, and goes with the conversation or its workspace. No Git
             repository: no `checkpoint`; nor where the repository's work tree is the home folder or `/`, in a
             partial clone, or past about a million files, where a note `checkpoints-off` says so once. A
@@ -502,8 +511,11 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      first file changes (an error then: nothing
                                                                      changed). A file not kept then or now, one the
                                                                      ignore rules of then or of now ignore, one below a
-                                                                     link or a file where a folder was, and one that
-                                                                     changed meanwhile stays and is named; one that
+                                                                     link or a file where a folder was, one a sparse
+                                                                     checkout keeps out, and one that changed
+                                                                     meanwhile stays and is named; where the record of
+                                                                     then could not name all it left out, so does each
+                                                                     file it does not hold; one that
                                                                      cannot be written stays as it was, is named too,
                                                                      and the undo still brings all back; new files left
                                                                      out of either checkpoint stay, and the note says

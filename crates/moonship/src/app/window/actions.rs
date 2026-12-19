@@ -531,7 +531,7 @@ impl Viewer {
     /// `terminal`, as a review's notes go: in its field, Return the
     /// person's.
     fn hand_failure(&mut self, view: View, terminal: u32, words: String) {
-        self.ask_agent(view, terminal, super::handing::Words { text: words, notes: None });
+        self.ask_agent(view, terminal, super::handing::Words { text: words, notes: None, files: None });
     }
 
     /// The folder of the workspace in front, or the file in front at its

@@ -536,8 +536,6 @@ impl Told {
 /// The request that marks a row Done, from a window, the command line or
 /// another computer. `Why::Merged` applies only where the settings of the
 /// computer the row is on leave `done-when-merged` on.
-// Called by the parts that mark Done: `pr` of 0.29.
-#[allow(dead_code)]
 pub fn done(row: &Row, why: Why) -> crate::wire::Request {
     crate::wire::Request::List(vec!["done".into(), row.word(), why.word().into()])
 }

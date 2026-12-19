@@ -18,11 +18,20 @@ pub(crate) struct Progress {
     pub published: bool,
     pub push: Option<Push>,
     pub reason: &'static str,
+    /// How many commits its remote copy has that it does not, and whether
+    /// those are this branch's own as they were before it was rewritten: a
+    /// rebase or an amend leaves them so, and a push then replaces them.
+    pub behind_count: usize,
+    pub rewritten: bool,
+    /// How many commits the branch it started from has that it does not,
+    /// and that branch as Git names it here: origin/main.
+    pub base_new: usize,
+    pub base_from: String,
 }
 
 /// Prefer the recorded start. Without one, follow the same convention
 /// as New workspace until GitHub can tell us its default.
-fn base(root: &str, repo: &Checkout) -> Result<(String, String, bool)> {
+pub(super) fn base(root: &str, repo: &Checkout) -> Result<(String, String, bool)> {
     let setting = |name: &str| repo.config.get(&format!("branch.{}.{}", repo.branch, name));
     let start = setting("moonshipbase").filter(|s| safe(s));
     let cloned = read(root, &["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]).unwrap_or_default();
@@ -87,7 +96,33 @@ pub(crate) fn progress(root: &str) -> Result<Progress> {
     let tracking = tracking.map(str::to_owned);
     let start = p.start.clone();
     p.compare(root, tracking.as_deref(), &start)?;
+    if p.ahead > 0 && p.behind_count > 0
+        && let Some(tip) = &tracking
+    {
+        p.rewritten = rewritten(root, &p.branch, &p.head, tip);
+    }
+    if p.base != p.branch && oid(&p.start) && !p.head.is_empty() {
+        p.base_new = read(root, &["rev-list", "--count", &format!("{}..{}", p.head, p.start), "--"])
+            .ok().and_then(|count| count.trim().parse().ok()).unwrap_or(0);
+        let remote = format!("refs/remotes/origin/{}", p.base);
+        let theirs = read(root, &["for-each-ref", "--format=%(objectname)", &remote]).unwrap_or_default();
+        p.base_from = if theirs.trim() == p.start { format!("origin/{}", p.base) } else { p.base.clone() };
+    }
     Ok(p)
+}
+
+/// Whether the commits only the remote's `tip` has are this branch's own as
+/// they were before it was rewritten: the tip was this branch's once, as
+/// Git's `--force-if-includes` asks, or each of those commits is here again
+/// with the same patch, as after a rebase (Orca's test of twins,
+/// src/main/git/source-control/upstream/diverged-upstream-probe.ts, made
+/// with `git rev-list --cherry-pick`). A merge has no twin.
+pub(crate) fn rewritten(root: &str, branch: &str, head: &str, tip: &str) -> bool {
+    let reference = format!("refs/heads/{branch}");
+    let before = read(root, &["reflog", "show", "--format=%H", "-n", "1000", &reference, "--"]).unwrap_or_default();
+    before.lines().any(|line| line == tip)
+        || read(root, &["rev-list", "--count", "--cherry-pick", "--right-only", &format!("{head}...{tip}"), "--"])
+            .is_ok_and(|count| count.trim() == "0")
 }
 
 impl Progress {
@@ -123,6 +158,7 @@ impl Progress {
     pub(crate) fn compare(&mut self, root: &str, tracking: Option<&str>, start: &str) -> Result<()> {
         self.published = tracking.is_some();
         self.behind = false;
+        self.behind_count = 0;
         if self.head.is_empty() || tracking == Some(&self.head) {
             self.ahead = 0;
             return Ok(());
@@ -134,6 +170,7 @@ impl Progress {
             let (ahead, behind) = counts.trim().split_once('\t').ok_or(READ)?;
             self.ahead = ahead.parse().map_err(|_| READ)?;
             self.behind = self.published && behind != "0";
+            self.behind_count = if self.published { behind.parse().map_err(|_| READ)? } else { 0 };
         } else {
             self.ahead = read(root, &["rev-list", "--count", &self.head, "--"])?.trim().parse().map_err(|_| READ)?;
         }

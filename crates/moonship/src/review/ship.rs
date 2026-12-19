@@ -7,13 +7,23 @@ use std::process::Command;
 use std::time::Duration;
 
 mod chosen;
-pub(crate) use chosen::{choice, commit_files};
+pub(crate) use chosen::{amend, amend_preview, choice, commit_files};
+mod discard;
+pub(crate) use discard::{discard, discard_preview, kept, restore};
+mod paused;
+pub(crate) use paused::{Paused, Settle, abort, paused, proceed, resume_preview, settle};
 mod progress;
 pub(crate) use progress::{Progress, progress};
 mod publish;
-pub use publish::{Push, push, push_preview};
+pub use publish::{Push, push, push_preview, replace};
+mod switch;
+pub(crate) use switch::{branches, switch};
+mod sync;
+pub(crate) use sync::{SLOW, UNREACHABLE, Way, bring, bring_preview, fetch};
 #[cfg(test)]
 pub(super) mod tests;
+#[cfg(test)]
+mod onward_tests;
 
 const READ: &str = "Cannot inspect this checkout. Refresh Changes or check Git in Terminal.";
 const STALE: &str = "Git changed since the preview. Refresh Changes and review again.";
@@ -26,6 +36,8 @@ const CONFLICT: &str = "Resolve conflicts before committing.";
 const IDENTITY: &str = "Set your Git name and email before committing.";
 const COMMIT_FAILED: &str =
     "Git did not confirm a commit. Check hooks, identity, signing and history in Terminal.";
+/// A hook said no: what it printed is kept for the person and the agent.
+pub(crate) const REFUSED: &str = "A hook of this repository refused the commit. Read what it said, or hand it to the agent.";
 
 // Only the paths and short revision are for display. The remaining
 // values bind the confirmation to this checkout, full revision and exact
@@ -94,6 +106,17 @@ struct Settings {
     hooks: bool,
 }
 
+impl Settings {
+    /// What a preview's key holds of them: a change of the settings or of a
+    /// hook makes another key.
+    fn seal(&self, w: &mut crate::wire::Writer) {
+        w.bytes(&self.config).u32(self.hooks as u32).u32(self.stamps.len() as u32);
+        for &(dev, ino, sec, nanos) in &self.stamps {
+            w.u64(dev).u64(ino).u64(sec as u64).u64(nanos as u64);
+        }
+    }
+}
+
 impl std::fmt::Debug for Settings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Settings(..)")
@@ -117,6 +140,10 @@ fn command(root: &str) -> Command {
         "maintenance.auto=false",
         "-c",
         "gc.auto=0",
+        // A submodule has settings of its own, which no gate reads: no
+        // step goes into one, whatever the person set.
+        "-c",
+        "submodule.recurse=false",
     ]);
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
@@ -175,6 +202,25 @@ fn oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Whether a setting of the repository's own names a program that Git runs
+/// by itself in a step of the panel: an SSH or proxy command, a password
+/// prompt, a credential helper, a hook, a filter, a merge driver, a signing
+/// program, an HTTP setting, or a program of a remote's other end. The
+/// others cannot run in these steps: every diff is made without textconv
+/// and external diff, Git's editors and pagers are off, an alias never
+/// stands for one of Git's own commands, `ext::` is no protocol they may
+/// use, and no step goes into a submodule.
+fn names_a_program(key: &str, value: &str) -> bool {
+    let under = |section: &str, names: &[&str]| key.starts_with(section) && names.iter().any(|name| key.ends_with(name));
+    matches!(key, "core.sshcommand" | "core.gitproxy" | "core.askpass" | "core.alternaterefscommand")
+        || key == "core.fsmonitor"
+            && !matches!(value.to_ascii_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0")
+        || ["credential.", "hook.", "filter.", "http."].iter().any(|section| key.starts_with(section))
+        || under("merge.", &[".driver"])
+        || under("gpg.", &[".program", ".defaultkeycommand"])
+        || under("remote.", &[".receivepack", ".uploadpack", ".vcs"])
+}
+
 struct Config(Vec<(String, String)>);
 
 impl Config {
@@ -184,27 +230,9 @@ impl Config {
         while let Some(scope) = fields.next() {
             let entry = fields.next().ok_or(READ)?;
             let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
-            if matches!(scope, "local" | "worktree")
-                && (matches!(
-                    key,
-                    "core.sshcommand"
-                        | "core.gitproxy"
-                        | "core.askpass"
-                        | "core.alternaterefscommand"
-                ) || key == "core.fsmonitor"
-                    && !matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0"
-                    )
-                    || key.starts_with("credential.")
-                    || key.starts_with("hook.")
-                    || key.starts_with("filter.")
-                    || key.starts_with("http.")
-                    || key.starts_with("gpg.")
-                        && (key.ends_with(".program") || key.ends_with(".defaultkeycommand"))
-                    || key.starts_with("remote.")
-                        && (key.ends_with(".receivepack") || key.ends_with(".vcs")))
-            {
+            // What an included file holds is listed with the scope of the
+            // file that includes it, and judged as that file is.
+            if matches!(scope, "local" | "worktree") && names_a_program(key, value) {
                 return Err(UNTRUSTED);
             }
             values.push((key.to_owned(), value.to_owned()));
@@ -272,6 +300,20 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
             stamps,
         },
     ))
+}
+
+/// The one gate of every step that runs Git in a person's repository, also
+/// where no branch is checked out, as in a rebase: a repository whose own
+/// settings name a program of its own is refused, as commit and push refuse
+/// it, and the hooks it has for the step are told.
+fn guarded(root: &str, hooks: &[&str]) -> Result<Settings> {
+    let paths = read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "hooks"])?;
+    let mut paths = paths.lines();
+    let (Some(top), Some(hook_dir), None) = (paths.next(), paths.next(), paths.next()) else { return Err(READ) };
+    if top != root || !Path::new(top).is_absolute() || !safe(hook_dir) {
+        return Err(READ);
+    }
+    settings(root, hook_dir, hooks).map(|(_, settings)| settings)
 }
 
 fn checkout(root: &str, hooks: &[&str]) -> Result<Checkout> {
@@ -431,12 +473,20 @@ pub fn commit(preview: Commit, message: &str) -> Result<String> {
     if commit_preview(&preview.state.root).map_err(|_| STALE)? != preview {
         return Err(STALE);
     }
-    preview.make(message, None)
+    preview.make(message, Take::Index, false)
+}
+
+/// What a commit is made of: what is staged, exactly the files a list
+/// names, or, for an amend, nothing but its message.
+#[derive(Clone, Copy)]
+enum Take<'a> {
+    Index,
+    Files(&'a Path),
+    Message,
 }
 
 impl Commit {
-    /// Of the index, or of exactly the files a list names.
-    fn make(self, message: &str, files: Option<&Path>) -> Result<String> {
+    fn make(self, message: &str, take: Take<'_>, amend: bool) -> Result<String> {
         if message.trim().is_empty() || message.contains('\0') || message.len() > 64 * 1024 {
             return Err("Enter a commit message of up to 64 KB.");
         }
@@ -450,12 +500,120 @@ impl Commit {
             "--cleanup=whitespace",
             "--file=-",
         ]);
-        if let Some(list) = files {
-            git.args(["--only", "--pathspec-file-nul"]);
-            git.arg(chosen::listed_in(list));
+        if amend {
+            git.arg("--amend");
         }
-        // A hook can run the project's tests.
-        update(&mut git, Some(message.as_bytes()), 120, COMMIT_FAILED)?;
-        Ok(format!("Committed on {}.", self.branch))
+        match take {
+            Take::Index => {}
+            Take::Files(list) => {
+                git.args(["--only", "--pathspec-file-nul"]);
+                git.arg(chosen::listed_in(list));
+            }
+            Take::Message => {
+                git.arg("--only");
+            }
+        }
+        // A hook can run the project's tests. What it says is kept when it
+        // refuses, so that someone can act on it.
+        let (made, said) = told(&mut git, Some(message.as_bytes()), Duration::from_secs(120));
+        if made.is_err() {
+            if self.hooks && !said.trim().is_empty() {
+                refusal::keep(&self.state.root, &said);
+                return Err(REFUSED);
+            }
+            return Err(COMMIT_FAILED);
+        }
+        refusal::forget(&self.state.root);
+        Ok(format!("{} on {}.", if amend { "Amended the last commit" } else { "Committed" }, self.branch))
     }
 }
+
+/// Runs a confirmed command with what it prints on both of its outputs
+/// kept, at most its last 32 KB, for a hook's words. Bounded in time like
+/// `capture`.
+fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<()>, String) {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    const KEEP: usize = 32 << 10;
+    let spawned = cmd
+        .process_group(0)
+        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let Ok(mut child) = spawned else { return (Err(READ), String::new()) };
+    let mut said = Vec::new();
+    let file = |fd: std::os::fd::OwnedFd| fs::File::from(fd);
+    let (mut out, mut err, mut stdin) = (child.stdout.take().map(|pipe| file(pipe.into())), child.stderr.take().map(|pipe| file(pipe.into())), child.stdin.take());
+    for pipe in [out.as_ref().map(AsRawFd::as_raw_fd), err.as_ref().map(AsRawFd::as_raw_fd), stdin.as_ref().map(AsRawFd::as_raw_fd)].into_iter().flatten() {
+        let _ = crate::sys::set_nonblocking(pipe);
+    }
+    let mut bytes = input.unwrap_or_default();
+    let deadline = std::time::Instant::now() + timeout;
+    let mut block = [0; 16384];
+    let result = loop {
+        if std::time::Instant::now() >= deadline {
+            break Err(super::BUSY);
+        }
+        let mut moved = false;
+        if let Some(pipe) = &mut stdin {
+            match pipe.write(bytes) {
+                Ok(n) if n > 0 => {
+                    bytes = &bytes[n..];
+                    moved = true;
+                    if bytes.is_empty() {
+                        stdin = None;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                _ => stdin = None,
+            }
+        }
+        for pipe in [&mut out, &mut err] {
+            let Some(reader) = pipe else { continue };
+            match reader.read(&mut block) {
+                Ok(0) => *pipe = None,
+                Ok(n) => {
+                    said.extend_from_slice(&block[..n]);
+                    if said.len() > 2 * KEEP {
+                        said.drain(..said.len() - KEEP);
+                    }
+                    moved = true;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => *pipe = None,
+            }
+        }
+        if moved {
+            continue;
+        }
+        if out.is_none() && err.is_none() && stdin.is_none() {
+            // All it said is read: what is left is its end.
+            break match super::ended(&mut child, deadline) {
+                Ok(Some(status)) if status.success() => Ok(()),
+                Ok(Some(_)) | Err(_) => Err(READ),
+                Ok(None) => Err(super::BUSY),
+            };
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        // Nothing moves now: wait on the pipes themselves until one does,
+        // or the time is up.
+        let wanted = [(out.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (err.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (stdin.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLOUT)];
+        let mut pipes: Vec<crate::sys::PollFd> = wanted.into_iter().filter_map(|(fd, events)| Some(crate::sys::PollFd { fd: fd?, events, revents: 0 })).collect();
+        if crate::sys::poll(&mut pipes, left).is_err() {
+            break Err(READ);
+        }
+    };
+    if result.is_err() && matches!(child.try_wait(), Ok(None)) {
+        super::end(&mut child);
+    }
+    if said.len() > KEEP {
+        said.drain(..said.len() - KEEP);
+    }
+    (result, refusal::plain(&String::from_utf8_lossy(&said)))
+}
+
+mod refusal;
+pub(crate) use refusal::refused;

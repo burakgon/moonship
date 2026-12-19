@@ -219,6 +219,77 @@ class ProtocolTest {
         }
     }
 
+    /** 0.29 tells the list after the awake flag (layout.rs `Sidebar::write`, rows.rs `Told::write`): read forward; a tail
+     * of rubbish or one cut short leaves the Sidebar as 0.28 told it, never refused whole. */
+    @Test fun theRowsPutAwayAndTheBellComeAfterTheAwakeFlag() {
+        val frame = Writer().apply { tag(13, 2, 0, 1, 0, 2, 0, 0, 0, 0); long(7); long(0); int(0); int(0) }.data()
+        val timed = Writer().apply { int(1); int(1); long(5000); long(5060) }.data()
+        val noProfiles = Writer().apply { int(0) }.data()
+        val awake = Writer().apply { int(1) }.data()
+        val tail = Writer().apply {
+            // Each Terminal's workspace: 2 in "w2", 9 is not in the list.
+            int(2); int(2); string("w2"); int(9); string("w9")
+            // Rows put away: the workspace w2 snoozed until 5660, Terminal 1 done by a merge, a kind of mark not known.
+            int(3)
+            int(0); string("w2"); int(1); long(5660); long(5000); int(0)
+            int(1); int(1); int(0); long(0); long(4000); int(1)
+            int(1); int(2); int(7); long(0); long(4000); int(0)
+            // Muted, looked at lately, the bell (changed at 31, 4 unread), and the flag again.
+            int(1); string("w2")
+            int(1); int(1); int(1); long(5050)
+            long(31); int(4)
+            int(1)
+        }.data()
+        fun read(bytes: ByteArray) = (Reply.decode(bytes) as Reply.Layout).sidebar
+        val list = read(frame + timed + noProfiles + awake + tail).list!!
+        assertEquals(mapOf(2 to "w2"), list.workspaces)
+        assertEquals(ListMark.Put.Snoozed, list.mark("w2")!!.put)
+        assertEquals(5660L, list.mark("w2")!!.until)
+        assertEquals(ListMark(ListMark.Put.Done, 0, 4000, ListMark.Why.Merged), list.mark(1))
+        assertNull(list.mark(2))
+        assertEquals(setOf("w2"), list.muted)
+        assertEquals(mapOf(ListRow(terminal = 1) to 5050L), list.touched)
+        assertEquals(31L to 4, list.notices to list.unread)
+        // By this phone's clock, an hour ahead: the snooze ends ten minutes from its now, as on the computer.
+        read(frame + timed + noProfiles + awake + tail).byClock(8660).list!!.let {
+            assertEquals(9260L, it.mark("w2")!!.until)
+            assertEquals(8600L, it.mark("w2")!!.at)
+        }
+        // A computer of 0.28 stops at the flag; one of 0.25 before it: no list, the rest as it was.
+        assertNull(read(frame + timed + noProfiles + awake).list)
+        assertNull(read(frame + timed + noProfiles).list)
+        // Cut anywhere in the tail, or rubbish in it: no list, and the Sidebar is read all the same.
+        val whole = frame + timed + noProfiles + awake + tail
+        for (end in listOf(6, 20, 40, 90, tail.size - 10)) {
+            val cut = read(whole.copyOf(whole.size - end))
+            assertEquals(listOf(1, 2), cut.ordered)
+        }
+        val rubbish = Writer().apply { int(0); int(1); int(5); string("w") }.data()
+        assertNull(read(frame + timed + noProfiles + awake + rubbish).list)
+    }
+
+    /** The bell's list as `moonship list notifications` writes it (notifications.rs `json`), and the request's words. */
+    @Test fun theBellsListIsReadEntryByEntryAndAskedInTheListsWords() {
+        assertArrayEquals(Writer().apply { tag(130, 3); blob("snooze".encodeToByteArray()); blob("w2".encodeToByteArray()); blob("+3600".encodeToByteArray()) }.frame(),
+            Request.list("snooze", "w2", "+3600").frame)
+        val text = """{"version":1,"unread":2,"revision":31,"notifications":[
+            {"number":9,"kind":"asks","title":"Asks you","body":"Allow cargo bench?","workspace":"w2","terminal":4,"link":"","about":"","at":1797000000,"read":false},
+            {"number":8,"kind":"checks","title":"Checks failed","body":"lint","workspace":"","terminal":0,"link":"javascript:alert(1)","about":"From Terminal 3","at":1796999000,"read":true},
+            {"number":"seven","kind":"done","title":"Rubbish"},
+            {"number":6,"kind":"later","title":"   "},
+            {"number":5,"kind":"something new","title":"A kind of a later version","terminal":-2,"extra":{"x":1}},
+            "not an entry"]}"""
+        val notices = Notices.of(text)!!
+        assertEquals(2 to 31L, notices.unread to notices.revision)
+        assertEquals(listOf(9L, 8L, 5L), notices.list.map { it.number })
+        assertEquals("", notices.list[1].link)
+        assertEquals(0, notices.list[2].terminal)
+        assertEquals("something new", notices.list[2].kind)
+        for (rubbish in listOf("", "[]", "{}", """{"version":2,"notifications":[]}""", """{"version":1}""", "{\"version\":1,")) {
+            assertNull(rubbish, Notices.of(rubbish))
+        }
+    }
+
     @Test fun profilesAndAPlanAreAskedInTheComputersWords() {
         // `profiles` with its words as `open` has them, none to only read.
         assertArrayEquals(Writer().apply { tag(62); int(0) }.frame(), Request.profiles().frame)
