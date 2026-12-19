@@ -229,11 +229,11 @@ pub(crate) fn identity(folder: &Path) -> super::settings::Identity {
     let limit = Duration::from_secs(8);
     let first = git(folder, &["rev-list", "--max-parents=0", "-n", "1", "HEAD"], limit).unwrap_or_default().trim().to_owned();
     let remote = git(folder, &["config", "--get", "remote.origin.url"], limit).map(|url| super::address::without_credentials(url.trim())).unwrap_or_default();
-    let inode = folder.join(".git").symlink_metadata().map_or(0, |meta| meta.ino());
+    let (device, inode) = folder.join(".git").symlink_metadata().map_or((0, 0), |meta| (meta.dev(), meta.ino()));
     let tips = git(folder, &["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads"], limit)
         .map(|refs| crate::sys::sha256(refs.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect())
         .unwrap_or_default();
-    super::settings::Identity { first, remote, inode, tips }
+    super::settings::Identity { first, remote, device, inode, tips }
 }
 
 /// Where a project whose folder moved may be now.
@@ -286,8 +286,9 @@ fn same(known: &super::settings::Identity, found: &Path) -> Option<bool> {
     if here.remote != known.remote {
         return None;
     }
-    // A move keeps the Git folder; a copy is another, as a backup is.
-    let moved = known.inode != 0 && here.inode == known.inode;
+    // A move keeps the Git folder; a copy is another, as a backup is. A
+    // copy of a whole disk keeps the numbers, but is on another disk.
+    let moved = known.inode != 0 && here.inode == known.inode && here.device == known.device;
     // Without an origin, the branches where they were, or the move itself.
     if known.remote.is_empty() && !moved && (known.tips.is_empty() || here.tips != known.tips) {
         return None;
@@ -363,7 +364,7 @@ fn difference(known: &super::settings::Identity, to: &Path) -> Option<String> {
         return Some(format!("Its origin is {}; the project’s was {}.", shown(&here.remote), shown(&known.remote)));
     }
     // A move keeps Git's folder; a copy, or a move to another disk, not.
-    if known.inode != 0 && here.inode != known.inode {
+    if known.inode != 0 && (here.inode != known.inode || here.device != known.device) {
         return Some("It is a copy of the project’s repository, not the folder that moved: Git’s own folder in it is another one. A move to another disk makes it so too.".into());
     }
     if known.remote.is_empty() && known.inode == 0 && (known.tips.is_empty() || here.tips != known.tips) {

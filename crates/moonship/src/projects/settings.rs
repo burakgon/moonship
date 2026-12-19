@@ -70,10 +70,12 @@ pub struct Project {
     pub variables: Vec<(String, String)>,
     pub cleanup: Rule,
     /// The repository's first commit and its address, by which a project
-    /// whose folder moved is found again; its Git folder on the disk, which
-    /// a move keeps and a copy does not; where its branches were.
+    /// whose folder moved is found again; its Git folder on the disk, by
+    /// the disk and its number there, which a move keeps and a copy does
+    /// not; where its branches were.
     pub first: String,
     pub remote: String,
+    pub device: u64,
     pub inode: u64,
     pub tips: String,
     /// The names its workspaces' folder had where the project was before
@@ -200,6 +202,7 @@ impl Store {
                 cleanup: rule_of(p.get("cleanup"), text),
                 first: string(p, "first"),
                 remote: string(p, "remote"),
+                device: p.get("device").filter(|v| matches!(v.kind, Kind::Number)).and_then(|v| text[v.start..v.end].parse().ok()).unwrap_or(0),
                 inode: p.get("inode").filter(|v| matches!(v.kind, Kind::Number)).and_then(|v| text[v.start..v.end].parse().ok()).unwrap_or(0),
                 tips: string(p, "tips"),
                 formerly: match p.get("formerly").map(|v| &v.kind) {
@@ -226,8 +229,8 @@ impl Store {
                 let variables = p.variables.iter().map(|(name, value)| format!("[{},{}]", quoted(name), quoted(value))).collect::<Vec<_>>().join(",");
                 let formerly = p.formerly.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
                 format!(
-                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"inode":{},"tips":{},"formerly":[{formerly}]}}"#,
-                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.inode, quoted(&p.tips)
+                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"device":{},"inode":{},"tips":{},"formerly":[{formerly}]}}"#,
+                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote), p.device, p.inode, quoted(&p.tips)
                 )
             })
             .collect();
@@ -678,6 +681,7 @@ pub fn formerly(root: &str) -> Vec<String> {
 pub struct Identity {
     pub first: String,
     pub remote: String,
+    pub device: u64,
     pub inode: u64,
     pub tips: String,
 }
@@ -685,7 +689,7 @@ pub struct Identity {
 /// Notes what tells the repository at `root` from another, by which it is
 /// found again where its folder moved: only where it changed.
 pub fn note_identity(root: &str, identity: &Identity) {
-    let known = |p: &Project| p.first == identity.first && p.remote == identity.remote && p.inode == identity.inode && p.tips == identity.tips;
+    let known = |p: &Project| p.first == identity.first && p.remote == identity.remote && p.device == identity.device && p.inode == identity.inode && p.tips == identity.tips;
     if load().projects.get(root).is_some_and(known) {
         return;
     }
@@ -693,6 +697,7 @@ pub fn note_identity(root: &str, identity: &Identity) {
         let project = store.projects.entry(root.to_owned()).or_default();
         identity.first.clone_into(&mut project.first);
         identity.remote.clone_into(&mut project.remote);
+        project.device = identity.device;
         project.inode = identity.inode;
         identity.tips.clone_into(&mut project.tips);
         Ok(())
@@ -701,7 +706,7 @@ pub fn note_identity(root: &str, identity: &Identity) {
 
 /// What was noted of the repository of the project at `root`.
 pub fn identity_of(store: &Store, root: &str) -> Identity {
-    store.projects.get(root).map(|p| Identity { first: p.first.clone(), remote: p.remote.clone(), inode: p.inode, tips: p.tips.clone() }).unwrap_or_default()
+    store.projects.get(root).map(|p| Identity { first: p.first.clone(), remote: p.remote.clone(), device: p.device, inode: p.inode, tips: p.tips.clone() }).unwrap_or_default()
 }
 
 /// What the list tells of each project that has a name, a colour or a
