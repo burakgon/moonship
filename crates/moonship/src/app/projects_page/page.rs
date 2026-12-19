@@ -2140,8 +2140,6 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
     }
 }
 
-/// What dims the window under the page, as under the Agents page.
-
 /// A project's tile as the Sidebar draws it: its colour faint under its
 /// letters; All Projects' and Add Project's plain.
 fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str, theme: &Theme) {
