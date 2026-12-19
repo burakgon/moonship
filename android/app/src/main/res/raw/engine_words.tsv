@@ -299,3 +299,9 @@ arguments are options, as --chrome: %s would be said to the agent on every start
 A chat with %s takes no arguments: open it in a Terminal to use them.	%s ile sohbet argüman almaz: kullanmak için Terminalde açın.
 A chat is told an effort only with a model: choose a model too.	Sohbete çaba yalnızca modelle birlikte söylenir: bir model de seçin.
 There is no profile called %s on this computer.	Bu bilgisayarda %s adında bir profil yok.
+%s reached its 5-hour limit	%s 5 saatlik sınırına ulaştı
+%s reached its weekly limit	%s haftalık sınırına ulaştı
+%s reached its weekly Opus limit	%s haftalık Opus sınırına ulaştı
+%s reached its weekly Sonnet limit	%s haftalık Sonnet sınırına ulaştı
+%s reached its monthly limit	%s aylık sınırına ulaştı
+%s reached its usage limit	%s kullanım sınırına ulaştı

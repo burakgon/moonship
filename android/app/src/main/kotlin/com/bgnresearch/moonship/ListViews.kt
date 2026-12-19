@@ -234,6 +234,8 @@ private fun NoticeRow(host: Computer, notice: Notice, named: Boolean, press: () 
     val (glyph, tint) = when (notice.kind) {
         "asks" -> G.CircleQuestionMark to ink.warning
         "failed" -> G.CircleExclamationPoint to ink.danger
+        // A plan's stop (0.29): the clock, never a failure's mark.
+        "limit" -> G.Clock3 to ink.warning
         "checks" -> G.GitBranch to ink.muted
         "tasks" -> G.Clock3 to ink.muted
         else -> G.CircleCheck to ink.good
