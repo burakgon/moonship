@@ -53,7 +53,6 @@ class Preferences(context: Context) {
     /** The list said once that a row can be swiped away (0.31). */
     var swipeTold by mutableStateOf(file.getBoolean("swipeTold", false))
         private set
-        private set
     /** The list leaves out workspaces where no agent is. */
     var hideEmpty by mutableStateOf(file.getBoolean("hideEmpty", false))
         private set
