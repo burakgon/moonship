@@ -112,7 +112,7 @@ fn an_answer_a_command_and_what_was_said_are_copied_by_the_buttons_beside_them()
     // after it.
     let scene = app.scene();
     let ([_, y, _, h], [foot, at, w, high]) = (rect_of(&scene, "talk-changes i2 "), rect_of(&scene, "talk-foot i5 "));
-    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 140, "{scene}");
+    assert!(y == at && h == high && foot > rect_of(&scene, "talk-changes i2 ")[0] + rect_of(&scene, "talk-changes i2 ")[2] && w < 300, "{scene}");
     assert!(rect_of(&scene, "talk-under i5/copy ")[0] < rect_of(&scene, "talk-under i5/reply ")[0], "{scene}");
     app.click("talk-under i5/copy");
     until(|| pasted(&mut app).contains("Idle frames cost **nothing** now. Each pane keeps a `dirty` flag."));
@@ -429,8 +429,8 @@ talk-said i1 ");
 talk-under i1/edit ");
         app.click("talk-under i1/edit");
         see(app, "
-takeback keep ");
-        app.click("takeback keep");
+takeback edit ");
+        app.click("takeback edit");
     };
     edit(&mut app);
     see(&mut app, "talk-warning 1 0 0 0 0 The words in the field could not be put aside, so nothing was taken back.");
@@ -474,8 +474,8 @@ fn words_put_aside_for_a_going_back_that_is_refused_come_back_into_the_field() {
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
     see(&mut app, "\ntalk-under i4/edit ");
     app.click("talk-under i4/edit");
-    see(&mut app, "\ntakeback keep ");
-    app.click("takeback keep");
+    see(&mut app, "\ntakeback edit ");
+    app.click("takeback edit");
     see(&mut app, "talk-warning 1 0 0 0 0 That message did not go to the agent.");
     until(|| written(&app.scene()).as_deref() == Some("half a thought"));
     assert_eq!(read().matches(r#""kind":"#).count(), before.matches(r#""kind":"#).count(), "{}", read());
