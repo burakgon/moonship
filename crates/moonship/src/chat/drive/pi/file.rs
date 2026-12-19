@@ -312,8 +312,11 @@ pub fn sentence(said: &str, provider: Option<&str>) -> String {
     let answer = end.and_then(|end| J::parse(&said[at..=end]));
     let words = match &answer {
         Some(answer) => message_in(answer).map(str::to_owned),
-        // Cut short: its message, where it is whole.
-        None => said[at..].split_once(r#""message":""#).and_then(|(_, rest)| rest.split_once('"')).map(|(words, _)| words.replace("\\n", " ")),
+        // Cut short: its message, as far as it came.
+        None => said[at..].split_once(r#""message":""#).map(|(_, rest)| {
+            let end = rest.char_indices().find(|(i, c)| *c == '"' && !rest[..*i].ends_with('\\')).map_or(rest.len(), |(i, _)| i);
+            rest[..end].replace("\\n", " ").replace("\\\"", "\"")
+        }),
     };
     let Some(words) = words.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty()) else {
         // No sentence in it: what came before it, or that it was refused.
