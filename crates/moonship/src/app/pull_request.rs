@@ -280,7 +280,7 @@ impl PullRequest {
         }
         let Some(writer) = self.writer.clone() else { return };
         self.says = None;
-        self.writing = Writing::start(view, self.connection.clone(), self.id.clone(), Kind::Pull, &writer, Vec::new());
+        self.writing = Writing::start(view, self.connection.clone(), self.id.clone(), Kind::Pull, &writer, Vec::new(), String::new());
         if self.writing.is_none() {
             self.says = Some("This computer has no room for another task right now.".into());
         }

@@ -202,6 +202,9 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         Some(main) => format!(r#"{},"defaultBranch":{},"onDefault":{}}}"#, body.strip_suffix('}').unwrap_or(&body), quoted(&main), main == p.branch),
         None => body,
     };
+    // How many entries Git's stash has, for "Show stashes", where it has any.
+    let stashes = if git { ship::steps::stashes(folder).map(|list| list.len()).unwrap_or(0) } else { 0 };
+    let body = if stashes > 0 { format!(r#"{},"stashes":{stashes}}}"#, body.strip_suffix('}').unwrap_or(&body)) } else { body };
     // Since 0.29, at the end: the repository's own settings that run
     // programs: to allow, or, where a person allowed them, to stop.
     match ship::programs(folder).ok().filter(|programs| git && !programs.listed.is_empty()) {

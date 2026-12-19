@@ -43,13 +43,19 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
     let folder = super::saved_folder(&mut core, id)?;
     match (*command, rest) {
         ("write", [kind @ ("commit" | "pr"), profile, files @ ..]) => {
+            // Since 0.31: how the person wants it written, from Settings ›
+            // Git and Pull Requests, before the files.
+            let (how, files) = match files {
+                ["--how", how, rest @ ..] if *kind == "commit" => (*how, rest),
+                rest => ("", rest),
+            };
             let files = match files {
                 [] => &[][..],
                 ["--", files @ ..] if *kind == "commit" => files,
                 _ => return Err(super::UNKNOWN.into()),
             };
             let ask = if *kind == "commit" { super::writer::Ask::Commit(files) } else { super::writer::Ask::Pull };
-            super::writer::run(id, &folder, profile, ask)
+            super::writer::run(id, &folder, profile, ask, how)
         }
         ("write-stop", []) => Ok(super::writer::stop(id)),
         ("pull-watch", [on @ ("on" | "off")]) => {

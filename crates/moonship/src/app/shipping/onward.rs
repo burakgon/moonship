@@ -425,3 +425,78 @@ pub fn refusal_words(state: &State, said: &str, message: Option<&str>, files: &[
     }
     words
 }
+
+/// One entry of Git's stash, as its menu lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stash {
+    pub hash: String,
+    pub message: String,
+    pub time: u64,
+}
+
+/// A step of 0.31 that its computer does at once, and says what came of it.
+/// An older computer does not know it, and it is told so.
+pub fn step(connection: &Connection, id: &str, args: &[&str]) -> Done {
+    match request(connection, args) {
+        Ok(body) => said(connection, id, &body),
+        Err(reason) if reason == projects::UNKNOWN => Done::Failed(super::OLDER_STEP.into()),
+        Err(reason) => failed(connection, id, reason),
+    }
+}
+
+/// Files into the index, or out of it: the message being written stays.
+pub fn stage(connection: &Connection, id: &str, verb: &str, paths: &[String]) -> Done {
+    let all = paths.is_empty();
+    let mut args = vec![if all { if verb == "stage" { "stage-all" } else { "unstage-all" } } else { verb }, id];
+    if !all {
+        args.push("--");
+        args.extend(paths.iter().map(String::as_str));
+    }
+    match request(connection, &args) {
+        Ok(_) => match made(connection, id) {
+            Done::Made(state) => Done::Staged(state),
+            done => done,
+        },
+        Err(reason) if reason == projects::UNKNOWN => Done::Failed(super::OLDER_STEP.into()),
+        Err(reason) => failed(connection, id, reason),
+    }
+}
+
+/// The stash's entries.
+pub fn stashes(connection: &Connection, id: &str) -> Done {
+    let body = match request(connection, &["stashes", id]) {
+        Ok(body) => body,
+        Err(reason) if reason == projects::UNKNOWN => return Done::Failed(super::OLDER_STEP.into()),
+        Err(reason) => return Done::Failed(reason),
+    };
+    let list = read(&body).and_then(|root| {
+        array(&root, "stashes")?
+            .iter()
+            .map(|entry| {
+                let hash = text(entry, "hash")?;
+                let time = entry.get("time").and_then(|value| body.get(value.start..value.end)?.parse().ok()).unwrap_or(0);
+                Some(Stash { hash, message: text(entry, "message")?, time })
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    list.map_or_else(|| Done::Failed(UPDATE.into()), Done::Stashes)
+}
+
+/// More of the branch's commits, after the `skip` the panel holds.
+pub fn log(connection: &Connection, id: &str, skip: usize, base: &str) -> Done {
+    let (skip, count) = (skip.to_string(), "30".to_owned());
+    let mut args = vec!["log", id, &skip, &count];
+    if !base.is_empty() {
+        args.push(base);
+    }
+    let body = match request(connection, &args) {
+        Ok(body) => body,
+        Err(reason) if reason == projects::UNKNOWN => return Done::Failed(super::OLDER_STEP.into()),
+        Err(reason) => return Done::Failed(reason),
+    };
+    let parsed = read(&body).and_then(|root| {
+        let list = array(&root, "commits")?.iter().map(|value| super::state::Commit::read(&body, value)).collect::<Option<Vec<_>>>()?;
+        Some((list, flag(&body, &root, "more").unwrap_or(false)))
+    });
+    parsed.map_or_else(|| Done::Failed(UPDATE.into()), |(list, more)| Done::Commits(list, more))
+}

@@ -114,12 +114,16 @@ pub fn parse(body: &str, kind: Kind) -> Option<Written> {
 impl Writing {
     /// Asks the profile's agent to write, for the files named or, with none,
     /// what is staged. None where no worker could start.
-    pub fn start(view: View, connection: Connection, id: String, kind: Kind, writer: &Writer, files: Vec<String>) -> Option<Self> {
+    pub fn start(view: View, connection: Connection, id: String, kind: Kind, writer: &Writer, files: Vec<String>, how: String) -> Option<Self> {
         let (tx, answer) = mpsc::channel();
         let (asked, of, profile, waker) = (connection.clone(), id.clone(), writer.profile.clone(), view.waker());
         let work = move || {
             let word = if kind == Kind::Commit { "commit" } else { "pr" };
             let mut args = vec!["write", &of, word, &profile];
+            // Since 0.31: an older computer does not know it, and says so.
+            if kind == Kind::Commit && !how.is_empty() {
+                args.extend(["--how", &how]);
+            }
             if kind == Kind::Commit && !files.is_empty() {
                 args.push("--");
                 args.extend(files.iter().map(String::as_str));

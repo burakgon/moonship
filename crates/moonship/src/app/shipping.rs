@@ -2,6 +2,7 @@
 //! its branch got, and one button that names the next step. Each workspace
 //! keeps what was read and what was typed for it as long as the window is
 //! open, so that coming back to one shows it at once.
+pub mod choices;
 mod clock;
 mod form;
 mod onward;
@@ -19,7 +20,8 @@ use form::Form;
 use scene::{Action, Scene, capital};
 use crate::app::projects::{array as projects_array, read as projects_read};
 pub use scene::Look as Seeing;
-pub use state::{Pull, Step, age};
+pub use state::{Commit, Pull, Step, age};
+pub use onward::Stash;
 use state::{Checks, Place, Plan, Preview, Seen, Standing, State};
 use onward::{Branches, Fetched};
 pub use switch::{Switcher, Switched};
@@ -45,6 +47,10 @@ pub struct Front {
     pub pulse: Pulse,
     pub panel: bool,
     pub active: bool,
+    /// Since 0.31, from the settings: what a branch the panel makes starts
+    /// with, and what happens on the default branch.
+    pub prefix: String,
+    pub on_default: choices::OnDefault,
 }
 
 struct Answer {
@@ -79,6 +85,16 @@ enum Doing {
     /// The repository's own settings that run programs are allowed.
     Allow,
     Disallow,
+    /// Since 0.31: a file goes into the index or out of it; the stash; a
+    /// commit's menu; a repository's beginning; more commits.
+    Stage,
+    Stash,
+    Revert,
+    Pick,
+    Checkout,
+    Init,
+    Publish,
+    Paging,
 }
 
 impl Doing {
@@ -102,6 +118,14 @@ impl Doing {
             Self::Reading => "Reading…",
             Self::Allow => "Allowing…",
             Self::Disallow => "Stopping…",
+            Self::Stage => "Staging…",
+            Self::Stash => "Stashing…",
+            Self::Revert => "Reverting…",
+            Self::Pick => "Cherry-picking…",
+            Self::Checkout => "Checking out…",
+            Self::Init => "Making the repository…",
+            Self::Publish => "Publishing…",
+            Self::Paging => "Reading commits…",
         }
     }
 }
@@ -122,6 +146,12 @@ enum Done {
     Branches(Branches),
     /// A question, with the key of what it shows.
     Ask(Box<Asking>),
+    /// Since 0.31: the index changed, and the message being written stays.
+    Staged(Option<Box<State>>),
+    /// The stash's entries, for its menu.
+    Stashes(Vec<onward::Stash>),
+    /// More commits of the branch, and whether there are more still.
+    Commits(Vec<state::Commit>, bool),
 }
 
 /// What a discard kept, as long as it can be brought back from here.
@@ -209,6 +239,37 @@ struct Work {
     question: Option<Asking>,
     /// The branches read for a switch, for the window to show.
     branches: Option<Branches>,
+    /// Since 0.31: commits read with Show more, after those of the answer,
+    /// and whether there are more still (none: as the answer says).
+    paged: Vec<state::Commit>,
+    paged_more: Option<bool>,
+    /// "Make a branch first" as the person left it; none: as the settings
+    /// say.
+    branch_first: Option<bool>,
+    /// The message is being written for a commit that goes once it is, and
+    /// it was written: the commit goes at the next look.
+    commit_written: bool,
+    commit_go: bool,
+    /// The commit that waits for its message is pushed too.
+    commit_push: bool,
+    /// The repository's own programs, by their fingerprint, allowed at the
+    /// press of a commit: allowed first, in the commit's step.
+    allowing: Option<String>,
+    /// What the settings say of new branches and of the default branch.
+    prefix: String,
+    on_default: choices::OnDefault,
+    /// The stash's entries, read for "Show stashes".
+    stashes: Option<Vec<onward::Stash>>,
+    /// "Commit, push and open pull request…": the form of a pull request
+    /// opens once the commit and the push are done.
+    open_after: bool,
+    opening: bool,
+    /// The folder it is in, for a name on GitHub.
+    folder: String,
+    /// A commit to cherry-pick, while the branches it can go onto are read;
+    /// then those branches, for the window's menu.
+    picking: Option<(String, String)>,
+    onto: Option<(String, String, Vec<String>)>,
 }
 
 impl Work {
@@ -251,7 +312,92 @@ impl Work {
             fetch_missed: 0,
             question: None,
             branches: None,
+            paged: Vec::new(),
+            paged_more: None,
+            branch_first: None,
+            commit_written: false,
+            commit_go: false,
+            commit_push: false,
+            allowing: None,
+            prefix: front.prefix.clone(),
+            on_default: front.on_default,
+            stashes: None,
+            open_after: false,
+            opening: false,
+            folder: front.folder.clone(),
+            picking: None,
+            onto: None,
         }
+    }
+
+    /// The commits the panel lists: the branch's own, or the newest of
+    /// what is checked out, and those Show more brought.
+    fn commits_shown(&self) -> Vec<state::Commit> {
+        let Some(state) = &self.state else { return Vec::new() };
+        let own = state.commits.as_ref().map(|own| own.list.as_slice()).filter(|list| !list.is_empty()).unwrap_or(&state.recent);
+        own.iter().chain(&self.paged).cloned().collect()
+    }
+
+    /// Whether Show more has more to bring.
+    fn more_left(&self) -> bool {
+        let Some(state) = &self.state else { return false };
+        self.paged_more.unwrap_or_else(|| state.commits.as_ref().is_some_and(|own| own.more) || state.commits.as_ref().is_none_or(|own| own.list.is_empty()) && state.recent.len() >= 20)
+    }
+
+    /// The step on the panel's one blue button: the computer's, or with
+    /// nowhere to push and nothing to commit, publishing.
+    fn primary(&self) -> Option<Step> {
+        let state = self.state.as_ref()?;
+        match state.next {
+            Some(step) => Some(step),
+            None if state.git && state.remoteless && state.files.is_empty() && state.paused.is_none() && !state.branch.is_empty() && !state.head.is_empty() => Some(Step::Publish),
+            None => None,
+        }
+    }
+
+    /// Whether the next commit goes on a branch of its own, on the default
+    /// branch: as the person left the tick, else on in a workspace and as
+    /// the settings say in a project's own folder.
+    fn branch_first(&self) -> bool {
+        self.branch_first.unwrap_or(self.leaves || self.on_default == choices::OnDefault::Branch)
+    }
+
+    /// The name of the branch "Make a branch first" makes: the settings'
+    /// beginning and the message's first words, or the first staged file's.
+    fn new_branch(&self, state: &State) -> String {
+        let message = self.form.as_ref().map(|form| form.text.field.value.clone()).unwrap_or_default();
+        let from_file = || state.files.iter().find(|row| row.staged).and_then(|row| row.path.rsplit('/').next()).map(|name| name.split('.').next().unwrap_or(name).to_owned()).unwrap_or_default();
+        let words = if message.trim().is_empty() { from_file() } else { message.lines().next().unwrap_or_default().to_owned() };
+        let mut slug = String::new();
+        for word in words.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).take(6) {
+            if slug.len() + word.len() > 40 {
+                break;
+            }
+            if !slug.is_empty() {
+                slug.push('-');
+            }
+            slug.push_str(&word.to_ascii_lowercase());
+        }
+        if slug.is_empty() {
+            slug.push_str("changes");
+        }
+        format!("{}{slug}", self.prefix)
+    }
+
+    /// A name for the repository on GitHub: its folder's, as GitHub takes
+    /// names.
+    fn folder_name(&self) -> String {
+        let last = self.folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+        let name: String = last.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '-' }).collect();
+        let name = name.trim_matches(['-', '.']).to_owned();
+        if name.is_empty() { "repository".into() } else { name }
+    }
+
+    /// The repository on GitHub, where its commits can be opened.
+    fn web(&self) -> Option<String> {
+        let repo = &self.state.as_ref()?.repo;
+        let fine = repo.split('/').count() == 2 && repo.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b));
+        fine.then(|| format!("https://github.com/{repo}"))
     }
 
     fn is(&self, front: &Front) -> bool {
@@ -317,8 +463,13 @@ impl Work {
             state.next = None;
         }
         // Nothing to commit any more: the form has nothing to offer.
-        if state.files.is_empty() && self.doing().is_none() {
+        if state.files.is_empty() && self.doing().is_none() && !self.form.as_ref().is_some_and(|form| form.amend) {
             self.put_away();
+        }
+        // The message is always open where there is something to commit
+        // (0.31), but not while Git waits in the middle of something.
+        if !state.files.is_empty() && state.paused.is_none() && self.form.is_none() && !self.older {
+            self.form = Some(Form::open(&state.files, self.draft.take()));
         }
         self.state = Some(state);
     }
@@ -327,7 +478,10 @@ impl Work {
     fn put_away(&mut self) {
         if let Some(form) = self.form.take() {
             self.draft = form.draft();
-            self.job = None;
+            // A step of another kind on its way is not the form's to end.
+            if matches!(self.doing(), None | Some(Doing::Commit | Doing::Amend | Doing::Push)) {
+                self.job = None;
+            }
         }
     }
 
@@ -590,6 +744,15 @@ impl Work {
             }
             Done::Branches(branches) => self.branches = Some(branches),
             Done::Ask(asking) => self.question = Some(*asking),
+            Done::Staged(state) => match state {
+                Some(state) => self.take(Look::Here, Ok(Answer { state: *state, older: false })),
+                None => self.clock.again(Look::Here),
+            },
+            Done::Stashes(list) => self.stashes = Some(list),
+            Done::Commits(list, more) => {
+                self.paged.extend(list);
+                self.paged_more = Some(more);
+            }
             Done::Failed(reason) => {
                 self.plan = None;
                 self.fail(reason);
@@ -617,6 +780,14 @@ impl Work {
         if matches!(what, Some(Doing::Push | Doing::Replace | Doing::Commit | Doing::Switch)) {
             self.clock.again(Look::There);
         }
+        // Another branch, or a commit made: the commits read with Show more
+        // are read again with the next.
+        if matches!(what, Some(Doing::Commit | Doing::Amend | Doing::Switch | Doing::Revert | Doing::Checkout | Doing::Pull | Doing::Update | Doing::Pick)) {
+            (self.paged, self.paged_more) = (Vec::new(), None);
+        }
+        if what == Some(Doing::Commit) && std::mem::take(&mut self.open_after) {
+            self.opening = true;
+        }
     }
 
     fn checks_run(&self) -> bool {
@@ -630,6 +801,40 @@ impl Work {
 }
 
 const UPDATE: &str = "Update Moonship on this computer to see its changes.";
+
+/// The repository's own programs in plain words, each with when Git runs
+/// it, and Git's own keys in the block under them: the question of
+/// Details… on the banner, whose yes allows them.
+fn details(work: &Work, programs: &state::Programs) -> Asking {
+    let mut lines = vec![(false, "These programs come with the repository. Git runs them at the moments below. Moonship runs none of them until you allow them for this project; reading your changes never needs them.".to_owned())];
+    for program in &programs.list {
+        let (what, when) = scene::plain(program);
+        let was = match &program.was {
+            Some(was) if was.is_empty() => " New since you allowed them.",
+            Some(_) => " Changed since you allowed them.",
+            None => "",
+        };
+        lines.push((false, format!("{what}. {when}{was}")));
+    }
+    for gone in &programs.gone {
+        lines.push((false, format!("No longer set: {}.", visible(gone))));
+    }
+    lines.push((false, "What you pull can change them. Moonship asks again when they change.".into()));
+    let block = programs.list.iter().map(|program| if program.hook { format!("hook {}", program.key) } else { format!("{} = {}", program.key, program.value) }).collect();
+    Asking {
+        connection: work.connection.clone(),
+        id: work.id.clone(),
+        what: Asked::Allow { hash: programs.hash.clone() },
+        title: "Git hooks and helpers of this project".into(),
+        lines,
+        block,
+        accept: "Allow for this project".into(),
+        check: None,
+        key: String::new(),
+    }
+}
+/// What an older computer's answer to a step of 0.31 is shown as.
+const OLDER_STEP: &str = "Update Moonship on that computer to do this here.";
 
 fn ask(connection: &Connection, id: &str, look: Look) -> Result<State, String> {
     let args = ["ship", id, "--refresh"];
@@ -658,7 +863,7 @@ fn made(connection: &Connection, id: &str) -> Done {
 /// is when an agent stages a file. Files that are named do not depend on
 /// that: they are asked for once more if only the index moved.
 #[allow(clippy::too_many_arguments)]
-fn commit(connection: &Connection, id: &str, key: Option<String>, place: &(String, String), message: &str, files: &[String], amend: bool, push_too: bool) -> Done {
+fn commit(connection: &Connection, id: &str, key: Option<String>, place: &(String, String), message: &str, files: &[String], amend: bool, push_too: bool, branch: Option<&str>) -> Done {
     let verb = if amend { "amend" } else { "commit" };
     let confirm = |key: &str| {
         let mut args = vec![verb, id, key, message];
@@ -666,8 +871,12 @@ fn commit(connection: &Connection, id: &str, key: Option<String>, place: &(Strin
         if !files.is_empty() || amend {
             args.push("--");
             args.extend(files.iter().map(String::as_str));
+        } else if let Some(branch) = branch {
+            // Since 0.31: on a branch made first. An older computer does
+            // not know it, and says so: nothing is committed then.
+            args.extend(["--branch", branch]);
         }
-        request(connection, &args)
+        request(connection, &args).map_err(|reason| if reason == projects::UNKNOWN { OLDER_STEP.into() } else { reason })
     };
     let then = |connection: &Connection| {
         if !push_too {
@@ -729,8 +938,9 @@ pub enum Outcome {
     /// The card for a pull request.
     Open,
     Delete,
-    /// Under the button: the other steps, with what each is called.
-    Menu(Vec<(Step, String)>, Rect),
+    /// Under the button: the other steps, with what each is called and
+    /// what it says dim beside that; none is a rule between groups.
+    Menu(Vec<Option<(Step, String, String)>>, Rect),
     /// On a file, and whether that is gone.
     About(String, bool),
     /// The ways to settle a file in conflict, under the button of its row.
@@ -745,8 +955,11 @@ pub enum Outcome {
     Ask(Asking),
     /// Words for the agent of the workspace.
     Hand(String),
-    /// A file of its computer, shown where this computer shows files.
-    Reveal(String),
+    /// Since 0.31: a changed file itself, opened; the menu of the Changes
+    /// group; a commit's menu with the repository's address on GitHub.
+    OpenFile(String),
+    Group(Rect),
+    Commit(state::Commit, Option<String>, Rect),
 }
 
 /// A row of the list of what a diff can be of.
@@ -792,6 +1005,42 @@ pub enum Asked {
     Switch { to: String, new: bool },
     /// One file of a conflict: `ours`, `theirs`, `keep` or `delete`.
     Settle { path: String, how: &'static str },
+    /// Since 0.31. A commit runs the repository's own programs, allowed by
+    /// their fingerprint at the press: and pushed, and the pull request's
+    /// form opened after, where it was asked so.
+    AllowCommit { hash: String, push: bool, open: bool },
+    /// The repository's own programs, in plain words: Allow.
+    Allow { hash: String },
+    /// What a hook printed when it stopped the commit: the agent is asked.
+    Output,
+    Revert { hash: String },
+    Checkout { hash: String },
+    Pick { hash: String, branch: String },
+    Stash { message: String },
+    DropStash { hash: String },
+    /// A repository on GitHub, private where the box is ticked.
+    Publish { name: String },
+    Init,
+}
+
+/// What a menu of the panel's was chosen for (0.31): a commit's menu, a
+/// file's, the stash's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Revert { hash: String, subject: String },
+    /// Onto which branch: the branches are read first.
+    ChooseOnto { hash: String, subject: String },
+    Onto { hash: String, subject: String, branch: String },
+    CheckOut { hash: String, subject: String },
+    /// The commit's changes, as a diff.
+    Show { key: [u8; 32], subject: String },
+    /// The agent of the workspace explains it.
+    Explain { hash: String, subject: String },
+    Stage(Vec<String>),
+    Unstage(Vec<String>),
+    Stash,
+    Apply { hash: String, message: String },
+    Drop { hash: String, message: String },
 }
 
 /// What the strip says of a workspace whose panel is closed.
@@ -841,6 +1090,16 @@ impl Shipping {
             changed |= work.poll(now) && at == 0;
         }
         // The branches came: the list to switch to opens with them.
+        // Branches read for a cherry-pick: a menu of them, not the switch.
+        if let Some(work) = self.works.first_mut().filter(|_| self.front)
+            && work.picking.is_some()
+            && let Some(branches) = work.branches.take()
+        {
+            let (hash, subject) = work.picking.take().unwrap_or_default();
+            let names: Vec<String> = branches.local.into_iter().filter(|name| *name != branches.current).collect();
+            work.onto = Some((hash, subject, names));
+            changed = true;
+        }
         if let Some(work) = self.works.first_mut().filter(|_| self.front)
             && let Some(branches) = work.branches.take()
         {
@@ -1063,8 +1322,11 @@ impl Shipping {
     /// what is staged.
     pub fn to_write(&self) -> Option<(Connection, String, Vec<String>)> {
         let work = self.work()?;
-        let (form, state) = (work.form.as_ref()?, work.state.as_ref()?);
-        Some((work.connection.clone(), work.id.clone(), form.named(&state.files)))
+        let form = work.form.as_ref()?;
+        // What is staged, exactly as it is staged: no file named. An amend
+        // names its files.
+        let files = if form.amend { form.named(&work.state.as_ref()?.files) } else { Vec::new() };
+        Some((work.connection.clone(), work.id.clone(), files))
     }
 
     /// Why the agent has nothing to write about yet, if so.
@@ -1072,7 +1334,7 @@ impl Shipping {
         let work = self.work()?;
         let (form, state) = (work.form.as_ref()?, work.state.as_ref()?);
         if form.count(&state.files) == 0 {
-            Some("Choose the files it is to tell of.")
+            Some("Stage the files it is to tell of.")
         } else if !form.text.field.value.trim().is_empty() {
             Some("Empty the message to have it written anew.")
         } else {
@@ -1094,8 +1356,14 @@ impl Shipping {
             Ok(message) => {
                 form.text = Editor::commit(message);
                 form.edited();
+                // A commit pressed with the message left empty goes now:
+                // `tend` takes it, with the window at hand.
+                work.commit_go = std::mem::take(&mut work.commit_written);
             }
-            Err(reason) => form.problem = Some(reason),
+            Err(reason) => {
+                form.problem = Some(reason);
+                work.commit_written = false;
+            }
         }
     }
 
@@ -1214,19 +1482,61 @@ impl Shipping {
             key: String::new(),
         };
         match step {
-            Step::Commit | Step::CommitPush | Step::Amend => {
-                if work.form.is_some() {
+            // What is staged is committed at once: the message is always
+            // open. A repository's own hooks are asked for at the press.
+            Step::Commit | Step::CommitPush | Step::CommitPushOpen => {
+                let (push, open) = (step != Step::Commit, step == Step::CommitPushOpen);
+                if let Some(programs) = &state.programs {
+                    let (hooks, names) = scene::banner_names(programs);
+                    let what = if hooks { "hooks" } else { "programs" };
+                    let named = if names.is_empty() { String::new() } else { format!(" ({})", names.join(", ")) };
+                    let lines = vec![(false, format!("Committing here runs this repository’s own {what}{named}. They can run any program."))];
+                    let mut asked = asking(Asked::AllowCommit { hash: programs.hash.clone(), push, open }, format!("Run this repository’s {what} for this commit?"), lines, "Allow and commit");
+                    asked.lines.push((false, "Allowed, they run at each commit of this project until you stop it in the panel.".into()));
+                    return Outcome::Ask(asked);
+                }
+                self.commit(view, push, open)
+            }
+            Step::Amend => {
+                if work.form.as_ref().is_some_and(|form| form.amend) {
                     return Outcome::Stay;
                 }
-                let amend = step == Step::Amend;
-                let mut form = if amend { Form::amending(&state.files) } else { Form::open(&state.files, work.draft.take()) };
-                form.push = step == Step::CommitPush;
-                (work.form, work.plan) = (Some(form), None);
+                let draft = work.form.take().and_then(Form::draft);
+                if draft.is_some() {
+                    work.draft = draft;
+                }
+                (work.form, work.plan) = (Some(Form::amending(&state.files)), None);
                 work.scroll = 0.;
-                work.preview(view, amend);
+                work.preview(view, true);
                 self.keys = true;
                 Outcome::Stay
             }
+            Step::Stash => self.pick(view, Pick::Stash),
+            Step::Stashes => {
+                work.run(view, Some(Doing::Reading), onward::stashes);
+                Outcome::Stay
+            }
+            Step::Publish => {
+                let name = work.folder_name();
+                let mut asked = asking(
+                    Asked::Publish { name: name.clone() },
+                    format!("Publish {} to GitHub?", visible(&name)),
+                    vec![(false, format!("GitHub makes a repository “{}” on your account, and {} is pushed to it. Its name can be changed on GitHub after.", visible(&name), visible(&state.branch)))],
+                    "Publish",
+                );
+                asked.check = Some("Public: anyone can see it".into());
+                asked.lines.push((false, "It is private, seen by you and those you invite, unless you tick Public.".into()));
+                Outcome::Ask(asked)
+            }
+            Step::Init => Outcome::Ask(asking(
+                Asked::Init,
+                "Make this folder a Git repository?".into(),
+                vec![
+                    (false, "Git keeps each version of the files here from now on. The first commit holds them as they are.".into()),
+                    (false, "Files the folder’s .gitignore names, and .env files, are left out of it.".into()),
+                ],
+                "Make Repository",
+            )),
             Step::Push => {
                 work.plan = None;
                 work.run(view, Some(Doing::Push), |connection, id| push(connection, id, None));
@@ -1431,22 +1741,191 @@ impl Shipping {
             }
             Asked::Switch { to, new } => work.run(view, Some(Doing::Switch), move |connection, id| onward::switch(connection, id, &key, &to, new, checked)),
             Asked::Settle { path, how } => work.run(view, Some(Doing::Settle), move |connection, id| onward::confirm(connection, id, "resolve", &key, &[how, &path])),
+            Asked::AllowCommit { hash, push, open } => {
+                work.allowing = Some(hash);
+                let _ = self.commit(view, push, open);
+            }
+            Asked::Allow { hash } => {
+                (work.notice, work.trouble, work.scroll) = (None, None, 0.);
+                work.run(view, Some(Doing::Allow), move |connection, id| onward::allow_programs(connection, id, &hash));
+            }
+            Asked::Output => {}
+            Asked::Revert { hash } => work.run(view, Some(Doing::Revert), move |connection, id| onward::step(connection, id, &["revert", id, &hash])),
+            Asked::Checkout { hash } => work.run(view, Some(Doing::Checkout), move |connection, id| onward::step(connection, id, &["checkout", id, &hash])),
+            Asked::Pick { hash, branch } => work.run(view, Some(Doing::Pick), move |connection, id| onward::step(connection, id, &["cherry-pick", id, &hash, &branch])),
+            Asked::Stash { message } => work.run(view, Some(Doing::Stash), move |connection, id| onward::step(connection, id, &["stash", id, &message])),
+            Asked::DropStash { hash } => work.run(view, Some(Doing::Stash), move |connection, id| onward::step(connection, id, &["stash-drop", id, &hash])),
+            Asked::Publish { name } => {
+                let how = if checked { "public" } else { "private" };
+                work.run(view, Some(Doing::Publish), move |connection, id| onward::step(connection, id, &["publish", id, &name, how]));
+            }
+            Asked::Init => work.run(view, Some(Doing::Init), move |connection, id| onward::step(connection, id, &["init", id])),
         }
     }
 
-    fn commit(&mut self, view: View) {
-        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return };
-        let (Some(form), Some(state)) = (&mut work.form, &work.state) else { return };
+    /// Whether the agent is to be asked to fix what a hook refused: the
+    /// answer to Show output's question.
+    pub fn output_words(&self) -> Option<String> {
+        let work = self.work()?;
+        let state = work.state.as_ref()?;
+        let said = work.form.as_ref().and_then(|form| form.refused.clone()).or_else(|| work.refused.clone())?;
+        let message = work.form.as_ref().map(|form| form.text.field.value.clone());
+        let files = work.form.as_ref().map(|form| form.named(&state.files)).unwrap_or_default();
+        Some(onward::refusal_words(state, &said, message.as_deref(), &files))
+    }
+
+    /// The stash's entries, once read for "Show stashes".
+    pub fn take_stashes(&mut self) -> Option<Vec<onward::Stash>> {
+        self.work_mut()?.stashes.take()
+    }
+
+    /// Where the menu of the button's arrow opens.
+    pub fn under_button(&self, look: &Seeing, theme: &Theme) -> Option<Rect> {
+        let scene = self.scene(look, theme);
+        scene.place(Action::Next).or_else(|| scene.place(Action::More))
+    }
+
+    /// The branches a commit can be picked onto, once read: the commit's
+    /// hash and subject, and the branches.
+    pub fn take_onto(&mut self) -> Option<(String, String, Vec<String>)> {
+        self.work_mut()?.onto.take()
+    }
+
+    /// The pull request's form is to open: a commit, its push and the
+    /// form were asked for at once.
+    pub fn take_opening(&mut self) -> bool {
+        self.work_mut().is_some_and(|work| std::mem::take(&mut work.opening))
+    }
+
+    /// A commit that waited for its message goes, now that it is written.
+    pub fn go_on_writing(&mut self, view: View) {
+        if let Some(work) = self.work_mut()
+            && std::mem::take(&mut work.commit_go)
+        {
+            let (push, open) = (work.commit_push, work.open_after);
+            let _ = self.commit(view, push, open);
+        }
+    }
+
+    /// A choice of one of the panel's menus.
+    pub fn pick(&mut self, view: View, pick: Pick) -> Outcome {
+        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+        (work.trouble, work.refused, work.notice) = (None, None, None);
+        let asking = |what: Asked, title: String, lines: Vec<(bool, String)>, accept: &str| Asking {
+            connection: work.connection.clone(),
+            id: work.id.clone(),
+            what,
+            title,
+            lines,
+            block: Vec::new(),
+            accept: accept.into(),
+            check: None,
+            key: String::new(),
+        };
+        let branch = work.state.as_ref().map(|state| visible(&state.branch)).unwrap_or_default();
+        match pick {
+            Pick::Revert { hash, subject } => Outcome::Ask(asking(
+                Asked::Revert { hash },
+                "Revert this commit?".into(),
+                vec![(false, format!("A new commit on {branch} takes back what “{}” changed. The commit itself stays in the history.", visible(&subject)))],
+                "Revert",
+            )),
+            Pick::CheckOut { hash, subject } => Outcome::Ask(asking(
+                Asked::Checkout { hash },
+                "Check out this commit?".into(),
+                vec![(false, format!("The folder shows the files as “{}” left them, on no branch. Switch branch goes back to one.", visible(&subject)))],
+                "Check Out",
+            )),
+            Pick::ChooseOnto { hash, subject } => {
+                work.picking = Some((hash, subject));
+                work.run(view, Some(Doing::Branches), onward::branches);
+                Outcome::Stay
+            }
+            Pick::Onto { hash, subject, branch: onto } => Outcome::Ask(asking(
+                Asked::Pick { hash, branch: onto.clone() },
+                format!("Cherry-pick onto {}?", visible(&onto)),
+                vec![(false, format!("“{}” is made again on top of {}. {branch} stays as it is.", visible(&subject), visible(&onto)))],
+                "Cherry-pick",
+            )),
+            Pick::Show { key, subject } => Outcome::Show(Shown::Commit(key), subject),
+            Pick::Explain { hash, subject } => Outcome::Hand(format!("Explain what commit {} (“{}”) on {branch} does and why, from its diff (git show {hash}). Change nothing.", &hash[..7.min(hash.len())], subject)),
+            Pick::Stage(paths) => {
+                work.run(view, Some(Doing::Stage), move |connection, id| onward::stage(connection, id, "stage", &paths));
+                Outcome::Stay
+            }
+            Pick::Unstage(paths) => {
+                work.run(view, Some(Doing::Stage), move |connection, id| onward::stage(connection, id, "unstage", &paths));
+                Outcome::Stay
+            }
+            Pick::Stash => {
+                let state = work.state.as_ref();
+                let written = work.form.as_ref().map(|form| form.text.field.value.lines().next().unwrap_or_default().trim().to_owned()).filter(|line| !line.is_empty());
+                let message = written.unwrap_or_else(|| format!("Changes on {}", state.map(|state| state.branch.clone()).unwrap_or_default()));
+                let count = state.map_or(0, |state| state.files.len());
+                Outcome::Ask(asking(
+                    Asked::Stash { message: message.clone() },
+                    "Stash your changes?".into(),
+                    vec![(false, format!("{} go to Git’s stash as “{}”, new ones too, and the folder is as the last commit left it. Show stashes brings them back.", capital(&state::files(count)), visible(&message)))],
+                    "Stash",
+                ))
+            }
+            Pick::Apply { hash, message: _ } => {
+                work.run(view, Some(Doing::Stash), move |connection, id| onward::step(connection, id, &["stash-apply", id, &hash]));
+                Outcome::Stay
+            }
+            Pick::Drop { hash, message } => {
+                let mut asked = asking(
+                    Asked::DropStash { hash },
+                    "Drop this stash?".into(),
+                    vec![(true, format!("“{}” leaves the stash, and its changes with it.", visible(&message)))],
+                    "Drop",
+                );
+                asked.lines.push((false, "Git keeps its commit for a while, where git fsck finds it.".into()));
+                Outcome::Ask(asked)
+            }
+        }
+    }
+
+    /// Commits what is staged. A message left empty is written by the
+    /// agent first, and the commit goes once it is; on the default branch
+    /// with the tick on, a branch is made first.
+    fn commit(&mut self, view: View, push_too: bool, open_after: bool) -> Outcome {
+        let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
+        let amending = work.form.as_ref().is_some_and(|form| form.amend);
+        let branch = work.state.as_ref().filter(|state| !amending && state.on_default_branch() && work.branch_first()).map(|state| work.new_branch(state));
+        let (Some(form), Some(state)) = (&mut work.form, &work.state) else { return Outcome::Stay };
         if !form.ready(&state.files) {
-            return;
+            return Outcome::Stay;
         }
         (form.problem, form.refused) = (None, None);
-        let (message, files) = (form.text.field.value.trim().to_owned(), form.named(&state.files));
+        let message = form.text.field.value.trim().to_owned();
+        let amend = form.amend;
+        if message.is_empty() {
+            if amend {
+                form.problem = Some("Write the message of the last commit.".into());
+                return Outcome::Stay;
+            }
+            (work.commit_written, work.commit_push, work.open_after) = (true, push_too, open_after);
+            return Outcome::Write;
+        }
+        let files = if amend { form.named(&state.files) } else { Vec::new() };
         let place = (state.branch.clone(), state.head.clone());
         let key = form.preview.as_ref().map(|preview| preview.key.clone());
-        let (amend, push_too) = (form.amend, form.push);
+        let push_too = push_too || form.push;
         let doing = if amend { Doing::Amend } else { Doing::Commit };
-        work.run(view, Some(doing), move |connection, id| commit(connection, id, key, &place, &message, &files, amend, push_too));
+        work.open_after = open_after;
+        // A repository's own hooks run at a commit: allowed at the press,
+        // they are allowed first, in the same step.
+        let allow = work.allowing.take();
+        work.run(view, Some(doing), move |connection, id| {
+            if let Some(hash) = allow
+                && let Done::Failed(reason) = onward::allow_programs(connection, id, &hash)
+            {
+                return Done::Failed(reason);
+            }
+            commit(connection, id, key, &place, &message, &files, amend, push_too, branch.as_deref())
+        });
+        Outcome::Stay
     }
 
     fn put_away(&mut self) {
@@ -1465,28 +1944,83 @@ impl Shipping {
         let Some(state) = &work.state else { return Outcome::Stay };
         match action {
             Action::Update => {}
-            Action::Next => return state.next.map_or(Outcome::Stay, |step| self.take(view, step)),
+            Action::Next if work.form.as_ref().is_some_and(|form| form.amend) => return self.commit(view, false, false),
+            Action::Next => return work.primary().map_or(Outcome::Stay, |step| self.take(view, step)),
             Action::More => {
-                let mut steps: Vec<(Step, String)> = state.others(work.leaves).into_iter().map(|step| (step, state.says(step))).collect();
+                let mut steps: Vec<Option<(Step, String, String)>> = state.others(work.leaves).into_iter().map(|step| step.map(|step| (step, state.says(step), state.beside(step)))).collect();
+                // Fetch after Pull, with when it looked last.
                 if work.fetchable() {
                     let since = work.fetched.map(|at| Instant::now().duration_since(at).as_secs() / 60);
                     let age = match since {
                         None => "not fetched yet".to_owned(),
-                        Some(0) => "fetched just now".to_owned(),
-                        Some(1) => "fetched a minute ago".to_owned(),
-                        Some(minutes) => format!("fetched {minutes} minutes ago"),
+                        Some(0) => "just now".to_owned(),
+                        Some(1) => "a minute ago".to_owned(),
+                        Some(minutes) => format!("{minutes} minutes ago"),
                     };
-                    steps.push((Step::Fetch, format!("{}   {age}", state.says(Step::Fetch))));
+                    let at = steps.iter().position(|step| matches!(step, Some((Step::Pull, ..)))).map_or(steps.len(), |at| at + 1);
+                    steps.insert(at, Some((Step::Fetch, state.says(Step::Fetch), age)));
                 }
                 // Under the button, or its caret alone where nothing else is to do.
                 let under = scene.place(Action::Next).or_else(|| scene.place(Action::More));
                 return under.map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
             }
+            Action::Staged(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::Show(Shown::File(row.path.clone()), String::new())),
+            Action::OpenFile(at) => return state.files.get(at).map_or(Outcome::Stay, |row| Outcome::OpenFile(row.path.clone())),
+            Action::DiscardFile(at) => {
+                let files: Vec<String> = state.files.get(at).map(|row| row.paths().map(str::to_owned).collect()).unwrap_or_default();
+                return self.discard(view, files);
+            }
+            Action::Stage(at) | Action::Unstage(at) => {
+                let Some(row) = state.files.get(at) else { return Outcome::Stay };
+                let paths: Vec<String> = row.paths().map(str::to_owned).collect();
+                let pick = if matches!(action, Action::Stage(_)) { Pick::Stage(paths) } else { Pick::Unstage(paths) };
+                return self.pick(view, pick);
+            }
+            Action::StageAll => return self.pick(view, Pick::Stage(Vec::new())),
+            Action::UnstageAll => return self.pick(view, Pick::Unstage(Vec::new())),
+            Action::Group => return scene.place(Action::Group).map_or(Outcome::Stay, Outcome::Group),
+            Action::BranchFirst => {
+                let now = work.branch_first();
+                work.branch_first = Some(!now);
+            }
+            Action::CommitMenu(at) => {
+                let commit = work.commits_shown().get(at).cloned();
+                return match (commit, scene.place(Action::CommitMenu(at))) {
+                    (Some(commit), Some(rect)) => Outcome::Commit(commit, work.web(), rect),
+                    _ => Outcome::Stay,
+                };
+            }
+            Action::ShowMore => {
+                let skip = work.commits_shown().len();
+                let base = state.commits.as_ref().filter(|own| !own.list.is_empty()).map(|_| state.base.clone()).unwrap_or_default();
+                work.run(view, Some(Doing::Paging), move |connection, id| onward::log(connection, id, skip, &base));
+            }
+            Action::Details => {
+                let Some(programs) = &state.programs else { return Outcome::Stay };
+                return Outcome::Ask(details(work, programs));
+            }
+            Action::Output => {
+                let said = work.form.as_ref().and_then(|form| form.refused.clone()).or_else(|| work.refused.clone());
+                let Some(said) = said else { return Outcome::Stay };
+                let lines: Vec<String> = said.lines().take(400).map(str::to_owned).collect();
+                return Outcome::Ask(Asking {
+                    connection: work.connection.clone(),
+                    id: work.id.clone(),
+                    what: Asked::Output,
+                    title: "What the hook printed".into(),
+                    lines: Vec::new(),
+                    block: lines,
+                    accept: "Ask the agent to fix it".into(),
+                    check: None,
+                    key: String::new(),
+                });
+            }
+            Action::Init => return self.take(view, Step::Init),
             Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Page(u64::from(pull.number), pull.url.clone())),
             Action::Message => {}
             Action::Write => return Outcome::Write,
             Action::Cancel => self.put_away(),
-            Action::Commit => self.commit(view),
+            Action::Commit => return self.commit(view, false, false),
             Action::Push => {
                 if let Some(plan) = work.plan.take() {
                     work.run(view, Some(Doing::Push), |connection, id| push(connection, id, Some(plan.key)));
@@ -1541,10 +2075,6 @@ impl Shipping {
                     (work.notice, work.trouble, work.scroll) = (None, None, 0.);
                     work.run(view, Some(Doing::Disallow), onward::forget_programs);
                 }
-            }
-            Action::Settings => {
-                let file = state.programs.as_ref().map(|programs| programs.file.clone()).filter(|file| !file.is_empty() && !work.connection.remote());
-                return file.map_or(Outcome::Stay, Outcome::Reveal);
             }
             Action::Restore => {
                 if let Some((stash, _)) = state.kept.clone().filter(|_| !work.offline() && work.doing().is_none()) {
@@ -1619,7 +2149,10 @@ impl Shipping {
         let fits = match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => match Self::meant(key) {
                 Some(Action::Cancel) => return self.put_away(),
-                Some(_) => return self.commit(view),
+                Some(_) => {
+                    let _ = self.commit(view, false, false);
+                    return;
+                }
                 None if !key.composing && matches!(key.code, 0x24 | 0x4c) => form.text.insert("\n"),
                 None if !key.composing && key.code == 0x30 => true,
                 None => form.text.key(view, key, field, scale),

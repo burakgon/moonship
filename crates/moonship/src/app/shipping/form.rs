@@ -79,25 +79,20 @@ impl Form {
         }
     }
 
-    /// The files to name. With none named the commit takes what is staged.
+    /// What the commit is of, since 0.31: what is staged, as the person
+    /// staged it in the panel or with `git add`. The paths of the files the
+    /// message is written for.
     pub fn named(&self, rows: &[Row]) -> Vec<String> {
-        if self.staged && self.turned.is_empty() && !self.amend {
-            return Vec::new();
-        }
-        rows.iter().filter(|row| self.chosen(row)).flat_map(Row::paths).map(str::to_owned).collect()
+        rows.iter().filter(|row| row.staged && row.status != 'U').flat_map(Row::paths).map(str::to_owned).collect()
     }
 
     pub fn count(&self, rows: &[Row]) -> usize {
-        rows.iter().filter(|row| self.chosen(row)).count()
+        rows.iter().filter(|row| row.staged && row.status != 'U').count()
     }
 
-    pub fn lines(&self, rows: &[Row]) -> (usize, usize) {
-        let chosen = rows.iter().filter(|row| self.chosen(row)).filter_map(|row| row.lines);
-        chosen.fold((0, 0), |all, lines| (all.0 + lines.0, all.1 + lines.1))
-    }
-
+    /// Whether the commit can go: something staged, or an amend's message,
+    /// and no word still being composed. An empty message the agent writes.
     pub fn ready(&self, rows: &[Row]) -> bool {
-        let field = &self.text.field;
-        (self.amend || self.count(rows) > 0) && field.composing.is_empty() && !field.value.trim().is_empty()
+        (self.amend || self.count(rows) > 0) && self.text.field.composing.is_empty()
     }
 }
