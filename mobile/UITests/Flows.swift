@@ -6224,7 +6224,9 @@ final class Flows: XCTestCase {
                 review.swipeRight()
                 sleep(1)
                 if app.buttons["swipe-done"].firstMatch.exists { capture("List, a row swiped to Done", fold: false) }
-                review.swipeLeft()
+                // An open row closes with a tap.
+                review.tap()
+                sleep(1)
             }
         }
         backToList()
@@ -6258,9 +6260,14 @@ final class Flows: XCTestCase {
     @discardableResult private func typeInChat(_ words: String) -> Bool {
         let field = element("chat-field")
         for _ in 0..<3 where !field.isHittable { putAway() }
-        if !app.keyboards.firstMatch.exists { field.tap() }
-        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { field.tap() }
-        guard app.keyboards.firstMatch.waitForExistence(timeout: 3) else { return false }
+        // A keyboard left up by a sheet that went is not the field's.
+        func focused() -> Bool { (field.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+        for _ in 0..<3 where !focused() {
+            field.tap()
+            let deadline = Date().addingTimeInterval(3)
+            while !focused() && Date() < deadline { usleep(200_000) }
+        }
+        guard focused() else { return false }
         field.typeText(words)
         return true
     }
