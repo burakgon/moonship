@@ -83,4 +83,6 @@
         <item quantity="other">%d dosya çakışıyor. Burada çözün ya da ajana verin.</item>
     </plurals>
     <string name="review_turn">Bu sohbette tur %1$d</string>
+    <!-- The off step where there is none, as the window's button says it. -->
+    <string name="ship_commit_off">Commit et</string>
 </resources>
