@@ -17,6 +17,7 @@ const INCLUDES: Refusal = Refusal { notice: "Not drawn: it includes other files.
 const REPEATS: Refusal = Refusal { notice: "Not drawn: its parts repeat too often.", why: "Its parts are repeated more than 10,000 times." };
 const LOOPS: Refusal = Refusal { notice: "Not drawn: a part refers to itself.", why: "Its parts refer to themselves." };
 const DEEP: Refusal = Refusal { notice: "Not drawn: its parts nest too deep.", why: "Its parts are nested more than 512 deep." };
+const ELSEWHERE: Refusal = Refusal { notice: "Not drawn: it refers to files elsewhere.", why: "It refers to files or addresses elsewhere, which are not fetched here." };
 
 /// The most parts drawn through `use`, counted through every nesting.
 const MOST: u64 = 10_000;
@@ -36,7 +37,17 @@ pub fn refused(text: &str) -> Option<Refusal> {
     if lower.contains("xinclude") || lower.contains(":include") {
         return Some(INCLUDES);
     }
+    if lower.contains("@import") || lower.split("url(").skip(1).any(|after| !here(after.trim_start_matches([' ', '"', '\'']))) {
+        return Some(ELSEWHERE);
+    }
     repeats(text)
+}
+
+/// Whether what a reference names is in the file itself: a part of it by
+/// its id, or bytes written in it.
+fn here(target: &str) -> bool {
+    let target = target.trim_start();
+    target.starts_with('#') || target.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("data:"))
 }
 
 /// What follows the first `end` in `rest`, or nothing.
@@ -123,6 +134,13 @@ fn repeats(text: &str) -> Option<Refusal> {
             edges[inside].push(Edge::Part(part));
             part
         });
+        // A link is only followed when pressed, which nothing here does;
+        // any other part that names something elsewhere is not drawn.
+        if name.rsplit(':').next() != Some("a")
+            && ["href", "xlink:href", "src"].iter().filter_map(|attr| attribute(tag, attr)).any(|target| !self::here(target))
+        {
+            return Some(ELSEWHERE);
+        }
         let here = part.unwrap_or(inside);
         if name.rsplit(':').next() == Some("use")
             && let Some(target) = attribute(tag, "href").or_else(|| attribute(tag, "xlink:href")).and_then(|h| h.trim().strip_prefix('#'))
@@ -206,5 +224,11 @@ mod tests {
         assert_eq!(refused(&svg(&format!("<defs>{levels}</defs>"))), Some(REPEATS));
         assert_eq!(refused(&svg("<g id=\"a\"><use href=\"#b\"/></g><g id=\"b\"><use href=\"#a\"/></g>")), Some(LOOPS));
         assert_eq!(refused(&svg(&"<g>".repeat(600))), Some(DEEP));
+        // Nothing elsewhere is fetched for it: a link is only a link.
+        let kept_here = svg("<defs><linearGradient id=\"g\"/></defs><rect fill=\"url(#g)\" style=\"fill: url( '#g' )\"/><image href=\"data:image/png;base64,AAAA\"/><a href=\"https://example.com\"><text>site</text></a>");
+        assert_eq!(refused(&kept_here), None);
+        for elsewhere in ["<image href=\"http://127.0.0.1/a.png\"/>", "<use xlink:href=\"other.svg#a\"/>", "<style>@import \"a.css\";</style>", "<rect fill=\"url(http://127.0.0.1/a#g)\"/>", "<feImage src=\"a.png\"/>"] {
+            assert_eq!(refused(&svg(elsewhere)), Some(ELSEWHERE), "{elsewhere}");
+        }
     }
 }
