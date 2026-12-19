@@ -40,12 +40,12 @@ fn hex(bytes: &[u8]) -> String {
 #[test]
 fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     let ms = Moonship::new();
-    // A profile with a locked variable, made by the person.
+    // A profile with a variable, made by the person. 0.30.0 locks none
+    // (`profiles::LOCKING`): what a program may not change of it is judged
+    // here all the same.
     assert_eq!(ms.ok(&["profiles", "add", "claude", "Work"]), "claude@work\n");
     ms.ok(&["profiles", "set", "claude@work", "variable", "API_KEY=hidden-value"]);
-    ms.ok(&["profiles", "set", "claude@work", "lock", "API_KEY"]);
     let profiles = || std::fs::read_dir(ms.dir.join("config")).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("profiles")).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<String>();
-    assert!(!profiles().contains("hidden-value"), "{}", profiles());
     // An empty folder, and one where another Moonship's Core runs: each
     // lab's own copy of the program, so that what starts there is its.
     let (empty, other) = (Moonship::new(), Moonship::new());
@@ -71,7 +71,6 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
             "export MOONSHIP_RUNTIME_DIR='{run}'\n\
              run {name}.hear '{exe}' hear download tiny\n\
              run {name}.fetch '{exe}' hear fetch tiny\n\
-             run {name}.unlock '{exe}' profiles set claude@work unlock API_KEY\n\
              run {name}.rename '{exe}' profiles set claude@work name Taken\n\
              '{exe}' layout > /dev/null 2>&1\n\
              run {name}.runs perl ask.pl '{run}/core.sock' {runs}\n\
@@ -91,19 +90,20 @@ fn a_program_in_a_terminal_is_a_program_whatever_runtime_folder_it_names() {
     let read = |name: &str| String::from_utf8_lossy(&std::fs::read(out.join(name)).unwrap_or_default()).into_owned();
     const REFUSED: &str = "cannot tell a person from a program";
     for name in ["empty", "other"] {
-        for asked in ["hear", "fetch", "unlock", "rename"] {
+        for asked in ["hear", "fetch", "rename"] {
             let said = read(&format!("{name}.{asked}"));
             eprintln!("{name}, {asked}: {}", said.trim());
             assert!(said.contains(REFUSED) && !said.contains("exit 0"), "{name} {asked}: {said}");
         }
+        // Runs keeps back a locked value alone; 0.30.0 locks none, and a
+        // plain one is the profiles file's as it was in 0.29.
         let told = read(&format!("{name}.runs"));
         eprintln!("{name}, Runs: {:?}", told.trim());
-        assert!(!told.contains("hidden-value"), "{name}: {told}");
         let bridge = read(&format!("{name}.bridge"));
         eprintln!("{name}, speech and hearing through a Bridge: refused {} times of 3", bridge.matches(REFUSED).count());
         assert_eq!(bridge.matches(REFUSED).count(), 3, "{name}: {bridge}");
     }
-    // The locked variable stays locked, and the profile as it was.
+    // The profile as it was.
     let after = profiles();
-    assert!(!after.contains("hidden-value") && !after.contains("Taken") && after.contains("API_KEY"), "{after}");
+    assert!(!after.contains("Taken") && after.contains("API_KEY"), "{after}");
 }
