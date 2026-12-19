@@ -345,7 +345,7 @@ impl Section {
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
             Section::Profiles => &[("Agents", &[Row::Profiles])],
-            Section::NewWork => &[("Settings For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
+            Section::NewWork => &[("Defaults For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
             Section::Notifications => &[
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2), Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
                 ("Sound", &[Row::Sounds, Row::SoundFile, Row::Volume]),
@@ -422,7 +422,7 @@ impl Row {
             Row::Sounds => "Sounds",
             Row::Awake => "Keep awake while agents work",
             Row::AgentUpdates => "Look for agent updates",
-            Row::Scope => "Settings for",
+            Row::Scope => "Project",
             Row::NewAgent => "Starts with",
             Row::NewPlace => "Goes in",
             Row::Updates => "Updates",
@@ -2382,7 +2382,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play => {
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             menu if menu.menu() => the::select(p, r, &Self::shows(part, now), state, theme),
