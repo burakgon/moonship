@@ -59,6 +59,21 @@ class EngineWordsTest {
         assertEquals("cargo bench ile başlayan komutlara her zaman izin ver", words.say("Always allow commands that begin with cargo bench"))
     }
 
+    /** A note of taking back (`chat/talk/back.rs`) is made of sentences the table holds one by one. */
+    @Test fun aNoteOfSeveralSentencesIsSaidSentenceBySentence() {
+        assertEquals("“Fix the parser.” öncesine dönüldü. Dosyalar da geri alındı. O kontrol noktasında bu klasörün içinde olan bir depo, " +
+            "vendor/lib/, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu.",
+            words.sentences("Went back to before “Fix the parser.”. The files were taken back too. A repository inside this folder at that " +
+                "checkpoint, vendor/lib/, is no longer there: files made since were kept, as some may be its own."))
+        // One the table does not know stays as it came beside those it does.
+        assertEquals("Mesajınızın öncesine dönüldü. 2 files could not be taken back and stay as they were: a.rs, b.rs.",
+            words.sentences("Went back to before your message. 2 files could not be taken back and stay as they were: a.rs, b.rs."))
+        // A key of more than one sentence is taken whole, and one sentence as the table says it.
+        assertEquals(words.say("Codex was not started. Its folder is not trusted."), words.sentences("Codex was not started. Its folder is not trusted."))
+        assertEquals("Claude Code 5 saatlik sınırına ulaştı", words.sentences("Claude Code reached its 5-hour limit"))
+        assertEquals("Measure the frames. Then stop.", words.sentences("Measure the frames. Then stop."))
+    }
+
     @Test fun whatIsNotInTheTableStaysAsItCame() {
         for (text in listOf("", "Measure the frames a hidden pane draws", "cargo test render", "Allow github › create_pull_request ")) {
             assertEquals(text, words.say(text))

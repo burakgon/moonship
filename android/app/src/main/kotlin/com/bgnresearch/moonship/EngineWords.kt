@@ -11,6 +11,8 @@ import androidx.compose.ui.platform.LocalContext
 internal class EngineWords(table: String) {
     private val whole = HashMap<String, String>()
     private val placed = ArrayList<Pair<Regex, String>>()
+    /** The keys with a place that are more than one sentence: "%s was not started. Its folder is not trusted." */
+    private val across = ArrayList<Pair<Regex, String>>()
 
     init {
         for (line in table.lineSequence()) {
@@ -22,10 +24,15 @@ internal class EngineWords(table: String) {
             if (said.isEmpty()) continue
             val parts = english.split("%s")
             if (parts.size == 1) whole[english] = said
-            else if (parts.size == 2) placed += Regex(Regex.escape(parts[0]) + "(.+)" + Regex.escape(parts[1]), RegexOption.DOT_MATCHES_ALL) to said
+            else if (parts.size == 2) {
+                val key = Regex(Regex.escape(parts[0]) + "(.+)" + Regex.escape(parts[1]), RegexOption.DOT_MATCHES_ALL) to said
+                placed += key
+                if (BREAK.containsMatchIn(english)) across += key
+            }
         }
         // The longest first: "Searching the web for %s" before "Searching %s".
         placed.sortByDescending { it.first.pattern.length }
+        across.sortByDescending { it.first.pattern.length }
     }
 
     /** [text] in the table's language, or as it came. */
@@ -41,6 +48,23 @@ internal class EngineWords(table: String) {
 
     /** Words of more than one line, each said on its own: one of the engine's may stand under the agent's. */
     fun lines(text: String): String = text.split('\n').joinToString("\n", transform = ::say)
+
+    /** A note of the engine's, made of several sentences ("Went back to before “Fix it”. The files were taken back too."):
+     * as the table says it whole where it can, else each sentence on its own, where a key of one sentence never takes in
+     * the next. What the table does not know stays as it came. */
+    fun sentences(text: String): String {
+        whole[text]?.let { return it }
+        val parts = text.split(BREAK)
+        if (parts.size == 1) return say(text)
+        for ((english, said) in across) {
+            val found = english.matchEntire(text) ?: continue
+            return said.replace("%s", found.groupValues[1])
+        }
+        return parts.joinToString("") { part ->
+            val lead = part.takeWhile { it == ' ' }
+            lead + say(part.substring(lead.length))
+        }
+    }
 
     /** A step's title: as the table says it, else by its verb and state, else as it came. */
     fun step(title: String, verb: String, state: String): String {
@@ -61,6 +85,9 @@ internal class EngineWords(table: String) {
     }
 
     companion object {
+        /** Where one sentence ends and the next begins: after its stop, before the spaces and a capital, a digit or a quote. */
+        private val BREAK = Regex("(?<=[.!?])(?= +[\\p{Lu}\\d“\"])")
+
         @Volatile private var turkish: EngineWords? = null
 
         /** The table for the phone's language: Turkish has one, English needs none. */
@@ -88,6 +115,14 @@ internal fun said(text: String): String {
     val language = LocalConfiguration.current.locales[0].language
     if (language != "tr" || text.isEmpty()) return text
     return EngineWords.of(LocalContext.current, language)?.say(text) ?: text
+}
+
+/** A note of the engine's in the phone's language, sentence by sentence where the whole is not in the table. */
+@Composable
+internal fun saidSentences(text: String): String {
+    val language = LocalConfiguration.current.locales[0].language
+    if (language != "tr" || text.isEmpty()) return text
+    return EngineWords.of(LocalContext.current, language)?.sentences(text) ?: text
 }
 
 /** Why a card asks, line by line: the agent's own words, and the engine's under them. */

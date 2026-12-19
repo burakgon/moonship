@@ -658,8 +658,9 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
             Glyph(when (tone) { "bad" -> G.CircleExclamationPoint; "warn" -> G.TriangleExclamationPoint; else -> G.Info }, tint = color, size = 16.dp)
         }
         Column(Modifier.weight(1f)) {
-            Text(said(item.text), color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
-            item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(said(it), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp) }
+            // A note of taking back is made of several sentences: each is said on its own.
+            Text(saidSentences(item.text), color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
+            item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(saidSentences(it), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp) }
             // What can be done about it, up to three things, while they still apply: "Go On at 18:00" only while the limit holds.
             val actions = (item.json.optJSONArray("actions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
                 ?: listOfNotNull(item.json.optJSONObject("action"))).take(3)

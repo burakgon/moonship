@@ -305,3 +305,18 @@ There is no profile called %s on this computer.	Bu bilgisayarda %s adında bir p
 %s reached its weekly Sonnet limit	%s haftalık Sonnet sınırına ulaştı
 %s reached its monthly limit	%s aylık sınırına ulaştı
 %s reached its usage limit	%s kullanım sınırına ulaştı
+Went back to before your message.	Mesajınızın öncesine dönüldü.
+Went back to before %s.	%s öncesine dönüldü.
+The files were taken back too.	Dosyalar da geri alındı.
+The files stay as they are.	Dosyalar olduğu gibi kalıyor.
+New files were not taken back: there were more than 20 000 of them, or more than 200 MB in all.	Yeni dosyalar geri alınmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
+1 file was not kept (over 10 MB, unreadable or not a regular file) and stays as it is: %s.	1 dosya tutulmadı (10 MB’tan büyük, okunamıyor ya da normal bir dosya değil) ve olduğu gibi kalıyor: %s.
+1 repository inside this one was not kept and stays as it is: %s.	Bunun içindeki 1 depo tutulmadı ve olduğu gibi kalıyor: %s.
+A repository inside this folder at that checkpoint, %s, is no longer there: files made since were kept, as some may be its own.	O kontrol noktasında bu klasörün içinde olan bir depo, %s, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onun olabileceği için tutuldu.
+Repositories inside this folder at that checkpoint, %s, are no longer there: files made since were kept, as some may be theirs.	O kontrol noktasında bu klasörün içinde olan depolar, %s, artık yerinde değil: o zamandan beri oluşan dosyalar, bazıları onların olabileceği için tutuldu.
+The going back was undone.	Geri dönüş geri alındı.
+New files were not put back: there were more than 20 000 of them, or more than 200 MB in all.	Yeni dosyalar geri konmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
+New files of this turn were not kept: there were more than 20 000 of them, or more than 200 MB in all.	Bu turun yeni dosyaları tutulmadı: 20 000’den fazlaydılar ya da toplamda 200 MB’ı aştılar.
+Taking its files back leaves new files as they are.	Dosyalarını geri almak yeni dosyaları olduğu gibi bırakır.
+This turn could not be recorded, so it cannot be taken back: %s	Bu tur kaydedilemedi, bu yüzden geri alınamaz: %s
+Turns here cannot be taken back with their files.	Buradaki turlar dosyalarıyla birlikte geri alınamaz.
