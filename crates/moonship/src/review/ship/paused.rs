@@ -463,7 +463,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
             let _ = fs::remove_file(beside);
         }
     };
-    if let Err(reason) = update(command(root).args(["update-index", "--unresolve", "--", path]), None, 30, ON_FAILED) {
+    if let Err(reason) = update(command(root).args(["-c", "core.hooksPath=/dev/null", "update-index", "--unresolve", "--", path]), None, 30, ON_FAILED) {
         drop(&back);
         return Err(reason);
     }
@@ -495,7 +495,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
         // a text that is not the one it had.
         let name = format!(":(literal){path}");
         let _ = if took == Took::Deleted {
-            update(command(root).args(["update-index", "--force-remove", "--", path]), None, 30, ON_FAILED)
+            update(command(root).args(["-c", "core.hooksPath=/dev/null", "update-index", "--force-remove", "--", path]), None, 30, ON_FAILED)
         } else {
             update(command(root).args(["-c", "core.hooksPath=/dev/null", "add", "--", &name]), None, 30, ON_FAILED)
         };

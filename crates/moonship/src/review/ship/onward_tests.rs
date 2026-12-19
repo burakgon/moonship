@@ -318,3 +318,95 @@ fn a_repository_whose_own_settings_run_a_program_is_never_discarded_in() {
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "changed\n");
     });
 }
+
+/// A merge driver of the repository's own, as a folder copied with its
+/// `.git` can bring: Update and Restore refuse it before Git could run it.
+#[test]
+fn a_merge_driver_the_repository_names_never_runs_through_update_or_restore() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        // Kept by a Discard while the settings were plain; the branch moved
+        // since, so bringing it back merges both sides of the file.
+        repo.save("a", "mine, typed\n");
+        let (kept, _) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+        repo.save("a", "mine, again\n");
+        repo.git(&["commit", "-qam", "again"]);
+        let ran = repo.0.join(".git/ran");
+        repo.git(&["config", "merge.x.driver", &format!("touch '{}'; exit 1", ran.display())]);
+        fs::write(repo.0.join(".git/info/attributes"), "* merge=x\n").unwrap();
+
+        let update = bring_preview(root, Way::Update).and_then(|preview| bring(preview, false));
+        assert!(!ran.exists(), "Update ran the driver: {update:?}");
+        assert_eq!(update.err(), Some(UNTRUSTED));
+        let back = restore(root, &kept);
+        assert!(!ran.exists(), "Restore ran the driver: {back:?}");
+        assert_eq!(back.err(), Some(UNTRUSTED));
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "mine, again\n");
+        assert!(repo.git(&["stash", "list"]).contains("Discarded from x"));
+    });
+}
+
+/// Discard, Restore, Resolve, Continue and Abort each read the repository's
+/// own settings first, and a key read before they named a program acts on
+/// nothing.
+#[test]
+fn every_step_on_a_paused_merge_and_on_the_stash_refuses_a_program_the_repository_names() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.save("b", "base\n");
+        repo.git(&["add", "a", "b"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        repo.save("b", "kept\n");
+        let (kept, _) = discard(discard_preview(root).unwrap(), None, "x").unwrap();
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+        // Written by hand: all that is left is to go on.
+        repo.save("a", "both\n");
+        let before = resume_preview(root).unwrap();
+        assert!(before.unresolved.is_empty());
+
+        let ran = repo.0.join(".git/ran");
+        let program = format!("touch '{}'; exit 1", ran.display());
+        for (key, attribute) in [("filter.x.clean", "* filter=x\n"), ("merge.x.driver", "* merge=x\n"), ("remote.origin.uploadpack", "")] {
+            repo.git(&["config", key, &program]);
+            fs::write(repo.0.join(".git/info/attributes"), attribute).unwrap();
+            assert_eq!(discard_preview(root).err(), Some(UNTRUSTED), "{key}");
+            assert_eq!(restore(root, &kept).err(), Some(UNTRUSTED), "{key}");
+            assert_eq!(resume_preview(root).err(), Some(UNTRUSTED), "{key}");
+            assert!(settle(before.clone(), "a", Settle::Theirs).is_err(), "{key}");
+            assert!(proceed(before.clone()).is_err(), "{key}");
+            assert!(abort(before.clone()).is_err(), "{key}");
+            assert!(!ran.exists(), "{key}");
+            assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "both\n", "{key}");
+            // Reading what is paused runs a status, as any Git program does:
+            // only with the settings plain again.
+            repo.git(&["config", "--unset", key]);
+            assert_eq!(paused(root).operation, Some(Operation::Merge), "{key}");
+        }
+        fs::remove_file(repo.0.join(".git/info/attributes")).unwrap();
+        // With the settings plain again, the same steps go.
+        proceed(resume_preview(root).unwrap()).unwrap();
+        assert_eq!(repo.git(&["show", "HEAD:a"]), "both\n");
+        assert_eq!(restore(root, &kept).unwrap(), 1);
+        assert_eq!(fs::read_to_string(repo.0.join("b")).unwrap(), "kept\n");
+    });
+}

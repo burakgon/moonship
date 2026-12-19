@@ -173,7 +173,10 @@ entry it made, only that one and only on the branch it was made on;
 otherwise the files stay in the stash and the answer says so. A workspace
 with a folder of its own keeps its branch. `discard`, `restore`,
 `resolve`, `continue` and `abort` refuse a repository whose own settings
-name a program of their own, as commit and push do.
+name a program of their own, as commit, push, pull, update and switch do:
+a filter, a merge driver, a hook in its settings, a credential helper, an
+SSH, proxy or password program, a signing program, an HTTP setting, or
+a program for a remote's other end. No step goes into a submodule.
 
 ## Open or view a pull request
 
