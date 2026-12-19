@@ -163,9 +163,18 @@ pub struct Talk {
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
-/// files sent in it, which go with it.
+/// files sent in it, which go with it. A test keeps none but in its own
+/// folder.
 fn draft_path(chat: &str) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    std::env::var_os("MOONSHIP_RESTORE")?;
     journal::valid(chat).then(|| journal::folder().map(|folder| folder.join(chat).join("draft.json")))?
+}
+
+/// Whether a person's message says what a kept draft says: the words
+/// either went or wait their turn to go.
+fn says(message: &J, words: &str) -> bool {
+    matches!(message.str("state"), Some("sent" | "sending" | "waiting" | "unsure")) && message.str("text").map(str::trim) == Some(words)
 }
 
 fn io(e: std::io::Error) -> String {
@@ -293,10 +302,22 @@ impl Talk {
         // Memory holds the last turn; what waits, sends or asks is read
         // whole, as the rules need it.
         let last_turn = talk.entries.iter().rposition(|e| e.kind == "turn").unwrap_or(0);
+        let kept = talk.draft_words();
+        let mut spent = None;
         for index in 0..talk.entries.len() {
             let entry = &talk.entries[index];
             if index >= last_turn.saturating_sub(1) || matches!(entry.kind.as_str(), "user" | "ask") {
                 let item = entry.place.and_then(|place| talk.journal.read(place));
+                // A message of the person's that says the kept draft, kept
+                // before it: the draft went, from a program that keeps none
+                // (0.28) or from the Terminal.
+                if let (Some((after, words)), Some(message)) = (&kept, &item)
+                    && entry.kind == "user"
+                    && entry.at >= *after
+                    && says(message, words)
+                {
+                    spent = Some(message.str("by").unwrap_or("someone").to_owned());
+                }
                 if let Some(item) = &item
                     && let (Some(key), "user") = (item.str("key"), entry.kind.as_str())
                 {
@@ -310,7 +331,46 @@ impl Talk {
             }
         }
         talk.going_kept();
+        if let Some(by) = spent {
+            let _ = talk.spend_draft(&by, false);
+        }
         talk
+    }
+
+    /// The kept draft's words, trimmed, and its place in the record: where
+    /// it has both.
+    fn draft_words(&self) -> Option<(f64, String)> {
+        let draft = self.draft.as_ref()?;
+        let words = draft.str("text")?.trim();
+        (!words.is_empty()).then(|| Some((draft.num("after")?, words.to_owned())))?
+    }
+
+    /// The kept draft went as a message: an empty one stands in its place,
+    /// told to every client where `tell`. Words that did not go are never
+    /// let go of here.
+    fn spend_draft(&mut self, by: &str, tell: bool) -> Result<(), String> {
+        let draft = J::obj().with("text", "").with("at", js::now_ms()).with("by", by).with("after", self.next_at);
+        self.keep_draft(&draft)?;
+        self.draft = Some(draft.clone());
+        if tell {
+            self.line(J::obj().with("draft", draft));
+        }
+        Ok(())
+    }
+
+    /// Keeps a draft beside the conversation, whole or not at all. Only a
+    /// conversation kept on the disk keeps its draft there.
+    fn keep_draft(&self, draft: &J) -> Result<(), String> {
+        let (None, Some(path)) = (&self.files, draft_path(&self.chat)) else { return Ok(()) };
+        let Some(folder) = path.parent() else { return Ok(()) };
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(io)?;
+        let partial = path.with_extension("partial");
+        let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(draft.text().as_bytes())
+        });
+        written.and_then(|()| std::fs::rename(&partial, &path)).map_err(io)
     }
 
     fn settle_after_open(&mut self) {
@@ -616,6 +676,15 @@ impl Talk {
     /// What follows an item: a turn that begins, or ends. A new turn lets
     /// memory go of what came before it.
     fn after_put(&mut self, item: &J, new: bool) {
+        // A message of the person's that says the kept draft, kept before
+        // it, took the draft along.
+        if item.str("kind") == Some("user")
+            && let Some((after, words)) = self.draft_words()
+            && item.num("at").is_some_and(|at| at >= after)
+            && says(item, &words)
+        {
+            let _ = self.spend_draft(item.str("by").unwrap_or("someone"), true);
+        }
         if item.str("kind") != Some("turn") {
             return;
         }
@@ -1207,7 +1276,9 @@ impl Talk {
         if text.len() > TEXT_MAX || quotes.iter().map(|q| q.str("text").map_or(0, str::len)).sum::<usize>() > TEXT_MAX || files.len() > crate::uploads::MOST {
             return Err("A draft says at most 1 MB.".into());
         }
-        let mut draft = J::obj().with("text", text).with("at", js::now_ms()).with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() });
+        // With its place in the record: a message of the person's after it
+        // that says it took it along (`after_put`).
+        let mut draft = J::obj().with("text", text).with("at", js::now_ms()).with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() }).with("after", self.next_at);
         if !quotes.is_empty() {
             draft.set("quotes", J::Arr(quotes.to_vec()));
         }
@@ -1218,22 +1289,9 @@ impl Talk {
         if draft.text().len() > DRAFT_LINE {
             return Err(format!("A draft says at most {} MB as it is shared.", DRAFT_LINE >> 20));
         }
-        // Only a conversation kept on the disk keeps its draft there. One
-        // emptied is kept too, with when: a window that comes back with
+        // One emptied is kept too, with when: a window that comes back with
         // older words does not bring them back.
-        if self.files.is_none()
-            && let Some(path) = draft_path(&self.chat)
-            && let Some(folder) = path.parent()
-        {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(io)?;
-            let partial = path.with_extension("partial");
-            let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
-                use std::io::Write;
-                f.write_all(draft.text().as_bytes())
-            });
-            written.and_then(|()| std::fs::rename(&partial, &path)).map_err(io)?;
-        }
+        self.keep_draft(&draft)?;
         self.draft = Some(draft.clone());
         self.line(J::obj().with("draft", draft));
         Ok(J::obj())
@@ -1946,6 +2004,26 @@ mod tests {
         assert!(t.take_out().concat().contains(r#""gone":["u2","t2","a2"]"#));
         let left = t.hello(None, 40).concat();
         assert!(left.contains(r#""id":"r1""#) && ["u2", "t2", "a2"].iter().all(|id| !left.contains(&format!(r#""id":"{id}""#))), "{left}");
+    }
+
+    /// A kept draft whose words a later message of the person's says went
+    /// with it, from wherever it was sent (a window of 0.28, the
+    /// Terminal): it is let go and clients are told. One with other words,
+    /// or older than the message, stays.
+    #[test]
+    fn a_kept_draft_goes_once_a_later_message_of_the_person_says_it() {
+        let mut t = talk("spent");
+        let text = |t: &Talk| t.draft.as_ref().and_then(|d| d.str("text")).map(str::to_owned);
+        t.put(request(r#"{"id":"u1","kind":"user","text":"deploy it","state":"sent"}"#));
+        t.draft = Some(request(r#"{"text":"deploy it","at":1,"by":"Ada's iPhone"}"#).with("after", t.next_at));
+        t.put(request(r#"{"id":"u2","kind":"user","text":"deploy it to staging","state":"sent"}"#));
+        t.put(request(r#"{"id":"u1","kind":"user","text":"deploy it","state":"sent"}"#));
+        assert_eq!(text(&t).as_deref(), Some("deploy it"));
+        t.take_out();
+        t.put(request(r#"{"id":"u3","kind":"user","text":"deploy it\n","state":"sent","by":"Terminal"}"#));
+        assert_eq!(text(&t).as_deref(), Some(""));
+        let told = t.take_out().concat();
+        assert!(told.contains(r#""draft":{"text":"","#) && told.contains(r#""by":"Terminal""#), "{told}");
     }
 
     #[test]
