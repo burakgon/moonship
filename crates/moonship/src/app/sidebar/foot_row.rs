@@ -9,15 +9,15 @@ use super::super::renderer::Align;
 use super::Rect;
 use super::super::theme::Theme;
 
-/// The command of the Issues page, once it exists: its button stands at the
-/// list's foot only then. The `tasks` part returns its own.
+/// The command of the Issues page: its button stands at the list's foot
+/// while it has one. It opens the page, or closes it where it is open.
 pub fn issues_command() -> Option<Command> {
-    None
+    Some(Command::Issues)
 }
 
-/// The command of the Scheduled Tasks page, once it exists.
+/// The command of the Scheduled Tasks page, as the Issues page's.
 pub fn tasks_command() -> Option<Command> {
-    None
+    Some(Command::ScheduledTasks)
 }
 
 /// The pages whose buttons stand: Issues, Scheduled Tasks.
@@ -39,7 +39,7 @@ impl Button {
     pub fn icon(self) -> Icon {
         match self {
             Button::Computers => Icon::Computers,
-            Button::Issues => Icon::Problem,
+            Button::Issues => Icon::Issue,
             Button::Tasks => Icon::Clock,
             Button::Bell => Icon::Bell,
             Button::Settings => Icon::Settings,
@@ -61,8 +61,9 @@ impl Button {
         let key = |mac: &str, linux: &str| if cfg!(target_os = "linux") { linux.to_owned() } else { mac.to_owned() };
         match self {
             Button::Computers => "Connect computers and phones".into(),
-            Button::Issues => "Issues".into(),
-            Button::Tasks => "Scheduled Tasks".into(),
+            // With the key a person gave each, where they gave one.
+            Button::Issues => super::super::shortcuts::hint("Issues", Command::Issues),
+            Button::Tasks => super::super::shortcuts::hint("Scheduled Tasks", Command::ScheduledTasks),
             Button::Bell if unread == 1 => format!("Notifications · 1 unread ({})", key("⌘⇧I", "Ctrl+Alt+Shift+I")),
             Button::Bell if unread > 0 => format!("Notifications · {unread} unread ({})", key("⌘⇧I", "Ctrl+Alt+Shift+I")),
             Button::Bell => format!("Notifications ({})", key("⌘⇧I", "Ctrl+Alt+Shift+I")),

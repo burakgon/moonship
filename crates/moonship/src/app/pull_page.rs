@@ -81,6 +81,8 @@ enum Spot {
     Comment,
     CommentField,
     More,
+    /// The issue its workspace works on, on the Issues page.
+    Issue,
     /// Runs its checks again: the failed, or all.
     Rerun(bool),
     Enqueue,
@@ -127,6 +129,8 @@ pub enum Outcome {
     /// button.
     More(Rect),
     People(Rect),
+    /// The Issues page on the issue its workspace works on.
+    Issue(u64),
 }
 
 enum Log {
@@ -218,6 +222,9 @@ pub struct PullPage {
     alarm: Option<Instant>,
     /// Who the words of Fix and Answer go to; none where no agent runs.
     pub agent: Option<String>,
+    /// The issue its workspace works on, as the workspace's name or branch
+    /// says (0.29, `projects::issues::of_workspace`).
+    pub issue: Option<u64>,
     wraps: RefCell<HashMap<(String, i32), Vec<String>>>,
     /// Its title and description being changed.
     editing: Option<(Editor, Editor)>,
@@ -401,6 +408,7 @@ impl PullPage {
             says: None,
             alarm: None,
             agent: None,
+            issue: None,
             wraps: RefCell::default(),
             editing: None,
             menu_at: None,
@@ -936,6 +944,7 @@ impl PullPage {
             Spot::Update => format!("Merges {} into {} on {}", page.base, page.branch, page.host),
             Spot::Enqueue => format!("{} merges it once the checks of the queue pass", page.host),
             Spot::Site => format!("Open #{} on {}", page.number, page.host),
+            Spot::Issue => "The issue this workspace works on, on the Issues page".into(),
             Spot::Refresh => "Read it again (R)".into(),
             Spot::Files => "The diff of this branch, in the window".into(),
             Spot::Auto => "The host merges it once every required check passed.".into(),
@@ -965,6 +974,7 @@ impl PullPage {
             Spot::Close => return Outcome::Close,
             Spot::Refresh => self.refresh(view),
             Spot::Site => return Outcome::Url(page.url.clone()),
+            Spot::Issue => return self.issue.map_or(Outcome::Stay, Outcome::Issue),
             Spot::Watch => self.turn_watch(view),
             Spot::Tab(tab) => {
                 (self.tab, self.chosen, self.scroll) = (tab, true, 0.);
@@ -1539,6 +1549,24 @@ impl PullPage {
             let w = d.wide(style, text).min(room(x));
             d.text(Rect { x, width: w + 1, ..line }, text, style, Align::Start, ink);
             x += w;
+        }
+        // Beside its branch, the issue it works on: a press reads it.
+        if let Some(number) = self.issue {
+            let words = format!("Issue #{number}");
+            let w = d.px(26.) + d.wide(Style::Note, &words) + d.px(8.);
+            if w <= room(x + d.px(8.)) {
+                let issue = Rect { x: x + d.px(8.), y: line.y - d.px(2.), width: w, height: line.height + d.px(4.) };
+                let lit = d.lit(Spot::Issue);
+                if lit {
+                    d.fill(issue, 7., c.hover);
+                }
+                let ink = if lit { c.label } else { c.secondary };
+                d.icon(Rect { x: issue.x + d.px(7.), width: d.px(14.), ..issue }, Icon::Issue, 12., ink);
+                d.text(Rect { x: issue.x + d.px(24.), width: issue.width - d.px(26.), ..line }, &words, Style::Note, Align::Start, ink);
+                d.hit(Spot::Issue, issue);
+                let _ = writeln!(d.words, "pr issue {issue} {number}");
+                x = issue.x + issue.width;
+            }
         }
         let mut rest = format!("   +{} −{}   {}", page.added, page.removed, plural(page.files as usize, "file"));
         if !page.author.is_empty() {
@@ -2341,7 +2369,7 @@ impl Draw<'_> {
             Spot::Unedit => "unedit",
             Spot::Edit => "edit",
             Spot::Request => "request",
-            Spot::Comment | Spot::Reply(_) | Spot::Resolve(_) | Spot::Fix | Spot::Answer | Spot::Conflicts | Spot::Hand(_) | Spot::ThreadSite(_) | Spot::Unrequest(_) | Spot::CopyLog(_) | Spot::LogSite(_) | Spot::More => return,
+            Spot::Comment | Spot::Reply(_) | Spot::Resolve(_) | Spot::Fix | Spot::Answer | Spot::Conflicts | Spot::Hand(_) | Spot::ThreadSite(_) | Spot::Unrequest(_) | Spot::CopyLog(_) | Spot::LogSite(_) | Spot::More | Spot::Issue => return,
             _ => "button",
         };
         let _ = writeln!(self.words, "pr {name} {r} {words}{}", if usable { "" } else { " off" });

@@ -127,6 +127,63 @@ pub fn told(pid: Option<u32>) -> Who {
     answered(crate::cli::exchange(&mut core, &Request::Who { pid }).ok())
 }
 
+/// What this computer's Core tells of process `pid` (`told`), and who it
+/// is then: the Core's answer, or, from a Core of 0.28 alone, the judgement
+/// of 0.28 (`judgement_of_0_28`). A chat's program asks so, where a
+/// person's own window must never be locked out of an answer.
+pub fn told_and_judged(pid: Option<u32>) -> (Who, Who) {
+    let told = told(pid);
+    (told, or_judged(told, || judgement_of_0_28(pid)))
+}
+
+/// `told`, unless it is a Core of 0.28's answer: then what `judge` says.
+/// With any other answer `judge` is never asked.
+fn or_judged(told: Who, judge: impl FnOnce() -> Who) -> Who {
+    if told == Who::Older { judge() } else { told }
+}
+
+/// The judgement of Moonship 0.28 kept for Cores of 0.28, which answer
+/// Who as a request they do not know (`Who::Older`), and asked for those
+/// alone (`or_judged`): it goes when those are no longer met. Who process
+/// `pid` is by its processes, as the chat of 0.28 judged a client: a
+/// program where this computer's Keeper is among its parents (a
+/// Terminal's process, or one the Core started), where it runs any program
+/// but Moonship's own, or where its session or its terminal is one a
+/// Terminal's program began; a person otherwise, as Moonship's own program
+/// outside every Terminal is (the window, a command from a shell outside,
+/// the Bridge for a phone or another computer). One it cannot place (no
+/// pid, a process gone, a parent it cannot read) stays `Who::Older`. A
+/// program that leaves its session on purpose passes, as in 0.28.
+fn judgement_of_0_28(pid: Option<u32>) -> Who {
+    use crate::sys;
+    let runtime = crate::runtime::Runtime::locate();
+    let keeper = std::fs::read_to_string(runtime.keeper_pid_file()).ok().and_then(|text| text.trim().parse::<Pid>().ok());
+    let (Some(keeper), Some(pid)) = (keeper.filter(|keeper| *keeper > 1), pid.and_then(|pid| Pid::try_from(pid).ok()).filter(|pid| *pid > 1)) else {
+        return Who::Older;
+    };
+    let mut at = pid;
+    for _ in 0..64 {
+        if at == keeper {
+            return Who::Program(None);
+        }
+        match sys::process(at) {
+            Some(process) if process.parent <= 1 => {
+                if !crate::chat::moonship_peer(Some(pid as u32)) {
+                    return Who::Program(None);
+                }
+                let terminals = sys::children(keeper);
+                let tty = sys::process(pid).and_then(|process| process.tty);
+                let begun = sys::session(pid).is_some_and(|session| terminals.contains(&session))
+                    || tty.is_some_and(|tty| terminals.iter().any(|&terminal| sys::process(terminal).and_then(|process| process.tty) == Some(tty)));
+                return if begun { Who::Program(None) } else { Who::Person };
+            }
+            Some(process) if process.parent != at => at = process.parent,
+            _ => return Who::Older,
+        }
+    }
+    Who::Older
+}
+
 /// What the Core's answer to `Request::Who` tells; none where it did not
 /// answer.
 fn answered(reply: Option<crate::wire::Reply>) -> Who {
@@ -212,6 +269,17 @@ pub const TABLE: &[Line] = &[
     line(Request::PROFILES_TAG, &["values"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["value"], 1, Need::Person("read a profile's variables")),
     line(Request::PROFILES_TAG, &["always"], 3, Need::Person("change what a project starts with")),
+    // tasks. Only a person takes a run's turn: the clock's own run, which it
+    // starts outside every Terminal, is one. A program's change of a task is
+    // marked as a program's wherever it goes; the computer the tasks are on
+    // decides by who made the task (`tasks::caller`). `tasks-access` asks who
+    // asks, and is answered to anyone.
+    line(Request::PROJECTS_TAG, &["tasks-take"], 1, Need::Person("take a scheduled task's turn")),
+    Line { tag: Request::PROJECTS_TAG, words: &["tasks", "*"], least: 2, only: Some(tasks_changed), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
+    // issues. What shows on GitHub, or throws a draft away, goes on from a
+    // program marked as a program's; the computer the project is on makes a
+    // draft of it, or refuses. Reading is anyone's.
+    Line { tag: Request::PROJECTS_TAG, words: &["issues", "*"], least: 2, only: Some(issues_public), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
     // helpers. The person's own answer, and a Helper or a tab they start.
     line(CONSULT, &["human-reply"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
@@ -243,6 +311,18 @@ fn actions_by_a_person(words: &[&str]) -> bool {
 
 fn actions_changed(words: &[&str]) -> bool {
     !matches!(words[2..], [] | ["run", ..]) && words[2] != crate::projects::actions::BY_PROGRAM
+}
+
+/// A change of scheduled tasks, not yet marked as a program's: what only
+/// reads is anyone's.
+fn tasks_changed(words: &[&str]) -> bool {
+    !matches!(words.get(1), None | Some(&("list" | "show" | "history" | "when" | "conversation"))) && !words.contains(&crate::tasks::BY_PROGRAM)
+}
+
+/// What of issues shows on GitHub or throws a draft away, not yet marked as
+/// a program's.
+fn issues_public(words: &[&str]) -> bool {
+    matches!(words.get(1), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "drop-draft"))) && !words.contains(&crate::tasks::BY_PROGRAM)
 }
 
 /// A request as the table reads it: its tag, and its words.
@@ -516,6 +596,36 @@ mod tests {
     }
 
     #[test]
+    fn a_programs_change_of_a_scheduled_task_or_an_issue_is_marked_as_one_and_only_a_person_takes_a_runs_turn() {
+        let projects = |w: &[&str]| Request::Projects(crate::projects::Call(w.iter().map(|word| (*word).to_owned()).collect()));
+        // A change goes on marked, after its last word, once.
+        let add = projects(&["tasks", "add", "Nightly review", "--words", "Review the commits.", "--may", "ask"]);
+        assert_eq!(for_program(&add, Who::Program(Some(3))), Ok(Some(projects(&["tasks", "add", "Nightly review", "--words", "Review the commits.", "--may", "ask", "--by-program"]))));
+        for verb in ["edit", "run", "stop", "pause", "resume", "remove", "duplicate"] {
+            assert_eq!(for_program(&projects(&["tasks", verb, "t1"]), Who::Unseen), Ok(Some(projects(&["tasks", verb, "t1", "--by-program"]))), "{verb}");
+        }
+        let marked = projects(&["tasks", "remove", "t1", "--by-program"]);
+        assert_eq!(for_program(&marked, Who::Multiplexed), Ok(None));
+        // What only reads goes on as it is.
+        for read in [&["tasks", "list"][..], &["tasks", "show", "t1"], &["tasks", "history", "t1"], &["tasks", "when", "weekdays", "09:00"], &["tasks", "conversation", "claude", "c1"]] {
+            assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
+        }
+        // What shows on GitHub, or throws a draft away, goes on marked;
+        // reading an issue is anyone's.
+        for verb in ["new", "comment", "close", "reopen", "assign", "unassign", "label", "drop-draft"] {
+            assert_eq!(for_program(&projects(&["issues", verb, "/p", "41"]), Who::Program(Some(3))), Ok(Some(projects(&["issues", verb, "/p", "41", "--by-program"]))), "{verb}");
+        }
+        assert_eq!(for_program(&projects(&["issues", "comment", "/p", "41", "Seen.", "--by-program"]), Who::Unseen), Ok(None));
+        for read in [&["issues", "list", "/p"][..], &["issues", "view", "/p", "41"], &["issues", "drafts", "/p"]] {
+            assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
+        }
+        // Who asks is told to anyone; a run's turn is a person's to take.
+        assert_eq!(need(&projects(&["tasks-access"])), Need::Anyone);
+        assert_eq!(need(&projects(&["tasks-take", "t1", "0123456789abcdef0123456789abcdef"])), Need::Person("take a scheduled task's turn"));
+        assert!(for_program(&projects(&["tasks-take", "t1", "x"]), Who::Program(Some(3))).is_err());
+    }
+
+    #[test]
     fn the_table_tells_what_only_a_person_asks_and_marks_a_programs_change_of_actions() {
         let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
         let projects = |w: &[&str]| Request::Projects(crate::projects::Call(words(w)));
@@ -555,6 +665,15 @@ mod tests {
         assert_eq!(answered(Some(Reply::Failed { reason: "anything else".into() })), Who::Unseen);
         assert_eq!(answered(Some(Reply::Text { text: "terminal 4".into() })), Who::Program(Some(4)));
         assert_eq!(answered(None), Who::Silent);
+        // The judgement of 0.28 is asked of a Core of 0.28's answer alone:
+        // with any other the Core's answer stands, and it is never asked.
+        for told in [Who::Person, Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen, Who::Silent] {
+            assert_eq!(or_judged(told, || unreachable!("asked of {told:?}")), told);
+        }
+        assert_eq!(or_judged(Who::Older, || Who::Person), Who::Person);
+        assert_eq!(or_judged(Who::Older, || Who::Older), Who::Older);
+        // One it cannot place stays a Core of 0.28's.
+        assert_eq!(judgement_of_0_28(None), Who::Older);
         // Every request the table can name is held by the Bridge to be read:
         // each kind `read` takes, as it goes on the wire.
         let kinds = [

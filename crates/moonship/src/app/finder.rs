@@ -838,7 +838,7 @@ impl Finder {
             Row::Issue(number) => {
                 let repo = issue_typed(self.typed()).map(|(repo, _)| repo).filter(|repo| !repo.is_empty());
                 let aside = repo.map_or_else(|| "Open it in Issues, to start a workspace from it".to_owned(), |repo| format!("{repo}: open it in Issues, to start a workspace from it"));
-                Item { face: Face::Icon(Icon::Problem), name: format!("Issue #{number}").into(), aside: aside.into(), end: "".into(), ink: None, state: None }
+                Item { face: Face::Icon(Icon::Issue), name: format!("Issue #{number}").into(), aside: aside.into(), end: "".into(), ink: None, state: None }
             }
             Row::File(at) => {
                 let path = self.names.as_ref().and_then(|names| names.catalog.as_ref()?.paths.get(at)).map_or("", String::as_str);

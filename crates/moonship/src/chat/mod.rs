@@ -1255,9 +1255,11 @@ const GIVING: Duration = Duration::from_secs(3);
 /// other way. They never go into a turn under way, even where the agent
 /// could be steered: they wait their turn in the conversation's queue,
 /// where the person sees them with the part's name and may send them at
-/// once (Send Now is the person's). An agent with no chat in Moonship yet
-/// (Claude Code, Codex, Antigravity and Pi have one) is not given them:
-/// `Refused`, and nothing is kept.
+/// once (Send Now is the person's). Every chat is reached, whatever its
+/// agent; only the follower of an agent in its own program is limited to
+/// Claude Code, Codex, Antigravity and Pi. A Terminal that holds no chat,
+/// and no conversation of those four, or no agent at all, is not given
+/// them: `Refused`, and nothing is kept.
 ///
 /// It waits for the chat, some seconds and never more than a minute: call
 /// it on a thread of its own, never on a window's or the Core's loop.
@@ -1265,7 +1267,7 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
     if words.trim().is_empty() {
         return Given::Refused("There are no words to give.".into());
     }
-    let none = || Given::Refused(format!("Terminal {terminal} has no agent Moonship can give words to: Claude Code, Codex, Antigravity and Pi can be given them, and nothing is typed into a Terminal by itself."));
+    let none = || Given::Refused(format!("Terminal {terminal} holds no chat Moonship can give words to. Open its agent as a chat to give it words: Claude Code, Codex, Antigravity and Pi can be given them in their own program too. Nothing is typed into a Terminal by itself."));
     let Ok(stream) = reach(terminal) else { return none() };
     let by: String = by.chars().filter(|c| !c.is_control()).take(80).collect();
     // A program's words, not the person's: they carry its name, and lift
@@ -1357,7 +1359,7 @@ fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, Str
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
     // Who asked, as this computer's Core places this very process: the
     // chat names a program's words by its Terminal again, whatever it says.
-    let who = crate::who::told(Some(std::process::id()));
+    let (_, who) = crate::who::told_and_judged(Some(std::process::id()));
     if who == crate::who::Who::Older {
         return Err(crate::who::OLDER.into());
     }

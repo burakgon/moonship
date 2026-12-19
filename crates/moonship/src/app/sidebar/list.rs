@@ -1349,8 +1349,8 @@ impl Bar {
             Action::Computers => Cow::Borrowed("Connect computers and phones"),
             Action::Settings => keys("Settings", Command::Settings),
             Action::Filter => Cow::Borrowed("Choose what the list shows"),
-            Action::Issues => Cow::Borrowed("Issues"),
-            Action::Tasks => Cow::Borrowed("Scheduled Tasks"),
+            Action::Issues => Cow::Owned(super::foot_row::Button::Issues.tip(0)),
+            Action::Tasks => Cow::Owned(super::foot_row::Button::Tasks.tip(0)),
             Action::Notice => Cow::Borrowed(match self.notice()?.2 {
                 Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Update => "See what changed, and update",
