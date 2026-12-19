@@ -476,7 +476,7 @@ impl Request {
     pub const RUNS_TAG: u8 = 63;
     pub const USAGE_TAG: u8 = 64;
     pub const VERSIONS_TAG: u8 = 65;
-    pub const WRITE_FOR_TAG: u8 = 66;
+    pub const WRITE_FOR_TAG: u8 = 67;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -1193,7 +1193,7 @@ mod tests {
             (63, Request::Runs { profile: "claude@work".into() }),
             (64, Request::Usage { profile: "claude@work".into(), fresh: true }),
             (65, Request::Versions { profile: "codex@work".into(), fresh: false }),
-            (66, Request::WriteFor { id: 7, pid: 4242, bytes: b"\x1b[200~hi\x1b[201~".to_vec() }),
+            (67, Request::WriteFor { id: 7, pid: 4242, bytes: b"\x1b[200~hi\x1b[201~".to_vec() }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),
