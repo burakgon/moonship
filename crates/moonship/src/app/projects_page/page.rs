@@ -895,6 +895,8 @@ impl ProjectsPage {
             let line = match (self.clone_target(), &self.refused) {
                 (_, Some((key, why))) if key == "clone" => (why.clone(), Ink::Blocked),
                 (Some(Ok(target)), _) => (format!("It goes to {target}."), Ink::Secondary),
+                // A word alone is a search of the repositories below.
+                (Some(Err(_)), _) if matches!(&section.repositories, Some(Ok(list)) if !list.is_empty()) && !self.fields.get(&Control::Address).is_some_and(|field| field.value.contains(['/', ':'])) => ("Choose one of your repositories below, or type owner/name.".into(), Ink::Secondary),
                 (Some(Err(why)), _) => (why, Ink::Blocked),
                 (None, _) => ("HTTPS or SSH, as git clone takes it. A GitHub repository can go by owner/name.".into(), Ink::Secondary),
             };
@@ -1036,7 +1038,7 @@ impl ProjectsPage {
         };
         let tile = match of.and_then(|root| section.listed(root)) {
             Some(listed) => Part::Tile(Some(listed.hue), listed.letters.clone()),
-            None => Part::Tile(None, String::new()),
+            None => Part::Tile(None, "branches".into()),
         };
         self.head(form, tile, "Clean Up Workspaces", &line, Some((Spot::Act(Act::LookAgain), "Look Again", Look::Plain)));
         let Some(cleanup) = &section.cleanup else {
@@ -2063,6 +2065,8 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str,
             p.fill(at, radius, c.tile);
             match letters {
                 "+" => p.sized(at, Icon::Plus, f64::from(at.width) / p.scale * 0.5, c.secondary),
+                // The workspaces, as the list marks each of them.
+                "branches" => p.sized(at, Icon::Branch, f64::from(at.width) / p.scale * 0.5, c.secondary),
                 _ => p.sized(at, Icon::Folder, f64::from(at.width) / p.scale * 0.55, c.secondary),
             }
         }

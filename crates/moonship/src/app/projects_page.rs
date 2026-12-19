@@ -542,7 +542,7 @@ impl ProjectsPage {
             }
         }
         // Add Project is for typing: its caret waits in the first field.
-        self.focus = (pick == Pick::Add).then(|| Spot::Field(if self.adding.address { Control::Address } else { Control::NewName }));
+        self.focus = (pick == Pick::Add).then_some(Spot::Field(if self.adding.address { Control::Address } else { Control::NewName }));
         self.chosen = pick;
         self.fill(true);
         self.look(waker, false);
