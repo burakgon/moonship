@@ -179,9 +179,17 @@ impl Talk {
         if files.as_ref().is_some_and(|f| f.new_left) {
             text.push_str(&format!(" New files were not taken back: {NEW_LEFT}."));
         }
-        if let Some(files) = files.as_ref().filter(|f| !f.left_out.is_empty()) {
-            let one = files.left_out.len() == 1;
-            text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", files.left_out.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&files.left_out)));
+        if let Some(files) = &files {
+            // Folders of a repository of their own (`x/`), and files.
+            let (own, single): (Vec<String>, Vec<String>) = files.left_out.iter().cloned().partition(|p| p.ends_with('/'));
+            if !single.is_empty() {
+                let one = single.len() == 1;
+                text.push_str(&format!(" {} not kept (over 10 MB, unreadable or not a regular file) and {}: {}.", if one { "1 file was".to_owned() } else { format!("{} files were", single.len()) }, if one { "stays as it is" } else { "stay as they are" }, list(&single)));
+            }
+            if !own.is_empty() {
+                let one = own.len() == 1;
+                text.push_str(&format!(" {} inside this one {} not kept and {}: {}.", if one { "1 repository".to_owned() } else { format!("{} repositories", own.len()) }, if one { "was" } else { "were" }, if one { "stays as it is" } else { "stay as they are" }, list(&own)));
+            }
         }
         if let Some(files) = files.as_ref().filter(|f| !f.unnamed.is_empty()) {
             let one = files.unnamed.len() == 1;

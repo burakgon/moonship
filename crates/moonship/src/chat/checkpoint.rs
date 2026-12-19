@@ -500,7 +500,17 @@ impl Repo {
         let mut bytes = 0u64;
         for path in others.split(|&b| b == 0).filter(|p| !p.is_empty()) {
             let Ok(path) = std::str::from_utf8(path) else { continue };
-            if path.ends_with('/') || !safe_path(path) || !dirs.below(&self.top, path) {
+            // A repository of its own inside, or a work tree of another, as
+            // Git lists it (`x/`): none of its files is kept, and the folder
+            // is named, so that a going back touches nothing in it whatever
+            // becomes of its own Git.
+            if let Some(folder) = path.strip_suffix('/') {
+                if safe_path(folder) && dirs.below(&self.top, folder) {
+                    taken.left.push(path.to_owned());
+                }
+                continue;
+            }
+            if !safe_path(path) || !dirs.below(&self.top, path) {
                 continue;
             }
             let meta = std::fs::symlink_metadata(self.top.join(path)).ok();
@@ -1114,12 +1124,34 @@ impl Repo {
         if before.tree == to {
             return Ok(restored);
         }
-        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--name-status", to, &before.tree, "--", &self.spec()], &[], None)?;
+        let listed = self.git(&["diff-tree", "-r", "-z", "--no-renames", "--raw", to, &before.tree, "--", &self.spec()], &[], None)?;
+        // Each change: its status, whether either end holds a repository of
+        // its own there (a link of mode 160000), and its path.
+        let mut changes: Vec<(Vec<u8>, bool, &[u8])> = Vec::new();
         let mut fields = listed.split(|&b| b == 0).filter(|r| !r.is_empty());
+        while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+            let meta = String::from_utf8_lossy(meta);
+            let parts: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+            let (Some(then), Some(now), Some(status)) = (parts.first(), parts.get(1), parts.get(4)) else {
+                return Err("Git told the changes in a way Moonship does not read.".into());
+            };
+            changes.push((status.as_bytes().to_vec(), *then == "160000" || *now == "160000", path));
+        }
+        // Folders of a repository of its own inside, as either end named or
+        // linked it: nothing in them is written or removed, whatever became
+        // of their own Git since.
+        let mut own: HashSet<String> = before.left.iter().chain(&record.left).filter(|p| p.ends_with('/') && self.holds(p)).cloned().collect();
+        own.extend(changes.iter().filter(|(_, link, _)| *link).filter_map(|(_, _, path)| std::str::from_utf8(path).ok()).map(|p| format!("{p}/")));
+        // The folder of such a repository a path is in, or is (a link).
+        let folder_of = |path: &str| {
+            let whole = format!("{path}/");
+            path.match_indices('/').find_map(|(at, _)| path.get(..=at).filter(|folder| own.contains(*folder)).map(str::to_owned)).or_else(|| own.contains(&whole).then_some(whole))
+        };
+        let mut untouched: HashSet<String> = HashSet::new();
         // Paths to write, each with whether nothing stood there just before;
         // paths to remove.
         let (mut write, mut remove): (Vec<(String, bool)>, Vec<String>) = (Vec::new(), Vec::new());
-        while let (Some(status), Some(path)) = (fields.next(), fields.next()) {
+        for (status, _, path) in changes {
             let Ok(path) = std::str::from_utf8(path).map(str::to_owned) else {
                 restored.kept_as_they_are.push(String::from_utf8_lossy(path).into_owned());
                 continue;
@@ -1130,11 +1162,15 @@ impl Repo {
             if left.contains(path.as_str()) {
                 continue;
             }
+            if let Some(folder) = folder_of(&path) {
+                untouched.insert(folder);
+                continue;
+            }
             if !safe_path(&path) || !self.holds(&path) {
                 restored.kept_as_they_are.push(path);
                 continue;
             }
-            match status {
+            match status.as_slice() {
                 // In the files now and not then: removed, unless the
                 // checkpoint of then left out every new file, or more files
                 // than it could name, and so does not say that it was not
@@ -1223,6 +1259,9 @@ impl Repo {
                 self.place(path, *fresh, entry, &aside.0.join(n.to_string()), seen.as_ref(), &mut dirs, &mut restored);
             }
         }
+        // A repository's folder whose files were let be, once.
+        let named: HashSet<String> = restored.left_out.iter().cloned().collect();
+        restored.kept_as_they_are.extend(untouched.into_iter().filter(|folder| !named.contains(folder)));
         restored.kept_as_they_are.sort();
         restored.kept_as_they_are.dedup();
         restored.failed.sort();

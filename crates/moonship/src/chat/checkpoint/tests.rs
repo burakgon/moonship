@@ -352,6 +352,51 @@ fn a_file_git_is_told_to_think_unchanged_and_a_repository_inside_without_a_commi
 }
 
 #[test]
+fn a_repository_inside_whose_git_a_turn_took_away_keeps_every_file_when_the_turn_is_taken_back() {
+    let lab = Lab::new("vendored");
+    // The person's own clone inside, with a commit and a change of theirs.
+    lab.write("vendor/lib/src/lib.rs", "pub fn mine() {}\n");
+    lab.write("vendor/lib/NOTES", "my notes\n");
+    for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "theirs"]] {
+        let mut all = vec!["-C", "vendor/lib"];
+        all.extend_from_slice(args);
+        lab.git(&all);
+    }
+    lab.write("vendor/lib/NOTES", "my notes, changed\n");
+    let repo = lab.repo();
+    let then = repo.take("c49", "turn i1 began").unwrap();
+    assert!(then.left.contains(&"vendor/lib/".to_owned()), "{:?}", then.left);
+    // The turn vendors it.
+    std::fs::remove_dir_all(lab.dir.join("vendor/lib/.git")).unwrap();
+    lab.write("vendor/lib/src/added.rs", "by the turn\n");
+    let back = repo.restore("c49", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("vendor/lib/src/lib.rs").as_deref(), Some("pub fn mine() {}\n"), "{back:?}");
+    assert_eq!(lab.read("vendor/lib/NOTES").as_deref(), Some("my notes, changed\n"));
+    assert_eq!(lab.read("vendor/lib/src/added.rs").as_deref(), Some("by the turn\n"));
+    assert!(back.left_out.contains(&"vendor/lib/".to_owned()), "{back:?}");
+}
+
+#[test]
+fn a_submodule_whose_git_a_turn_took_away_keeps_every_file_when_the_turn_is_taken_back() {
+    let lab = Lab::new("submodule");
+    let other = Lab::new("submodule-source");
+    other.write("lib.rs", "pub fn theirs() {}\n");
+    other.git(&["add", "-A"]);
+    other.git(&["commit", "-q", "-m", "lib"]);
+    lab.git(&["-c", "protocol.file.allow=always", "submodule", "add", "-q", other.dir.to_str().unwrap(), "sub"]);
+    lab.git(&["commit", "-q", "-m", "sub"]);
+    lab.write("sub/lib.rs", "pub fn theirs() { mine }\n");
+    let repo = lab.repo();
+    let then = repo.take("c50", "turn i1 began").unwrap();
+    // The turn makes it a folder of this repository.
+    lab.git(&["rm", "-q", "--cached", "sub"]);
+    std::fs::remove_file(lab.dir.join("sub/.git")).unwrap();
+    let back = repo.restore("c50", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("sub/lib.rs").as_deref(), Some("pub fn theirs() { mine }\n"), "{back:?}");
+    assert!(back.kept_as_they_are.contains(&"sub/".to_owned()), "{back:?}");
+}
+
+#[test]
 fn a_deleted_workspace_takes_the_checkpoints_of_its_conversations_along_and_no_others() {
     let lab = Lab::new("forget");
     lab.write("ws/a.txt", "a\n");
