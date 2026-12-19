@@ -130,6 +130,16 @@ Deleting closes the workspace's terminals. A folder goes only if Moonship made
 it. Uncommitted files move to Git's stash, and commits stay on their branch."#;
 
 pub fn command(args: &[&str]) -> Result<(), String> {
+    // A command of a project's page with too few or too many words after
+    // it: how it goes, on this command line only. Another computer and
+    // the App are told it is unknown, as an earlier Moonship tells them.
+    typed(args).map_err(|why| match asked::usage(args) {
+        Some(usage) if why == UNKNOWN => usage.into(),
+        _ => why,
+    })
+}
+
+fn typed(args: &[&str]) -> Result<(), String> {
     if matches!(args, ["help" | "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
