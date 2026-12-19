@@ -137,7 +137,7 @@ fn a_going_back_says_how_many_files_it_did_not_take_back_and_why() {
     let mut driver = Back::default();
     let back = talk.back_to("u3", &driver).unwrap();
     let left_out: Vec<String> = (0..502).map(|n| format!("big/f{n}.bin")).collect();
-    let files = Files { before: "ee".into(), to: "cc".into(), stayed: Vec::new(), failed: Vec::new(), new_left: false, left_out, unnamed: vec!["by-the-turn.txt".into()] };
+    let files = Files { before: "ee".into(), to: "cc".into(), stayed: Vec::new(), failed: Vec::new(), new_left: false, left_out, unnamed: vec!["by-the-turn.txt".into()], gone: Vec::new() };
     talk.go_back(back, Some(files), &mut driver).unwrap();
     let note = talk.rewound().and_then(|r| r.str("note")).unwrap().to_owned();
     let text = talk.item(&note).unwrap().str("text").unwrap().to_owned();

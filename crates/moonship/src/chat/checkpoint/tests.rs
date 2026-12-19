@@ -806,6 +806,34 @@ fn what_a_chat_that_ended_part_way_left_goes_and_nothing_in_use_whatever_its_age
 }
 
 #[test]
+fn a_repository_inside_that_a_turn_moved_and_took_its_git_away_keeps_every_file_when_the_turn_is_taken_back() {
+    let lab = Lab::new("vendoring");
+    lab.write("vendor/lib/src/lib.rs", "pub fn mine() {}\n");
+    for args in [&["init", "-q"][..], &["add", "-A"], &["-c", "user.name=Ada", "-c", "user.email=ada@example.invalid", "-c", "commit.gpgSign=false", "commit", "-q", "-m", "theirs"]] {
+        let mut all = vec!["-C", "vendor/lib"];
+        all.extend_from_slice(args);
+        lab.git(&all);
+    }
+    lab.write("vendor/lib/NOTES", "not committed\n");
+    let repo = lab.repo();
+    let then = repo.take("c55", "turn i1 began").unwrap();
+    assert!(then.left.contains(&"vendor/lib/".to_owned()), "{:?}", then.left);
+    // The turn vendors it: moves it, takes its Git away, and changes a file
+    // of this repository's.
+    std::fs::create_dir_all(lab.dir.join("third_party")).unwrap();
+    std::fs::rename(lab.dir.join("vendor/lib"), lab.dir.join("third_party/lib")).unwrap();
+    std::fs::remove_dir_all(lab.dir.join("third_party/lib/.git")).unwrap();
+    lab.write("src/a.rs", "fn a() { by the turn }\n");
+    let back = repo.restore("c55", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("third_party/lib/src/lib.rs").as_deref(), Some("pub fn mine() {}\n"), "{back:?}");
+    assert_eq!(lab.read("third_party/lib/NOTES").as_deref(), Some("not committed\n"));
+    // What the checkpoint holds is written back all the same.
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+    assert_eq!(back.gone, vec!["vendor/lib/".to_owned()]);
+    assert!(back.kept_as_they_are.contains(&"third_party/lib/src/lib.rs".to_owned()), "{back:?}");
+}
+
+#[test]
 fn a_checkpoint_whose_copy_of_the_index_went_meanwhile_is_not_kept() {
     let lab = Lab::new("emptied");
     for n in 0..20 {

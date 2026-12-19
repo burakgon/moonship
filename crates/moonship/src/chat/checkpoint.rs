@@ -92,6 +92,11 @@ pub struct Restored {
     /// Of an undo: files changed since the going back, which stay as they
     /// are now.
     pub changed_since: Vec<String>,
+    /// Repositories inside the folder at the checkpoint of then (`x/`) that
+    /// are no longer there as such, gone or without their own Git: they may
+    /// have moved, so no file there now and not then was removed, each in
+    /// `kept_as_they_are`.
+    pub gone: Vec<String>,
 }
 
 /// What one turn changed, as two trees: `from` is the tree it began with,
@@ -1222,6 +1227,12 @@ impl Repo {
             path.match_indices('/').find_map(|(at, _)| path.get(..=at).filter(|folder| own.contains(*folder)).map(str::to_owned)).or_else(|| own.contains(&whole).then_some(whole))
         };
         let mut untouched: HashSet<String> = HashSet::new();
+        // Repositories inside at the checkpoint of then that are not now, by
+        // the very same name: their files may be anywhere now (a turn that
+        // vendors one moves it and takes its Git away), so no file there now
+        // and not then is removed.
+        let now: HashSet<&str> = before.left.iter().map(String::as_str).collect();
+        let gone: Vec<String> = record.left.iter().filter(|p| p.ends_with('/') && self.holds(p) && !now.contains(p.as_str())).cloned().collect();
         // Paths to write, each with whether nothing stood there just before;
         // paths to remove.
         let (mut write, mut remove): (Vec<(String, bool)>, Vec<String>) = (Vec::new(), Vec::new());
@@ -1250,6 +1261,7 @@ impl Repo {
                 // than it could name, and so does not say that it was not
                 // there.
                 b"A" if record.unsure => restored.kept_as_they_are.push(path),
+                b"A" if !gone.is_empty() => restored.kept_as_they_are.push(path),
                 b"A" if record.unnamed => restored.unnamed.push(path),
                 b"A" => remove.push(path),
                 b"D" => write.push((path, true)),
@@ -1333,6 +1345,7 @@ impl Repo {
                 self.place(path, *fresh, entry, &aside.0.join(n.to_string()), seen.as_ref(), &mut dirs, &mut restored);
             }
         }
+        restored.gone = gone;
         // A repository's folder whose files were let be, once.
         let named: HashSet<String> = restored.left_out.iter().cloned().collect();
         restored.kept_as_they_are.extend(untouched.into_iter().filter(|folder| !named.contains(folder)));
