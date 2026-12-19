@@ -5693,6 +5693,13 @@ final class Flows: XCTestCase {
     /// Puts away the sheet or pop-over in front: by its Close, Cancel or
     /// Done, else by a swipe down from its top, else by a tap beside it.
     private func putAway() {
+        // A pop-over goes with a tap beside it.
+        let beside = app.otherElements["PopoverDismissRegion"].firstMatch
+        if beside.exists {
+            beside.tap()
+            sleep(1)
+            return
+        }
         // A Duo's cover keeps a bar's buttons in its side bar, outside the
         // navigation bar.
         for name in ["Close", "Cancel", "Done"] {
@@ -5749,6 +5756,12 @@ final class Flows: XCTestCase {
         try start(list: true)
         // A step that cannot be reached leaves its picture out, not the rest.
         continueAfterFailure = true
+        // MS_TEST_TURN=1: the phone turned a quarter, as an open Duo is held
+        // upright.
+        if environment["MS_TEST_TURN"] == "1" {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            sleep(3)
+        }
         let orbit = app.buttons["workspace-row-orbit"].firstMatch
         XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
         sleep(2)
