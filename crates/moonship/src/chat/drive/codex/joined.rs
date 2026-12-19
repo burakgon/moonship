@@ -751,7 +751,7 @@ impl Joined {
         self.tell_turn(turn);
         match shown {
             Some(mut shown) => {
-                shown.set("turn", named(turn));
+                shown.set("turn", in_turn(&shown, turn));
                 // A thought says how long it took, as every agent's does: one
                 // of a moment folds away with the words it led to.
                 if let Some(open) = open.as_ref().filter(|_| shown.str("kind") == Some("thought")) {
@@ -783,7 +783,8 @@ impl Joined {
         // Words are told once there are some.
         if let Some(shown) = items::item(&open.item, false, &self.folder).filter(|shown| shown.str("text") != Some("")) {
             open.told = true;
-            self.set(shown.with("turn", named(turn)));
+            let turn = in_turn(&shown, turn);
+            self.set(shown.with("turn", turn));
         }
         self.open.insert(id, open);
     }
@@ -1776,6 +1777,12 @@ impl Driver for Joined {
             _ => Err("Do it in the Terminal.".into()),
         }
     }
+}
+
+/// The turn an item is shown in: none for a command the person ran with
+/// `!`, which stands on its own line as the person's, as in a Pi chat.
+fn in_turn(shown: &J, turn: &str) -> J {
+    if shown.str("by") == Some("you") { J::Null } else { J::from(named(turn).as_str()) }
 }
 
 /// Moonship's words for what Codex may do unasked, with what each means
