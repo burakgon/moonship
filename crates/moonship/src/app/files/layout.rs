@@ -431,9 +431,9 @@ impl Files {
             let close = row(right(bar) - gap - p(28.), p(28.));
             c.icon(Done, close, Icon::Close, 16.);
             let next = row(close.x - p(30.), p(28.));
-            c.button(Next, next, "↓", Style::Message, ch.label);
+            c.icon(Next, next, Icon::Down, 13.);
             let prev = row(next.x - p(31.), p(28.));
-            c.button(Prev, prev, "↑", Style::Message, ch.label);
+            c.icon(Prev, prev, Icon::Up, 13.);
             let count = if b.narrow { p(44.) } else { p(88.) };
             let field = row(bar.x + gap + p(6.), prev.x - count - bar.x - gap - p(9.));
             let status = format!("{}/{}{}", find.index.map_or(0, |i| i + 1), find.hits.len(), if find.hits.len() == 10000 { "+" } else { "" });
