@@ -175,6 +175,9 @@ impl Moonship {
         ] {
             command.env_remove(folder);
         }
+        // And what a program it starts without Moonship's own variables
+        // finds, in the test's folder.
+        sealed::seal(&mut command, &self.dir, &home);
         // The stand-ins first, where there are.
         if self.agents {
             command.env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", self.dir.join("bin").display()));
@@ -554,7 +557,18 @@ impl Drop for Moonship {
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
+        sealed::end(&self.dir);
     }
+}
+
+/// A program a test's Moonship starts without Moonship's own variables,
+/// and that runs it again, finds the test's runtime folder, not the
+/// person's: its Core is never reached from a test.
+#[test]
+fn a_moonship_started_without_its_variables_finds_the_tests_runtime_folder() {
+    let ms = Moonship::new();
+    let found = sealed::runtime_without_ours(&mut ms.command(&["settings"]));
+    assert!(sealed::is_own(&found, &ms.dir), "{}", found.display());
 }
 
 #[test]
@@ -16286,6 +16300,9 @@ fn the_command_palette_runs_the_matching_menu_action_without_typing_into_the_ter
 mod awake;
 mod chat;
 mod consultations;
+#[path = "harness/sealed.rs"]
+#[allow(dead_code)]
+mod sealed;
 mod usage;
 mod versions;
 

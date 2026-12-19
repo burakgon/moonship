@@ -89,6 +89,9 @@ impl Client {
         ] {
             c.env_remove(folder);
         }
+        // And what a program it starts without Moonship's own variables
+        // finds, in the lab.
+        sealed::seal(&mut c, &self.lab(), &self.0);
         c
     }
     fn run(&self, args: &[&str]) -> Output {
@@ -135,7 +138,23 @@ impl Drop for Client {
         let _ = self.run(&["shutdown"]);
         let _ = std::fs::remove_dir_all(&self.0);
         let _ = std::fs::remove_dir_all(self.lab());
+        sealed::end(&self.lab());
     }
+}
+
+/// A program a test's Moonship starts without Moonship's own variables,
+/// and that runs it again, finds the test's runtime folder, not the
+/// person's: its Core is never reached from a test. So does one started
+/// over there, by the stand-in for ssh.
+#[test]
+fn a_moonship_started_without_its_variables_finds_the_tests_runtime_folder() {
+    let client = Client::new();
+    let found = sealed::runtime_without_ours(&mut client.command(&["settings"]));
+    assert!(sealed::is_own(&found, &client.lab()), "{}", found.display());
+    let there = Client::new();
+    let script = format!("/usr/bin/env -i {} PATH=/usr/bin:/bin '{}' settings", sealed::words(&there.lab(), &there.0), env!("CARGO_BIN_EXE_moonship"));
+    let found = sealed::runtime_without_ours(Command::new("/bin/sh").args(["-c", &script]));
+    assert!(sealed::is_own(&found, &there.lab()), "{}", found.display());
 }
 
 /// The PATH the Finder gives an App, to which Moonship adds the folders
@@ -425,8 +444,8 @@ impl Pair {
         std::fs::write(&ssh,format!(r#"#!/bin/sh
 set -eu
 echo $$ >> '{local}/connections'
-{ask}exec /usr/bin/env -i HOME='{remote}' SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
-"#,local=here.0.display(),remote=there.0.display())).unwrap();
+{ask}exec /usr/bin/env -i {sealed} SHELL='{remote}.lab/shell/sh' PATH=/usr/bin:/bin ORIGIN=host MOONSHIP_RUNTIME_DIR='{remote}/r' MOONSHIP_RESTORE='{remote}/state/restore' MOONSHIP_SETTINGS='{remote}/config/settings' MOONSHIP_AWAKE_TOOL="$(cat '{remote}/awake-tool' 2>/dev/null)" MOONSHIP_AWAKE_AFTER_MS="$(cat '{remote}/awake-after' 2>/dev/null)" MOONSHIP_AGENT_RELEASES='{remote}/releases' MOONSHIP_TEST_SYSTEM_BIN='{remote}.lab/system-bin' https_proxy=http://127.0.0.1:9 '{bin}' bridge serve{tell}
+"#,local=here.0.display(),remote=there.0.display(),sealed=sealed::words(&there.lab(), &there.0))).unwrap();
         crate::stand_ins::ready_to_run(&ssh);
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
         here.ok(&["bridge", "add", "studio", "dev@studio"]);
@@ -1082,6 +1101,9 @@ mod made_up;
 
 #[path = "versions/stand_ins.rs"]
 mod stand_ins;
+
+#[path = "harness/sealed.rs"]
+mod sealed;
 
 /// A program a test writes runs at once, also while a child that another
 /// test forked as it was written holds the descriptor it was written
