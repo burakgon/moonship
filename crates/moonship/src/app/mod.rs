@@ -64,6 +64,7 @@ mod undo;
 mod tidy;
 mod rings;
 pub(crate) mod welcome;
+pub(crate) mod voice;
 pub mod window;
 mod actions;
 mod editors;

@@ -102,6 +102,8 @@ pub enum Icon {
     Filter,
     /// A box to put away what is done with: archived.
     Archive,
+    /// Talking instead of typing: a microphone on its stand.
+    Mic,
 }
 
 impl Icon {
@@ -504,6 +506,13 @@ fn shape(icon: Icon) -> Vec<Part> {
             round([(3.0, 6.4), (3.0, 13.0), (13.0, 13.0), (13.0, 6.4)], 1.2),
             line([(6.4, 9.0), (9.6, 9.0)]),
         ],
+        Icon::Mic => vec![
+            // Its head, round at both ends, in the cup of its stand.
+            frame((5.9, 1.9), (4.2, 8.0), 2.1),
+            stroke(arc((8.0, 7.6), 4.3, 0.0, 0.5)),
+            line([(8.0, 11.9), (8.0, 14.0)]),
+            line([(5.7, 14.0), (10.3, 14.0)]),
+        ],
     }
 }
 
@@ -511,7 +520,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 64] = [
+    const ALL: [Icon; 65] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -576,6 +585,7 @@ mod tests {
         Icon::Clock,
         Icon::Filter,
         Icon::Archive,
+        Icon::Mic,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

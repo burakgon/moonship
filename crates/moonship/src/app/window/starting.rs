@@ -81,6 +81,16 @@ impl Starting {
         self.card.as_ref()
     }
 
+    /// The page, for talking to write on (voice, 0.29).
+    pub(super) fn card_mut(&mut self) -> Option<&mut NewWorkspace> {
+        self.card.as_mut()
+    }
+
+    /// Keeps what the page says, as typing does.
+    pub(super) fn keep(&mut self) {
+        self.keep_words();
+    }
+
     fn words_file() -> Option<PathBuf> {
         kept::path("drafts", &["new workspace"])
     }

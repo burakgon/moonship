@@ -8,6 +8,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const SYSTEM_FONT_SETTING: &str = if cfg!(target_os = "linux") { "font = monospace" } else { "font = SF Mono" };
+/// Talking's lines, by default: a Mac's settings file holds them, a
+/// Linux one does not (voice, 0.29).
+const VOICE_SETTINGS: &[&str] = if cfg!(target_os = "macos") {
+    &["voice = on", "voice-language = keyboard", "voice-key = press-or-hold", "voice-sends = off", "voice-silence = 30", "voice-words ="]
+} else {
+    &[]
+};
 
 /// One isolated Moonship: its own copy of the binary and its own runtime
 /// directory, so tests never touch each other or a real Moonship.
@@ -7218,6 +7225,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "done-when-merged = on",
             "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     assert!(stdout.starts_with(&format!("# {}", ms.dir.join("config").join("settings").display())), "{stdout}");
     assert!(!ms.dir.join("config").exists(), "reading the settings made the folder");
@@ -7259,6 +7269,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "done-when-merged = on",
             "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     write_settings(&ms, &format!("folder = {}\n", ms.dir.display()));
     assert_eq!(settings(&ms).1[9], format!("folder = {}", ms.dir.display()));
@@ -7304,6 +7317,9 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "done-when-merged = on",
             "done-after = off"
         ]
+        .into_iter()
+        .chain(VOICE_SETTINGS.iter().copied())
+        .collect::<Vec<_>>()
     );
     let problems: Vec<&str> = stderr.lines().collect();
     assert_eq!(problems.len(), 11, "{stderr}");
@@ -7707,7 +7723,8 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n"
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
+            VOICE_SETTINGS.iter().map(|line| format!("{line}\n")).collect::<String>()
         )
     );
     // Changed, one that is not there is made with that setting alone.

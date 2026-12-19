@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 pub use macos::{
     appkit as window, browser, cf::locale, color, direct, font, metal as graphics, notify, objc::autoreleasepool, plist, png,
-    sound,
+    sound, speech,
 };
 
 #[cfg(target_os = "linux")]

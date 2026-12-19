@@ -186,10 +186,13 @@ pub enum Command {
     NotificationSettings = 306,
     /// The Welcome page: the first minutes, from agents to a first project.
     Welcome = 360,
+    /// Talk instead of typing into the field or Terminal in front, or
+    /// stop (voice, 0.29: 390 to 399).
+    Talk = 390,
 }
 
 impl Command {
-    const ALL: [Command; 112] = [
+    const ALL: [Command; 113] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -302,6 +305,7 @@ impl Command {
         Command::MuteWorkspace,
         Command::NotificationSettings,
         Command::Welcome,
+        Command::Talk,
     ];
 
     /// Every command, in the order of their numbers.
@@ -340,7 +344,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew | AddToChat | Welcome => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
             CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation => Reach::Terminal,
@@ -426,6 +430,11 @@ const EDIT: Menu = Menu {
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
         Separator,
         Do("Add to Chat", Command::AddToChat as isize, "l", COMMAND | SHIFT),
+        // Shown with its key; the view takes the key itself, held or not.
+        #[cfg(target_os = "macos")]
+        Separator,
+        #[cfg(target_os = "macos")]
+        Do("Start Talking", Command::Talk as isize, " ", COMMAND | SHIFT),
     ],
 };
 
