@@ -181,6 +181,11 @@ pub struct Joined {
     model: String,
     effort: String,
     mode: String,
+    /// What it may do unasked, in Moonship's words ("ask", "edits", "auto",
+    /// "full"; "" for a mix of Codex's own), and what was chosen for the
+    /// next turn, which begins with it (0.29).
+    access: String,
+    access_next: Option<String>,
     /// How much it thinks in its default mode, which another keeps to itself.
     base: J,
     elsewhere: Elsewhere,
@@ -271,6 +276,8 @@ impl Joined {
             model: String::new(),
             effort: String::new(),
             mode: String::new(),
+            access: String::new(),
+            access_next: None,
             base: J::Null,
             elsewhere: Elsewhere::default(),
             context: None,
@@ -947,6 +954,13 @@ impl Joined {
         self.model = settings.str("model").unwrap_or_default().to_owned();
         self.effort = effort.unwrap_or_default().to_owned();
         self.mode = settings.get("collaborationMode").and_then(|m| m.str("mode")).unwrap_or("default").to_owned();
+        if let Some(approval) = settings.get("approvalPolicy") {
+            let sandbox = settings.get("sandboxPolicy").or_else(|| settings.get("sandbox")).cloned().unwrap_or_default();
+            self.access = access_of(approval, settings.str("approvalsReviewer"), &sandbox).to_owned();
+            if self.access_next.as_deref() == Some(self.access.as_str()) {
+                self.access_next = None;
+            }
+        }
         if self.mode != "plan" {
             self.base = effort.map_or(J::Null, J::from);
             self.put_away_plan();
@@ -1102,6 +1116,12 @@ impl Joined {
             if let Some(mode) = going.with {
                 params.set("collaborationMode", self.mode_of(mode));
             }
+            // What it may do unasked, chosen since: from this turn on.
+            if let Some((approval, reviewer, sandbox)) = self.access_next.as_deref().and_then(policy_of) {
+                params.set("approvalPolicy", approval);
+                params.set("approvalsReviewer", reviewer);
+                params.set("sandboxPolicy", J::obj().with("type", sandbox));
+            }
             self.call("turn/start", params, For::Message(going.uuid));
         }
     }
@@ -1205,10 +1225,22 @@ impl Joined {
             false => "quiet",
         };
         let mut options = items::options(&self.models, &self.model, &self.effort);
-        // Planning first is a switch beside the field (0.29): what Codex may
-        // do unasked stays as its own settings say.
-        let modes = vec![J::obj().with("id", "default").with("name", "Default").with("about", "Does what you ask"), crate::chat::drive::plan_choice("plan", "Plans first and changes nothing")];
-        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", self.mode.as_str()).with("shown", if self.mode == "plan" { "Plan First" } else { "Default" }).with("choices", J::Arr(modes)));
+        // What Codex may do unasked, in the words every agent's are said in,
+        // and planning first, a switch beside them (0.29). As T3 Code's
+        // `CodexAdapter.ts` and Orca's `codex-permission-policy.ts` map them.
+        let access = self.access_next.clone().unwrap_or_else(|| self.access.clone());
+        let mut modes: Vec<J> = ACCESS.iter().map(|(id, _, about)| crate::chat::drive::access_choice(id, id, about)).collect();
+        modes.push(crate::chat::drive::plan_choice("plan", "Plans first and changes nothing"));
+        let held = if access.is_empty() { "default".to_owned() } else { access.clone() };
+        if access.is_empty() {
+            modes.push(J::obj().with("id", "default").with("name", "Codex’s Settings").with("about", "As Codex's own settings say"));
+        }
+        let shown = if self.mode == "plan" { "Plan First".to_owned() } else { ACCESS.iter().find(|(id, ..)| *id == held).map_or("Codex’s Settings", |(_, name, _)| name).to_owned() };
+        let mut mode = J::obj().with("id", "mode").with("name", "Mode").with("value", if self.mode == "plan" { "plan" } else { held.as_str() }).with("shown", shown).with("choices", J::Arr(modes));
+        if self.mode == "plan" {
+            mode.set("before", held.as_str());
+        }
+        options.push(mode);
         // The form of a chat's own is its program's to tell.
         let mut state = J::obj().with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
         if !own {
@@ -1478,15 +1510,22 @@ impl Driver for Joined {
             && let Some(own) = self.own_mut()
         {
             let kept = Some(value.to_owned());
+            let access = policy_of(value).is_some();
             match id {
                 "model" => own.chosen.model = kept,
                 "effort" => own.chosen.effort = kept,
+                // Choosing what it may do leaves planning, as with Claude.
+                "mode" if access => own.chosen.mode = None,
                 "mode" => own.chosen.mode = kept,
                 _ => return Err("Codex has no such option.".into()),
             }
             match id {
                 "model" => self.model = value.to_owned(),
                 "effort" => self.effort = value.to_owned(),
+                _ if access => {
+                    self.mode = "default".to_owned();
+                    self.access_next = Some(value.to_owned());
+                }
                 _ => self.mode = if value == "plan" { "plan" } else { "default" }.to_owned(),
             }
             self.tell_state();
@@ -1507,6 +1546,16 @@ impl Driver for Joined {
                 }
             }
             "effort" => params.set("effort", value),
+            // What it may do unasked goes with the next turn, which Codex
+            // keeps for those after; planning, if on, ends.
+            "mode" if policy_of(value).is_some() => {
+                self.access_next = (value != self.access).then(|| value.to_owned());
+                if self.mode != "plan" {
+                    self.tell_state();
+                    return Ok(());
+                }
+                params.set("collaborationMode", self.mode_of("default"));
+            }
             "mode" => params.set("collaborationMode", self.mode_of(if value == "plan" { "plan" } else { "default" })),
             _ => return Err("Codex has no such option.".into()),
         }
@@ -1532,5 +1581,41 @@ impl Driver for Joined {
             }
             _ => Err("Do it in the Terminal.".into()),
         }
+    }
+}
+
+/// Moonship's words for what Codex may do unasked, with what each means
+/// for Codex (0.29).
+const ACCESS: [(&str, &str, &str); 4] = [
+    ("ask", "Ask First", "Reads and runs what changes nothing; asks before anything else"),
+    ("edits", "Accept Edits", "Edits and runs commands in the workspace; asks before going outside it"),
+    ("auto", "Auto", "Works in the workspace; its reviewer allows what is routine and asks you the rest"),
+    ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),
+];
+
+/// How Codex is told a choice: its approval policy, who reviews what it
+/// asks, and its sandbox, as T3 Code's `codexRuntimeModeTurnDefaults` and
+/// Orca's `codexStructuredPermissionPolicy` give them.
+fn policy_of(access: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match access {
+        "ask" => ("on-request", "user", "readOnly"),
+        "edits" => ("on-request", "user", "workspaceWrite"),
+        "auto" => ("on-request", "auto_review", "workspaceWrite"),
+        "full" => ("never", "user", "dangerFullAccess"),
+        _ => return None,
+    })
+}
+
+/// Which of Moonship's words a thread's approval policy, reviewer and
+/// sandbox are; "" where they are a mix of Codex's own.
+fn access_of(approval: &J, reviewer: Option<&str>, sandbox: &J) -> &'static str {
+    let sandbox = sandbox.str("type").or_else(|| sandbox.as_str()).unwrap_or_default();
+    let reviewed = matches!(reviewer, Some("auto_review" | "guardian_subagent"));
+    match (approval.as_str(), sandbox) {
+        (Some("never"), "dangerFullAccess" | "danger-full-access") => "full",
+        (Some("on-request" | "untrusted"), "readOnly" | "read-only") if !reviewed => "ask",
+        (Some("on-request"), "workspaceWrite" | "workspace-write") if reviewed => "auto",
+        (Some("on-request"), "workspaceWrite" | "workspace-write") => "edits",
+        _ => "",
     }
 }
