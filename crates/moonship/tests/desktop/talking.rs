@@ -356,7 +356,7 @@ fn a_draft_stays_with_its_chat_when_the_window_closes() {
 /// A phone that reaches the chat of `terminal` and tells it a draft, if
 /// any, by a key of its own (the program answers a key it had again as it
 /// did): the last draft the chat's program told it, and the answer.
-fn phone(host: &Client, terminal: &str, draft: Option<(&str, &str)>) -> (Option<String>, Option<String>) {
+fn phone(host: &Client, terminal: &str, tells: Option<(&str, &str)>) -> (Option<String>, Option<String>) {
     use std::io::{BufRead, Write};
     let mut relay = host.command(&["chat", "connect", terminal]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
     let out = std::io::BufReader::new(relay.stdout.take().unwrap());
@@ -364,25 +364,24 @@ fn phone(host: &Client, terminal: &str, draft: Option<(&str, &str)>) -> (Option<
     std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
     let mut input = relay.stdin.take().unwrap();
     let _ = writeln!(input, r#"{{"hello":1,"app":"test","last":1}}"#);
-    if let Some((key, text)) = draft {
-        let _ = writeln!(input, r#"{{"key":"{key}","do":"draft","text":"{text}"}}"#);
-    }
-    let re = draft.map(|(key, _)| format!(r#""re":"{key}""#));
-    let (mut draft, mut answer) = (None, None);
+    // What it was told up to its first part's end, then its draft's answer.
+    let (mut told, mut answer, mut ready) = (None, None, false);
     while let Ok(line) = lines.recv_timeout(std::time::Duration::from_secs(5)) {
         if line.contains(r#""draft":{"#) {
-            draft = Some(line);
-        } else if re.as_ref().is_some_and(|re| line.contains(re.as_str())) {
+            told = Some(line);
+        } else if !ready && line.starts_with(r#"{"ready":true"#) {
+            ready = true;
+            let Some((key, text)) = tells else { break };
+            let _ = writeln!(input, r#"{{"key":"{key}","do":"draft","text":"{text}"}}"#);
+        } else if tells.is_some_and(|(key, _)| line.contains(&format!(r#""re":"{key}""#))) {
             answer = Some(line);
-            break;
-        } else if line.starts_with(r#"{"ready":true"#) && draft.is_none() {
             break;
         }
     }
     drop(input);
     let _ = relay.kill();
     let _ = relay.wait();
-    (draft, answer)
+    (told, answer)
 }
 
 /// Waits until a phone that reaches the chat of `terminal` is told a
