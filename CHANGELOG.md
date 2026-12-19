@@ -47,11 +47,12 @@
 ### Take a turn back, fork it, ask on the side
 
 - Every turn of a chat keeps the files of its folder as they were, as Git trees in your repository’s own store. Your index, HEAD, branches and stash are never touched, git status and a push show nothing of it, and no filter or hook of the repository runs for it.
-- Files Git ignores, a file over 10 MB, a repository inside the folder such as a clone under vendor/ or a submodule, and new files past 20,000 or 200 MB are not kept. Taking files back leaves each of them as it is, and says which. A folder whose repository is your whole home folder keeps no files.
+- Files Git ignores, a file over 10 MB, a repository inside the folder such as a clone under vendor/ or a submodule, and new files past 20,000 or 200 MB are not kept. Taking files back leaves each of them as it is, and says which. A folder whose repository is your whole home folder or disk, a partial clone, or one of about a million files keeps no files, and the chat says so once.
 - The files card under an answer opens Changes on what that turn alone changed, “Turn 3 of this chat”.
 - Edit from Here, the pencil beside Copy on a message of yours, takes the conversation back to before it and puts its words in the field. Take the Files Back Too puts the files back as well, Keep the Files leaves them. While another agent works in the folder, the files stay and it says so. Undo brings it all back until you send again, and leaves every file changed or made since, naming each.
-- A turn typed in the agent’s own Terminal can be taken back where its files are known as it began. Where they are not, the turn says so and why.
-- Fork from Here under an answer, /fork, or File ▸ Fork Conversation opens a new tab, “Fork of …”, that goes on from that point with Claude Code or Codex. The first chat stays as it was.
+- A turn typed in the agent’s own Terminal, while it shows as a chat, can be taken back where its files are known as it began. Where they are not, and for a turn typed after Show Terminal, the turn says under it that its files cannot be taken back, and why, and Edit from Here gives the same reason.
+- Changes shows the files as soon as they are taken back, or put back by Undo.
+- Fork from Here under an answer, /fork, or File ▸ Fork Conversation opens a new tab, “Fork of …”, that goes on from that point with Claude Code or Codex. The first chat stays as it was. It works right after Edit from Here, and where Claude Code has no record of the answer on this computer, the chat says so at once and opens no tab.
 - /btw or /side, or Ask on the Side on words you select, opens a side question in a chat beside: it knows the conversation and leaves it untouched. Add to the Chat under its answer quotes the answer back.
 - Continue with Another Agent…, in the File menu and the tab’s menu, has another agent go on in a new chat, “Continued: …”, told what was said.
 
