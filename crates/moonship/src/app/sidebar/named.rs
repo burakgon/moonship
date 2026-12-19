@@ -295,16 +295,21 @@ impl Bar {
                     p.fill(r, 8., c.hover);
                 }
                 let ink = if over { c.label } else { c.secondary };
-                let chevron = Rect { x: r.x + r.width - p.px(8. + 12.), width: p.px(12.), ..r };
-                p.icon(chevron, Icon::Down, ink);
-                let mark = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
-                let words = Rect { x: mark.x + p.px(24.), width: chevron.x - p.px(6.) - (mark.x + p.px(24.)), ..r };
-                // Narrow, the name goes whole before the mark does: never
-                // cut in a word.
+                // The name has all the row's room: first the room round
+                // the mark and the chevron is tightened, then the name is
+                // cut at its end with an ellipsis. It never goes while a
+                // few letters fit: a mark alone tells nobody which
+                // computer it is.
                 let name = self.computer_words();
-                if self.wide(Style::Message, &name) <= words.width {
-                    p.text(words, &name, Style::Message, Align::Start, ink);
-                }
+                let room = |lead: f64, gap: f64, tail: f64| r.width - p.px(lead + 16. + gap + tail + 12. + 8.);
+                let tight = self.wide(Style::Message, &name) > room(10., 8., 6.);
+                let (lead, gap, tail, end) = if tight { (6., 6., 4., 4.) } else { (10., 8., 6., 8.) };
+                let chevron = Rect { x: r.x + r.width - p.px(end + 12.), width: p.px(12.), ..r };
+                p.icon(chevron, Icon::Down, ink);
+                let mark = Rect { x: r.x + p.px(lead), width: p.px(16.), ..r };
+                let x = mark.x + mark.width + p.px(gap);
+                let words = Rect { x, width: chevron.x - p.px(tail) - x, ..r };
+                p.text(words, &name, Style::Message, Align::Start, ink);
                 p.icon(mark, Icon::Monitor, ink);
                 true
             }

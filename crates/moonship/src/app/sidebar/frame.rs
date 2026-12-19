@@ -77,8 +77,8 @@ impl Bar {
     pub(super) fn frame_lights(&self) -> Option<f64> {
         let frame = self.frame.as_ref()?;
         let shown = if self.full_screen { 0 } else { frame.start.len() };
-        let buttons = shown as f64 * (WIDE + BETWEEN);
-        Some(LEFT + MENU + AFTER + buttons)
+        let buttons = if shown == 0 { 0. } else { shown as f64 * (WIDE + BETWEEN) + AFTER - BETWEEN };
+        Some(LEFT + buttons + MENU + AFTER)
     }
 
     /// The room the buttons at the window's right take off the strip, in
@@ -99,15 +99,22 @@ impl Bar {
         let (wide, tall) = (self.px(WIDE), self.px(TALL));
         let y = self.px(size::LINE) - tall / 2;
         let mut buttons = Vec::new();
+        // The buttons the desktop puts at the left come first, at the
+        // window's corner, as its own title bars have them; the menu's
+        // button after them.
         let mut x = self.px(LEFT);
+        if !self.full_screen {
+            for &control in &frame.start {
+                buttons.push((Button::Window(control), Rect { x, y, width: wide, height: tall }));
+                x += wide + self.px(BETWEEN);
+            }
+            if !frame.start.is_empty() {
+                x += self.px(AFTER - BETWEEN);
+            }
+        }
         buttons.push((Button::MainMenu, Rect { x, y, width: self.px(MENU), height: tall }));
         if self.full_screen {
             return buttons;
-        }
-        x += self.px(MENU + AFTER);
-        for &control in &frame.start {
-            buttons.push((Button::Window(control), Rect { x, y, width: wide, height: tall }));
-            x += wide + self.px(BETWEEN);
         }
         let mut x = self.size.0 as i32 - self.px(RIGHT);
         for &control in frame.end.iter().rev() {
