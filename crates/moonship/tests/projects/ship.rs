@@ -1064,7 +1064,7 @@ fn a_repositorys_own_programs_are_listed_and_only_the_window_allows_them() {
     let status = host.ok(&["projects", "ship", &id]);
     assert!(status.contains(r#""allowed":true"#), "{status}");
     assert!(mark.exists());
-    // Stop Allowing is a person's too, and then nothing of them runs.
+    // Ask Again is a person's too, and then nothing of them runs.
     let line = line.replace(&format!("allow-programs '{id}' '{hash}'"), &format!("forget-programs '{id}'"));
     std::fs::remove_file(&out).unwrap();
     host.ok(&["open", "--", "/bin/sh", "-c", &line]);

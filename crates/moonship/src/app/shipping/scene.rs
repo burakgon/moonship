@@ -768,7 +768,7 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
     // take it back here.
     if state.programs_allowed {
         let kept = "Moonship runs this repository’s own Git hooks as Git does.";
-        y = offer(d, area, y, ("Allowed for this repository.", "programs-allowed"), (Action::Disallow, "Ask Again Before Running Them", "stop-allowing"), kept);
+        y = offer(d, area, y, ("Allowed for this repository.", "programs-allowed"), (Action::Disallow, "Ask Again", "stop-allowing"), kept);
     }
     y
 }
