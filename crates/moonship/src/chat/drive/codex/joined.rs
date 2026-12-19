@@ -1016,6 +1016,13 @@ impl Joined {
         if !left.is_empty() {
             self.events.push(Event::Gone(left));
         }
+        // Stopped in an answer: Codex keeps none of it (it writes an answer
+        // down only once it is whole, `turn.rs`), and the chat keeps what it
+        // drew, as Codex's own screen does, saying so under the turn.
+        if how == "stopped" && self.open.values().any(|open| open.turn == id && open.told && open.item.str("type") == Some("agentMessage")) {
+            let turn = named(&id);
+            self.set(J::obj().with("id", format!("kept-{turn}")).with("kind", "note").with("turn", turn.as_str()).with("tone", "plain").with("of", "cut").with("text", UNKEPT));
+        }
         self.behind(Some(&id));
         self.open.retain(|_, open| open.item.flag("behind"));
         let by_plan = crate::usage::codex::stopped_by_plan(&turn);
@@ -1855,6 +1862,9 @@ const ACCESS: [(&str, &str, &str); 4] = [
     ("auto", "Auto", "Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you"),
     ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),
 ];
+
+/// Under a turn stopped in an answer, whose words Codex did not keep.
+const UNKEPT: &str = "Codex kept none of this answer, and will not know these words.";
 
 /// What Codex may do in a turn of Plan First, whatever the model does: it
 /// reads, and nothing can be written, nor is anyone asked to allow more.

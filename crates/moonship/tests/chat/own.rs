@@ -333,11 +333,13 @@ fn a_chat_and_its_server_gone_together_say_what_cut_the_turn() {
         all += &client.until(|l| l.contains("Codex’s server stopped")).join("\n");
     }
     assert!(all.contains(r#""end":"failed""#) && all.contains("Codex’s server stopped in the middle of this turn."), "{all}");
-    // One a person stopped stays stopped.
+    // One a person stopped stays stopped. Codex keeps none of an answer it
+    // was stopped in: the chat keeps what it drew, and says so under it.
     send(&mut client, "slow again");
     client.until(|l| l.contains("word3"));
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
-    turn(&mut client, "stopped");
+    let stopped = turn(&mut client, "stopped");
+    assert!(stopped.contains(r#""tone":"plain","of":"cut","text":"Codex kept none of this answer, and will not know these words.""#), "{stopped}");
 }
 
 #[test]
