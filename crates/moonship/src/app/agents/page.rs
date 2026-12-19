@@ -1191,14 +1191,14 @@ impl Agents {
             let models = section.connection.models(adding.agent.name());
             let listed = models.as_deref().map(Vec::as_slice);
             let model = model_label(listed, &adding.model);
-            let model_w = (wide(Style::Quiet, &model, scale) + px(10. + 9. + 8. + 10.)).min(row.width);
+            let model_w = crate::app::look::select_wide(&model, scale).min(row.width);
             let model_at = centred(row, model_w, CONTROL);
             parts.push((Part::Select(Control::NewModel, model), model_at));
             let mut after = model_at.x + model_w;
             let efforts = effort_offers(adding.agent, listed, &adding.model, &adding.effort);
             if efforts.len() > 1 {
                 let effort = efforts.iter().find(|(_, holds, _)| *holds).map_or_else(|| "Default".to_owned(), |(label, ..)| label.clone());
-                let effort_w = wide(Style::Quiet, &effort, scale) + px(10. + 9. + 8. + 10.);
+                let effort_w = crate::app::look::select_wide(&effort, scale);
                 parts.push((Part::Select(Control::NewEffort, effort), Rect { x: model_at.x + model_w + px(8.), width: effort_w, ..model_at }));
                 after += px(8.) + effort_w;
             }
@@ -1551,7 +1551,7 @@ impl Agents {
         let listed = models.as_deref().map(Vec::as_slice);
         let row = set(&mut parts, &mut y, "Model and effort");
         let model = self.on_its_way(Control::Model).map_or_else(|| model_label(listed, &profile.model), str::to_owned);
-        let select_w = |words: &str| wide(Style::Quiet, words, scale) + px(10. + 8. + 10. + 9.);
+        let select_w = |words: &str| crate::app::look::select_wide(words, scale);
         let m = centred(row, select_w(&model).min(row.width), CONTROL);
         parts.push((Part::Select(Control::Model, model), m));
         let efforts = effort_offers(profile.agent, listed, &profile.model, &profile.effort);
@@ -1664,7 +1664,7 @@ impl Agents {
             Some(shown) => shown.to_owned(),
             None => section.profile(&profile.fallback).map_or_else(|| if profile.fallback.is_empty() { "None".to_owned() } else { profile.fallback.clone() }, |to| to.title.clone()),
         };
-        let w = (wide(Style::Quiet, &fallback, scale) + px(10. + 8. + 10. + 9.)).max(px(120.)).min(at.width);
+        let w = crate::app::look::select_wide(&fallback, scale).max(px(120.)).min(at.width);
         parts.push((Part::Select(Control::Fallback, fallback), Rect { x: at.x, y: at.y + (at.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
         let says = if profile.fallback.is_empty() {
             "A start of it starts it, its plan used up or not. Choose a profile to start in its place, which the start then says.".to_owned()
