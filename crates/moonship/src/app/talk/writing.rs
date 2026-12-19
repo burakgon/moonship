@@ -965,8 +965,10 @@ impl Talk {
                 return true;
             }
             // ⌘⇧V pastes words as they are, a long paste too, as both peers
-            // have it.
-            if primary && shift && !option && key.base.eq_ignore_ascii_case("v") {
+            // have it. On Linux Ctrl+Alt+V: its menus' Paste is Ctrl+Shift+V
+            // and has the key first.
+            let as_they_are = if cfg!(target_os = "linux") { option && !shift } else { shift && !option };
+            if primary && as_they_are && key.base.eq_ignore_ascii_case("v") {
                 if let Some(text) = view.pasteboard_text() {
                     self.insert(&text);
                 }
