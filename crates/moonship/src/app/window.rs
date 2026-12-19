@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod floating;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -487,6 +488,7 @@ fn open(
         told: false,
         upkeep: Default::default(),
         confirmation: None,
+        floating: Default::default(),
         notes: None,
         finding: None,
         agent_picker: None,
@@ -1115,6 +1117,7 @@ struct Viewer {
     /// what the Core tells of the programs in Terminals to close.
     upkeep: upkeep::Upkeep,
     confirmation: Option<confirm::Asked>,
+    floating: floating::Floating,
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
@@ -3286,6 +3289,7 @@ impl Viewer {
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
+        self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
         rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context
@@ -3552,6 +3556,7 @@ impl Viewer {
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);
         }
+        self.draw_floating(&mut over);
         // With the Sidebar, the window is its color under the cards; alone,
         // a Terminal fills it.
         let clear = if self.bar.is_some() {
@@ -3813,6 +3818,7 @@ impl Viewer {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),
             },
+            ["look-sheet", words @ ..] => self.obey_look(view, words),
             ["quit"] => self.quit(view),
             #[cfg(target_os = "macos")]
             ["native-close" | "native-quit"] => {

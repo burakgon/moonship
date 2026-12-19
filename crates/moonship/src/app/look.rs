@@ -1,0 +1,519 @@
+//! How everything that floats and every control looks, one rule each:
+//! a face one plane above what is under it, a one-pixel edge, small
+//! corners, and a soft wide shadow where the look has light to cast one.
+//! Menus, pop-overs, cards, dialogs, toasts, tooltips and the groups of
+//! Settings are drawn by `float`; buttons, selects, segmented controls,
+//! switches, steppers, fields, key caps and check boxes by the functions
+//! below, each in its four states and with the ring of the keys.
+//!
+//! The numbers are the drawing's (`road-0270/design/page/look.html`) and
+//! `theme::scale`'s; T3 Code's `components/ui` and Orca's were read for
+//! them (see `road-0290/look/STUDY.md`).
+use super::{
+    card::{Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    theme::{Rgb, Rgba, Theme, scale},
+};
+
+/// What floats, by the corners it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Float {
+    Menu,
+    Popover,
+    Card,
+    Dialog,
+    Toast,
+    Tooltip,
+}
+
+impl Float {
+    pub fn radius(self) -> f64 {
+        match self {
+            Float::Menu => scale::MENU,
+            Float::Popover | Float::Card => scale::GROUP,
+            Float::Dialog => scale::DIALOG,
+            Float::Toast => scale::MENU,
+            Float::Tooltip => scale::CONTROL,
+        }
+    }
+}
+
+/// A one-pixel edge just inside `r`, its corners `radius` points round.
+pub fn edge(p: &mut Paint<'_, '_>, r: Rect, radius: f64, color: Rgba) {
+    edge_of(p, r, radius, 1., color);
+}
+
+/// An edge `width` points wide just inside `r`.
+pub fn edge_of(p: &mut Paint<'_, '_>, r: Rect, radius: f64, width: f64, color: Rgba) {
+    if r.width <= 0 || r.height <= 0 {
+        return;
+    }
+    let line = p.px(width).max(1) as u16;
+    p.marks.push(Mark::Edge { x: r.x, y: r.y, width: r.width as u16, height: r.height as u16, radius: p.px(radius).max(0) as u16, line, color });
+}
+
+/// The shadow of what floats at `r`: soft and wide, a little below it;
+/// none on black.
+pub fn shadow(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
+    let Some(ink) = theme.shadow_ink() else { return };
+    // As `0 14px 40px` would: its middle 14 points down, its edge fading
+    // 20 points each way from a shape a little narrower than the card.
+    let inset = p.px(4.);
+    p.marks.push(Mark::Shadow {
+        x: r.x + inset,
+        y: r.y + p.px(14.),
+        width: (r.width - 2 * inset).max(0) as u16,
+        height: (r.height - p.px(10.)).max(0) as u16,
+        radius: p.px(radius) as u16,
+        soft: p.px(20.) as u16,
+        color: ink,
+    });
+}
+
+/// A surface: its shadow, its face and its edge.
+pub fn surface(p: &mut Paint<'_, '_>, r: Rect, radius: f64, face: Rgb, cast: bool, theme: &Theme) {
+    if cast {
+        shadow(p, r, radius, theme);
+    }
+    p.fill(r, radius, tint(face, 0xff));
+    edge(p, r, radius, theme.edge());
+}
+
+/// What floats, over the window: a menu, a card, a dialog.
+pub fn float(p: &mut Paint<'_, '_>, r: Rect, kind: Float, theme: &Theme) {
+    surface(p, r, kind.radius(), theme.plane(2), true, theme);
+}
+
+/// The window dimmed behind a dialog or a page.
+pub fn scrim(p: &mut Paint<'_, '_>, size: (usize, usize), theme: &Theme) {
+    p.fill(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., theme.scrim());
+}
+
+/// A group of rows on a page: the first plane, its edge, no shadow.
+pub fn group(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
+    surface(p, r, scale::GROUP, theme.plane(1), false, theme);
+}
+
+/// The line between two rows of a group, from edge to edge of it.
+pub fn row_rule(p: &mut Paint<'_, '_>, x: i32, y: i32, width: i32, theme: &Theme) {
+    let high = p.px(1.).max(1);
+    p.fill(Rect { x, y, width, height: high }, 0., theme.edge());
+}
+
+/// What a control is doing now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    pub hover: bool,
+    pub pressed: bool,
+    pub off: bool,
+    /// The keys are on it: the ring.
+    pub focus: bool,
+}
+
+impl State {
+    pub const REST: State = State { hover: false, pressed: false, off: false, focus: false };
+    pub fn hover(hover: bool) -> State {
+        State { hover, ..State::REST }
+    }
+    pub fn focused(mut self, focus: bool) -> State {
+        self.focus = focus;
+        self
+    }
+    pub fn off(mut self, off: bool) -> State {
+        self.off = off;
+        self
+    }
+}
+
+/// The ring round a control the keys are on: the ink at a little over
+/// half strength, two points wide, just outside its edge.
+pub fn ring(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
+    let out = p.px(2.);
+    let around = Rect { x: r.x - out, y: r.y - out, width: r.width + 2 * out, height: r.height + 2 * out };
+    edge_of(p, around, radius + 2., 2., tint(theme.accent(), 0x8c));
+}
+
+/// How a control's ink is dimmed while it is off.
+fn ink_of(ink: Rgb, state: State, theme: &Theme) -> Rgb {
+    if !state.off {
+        return ink;
+    }
+    let under = theme.plane(1);
+    std::array::from_fn(|i| ((u16::from(ink[i]) * 4 + u16::from(under[i]) * 6) / 10) as u8)
+}
+
+/// A control's face and edge: the second plane, lit under the pointer
+/// and more when pressed; the ink's edge and ring while the keys are on it.
+fn face(p: &mut Paint<'_, '_>, r: Rect, radius: f64, ground: Rgb, state: State, theme: &Theme) {
+    p.fill(r, radius, tint(ground, 0xff));
+    if !state.off && (state.hover || state.pressed) {
+        p.fill(r, radius, theme.over());
+        if state.pressed {
+            p.fill(r, radius, theme.over());
+        }
+    }
+    if state.focus {
+        ring(p, r, radius, theme);
+        edge(p, r, radius, tint(theme.accent(), 0xff));
+    } else {
+        edge(p, r, radius, theme.edge());
+    }
+}
+
+/// What a button is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// An edge and the control's face.
+    Plain,
+    /// The one a surface is for: in the label's ink, its words in the
+    /// ground's.
+    Primary,
+    /// What destroys: red words on a plain face.
+    Danger,
+    /// No face until the pointer is on it: a link, a cross.
+    Quiet,
+}
+
+/// How wide a button is with `words` and an icon before them.
+pub fn button_wide(words: &str, icon: bool, scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    (Style::Title.wide(words) * scale_).ceil() as i32 + px(22.) + if icon { px(21.) } else { 0 }
+}
+
+/// A button: 28 points high, 13-point words.
+pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, kind: Kind, state: State, theme: &Theme) {
+    let c = &theme.chrome;
+    let radius = scale::CONTROL;
+    let ink = match kind {
+        Kind::Plain => c.label,
+        Kind::Primary => theme.plane(0),
+        Kind::Danger => theme.danger(),
+        Kind::Quiet => if state.hover { c.label } else { c.secondary },
+    };
+    match kind {
+        Kind::Plain | Kind::Danger => face(p, r, radius, theme.plane(2), state, theme),
+        Kind::Primary => {
+            let lit = if state.pressed { 0xc8 } else if state.hover && !state.off { 0xe6 } else { 0xff };
+            p.fill(r, radius, tint(c.label, if state.off { 0x66 } else { lit }));
+            if state.focus {
+                ring(p, r, radius, theme);
+            }
+        }
+        Kind::Quiet => {
+            if !state.off && (state.hover || state.pressed) {
+                p.fill(r, radius, theme.over());
+            }
+            if state.focus {
+                ring(p, r, radius, theme);
+            }
+        }
+    }
+    let ink = if kind == Kind::Primary { ink } else { ink_of(ink, state, theme) };
+    let style = if kind == Kind::Primary { Style::Heading } else { Style::Quiet };
+    match icon {
+        Some(icon) => {
+            let words_wide = (style.wide(words) * p.scale).ceil() as i32;
+            let all = p.px(15.) + p.px(6.) + words_wide;
+            let x = r.x + (r.width - all) / 2;
+            p.sized(Rect { x, width: p.px(15.), ..r }, icon, 15., ink);
+            p.text(Rect { x: x + p.px(21.), width: words_wide + 1, ..r }, words, style, Align::Start, ink);
+        }
+        None => p.text(r, words, style, Align::Center, ink),
+    }
+}
+
+/// How wide a select is that shows `value`.
+pub fn select_wide(value: &str, scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    (Style::Quiet.wide(value) * scale_).ceil() as i32 + px(11. + 8. + 12. + 8.)
+}
+
+/// A select: its value and a chevron, opening a menu under it.
+pub fn select(p: &mut Paint<'_, '_>, r: Rect, value: &str, state: State, theme: &Theme) {
+    let c = &theme.chrome;
+    face(p, r, scale::CONTROL, theme.plane(2), state, theme);
+    let words = Rect { x: r.x + p.px(11.), width: r.width - p.px(11. + 8. + 12. + 8.) + 1, ..r };
+    p.text(words, value, Style::Quiet, Align::Start, ink_of(c.label, state, theme));
+    p.sized(Rect { x: r.x + r.width - p.px(8. + 12.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
+}
+
+/// Where the segments of a segmented control of `words` lie, its right
+/// end at `right` and its middle at `mid`: the whole, then each.
+pub fn segments(words: &[&str], right: i32, mid: i32, scale_: f64) -> (Rect, Vec<Rect>) {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let widths: Vec<i32> = words.iter().map(|word| (Style::Quiet.wide(word) * scale_).ceil() as i32 + px(22.)).collect();
+    let pad = px(2.) + px(1.);
+    let whole_w = widths.iter().sum::<i32>() + 2 * pad;
+    let high = px(scale::SEGMENT_HIGH) + 2 * pad;
+    let whole = Rect { x: right - whole_w, y: mid - high / 2, width: whole_w, height: high };
+    let mut x = whole.x + pad;
+    let each = widths
+        .iter()
+        .map(|&w| {
+            let r = Rect { x, y: whole.y + pad, width: w, height: px(scale::SEGMENT_HIGH) };
+            x += w;
+            r
+        })
+        .collect();
+    (whole, each)
+}
+
+/// A segmented control: an edge round all, the chosen one raised.
+#[allow(clippy::too_many_arguments)]
+pub fn segmented(p: &mut Paint<'_, '_>, whole: Rect, each: &[Rect], words: &[&str], chosen: Option<usize>, hover: Option<usize>, state: State, theme: &Theme) {
+    let c = &theme.chrome;
+    face(p, whole, 8., theme.plane(2), State { hover: false, pressed: false, ..state }, theme);
+    for (at, (r, word)) in each.iter().zip(words).enumerate() {
+        let on = chosen == Some(at);
+        if on {
+            p.fill(*r, scale::HIGHLIGHT, theme.over());
+            p.fill(*r, scale::HIGHLIGHT, theme.over());
+            edge(p, *r, scale::HIGHLIGHT, theme.edge());
+        } else if hover == Some(at) && !state.off {
+            p.fill(*r, scale::HIGHLIGHT, theme.over());
+        }
+        let ink = if on || hover == Some(at) { c.label } else { c.secondary };
+        p.text(*r, word, Style::Quiet, Align::Center, ink_of(ink, state, theme));
+    }
+}
+
+/// A switch of the drawing's size, its middle at `mid` and its right end
+/// at `right`.
+pub fn switch_at(right: i32, mid: i32, scale_: f64) -> Rect {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let (w, h) = (px(scale::SWITCH.0), px(scale::SWITCH.1));
+    Rect { x: right - w, y: mid - h / 2, width: w, height: h }
+}
+
+/// A switch: a neutral track while off, the ink's only while on.
+pub fn switch(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &Theme) {
+    let c = &theme.chrome;
+    let radius = f64::from(r.height) / p.scale / 2.;
+    if state.focus {
+        ring(p, r, radius, theme);
+    }
+    let alpha = if state.off { 0x66 } else { 0xff };
+    if on {
+        let ink = theme.accent();
+        p.fill(r, radius, tint(ink, alpha));
+        if state.hover && !state.off {
+            p.fill(r, radius, [0xff, 0xff, 0xff, 0x14]);
+        }
+    } else {
+        p.fill(r, radius, theme.over());
+        if state.hover && !state.off {
+            p.fill(r, radius, theme.over());
+        }
+        edge(p, r, radius, theme.edge());
+    }
+    let knob = p.px(scale::KNOB);
+    let gap = (r.height - knob) / 2;
+    let x = if on { r.x + r.width - gap - knob } else { r.x + gap };
+    let ink = if on { [0xff, 0xff, 0xff] } else { c.secondary };
+    let wide = if state.pressed && !state.off { p.px(2.) } else { 0 };
+    let x = if on { x - wide } else { x };
+    p.fill(Rect { x, y: r.y + gap, width: knob + wide, height: knob }, scale::KNOB / 2., tint(ink, alpha));
+}
+
+/// Where a stepper's parts lie, its right end at `right`: less, the
+/// value, more.
+pub fn stepper_at(right: i32, mid: i32, scale_: f64) -> (Rect, Rect, Rect) {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let high = px(scale::CONTROL_HIGH);
+    let y = mid - high / 2;
+    let more = Rect { x: right - px(28.), y, width: px(28.), height: high };
+    let value = Rect { x: more.x - px(34.), y, width: px(34.), height: high };
+    let less = Rect { x: value.x - px(28.), y, width: px(28.), height: high };
+    (less, value, more)
+}
+
+/// A stepper: one control with less and more at its ends and the value
+/// between lines.
+pub fn stepper(p: &mut Paint<'_, '_>, (less, value, more): (Rect, Rect, Rect), shown: &str, over: Option<bool>, state: State, theme: &Theme) {
+    let c = &theme.chrome;
+    let whole = Rect { x: less.x, y: less.y, width: more.x + more.width - less.x, height: less.height };
+    face(p, whole, scale::CONTROL, theme.plane(2), State { hover: false, pressed: false, ..state }, theme);
+    for (r, more_side) in [(less, false), (more, true)] {
+        if over == Some(more_side) && !state.off {
+            let inner = Rect { x: r.x + p.px(2.), y: r.y + p.px(2.), width: r.width - p.px(4.), height: r.height - p.px(4.) };
+            p.fill(inner, 5., theme.over());
+        }
+        let lit = over == Some(more_side);
+        p.text(r, if more_side { "+" } else { "−" }, Style::Quiet, Align::Center, ink_of(if lit { c.label } else { c.secondary }, state, theme));
+    }
+    let line = p.px(1.).max(1);
+    p.fill(Rect { x: value.x, width: line, ..value }, 0., theme.edge());
+    p.fill(Rect { x: value.x + value.width - line, width: line, ..value }, 0., theme.edge());
+    p.text(value, shown, Style::Title, Align::Center, ink_of(c.label, state, theme));
+}
+
+/// A text field's face: the ground's plane, sunk below what it lies on,
+/// an edge, the ink's edge and ring while it has the keys. What it says
+/// goes inside the rectangle given back.
+pub fn field(p: &mut Paint<'_, '_>, r: Rect, state: State, theme: &Theme) -> Rect {
+    let ground = theme.plane(0);
+    let ground = if theme.is_dark() && !theme.is_black() {
+        std::array::from_fn(|i| (u16::from(ground[i]) * 82 / 100) as u8)
+    } else {
+        ground
+    };
+    face(p, r, scale::CONTROL, ground, State { hover: false, pressed: false, ..state }, theme);
+    Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r }
+}
+
+/// A search field: a lens, what is typed or its hint, and its key at the
+/// end in a cap. Gives back where what is typed goes.
+pub fn search(p: &mut Paint<'_, '_>, r: Rect, hint: &str, typed: bool, key: &str, state: State, theme: &Theme) -> Rect {
+    let c = &theme.chrome;
+    face(p, r, scale::CONTROL, theme.plane(if theme.is_dark() { 0 } else { 2 }), State { hover: false, pressed: false, ..state }, theme);
+    p.sized(Rect { x: r.x + p.px(9.), width: p.px(14.), ..r }, Icon::Search, 14., c.tertiary);
+    let mut end = r.x + r.width - p.px(6.);
+    if !key.is_empty() && !typed {
+        end = caps(p, end, r.y + r.height / 2, &[key], theme) - p.px(6.);
+    }
+    let text = Rect { x: r.x + p.px(30.), width: end - r.x - p.px(30.), ..r };
+    if !typed {
+        p.text(text, hint, Style::Quiet, Align::Start, c.tertiary);
+    }
+    text
+}
+
+/// How wide the caps of `keys` are, side by side.
+pub fn caps_wide(keys: &[&str], scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    keys.iter().map(|key| cap_wide(key, scale_) + px(4.)).sum::<i32>() - if keys.is_empty() { 0 } else { px(4.) }
+}
+
+fn cap_wide(key: &str, scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    ((Style::Count.wide(key) * scale_).ceil() as i32 + px(10.)).max(px(scale::CAP_HIGH))
+}
+
+/// Keys in caps, the last ending at `end`, their middle at `mid`: where
+/// the first begins.
+pub fn caps(p: &mut Paint<'_, '_>, end: i32, mid: i32, keys: &[&str], theme: &Theme) -> i32 {
+    let c = &theme.chrome;
+    let high = p.px(scale::CAP_HIGH);
+    let mut x = end;
+    for key in keys.iter().rev() {
+        let w = cap_wide(key, p.scale);
+        let r = Rect { x: x - w, y: mid - high / 2, width: w, height: high };
+        edge(p, r, 4., theme.edge());
+        p.text(r, key, Style::Count, Align::Center, c.secondary);
+        x = r.x - p.px(4.);
+    }
+    x + p.px(4.)
+}
+
+/// A check box of the drawing's size, its middle at `mid`.
+pub fn check(p: &mut Paint<'_, '_>, r: Rect, on: bool, state: State, theme: &Theme) {
+    if on {
+        if state.focus {
+            ring(p, r, 4., theme);
+        }
+        p.fill(r, 4., tint(theme.accent(), if state.off { 0x66 } else { 0xff }));
+        p.sized(r, Icon::Check, 11., [0xff, 0xff, 0xff]);
+    } else {
+        face(p, r, 4., theme.plane(2), state, theme);
+    }
+}
+
+/// A tooltip under or over `anchor`: the name, and its key in a cap.
+/// Never out of the window.
+pub fn tooltip(p: &mut Paint<'_, '_>, size: (usize, usize), anchor: Rect, name: &str, key: &str, theme: &Theme) -> Rect {
+    let c = &theme.chrome;
+    let words = (Style::Message.wide(name) * p.scale).ceil() as i32;
+    let keys = if key.is_empty() { 0 } else { cap_wide(key, p.scale) + p.px(8.) };
+    let width = words + keys + p.px(16.);
+    let high = p.px(26.);
+    let (w, h) = (size.0 as i32, size.1 as i32);
+    let below = anchor.y + anchor.height + p.px(6.);
+    let y = if below + high <= h - p.px(4.) { below } else { (anchor.y - p.px(6.) - high).max(p.px(4.)) };
+    let x = (anchor.x + anchor.width / 2 - width / 2).clamp(p.px(4.), (w - width - p.px(4.)).max(p.px(4.)));
+    let r = Rect { x, y, width, height: high };
+    float(p, r, Float::Tooltip, theme);
+    p.text(Rect { x: r.x + p.px(8.), width: words + 1, ..r }, name, Style::Message, Align::Start, c.label);
+    if !key.is_empty() {
+        caps(p, r.x + r.width - p.px(5.), r.y + r.height / 2, &[key], theme);
+    }
+    r
+}
+
+/// What a toast says, and what it offers.
+pub struct Toast<'a> {
+    pub icon: Option<(Icon, Rgb)>,
+    pub words: &'a str,
+    /// An action at its end, as Undo.
+    pub action: Option<&'a str>,
+}
+
+/// How wide a toast is.
+pub fn toast_wide(toast: &Toast<'_>, scale_: f64) -> i32 {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let words = (Style::Quiet.wide(toast.words) * scale_).ceil() as i32;
+    let action = toast.action.map_or(0, |a| (Style::Heading.wide(a) * scale_).ceil() as i32 + px(12.));
+    px(13.) + if toast.icon.is_some() { px(15. + 10.) } else { 0 } + words + action + px(12.)
+}
+
+/// A toast at `r`: its icon, its words and its action, in the ink's text.
+/// Gives back where the action is.
+pub fn toast(p: &mut Paint<'_, '_>, r: Rect, toast: &Toast<'_>, over_action: bool, theme: &Theme) -> Option<Rect> {
+    let c = &theme.chrome;
+    float(p, r, Float::Toast, theme);
+    let mut x = r.x + p.px(13.);
+    if let Some((icon, ink)) = toast.icon {
+        p.sized(Rect { x, width: p.px(15.), ..r }, icon, 15., ink);
+        x += p.px(25.);
+    }
+    let words = (Style::Quiet.wide(toast.words) * p.scale).ceil() as i32;
+    let room = toast.action.map_or(r.x + r.width - p.px(12.), |a| r.x + r.width - p.px(12.) - (Style::Heading.wide(a) * p.scale).ceil() as i32 - p.px(12.));
+    p.text(Rect { x, width: words.min(room - x) + 1, ..r }, toast.words, Style::Quiet, Align::Start, c.label);
+    let action = toast.action?;
+    let w = (Style::Heading.wide(action) * p.scale).ceil() as i32;
+    let at = Rect { x: r.x + r.width - p.px(12.) - w, width: w + 1, ..r };
+    let link = if theme.is_dark() { [0x7f, 0xa0, 0xff] } else { theme.accent() };
+    let ink = if over_action { c.label } else { link };
+    p.text(at, action, Style::Heading, Align::Start, ink);
+    Some(Rect { x: at.x - p.px(6.), width: at.width + p.px(12.), ..r })
+}
+
+/// A dialog's face, 420 points wide and as high as `high`, in the middle
+/// of the window over its scrim: where it is.
+pub fn dialog_at(size: (usize, usize), high: i32, scale_: f64) -> Rect {
+    let px = |n: f64| (n * scale_).round() as i32;
+    let (w, h) = (size.0 as i32, size.1 as i32);
+    let width = px(420.).min(w - 2 * px(16.)).max(0);
+    let height = high.min(h - 2 * px(16.)).max(0);
+    Rect { x: (w - width) / 2, y: ((h - height) * 2 / 5).max(px(16.)), width, height }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::theme::{DARK, LIGHT, OLED};
+
+    #[test]
+    fn every_look_has_planes_that_climb_and_an_edge_that_shows() {
+        let sum = |c: Rgb| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+        for theme in [DARK, OLED] {
+            assert!(sum(theme.plane(0)) < sum(theme.plane(1)) && sum(theme.plane(1)) < sum(theme.plane(2)), "{}", theme.name);
+            assert!(theme.edge()[3] >= 0x14, "{}", theme.name);
+        }
+        assert_eq!(OLED.shadow_ink(), None);
+        assert!(DARK.shadow_ink().is_some() && LIGHT.shadow_ink().is_some());
+        assert_eq!(LIGHT.plane(2), [0xff; 3]);
+    }
+
+    #[test]
+    fn a_tooltip_never_leaves_the_window() {
+        let mut marks = Vec::new();
+        let mut p = Paint { marks: &mut marks, scale: 2. };
+        for anchor in [Rect { x: 0, y: 0, width: 40, height: 40 }, Rect { x: 1300, y: 1650, width: 40, height: 40 }] {
+            let r = tooltip(&mut p, (1360, 1700), anchor, "Split the Terminal Right", "⌘D", &DARK);
+            assert!(r.x >= 0 && r.y >= 0 && r.x + r.width <= 1360 && r.y + r.height <= 1700, "{r}");
+        }
+    }
+}

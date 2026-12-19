@@ -35,7 +35,8 @@ fragment float4 backgrounds(Position in [[stage_in]],
 
 // A glyph from an atlas (kind 0: coverage, 1: color), a solid rectangle
 // (kind 2), or a rectangle with corners rounded `atlas.x` pixels, its edges
-// smoothed (kind 3), at a whole pixel.
+// smoothed (kind 3), or the edge of one `atlas.y` pixels wide (kind 4),
+// at a whole pixel.
 struct Quad {
     int2 position;
     ushort2 size;
@@ -91,6 +92,12 @@ fragment float4 ink(Ink in [[stage_in]],
         float2 p = abs(in.local - half_size) - (half_size - in.soft - in.radius);
         float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - in.radius;
         coverage = in.soft > 0.0 ? 1.0 - smoothstep(-in.soft, in.soft, d) : clamp(0.5 - d, 0.0, 1.0);
+    } else if (in.kind == 4) {
+        // An edge `soft` pixels wide just inside the rounded rectangle.
+        float2 half_size = in.size * 0.5;
+        float2 p = abs(in.local - half_size) - (half_size - in.radius);
+        float d = length(max(p, 0.0)) + min(max(p.x, p.y), 0.0) - in.radius;
+        coverage = clamp(0.5 - d, 0.0, 1.0) - clamp(0.5 - d - in.soft, 0.0, 1.0);
     } else {
         coverage = in.kind == 2 ? 1.0 : mono.sample(nearest, in.atlas).r;
     }

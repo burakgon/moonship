@@ -196,6 +196,71 @@ const DARK_PALETTE: [Rgb; 16] = [
 
 pub const THEMES: [Theme; 3] = [LIGHT, DARK, OLED];
 
+/// The dark look with its planes neutral: the blue taken out of every
+/// grey, the ink and the Statuses as they are. Shown beside `DARK` on the
+/// sheet of the look, for the choice between them.
+pub const NEUTRAL: Theme = Theme {
+    name: "dark",
+    background: [0x14, 0x14, 0x16],
+    foreground: [0xf2, 0xf2, 0xf7],
+    chrome: Chrome {
+        window: [0x0f, 0x0f, 0x11],
+        label: [0xf2, 0xf2, 0xf7],
+        secondary: [0x9d, 0x9d, 0xa6],
+        tertiary: [0x70, 0x70, 0x7a],
+        lifted: [0x3a, 0x3a, 0x3e],
+        card: [0x1d, 0x1d, 0x20],
+        chosen: [0x40, 0x40, 0x45],
+        ..DARK.chrome
+    },
+    ..DARK
+};
+
+/// The one scale everything that floats and every control is measured by:
+/// gaps, type, radii and heights, in points.
+pub mod scale {
+    use super::super::glyphs::Style;
+
+    /// Gaps: between a control and its label, in a row, around a group,
+    /// between groups, around a page.
+    pub const XS: f64 = 4.;
+    pub const S: f64 = 8.;
+    pub const M: f64 = 12.;
+    pub const L: f64 = 16.;
+    pub const XL: f64 = 24.;
+
+    /// Type: captions 11, a dim second line and a key 12, rows 13, a
+    /// group's title 15, a page's title 20.
+    pub const CAPTION: Style = Style::Caption;
+    pub const DIM: Style = Style::Message;
+    pub const ROW: Style = Style::Quiet;
+    pub const STRONG: Style = Style::Title;
+    pub const TITLE: Style = Style::Headline;
+    pub const PAGE: Style = Style::Page;
+
+    /// Radii: a menu, a group or a card, a dialog, a control, and the
+    /// highlight of a row inside a menu.
+    pub const MENU: f64 = 10.;
+    pub const GROUP: f64 = 12.;
+    pub const DIALOG: f64 = 14.;
+    pub const CONTROL: f64 = 7.;
+    pub const HIGHLIGHT: f64 = 6.;
+    pub const TOOLTIP: f64 = 6.;
+
+    /// Heights: a control in a row, a menu's row, and the padding a menu
+    /// keeps around its rows.
+    pub const CONTROL_HIGH: f64 = 28.;
+    /// A switch, its knob, and a check box: as the drawing has them.
+    pub const SWITCH: (f64, f64) = (32., 19.);
+    pub const KNOB: f64 = 15.;
+    pub const CHECK: f64 = 16.;
+    /// A segment inside its control, and a key's cap.
+    pub const SEGMENT_HIGH: f64 = 22.;
+    pub const CAP_HIGH: f64 = 18.;
+    pub const MENU_ROW: f64 = 28.;
+    pub const MENU_PAD: f64 = 4.;
+}
+
 /// How many colors projects are told apart by.
 pub const HUES: usize = 8;
 
@@ -527,6 +592,75 @@ impl Theme {
     /// Whether the theme is a dark one: its background darker than gray.
     pub fn is_dark(&self) -> bool {
         is_dark_background(self.background)
+    }
+
+    /// Whether it is the OLED look: true black, where an edge parts what
+    /// floats from what is under it and no shadow can.
+    pub fn is_black(&self) -> bool {
+        self.background == [0, 0, 0]
+    }
+
+    /// The planes things lie on, from the ground up: 0 the window's
+    /// ground, 1 a page's list and a group of rows, 2 what floats and a
+    /// control's face. Each a step lighter in a dark look; in light, the
+    /// ground and what floats white, a group a touch grey.
+    pub fn plane(&self, level: u8) -> Rgb {
+        let ground = if self.is_dark() { self.chrome.window } else { [0xff; 3] };
+        let toward = |to: u8, t: f64| -> Rgb { std::array::from_fn(|i| (f64::from(ground[i]) + t * (f64::from(to) - f64::from(ground[i]))).round() as u8) };
+        match (level, self.is_dark(), self.is_black()) {
+            (0, ..) => ground,
+            (1, false, _) => [0xf7, 0xf7, 0xf8],
+            (_, false, _) => [0xff; 3],
+            (1, true, true) => [0x0b, 0x0b, 0x0c],
+            (_, true, true) => [0x13, 0x13, 0x15],
+            (1, true, false) => toward(0xff, 0.028),
+            (_, true, false) => toward(0xff, 0.056),
+        }
+    }
+
+    /// The one-pixel edge of anything that floats, of a group and of a
+    /// control: white at 9 % in the dark look, 13 % on OLED; black at 11 %
+    /// in light.
+    pub fn edge(&self) -> Rgba {
+        match (self.is_dark(), self.is_black()) {
+            (false, _) => [0, 0, 0, 0x1c],
+            (true, true) => [0xff, 0xff, 0xff, 0x21],
+            (true, false) => [0xff, 0xff, 0xff, 0x17],
+        }
+    }
+
+    /// A row or a control under the pointer, a chosen segment, a row of a
+    /// menu the keys are on.
+    pub fn over(&self) -> Rgba {
+        match (self.is_dark(), self.is_black()) {
+            (false, _) => [0, 0, 0, 0x0d],
+            (true, true) => [0xff, 0xff, 0xff, 0x12],
+            (true, false) => [0xff, 0xff, 0xff, 0x0f],
+        }
+    }
+
+    /// What dims the window behind a dialog or a page.
+    pub fn scrim(&self) -> Rgba {
+        match (self.is_dark(), self.is_black()) {
+            (false, _) => [0, 0, 0, 0x38],
+            (true, true) => [0, 0, 0, 0x9e],
+            (true, false) => [0, 0, 0, 0x73],
+        }
+    }
+
+    /// The shadow what floats casts, as dark as it is: none on black,
+    /// where the edge does that work.
+    pub fn shadow_ink(&self) -> Option<Rgba> {
+        match (self.is_dark(), self.is_black()) {
+            (_, true) => None,
+            (true, false) => Some([0, 0, 0, 0x80]),
+            (false, _) => Some([0, 0, 0, 0x24]),
+        }
+    }
+
+    /// Red words, for what destroys; green, for what is done.
+    pub fn danger(&self) -> Rgb {
+        if self.is_dark() { [0xff, 0x69, 0x61] } else { [0xc9, 0x34, 0x2b] }
     }
 
     /// Moonship's blue, as light as the theme needs it.

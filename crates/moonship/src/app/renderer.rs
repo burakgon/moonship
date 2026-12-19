@@ -111,6 +111,9 @@ pub enum Mark<'a> {
     /// its turn among the marks over the views. Nothing where it is not
     /// given yet.
     Picture { key: u64, x: i32, y: i32, width: u16, height: u16 },
+    /// The edge of a rectangle whose corners are `radius` pixels round:
+    /// a line `line` pixels wide just inside it, what it holds left as it is.
+    Edge { x: i32, y: i32, width: u16, height: u16, radius: u16, line: u16, color: Rgba },
 }
 
 /// The window's own pictures, by key: their pixels as a texture takes
@@ -292,6 +295,7 @@ const COVERAGE: u32 = 0;
 const COLOR: u32 = 1;
 const SOLID: u32 = 2;
 const ROUNDED: u32 = 3;
+const EDGE: u32 = 4;
 
 /// A part of an image over a rectangle of the target: the shaders'
 /// `Picture`, in pixels.
@@ -924,6 +928,9 @@ fn draw_mark(mark: &Mark<'_>, glyphs: &mut Glyphs, quads: &mut Vec<Quad>) {
                 };
                 quads.push(place(&g, x, *y, pack(*color)));
             }
+        }
+        &Mark::Edge { x, y, width, height, radius, line, color } => {
+            quads.push(Quad { position: [x, y], size: [width, height], atlas: [radius, line.max(1)], color: u32::from_le_bytes(color), kind: EDGE });
         }
         Mark::Clip(_) | Mark::Picture { .. } => {}
         &Mark::Icon { icon, side, x, y, color } => {
