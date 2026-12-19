@@ -29,7 +29,8 @@ import org.junit.Test
 internal class PhonesThreeTest : ProjectClient() {
     private val theme get() = options.getString("theme") ?: "dark"
     private val shape get() = options.getString("shape") ?: "phone"
-    private val lang get() = options.getString("lang")?.let { "-$it" }.orEmpty()
+    private val lang get() = options.getString("lang")?.let { "-$it" }.orEmpty() +
+        (if (options.getString("font") == "large") "-large" else "")
     /** The form's first pictures alone, for the shapes and themes that only show it holds. */
     private val quick get() = options.getString("quick") == "yes"
 
@@ -232,6 +233,9 @@ internal class PhonesThreeTest : ProjectClient() {
         val id = ui.runOnUiThread { host.schedule.tasks!!.first { it.optString("name") == "Nightly bench" }.optString("id") }
         ui.runOnUiThread { fleet.open(TaskPage(host, id)) }
         Thread.sleep(1_200)
+        // Under the task's facts, which take the whole of a short screen.
+        node("task-facts").performScrollToNode(hasTestTag("task-edit"))
+        Thread.sleep(400)
         tap("task-edit")
         waitFor("the form") { fleet.panel is TaskForm }
         val form = form()
@@ -254,6 +258,8 @@ internal class PhonesThreeTest : ProjectClient() {
         tap("task-save")
         waitFor("saved", 30_000) { fleet.panel is TaskPage }
         Thread.sleep(1_200)
+        node("task-facts").performScrollToNode(hasTestTag("task-edit"))
+        Thread.sleep(500)
         shot("task-saved")
         val task = ui.runOnUiThread { host.schedule.tasks!!.first { it.optString("id") == id } }
         assertEquals(60, task.optInt("limit"))

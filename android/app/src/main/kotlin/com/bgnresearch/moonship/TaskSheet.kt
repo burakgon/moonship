@@ -239,6 +239,13 @@ internal class TaskPreview(val line: String, val next: List<String> = emptyList(
 /** Today on a computer's clock, as its tasks' answer told its distance from UTC. */
 internal fun Computer.today(): String = schedule.clock.wall(System.currentTimeMillis() / 1000).toLocalDate().toString()
 
+/** The day a time comes next on a computer's clock: today while it is still ahead, else tomorrow. */
+private fun Computer.nextDayAt(at: String): String {
+    val now = schedule.clock.wall(System.currentTimeMillis() / 1000)
+    val time = try { java.time.LocalTime.parse(at) } catch (_: Exception) { null }
+    return (if (time != null && !time.isAfter(now.toLocalTime())) now.toLocalDate().plusDays(1) else now.toLocalDate()).toString()
+}
+
 /** The first project a computer lists, as the window's form takes one. */
 private fun firstProject(host: Computer) = projectsOf(host).firstOrNull()?.root.orEmpty()
 
@@ -465,7 +472,7 @@ private fun WhenGroup(form: TaskForm, host: Computer) {
     Label(t(R.string.task_label_when))
     FormGroup {
         ChoiceRow(t(R.string.task_how_often), kindWords(f.kind), TaskFields.KINDS.map { MenuChoice(it, kindWords(it)) }, f.kind, "task-kind") { kind ->
-            form.change { copy(kind = kind, date = date.ifEmpty { host.today() }) }
+            form.change { copy(kind = kind, date = date.ifEmpty { host.nextDayAt(at) }) }
         }
         when (f.kind) {
             "once" -> {
