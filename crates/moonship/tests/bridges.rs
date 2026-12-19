@@ -142,9 +142,11 @@ impl Drop for Client {
     fn drop(&mut self) {
         let _ = self.run(&["bridge", "disconnect", "studio"]);
         let _ = self.run(&["shutdown"]);
+        let trips = trips::read(&[&self.0, &self.lab()], &self.lab());
         let _ = std::fs::remove_dir_all(&self.0);
         let _ = std::fs::remove_dir_all(self.lab());
         sealed::end(&self.lab());
+        trips::fail_on(&trips);
     }
 }
 
@@ -1110,6 +1112,8 @@ mod stand_ins;
 
 #[path = "harness/sealed.rs"]
 mod sealed;
+#[path = "harness/trips.rs"]
+mod trips;
 
 /// A program a test writes runs at once, also while a child that another
 /// test forked as it was written holds the descriptor it was written
