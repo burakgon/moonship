@@ -60,9 +60,6 @@ order can change. Tell us in an
 - A Pi typed into a shell shows its model’s id on the chip, not its name.
 - Where Codex begins an answer again with no message sent into its turn,
   the chat says nothing of it.
-- If a chat ends in the middle of a turn of Plan First, its Codex
-  conversation stays where nothing can be written until an access choice is
-  made in it again.
 - An agent typed into a shell and stopped with Ctrl-Z while another program
   runs in front in its Terminal has no row until the shell’s prompt is back.
 - Changes is not read again for a chat’s turns while that chat was never
