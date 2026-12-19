@@ -134,22 +134,36 @@ import Testing
         #expect(turn(1200, "stopped") == ["turn-t", "x", "foot-t"])
     }
 
-    @Test func stepsBeyondTheLastThreeOfARowFoldIntoOneLine() {
-        var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
-        for n in 0..<5 {
-            items.append(
-                item(["id": "s\(n)", "kind": "step", "at": 2 + n, "turn": "t2", "verb": "read", "state": "done"]))
+    /// What went well folds into one line, while the turn goes on too;
+    /// what failed stays in sight; opened, every step shows.
+    @Test func whatWentWellInARowFoldsIntoOneLine() {
+        func steps(failing: Int? = nil) -> [ChatItem] {
+            var items = [item(["id": "t2", "kind": "turn", "at": 1, "began": 0])]
+            for n in 0..<5 {
+                items.append(
+                    item([
+                        "id": "s\(n)", "kind": "step", "at": 2 + n, "turn": "t2", "verb": "read",
+                        "state": n == failing ? "failed" : "done",
+                    ]))
+            }
+            return items
         }
-        let rows = ChatFeed.rows(items, state: ChatState(json: ["phase": "asking"]), opened: [])
+        let rows = ChatFeed.rows(steps(), state: ChatState(json: ["phase": "asking"]), opened: [])
         guard case .steps(_, let folded, let shown) = rows.last else {
             Issue.record("no row of steps")
             return
         }
-        #expect(folded.map(\.id) == ["s0", "s1"] && shown.map(\.id) == ["s2", "s3", "s4"])
+        #expect(folded.map(\.id) == ["s0", "s1", "s2", "s3", "s4"] && shown.isEmpty)
         // In the simulator's own language, as the other tests read words.
-        let read = String(localized: "read \(2) files")
+        let read = String(localized: "read \(5) files")
         #expect(ChatTime.summary(folded) == read.prefix(1).uppercased() + read.dropFirst())
-        let open = ChatFeed.rows(items, state: nil, opened: ["fold-s0"])
+        let failed = ChatFeed.rows(steps(failing: 3), state: ChatState(json: ["phase": "asking"]), opened: [])
+        guard case .steps(_, let well, let left) = failed.last else {
+            Issue.record("no row of steps with one failed")
+            return
+        }
+        #expect(well.map(\.id) == ["s0", "s1", "s2", "s4"] && left.map(\.id) == ["s3"])
+        let open = ChatFeed.rows(steps(), state: nil, opened: ["fold-s0"])
         guard case .steps(_, let none, let all) = open.last else { return }
         #expect(none.isEmpty && all.count == 5)
     }

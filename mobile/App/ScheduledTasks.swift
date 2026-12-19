@@ -115,47 +115,51 @@ enum TaskWords {
     /// Why a run ended as it did. One its agent's plan stopped names the
     /// limit and the plan's line, each said on its own, as Android says it:
     /// "Its agent reached its 5-hour limit, which is no failure: Goes on at 14:00."
-    static func why(_ run: TaskRun) -> String {
+    static func why(_ run: TaskRun, words: ChatWords = .shared, bundle: Bundle = .main) -> String {
         let reached = "Its agent reached its ", failure = ", which is no failure: "
         guard run.why.hasPrefix(reached), run.why.hasSuffix("."), let split = run.why.range(of: failure),
             split.lowerBound > run.why.index(run.why.startIndex, offsetBy: reached.count)
-        else { return ChatWords.sentences(run.why) }
+        else { return words.sentences(run.why) }
         let limit = String(run.why[run.why.index(run.why.startIndex, offsetBy: reached.count)..<split.lowerBound])
         let line = String(run.why[split.upperBound...].dropLast())
-        guard !line.isEmpty else { return ChatWords.sentences(run.why) }
-        return String(localized: "Its agent reached its \(ChatWords.local(limit)), which is no failure: \(ChatWords.local(line)).")
+        guard !line.isEmpty else { return words.sentences(run.why) }
+        return String(
+            localized: "Its agent reached its \(words.local(limit)), which is no failure: \(words.local(line)).",
+            bundle: bundle)
     }
 
     /// How often a task runs: as its computer says it where the table has its
     /// words; two days or more of a week, and a once on a day that is no
     /// weekday near, from its parts, as Android words them.
-    static func when(_ task: ScheduledTask, now: Double, zone: Int) -> String {
-        let said = ChatWords.local(task.whenWords)
+    static func when(
+        _ task: ScheduledTask, now: Double, zone: Int, words: ChatWords = .shared, bundle: Bundle = .main
+    ) -> String {
+        let said = words.local(task.whenWords)
         guard said == task.whenWords, let shape = task.shape, !shape.at.isEmpty else { return said }
         switch shape.kind {
         case "weekly":
             // Monday first, as the window says them.
-            let names = [1, 2, 3, 4, 5, 6, 0].filter { shape.days & (1 << $0) != 0 }.map(dayNames)
+            let names = [1, 2, 3, 4, 5, 6, 0].filter { shape.days & (1 << $0) != 0 }.map { dayNames($0, bundle) }
             guard names.count > 1, ![0x7f, 0x3e, 0x41].contains(shape.days), let last = names.last else { return said }
-            return String(localized: "\(names.dropLast().joined(separator: ", ")) and \(last) at \(shape.at)")
+            return String(localized: "\(names.dropLast().joined(separator: ", ")) and \(last) at \(shape.at)", bundle: bundle)
         case "once":
-            guard let date = shape.date, let day = TaskTime.day(date, now: now, zone: zone) else { return said }
-            return String(localized: "Once, on \(day) at \(shape.at)")
+            guard let date = shape.date, let day = TaskTime.day(date, now: now, zone: zone, bundle: bundle) else { return said }
+            return String(localized: "Once, on \(day) at \(shape.at)", bundle: bundle)
         default:
             return said
         }
     }
 
     /// A day of the week as a schedule says it: "Mondays".
-    private static func dayNames(_ day: Int) -> String {
+    private static func dayNames(_ day: Int, _ bundle: Bundle) -> String {
         switch day {
-        case 1: String(localized: "Mondays")
-        case 2: String(localized: "Tuesdays")
-        case 3: String(localized: "Wednesdays")
-        case 4: String(localized: "Thursdays")
-        case 5: String(localized: "Fridays")
-        case 6: String(localized: "Saturdays")
-        default: String(localized: "Sundays")
+        case 1: String(localized: "Mondays", bundle: bundle)
+        case 2: String(localized: "Tuesdays", bundle: bundle)
+        case 3: String(localized: "Wednesdays", bundle: bundle)
+        case 4: String(localized: "Thursdays", bundle: bundle)
+        case 5: String(localized: "Fridays", bundle: bundle)
+        case 6: String(localized: "Saturdays", bundle: bundle)
+        default: String(localized: "Sundays", bundle: bundle)
         }
     }
 
@@ -264,19 +268,23 @@ enum TaskTime {
     /// A day on the computer's calendar that is no weekday near, as Android
     /// says it: "Monday 21 December", the year where it is another
     /// ("21 December 2027"); nil for one near enough to say by its weekday,
-    /// as the computer's own words do.
-    static func day(_ date: DateComponents, now: Double, zone: Int) -> String? {
+    /// as the computer's own words do. Its names are in the app's language,
+    /// as the sentence around it.
+    static func day(_ date: DateComponents, now: Double, zone: Int, bundle: Bundle = .main) -> String? {
         let plain = calendar(0)
         let today = calendar(zone).dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: now))
         guard let then = plain.date(from: DateComponents(year: date.year, month: date.month, day: date.day)),
             let start = plain.date(from: today), let days = plain.dateComponents([.day], from: start, to: then).day,
             !(-1...6).contains(days)
         else { return nil }
+        // The app's language: its bundle's, or a table's own (tr.lproj).
+        let turkish = bundle.preferredLocalizations.first == "tr" || bundle.bundlePath.hasSuffix("/tr.lproj")
         let words = DateFormatter()
-        words.locale = .current
+        words.locale = Locale(identifier: turkish ? "tr" : "en")
         words.timeZone = plain.timeZone
         words.dateFormat =
-            date.year == today.year ? String(localized: "task.pattern.date", defaultValue: "EEEE d MMMM") : "d MMMM yyyy"
+            date.year == today.year
+            ? String(localized: "task.pattern.date", defaultValue: "EEEE d MMMM", bundle: bundle) : "d MMMM yyyy"
         return words.string(from: then)
     }
 
