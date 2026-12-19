@@ -14,6 +14,10 @@
 //!                                           from the items
 //!     {"after":0,"commands":[{"name":"/review","about":"…","hint":"…"}]}
 //!                                           what "/" offers from then on
+//!     {"after":0,"looks":{"mcp":{…},"context":{…}}}
+//!                                           what the chat's panels are answered (0.29),
+//!                                           by what they look at; a change is answered
+//!                                           with the look of its panel
 //!     {"after":0,"sent":"i8"}               the agent took a scripted message
 //!     {"after":0,"end":"failed"}            the turn that runs ends: done, stopped,
 //!                                           failed or unknown, and all in it with it
@@ -46,6 +50,8 @@ pub struct Player {
     options: J,
     /// What `commands` answers, as the script last said.
     commands: J,
+    /// What the chat's panels are answered, by what they look at.
+    looks: J,
     events: Vec<Event>,
 }
 
@@ -66,7 +72,7 @@ pub fn load(path: &str) -> Result<(J, Player), String> {
         }
     }
     let mut player =
-        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, options: J::Arr(Vec::new()), commands: J::Arr(Vec::new()), events: Vec::new() };
+        Player { lines, next: 0, ahead: None, due: None, open: Vec::new(), holding: false, skipping: false, options: J::Arr(Vec::new()), commands: J::Arr(Vec::new()), looks: J::obj(), events: Vec::new() };
     player.schedule(Instant::now());
     Ok((head, player))
 }
@@ -122,6 +128,9 @@ impl Player {
         }
         if let Some(commands) = line.get("commands") {
             self.commands = commands.clone();
+        }
+        for (at, look) in line.get("looks").map(J::members).unwrap_or_default() {
+            self.looks.set(at, look.clone());
         }
         if let Some(id) = line.str("sent") {
             self.events.push(Event::Sent(id.to_owned()));
@@ -196,6 +205,22 @@ impl Driver for Player {
 
     fn commands(&mut self) -> J {
         self.commands.clone()
+    }
+
+    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        let at = match what {
+            "look" => request.str("at").unwrap_or_default(),
+            "mcp" => "mcp",
+            "listed-agents" => "listed-agents",
+            "shell" => {
+                let line = request.str("command").unwrap_or_default();
+                let id = format!("shell-{}", js::now_ms());
+                self.events.push(Event::Set(J::obj().with("id", id).with("kind", "step").with("verb", "run").with("title", "You ran").with("what", line).with("state", "done").with("by", "you").with("out", "").with("exit", 0.0).with("ms", 40.0)));
+                return Ok(Some(J::obj()));
+            }
+            _ => return Ok(Some(J::obj())),
+        };
+        self.looks.get(at).cloned().map(Some).ok_or_else(|| "A play does not know that.".into())
     }
 
     fn stop(&mut self, _hard: bool) -> Result<(), String> {

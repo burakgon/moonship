@@ -124,6 +124,8 @@ pub struct Talk {
     /// What stands in the field of every client, unsent (0.29): its words,
     /// quotes and files, who wrote it last and when.
     draft: Option<J>,
+    /// What the chat's panels asked that is answered later (0.29).
+    later: super::asked::Later,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -240,6 +242,7 @@ impl Talk {
             shown: Vec::new(),
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
             draft: draft_path(chat).and_then(|path| std::fs::read(path).ok()).and_then(|bytes| J::parse(&String::from_utf8_lossy(&bytes))).filter(|d| matches!(d, J::Obj(_))),
+            later: super::asked::Later::default(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -809,6 +812,7 @@ impl Talk {
                 }
                 let _ = self.journal.append(&change.text(), true);
             }
+            Event::Answer(key, result) => self.later.answer(&key, result),
         }
         self.next(driver);
     }
@@ -893,10 +897,33 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).min()
+    }
+
+    /// The answers to the panels' requests that came since (0.29): each
+    /// key with its line. A change's is kept for its key, as any other.
+    pub fn take_later(&mut self) -> Vec<(String, String)> {
+        let mut lines = Vec::new();
+        for (key, line, keep) in self.later.take() {
+            if keep {
+                self.keys.push_back((key.clone(), line.clone()));
+                if self.keys.len() > KEYS {
+                    self.keys.pop_front();
+                }
+            }
+            lines.push((key, line));
+        }
+        lines
     }
 
     pub fn tick(&mut self, now: Instant) {
+        let agent = match self.head.str("agent") {
+            Some("claude") => "Claude Code",
+            Some("codex") => "Codex",
+            Some("antigravity") => "Antigravity",
+            _ => "The agent",
+        };
+        self.later.tick(now, agent);
         if self.gathering.is_some_and(|at| now >= at + GATHER) {
             self.flush_growth();
         }
@@ -954,6 +981,15 @@ impl Talk {
         }
         // What this program does with the queue and the field (0.29).
         can.extend([J::from("move"), J::from("draft")]);
+        // What the chat's panels read from the agent's files, and what
+        // every chat tells of itself (0.29, `asked`).
+        can.push(J::from("status"));
+        match self.head.str("agent") {
+            Some("claude") => can.extend(["memory", "agents", "rules"].map(J::from)),
+            Some("codex") => can.extend(["memory", "rules"].map(J::from)),
+            _ => {}
+        }
+        can.dedup_by(|a, b| a == b);
         state.set("can", J::Arr(can));
         for key in ["context", "limit", "signin", "setup", "background", "follows"] {
             if let Some(value) = self.told.get(key) {
@@ -1086,7 +1122,8 @@ impl Talk {
     }
 
     /// A client's request, answered: the same key again gives the same
-    /// answer and does nothing twice.
+    /// answer and does nothing twice. Empty where it is answered later, by
+    /// its key (`take_later`).
     pub fn request(&mut self, who: &Who, request: &J, driver: &mut dyn Driver) -> String {
         let key = request.str("key").unwrap_or_default().to_owned();
         if !valid_key(&key) {
@@ -1096,7 +1133,7 @@ impl Talk {
             return answer.clone();
         }
         let what = request.str("do").unwrap_or_default();
-        let reads = matches!(what, "page" | "item" | "commands" | "picture");
+        let reads = matches!(what, "page" | "item" | "commands" | "picture" | "look");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
             Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
@@ -1123,7 +1160,16 @@ impl Talk {
                     None => Err("There is no such item.".into()),
                 },
                 "picture" => self.picture(request),
-                "commands" => Ok(J::obj().with("commands", driver.commands())),
+                "commands" => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    let follows = self.told.flag("follows");
+                    match super::asked::commands(&mut self.later, &self.head, follows, &key, driver.commands()) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
                 "file" => self.file(request),
                 "part" => self.part(request),
                 "act" => match request.str("id").and_then(|id| self.item(id)) {
@@ -1133,6 +1179,16 @@ impl Talk {
                 // The agent's own program has the conversation meanwhile.
                 "compact" | "clear" if self.in_terminal() => Err("It goes on in the Terminal now: bring the chat back first.".into()),
                 "compact" | "clear" | "form" => driver.control(what, request).map(|()| J::obj()),
+                // What the chat's panels ask (0.29): later by its key, or now.
+                what if super::asked::ours(what) => {
+                    if self.later.waits(&key) {
+                        return String::new();
+                    }
+                    match super::asked::ask(&mut self.later, &self.head, &key, request, driver) {
+                        Some(result) => result,
+                        None => return String::new(),
+                    }
+                }
                 _ => Err(format!("Moonship {} does not know “{what}”.", env!("CARGO_PKG_VERSION"))),
             }
         };
@@ -1310,7 +1366,7 @@ impl Talk {
             return Err("That is not one of the choices.".into());
         }
         driver.option(id, &value)?;
-        if let Some(id) = ["model", "effort", "mode"].into_iter().find(|known| *known == id) {
+        if let Some(id) = ["model", "effort", "mode", "thinking"].into_iter().find(|known| *known == id) {
             self.chosen(id, &value);
         }
         Ok(J::obj())

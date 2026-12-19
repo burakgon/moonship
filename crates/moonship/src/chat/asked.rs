@@ -1,0 +1,255 @@
+//! What a panel of the chat asks (0.29): what the agent holds (its MCP
+//! servers, what fills its context, its memory files, its sub-agents, its
+//! rules), changes to them, a line run in the workspace. Each is answered
+//! at once, or later: when the agent has told (`Event::Answer`), or when a
+//! look at its files, made off the program's loop, is done. A request
+//! given up on is answered with why, so nothing waits for ever.
+
+use super::drive::Driver;
+use super::holds::{self, Homes};
+use super::js::J;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+/// How long an agent may take to answer before the panel is told it did not.
+const LATE: Duration = Duration::from_secs(20);
+
+/// What the panels ask by `do`: those the agent answers (`Driver::asks`),
+/// and those read from or written to its files here.
+pub const ASKED: [&str; 10] = ["look", "mcp", "shell", "remember", "forget", "new-agent", "review", "background", "thinking", "init"];
+
+/// Whether `what` is one of them.
+pub fn ours(what: &str) -> bool {
+    ASKED.contains(&what)
+}
+
+/// A look at files under way: its key, whether its answer is kept, what it
+/// will answer, and when it is given up.
+type Job = (String, bool, Receiver<Result<J, String>>, Instant);
+
+/// Requests under way, and their answers once they came.
+#[derive(Debug, Default)]
+pub struct Later {
+    /// Asked of the agent: the key, whether its answer is kept for the same
+    /// key asked again, and when it is given up.
+    waiting: Vec<(String, bool, Instant)>,
+    /// Looks at files under way, each on a thread of its own.
+    jobs: Vec<Job>,
+    /// Answered: the key, its line, and whether it is kept.
+    done: Vec<(String, String, bool)>,
+}
+
+impl Later {
+    /// Whether the request with `key` is under way.
+    pub fn waits(&self, key: &str) -> bool {
+        self.waiting.iter().any(|(k, ..)| k == key) || self.jobs.iter().any(|(k, ..)| k == key)
+    }
+
+    fn wait(&mut self, key: &str, keep: bool) {
+        self.waiting.push((key.to_owned(), keep, Instant::now() + LATE));
+    }
+
+    /// Runs `look` off the program's loop; its result answers `key`.
+    fn job(&mut self, key: &str, keep: bool, look: impl FnOnce() -> Result<J, String> + Send + 'static) {
+        let (tell, heard) = mpsc::channel();
+        let spawned = std::thread::Builder::new().name("chat-look".into()).spawn(move || {
+            let _ = tell.send(look());
+        });
+        match spawned {
+            Ok(_) => self.jobs.push((key.to_owned(), keep, heard, Instant::now() + LATE)),
+            Err(_) => self.done.push((key.to_owned(), line(key, Err("Moonship could not look now. Try again.".into())), false)),
+        }
+    }
+
+    /// The agent's answer to the request with `key`; none is taken for a
+    /// request given up on.
+    pub fn answer(&mut self, key: &str, result: Result<J, String>) {
+        if let Some(at) = self.waiting.iter().position(|(k, ..)| k == key) {
+            let (key, keep, _) = self.waiting.remove(at);
+            let line = line(&key, result);
+            self.done.push((key, line, keep));
+        }
+    }
+
+    pub fn tick(&mut self, now: Instant, agent: &str) {
+        let mut jobs = std::mem::take(&mut self.jobs);
+        jobs.retain(|(key, keep, heard, until)| match heard.try_recv() {
+            Ok(result) => {
+                self.done.push((key.clone(), line(key, result), *keep));
+                false
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.done.push((key.clone(), line(key, Err("Moonship could not look now. Try again.".into())), false));
+                false
+            }
+            // A disk that hangs: told, and the thread left to end by itself.
+            Err(mpsc::TryRecvError::Empty) if now >= *until => {
+                self.done.push((key.clone(), line(key, Err("The files did not answer in time. Try again.".into())), false));
+                false
+            }
+            Err(mpsc::TryRecvError::Empty) => true,
+        });
+        self.jobs = jobs;
+        let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting).into_iter().partition(|(_, _, until)| now >= *until);
+        self.waiting = waiting;
+        for (key, _, _) in late {
+            let line = line(&key, Err(format!("{agent} did not answer. Try again.")));
+            self.done.push((key, line, false));
+        }
+    }
+
+    pub fn wake(&self) -> Option<Instant> {
+        let jobs = (!self.jobs.is_empty()).then(|| Instant::now() + Duration::from_millis(20));
+        self.waiting.iter().map(|(_, _, until)| *until).chain(jobs).min()
+    }
+
+    /// The answers that came: each key with its line, and whether the same
+    /// key asked again is to get it.
+    pub fn take(&mut self) -> Vec<(String, String, bool)> {
+        std::mem::take(&mut self.done)
+    }
+}
+
+/// An answer as the chat's requests have it.
+pub fn line(key: &str, result: Result<J, String>) -> String {
+    match result {
+        Ok(J::Obj(members)) => {
+            let mut answer = J::obj().with("re", key).with("ok", true);
+            if let J::Obj(all) = &mut answer {
+                all.extend(members);
+            }
+            answer.text()
+        }
+        Ok(_) => J::obj().with("re", key).with("ok", true).text(),
+        Err(error) => J::obj().with("re", key).with("error", error).text(),
+    }
+}
+
+/// A request of the panels', for the chat of `agent` in `folder`: answered
+/// now, or none when it is answered later by its key.
+pub fn ask(later: &mut Later, head: &J, key: &str, request: &J, driver: &mut dyn Driver) -> Option<Result<J, String>> {
+    let what = request.str("do").unwrap_or_default();
+    let (agent, folder) = (head.str("agent").unwrap_or_default().to_owned(), head.str("folder").unwrap_or_default().to_owned());
+    // Looks are read anew each time; a change counts once for its key.
+    let keep = what != "look";
+    match (what, request.str("at").unwrap_or_default()) {
+        ("look", "memory") => later.job(key, false, move || holds::memory(&agent, &folder, &Homes::here())),
+        ("look", "rules") => later.job(key, false, move || holds::rules(&agent, &folder, &Homes::here())),
+        ("look", "agents") => {
+            // Those its program listed itself, built in and of plugins.
+            let told = driver.asks(key, "listed-agents", request).ok().flatten().map(|j| j.arr("agents").to_vec()).unwrap_or_default();
+            later.job(key, false, move || holds::agents(&agent, &folder, &Homes::here(), &told));
+        }
+        ("remember", _) => {
+            let (path, text) = (request.str("file").unwrap_or_default().to_owned(), request.str("text").unwrap_or_default().to_owned());
+            // Its answer is the list as it is after.
+            later.job(key, true, move || {
+                let homes = Homes::here();
+                let added = holds::remember(&agent, &folder, &homes, &path, &text)?;
+                Ok(holds::memory(&agent, &folder, &homes)?.with("added", added))
+            });
+        }
+        ("forget", _) => {
+            let (file, list, rule) = (request.str("file").unwrap_or_default().to_owned(), request.str("list").unwrap_or_default().to_owned(), request.str("rule").unwrap_or_default().to_owned());
+            later.job(key, true, move || {
+                let homes = Homes::here();
+                holds::forget(&agent, &folder, &homes, &file, &list, &rule)?;
+                holds::rules(&agent, &folder, &homes)
+            });
+        }
+        ("new-agent", _) => {
+            let told = driver.asks(key, "listed-agents", request).ok().flatten().map(|j| j.arr("agents").to_vec()).unwrap_or_default();
+            later.job(key, true, move || {
+                let made = holds::new_agent(&agent, &folder)?;
+                Ok(holds::agents(&agent, &folder, &Homes::here(), &told)?.with("made", made))
+            });
+        }
+        ("look", "review") => later.job(key, false, move || holds::review_targets(&folder)),
+        // What the chat knows of itself, and what its agent adds.
+        ("look", "status") => {
+            let mut status = match driver.asks(key, what, request) {
+                Ok(Some(told)) => told,
+                _ => J::obj(),
+            };
+            for name in ["agent", "folder", "session", "model", "effort", "mode", "profile", "title"] {
+                if status.get(name).is_none()
+                    && let Some(value) = head.str(name).filter(|v| !v.is_empty())
+                {
+                    status.set(name, value);
+                }
+            }
+            return Some(Ok(status));
+        }
+        _ => {
+            return match driver.asks(key, what, request) {
+                Ok(Some(answer)) => Some(Ok(answer)),
+                Ok(None) => {
+                    later.wait(key, keep);
+                    None
+                }
+                Err(why) => Some(Err(why)),
+            };
+        }
+    }
+    None
+}
+
+/// Claude Code's own commands, for a conversation of it in a Terminal: the
+/// chat types them there, where Claude Code answers them.
+const CLAUDE_CODE: [(&str, &str, &str); 24] = [
+    ("/add-dir", "Let Claude Code work in another folder too", "<folder>"),
+    ("/agents", "Sub-agents Claude Code may hand work to", ""),
+    ("/bashes", "Commands that run in the background", ""),
+    ("/clear", "Begin a new conversation in the Terminal", ""),
+    ("/compact", "Sum up the conversation so far, to make room", "[what to keep]"),
+    ("/config", "Claude Code's settings", ""),
+    ("/context", "What fills the conversation's room", ""),
+    ("/cost", "What this conversation cost", ""),
+    ("/doctor", "Check how Claude Code is installed", ""),
+    ("/export", "Save the conversation as a file", ""),
+    ("/help", "What Claude Code can do", ""),
+    ("/hooks", "Commands Claude Code runs on its events", ""),
+    ("/init", "Write a CLAUDE.md of what to know of this project", ""),
+    ("/mcp", "MCP servers, their tools and sign in", ""),
+    ("/memory", "The memory files Claude Code reads", ""),
+    ("/model", "Choose the model", "[model]"),
+    ("/output-style", "How Claude Code answers", ""),
+    ("/permissions", "What Claude Code may do unasked", ""),
+    ("/plugin", "Plugins of Claude Code", ""),
+    ("/pr-comments", "Read a pull request's comments", ""),
+    ("/review", "Review a pull request", "[number]"),
+    ("/rewind", "Go back to an earlier point of the conversation", ""),
+    ("/status", "Version, account, model and folder", ""),
+    ("/usage", "How much of the plan is used", ""),
+];
+
+/// The agent's commands for the `/` list: those it told; for Claude Code
+/// also those its files give, custom commands and skills, read off the
+/// loop, and for one in a Terminal its own commands.
+pub fn commands(later: &mut Later, head: &J, follows: bool, key: &str, told: J) -> Option<Result<J, String>> {
+    if head.str("agent") != Some("claude") {
+        return Some(Ok(J::obj().with("commands", told)));
+    }
+    let folder = head.str("folder").unwrap_or_default().to_owned();
+    later.job(key, false, move || {
+        let mut all = if let J::Arr(list) = told { list } else { Vec::new() };
+        let mut add = |c: J| {
+            if !all.iter().any(|a| a.str("name") == c.str("name")) {
+                all.push(c);
+            }
+        };
+        for c in holds::commands("claude", &folder, &Homes::here()) {
+            add(c);
+        }
+        if follows {
+            for (name, about, hint) in CLAUDE_CODE {
+                add(J::obj().with("name", name).with("about", about).with("hint", hint));
+            }
+        }
+        Ok(J::obj().with("commands", J::Arr(all)))
+    });
+    None
+}
+
+/// What a driver's `asks` says of a request it does not know.
+pub const NOT_HERE: &str = "This agent cannot do that from a chat.";
