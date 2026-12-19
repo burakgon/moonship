@@ -171,7 +171,7 @@ impl Row {
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
-            Row::Writer => "The agent that writes them when you press Write. By default the workspace's own.".into(),
+            Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
         })
     }
