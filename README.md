@@ -111,6 +111,20 @@ Choose a file to read its diff. Write notes on the lines and send them to the ag
 
 The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed in your agent’s field, for you to send.
 
+## Edit and run your project
+
+- **Files you can manage.** Make, rename, move and duplicate files in the **Files** tab. A file you delete goes to the system’s Trash, with Undo. What you typed and did not save is there after a restart, and bars beside the lines show what changed since the last commit.
+- **Read anything.** Markdown as the chat shows it, pictures to zoom, tables from CSV that sort, and on a Mac a PDF page by page.
+- **Actions.** Dev, Test, Build and your own, proposed from your project’s files and run with one press or **⌘R** in a tab named after them. Keep them in the repository, and everyone who works on it has them. One that runs by itself from the repository waits for your Allow.
+- **Your editor.** **⌥⌘O** opens the workspace, or the file at its line, in Cursor, VS Code, Zed, Xcode or a JetBrains IDE, and a workspace of another computer over SSH in VS Code, Cursor or Zed.
+- **A page for every project.** Its name and mark, where its workspaces go, the folders a new one brings along such as `node_modules`, variables for everything it runs, and which old workspaces to clean up.
+
+## On a clock, and from an issue
+
+A scheduled task tells an agent the same words once, every few hours, on weekdays at nine or by cron. The computer runs it with every window closed, as far as you allowed it, and keeps a history of every run. A run that asks you something or fails comes to the bell.
+
+**Issues** lists a project’s GitHub issues. Read one with its pictures and comments, answer it, label it or close it, and start a workspace from it with its words and pictures.
+
 ## Find anything
 
 **⌘P** searches workspaces, tabs, files, commands, settings, development servers and what was said in your conversations, on every connected computer, in one field. On Linux it is **Ctrl+Shift+O**. **Find in Project** finds words in every file of the project, and every key can be yours.
