@@ -108,10 +108,12 @@ private fun GoingHalf(room: ChatRoom, going: List<ChatItem>, modifier: Modifier,
     Row(modifier.heightIn(min = 44.dp).clickable(role = Role.Button, onClick = open).padding(horizontal = 14.dp).testTag("chat-going"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         WorkSign(size = 15.dp)
-        Text(words, Modifier.weight(1f, fill = false), color = ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (time != null) Text(time, color = ink.quiet, fontSize = 13.sp, maxLines = 1)
-        if (asks) Text(t(R.string.strip_asks), color = ink.warning, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        Spacer(Modifier.weight(1f))
+        // The words take what the time and "Asks you" leave, and give way only to them: the arrow keeps the end.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(words, Modifier.weight(1f, fill = false), color = ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (time != null) Text(time, color = ink.quiet, fontSize = 13.sp, maxLines = 1)
+            if (asks) Text(t(R.string.strip_asks), color = ink.warning, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
         Glyph(G.ChevronUp, tint = ink.quiet, size = 14.dp)
     }
 }
