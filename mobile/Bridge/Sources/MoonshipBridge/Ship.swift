@@ -59,9 +59,44 @@ public struct ShipStatus: ProjectResponse, Equatable {
     public let pr: PullRequest?
     public let next: Next
 
+    /// A Git operation that stopped at a conflict (0.29): what it is, onto
+    /// what, the files in conflict and those settled meanwhile.
+    public struct Paused: Equatable, Sendable {
+        public struct Settled: Equatable, Sendable {
+            public let path: String
+            /// ours, theirs, deleted or edited.
+            public let took: String
+            public let kind: String
+            public let undo: Bool
+        }
+        /// merge, rebase, cherry-pick or revert.
+        public let operation: String
+        public let onto, branch: String
+        public let at, of: Int
+        public let conflicts, unresolved: [String]
+        /// The kind of each file of `conflicts`, by its path.
+        public let kinds: [String: String]
+        public let settled: [Settled]
+    }
+
+    /// The step of 0.29, which also knows pull, update, replace and
+    /// continue; "" from a computer of before, whose `next` stands.
+    public let step: String
+    /// What the step is about, or why there is none.
+    public let why: String
+    /// Commits on the branch's remote it lacks, and new on its base.
+    public let behind, baseNew: Int
+    public let baseFrom: String
+    public let rewritten: Bool
+    public let paused: Paused?
+    /// What was kept in Git's stash when the person switched away from this
+    /// branch: Restore brings it back.
+    public let keptStash: String?
+
     private enum Key: String, CodingKey {
         case version, workspace, branch, head, base, files, added, removed, ahead, linesComplete, published, refresh
         case checked, remote, target, repo, reason, pr, next, changes, commits
+        case step, why, behind, baseNew, baseFrom, rewritten, paused, kept
     }
 
     public init(from decoder: any Decoder) throws {
@@ -92,6 +127,17 @@ public struct ShipStatus: ProjectResponse, Equatable {
         next = Next(rawValue: try text(.next)) ?? .none
         changes = try? c.decodeIfPresent([File].self, forKey: .changes)
         commits = try? c.decodeIfPresent(Commits.self, forKey: .commits)
+        // What 0.29 adds is read as it can be: a member that cannot is none.
+        let known = ["commit", "push", "open", "view", "delete", "pull", "update", "replace", "continue", "none"]
+        let said = (try? c.decodeIfPresent(String.self, forKey: .step)) ?? nil
+        step = said.flatMap { known.contains($0) ? $0 : nil } ?? ""
+        why = String(((try? c.decodeIfPresent(String.self, forKey: .why)) ?? nil)?.prefix(2000) ?? "")
+        behind = max(0, ((try? c.decodeIfPresent(Int.self, forKey: .behind)) ?? nil) ?? 0)
+        baseNew = max(0, ((try? c.decodeIfPresent(Int.self, forKey: .baseNew)) ?? nil) ?? 0)
+        baseFrom = ((try? c.decodeIfPresent(String.self, forKey: .baseFrom)) ?? nil) ?? ""
+        rewritten = ((try? c.decodeIfPresent(Bool.self, forKey: .rewritten)) ?? nil) ?? false
+        paused = ((try? c.decodeIfPresent(PausedWire.self, forKey: .paused)) ?? nil)?.paused
+        keptStash = ((try? c.decodeIfPresent(KeptWire.self, forKey: .kept)) ?? nil)?.stash
     }
 
     func validate() throws {
@@ -254,4 +300,47 @@ extension Bridge {
         if let paths { guard Set(paths).isSubset(of: Set(preview.all)) else { throw BridgeFailure.malformed } }
         return try await project("commit", id, args: [preview.key, message] + named)
     }
+}
+
+/// The paused operation as the computer writes it; read member by member.
+private struct PausedWire: Decodable {
+    let paused: ShipStatus.Paused?
+
+    private struct Settled: Decodable {
+        let path: String
+        let took, kind: String?
+        let undo: Bool?
+    }
+    private enum Key: String, CodingKey { case operation, onto, branch, at, of, conflicts, unresolved, kinds, settled }
+
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: Key.self)
+        guard let operation = try? c.decode(String.self, forKey: .operation),
+            ["merge", "rebase", "cherry-pick", "revert"].contains(operation)
+        else {
+            paused = nil
+            return
+        }
+        func text(_ key: Key) -> String { ((try? c.decodeIfPresent(String.self, forKey: key)) ?? nil) ?? "" }
+        func paths(_ key: Key) -> [String] {
+            Array((((try? c.decodeIfPresent(Lossy<String>.self, forKey: key)) ?? nil)?.items ?? []).prefix(2000))
+        }
+        let conflicts = paths(.conflicts)
+        let kinds = ((try? c.decodeIfPresent(Lossy<String>.self, forKey: .kinds)) ?? nil)?.items ?? []
+        var byPath = [String: String]()
+        for (path, kind) in zip(conflicts, kinds) { byPath[path] = kind }
+        let settled = (((try? c.decodeIfPresent(Lossy<Settled>.self, forKey: .settled)) ?? nil)?.items ?? []).prefix(2000)
+        paused = ShipStatus.Paused(
+            operation: operation, onto: text(.onto), branch: text(.branch),
+            at: max(0, ((try? c.decodeIfPresent(Int.self, forKey: .at)) ?? nil) ?? 0),
+            of: max(0, ((try? c.decodeIfPresent(Int.self, forKey: .of)) ?? nil) ?? 0),
+            conflicts: conflicts, unresolved: paths(.unresolved), kinds: byPath,
+            settled: settled.map {
+                ShipStatus.Paused.Settled(path: $0.path, took: $0.took ?? "edited", kind: $0.kind ?? "", undo: $0.undo ?? false)
+            })
+    }
+}
+
+private struct KeptWire: Decodable {
+    let stash: String
 }
