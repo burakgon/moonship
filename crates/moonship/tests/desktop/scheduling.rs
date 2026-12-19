@@ -134,3 +134,39 @@ fn each_button_of_the_foot_opens_its_page_and_closes_it_again() {
         until(|| !app.scene().contains(page));
     }
 }
+
+/// The conversation of Claude Code the chat in Orbit goes on with.
+const KEPT: &str = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
+
+#[test]
+fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_conversation() {
+    let host = Client::new();
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let folder = host.0.join("Orbit").canonicalize().unwrap();
+    let folder = folder.to_str().unwrap();
+    crate::made_up::claude_conversation(&host.0, folder, KEPT, "Review the commits since yesterday.", "Nightly review", crate::made_up::now());
+    // A chat of that conversation, with what was said in it.
+    let script = format!(
+        "{{\"agent\":\"claude\",\"name\":\"Claude Code\",\"session\":\"{KEPT}\"}}\n{}\n{}\n",
+        r#"{"after":0,"state":{"can":["stop","queue","steer"],"form":"chat"}}"#,
+        r#"{"after":0,"set":[{"id":"i1","kind":"user","text":"Review the commits since yesterday.","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":7000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"Two commits since yesterday, both fine."}]}"#
+    );
+    std::fs::write(host.0.join("chat.jsonl"), script).unwrap();
+    let out = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", host.0.join("chat.jsonl").to_str().unwrap()]).current_dir(folder).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let mut app = window(&host);
+    // Its menu has what its row has, then Repeat This….
+    let menu = app.menu_of("talk-said i1");
+    let at = |item: &str| menu.iter().position(|said| said == item);
+    assert!(at("Copy") == Some(0) && at("Reply") < at("Repeat This…") && at("Repeat This…").is_some(), "{menu:?}");
+    app.choose("Repeat This…");
+    see(&mut app, "\ntasks field Words ");
+    assert!(app.scene().lines().any(|line| line.starts_with("tasks field Words ") && line.ends_with(" Review the commits since yesterday.")), "{}", app.scene());
+    see(&mut app, " One Conversation, a New Message Each Run\n");
+    see(&mut app, " Nightly review · Claude Code\n");
+    // Its profile is the form's too, where each run is a new workspace.
+    app.click("tasks select Where");
+    app.choose("A New Workspace Each Run");
+    until(|| app.scene().lines().any(|line| line.starts_with("tasks select Agent ") && line.ends_with(" Claude Code")));
+}

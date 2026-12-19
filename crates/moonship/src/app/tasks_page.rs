@@ -181,6 +181,19 @@ struct Now {
 /// why it cannot read it.
 type Preview = Result<(String, Vec<String>), String>;
 
+/// What a new task is made of where it repeats what the person said in a
+/// chat ("Repeat This…", 0.29): the words, the profile of the chat's
+/// Terminal, and the conversation that Terminal holds, by its computer,
+/// agent and number.
+#[derive(Debug, Clone, Default)]
+pub struct Repeat {
+    pub computer: String,
+    pub words: String,
+    pub profile: String,
+    pub agent: String,
+    pub terminal: u32,
+}
+
 /// The form a task is made or changed in.
 pub struct Form {
     pub section: usize,
@@ -204,6 +217,9 @@ pub struct Form {
     branch: TextField,
     /// A conversation: its agent, id and title.
     conversation: Option<(String, String, String)>,
+    /// The conversation a chat's Terminal holds, by its agent and number,
+    /// until its computer tells which one that is (`Repeat`).
+    held: Option<(String, u32)>,
     kind: &'static str,
     date: TextField,
     at: TextField,
@@ -250,6 +266,7 @@ impl Form {
             project: String::new(),
             branch: TextField::new(String::new(), false),
             conversation: None,
+            held: None,
             kind: "weekdays",
             date: TextField::new(today.to_owned(), false),
             at: TextField::new("09:00".into(), false),
@@ -709,8 +726,22 @@ impl TasksPage {
                     })));
                 }
                 Answer::Conversations(at, Ok(text)) => {
+                    let told = J::parse(&text);
                     if let Some(section) = self.sections.get_mut(at) {
-                        section.conversations = J::parse(&text).map(|told| told.arr("conversations").iter().filter(|c| c.flag("chat")).take(40).cloned().collect()).unwrap_or_default();
+                        section.conversations = told.as_ref().map(|told| told.arr("conversations").iter().filter(|c| c.flag("chat")).take(40).cloned().collect()).unwrap_or_default();
+                    }
+                    // A repeated message's: the one its chat's Terminal
+                    // holds, where it can take a task's messages.
+                    if let Some(form) = self.form.as_mut().filter(|form| form.section == at)
+                        && let Some((agent, terminal)) = form.held.take()
+                        && let Some(found) = told.as_ref().and_then(|told| told.arr("conversations").iter().find(|c| c.num("terminal") == Some(f64::from(terminal)) && c.str("agent") == Some(agent.as_str())).cloned())
+                        && found.flag("chat")
+                    {
+                        let id = found.str("id").unwrap_or_default().to_owned();
+                        if let Some(section) = self.sections.get_mut(at).filter(|s| !s.conversations.iter().any(|c| c.str("id") == Some(id.as_str()))) {
+                            section.conversations.insert(0, found.clone());
+                        }
+                        form.conversation = Some((agent, id, found.str("title").unwrap_or_default().to_owned()));
                     }
                 }
                 Answer::Conversations(..) => {}
@@ -823,7 +854,7 @@ impl TasksPage {
         true
     }
 
-    pub fn new_task(&mut self, waker: &Waker, words: Option<(String, String, String)>) {
+    pub fn new_task(&mut self, waker: &Waker, words: Option<Repeat>) {
         // What was written for one before and left comes back first.
         self.set_aside();
         if words.is_none() && let Some((computer, mut form)) = UNMADE.with(|kept| kept.borrow_mut().take()) {
@@ -843,17 +874,24 @@ impl TasksPage {
                 None => UNMADE.with(|kept| *kept.borrow_mut() = Some((computer, form))),
             }
         }
-        let at = self.chosen.as_ref().map_or(0, |(at, _)| *at).min(self.sections.len().saturating_sub(1));
+        let mut at = self.chosen.as_ref().map_or(0, |(at, _)| *at).min(self.sections.len().saturating_sub(1));
+        if let Some(of) = words.as_ref().and_then(|from| self.sections.iter().position(|s| s.computer == from.computer)) {
+            at = of;
+        }
         let mut form = Form::new(at, &today());
         if let Some(section) = self.sections.get(at) {
             form.project = section.projects.first().map(|(root, ..)| root.clone()).unwrap_or_default();
         }
-        // From a conversation: its words, its place and its agent.
-        if let Some((text, agent, session)) = words {
-            form.words = Editor::chat(text);
-            if !session.is_empty() {
+        // From a conversation: its words, its profile, and the conversation
+        // itself, once its computer tells which its Terminal holds.
+        if let Some(from) = words {
+            form.words = Editor::chat(from.words);
+            if !from.profile.is_empty() {
+                form.profile = from.profile;
+            }
+            if from.terminal != 0 {
                 form.new_workspace = false;
-                form.conversation = Some((agent, session, String::new()));
+                form.held = Some((from.agent, from.terminal));
             }
         }
         self.form = Some(form);
