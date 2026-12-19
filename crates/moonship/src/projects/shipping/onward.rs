@@ -44,8 +44,9 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         ("continue" | "abort", []) => {
             let p = ship::resume_preview(folder)?;
             Ok(format!(
-                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"resolved":[{}],"unresolved":[{}]}}"#,
+                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"resolved":[{}],"unresolved":[{}],"hooks":{}}}"#,
                 key(action, id, &p.fingerprint()), p.operation.word(), quoted(&p.onto), quoted(&p.branch), list(&p.resolved), list(&p.unresolved),
+                action == "continue" && p.hooks,
             ))
         }
         ("continue" | "abort", [given]) => {

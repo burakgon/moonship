@@ -21,12 +21,14 @@ pub(crate) struct Discard {
     root: String,
     head: String,
     status: [u8; 32],
+    settings: Settings,
 }
 
 impl Discard {
     pub(crate) fn fingerprint(&self) -> [u8; 32] {
         let mut w = crate::wire::Writer::default();
         w.tag(1).str("discard").str(&self.root).str(&self.head).str(&self.branch).bytes(&self.status);
+        self.settings.seal(&mut w);
         crate::sys::sha256(&w.finish())
     }
 }
@@ -37,6 +39,9 @@ fn status(root: &str) -> Result<String> {
 }
 
 pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
+    // Keeping in the stash runs the repository's filters: never those its
+    // own settings name. Its hooks are off for it.
+    let settings = guarded(root, &[])?;
     if paused::paused(root).operation.is_some() {
         return Err(CONFLICTS);
     }
@@ -67,7 +72,7 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
         seen.extend(size.to_le_bytes());
         seen.extend(time.to_le_bytes());
     }
-    Ok(Discard { branch, paths, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen) })
+    Ok(Discard { branch, paths, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings })
 }
 
 /// The stash entries, newest first: each one's commit and its message.
@@ -134,6 +139,7 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<usize> {
     if !oid(id) {
         return Err(GONE);
     }
+    guarded(root, &[])?;
     let at = entries(root).iter().position(|(entry, said)| entry == id && (said.contains("Discarded from ") || said.contains(KEPT))).ok_or(GONE)?;
     let paths = held(root, id)?;
     let listed = status(root)?;

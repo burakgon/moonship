@@ -300,3 +300,21 @@ fn a_switch_that_fails_after_keeping_takes_no_other_entry_of_the_stash() {
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "base\n");
     });
 }
+
+#[test]
+fn a_repository_whose_own_settings_run_a_program_is_never_discarded_in() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        let ran = repo.0.join(".git/ran");
+        repo.git(&["config", "filter.x.clean", &format!("touch '{}'; cat", ran.display())]);
+        fs::write(repo.0.join(".git/info/attributes"), "* filter=x\n").unwrap();
+        repo.save("a", "changed\n");
+
+        assert_eq!(discard_preview(root).err(), Some(UNTRUSTED));
+        assert!(!ran.exists());
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "changed\n");
+    });
+}

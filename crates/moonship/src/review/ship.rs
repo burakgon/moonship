@@ -106,6 +106,17 @@ struct Settings {
     hooks: bool,
 }
 
+impl Settings {
+    /// What a preview's key holds of them: a change of the settings or of a
+    /// hook makes another key.
+    fn seal(&self, w: &mut crate::wire::Writer) {
+        w.bytes(&self.config).u32(self.hooks as u32).u32(self.stamps.len() as u32);
+        for &(dev, ino, sec, nanos) in &self.stamps {
+            w.u64(dev).u64(ino).u64(sec as u64).u64(nanos as u64);
+        }
+    }
+}
+
 impl std::fmt::Debug for Settings {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Settings(..)")
@@ -284,6 +295,20 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
             stamps,
         },
     ))
+}
+
+/// The one gate of every step that runs Git in a person's repository, also
+/// where no branch is checked out, as in a rebase: a repository whose own
+/// settings name a program of its own is refused, as commit and push refuse
+/// it, and the hooks it has for the step are told.
+fn guarded(root: &str, hooks: &[&str]) -> Result<Settings> {
+    let paths = read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "hooks"])?;
+    let mut paths = paths.lines();
+    let (Some(top), Some(hook_dir), None) = (paths.next(), paths.next(), paths.next()) else { return Err(READ) };
+    if top != root || !Path::new(top).is_absolute() || !safe(hook_dir) {
+        return Err(READ);
+    }
+    settings(root, hook_dir, hooks).map(|(_, settings)| settings)
 }
 
 fn checkout(root: &str, hooks: &[&str]) -> Result<Checkout> {

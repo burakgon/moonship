@@ -544,9 +544,12 @@ pub(crate) struct Resume {
     /// The files settled since Git stopped, which can be put back.
     pub settled: Vec<(String, Took, Kind)>,
     pub undoable: Vec<bool>,
+    /// Going on runs the repository's hooks, as a commit does.
+    pub hooks: bool,
     root: String,
     head: String,
     status: [u8; 32],
+    settings: Settings,
 }
 
 impl Resume {
@@ -560,17 +563,47 @@ impl Resume {
     pub(crate) fn fingerprint(&self) -> [u8; 32] {
         let mut w = crate::wire::Writer::default();
         w.tag(1).str("resume").str(&self.root).str(self.operation.word()).str(&self.head).bytes(&self.status);
+        self.settings.seal(&mut w);
         crate::sys::sha256(&w.finish())
     }
 }
 
+/// The hooks that going on can run: a commit's, and a rebase's after it.
+const HOOKS: &[&str] = &[
+    "pre-commit",
+    "prepare-commit-msg",
+    "commit-msg",
+    "post-commit",
+    "post-rewrite",
+    "post-checkout",
+    "reference-transaction",
+    "post-index-change",
+];
+
 pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
+    // Settling, going on and going back run the repository's filters, and
+    // going on its hooks: never a program its own settings name.
+    let settings = guarded(root, HOOKS)?;
     let paused = paused(root);
     let operation = paused.operation.ok_or(NOT_PAUSED)?;
     let head = read(root, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]).unwrap_or_default().trim().to_owned();
     let status = read(root, &["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=all"])?;
+    // A file resolved or written to after the question was shown makes
+    // another key, so that no answer acts on what it did not show.
+    let mut seen = status.into_bytes();
+    for path in paused.conflicts.iter().chain(paused.settled.iter().map(|(path, _, _)| path)) {
+        let meta = fs::symlink_metadata(Path::new(root).join(path)).ok();
+        let size = meta.as_ref().map_or(u64::MAX, std::fs::Metadata::len);
+        let time = meta.and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |time| time.as_nanos());
+        seen.extend(path.as_bytes());
+        seen.push(paused.unresolved.contains(path) as u8);
+        seen.extend(size.to_le_bytes());
+        seen.extend(time.to_le_bytes());
+    }
     let resolved = paused.conflicts.iter().filter(|path| !paused.unresolved.contains(path)).cloned().collect();
     Ok(Resume {
+        hooks: settings.hooks,
+        settings,
         kinds: paused.conflicts.iter().cloned().zip(paused.kinds.iter().copied()).collect(),
         settled: paused.settled,
         undoable: paused.undoable,
@@ -581,7 +614,7 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
         unresolved: paused.unresolved,
         root: root.into(),
         head,
-        status: crate::sys::sha256(status.as_bytes()),
+        status: crate::sys::sha256(&seen),
     })
 }
 
