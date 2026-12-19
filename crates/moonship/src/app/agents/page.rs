@@ -1846,11 +1846,12 @@ impl Agents {
                             }
                         }
                     }
-                    // In that form ⌘Return adds; Return goes on to the next
-                    // field, and adds from the last.
+                    // In that form ⌘Return adds (Ctrl+Return on Linux, as
+                    // every other form of the App sends or saves with it);
+                    // Return goes on to the next field, and adds from the last.
                     // The row being typed is kept first, as a press on the
                     // button keeps it; refused, nothing is added.
-                    (0x24 | 0x4c, modifiers::COMMAND) if self.adding.is_some() => {
+                    (0x24 | 0x4c, held) if held == if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND } && self.adding.is_some() => {
                         let kept = match field.and_then(Self::env_field) {
                             Some((at, _)) => {
                                 let typed = self.env.get(at).is_some_and(|row| row.held.is_none());

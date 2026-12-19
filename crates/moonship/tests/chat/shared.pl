@@ -193,7 +193,12 @@ sub acts {
     my $end = sub { says($t, 'Finished.'); ended($t, 'completed') };
     if ($word eq 'slow') {
         my ($turn, $item, $n, $more) = ($t->{turn}, started($t, { type => 'agentMessage', text => '' }), 0);
-        $more = sub { return if ($t->{turn} // 0) != $turn || !$t->{open}{ $item->{id} }; grows($t, $item, 'word' . $n++ . ' '); after(0.02, $more) };
+        $more = sub {
+            return if ($t->{turn} // 0) != $turn || !$t->{open}{ $item->{id} };
+            # Told to end by the test, it ends by itself, done.
+            if (unlink "$home/stand-in-end") { done($t, $item); return ended($t, 'completed') }
+            grows($t, $item, 'word' . $n++ . ' '); after(0.02, $more);
+        };
         return $more->();
     }
     return command($t, $rest, 0, $end) if $word eq 'run';
