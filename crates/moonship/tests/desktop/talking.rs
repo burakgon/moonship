@@ -351,6 +351,88 @@ fn a_draft_stays_with_its_chat_when_the_window_closes() {
     }
 }
 
+/// A phone that reaches the chat of `terminal` and asks `request` of it, if
+/// any, with the key "phone": the last draft the chat's program told it,
+/// and the answer.
+fn phone(host: &Client, terminal: &str, request: Option<&str>) -> (Option<String>, Option<String>) {
+    use std::io::{BufRead, Write};
+    let mut relay = host.command(&["chat", "connect", terminal]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let out = std::io::BufReader::new(relay.stdout.take().unwrap());
+    let (tell, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
+    let mut input = relay.stdin.take().unwrap();
+    let _ = writeln!(input, r#"{{"hello":1,"app":"test","last":1}}"#);
+    if let Some(request) = request {
+        let _ = writeln!(input, "{request}");
+    }
+    let (mut draft, mut answer) = (None, None);
+    while let Ok(line) = lines.recv_timeout(std::time::Duration::from_secs(5)) {
+        if line.contains(r#""draft":{"#) {
+            draft = Some(line);
+        } else if line.contains(r#""re":"phone""#) {
+            answer = Some(line);
+            break;
+        } else if line.starts_with(r#"{"ready":true"#) && request.is_none() {
+            break;
+        }
+    }
+    drop(input);
+    let _ = relay.kill();
+    let _ = relay.wait();
+    (draft, answer)
+}
+
+/// Waits until a phone that reaches the chat of `terminal` is told a
+/// draft that says `words`, and tells what it was told instead.
+#[track_caller]
+fn phones_told(host: &Client, terminal: &str, words: &str) {
+    let (wanted, deadline) = (format!(r#""draft":{{"text":"{words}""#), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    loop {
+        let (draft, _) = phone(host, terminal, None);
+        if draft.as_deref().is_some_and(|d| d.contains(&wanted)) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "phones are told {draft:?}, not {words:?}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The chat a Terminal shows, by its id.
+fn chat_of(host: &Client, terminal: &str) -> String {
+    let layout = host.ok(&["layout"]);
+    let prefix = format!("chat {terminal} ");
+    layout.lines().find_map(|l| l.strip_prefix(prefix.as_str())).unwrap_or_else(|| panic!("no chat of {terminal} in {layout}")).trim().to_owned()
+}
+
+/// A step back to 0.28 and on to this version again. 0.28 keeps the words
+/// alone, shows them, and takes them away once it sent them: they do not
+/// come back in the field, nor to phones. Words it wrote come up as it
+/// left them, and phones are told them.
+#[test]
+fn a_draft_sent_in_0_28_after_a_step_back_stays_gone_and_words_written_there_come_up_as_they_were() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let words = host.0.join(format!("state/drafts/{}.txt", chat_of(&host, &id)));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit sent in 0.28");
+    phones_told(&host, &id, "sent in 0.28");
+    drop(app);
+    assert_eq!(std::fs::read_to_string(&words).unwrap(), "sent in 0.28");
+    std::fs::remove_file(&words).unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    phones_told(&host, &id, "");
+    assert_eq!(composer(&mut app), "");
+    drop(app);
+    std::fs::write(&words, "written in 0.28").unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    phones_told(&host, &id, "written in 0.28");
+    assert_eq!(composer(&mut app), "written in 0.28");
+}
+
 #[test]
 fn a_turkish_keyboard_types_its_signs_in_the_field() {
     let host = Client::new();
