@@ -1379,11 +1379,6 @@ impl Agents {
                 parts.push((Part::Words(fit_path(&path, Style::Mono, room, scale), Ink::Label, Style::Mono), Rect { width: room, ..row }));
             }
         }
-        // Its colour, and whether pickers offer it: on a computer that
-        // keeps them, 0.29 or later, which says it with its fallbacks.
-        if section.carries {
-            self.carry_parts(section, &profile, &mut parts, &mut y, (r, label_w, value_x, value_w), scale);
-        }
         // What it starts with.
         caption(&mut parts, &mut y, "Starts with".to_owned());
         let models = section.connection.models(profile.agent.name());
@@ -1429,6 +1424,12 @@ impl Agents {
                 line(&mut parts, &mut y, value_x, section.said(why), Ink::Blocked);
             }
         }
+        // Its colour, and whether pickers offer it, after what it starts
+        // with: on a computer that keeps them, 0.29 or later, which says it
+        // with its fallbacks.
+        if section.carries {
+            self.carry_parts(section, &profile, &mut parts, &mut y, (r, label_w, value_x, value_w), scale);
+        }
         if !section.problems.is_empty() {
             y += px(10.);
             for problem in &section.problems {
@@ -1438,7 +1439,7 @@ impl Agents {
         (parts, y - r.y)
     }
 
-    /// What carries a profile on, under its program: its colour, whether
+    /// What carries a profile on, after what it starts with: its colour, whether
     /// pickers offer it, and, under their own caption, what starts in its
     /// place while its plan is used up. Each with a line on what it does,
     /// which a refusal of it takes.
@@ -1461,7 +1462,13 @@ impl Agents {
                 *y += px(16.);
             }
         };
+        let caption = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: &str| {
+            *y += px(16.);
+            parts.push((Part::Caption(words.to_owned()), Rect { x: r.x, y: *y, width: r.width, height: px(14.) }));
+            *y += px(14. + 4.);
+        };
         // Its colour: none, then each, as round marks, the one it has ringed.
+        caption(parts, y, "Where it is named");
         let at = row(parts, y, "Colour");
         let has = match self.on_its_way(Control::Colour) {
             Some(colour) => new_tab::hue_of(colour),
@@ -1485,9 +1492,7 @@ impl Agents {
         parts.push((Part::Words("Show in Pickers".to_owned(), Ink::Label, Style::Quiet), Rect { x: words_x, width: (at.x + at.width - words_x).max(0), ..at }));
         note(parts, y, "Off, no picker offers it. It stays here and signed in, and its conversations still resume.".to_owned(), self.refusal(Control::Shown));
         // What starts in its place while its plan is used up.
-        *y += px(16.);
-        parts.push((Part::Caption("When its plan is used up".to_owned()), Rect { x: r.x, y: *y, width: r.width, height: px(14.) }));
-        *y += px(14. + 4.);
+        caption(parts, y, "When its plan is used up");
         let at = row(parts, y, "Start");
         let fallback = match self.on_its_way(Control::Fallback) {
             Some(shown) => shown.to_owned(),
