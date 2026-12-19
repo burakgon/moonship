@@ -464,7 +464,7 @@ impl Claude {
         self.commands = answer.arr("commands").to_vec();
         self.told_of_itself(&answer);
         if let Some(mode) = answer.str("current_permission_mode") {
-            self.current_mode = mode.to_owned();
+            self.current_mode = told_mode(mode);
         }
         self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", Self::can())));
         let held = std::mem::take(&mut self.held);
@@ -573,7 +573,7 @@ impl Claude {
                     self.events.push(Event::Session(self.session.clone()));
                 }
                 if let Some(mode) = frame.str("permissionMode") {
-                    self.current_mode = mode.to_owned();
+                    self.current_mode = told_mode(mode);
                 }
                 if let Some(model) = frame.str("model").filter(|m| Some(*m) != self.answering.as_deref()) {
                     self.answering = Some(model.to_owned());
@@ -2388,7 +2388,7 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
     }
     for entry in String::from_utf8_lossy(&bytes).lines().rev().filter_map(J::parse_agent).filter(|e| !e.flag("isSidechain")) {
         let told = |key: &str| entry.str(key).filter(|v| !v.is_empty()).map(str::to_owned);
-        mode = mode.or_else(|| told("permissionMode"));
+        mode = mode.or_else(|| told("permissionMode").map(|mode| told_mode(&mode)));
         if entry.str("type") == Some("assistant") {
             effort = effort.or_else(|| told("effort"));
             model = model.or_else(|| told("requestedModel"));
@@ -2486,6 +2486,13 @@ pub fn transcript(session: &str) -> Option<PathBuf> {
 /// elsewhere; as for all once the process is gone.
 pub fn transcript_of(pid: i32, session: &str) -> Option<PathBuf> {
     crate::claude::home_of(pid).and_then(|home| kept_in(&home, session)).or_else(|| transcript(session))
+}
+
+/// A mode as Claude Code tells it, in the names it is given by: 2.1.353
+/// names its asking mode `manual` and still takes `default`, which Moonship
+/// passes and shows as Ask First.
+fn told_mode(mode: &str) -> String {
+    if mode == "manual" { "default".to_owned() } else { mode.to_owned() }
 }
 
 fn kept_in(home: &std::path::Path, session: &str) -> Option<PathBuf> {
@@ -2653,6 +2660,22 @@ mod review_tests {
         claude.frame(&format!(r#"{{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","user_message_uuid":"{first}","session_id":"{session}"}}"#));
         let told = format!("{:?}", claude.events());
         assert!(told.contains(r#"Anew { cut: true, sent: ["i3"] }"#) && !told.contains("Ended"), "{told}");
+    }
+
+    /// The real lab of 0.29: Claude Code 2.1.353 names its asking mode
+    /// `manual`, and still takes `default`.
+    #[test]
+    fn the_mode_claude_code_calls_manual_is_ask_first() {
+        let session = "6d9b5079-d021-4612-86e5-6ea0cd1f1b32";
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", session, None, None, None);
+        claude.frame(r#"{"type":"control_response","response":{"subtype":"success","request_id":"initialize","response":{"models":[],"commands":[],"current_permission_mode":"manual"}}}"#);
+        claude.frame(&format!(r#"{{"type":"system","subtype":"init","session_id":"{session}","permissionMode":"manual","model":"claude-opus-5-5"}}"#));
+        let J::Arr(options) = claude.options() else { panic!("no options") };
+        let mode = options.iter().find(|o| o.str("id") == Some("mode")).unwrap();
+        assert_eq!((mode.str("value"), mode.str("shown")), (Some("default"), Some("Ask First")));
+        assert!(!mode.text().contains("manual"), "{}", mode.text());
+        // What a Terminal of it would be started in.
+        assert_eq!(claude.current_mode, "default");
     }
 
     /// Review F12: a request nested deep, or with a string cut inside a
