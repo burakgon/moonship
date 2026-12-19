@@ -1,8 +1,11 @@
 //! What a person does in a chat's composer: writes, sends now or after,
-//! stops, takes back what waits, brings back what was said with ↑, names a
-//! file with "@" or a command with "/", and sends files along.
+//! stops, changes, reorders and sends at once what waits, brings back what
+//! was said with ↑, names a file with "@" or a command with "/", quotes,
+//! puts long pastes and files along, and keeps and parks the draft.
 
-use super::composer::{File, Press, Shown};
+use super::chips::{self, Fill, Parked};
+use super::composer::{Drag, Editing, File, Press, QueueShown, Shown};
+use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
 use crate::chat::js::J;
@@ -17,6 +20,13 @@ const FEED_LEAST_ASKED: f64 = 60.;
 const CARD_LEAST: f64 = 116.;
 /// Queued rows shown, when there is room.
 const QUEUE_MOST: usize = 3;
+/// A draft is told to the chat's program once nothing was typed for so
+/// long.
+pub const SAY_DRAFT: Duration = Duration::from_millis(700);
+/// What ↑ brings back of a project: so many of its messages.
+const SAID_MOST: usize = 100;
+/// What Reply quotes of a message: so many of its first lines.
+const REPLY_LINES: usize = 4;
 
 /// Codes of the keys the composer reads itself.
 const RETURN: u16 = 0x24;
@@ -26,6 +36,32 @@ const TAB: u16 = 0x30;
 const UP: u16 = 0x7e;
 const DOWN: u16 = 0x7d;
 
+/// Where what was said in a project is kept for ↑, on this computer.
+fn said_path(computer: &str, project: &str) -> Option<std::path::PathBuf> {
+    crate::app::kept::path("said", &[computer, project])
+}
+
+/// What was said in a project, the newest last.
+pub fn project_said(computer: &str, project: &str) -> Vec<String> {
+    let kept = said_path(computer, project).and_then(|p| crate::app::kept::get(&p)).and_then(|b| J::parse(&String::from_utf8_lossy(&b)));
+    kept.map(|j| j.as_arr().iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+}
+
+/// Keeps a message among what was said in its project.
+fn remember_said(computer: &str, project: &str, text: &str) {
+    if text.trim().is_empty() || text.len() > 64 << 10 {
+        return;
+    }
+    let mut said = project_said(computer, project);
+    said.retain(|s| s != text);
+    said.push(text.to_owned());
+    let over = said.len().saturating_sub(SAID_MOST);
+    said.drain(..over);
+    if let Some(path) = said_path(computer, project) {
+        let _ = crate::app::kept::put(&path, J::Arr(said.into_iter().map(J::Str).collect()).text().as_bytes());
+    }
+}
+
 impl Talk {
     /// How high the dock is for a column `width` points wide, `room`
     /// points high. The feed keeps at least 120 points; where that is too
@@ -34,23 +70,23 @@ impl Talk {
     /// 60, the plan away, and only then does the command scroll in its box.
     /// A question is cut instead, its inside scrolling.
     pub fn dock_height(&self, width: f64, scale: f64, room: f64) -> f64 {
-        // The queue held after a turn that failed: said only while
-        // something waits in it.
-        let held = if self.conv.state.get("held").is_some() && !self.queued().is_empty() { 28. } else { 0. };
+        let queue = self.queued().len();
+        // The line over the queue: why it is held, or what all of it can do.
+        let held = self.conv.state.get("held").is_some() && queue > 0;
+        let header = if super::queue::header(queue, held, &self.composer.queue) { super::queue::HEADER } else { 0. };
         self.card_width.set(width);
         self.code_room.set(None);
         self.plan_hidden.set(false);
         self.card_cap.set(None);
         let card = self.card_natural(width, scale);
         let question = self.question_shown();
-        let queue = self.queued().len();
         let total = |rows: usize, cut: f64| {
             let cards = self.cards_height(width, scale);
             if question {
                 // A question takes the composer's place.
-                cards - cut - 8. + held
+                cards - cut - 8. + header
             } else {
-                self.composer.height(width, queue, rows, scale) + held + cards - cut
+                self.composer.height(width, queue, rows, scale) + header + cards - cut
             }
         };
         self.card_full.set(card);
@@ -99,12 +135,40 @@ impl Talk {
             .collect()
     }
 
-    fn working(&self) -> bool {
+    /// What each waiting message has besides words: its files, and how
+    /// many of them are pictures.
+    fn queued_files(&self) -> Vec<(usize, usize)> {
+        let of = |id: &J| {
+            let files = id.as_str().and_then(|id| self.conv.get(id)).map(|item| item.j.arr("files").to_vec()).unwrap_or_default();
+            (files.len(), files.iter().filter(|f| f.str("type").is_some_and(|t| t.starts_with("image/"))).count())
+        };
+        self.conv.state.arr("queue").iter().map(of).collect()
+    }
+
+    pub(super) fn working(&self) -> bool {
         self.conv.running().is_some() || matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting")
     }
 
     fn can(&self, what: &str) -> bool {
         self.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what))
+    }
+
+    /// What the chat tells of itself, for its commands.
+    pub fn facts(&self) -> Facts<'_> {
+        Facts { state: &self.conv.state }
+    }
+
+    /// Whether Return adds what is written to the turn that runs now: as
+    /// the settings say, where the agent reads a message meanwhile.
+    fn return_adds(&self) -> bool {
+        !self.composer.return_waits && self.can("steer")
+    }
+
+    /// The menu for what is written now.
+    fn follow_menu(&mut self) {
+        let files = self.files.clone();
+        let facts = Facts { state: &self.conv.state };
+        self.composer.follow(files.as_deref().map(|c| c.paths.as_slice()), &facts);
     }
 
     /// Draws what stands at the foot: the queue and the composer. Where the
@@ -115,16 +179,22 @@ impl Talk {
         let empty = self.composer.empty();
         let files_ready = self.composer.files.iter().all(File::ready);
         let queued = self.queued();
-        let held = self.conv.state.str("held").map(str::to_owned).filter(|_| !self.queued().is_empty());
+        let held = self.conv.state.str("held").map(str::to_owned).filter(|_| !queued.is_empty());
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
+        let adds = self.return_adds();
+        self.composer.queue = QueueShown { moves: self.can("move"), now: self.can("steer"), files: self.queued_files(), adds, working };
         let placeholder = if fresh {
             "What should it do?"
         } else if approval && self.refusable() {
             "Or tell it what to do instead"
         } else if self.composer.editing.is_some() {
             "Change what waits"
+        } else if working && !approval && adds {
+            "Add to what it does now · ⌘↩ waits its turn"
+        } else if working && !approval && self.can("steer") {
+            "Write what comes next · ⌘↩ adds to this turn"
         } else if working && !approval {
-            "Say something to add"
+            "Write what comes next: it waits its turn"
         } else {
             "Ask for the next step"
         };
@@ -135,7 +205,7 @@ impl Talk {
             .composer
             .files
             .iter()
-            .map(|f| if f.picture() { self.pictures.want(&self.waker, &super::pictures::Source::File(f.path.to_string_lossy().into_owned()), side, side, 6. * frame.scale) } else { None })
+            .map(|f| if f.picture() && !f.there { self.pictures.want(&self.waker, &super::pictures::Source::File(f.path.to_string_lossy().into_owned()), side, side, 6. * frame.scale) } else { None })
             .collect();
         let shown = Shown {
             queued,
@@ -143,7 +213,7 @@ impl Talk {
             queue_most: self.queue_most.get(),
             held,
             fresh,
-            can_send: !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.text().trim().is_empty()),
+            can_send: !empty && files_ready && !(approval && self.composer.files.is_empty() && self.composer.quotes.is_empty() && self.composer.text().trim().is_empty()),
             stop: working && empty && self.can("stop") && !approval,
             options: &state,
             full: self.full(),
@@ -177,7 +247,7 @@ impl Talk {
             self.card_hits = hits;
             return self.own_caret;
         }
-        let (dock, hits, caret) = self.composer.paint(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused);
+        let (dock, hits, caret) = self.composer.paint_parked(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
         self.dock = dock;
         self.dock_hits = hits;
         self.cards_place = Some((frame.column, self.dock.top + frame.px(6.)));
@@ -186,7 +256,8 @@ impl Talk {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
             cards.retain(|(_, card)| apart(card));
-            self.dock_hits.extend(rows);
+            self.dock_hits.retain(|(_, r)| apart(r));
+            self.dock_hits.splice(0..0, rows);
         }
         self.card_hits = cards;
         caret
@@ -203,11 +274,17 @@ impl Talk {
         use std::fmt::Write as _;
         let r = self.dock.field;
         let words = self.composer.text().replace('\n', "⏎");
-        let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.name, if f.ready() { "" } else { " (on its way)" })).collect();
+        let files: Vec<String> = self.composer.files.iter().map(|f| format!("{}{}", f.shown(), if f.ready() { "" } else { " (on its way)" })).collect();
         let _ = writeln!(out, "talk-composer {} {} {} {} {} {words}{}", self.terminal, r.x, r.y, r.width, r.height, if files.is_empty() { String::new() } else { format!(" | files {}", files.join(", ")) });
         // Its caret, where it has the keys.
         if self.focused {
             let _ = writeln!(out, "talk-caret {} 0 0 0 0", self.terminal);
+        }
+        for (n, quote) in self.composer.quotes.iter().enumerate() {
+            let _ = writeln!(out, "write-quote {} {n} 0 0 0 {} | {} lines", self.terminal, quote.from, quote.lines());
+        }
+        if let Some(editing) = &self.composer.editing {
+            let _ = writeln!(out, "write-editing {} {} 0 0 0 {}", self.terminal, editing.place, editing.id.as_deref().unwrap_or("back to its place"));
         }
         for (press, r) in &self.dock_hits {
             let name = match press {
@@ -218,14 +295,23 @@ impl Talk {
                 Press::Stop => "stop".to_owned(),
                 Press::Queued(id) => format!("queued-{id}"),
                 Press::Unqueue(id) => format!("unqueue-{id}"),
+                Press::SendNow(id) => format!("send-now-{id}"),
+                Press::Edit(id) => format!("edit-{id}"),
+                Press::SendAll => "send-all".to_owned(),
                 Press::Unfile(n) => format!("unfile-{n}"),
+                Press::Filed(n) => format!("file-{n}"),
+                Press::Unquote(n) => format!("unquote-{n}"),
+                Press::Quoted(n) => format!("quote-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
                 Press::Go => "go".to_owned(),
                 Press::Room => "room".to_owned(),
+                Press::Access => "access".to_owned(),
+                Press::Plan => "plan".to_owned(),
+                Press::Parked => "parked".to_owned(),
                 Press::Field => continue,
             };
             let said = match press {
-                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| i.0.clone()),
+                Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| format!("{} | {}", i.0, i.1)),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
                     let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
@@ -239,7 +325,10 @@ impl Talk {
                     }
                     said
                 }
+                Press::Access | Press::Plan => super::access::Access::of(&self.conv.state).map_or(String::new(), |a| format!("{} | plan {}", a.shown, a.plan.as_ref().map_or("none", |p| if p.1 { "on" } else { "off" }))),
                 Press::Room => self.fullness().unwrap_or_default(),
+                Press::Go => self.conv.state.str("held").unwrap_or_default().to_owned(),
+                Press::Parked => self.composer.parked.to_string(),
                 _ => String::new(),
             };
             let _ = writeln!(out, "talk-dock {name} {} {} {} {} {said}", r.x, r.y, r.width, r.height);
@@ -249,7 +338,6 @@ impl Talk {
         }
     }
 
-    /// What in the dock is at a point, in pixels.
     /// The tokens the conversation holds, and how many it may, where the
     /// agent tells both.
     fn full(&self) -> Option<(f64, f64)> {
@@ -262,6 +350,7 @@ impl Talk {
         self.full().map(|(used, of)| super::composer::fullness(used, of))
     }
 
+    /// What in the dock is at a point, in pixels.
     pub fn dock_at(&self, x: f64, y: f64) -> Option<Press> {
         self.dock_hits.iter().find(|(_, r)| r.contains(x, y)).map(|(press, _)| press.clone())
     }
@@ -269,6 +358,9 @@ impl Talk {
     /// Takes an answer to something asked; whether to draw again.
     pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
         let error = answer.str("error").map(str::to_owned);
+        let key = request.str("key").unwrap_or_default().to_owned();
+        // What went and was taken leaves the field's memory of it.
+        let given = self.composer.in_flight.iter().position(|(k, _)| *k == key).map(|at| self.composer.in_flight.remove(at).1);
         match request.str("do").unwrap_or_default() {
             "picture" => {
                 let (more, new) = self.pictures.heard(request, answer);
@@ -283,23 +375,46 @@ impl Talk {
                 }
                 true
             }
-            "send" | "edit" | "drop" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" => {
+            "drop" => {
+                // The one taken back to change had gone to the agent first:
+                // it is not sent again from the field.
+                if let Some(error) = error {
+                    if self.composer.editing.as_ref().is_some_and(|e| e.id.is_none() && e.dropping.as_deref() == Some(key.as_str())) {
+                        let before = self.composer.editing.take().map(|e| e.before).unwrap_or_else(J::obj);
+                        self.composer.take(&before);
+                        self.restore_files();
+                        self.composer.keep();
+                        self.composer.warning = Some("It went to the agent before it could be changed.".into());
+                    } else {
+                        self.composer.warning = Some(error);
+                    }
+                }
+                true
+            }
+            "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" => {
                 if let Some(error) = error {
                     self.composer.warning = Some(error);
-                    // Words that did not go are where they were written.
-                    if let Some(words) = request.str("text").filter(|text| !text.is_empty()) {
-                        let since = self.composer.text();
-                        let both = if since.is_empty() { words.to_owned() } else { format!("{words}\n\n{since}") };
-                        self.composer.set(&both);
+                    // What did not go is where it was written, with what
+                    // stands there since after it.
+                    if let Some(given) = given {
+                        let since = self.composer.draft();
+                        let text = self.composer.text().trim().to_owned();
+                        self.composer.take(&given);
+                        let mut fill = Fill { text, quotes: since.arr("quotes").iter().filter_map(chips::Quote::of).collect(), kept: since.arr("files").iter().filter(|f| f.get("path").is_some()).cloned().collect(), ..Fill::default() };
+                        fill.local = since.arr("files").iter().filter_map(|f| f.str("local").map(str::to_owned)).collect();
+                        let local = self.composer.fill(&fill);
+                        self.attach(&local);
+                        self.restore_files();
                         self.composer.keep();
                     }
                 }
                 true
             }
+            "draft" => false,
             "commands" => {
-                let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned()))).collect();
+                let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
                 self.composer.commands = Some(list);
-                self.composer.follow(None);
+                self.follow_menu();
                 true
             }
             "file" => {
@@ -334,14 +449,20 @@ impl Talk {
 
     /// Sends the next part of a file, if it has more.
     fn next_part(&mut self, at: usize) {
-        let file = &self.composer.files[at];
+        let Some(file) = self.composer.files.get(at) else { return };
         let (Some(id), true) = (file.id.clone(), file.sent < file.bytes) else { return };
         match file.part() {
             Some(data) => {
                 let key = self.ask(J::obj().with("do", "part").with("file", id).with("data", data));
-                self.composer.files[at].asking = Some(key);
+                if let Some(file) = self.composer.files.get_mut(at) {
+                    file.asking = Some(key);
+                }
             }
-            None => self.composer.files[at].failed = Some("Could not be read".into()),
+            None => {
+                if let Some(file) = self.composer.files.get_mut(at) {
+                    file.failed = Some("Could not be read".into());
+                }
+            }
         }
     }
 
@@ -349,41 +470,147 @@ impl Talk {
     pub fn attach(&mut self, paths: &[String]) {
         for path in paths {
             let Some(file) = File::of(path) else { continue };
-            if let Err(why) = crate::app::attached::admit(&self.composer.files, &file) {
-                self.composer.warning = Some(why);
-                continue;
-            }
-            let request = J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes);
-            self.composer.files.push(file);
-            let key = self.ask(request);
-            if let Some(last) = self.composer.files.last_mut() {
-                last.asking = Some(key);
-            }
+            self.attach_file(file);
         }
     }
 
-    /// Sends what is written: now, read at the agent's next step while it
-    /// works, or after, in the queue.
-    pub fn send(&mut self, after: bool) {
-        if let Some(id) = self.composer.editing.clone() {
-            let text = self.composer.text().to_owned();
-            self.ask(J::obj().with("do", "edit").with("id", id).with("text", text));
-            self.composer.clear();
-            self.composer.keep();
+    fn attach_file(&mut self, file: File) {
+        if let Err(why) = crate::app::attached::admit(&self.composer.files, &file) {
+            self.composer.warning = Some(why);
             return;
         }
+        let request = J::obj().with("do", "file").with("name", file.name.as_str()).with("type", file.kind.as_str()).with("bytes", file.bytes);
+        self.composer.files.push(file);
+        let key = self.ask(request);
+        if let Some(last) = self.composer.files.last_mut() {
+            last.asking = Some(key);
+        }
+    }
+
+    /// The files of this computer a draft kept, sent on their way again:
+    /// those still there.
+    pub fn restore_files(&mut self) {
+        for kept in std::mem::take(&mut self.composer.restore) {
+            let Some(path) = kept.str("local") else { continue };
+            let Some(mut file) = File::of(path) else { continue };
+            if let Some(lines) = kept.num("pasted") {
+                file.pasted = Some(lines.max(0.) as usize);
+                file.name = format!("{}.txt", chips::PASTED);
+            }
+            self.attach_file(file);
+        }
+    }
+
+    /// A paste too long for the field goes as a file of its own.
+    fn attach_pasted(&mut self, text: &str) -> bool {
+        let Some(path) = chips::keep_pasted(text) else { return false };
+        let Some(mut file) = File::of(&path.to_string_lossy()) else { return false };
+        file.pasted = Some(text.lines().count().max(1));
+        file.name = format!("{}.txt", chips::PASTED);
+        file.kind = "text/plain".into();
+        self.attach_file(file);
+        true
+    }
+
+    /// The files of the message, as the chat's program takes them: an
+    /// upload's id, or one there already by its path.
+    fn file_refs(&self) -> Vec<J> {
+        self.composer
+            .files
+            .iter()
+            .filter_map(|f| if f.there { Some(J::obj().with("path", f.path.display().to_string()).with("name", f.name.as_str()).with("type", f.kind.as_str()).with("bytes", f.bytes)) } else { f.id.clone().map(J::from) })
+            .collect()
+    }
+
+    /// Sends what is written: now, read at the agent's next step while it
+    /// works, or after, in the queue. A command of Moonship's runs.
+    pub fn send(&mut self, after: bool) {
+        if self.composer.quotes.is_empty() && self.composer.files.is_empty() && self.composer.editing.is_none() {
+            let text = self.composer.text().to_owned();
+            let facts = self.facts();
+            if let Some((slash, rest)) = slash::typed(&text, &facts) {
+                let rest = rest.to_owned();
+                self.run(slash, &rest);
+                return;
+            }
+        }
         if self.composer.empty() {
+            // Emptied while it was being changed: it stays out of the queue.
+            if let Some(editing) = self.composer.editing.take() {
+                self.composer.take(&editing.before);
+                self.restore_files();
+                self.composer.keep();
+            }
             return;
         }
         if !self.composer.files.iter().all(File::ready) {
             self.composer.warning = Some("The files are still on their way.".into());
             return;
         }
-        let text = self.composer.text().to_owned();
-        let files: Vec<J> = self.composer.files.iter().filter_map(|f| f.id.clone()).map(J::from).collect();
-        self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(files)).with("when", if after { "after" } else { "now" }));
+        let text = self.composer.message();
+        let files = J::Arr(self.file_refs());
+        let draft = self.composer.draft();
+        let key = match self.composer.editing.clone() {
+            Some(Editing { id: Some(id), .. }) => self.ask(J::obj().with("do", "edit").with("id", id).with("text", text.as_str()).with("files", files)),
+            Some(Editing { id: None, place, .. }) => self.ask(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", "after").with("place", place)),
+            None => self.ask(J::obj().with("do", "send").with("text", text.as_str()).with("files", files).with("when", if after { "after" } else { "now" })),
+        };
+        // A send no answer ever came for is forgotten in time.
+        if self.composer.in_flight.len() >= 20 {
+            self.composer.in_flight.remove(0);
+        }
+        self.composer.in_flight.push((key, draft));
+        if let Some((computer, project)) = self.composer.project.clone() {
+            remember_said(&computer, &project, self.composer.text());
+        }
+        let before = self.composer.editing.take().map(|e| e.before);
+        self.composer.clear();
+        if let Some(before) = before {
+            self.composer.take(&before);
+            self.restore_files();
+        }
+        self.composer.keep();
+        self.say_draft(true);
+        self.follow_end();
+    }
+
+    /// Runs a command of Moonship's with the words after it.
+    fn run(&mut self, slash: &slash::Slash, rest: &str) {
         self.composer.clear();
         self.composer.keep();
+        self.say_draft(true);
+        match slash.run {
+            Run::Program(what) => {
+                self.ask(J::obj().with("do", what));
+            }
+            Run::Plan => {
+                let Some(access) = super::access::Access::of(&self.conv.state) else { return };
+                let Some((plan, on, back)) = access.plan else { return };
+                // With words after it, it plans them.
+                let value = if on && rest.is_empty() { back } else { plan };
+                self.choose("mode", &value);
+                if !rest.is_empty() {
+                    self.composer.set(rest);
+                    self.send(false);
+                }
+            }
+            Run::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
+            Run::Window => self.wants.push(Want::Slash(self.terminal, slash.name.to_owned(), rest.to_owned())),
+        }
+    }
+
+    /// Sends a message that did not go, or may not have, once more: its
+    /// words and its files, as a new message.
+    pub fn send_again(&mut self, id: &str) {
+        let Some(item) = self.conv.get(id) else { return };
+        let text = item.str("text").to_owned();
+        let files: Vec<J> = item.j.arr("files").iter().filter(|f| f.str("path").is_some()).map(|f| J::obj().with("path", f.str("path").unwrap_or_default()).with("name", f.str("name").unwrap_or_default()).with("type", f.str("type").unwrap_or_default()).with("bytes", f.num("bytes").unwrap_or(0.))).collect();
+        if text.trim().is_empty() && files.is_empty() {
+            return;
+        }
+        // A program before 0.29 takes no file by its path.
+        let files = if self.can("move") { files } else { vec![] };
+        self.ask(J::obj().with("do", "send").with("text", text).with("files", J::Arr(files)).with("when", "now"));
         self.follow_end();
     }
 
@@ -392,9 +619,18 @@ impl Talk {
         self.ask(J::obj().with("do", "stop").with("hard", hard));
     }
 
-    /// What the person said in this chat, newest first.
+    /// What the person said in this chat, newest first, then in its
+    /// project, as far as this computer remembers it.
     fn said(&self) -> Vec<String> {
-        self.conv.items.iter().rev().filter(|i| i.kind == "user" && i.str("state") != "waiting").map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()).collect()
+        let mut said: Vec<String> = self.conv.items.iter().rev().filter(|i| i.kind == "user" && i.str("state") != "waiting").map(|i| i.str("text").to_owned()).filter(|t| !t.trim().is_empty()).collect();
+        if let Some((computer, project)) = &self.composer.project {
+            for text in project_said(computer, project).into_iter().rev() {
+                if !said.contains(&text) {
+                    said.push(text);
+                }
+            }
+        }
+        said
     }
 
     /// ↑ and ↓ in a field that is empty or holds what ↑ brought: what was
@@ -424,6 +660,45 @@ impl Talk {
         true
     }
 
+    /// A waiting message goes back into the field to be changed: out of
+    /// the queue, to go back to its place, or changed where it waits by a
+    /// program before 0.29.
+    fn edit_queued(&mut self, id: &str) {
+        if self.composer.editing.is_some() {
+            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            return;
+        }
+        let Some(item) = self.conv.get(id) else { return };
+        let message = J::obj().with("text", item.str("text")).with("files", J::Arr(item.j.arr("files").to_vec()));
+        let before = self.composer.draft();
+        if self.can("move") {
+            let place = self.queued().iter().position(|(q, _)| q == id).unwrap_or(0);
+            let key = self.ask(J::obj().with("do", "drop").with("id", id));
+            self.composer.clear();
+            self.composer.take(&message);
+            self.composer.editing = Some(Editing { id: None, place, before, dropping: Some(key), was: Some(message) });
+        } else {
+            self.composer.clear();
+            self.composer.set(item.str("text"));
+            self.composer.editing = Some(Editing { id: Some(id.to_owned()), place: 0, before, dropping: None, was: None });
+        }
+        self.composer.keep();
+    }
+
+    /// Esc while a waiting message is changed: it goes back as it was, and
+    /// what stood in the field before is there again.
+    fn put_back(&mut self) {
+        let Some(editing) = self.composer.editing.take() else { return };
+        if let (None, Some(was)) = (&editing.id, &editing.was) {
+            let files: Vec<J> = was.arr("files").iter().filter(|f| f.str("path").is_some()).map(|f| J::obj().with("path", f.str("path").unwrap_or_default()).with("name", f.str("name").unwrap_or_default()).with("type", f.str("type").unwrap_or_default()).with("bytes", f.num("bytes").unwrap_or(0.))).collect();
+            self.ask(J::obj().with("do", "send").with("text", was.str("text").unwrap_or_default()).with("files", J::Arr(files)).with("when", "after").with("place", editing.place));
+        }
+        self.composer.clear();
+        self.composer.take(&editing.before);
+        self.restore_files();
+        self.composer.keep();
+    }
+
     /// A key for the composer; whether it took it.
     pub fn key(&mut self, view: View, key: &Key, scale: f64) -> bool {
         if self.card_key(key, scale) {
@@ -439,14 +714,26 @@ impl Talk {
         }
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
+        let option = held & modifiers::OPTION != 0;
         let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
         if !key.composing {
             match key.code {
                 RETURN | ENTER if !shift => {
+                    let chosen = (!primary).then(|| self.composer.menu.as_ref().and_then(|m| m.items.get(m.chosen).cloned())).flatten();
                     if !primary && self.composer.accept() {
-                        self.composer.follow(None);
+                        // A command that takes nothing after it runs as it
+                        // is chosen.
+                        let runs = chosen.is_some_and(|(_, _, insert)| insert.starts_with('/') && !insert.ends_with(' '));
+                        if runs && !key.repeat {
+                            self.send(!self.return_adds() && self.working());
+                        } else {
+                            self.follow_menu();
+                        }
                     } else if !key.repeat {
-                        self.send(primary);
+                        // Return as the settings say while it works; ⌘Return
+                        // the other way.
+                        let adds = self.return_adds() || !self.working();
+                        self.send(if primary { adds } else { !adds });
                     }
                     self.composer.keep();
                     return true;
@@ -454,7 +741,7 @@ impl Talk {
                 ESCAPE => {
                     if self.composer.menu.take().is_some() {
                     } else if self.composer.editing.is_some() {
-                        self.composer.clear();
+                        self.put_back();
                     } else if let Some((_, draft)) = self.composer.recall.take() {
                         self.composer.set(&draft);
                     } else if self.composer.empty() && self.working() {
@@ -465,11 +752,20 @@ impl Talk {
                 }
                 TAB if self.composer.menu.is_some() => {
                     self.composer.accept();
-                    self.composer.follow(None);
+                    self.follow_menu();
                     self.composer.keep();
                     return true;
                 }
-                UP | DOWN if !primary && !shift => {
+                // The one being changed goes up or down the queue.
+                UP | DOWN if option && !primary && !shift && self.composer.editing.as_ref().is_some_and(|e| e.id.is_none()) => {
+                    let count = self.queued().len();
+                    if let Some(editing) = &mut self.composer.editing {
+                        editing.place = if key.code == UP { editing.place.saturating_sub(1) } else { (editing.place + 1).min(count) };
+                    }
+                    self.composer.keep();
+                    return true;
+                }
+                UP | DOWN if !primary && !shift && !option => {
                     let older = key.code == UP;
                     if let Some(menu) = &mut self.composer.menu {
                         let n = menu.items.len().max(1);
@@ -477,11 +773,16 @@ impl Talk {
                         return true;
                     }
                     let one_line = !self.composer.text().contains('\n');
-                    if (one_line || self.composer.recall.is_some()) && self.recall(older) {
+                    if (one_line || self.composer.recall.is_some()) && self.composer.editing.is_none() && self.recall(older) {
                         return true;
                     }
                 }
                 _ => {}
+            }
+            // ⌘S puts the draft aside in the project's list.
+            if primary && !shift && !option && key.base.eq_ignore_ascii_case("s") {
+                self.park();
+                return true;
             }
         }
         let before = self.composer.text().to_owned();
@@ -511,6 +812,16 @@ impl Talk {
         self.after_edit();
     }
 
+    /// Words pasted: a long text is a file of its own over the field.
+    pub fn paste(&mut self, text: &str) {
+        if !self.writing_own() && chips::long_paste(text) && self.attach_pasted(text) {
+            self.composer.recall = None;
+            self.after_edit();
+            return;
+        }
+        self.insert(text);
+    }
+
     /// Reads the files of the chat's folder for "@", as the Files panel
     /// does: anew for each "@", since the agent makes files meanwhile. What
     /// is known is offered until then, and a reading that failed is made
@@ -521,7 +832,7 @@ impl Talk {
                 Ok(Some(catalog)) => {
                     self.files = Some(std::sync::Arc::new(catalog));
                     (self.files_coming, self.files_due) = (None, None);
-                    self.composer.follow(self.files.as_deref().map(|c| c.paths.as_slice()));
+                    self.follow_menu();
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Ok(None) | Err(_) => {
@@ -562,8 +873,159 @@ impl Talk {
             self.composer.asked_commands = true;
             self.ask(J::obj().with("do", "commands"));
         }
-        self.composer.follow(self.files.as_deref().map(|c| c.paths.as_slice()));
+        self.follow_menu();
         self.composer.keep();
+        self.say_draft(false);
+    }
+
+    /// Tells the chat's program what stands in the field once nothing was
+    /// typed for a moment, or at once: every window and phone that shows
+    /// the chat has the same draft.
+    pub fn say_draft(&mut self, now: bool) {
+        if !self.can("draft") || !self.conv.ready {
+            return;
+        }
+        let Some(since) = self.composer.unsaid else { return };
+        if !now && since.elapsed() < SAY_DRAFT {
+            self.waker.wake_after(SAY_DRAFT.saturating_sub(since.elapsed()) + Duration::from_millis(5));
+            return;
+        }
+        self.composer.unsaid = None;
+        let shared = self.composer.shared();
+        let text = shared.text();
+        if self.composer.synced.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        self.composer.synced = Some(text);
+        let mut request = shared;
+        request.set("do", "draft");
+        self.ask(request);
+    }
+
+    /// The draft the chat's program told, by whoever wrote it: it stands in
+    /// the field where nothing was written here since the last one, or it
+    /// is the newer; else what is written here goes to the others.
+    pub fn heard_draft(&mut self) {
+        if !self.conv.drafts_new || !self.conv.ready {
+            return;
+        }
+        self.conv.drafts_new = false;
+        let remote = self.conv.draft.clone().unwrap_or_else(J::obj);
+        let mut theirs = J::obj().with("text", remote.str("text").unwrap_or_default());
+        for key in ["quotes", "files"] {
+            if !remote.arr(key).is_empty() {
+                theirs.set(key, J::Arr(remote.arr(key).to_vec()));
+            }
+        }
+        let text = theirs.text();
+        let ours = self.composer.shared().text();
+        if text == ours {
+            self.composer.synced = Some(text);
+            return;
+        }
+        let untouched = self.composer.synced.as_deref() == Some(ours.as_str()) || self.composer.synced.is_none() && remote.num("at").unwrap_or(0.) > self.composer.at;
+        if untouched && self.composer.editing.is_none() {
+            // Files of this computer stay with the field.
+            let local: Vec<File> = self.composer.files.iter().filter(|f| !f.there).cloned().collect();
+            self.composer.take(&theirs);
+            self.composer.files.splice(0..0, local);
+            self.composer.synced = Some(text);
+            self.composer.keep();
+            self.composer.unsaid = None;
+        } else {
+            self.composer.unsaid.get_or_insert_with(Instant::now);
+            self.say_draft(true);
+        }
+    }
+
+    /// Reply: the first lines of a message, quoted in the field.
+    pub fn reply(&mut self, id: &str) {
+        let Some(item) = self.conv.get(id) else { return };
+        let lines: Vec<&str> = item.str("text").lines().filter(|l| !l.trim().is_empty()).collect();
+        if lines.is_empty() {
+            return;
+        }
+        let mut text = lines.iter().take(REPLY_LINES).copied().collect::<Vec<_>>().join("\n");
+        if lines.len() > REPLY_LINES {
+            text.push_str("\n…");
+        }
+        let from = if item.kind == "user" { "You".to_owned() } else { self.conv.agent_name().to_owned() };
+        self.fill(&Fill::quote(chips::Quote { from, text, code: None }));
+    }
+
+    /// What another part puts in the field.
+    pub fn fill(&mut self, fill: &Fill) {
+        if fill.replace && !self.composer.empty() {
+            self.park();
+        }
+        let local = self.composer.fill(fill);
+        self.attach(&local);
+        self.composer.keep();
+        self.say_draft(false);
+    }
+
+    /// Puts what stands in the field aside in the project's list, and
+    /// empties it.
+    pub fn park(&mut self) {
+        if self.composer.empty() {
+            self.composer.warning = Some("There is nothing to park. ⌘S puts what is written aside for later.".into());
+            return;
+        }
+        let Some((computer, project)) = self.composer.project.clone() else {
+            self.composer.warning = Some("Only a chat of a project parks what is written.".into());
+            return;
+        };
+        let mut parked = Parked::of(&computer, &project);
+        let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
+        match parked.park(self.composer.draft(), &chat) {
+            Ok(()) => {
+                self.composer.parked = parked.drafts.len();
+                self.composer.clear();
+                self.composer.keep();
+                self.say_draft(true);
+                self.composer.warning = None;
+            }
+            Err(why) => self.composer.warning = Some(why),
+        }
+    }
+
+    /// Takes a parked draft up again; what stands in the field is parked
+    /// in its place.
+    pub fn take_parked(&mut self, at: usize) {
+        let Some((computer, project)) = self.composer.project.clone() else { return };
+        let mut parked = Parked::of(&computer, &project);
+        let Some(draft) = parked.take(at) else { return };
+        if !self.composer.empty() {
+            let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
+            if let Err(why) = parked.park(self.composer.draft(), &chat) {
+                self.composer.warning = Some(why);
+                return;
+            }
+        }
+        self.composer.parked = parked.drafts.len();
+        self.composer.clear();
+        self.composer.take(&draft);
+        self.restore_files();
+        self.composer.keep();
+        self.say_draft(false);
+    }
+
+    /// The menu of the parked drafts: Park This Draft, and each to take up.
+    fn parked_menu(&self) -> Vec<(String, bool, String)> {
+        let mut lines = vec![];
+        if !self.composer.empty() {
+            lines.push(("Park This Draft  ⌘S".to_owned(), false, "park".to_owned()));
+            lines.push((String::new(), false, String::new()));
+        }
+        if let Some((computer, project)) = &self.composer.project {
+            let parked = Parked::of(computer, project);
+            for (n, draft) in parked.drafts.iter().enumerate().rev() {
+                let now = crate::chat::js::now_ms() / 1000.;
+                let age = draft.num("parked").map(|at| crate::app::shipping::age(now.max(0.) as u64, (at / 1000.).max(0.) as u64)).unwrap_or_default();
+                lines.push((format!("{}   {age}", Parked::title(draft)), false, format!("parked:{n}")));
+            }
+        }
+        lines
     }
 
     /// A press, a drag or a release in the dock; whether it was there.
@@ -573,7 +1035,7 @@ impl Talk {
         // The field for one's own words is in a row of its card.
         let field = at == Some(Press::Field) || self.field().field.dragging;
         let under = self.card_at(m.x, m.y);
-        if !field && let Some(pick) = under.clone().or_else(|| self.card_pressed.as_ref().filter(|_| m.kind == MouseKind::Up).map(|(_, pick)| pick.clone())) {
+        if !field && self.composer.drag.is_none() && let Some(pick) = under.clone().or_else(|| self.card_pressed.as_ref().filter(|_| m.kind == MouseKind::Up).map(|(_, pick)| pick.clone())) {
             // Pressed and let go on the same card: the next may have come
             // between.
             let ask = self.asking.as_ref().map(|a| a.ask.clone());
@@ -593,6 +1055,12 @@ impl Talk {
                     self.dock_pressed = None;
                     return true;
                 }
+                // A waiting message's card may be dragged to another place.
+                if let Some(Press::Queued(id)) = &at
+                    && self.can("move")
+                {
+                    self.composer.drag = Some(Drag { id: id.clone(), from: m.y, y: m.y, moved: false });
+                }
                 self.dock_pressed = at.clone();
                 at.is_some() || self.dock.card.contains(m.x, m.y)
             }
@@ -600,9 +1068,26 @@ impl Talk {
                 self.field().mouse(m, place, scale);
                 true
             }
+            MouseKind::Dragged if self.composer.drag.is_some() => {
+                if let Some(drag) = &mut self.composer.drag {
+                    drag.y = m.y;
+                    drag.moved |= (m.y - drag.from).abs() > 4. * scale;
+                }
+                true
+            }
             MouseKind::Up if m.button == 0 => {
                 if self.field().field.dragging {
                     self.field().mouse(m, place, scale);
+                    return true;
+                }
+                if let Some(drag) = self.composer.drag.take().filter(|d| d.moved) {
+                    self.dock_pressed = None;
+                    let count = self.queued().len();
+                    let to = super::queue::landing(drag.y - (drag.from - f64::from(self.dock.queue_top)).rem_euclid(f64::from(self.dock.queue_row.max(1))) + f64::from(self.dock.queue_row) / 2., self.dock.queue_top, self.dock.queue_row, count);
+                    let from = self.queued().iter().position(|(id, _)| *id == drag.id);
+                    if from != Some(to) {
+                        self.ask(J::obj().with("do", "move").with("id", drag.id).with("place", to));
+                    }
                     return true;
                 }
                 let pressed = self.dock_pressed.take();
@@ -618,44 +1103,141 @@ impl Talk {
         }
     }
 
+    /// Where a part of the dock is, for a menu under it.
+    fn hit_place(&self, press: &Press) -> Rect {
+        self.dock_hits.iter().find(|(p, _)| p == press).map_or(self.dock.card, |(_, r)| *r)
+    }
+
     fn dock_press(&mut self, press: Press) {
         match press {
             Press::Field | Press::Room => {}
             Press::Plus => self.wants.push(Want::Choose),
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
+            Press::Access => {
+                if let Some(access) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked) {
+                    let lines = access.menu().into_iter().map(|(title, holds, id)| (title, holds, format!("access:{id}"))).collect();
+                    self.wants.push(Want::Pick(self.terminal, lines, self.dock.access));
+                }
+            }
+            Press::Plan => {
+                if let Some((plan, on, back)) = super::access::Access::of(&self.conv.state).filter(|a| !a.locked).and_then(|a| a.plan) {
+                    self.choose("mode", if on { &back } else { &plan });
+                }
+            }
+            Press::Parked => {
+                let lines = self.parked_menu();
+                self.wants.push(Want::Pick(self.terminal, lines, self.dock.parked));
+            }
             Press::Send => {
                 if !self.instead() {
-                    self.send(false);
+                    let adds = self.return_adds() || !self.working();
+                    self.send(!adds);
                 }
             }
             Press::Stop => self.stop(),
-            Press::Queued(id) => {
-                if let Some(item) = self.conv.get(&id) {
-                    let text = item.str("text").to_owned();
-                    self.composer.set(&text);
-                    self.composer.editing = Some(id);
-                }
-            }
+            Press::Queued(id) | Press::Edit(id) => self.edit_queued(&id),
             Press::Unqueue(id) => {
                 self.ask(J::obj().with("do", "drop").with("id", id));
+            }
+            Press::SendNow(id) => {
+                self.ask(J::obj().with("do", "now").with("id", id));
+                self.follow_end();
+            }
+            Press::SendAll => {
+                for (id, _) in self.queued() {
+                    self.ask(J::obj().with("do", "now").with("id", id));
+                }
+                self.follow_end();
             }
             Press::Unfile(n) => {
                 if n < self.composer.files.len() {
                     self.composer.files.remove(n);
+                    self.composer.keep();
                 }
             }
+            Press::Filed(n) => {
+                let Some(file) = self.composer.files.get(n) else { return };
+                let mut lines = vec![];
+                if file.pasted.is_some() {
+                    lines.push(("Read It".to_owned(), false, format!("read:{n}")));
+                    lines.push(("Paste as Words".to_owned(), false, format!("unpaste:{n}")));
+                    lines.push((String::new(), false, String::new()));
+                }
+                lines.push(("Remove".to_owned(), false, format!("unfile:{n}")));
+                let under = self.hit_place(&Press::Filed(n));
+                self.wants.push(Want::Pick(self.terminal, lines, under));
+            }
+            Press::Unquote(n) => {
+                if n < self.composer.quotes.len() {
+                    self.composer.quotes.remove(n);
+                    self.composer.keep();
+                    self.say_draft(false);
+                }
+            }
+            Press::Quoted(n) => {
+                let lines = vec![("Edit as Words".to_owned(), false, format!("quote-words:{n}")), (String::new(), false, String::new()), ("Remove".to_owned(), false, format!("unquote:{n}"))];
+                let under = self.hit_place(&Press::Quoted(n));
+                self.wants.push(Want::Pick(self.terminal, lines, under));
+            }
             Press::Menu(n) => {
+                let runs = self.composer.menu.as_ref().and_then(|m| m.items.get(n)).is_some_and(|(_, _, insert)| insert.starts_with('/') && !insert.ends_with(' '));
                 if let Some(menu) = &mut self.composer.menu {
                     menu.chosen = n;
                 }
                 self.composer.accept();
-                self.composer.follow(None);
+                if runs {
+                    self.send(!self.return_adds() && self.working());
+                } else {
+                    self.follow_menu();
+                }
                 self.composer.keep();
             }
             Press::Go => {
                 self.ask(J::obj().with("do", "go"));
             }
+        }
+    }
+
+    /// A choice of a menu the chat asked the window for, by its key.
+    pub fn picked(&mut self, key: &str) {
+        let (what, n) = key.split_once(':').map_or((key, None), |(what, n)| (what, n.parse::<usize>().ok()));
+        match (what, n) {
+            ("access", _) => {
+                let id = key.strip_prefix("access:").unwrap_or_default().to_owned();
+                self.choose("mode", &id);
+            }
+            ("park", _) => self.park(),
+            ("parked", Some(n)) => self.take_parked(n),
+            ("unfile", Some(n)) => self.dock_press(Press::Unfile(n)),
+            ("unquote", Some(n)) => self.dock_press(Press::Unquote(n)),
+            ("quote-words", Some(n)) => {
+                if n < self.composer.quotes.len() {
+                    let quote = self.composer.quotes.remove(n);
+                    let now = self.composer.text().trim_end().to_owned();
+                    let words = quote.markdown();
+                    self.composer.set(&if now.is_empty() { words } else { format!("{words}\n{now}") });
+                    self.composer.keep();
+                    self.say_draft(false);
+                }
+            }
+            ("read", Some(n)) => {
+                if let Some(file) = self.composer.files.get(n) {
+                    self.wants.push(Want::Read(file.path.display().to_string()));
+                }
+            }
+            ("unpaste", Some(n)) => {
+                let Some(file) = self.composer.files.get(n) else { return };
+                match std::fs::read_to_string(&file.path) {
+                    Ok(words) => {
+                        self.composer.files.remove(n);
+                        self.composer.editor.insert(&words);
+                        self.composer.keep();
+                    }
+                    Err(_) => self.composer.warning = Some("The pasted text is no longer there.".into()),
+                }
+            }
+            _ => {}
         }
     }
 

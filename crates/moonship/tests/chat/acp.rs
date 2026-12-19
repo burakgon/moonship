@@ -26,7 +26,7 @@ fn an_acp_agent_streams_asks_in_its_own_words_and_a_stop_cancels_every_request_l
     let turn = quiet(&mut client);
     assert!(turn.contains(&format!(r#""id":"{id}""#)) && turn.contains(r#""state":"sent""#), "{turn}");
     assert!(turn.contains(r#""kind":"thought""#) && turn.contains(r#""text":"You said: hello agy""#) && turn.contains(r#""end":"done""#), "{turn}");
-    assert!(turn.contains(r#""name":"Edit without asking","about":"Accept edits""#), "{turn}");
+    assert!(turn.contains(r#""name":"Accept Edits","about":"Accept edits","access":"edits""#), "{turn}");
     // The command itself, the agent's own answers, their ids unchanged.
     send(&mut client, "approve the bench");
     let card = client.until(|l| l.contains(r#""kind":"ask""#)).pop().unwrap();

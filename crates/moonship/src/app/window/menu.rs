@@ -90,6 +90,8 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// A choice of a menu of a chat's field, by its key (0.29).
+    Pick(u32, String),
 }
 
 /// What a chat's menu does.
@@ -394,11 +396,15 @@ impl Viewer {
                     return false;
                 }
                 let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
+                let quotable = selected && !pane.selects_all();
                 if i != self.focused {
                     self.look_at(view, id);
                 }
                 if selected {
                     menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
+                    if quotable {
+                        menu.command("Add to Chat", Offer::Command(Command::AddToChat), "l", SHIFTED);
+                    }
                 }
                 menu.items.push(MenuItem::Action("Paste", c"paste:", "", 0));
                 menu.add("Select All", Offer::Command(Command::SelectAll));
@@ -725,6 +731,10 @@ impl Viewer {
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),
             Offer::Detach(id) if there(&id) => {
                 let _ = self.requests.send((Request::Tab { id, at: 0 }, None));
+            }
+            Offer::Pick(id, key) => {
+                self.talks.picked(&self.connection, id, &key);
+                view.request_frame();
             }
             _ => {}
         }

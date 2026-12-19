@@ -94,7 +94,7 @@ fn a_chat_with_codex_begins_its_conversation_at_the_server_it_starts_with_the_fi
     assert!(said.contains(r#""text":"hello codex""#) && said.contains("You said: hello codex"), "{said}");
     assert!(!said.contains(r#""by":"Terminal""#), "the chat's own: {said}");
     let quiet = state(&mut client, &[], r#""compact""#);
-    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","compact"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
+    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","compact","move","draft"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
     // Started in the background, in the chat's folder, with nothing chosen
     // for it: Codex's own settings say how it may work.
     let folder = folder(&ms);
@@ -129,7 +129,7 @@ fn what_was_chosen_before_the_first_message_is_codexs_from_the_start_of_the_conv
     // Chosen while nothing has begun: kept for the start.
     let chose = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
     assert!(chose.last().unwrap().contains(r#""ok":true"#), "{chose:?}");
-    state(&mut client, &chose, r#""value":"plan","shown":"Plan""#);
+    state(&mut client, &chose, r#""value":"plan","shown":"Plan First""#);
     send(&mut client, "plan the frames");
     turn(&mut client, "done");
     logs(&ms, "thread/start  model=gpt-6-mini cwd=");
@@ -305,7 +305,7 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     // Before a message: Codex's own program as it was chosen.
     let (id, mut client, first) = chat(&ms, &["--model", "gpt-6-mini"]);
     let options = state(&mut client, &first, r#""shown":"GPT-6-Mini""#);
-    assert!(options.contains(r#""can":["images","queue","steer","terminal"]"#), "{options}");
+    assert!(options.contains(r#""can":["images","queue","steer","terminal","move","draft"]"#), "{options}");
     assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Codex in a terminal")));
     logs(&ms, "argv -m gpt-6-mini");

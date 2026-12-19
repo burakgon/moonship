@@ -86,7 +86,7 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     assert!(first.contains(r#""agent":"codex","name":"Codex","folder":"/"#), "{first}");
     assert!(first.contains(r#""text":"hello from there","files":[],"state":"sent","by":"Terminal""#), "{first}");
     assert!(first.contains(r#""text":"You said: hello from there""#) && first.contains(r#""end":"done""#), "{first}");
-    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","compact"]"#), "{first}");
+    assert!(first.contains(r#""follows":true"#) && first.contains(r#""can":["images","queue","steer","compact","move","draft"]"#), "{first}");
     // What is said there comes as it is said, word by word.
     ms.ok(&["write", &id, "and more\r"]);
     let more = turn(&mut client, "done");

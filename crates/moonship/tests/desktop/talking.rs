@@ -905,9 +905,11 @@ fn a_codex_in_a_terminal_shows_as_a_chat_with_its_own_choices_and_cards() {
     assert_eq!(unticked(held_values(&mut app, "effort")), ["Low", "Medium", "High"]);
     press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
     until(|| !app.scene().contains("\nagent-picker "));
-    app.click("talk-dock mode");
-    assert_eq!(app.menu(), ["Default", "Plan"]);
-    app.choose("Plan");
+    // Planning first is the switch beside the field.
+    see(&mut app, "\ntalk-dock plan ");
+    assert!(app.scene().contains("plan off"), "{}", app.scene());
+    app.click("talk-dock plan");
+    see(&mut app, "plan on");
     answer(&mut app, "plan it", "Implement this plan?");
     see(&mut app, "You said: Implement the plan.");
     answer(&mut app, "approve cargo bench", "Run this command?");
