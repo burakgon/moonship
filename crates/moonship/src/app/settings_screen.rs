@@ -60,6 +60,8 @@ pub enum Part {
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
+    /// The Browser Profiles page.
+    Browser,
 }
 
 /// What the window is to do after an event.
@@ -76,6 +78,8 @@ pub enum Outcome {
     Profiles,
     /// The settings file, in the editor the system has for it.
     File,
+    /// The Browser Profiles page.
+    Browser,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -117,6 +121,8 @@ enum Row {
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
+    /// The browser's profiles and the cookies brought into them.
+    Browser,
 }
 
 const GROUPS: [(&str, &[Row]); 4] = [
@@ -125,6 +131,9 @@ const GROUPS: [(&str, &[Row]); 4] = [
     ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
     ("Agents", &[Row::Profiles, Row::Skill]),
 ];
+
+/// The browser's group: of macOS's browser alone for now.
+const BROWSER: &[(&str, &[Row])] = if cfg!(target_os = "macos") { &[("Browser", &[Row::Browser])] } else { &[] };
 
 impl Row {
     fn label(self) -> &'static str {
@@ -145,6 +154,7 @@ impl Row {
             Row::OpenAs => "Agents open as",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
+            Row::Browser => "Profiles and cookies",
         }
     }
 
@@ -168,6 +178,7 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
         })
     }
 
@@ -206,6 +217,7 @@ impl Row {
             Part::OpenAs => Row::OpenAs,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
+            Part::Browser => Row::Browser,
             Part::Close | Part::File => return None,
         })
     }
@@ -552,6 +564,7 @@ impl SettingsScreen {
         match part {
             Part::Light => look(now.settings) != Look::Dark,
             Part::Dark => look(now.settings) != Look::Light,
+            Part::Browser => !BROWSER.is_empty(),
             _ => true,
         }
     }
@@ -568,6 +581,7 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
+            Part::Browser => "Open Profiles".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -617,7 +631,7 @@ impl SettingsScreen {
         // How much of it the red sentences take.
         let mut said = 0;
         let (mut heads, mut rows) = (Vec::new(), Vec::new());
-        for (name, group) in GROUPS {
+        for &(name, group) in GROUPS.iter().chain(BROWSER) {
             y += px(16.);
             heads.push((name, Rect { x: pad, y, width: inner, height: px(16.) }));
             y += px(20.);
@@ -651,6 +665,7 @@ impl SettingsScreen {
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
+                    Row::Browser => controls.push((Part::Browser, at(right, wide(Style::Tab, "Open Profiles") + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
                     Row::Font => controls.push(pop(Part::Font)),
@@ -754,6 +769,7 @@ impl SettingsScreen {
             Part::OpenAs,
             Part::Profiles,
             Part::Agents,
+            Part::Browser,
             Part::File,
         ];
         order.into_iter().filter(|part| Self::usable(*part, now)).collect()
@@ -846,6 +862,7 @@ impl SettingsScreen {
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
+            Part::Browser => Outcome::Browser.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1169,7 +1186,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles => {
+            Part::Agents | Part::Profiles | Part::Browser => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1210,6 +1227,7 @@ impl SettingsScreen {
                 Part::OpenAs => "agents-open-as",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
+                Part::Browser => "browser-profiles",
                 Part::File => "open-file",
                 Part::Close => "close",
             };
@@ -1378,7 +1396,8 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..17 {
+        let browser: &[Part] = if BROWSER.is_empty() { &[] } else { &[Part::Browser] };
+        for _ in 0..17 + browser.len() {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1388,8 +1407,9 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..16], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[16], Part::Look(Look::Dark));
+        let tail = [&[Part::OpenAs, Part::Profiles, Part::Agents][..], browser, &[Part::File]].concat();
+        assert_eq!(seen[12..12 + tail.len()], tail[..]);
+        assert_eq!(seen[12 + tail.len()], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

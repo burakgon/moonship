@@ -6,6 +6,7 @@
 #include "include/capi/cef_browser_capi.h"
 #include "include/capi/views/cef_browser_view_capi.h"
 #include "include/capi/views/cef_window_capi.h"
+#include "include/capi/cef_request_context_capi.h"
 
 typedef void (^Response)(NSData *data, NSString *error);
 typedef void (^Completion)(NSDictionary *result, NSString *error);
@@ -21,7 +22,14 @@ typedef NS_ENUM(unsigned, PageNews) {
   PageActivity,
   PageShow,
   PageNew,
-  PageReconcile
+  PageReconcile,
+  // Its profile, sound, mute or count of errors changed: asked by `state`.
+  PageState,
+  // Elements were pointed at, or pointing ended: asked by `elements`.
+  PageElements,
+  // Cookies brought into a profile were written: told with page 0, asked
+  // by `cookies-result`.
+  PageImported
 };
 
 @class Capture;
@@ -51,6 +59,17 @@ typedef NS_ENUM(unsigned, PageNews) {
 @property(nonatomic, copy) Response response;
 @property(nonatomic) NSUInteger generation;
 @property(nonatomic, strong) Capture *capture;
+// The profile it was opened in: "default", "private" or a profile's id.
+@property(nonatomic, copy) NSString *profile;
+// Whether a frame of it plays sound now, by the execution context that
+// said so; its errors since it last loaded; the elements pointed at.
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *sounding;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *errors;
+@property(nonatomic) NSUInteger errorCount;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *elements;
+@property(nonatomic) BOOL pickingMany, statePending;
+// The window's own calls of DevTools methods, by id, waiting for answers.
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, Completion> *calls;
 - (void)ensureObserver;
 - (void)perform:(NSString *)action;
 - (void)focus;
@@ -74,7 +93,34 @@ typedef NS_ENUM(unsigned, PageNews) {
 - (void)received:(NSDictionary *)result error:(NSString *)error;
 - (void)observe:(NSString *)event info:(NSDictionary *)info;
 - (void)run:(NSArray<NSString *> *)arguments reply:(Response)reply;
+- (void)pickElements;
+- (void)answered:(int)serial result:(NSDictionary *)result error:(NSString *)error;
+- (void)loadStarted;
+- (NSDictionary *)state;
+- (void)clearElements;
 @end
+
+// Profiles: their request contexts, Private's while it has pages, and
+// the cookies brought into one.
+void setProfiles(NSDictionary *list);
+NSString *profileFor(unsigned terminal, NSString *asked, NSString **error);
+NSString *profileNamed(NSString *name);
+NSArray<NSDictionary *> *profileRows(void);
+cef_request_context_t *contextFor(NSString *profile);
+void pageGone(Page *page);
+void importCookies(NSString *profile, NSData *json);
+NSString *importResult(void);
+BOOL browserIsolated(void);
+NSString *chromiumRoot(NSString **error);
+void forgetFolders(void);
+// Pages ask where to save what they download, but never under test.
+int askWhereToSave(struct _cef_download_handler_t *self, cef_browser_t *browser,
+                   struct _cef_download_item_t *item, const cef_string_t *suggested,
+                   struct _cef_before_download_callback_t *callback);
+void tellState(Page *page);
+NSString *loadProfileFunctions(void *library);
+NSArray<Page *> *openPages(void);
+void notifyWindow(unsigned page, PageNews news);
 
 BOOL webURL(NSString *url);
 BOOL webDocument(NSString *url);

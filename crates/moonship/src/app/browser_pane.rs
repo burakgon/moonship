@@ -45,6 +45,40 @@ struct Page {
     recording: bool,
     /// When it was last in front.
     used: u64,
+    state: PageState,
+}
+
+/// What the browser tells of a page beside its title: its profile, its
+/// sound, its errors since it last loaded and the elements pointed at in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageState {
+    pub profile: String,
+    pub muted: bool,
+    pub sound: bool,
+    pub errors: usize,
+    pub elements: usize,
+    /// Elements are being pointed at in it now.
+    pub pointing: bool,
+}
+
+impl PageState {
+    /// As `state N` answers: `{"profile","muted","sound","errors",
+    /// "elements","pointing"}`; what it leaves out stays as it was.
+    pub fn read(&mut self, words: &str) -> bool {
+        let Some(value) = crate::json::parse(words) else { return false };
+        let before = self.clone();
+        let flag = |name: &str| value.get(name).map(|v| &words[v.start..v.end] == "true");
+        let count = |name: &str| value.get(name).and_then(|v| words[v.start..v.end].parse::<usize>().ok());
+        if let Some(profile) = value.get("profile").and_then(crate::json::Value::as_str) {
+            self.profile = profile.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
+        }
+        self.muted = flag("muted").unwrap_or(self.muted);
+        self.sound = flag("sound").unwrap_or(self.sound);
+        self.errors = count("errors").unwrap_or(self.errors);
+        self.elements = count("elements").unwrap_or(self.elements);
+        self.pointing = flag("pointing").unwrap_or(self.pointing);
+        *self != before
+    }
 }
 
 #[derive(Default)]
@@ -57,6 +91,9 @@ pub struct Browsers {
     sent: Vec<Slot>,
     scale: f64,
     dragging: bool,
+    /// The profiles pages are in, by their ids: a name each, and the
+    /// colour of their marks.
+    pub profiles: Vec<(String, String, Option<[u8; 3]>)>,
 }
 
 /// Where a page is shown: all of its part, the line over it if it stands
@@ -172,6 +209,7 @@ impl Browsers {
             agents: Vec::new(),
             recording: false,
             used: 0,
+            state: PageState::default(),
         });
         self.dock(number, dock);
         key
@@ -251,6 +289,43 @@ impl Browsers {
         let changed = page.agents != agents || page.recording != recording;
         (page.agents, page.recording) = (agents, recording);
         changed
+    }
+
+    /// What the browser told of a page beside its title, by its number:
+    /// whether that changed.
+    pub fn set_state(&mut self, number: u32, words: &str) -> bool {
+        self.get_mut(number).is_some_and(|page| page.state.read(words))
+    }
+
+    /// By its row key.
+    pub fn state(&self, key: u32) -> Option<&PageState> {
+        self.by_key(key).map(|p| &p.state)
+    }
+
+    pub fn profile_name(&self, id: &str) -> Option<&str> {
+        self.profiles.iter().find(|(of, ..)| of == id).map(|(_, name, _)| name.as_str())
+    }
+
+    pub fn profile_colour(&self, id: &str) -> Option<[u8; 3]> {
+        self.profiles.iter().find(|(of, ..)| of == id).and_then(|(.., colour)| *colour)
+    }
+
+    /// The page of `old` is now that of `new`, in the same place and with
+    /// the same key: as it opens again in another profile.
+    pub fn renumber(&mut self, old: u32, new: u32) {
+        if self.get(new).is_some() {
+            return;
+        }
+        if let Some(page) = self.get_mut(old) {
+            page.number = new;
+            page.state = PageState::default();
+        }
+        if self.active == Some(old) {
+            self.active = Some(new);
+        }
+        for slot in self.slots.iter_mut().filter(|slot| slot.page == old) {
+            slot.page = new;
+        }
     }
 
     /// The Terminals of the agents that work with a page now.

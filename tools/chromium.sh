@@ -74,7 +74,7 @@ compile() {
 }
 compile "$root/browser/helper.c" -o "$helper/Contents/MacOS/Moonship Helper"
 compile -fobjc-arc -dynamiclib "$root/browser/Browser.m" "$root/browser/Control.m" \
-    "$root/browser/Capture.m" "$root/browser/Review.m" -framework AppKit -framework CoreGraphics -framework ImageIO \
+    "$root/browser/Capture.m" "$root/browser/Review.m" "$root/browser/Profiles.m" -framework AppKit -framework CoreGraphics -framework ImageIO \
     -install_name @rpath/MoonshipBrowser.dylib -o "$frameworks/MoonshipBrowser.dylib"
 compile -fobjc-arc -dynamiclib "$root/browser/Recorder.m" -framework AppKit -framework ImageIO \
     -framework CoreGraphics -framework CoreVideo -framework CoreMedia -framework AVKit -framework AVFoundation \

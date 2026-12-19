@@ -117,10 +117,19 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// The browser's profiles: each its own cookies, storage and cache.
+    BrowserProfiles = 370,
+    /// Signed-in sessions from the person's own browsers, into a profile.
+    ImportCookies = 371,
+    /// A page that keeps nothing once it closes.
+    PrivateBrowser = 372,
+    /// Elements of the page in front pointed at one after another, to send
+    /// to an agent.
+    PointAtElements = 373,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 73] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,11 +199,21 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::BrowserProfiles,
+        Command::ImportCookies,
+        Command::PrivateBrowser,
+        Command::PointAtElements,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
     pub fn browser(self) -> bool {
-        matches!(self, Self::Browser | Self::BrowserTab | Self::ReopenBrowser | Self::MarkupBrowser)
+        matches!(self, Self::Browser | Self::BrowserTab | Self::ReopenBrowser | Self::MarkupBrowser) || self.browser_more()
+    }
+
+    /// Whether it is of the browser's profiles, cookies and elements: of
+    /// macOS's browser alone for now.
+    pub fn browser_more(self) -> bool {
+        matches!(self, Self::BrowserProfiles | Self::ImportCookies | Self::PrivateBrowser | Self::PointAtElements)
     }
 
     /// The command a menu item gives by its number.
@@ -227,12 +246,12 @@ impl Command {
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | PrivateBrowser | PointAtElements => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | BrowserProfiles | ImportCookies => Reach::Front,
         }
     }
 }
@@ -343,6 +362,14 @@ const APP_VIEW: Menu = view!(
     Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
+    #[cfg(target_os = "macos")]
+    Do("New Private Browser Page", Command::PrivateBrowser as isize, "n", COMMAND | SHIFT),
+    #[cfg(target_os = "macos")]
+    Do("Point at Elements", Command::PointAtElements as isize, "", 0),
+    #[cfg(target_os = "macos")]
+    Do("Browser Profiles…", Command::BrowserProfiles as isize, "", 0),
+    #[cfg(target_os = "macos")]
+    Do("Import Cookies…", Command::ImportCookies as isize, "", 0),
     Separator,
 );
 

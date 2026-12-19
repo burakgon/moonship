@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod browser_more;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -499,6 +500,7 @@ fn open(
         trail: Trail::default(),
         context: None,
         stand_in: Default::default(),
+        browser_more: Default::default(),
         offers: Default::default(),
         titled: String::new(),
         // Never remembered for a test, which must leave the user's
@@ -1176,6 +1178,8 @@ struct Viewer {
     control: bool,
     /// Pages kept as words where there is no browser to test with.
     stand_in: pages::StandIn,
+    /// The browser's profiles, imports, elements and pages' marks.
+    browser_more: browser_more::BrowserMore,
     controls: Controls,
     /// Where to write the next frame drawn, for the control channel.
     capture: Option<PathBuf>,
@@ -1627,7 +1631,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.browser_more_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1851,6 +1855,7 @@ impl Viewer {
                         Command::Browser | Command::BrowserTab | Command::MarkupBrowser | Command::ReopenBrowser => {
                             self.browser_command(view, command);
                         }
+                        Command::BrowserProfiles | Command::ImportCookies | Command::PrivateBrowser | Command::PointAtElements => self.browser_more_command(view, command),
                         Command::Help => self.open(HELP),
                         Command::SetUpAgents => self.ask_about_agents(view),
                         Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
@@ -3282,6 +3287,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_browser_more());
         rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3547,6 +3553,7 @@ impl Viewer {
         }
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_browser_more(view, &mut over);
         self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {

@@ -109,10 +109,106 @@ static void append(NSMutableArray *array, NSDictionary *record) {
   [array addObject:record];
 }
 
+// Where a call of the console came from: the top of its stack.
+static NSString *sourceOf(NSDictionary *stack) {
+  NSArray *frames = [stack isKindOfClass:NSDictionary.class] ? stack[@"callFrames"] : nil;
+  NSDictionary *top = [frames isKindOfClass:NSArray.class] ? frames.firstObject : nil;
+  if (![top isKindOfClass:NSDictionary.class] || ![top[@"url"] isKindOfClass:NSString.class] || ![top[@"url"] length])
+    return @"";
+  return [NSString stringWithFormat:@"%@:%d", top[@"url"], [top[@"lineNumber"] intValue] + 1];
+}
+
 static NSString *shortText(NSString *s) {
   if (![s isKindOfClass:NSString.class])
     return @"";
   return s.length <= 2048 ? s : [s substringToIndex:2048];
+}
+
+// Tells whether a frame plays sound: an audio or video element playing,
+// not muted and loud enough, or a Web Audio context running. Each frame
+// of the page's own process says so through a binding; a frame of
+// another site, in a process of its own, is not heard, though muting the
+// page silences it too.
+static NSString *const soundScript =
+    @"(() => { if (window.__moonshipHeard) return; window.__moonshipHeard = 1;"
+    @"const send = window.__moonshipSound; if (typeof send !== 'function') return;"
+    @"let said = null; const contexts = new Set();"
+    @"const check = () => { let on = false;"
+    @"for (const m of document.querySelectorAll('video, audio'))"
+    @"  if (!m.paused && !m.ended && !m.muted && m.volume > 0 && m.readyState > 1) { on = true; break; }"
+    @"if (!on) for (const c of contexts) if (c.state === 'running') { on = true; break; }"
+    @"if (on !== said) { said = on; try { send(on ? '1' : '0'); } catch (e) {} } };"
+    @"for (const e of ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied'])"
+    @"  document.addEventListener(e, () => setTimeout(check, 0), true);"
+    @"for (const name of ['AudioContext', 'webkitAudioContext']) { const A = window[name];"
+    @"  if (typeof A !== 'function') continue;"
+    @"  window[name] = new Proxy(A, { construct(target, args, newTarget) {"
+    @"    const c = Reflect.construct(target, args, newTarget); contexts.add(c);"
+    @"    c.addEventListener('statechange', () => { if (c.state === 'closed') contexts.delete(c); check(); });"
+    @"    setTimeout(check, 0); return c; } }); }"
+    @"})()";
+
+// What an agent needs of an element pointed at, as Orca's Design Mode
+// gathers it (src/main/browser/element-grab/browser-grab-payload.ts): its
+// selector, text, HTML and the attributes that are safe to share, its
+// accessible role and name, the styles that matter and are not the
+// defaults, where it lies and the elements around it. Values of fields,
+// handlers and what looks like a secret are left out; addresses lose
+// their query.
+static NSString *const elementScript =
+    @"function () { const el = this; const cs = getComputedStyle(el); const r = el.getBoundingClientRect();"
+    @"const clip = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };"
+    @"const hide = s => String(s || '').replace(/\\b(eyJ[\\w-]{8,}\\.[\\w-]{8,}\\.[\\w-]{8,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,})\\b/g, '[hidden]');"
+    @"const secret = /(token|secret|passw|api[_-]?key|auth|session|cookie|bearer|csrf)/i;"
+    @"const plain = u => { try { const a = new URL(u, location.href); a.search = ''; a.hash = ''; a.username = ''; a.password = ''; return a.href; } catch (e) { return ''; } };"
+    @"const esc = s => CSS.escape(s);"
+    @"const selector = (() => { if (el.id && document.querySelectorAll('#' + esc(el.id)).length === 1) return '#' + esc(el.id);"
+    @"  const parts = []; let n = el;"
+    @"  while (n && n.nodeType === 1 && n !== document.documentElement && parts.length < 7) {"
+    @"    if (n.id && document.querySelectorAll('#' + esc(n.id)).length === 1) { parts.unshift('#' + esc(n.id)); break; }"
+    @"    let p = n.localName; const cls = [...n.classList].filter(c => c.length < 40 && !/^(is-|has-|active|hover|focus|selected)/.test(c)).slice(0, 2);"
+    @"    if (cls.length) p += '.' + cls.map(esc).join('.');"
+    @"    const kin = n.parentElement ? [...n.parentElement.children].filter(c => c.localName === n.localName) : [];"
+    @"    if (kin.length > 1) p += ':nth-of-type(' + (kin.indexOf(n) + 1) + ')';"
+    @"    parts.unshift(p); n = n.parentElement; }"
+    @"  return clip(parts.join(' > '), 700); })();"
+    @"const keep = ['id', 'class', 'name', 'type', 'role', 'href', 'src', 'alt', 'title', 'placeholder', 'for', 'action', 'method'];"
+    @"const attributes = {};"
+    @"for (const a of el.attributes) { if (!keep.includes(a.name) && !a.name.startsWith('aria-') && !a.name.startsWith('data-test')) continue;"
+    @"  if (secret.test(a.name)) continue;"
+    @"  attributes[a.name] = clip(hide(['href', 'src', 'action'].includes(a.name) ? plain(a.value) : a.value), 200); }"
+    @"const copy = el.cloneNode(true);"
+    @"for (const n of [copy, ...copy.querySelectorAll('*')]) {"
+    @"  for (const a of [...n.attributes]) if (a.name === 'value' || secret.test(a.name) || /^on/i.test(a.name) || (a.name === 'style' && a.value.length > 300)) n.removeAttribute(a.name);"
+    @"    else if (['href', 'src', 'action'].includes(a.name)) n.setAttribute(a.name, plain(a.value));"
+    @"  if (n.localName === 'script' || n.localName === 'style') n.textContent = '';"
+    @"  if (n.localName === 'path') n.removeAttribute('d'); }"
+    @"const names = ['display', 'position', 'width', 'height', 'margin', 'padding', 'color', 'background-color', 'background-image', 'border', 'border-radius', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-align', 'gap', 'flex-direction', 'align-items', 'justify-content', 'grid-template-columns', 'z-index', 'opacity', 'box-shadow', 'overflow', 'cursor'];"
+    @"const plainValues = new Set(['auto', 'normal', 'none', 'static', '0px', 'rgba(0, 0, 0, 0)', 'transparent', 'start', 'visible', '1', 'row', 'stretch']);"
+    @"const styles = {}; for (const name of names) { const v = cs.getPropertyValue(name); if (v && !plainValues.has(v)) styles[name] = clip(v, 200); }"
+    @"const text = clip(hide((el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim()), 200);"
+    @"const roles = { a: 'link', button: 'button', input: 'textbox', select: 'combobox', textarea: 'textbox', img: 'img', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', nav: 'navigation', main: 'main', form: 'form', ul: 'list', ol: 'list', li: 'listitem', table: 'table', dialog: 'dialog' };"
+    @"const role = el.getAttribute('role') || (el.localName === 'input' && ['checkbox', 'radio', 'button', 'submit'].includes(el.type) ? (el.type === 'submit' ? 'button' : el.type) : roles[el.localName] || '');"
+    @"const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';"
+    @"const name = clip(hide(el.getAttribute('aria-label') || el.getAttribute('alt') || label || el.getAttribute('title') || el.getAttribute('placeholder') || text), 120);"
+    @"const around = []; for (let n = el.parentElement; n && around.length < 8 && n !== document.documentElement; n = n.parentElement) around.unshift(n.localName + (n.id ? '#' + n.id : ''));"
+    @"return { tag: el.localName, selector, text, html: clip(hide(copy.outerHTML), 4096), attributes, role, name, styles, path: around.join(' > '),"
+    @"  rect: { x: r.x, y: r.y, width: r.width, height: r.height }, scroll: { x: scrollX, y: scrollY }, viewport: { width: innerWidth, height: innerHeight },"
+    @"  url: plain(location.href), title: clip(document.title, 200) }; }";
+
+// Where the pictures of elements go: a folder of this run's own.
+static NSString *elementFolder(void) {
+  static NSString *folder;
+  if (!folder) {
+    folder = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"moonship-elements-%d",
+                                                                  getpid()]];
+    [NSFileManager.defaultManager createDirectoryAtPath:folder
+                            withIntermediateDirectories:YES
+                                             attributes:@{NSFilePosixPermissions : @0700}
+                                                  error:nil];
+  }
+  return folder;
 }
 
 @implementation Page (Control)
@@ -146,6 +242,163 @@ static NSString *shortText(NSString *s) {
   [self inspection:@"Overlay.setInspectMode" params:@{@"mode" : @"none"}];
   [self inspection:@"Overlay.disable" params:@{}];
   refreshTabs(self);
+  if (self.pickingMany) {
+    self.pickingMany = NO;
+    notifyWindow(self.number, PageElements);
+  }
+}
+- (void)armPicking {
+  [self inspection:@"DOM.enable" params:@{}];
+  [self inspection:@"Overlay.enable" params:@{}];
+  [self inspection:@"Overlay.setInspectMode"
+            params:@{
+              @"mode" : @"searchForNode",
+              @"highlightConfig" : @{
+                @"showInfo" : @YES,
+                @"showStyles" : @YES,
+                @"contentColor" : @{@"r" : @51, @"g" : @132, @"b" : @255, @"a" : @0.25},
+                @"borderColor" : @{@"r" : @51, @"g" : @132, @"b" : @255, @"a" : @0.9}
+              }
+            }];
+}
+// Point at one element after another, each kept with what an agent needs,
+// until Done, Escape or the same command again.
+- (void)pickElements {
+  if (self.picking) {
+    [self stopPicking];
+    return;
+  }
+  self.picking = YES;
+  self.pickingMany = YES;
+  [self armPicking];
+  refreshTabs(self);
+  notifyWindow(self.number, PageElements);
+}
+// A DevTools method of the window's own, answered to `done` on the main
+// thread: its ids are apart from an agent's and from inspection's.
+- (void)ask:(NSString *)method params:(NSDictionary *)params done:(Completion)done {
+  static int next;
+  next = next % 90000000 + 1;
+  int serial = 1100000000 + next;
+  NSData *message = jsonData(@{@"id" : @(serial), @"method" : method, @"params" : params});
+  if (!self.calls)
+    self.calls = [NSMutableDictionary dictionary];
+  if (!host || !message || !host->send_dev_tools_message(host, message.bytes, message.length)) {
+    done(nil, @"Chromium rejected the command");
+    return;
+  }
+  self.calls[@(serial)] = done;
+}
+- (void)answered:(int)serial result:(NSDictionary *)result error:(NSString *)error {
+  Completion done = self.calls[@(serial)];
+  [self.calls removeObjectForKey:@(serial)];
+  if (done)
+    dispatch_async(dispatch_get_main_queue(), ^{
+      done(result, error);
+    });
+}
+// What it shows of the element of `node` now, its picture cut from the
+// page as it is seen.
+- (void)keepElement:(NSNumber *)node {
+  if (self.elements.count >= 32) {
+    browserNotice(self, @"32 elements are pointed at: send them before pointing at more.");
+    return;
+  }
+  NSString *group = @"moonship-elements";
+  [self ask:@"DOM.resolveNode"
+       params:@{@"backendNodeId" : node, @"objectGroup" : group}
+         done:^(NSDictionary *found, NSString *error) {
+           NSString *object = found[@"object"][@"objectId"];
+           if (![object isKindOfClass:NSString.class])
+             return;
+           [self ask:@"Runtime.callFunctionOn"
+                params:@{@"objectId" : object, @"functionDeclaration" : elementScript, @"returnByValue" : @YES}
+                  done:^(NSDictionary *result, NSString *error) {
+                    [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : group}];
+                    NSDictionary *value = result[@"result"][@"value"];
+                    if (![value isKindOfClass:NSDictionary.class])
+                      return;
+                    [self keepElement:value picture:YES];
+                  }];
+         }];
+}
+- (void)keepElement:(NSDictionary *)value picture:(BOOL)picture {
+  NSDictionary *r = value[@"rect"], *scroll = value[@"scroll"], *view = value[@"viewport"];
+  double x = MAX([r[@"x"] doubleValue], 0), y = MAX([r[@"y"] doubleValue], 0);
+  double right = MIN([r[@"x"] doubleValue] + [r[@"width"] doubleValue], [view[@"width"] doubleValue]);
+  double bottom = MIN([r[@"y"] doubleValue] + [r[@"height"] doubleValue], [view[@"height"] doubleValue]);
+  NSMutableDictionary *entry = value.mutableCopy;
+  entry[@"note"] = @"";
+  entry[@"picture"] = @"";
+  static int counter;
+  entry[@"number"] = @(++counter);
+  void (^keep)(void) = ^{
+    if (self.elements.count < 32)
+      [self.elements addObject:entry];
+    notifyWindow(self.number, PageElements);
+  };
+  if (!picture || right - x < 2 || bottom - y < 2) {
+    keep();
+    return;
+  }
+  double side = MAX(right - x, bottom - y);
+  double scale = side > 1600 ? 1600 / side : 1;
+  NSDictionary *clip = @{
+    @"x" : @(x + [scroll[@"x"] doubleValue]),
+    @"y" : @(y + [scroll[@"y"] doubleValue]),
+    @"width" : @(right - x),
+    @"height" : @(bottom - y),
+    @"scale" : @(scale)
+  };
+  [self ask:@"Page.captureScreenshot"
+       params:@{@"format" : @"png", @"clip" : clip}
+         done:^(NSDictionary *shot, NSString *error) {
+           NSData *png = [shot[@"data"] isKindOfClass:NSString.class]
+               ? [[NSData alloc] initWithBase64EncodedString:shot[@"data"] options:0] : nil;
+           if (png.length && png.length <= 4 * 1024 * 1024) {
+             NSString *path = [elementFolder() stringByAppendingPathComponent:
+                 [NSString stringWithFormat:@"element-%d-%@.png", self.number, entry[@"number"]]];
+             if ([NSFileManager.defaultManager createFileAtPath:path
+                                                       contents:png
+                                                     attributes:@{NSFilePosixPermissions : @0600}])
+               entry[@"picture"] = path;
+           }
+           keep();
+         }];
+}
+- (void)clearElements {
+  [self.elements removeAllObjects];
+  notifyWindow(self.number, PageElements);
+}
+- (void)addError:(NSString *)kind text:(NSString *)text where:(NSString *)where {
+  if (!self.errors)
+    self.errors = [NSMutableArray array];
+  if (self.errors.count >= 50)
+    [self.errors removeObjectAtIndex:0];
+  [self.errors addObject:@{@"kind" : kind, @"text" : shortText(text), @"where" : shortText(where ?: @"")}];
+  self.errorCount++;
+  tellState(self);
+}
+- (void)loadStarted {
+  BOOL changed = self.errorCount || self.sounding.count;
+  [self.errors removeAllObjects];
+  self.errorCount = 0;
+  [self.sounding removeAllObjects];
+  if (changed)
+    tellState(self);
+}
+- (NSDictionary *)state {
+  BOOL sound = NO;
+  for (NSNumber *on in self.sounding.allValues)
+    sound |= on.boolValue;
+  return @{
+    @"profile" : self.profile ?: @"default",
+    @"muted" : @(host && host->is_audio_muted(host)),
+    @"sound" : @(sound),
+    @"errors" : @(self.errorCount),
+    @"elements" : @(self.elements.count),
+    @"pointing" : @(self.pickingMany)
+  };
 }
 - (void)pickElement {
   if (self.picking) {
@@ -199,6 +452,13 @@ static NSString *shortText(NSString *s) {
 - (void)startObserving {
   [self send:@"Runtime.enable" params:@{}];
   [self send:@"Network.enable" params:@{}];
+  self.sounding = [NSMutableDictionary dictionary];
+  self.elements = [NSMutableArray array];
+  self.errors = [NSMutableArray array];
+  [self inspection:@"Log.enable" params:@{}];
+  [self inspection:@"Runtime.addBinding" params:@{@"name" : @"__moonshipSound"}];
+  [self inspection:@"Page.addScriptToEvaluateOnNewDocument"
+            params:@{@"source" : soundScript, @"runImmediately" : @YES}];
 }
 - (void)call:(NSString *)method params:(NSDictionary *)params done:(Completion)completion {
   if (!self.response || !host)
@@ -222,6 +482,55 @@ static NSString *shortText(NSString *s) {
   });
 }
 - (void)observe:(NSString *)event info:(NSDictionary *)info {
+  if ([event hasPrefix:@"Overlay."] && self.pickingMany) {
+    if (!self.picking)
+      return;
+    if ([event isEqual:@"Overlay.inspectNodeRequested"] &&
+        [info[@"backendNodeId"] isKindOfClass:NSNumber.class]) {
+      NSNumber *node = info[@"backendNodeId"];
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self keepElement:node];
+        // On to the next, as long as pointing lasts.
+        if (self.picking)
+          [self armPicking];
+      });
+    } else
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [self stopPicking];
+      });
+    return;
+  }
+  if ([event isEqual:@"Runtime.bindingCalled"]) {
+    if (![info[@"name"] isEqual:@"__moonshipSound"] || ![info[@"executionContextId"] isKindOfClass:NSNumber.class])
+      return;
+    BOOL on = [info[@"payload"] isEqual:@"1"];
+    if ([self.sounding[info[@"executionContextId"]] boolValue] != on) {
+      self.sounding[info[@"executionContextId"]] = @(on);
+      tellState(self);
+    }
+    return;
+  }
+  if ([event isEqual:@"Runtime.executionContextDestroyed"] || [event isEqual:@"Runtime.executionContextsCleared"]) {
+    NSNumber *gone = info[@"executionContextId"];
+    BOOL was = [event hasSuffix:@"Cleared"] ? self.sounding.count > 0 : [self.sounding[gone] boolValue];
+    if ([event hasSuffix:@"Cleared"])
+      [self.sounding removeAllObjects];
+    else if ([gone isKindOfClass:NSNumber.class])
+      [self.sounding removeObjectForKey:gone];
+    if (was)
+      tellState(self);
+    return;
+  }
+  if ([event isEqual:@"Log.entryAdded"]) {
+    NSDictionary *entry = info[@"entry"];
+    if ([entry isKindOfClass:NSDictionary.class] && [entry[@"level"] isEqual:@"error"]) {
+      NSString *where = [entry[@"url"] isKindOfClass:NSString.class] ? entry[@"url"] : @"";
+      [self addError:[entry[@"source"] isKindOfClass:NSString.class] ? entry[@"source"] : @"other"
+                text:[entry[@"text"] isKindOfClass:NSString.class] ? entry[@"text"] : @""
+               where:where];
+    }
+    return;
+  }
   if ([event hasPrefix:@"Overlay."]) {
     if (!self.picking)
       return;
@@ -243,12 +552,18 @@ static NSString *shortText(NSString *s) {
       @"type" : info[@"type"] ?: @"log",
       @"text" : shortText([args componentsJoinedByString:@" "])
     });
+    if ([info[@"type"] isEqual:@"error"] || [info[@"type"] isEqual:@"assert"])
+      [self addError:@"console" text:[args componentsJoinedByString:@" "] where:sourceOf(info[@"stackTrace"])];
   } else if ([event isEqual:@"Runtime.exceptionThrown"]) {
     NSDictionary *detail = info[@"exceptionDetails"];
     append(self.console, @{
       @"type" : @"exception",
       @"text" : shortText(detail[@"exception"][@"description"] ?: detail[@"text"])
     });
+    NSString *where = [detail[@"url"] isKindOfClass:NSString.class] && [detail[@"url"] length]
+        ? [NSString stringWithFormat:@"%@:%d", detail[@"url"], [detail[@"lineNumber"] intValue] + 1]
+        : sourceOf(detail[@"stackTrace"]);
+    [self addError:@"exception" text:detail[@"exception"][@"description"] ?: detail[@"text"] where:where];
   } else if ([event isEqual:@"Network.responseReceived"]) {
     NSDictionary *res = info[@"response"];
     NSURLComponents *url = [NSURLComponents componentsWithString:res[@"url"] ?: @""];

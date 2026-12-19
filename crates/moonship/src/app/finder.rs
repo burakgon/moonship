@@ -763,6 +763,10 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::BrowserProfiles => "browser chromium cookies sign in accounts separate profil çerez oturum",
+        Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
+        Command::PrivateBrowser => "incognito private browser page window gizli",
+        Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         _ => "",
     }
 }

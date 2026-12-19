@@ -50,6 +50,7 @@ impl Viewer {
             Some(url) => format!("open {from} {url}"),
             None => format!("new {from}"),
         };
+        self.sync_browser_profiles(view);
         let number = self.browser(view, &words)?.trim().parse::<u32>().map_err(|_| String::from("The browser did not open the page."))?;
         self.place_page(view, number, opener, opening);
         Ok(number)
@@ -63,7 +64,7 @@ impl Viewer {
         let _ = self.browser(view, &format!("color {r} {g} {b} {mode}"));
     }
 
-    fn place_page(&mut self, view: View, number: u32, opener: u32, opening: Opening) {
+    pub(super) fn place_page(&mut self, view: View, number: u32, opener: u32, opening: Opening) {
         self.paint_pages(view);
         let Some(bar) = &mut self.bar else { return };
         let (key, front) = bar.open_page(number, opener, opening);
@@ -72,6 +73,7 @@ impl Viewer {
         {
             bar.browsers.set_title(number, &title);
         }
+        self.ask_page_state(view, number);
         if front {
             self.look_at(view, key);
         } else {
@@ -82,6 +84,9 @@ impl Viewer {
 
     /// What the browser told of a page.
     pub(super) fn page_told(&mut self, view: View, number: u32, what: u32) {
+        if self.browser_news(view, number, what) {
+            return;
+        }
         let Some(bar) = &self.bar else { return };
         let key = bar.browsers.key(number);
         match what {
@@ -228,7 +233,11 @@ impl Viewer {
             menu.add("Open in Default Browser", Offer::Page(page, "external"));
         }
         menu.rule();
-        menu.add(if holds("picking") { "Stop Pointing" } else { "Point at an Element" }, Offer::Page(page, "pick"));
+        // Where elements are pointed at one after another, that takes the
+        // place of one alone.
+        if !self.browser_can(view, "elements") {
+            menu.add(if holds("picking") { "Stop Pointing" } else { "Point at an Element" }, Offer::Page(page, "pick"));
+        }
         if !holds("busy") {
             menu.command("Mark Up Screenshot…", Offer::Page(page, "annotate"), "m", SHIFTED);
         }
@@ -249,6 +258,8 @@ impl Viewer {
         menu.choose("Phone Size", size == "phone", Offer::Page(page, "phone"));
         menu.choose("Tablet Size", size == "tablet", Offer::Page(page, "tablet"));
         menu.command("Developer Tools", Offer::Page(page, "tools"), "i", COMMAND | modifiers::OPTION);
+        menu.rule();
+        self.browser_page_items(view, &mut menu, page, key);
         menu.rule();
         self.place_items(&mut menu, key);
         let under = self.bar.as_ref().and_then(|bar| bar.button_rect(Button::PageMenu(key)));
@@ -271,6 +282,7 @@ impl Viewer {
         let mut menu = Menu::new();
         let Some(page) = self.bar.as_ref().and_then(|bar| bar.browsers.page(key)) else { return menu };
         menu.add("Reload", Offer::Page(page, "reload"));
+        self.browser_tab_items(&mut menu, page, key);
         menu.add("Copy Address", Offer::Page(page, "copy"));
         menu.add("Open in Default Browser", Offer::Page(page, "external"));
         menu.rule();

@@ -6,6 +6,7 @@ pub(super) mod documents;
 pub(super) mod list;
 pub(super) mod panel;
 mod tabs;
+mod page_marks;
 
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -79,6 +80,10 @@ pub enum Button {
     Form(bool),
     NewWorkspace,
     OpenFolder,
+    /// A page's sound: pressed, it is muted or plays again.
+    PageSound(u32),
+    /// A page's errors since it loaded: pressed, they are shown.
+    PageErrors(u32),
 }
 
 impl Button {
@@ -96,6 +101,8 @@ impl Button {
             Button::Panel | Button::Section(_) => Icon::Panel,
             Button::Close(_) => Icon::Close,
             Button::OpenFolder => Icon::Folder,
+            Button::PageSound(_) => Icon::Speaker,
+            Button::PageErrors(_) => Icon::Warn,
         }
     }
 
@@ -114,6 +121,8 @@ impl Button {
             Button::Form(false) => "show-terminal".into(),
             Button::NewWorkspace => "start-workspace".into(),
             Button::OpenFolder => "start-folder".into(),
+            Button::PageSound(id) => format!("{id}.page-sound"),
+            Button::PageErrors(id) => format!("{id}.page-errors"),
         }
     }
 
@@ -138,6 +147,8 @@ impl Button {
             Button::Form(false) => "Show the agent in its terminal (⌥⌘T)",
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
+            Button::PageSound(_) => "Mute this page, or let it play sound again",
+            Button::PageErrors(_) => "Errors on this page since it loaded: press to see them",
         }
     }
 }
@@ -764,6 +775,7 @@ impl Bar {
         }
         found(&self.tabs.actions)
             .or_else(|| found(&self.sections()))
+            .or_else(|| self.page_mark_at(x, y))
             .or_else(|| self.tab_close_at(x, y))
             .or_else(|| found(&self.empty_buttons()))
             .or_else(|| self.shown.iter().find_map(|shown| self.pane_close(shown).filter(|r| r.contains(x, y)).map(|_| Button::Close(shown.id))))
@@ -2118,7 +2130,7 @@ impl Bar {
             p.fill(dot, 4., tint(theme.chrome.status[4], 255));
         } else if !self.browsers.agents(key).is_empty() {
             p.sized(r, Icon::Agent, points - 1., theme.accent());
-        } else {
+        } else if !self.page_profile_mark(key, r, points, theme, p.marks) {
             p.sized(r, Icon::Browser, points, theme.chrome.secondary);
         }
     }
@@ -2162,7 +2174,7 @@ impl Bar {
         self.page_icon(key, Rect { x: line.x + self.px(12.), width: self.px(13.), ..line }, 13., theme, marks);
         let front = self.selection() == Some(key);
         let x = line.x + self.px(32.);
-        let end = more.x - self.px(6.);
+        let end = self.draw_page_marks(key, line, more.x - self.px(4.), theme, marks).min(more.x - self.px(6.));
         let ink = if front { theme.chrome.label } else { theme.chrome.secondary };
         let mut p = Paint { marks, scale: self.scale };
         let title = self.name(key);
@@ -2295,6 +2307,7 @@ impl Bar {
         if let Some(page) = self.browsers.active {
             let _ = writeln!(text, "browser-focus {page}");
         }
+        self.describe_page_marks(&mut text);
         for key in self.browsers.keys() {
             let (page, dock) = (self.browsers.page(key).unwrap_or_default(), self.browsers.dock_of(key));
             let place = match dock {

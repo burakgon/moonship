@@ -105,6 +105,7 @@ impl Viewer {
             Outcome::Menu(part, under) => self.settings_menu(view, part, under),
             Outcome::Agents => self.ask_about_agents(view),
             Outcome::Profiles => self.open_agents_card(view),
+            Outcome::Browser => self.open_browser_page(view, None, false),
             Outcome::File => self.open_settings_file(view),
         }
         true

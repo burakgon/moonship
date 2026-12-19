@@ -79,6 +79,12 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// A page that plays sound, and one muted: a speaker, with its waves or
+    /// a cross.
+    Speaker,
+    Muted,
+    /// A page that keeps nothing: a hat over glasses.
+    Private,
 }
 
 impl Icon {
@@ -415,6 +421,21 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Speaker | Icon::Muted => {
+            let body = Part { form: Form::Fill(vec![vec![(1.8, 6.0), (4.4, 6.0), (7.8, 3.0), (7.8, 13.0), (4.4, 10.0), (1.8, 10.0)]]), ink: 1.0 };
+            if icon == Icon::Muted {
+                vec![body, line([(10.2, 6.0), (14.2, 10.0)]), line([(14.2, 6.0), (10.2, 10.0)])]
+            } else {
+                vec![body, stroke(arc((8.4, 8.0), 2.6, -0.11, 0.11)), stroke(arc((8.4, 8.0), 5.2, -0.13, 0.13))]
+            }
+        }
+        Icon::Private => vec![
+            Part { form: Form::Fill(vec![vec![(4.6, 3.0), (11.4, 3.0), (12.4, 7.0), (3.6, 7.0)]]), ink: 1.0 },
+            line([(1.6, 7.6), (14.4, 7.6)]),
+            ring((5.0, 11.3), 2.1),
+            ring((11.0, 11.3), 2.1),
+            line([(7.1, 11.0), (8.9, 11.0)]),
+        ],
     }
 }
 
@@ -422,7 +443,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 50] = [
+    const ALL: [Icon; 53] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -473,6 +494,9 @@ mod tests {
         Icon::Chat,
         Icon::Cup,
         Icon::Eye,
+        Icon::Speaker,
+        Icon::Muted,
+        Icon::Private,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

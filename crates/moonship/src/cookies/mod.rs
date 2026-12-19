@@ -100,11 +100,6 @@ impl Cookie {
         Some(self)
     }
 
-    /// The site it is for.
-    pub fn site(&self) -> String {
-        site(&self.host)
-    }
-
     /// The address Chromium is given it for.
     pub fn url(&self) -> String {
         let scheme = if self.secure { "https" } else { "http" };

@@ -9,6 +9,8 @@
 #include "include/capi/views/cef_window_delegate_capi.h"
 #include "include/capi/views/cef_box_layout_capi.h"
 #include "include/capi/cef_request_context_capi.h"
+#include "include/capi/cef_load_handler_capi.h"
+#include "include/capi/cef_download_handler_capi.h"
 #include <Carbon/Carbon.h>
 #include <dlfcn.h>
 #include <stdatomic.h>
@@ -44,7 +46,7 @@ BOOL browserFirstMouse(NSTimeInterval timestamp) {
 BOOL browserTesting(void) { return testing; }
 static int nextNumber;
 // Addresses of pages closed lately, the last first to come back.
-static NSMutableArray<NSString *> *closed;
+static NSMutableArray<NSDictionary *> *closed;
 static int liveWindows;
 static void *library;
 
@@ -85,6 +87,8 @@ HANDLER(cef_command_handler_t, commands);
 HANDLER(cef_dev_tools_message_observer_t, observer);
 HANDLER(cef_window_delegate_t, windows);
 HANDLER(cef_browser_view_delegate_t, views);
+HANDLER(cef_load_handler_t, loads);
+HANDLER(cef_download_handler_t, downloads);
 static _Atomic int *refs(cef_base_ref_counted_t *b) { return (_Atomic int *)((char *)b + b->size); }
 static void add(cef_base_ref_counted_t *b) { atomic_fetch_add(refs(b), 1); }
 static int drop(cef_base_ref_counted_t *b) { return atomic_fetch_sub(refs(b), 1) == 1; }
@@ -106,6 +110,8 @@ static cef_life_span_handler_t *getLife(cef_client_t *c) { RETURN_HANDLER(life);
 static cef_display_handler_t *getDisplay(cef_client_t *c) { RETURN_HANDLER(display); }
 static cef_command_handler_t *getCommands(cef_client_t *c) { RETURN_HANDLER(commands); }
 static cef_request_handler_t *getNavigation(cef_client_t *c) { RETURN_HANDLER(navigation); }
+static cef_load_handler_t *getLoads(cef_client_t *c) { RETURN_HANDLER(loads); }
+static cef_download_handler_t *getDownloads(cef_client_t *c) { RETURN_HANDLER(downloads); }
 
 static cef_string_t string(NSString *s) {
   size_t n = s.length;
@@ -146,8 +152,10 @@ static void fitBrowser(void);
 static void checkTermination(void);
 static void assistPump(void);
 static void finishBrowserInput(void);
-static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString **error);
-static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *origin, BOOL popup);
+static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString *profile,
+                     NSString **error);
+static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *origin,
+                        NSString *profile, BOOL popup);
 
 static void chromeCommand(Page *page, const char *name) {
   if (!page || !page->host)
@@ -579,17 +587,20 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
   releaseCEF(browser);
   if (!page)
     return;
-  if (!quitting && page.address.length <= 8192 && webURL(page.address)) {
+  // A private page leaves nothing behind, not even its address.
+  if (!quitting && page.address.length <= 8192 && webURL(page.address) &&
+      ![page.profile isEqual:@"private"]) {
     if (!closed)
       closed = [NSMutableArray array];
     if (closed.count >= 10)
       [closed removeObjectAtIndex:0];
-    [closed addObject:page.address];
+    [closed addObject:@{@"address" : page.address, @"profile" : page.profile ?: @"default"}];
   }
   [page.capture revoke];
   detach(page);
   [page cancel:@"The page closed"];
   [pages removeObject:page];
+  pageGone(page);
   [frames removeObjectForKey:@(page.number)];
   if (selected == page)
     selected = nil;
@@ -628,6 +639,15 @@ static void addressChanged(cef_display_handler_t *self, cef_browser_t *browser, 
     // A page without a title goes by its address.
     tell(page, PageTitle);
   }
+  releaseCEF(frame);
+  releaseCEF(browser);
+}
+
+// A page that loads anew starts with no errors and no sound.
+static void loadStarted(cef_load_handler_t *self, cef_browser_t *browser, cef_frame_t *frame,
+                        cef_transition_type_t transition) {
+  if (frame->is_main(frame))
+    [pageFor(browser) loadStarted];
   releaseCEF(frame);
   releaseCEF(browser);
 }
@@ -682,6 +702,13 @@ static void methodResult(cef_dev_tools_message_observer_t *self, cef_browser_t *
     });
     return;
   }
+  if (serial > 1100000000 && serial < 1200000000) {
+    NSDictionary *value = length <= 32 * 1024 * 1024 ? dictionary(bytes, length) : nil;
+    [page answered:serial
+            result:success ? value : nil
+             error:success && value ? nil : value[@"message"] ?: @"Chromium command failed"];
+    return;
+  }
   if (!page.pending || serial != page.serial)
     return;
   if (length > 32 * 1024 * 1024) {
@@ -706,7 +733,10 @@ static void devToolsEvent(cef_dev_tools_message_observer_t *self, cef_browser_t 
   if (![event isEqual:@"Overlay.inspectNodeRequested"] &&
       ![event isEqual:@"Overlay.inspectModeCanceled"] &&
       ![event isEqual:@"Runtime.consoleAPICalled"] && ![event isEqual:@"Runtime.exceptionThrown"] &&
-      ![event isEqual:@"Network.responseReceived"] && ![event isEqual:@"Network.loadingFailed"])
+      ![event isEqual:@"Network.responseReceived"] && ![event isEqual:@"Network.loadingFailed"] &&
+      ![event isEqual:@"Runtime.bindingCalled"] &&
+      ![event isEqual:@"Runtime.executionContextDestroyed"] &&
+      ![event isEqual:@"Runtime.executionContextsCleared"] && ![event isEqual:@"Log.entryAdded"])
     return;
   NSDictionary *info = dictionary(bytes, length);
   if (info)
@@ -735,7 +765,7 @@ static int popupCreated(cef_browser_view_delegate_t *self, cef_browser_view_t *s
   }
   // A tab right after the page it came from: the window decides.
   NSString *origin = [NSString stringWithFormat:@"page %d", opener.number];
-  return attachView(popup, opener.opener, origin, YES) != nil;
+  return attachView(popup, opener.opener, origin, opener.profile, YES) != nil;
 }
 
 // The Chrome app menu can create a separate BrowserNativeWidgetWindow.
@@ -796,7 +826,7 @@ static int chromeMenu(cef_command_handler_t *self, cef_browser_t *browser, int c
       return;
     NSString *error = nil;
     NSString *origin = [NSString stringWithFormat:@"page %d", source.number];
-    if (!newPage(source.opener, url, origin, &error))
+    if (!newPage(source.opener, url, origin, source.profile, &error))
       browserNotice(source, error);
   });
   return 1;
@@ -831,6 +861,9 @@ static NSString *startChromium(void) {
   LOAD(cef_window_create_top_level);
   LOAD(cef_string_userfree_utf16_free);
 #undef LOAD
+  NSString *missing = loadProfileFunctions(library);
+  if (missing)
+    return missing;
 
   INIT(application);
   INIT(pump);
@@ -842,6 +875,8 @@ static NSString *startChromium(void) {
   INIT(display);
   INIT(navigation);
   INIT(commands);
+  INIT(loads);
+  INIT(downloads);
   installMenuCommands();
   client.value.get_command_handler = getCommands;
   commands.value.on_chrome_command = chromeMenu;
@@ -854,6 +889,10 @@ static NSString *startChromium(void) {
   client.value.get_life_span_handler = getLife;
   client.value.get_display_handler = getDisplay;
   client.value.get_request_handler = getNavigation;
+  client.value.get_load_handler = getLoads;
+  client.value.get_download_handler = getDownloads;
+  loads.value.on_load_start = loadStarted;
+  downloads.value.on_before_download = askWhereToSave;
   life.value.on_before_close = beforeClose;
   display.value.on_title_change = titleChanged;
   display.value.on_address_change = addressChanged;
@@ -879,23 +918,21 @@ static NSString *startChromium(void) {
                   NULL};
   // Both test modes use a private profile and Chromium's test keychain.
   cef_main_args_t argv = {isolatedProfile ? 6 : 4, args};
-  NSString *home = NSProcessInfo.processInfo.environment[@"HOME"];
-  if (!home.isAbsolutePath)
-    return @"Missing home directory";
-  NSString *root = [home stringByAppendingPathComponent:
-                             @"Library/Application Support/com.bgnresearch.moonship/Chromium"];
-  if (isolatedProfile) {
-    NSString *runtime = NSProcessInfo.processInfo.environment[@"MOONSHIP_RUNTIME_DIR"];
-    if (!runtime.isAbsolutePath)
-      return @"Tests require a private runtime directory";
-    root = [runtime stringByAppendingPathComponent:@"Chromium"];
-  }
+  NSString *error = nil;
+  NSString *root = chromiumRoot(&error);
+  if (!root)
+    return error;
+  forgetFolders();
   cef_settings_t options = {.size = sizeof(options),
                             .external_message_pump = 1,
                             .log_severity = LOGSEVERITY_WARNING,
                             .background_color = 0xffffffff};
   options.root_cache_path = string(root);
-  options.cache_path = string([root stringByAppendingPathComponent:@"Default"]);
+  // Each profile has a context of its own, the Default one too, in its
+  // own folder: the global one has no pages, so that clearing Default's
+  // data can give it a fresh folder as any other's.
+  options.cache_path = string([root stringByAppendingPathComponent:@"Global"]);
+  options.persist_session_cookies = 1;
   options.keychain_service_name = string(@"Moonship Chromium Safe Storage");
   options.keychain_account_name = string(@"Moonship Chromium");
   options.browser_subprocess_path = string([frameworks
@@ -914,6 +951,12 @@ static void tell(Page *page, PageNews news) {
   if (!quitting && terminal && page.number)
     notifyPane((__bridge void *)terminal, page.number, news);
 }
+void notifyWindow(unsigned number, PageNews news) {
+  if (!quitting && terminal)
+    notifyPane((__bridge void *)terminal, number, news);
+}
+NSArray<Page *> *openPages(void) { return pages ?: @[]; }
+BOOL browserIsolated(void) { return isolatedProfile; }
 static Page *numbered(NSString *number) {
   for (Page *p in pages)
     if (p.number == number.intValue)
@@ -1118,7 +1161,7 @@ static void observePage(Page *page) {
   if (!host)
     return;
   selected = self;
-  if ([@[ @"annotate", @"record", @"review", @"pick", @"tools" ] containsObject:op] && !testing &&
+  if ([@[ @"annotate", @"record", @"review", @"pick", @"pick-many", @"tools", @"find" ] containsObject:op] && !testing &&
       !self.nativeWindow.keyWindow && self.nativeWindow.parentWindow &&
       !terminal.window.attachedSheet)
     [self.nativeWindow makeKeyWindow];
@@ -1133,6 +1176,17 @@ static void observePage(Page *page) {
     browser->go_forward(browser);
   else if ([op isEqual:@"reload"])
     browser->reload(browser);
+  else if ([op isEqual:@"reload-fresh"])
+    browser->reload_ignore_cache(browser);
+  else if ([op isEqual:@"mute"] || [op isEqual:@"unmute"]) {
+    host->set_audio_muted(host, [op isEqual:@"mute"]);
+    tellState(self);
+  } else if ([op isEqual:@"find"])
+    chromeCommand(self, "IDC_FIND");
+  else if ([op isEqual:@"pick-many"])
+    [self pickElements];
+  else if ([op isEqual:@"elements-clear"])
+    [self clearElements];
   else if ([op isEqual:@"close"])
     [self requestClose];
   else if ([op isEqual:@"tools"])
@@ -1165,7 +1219,8 @@ static void observePage(Page *page) {
 
 // Consumes the reference to the BrowserView. Each Chrome-style view has
 // its own CEF window. Only the pages the window shows are attached to it.
-static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *origin, BOOL popup) {
+static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *origin,
+                        NSString *profile, BOOL popup) {
   retainCEF(&windows.value);
   cef_window_t *window = fn_cef_window_create_top_level(&windows.value);
   if (!window) {
@@ -1212,6 +1267,7 @@ static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *ori
   page.number = ++nextNumber;
   page.opener = opener;
   page.origin = origin ?: @"";
+  page.profile = profile ?: @"default";
   page.size = @"fit";
   // A page opened behind is nobody's current until it is shown.
   page.shown = [page.origin hasPrefix:@"agent-background"] ? 0 : ++shows;
@@ -1228,7 +1284,8 @@ static Page *attachView(cef_browser_view_t *view, unsigned opener, NSString *ori
   return page;
 }
 
-static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString **error) {
+static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString *profile,
+                     NSString **error) {
   if (quitting) {
     *error = @"Moonship is closing";
     return nil;
@@ -1240,14 +1297,20 @@ static Page *newPage(unsigned opener, NSString *url, NSString *origin, NSString 
   *error = startChromium();
   if (*error)
     return nil;
+  // The reference contextFor gives goes to Chromium with the call.
+  cef_request_context_t *context = contextFor(profile);
+  if (!context) {
+    *error = @"The page's browser profile could not be opened";
+    return nil;
+  }
   cef_browser_settings_t settings = {.size = sizeof(settings)};
   cef_string_t address = string(url);
   retainCEF(&client.value);
   retainCEF(&views.value);
   cef_browser_view_t *view =
-      fn_cef_browser_view_create(&client.value, &address, &settings, NULL, NULL, &views.value);
+      fn_cef_browser_view_create(&client.value, &address, &settings, NULL, context, &views.value);
   free(address.str);
-  Page *page = view ? attachView(view, opener, origin, NO) : nil;
+  Page *page = view ? attachView(view, opener, origin, profile, NO) : nil;
   if (page && !page.address.length)
     page.address = url;
   if (!page)
@@ -1393,26 +1456,50 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
       if (!p->host)
         continue;
       BOOL shown = p.nativeWindow.parentWindow != nil;
+      NSString *profile = @"Default";
+      for (NSDictionary *row in profileRows())
+        if ([row[@"id"] isEqual:p.profile])
+          profile = row[@"name"];
       [rows addObject:@{
         @"page" : @(p.number), @"terminal" : @(p.opener), @"title" : p.title ?: @"",
         @"url" : p.address ?: @"", @"feedback" : @(p.capture.feedback != nil),
         @"recording" : @(p.capture.recording), @"selected" : @(shown),
-        @"current" : @(p == active), @"visible" : @(shown)
+        @"current" : @(p == active), @"visible" : @(shown), @"profile" : profile
       }];
     }
     reply(jsonData(rows), nil);
     return;
   }
-  BOOL background = args.count == 3 && [args[1] isEqual:@"--background"];
-  if ([cmd isEqual:@"open"] && (args.count == 2 || background)) {
+  if ([cmd isEqual:@"profiles"] && args.count == 1) {
+    reply(jsonData(profileRows()), nil);
+    return;
+  }
+  // open [--background] [--profile NAME] URL, the options in any order.
+  BOOL background = NO, opening = [cmd isEqual:@"open"] && args.count >= 2;
+  NSString *asked = nil;
+  for (NSUInteger i = 1; opening && i + 1 < args.count; i++) {
+    if ([args[i] isEqual:@"--background"] && !background)
+      background = YES;
+    else if ([args[i] isEqual:@"--profile"] && !asked && i + 2 < args.count)
+      asked = args[++i];
+    else
+      opening = NO;
+  }
+  if (opening) {
     if (!webURL(args.lastObject)) {
       reply(nil, @"Expected an HTTP or HTTPS URL");
       return;
     }
     // Beside the agent's own Terminal, or a tab behind: never the keys.
+    // In the profile asked for, else its project's, else the default.
     NSString *error = nil;
+    NSString *profile = profileFor(caller, asked, &error);
+    if (!profile) {
+      reply(nil, error);
+      return;
+    }
     NSString *origin = [NSString stringWithFormat:background ? @"agent-background %u" : @"agent %u", caller];
-    Page *p = newPage(caller, args.lastObject, origin, &error);
+    Page *p = newPage(caller, args.lastObject, origin, profile, &error);
     if (!p) {
       reply(nil, error);
       return;
@@ -1512,6 +1599,7 @@ void moonship_browser_submit_v1(unsigned owner, const void *input, size_t length
 }
 
 static NSString *actionResult;
+static NSString *profileNext;
 const char *moonship_browser_action_v2(void *raw, const char *action,
                                        void (*callback)(void *, unsigned, unsigned)) {
   if (!strcmp(action, "install")) {
@@ -1619,6 +1707,74 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     agentNames = names.copy;
     return "ok";
   }
+  // What this adapter can do, for the window to offer.
+  if ([op isEqual:@"features"])
+    return "profiles import elements sound errors downloads find";
+  if ([op isEqual:@"profiles"]) {
+    NSData *json = [[request substringFromIndex:op.length] dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *list = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    setProfiles(list);
+    // The folders still to remove: they go when Chromium next starts.
+    NSString *error = nil;
+    NSString *root = chromiumRoot(&error);
+    NSMutableArray *left = [NSMutableArray array];
+    NSArray *gone = [list isKindOfClass:NSDictionary.class] && [list[@"gone"] isKindOfClass:NSArray.class] ? list[@"gone"] : @[];
+    for (NSString *folder in gone)
+      if ([folder isKindOfClass:NSString.class] && root &&
+          [NSFileManager.defaultManager fileExistsAtPath:[root stringByAppendingPathComponent:folder]])
+        [left addObject:folder];
+    actionResult = [left componentsJoinedByString:@"\n"];
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"state"] && page) {
+    actionResult = [[NSString alloc] initWithData:jsonData(page.state) encoding:NSUTF8StringEncoding];
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"errors"] && page) {
+    actionResult = [[NSString alloc] initWithData:jsonData(page.errors ?: @[]) encoding:NSUTF8StringEncoding];
+    return actionResult.UTF8String;
+  }
+  if ([op isEqual:@"elements"] && page) {
+    actionResult = [[NSString alloc] initWithData:jsonData(page.elements ?: @[]) encoding:NSUTF8StringEncoding];
+    return actionResult.UTF8String;
+  }
+  // A note on an element: "note PAGE NUMBER words".
+  if ([op isEqual:@"note"] && page && tokens.count >= 3) {
+    NSUInteger skip = op.length + [tokens[1] length] + [tokens[2] length] + 3;
+    NSString *words = request.length > skip ? [request substringFromIndex:skip] : @"";
+    for (NSUInteger i = 0; i < page.elements.count; i++)
+      if ([page.elements[i][@"number"] intValue] == [tokens[2] intValue]) {
+        NSMutableDictionary *entry = page.elements[i].mutableCopy;
+        entry[@"note"] = [words substringToIndex:MIN(words.length, 2000)];
+        page.elements[i] = entry;
+      }
+    return "ok";
+  }
+  if ([op isEqual:@"forget-element"] && page && tokens.count == 3) {
+    NSIndexSet *at = [page.elements indexesOfObjectsPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
+      return [e[@"number"] intValue] == [tokens[2] intValue];
+    }];
+    [page.elements removeObjectsAtIndexes:at];
+    notifyWindow(page.number, PageElements);
+    return "ok";
+  }
+  // Cookies brought from another browser into a profile.
+  if ([op isEqual:@"cookies"]) {
+    NSString *error = startChromium();
+    if (error) {
+      actionResult = error;
+      return NULL;
+    }
+    NSData *json = [[request substringFromIndex:op.length] dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *asked = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    NSString *profile = [asked isKindOfClass:NSDictionary.class] && [asked[@"profile"] isKindOfClass:NSString.class] ? asked[@"profile"] : @"default";
+    importCookies(profile, json);
+    return "ok";
+  }
+  if ([op isEqual:@"cookies-result"]) {
+    actionResult = importResult();
+    return actionResult.UTF8String;
+  }
   if ([op isEqual:@"focus-terminal"]) {
     focusTerminal();
     return "ok";
@@ -1670,20 +1826,51 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     [page perform:tokens[2]];
     return "ok";
   }
-  // A page opened from a Terminal: its number.
+  // A page again in another profile, at its address and from its opener:
+  // "move PAGE PROFILE" answers the new page's number, and the old one
+  // closes. A cleared profile's pages come back so, signed out.
+  if ([op isEqual:@"move"] && page && tokens.count == 3) {
+    NSString *profile = profileNamed(tokens[2]);
+    NSString *error = nil;
+    NSString *url = page.address.length ? page.address : @"about:blank";
+    Page *p = profile ? newPage(page.opener, url, @"", profile, &error) : nil;
+    if (!p)
+      return NULL;
+    [page requestClose];
+    actionResult = @(p.number).stringValue;
+    return actionResult.UTF8String;
+  }
+  // A page opened from a Terminal: its number. "open-in PROFILE FROM URL"
+  // and "new-in PROFILE FROM" open it in a profile; else it is the one of
+  // the Terminal's project, or the default.
+  if ([op isEqual:@"open-in"] || [op isEqual:@"new-in"]) {
+    if (tokens.count < 3)
+      return NULL;
+    NSString *profile = tokens[1];
+    NSUInteger skip = op.length + profile.length + 2;
+    request = [([op isEqual:@"open-in"] ? @"open " : @"new ") stringByAppendingString:[request substringFromIndex:skip]];
+    tokens = [request componentsSeparatedByString:@" "];
+    op = tokens.firstObject;
+    profileNext = profileNamed(profile);
+    if (!profileNext)
+      return NULL;
+  }
   if ([op isEqual:@"open"] || [op isEqual:@"new"] || [op isEqual:@"reopen"]) {
     unsigned opener = tokens.count > 1 ? [tokens[1] intValue] : 0;
     NSString *url = @"about:blank";
+    NSString *error = nil;
+    NSString *profile = profileNext ?: profileFor(opener, nil, &error);
+    profileNext = nil;
     if ([op isEqual:@"open"] && tokens.count > 2)
       url = [request substringFromIndex:op.length + [tokens[1] length] + 2];
     if ([op isEqual:@"reopen"]) {
       if (!closed.count)
         return NULL;
-      url = closed.lastObject;
+      url = closed.lastObject[@"address"];
+      profile = profileNamed(closed.lastObject[@"profile"]) ?: profile;
       [closed removeLastObject];
     }
-    NSString *error = nil;
-    Page *p = newPage(opener, url, @"", &error);
+    Page *p = newPage(opener, url, @"", profile, &error);
     if (!p) {
       if (!testing) {
         NSAlert *alert = [NSAlert new];

@@ -27,6 +27,8 @@ pub(super) enum Matter {
     /// there, while agents of theirs are at work: by the computer's name,
     /// the profiles' ids and the Terminal's name.
     Update { computer: String, ids: Vec<String>, label: String },
+    /// A browser profile's data to clear, or the profile to delete.
+    Browser(super::browser_more::Asked),
 }
 
 pub(super) struct Asked {
@@ -249,6 +251,7 @@ impl Viewer {
             Matter::Delete(deletion) => self.delete_now(view, deletion),
             Matter::Remove(name) => self.fleet.run(view, name, computers::Doing::Remove),
             Matter::Update { computer, ids, label } => self.update_now(view, computer, ids, label),
+            Matter::Browser(asked) => self.browser_go_on(view, asked),
         }
     }
 }

@@ -90,6 +90,9 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// What a menu of the browser's profiles, elements or a project's
+    /// pages chose.
+    Browser(super::browser_more::Do),
 }
 
 /// What a chat's menu does.
@@ -355,6 +358,7 @@ impl Viewer {
                 }
             }
             Button::PageMenu(key) => return self.page_menu(view, key),
+            Button::PageErrors(key) => return self.page_errors_menu(view, key),
             _ => return false,
         }
         let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
@@ -542,6 +546,7 @@ impl Viewer {
                 if bar.projects.ready && bar.projects.setups && ws.git {
                     menu.add("Setup Command…", Offer::Setup(workspace.clone()));
                 }
+                self.project_browser_item(&mut menu, &computer, &ws.root);
                 menu.rule();
                 // A project's own folder goes by the project's name.
                 if bar.projects.ready && bar.projects.tasks && !ws.main() {
@@ -698,6 +703,7 @@ impl Viewer {
                 }
             }
             offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
+            Offer::Browser(what) => self.browser_offer(view, what),
             Offer::Close(id) => self.close(view, id),
             Offer::CloseTab(ids) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();
