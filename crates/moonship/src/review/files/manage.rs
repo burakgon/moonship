@@ -26,7 +26,7 @@ mod trash {
         let control = std::env::args_os().any(|arg| arg == "--control");
         bin(std::env::var_os("MOONSHIP_TRASH"), control, cfg!(debug_assertions), item, crate::sys::uid(), &super::bin::temporary())
     }
-    pub fn trash(path: &Path) -> Result<PathBuf, String> {
+    pub fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
         let place = match here(path) {
             Bin::Real => return desktop::trash::trash(path),
             Bin::None => return Err("no trash for this item here".into()),
@@ -37,7 +37,7 @@ mod trash {
             let to = place.join(if n == 1 { name.to_owned() } else { format!("{name} {n}") });
             if std::fs::symlink_metadata(&to).is_err() {
                 std::fs::rename(path, &to).map_err(|e| e.to_string())?;
-                return Ok(to);
+                return Ok(Some(to));
             }
         }
         Err("full".into())
@@ -106,11 +106,11 @@ pub(super) mod trash {
     thread_local! {
         pub static PLACE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     }
-    pub fn trash(path: &Path) -> Result<PathBuf, String> {
+    pub fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
         let place = PLACE.with(|p| p.borrow().clone()).ok_or("no trash")?;
         let to = place.join(path.file_name().ok_or("no name")?);
         std::fs::rename(path, &to).map_err(|e| e.to_string())?;
-        Ok(to)
+        Ok(Some(to))
     }
     pub fn trashed(item: &Path) -> bool {
         PLACE.with(|p| p.borrow().as_deref() == item.parent())
@@ -484,7 +484,7 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
         (7, Act::Make { .. } | Act::Move { .. } | Act::Duplicate { .. } | Act::Restore { .. }) => {
             Answer::Made(r.str().filter(|p| wide(p))?)
         }
-        (8, Act::Trash { .. }) => Answer::Trashed(r.str().filter(|p| p.starts_with('/') && p.len() <= 4096)?),
+        (8, Act::Trash { .. }) => Answer::Trashed(r.str().filter(|p| p.is_empty() || p.starts_with('/') && p.len() <= 4096)?),
         (9, Act::Base { .. }) => {
             let some = r.u32()? == 1;
             let text = r.str().filter(|t| valid_text(t))?;
@@ -841,9 +841,11 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
             if document::read(&dir, base).is_err() && document::directory(&dir, base).is_err() && fs::symlink_metadata(root.join(path)).is_err() {
                 return Err(Issue::Gone);
             }
+            // Gone to the Trash, where to may not be known: then it is said
+            // without a place, and it cannot be put back from here.
             trash::trash(&root.join(path))
                 .map_err(|_| Issue::NoTrash)
-                .and_then(|place| place.to_str().map(|p| Answer::Trashed(p.to_owned())).ok_or(Issue::Access))
+                .map(|place| Answer::Trashed(place.as_deref().and_then(Path::to_str).filter(|p| p.starts_with('/') && p.len() <= 4096).unwrap_or("").to_owned()))
         }
         Act::Restore { from, to } => {
             let from = Path::new(from);

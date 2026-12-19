@@ -465,10 +465,13 @@ impl Viewer {
             }),
             (None, Op::New(_) | Op::Rename) => None,
         };
-        let undo = !done.is_empty() && work.op != Op::Undo;
-        tree.manage.told = words.map(|words| Told { words, undo: undo && first_issue.is_none(), at: Instant::now() });
+        // What went to the Trash to a place not told is in the Trash, and
+        // is put back from there.
+        let undoable: Vec<Done> = done.iter().filter(|d| !matches!(d, Done::Trashed(_, place) if place.is_empty())).cloned().collect();
+        let undo = !undoable.is_empty() && work.op != Op::Undo;
+        tree.manage.told = words.map(|words| Told { words, undo: undo && first_issue.is_none() && undoable.len() == done.len(), at: Instant::now() });
         if undo {
-            tree.manage.undo.push((work.source.clone(), done.clone()));
+            tree.manage.undo.push((work.source.clone(), undoable));
             if tree.manage.undo.len() > STEPS {
                 tree.manage.undo.remove(0);
             }

@@ -29,8 +29,9 @@ struct Tm {
     zone: usize,
 }
 
-/// Moves the file or folder at `path` to a trash: where it went there.
-pub fn trash(path: &Path) -> Result<PathBuf, String> {
+/// Moves the file or folder at `path` to a trash: where it went there. An
+/// error means it did not move.
+pub fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
     let item = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
     let (trash, written) = place(path, item.dev()).ok_or("this file system has no trash")?;
     let name = path.file_name().and_then(|n| n.to_str()).ok_or("a name that cannot be read")?;
@@ -60,7 +61,7 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
             let _ = fs::remove_file(&card);
             return Err(e.to_string());
         }
-        return Ok(target);
+        return Ok(Some(target));
     }
     Err("the trash has too many items of this name".into())
 }

@@ -168,7 +168,7 @@ pub enum Answer {
     Piece(Piece),
     /// Where what was made, moved, copied or brought back now is.
     Made(String),
-    /// Where the trash put it.
+    /// Where in the Trash it went, or nothing where that is not known.
     Trashed(String),
     /// The file at the last commit, unless it was not there or no text.
     Base(Option<String>),

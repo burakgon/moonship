@@ -13,8 +13,9 @@ methods! {
     fn utf8() -> *const c_char = Instance c"NSString" c"UTF8String";
 }
 
-/// Moves the file or folder at `path` to the Trash: where it went there.
-pub fn trash(path: &Path) -> Result<PathBuf, String> {
+/// Moves the file or folder at `path` to the Trash: where it went there,
+/// if the system said. An error means it did not move.
+pub fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
     crate::os()?;
     let url = cf::url(path)?;
     let class = objc::class(c"NSFileManager").ok_or("no NSFileManager")?;
@@ -31,12 +32,13 @@ pub fn trash(path: &Path) -> Result<PathBuf, String> {
             if !trash_item(manager, url.as_ptr().cast_mut().cast(), &mut resulting, &mut error) {
                 return Err(cf::error_text(error));
             }
-            let path = url_path(resulting);
+            // Moved: where to is told if the system says it.
+            let path = if resulting.is_null() { std::ptr::null_mut() } else { url_path(resulting) };
             let text = if path.is_null() { std::ptr::null() } else { utf8(path) };
             if text.is_null() {
-                return Err("moved to the Trash, but not told where".to_owned());
+                return Ok(None);
             }
-            Ok(PathBuf::from(std::ffi::CStr::from_ptr(text).to_string_lossy().into_owned()))
+            Ok(std::ffi::CStr::from_ptr(text).to_str().ok().map(PathBuf::from))
         }
     })
 }
