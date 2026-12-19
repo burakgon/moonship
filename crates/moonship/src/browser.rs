@@ -17,7 +17,9 @@ const HELP: &str = r#"Open a web page in Moonship from a Moonship Terminal.
 moonship browser status
 moonship browser open <http(s)://url>     print a new page id
 moonship browser open --background <url>  a tab behind; the keys stay where they are
-moonship browser list                      every open page
+moonship browser open --profile <name> <url>  in that browser profile (macOS)
+moonship browser list                      every open page, with its profile
+moonship browser profiles                  the browser profiles (macOS)
 moonship browser show <page>               bring the page in front
 moonship browser close <page>
 moonship browser navigate <page> <url>
@@ -26,6 +28,7 @@ moonship browser wait <page> [selector]    wait for load or a visible CSS match
 moonship browser wait-text <page> <text>   wait for visible page text
 moonship browser text <page> [selector]    read rendered text
 moonship browser picked <page>             read the user’s element selection
+moonship browser elements <page>           the elements the user pointed at, with notes (macOS)
 moonship browser snapshot <page>           accessible names, roles and node ids
 moonship browser click <page> <selector>   CSS selector or @node-id
 moonship browser hover <page> <selector>   CSS selector or @node-id
@@ -55,7 +58,9 @@ stable target. The current alias is the page this Terminal opened and saw
 last or, if none, the only page shown, which it may only read. The current
 flag marks that row. Use a numeric id to act on a page another Terminal
 opened. Chromium and extension screens are user-managed.
-Opening a page uses the shared Chromium profile.
+A page opens in the browser profile of its Terminal's project, else in the
+one new pages open in. Each profile keeps its own cookies; Private keeps
+none once its pages close. On Linux every page shares one profile.
 Check the live page after navigation or another person's input. Commands
 must run in a Moonship Terminal. Open Moonship.app before using them."#;
 

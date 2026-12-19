@@ -1197,6 +1197,8 @@ impl Claude {
     fn failure(&mut self, error: &str, text: &str) {
         match error {
             "rate_limit" => {
+                // Its plan stops this turn: the chat may go on at the reset.
+                self.events.push(Event::State(J::obj().with("usedUp", true)));
                 if std::mem::replace(&mut self.limit_said, true) {
                     return;
                 }
@@ -1221,12 +1223,13 @@ impl Claude {
 
     fn limit(&mut self, frame: &J) {
         let info = frame.get("rate_limit_info").cloned().unwrap_or_default();
-        let name = match info.str("rateLimitType") {
-            Some("five_hour") => "5-hour limit",
-            Some("seven_day") => "weekly limit",
-            Some("seven_day_opus") => "weekly Opus limit",
-            Some("seven_day_sonnet") => "weekly Sonnet limit",
-            _ => "usage limit",
+        const HOUR: f64 = 3_600_000.0;
+        let (name, span) = match info.str("rateLimitType") {
+            Some("five_hour") => ("5-hour limit", Some(5.0 * HOUR)),
+            Some("seven_day") => ("weekly limit", Some(168.0 * HOUR)),
+            Some("seven_day_opus") => ("weekly Opus limit", Some(168.0 * HOUR)),
+            Some("seven_day_sonnet") => ("weekly Sonnet limit", Some(168.0 * HOUR)),
+            _ => ("usage limit", None),
         };
         match info.str("status") {
             Some("allowed" | "allowed_warning") | None => {
@@ -1237,7 +1240,11 @@ impl Claude {
             Some(_) => {
                 if let Some(resets) = info.num("resetsAt") {
                     self.limit_until = Some(resets * 1000.0);
-                    self.events.push(Event::State(J::obj().with("limit", J::obj().with("until", resets * 1000.0).with("name", name))));
+                    let mut limit = J::obj().with("until", resets * 1000.0).with("name", name);
+                    if let Some(span) = span {
+                        limit.set("span", span);
+                    }
+                    self.events.push(Event::State(J::obj().with("limit", limit)));
                 }
             }
         }
@@ -1445,18 +1452,12 @@ impl Driver for Claude {
         self.start()?;
         let uuid = uuid_of(message.key);
         let mut content: Vec<J> = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") && bytes.len() <= 5 << 20 => {
-                    let data = crate::resume::encoded(&bytes);
-                    content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
-                }
-                _ => text += &format!("\n\n[Attached file: {path}]"),
-            }
+        let (pictures, words) = super::given(message.files, true);
+        for (kind, bytes) in pictures {
+            let data = crate::resume::encoded(&bytes);
+            content.push(J::obj().with("type", "image").with("source", J::obj().with("type", "base64").with("media_type", kind).with("data", data)));
         }
+        let text = format!("{}{words}", message.text);
         // What lines run with ! printed meanwhile, as Claude Code gives it.
         let text = self.with_ran(text);
         // Claude reads only the last text block: images first, then all the
@@ -1725,8 +1726,22 @@ impl Driver for Claude {
                 command.args([flag, chosen]);
             }
         }
-        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CLAUDECODE");
+        // It tells which conversation it holds, through Moonship's hook: the
+        // Core keeps that for the chat alone (parity).
+        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("CLAUDECODE");
         Ok(command)
+    }
+
+    fn tells(&self) -> Option<&'static str> {
+        Some("claude")
+    }
+
+    fn says(&self, pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::Said> {
+        parity::own_record(pid, begun)
+    }
+
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        self.take_up_session(session)
     }
 
     fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
@@ -1739,7 +1754,13 @@ impl Driver for Claude {
         self.name_model();
         self.called();
         let (session, after, folder) = (self.session.clone(), after.map(uuid_of), self.folder.clone());
-        Box::new(move || said_since(&session, after.as_deref(), &folder))
+        Box::new(move || {
+            read_since(&session, after.as_deref(), &folder).unwrap_or_else(|| {
+                // A conversation where nothing was said yet has no record:
+                // there is nothing to read (parity).
+                if after.is_none() && transcript(&session).is_none() { Vec::new() } else { vec![J::obj().with("unread", true)] }
+            })
+        })
     }
 
     fn blocked(&self) -> bool {
@@ -2333,16 +2354,22 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
 /// Claude said and did in it, as items. For a conversation that went on
 /// in a Terminal, or began there.
 pub fn said_since(session: &str, after: Option<&str>, folder: &str) -> Vec<J> {
+    read_since(session, after, folder).unwrap_or_default()
+}
+
+/// As `said_since`; none where it cannot be read: no transcript, or one
+/// without the message `after`.
+fn read_since(session: &str, after: Option<&str>, folder: &str) -> Option<Vec<J>> {
     use std::io::BufRead;
-    let Some((path, file)) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file))) else { return Vec::new() };
+    let (path, file) = transcript(session).and_then(|p| std::fs::File::open(&p).ok().map(|file| (p, file)))?;
     let book = file.metadata().ok().map(|meta| crate::chat::pictures::Book::new(&path, &meta));
     let lines = std::io::BufReader::new(file).split(b'\n').map_while(Result::ok);
     let items = super::transcript::items(&mut super::transcript::Transcript::new(folder), book.as_ref(), lines);
-    let Some(after) = after else { return items };
+    let Some(after) = after else { return Some(items) };
     // What follows the turn of that message: it is known already.
     let (user, turn) = (format!("u-{after}"), format!("t-{after}"));
-    let Some(at) = items.iter().position(|item| item.str("id") == Some(user.as_str())) else { return Vec::new() };
-    items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect()
+    let at = items.iter().position(|item| item.str("id") == Some(user.as_str()))?;
+    Some(items.into_iter().skip(at + 1).filter(|item| item.str("id") != Some(turn.as_str()) && item.str("turn") != Some(turn.as_str())).collect())
 }
 
 /// A time as Claude's transcript writes it, `2026-12-16T15:05:24.774Z`, in

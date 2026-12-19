@@ -67,7 +67,9 @@ impl Kind for Agents {
                 last = kind_words(kind);
                 lines.push(Line::Heading(last.into()));
             }
-            let path = agent.str("path").filter(|p| self.place.opens(p));
+            // A link out of its folder shows as one, and is not opened.
+            let link = super::link_words(agent);
+            let path = agent.str("path").filter(|p| link.is_none() && self.place.opens(p));
             let mut buttons = vec![button("Use", format!("use:{name}"))];
             if let Some(path) = path {
                 buttons.insert(0, button("Open", format!("open:{path}")));
@@ -76,7 +78,7 @@ impl Kind for Agents {
             if let Some(tools) = agent.str("tools") {
                 under = if under.is_empty() { format!("Tools: {tools}") } else { format!("{under} · Tools: {tools}") };
             }
-            lines.push(Line::Row(Row { icon: Some(Icon::Agent), title: name.to_owned(), note: agent.str("shown").unwrap_or_default().to_owned(), under, value: agent.str("model").unwrap_or_default().to_owned(), buttons, press: path.map(|p| format!("open:{p}")), ..Row::default() }));
+            lines.push(Line::Row(Row { icon: Some(Icon::Agent), title: name.to_owned(), note: link.map_or_else(|| agent.str("shown").unwrap_or_default().to_owned(), |link| format!("{} · {link}", agent.str("shown").unwrap_or_default())), under, value: agent.str("model").unwrap_or_default().to_owned(), buttons, press: path.map(|p| format!("open:{p}")), ..Row::default() }));
         }
         let folder = told.str("folder").unwrap_or(".claude/agents");
         let shown = folder.strip_prefix(&format!("{}/", self.place.folder)).unwrap_or(folder);

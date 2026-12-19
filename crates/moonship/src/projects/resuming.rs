@@ -88,6 +88,12 @@ type Held = Vec<(u32, String, String)>;
 /// agent's own program, as its programs told, or in a chat, as the chat's
 /// file says. And the folders the profiles of this computer have their
 /// agents keep their own in, as the Core reads them.
+/// The folders the profiles of this computer have their agents keep their
+/// conversations in, as the Core knows them.
+pub(super) fn homes(stream: &mut UnixStream) -> Result<Vec<conversations::Elsewhere>, String> {
+    held(stream).map(|(_, others)| others)
+}
+
 fn held(stream: &mut UnixStream) -> Result<(Held, Vec<conversations::Elsewhere>), String> {
     let text = exchange(stream, false, &["holding"])?;
     let told = J::parse(&text).ok_or(super::UPDATE)?;

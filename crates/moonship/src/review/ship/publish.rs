@@ -7,6 +7,7 @@ const REJECTED: &str =
     "Check push access, hooks and passwordless Git sign-in in a Terminal on this computer.";
 const TRACKING: &str = "Pushed. Set the upstream branch in Terminal.";
 const NOT_REWRITTEN: &str = "The remote branch has commits this one never had. Pull them first.";
+pub(super) const MOVED: &str = "The remote branch moved: someone pushed to it since this computer last looked. Nothing was pushed. Fetch, then look again.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Push {
@@ -334,7 +335,13 @@ fn send(preview: Push, replace: bool) -> Result<String> {
         &preview.remote,
         &refspec,
     ]);
-    update(&mut git, None, 90, REJECTED)?;
+    let (pushed, said) = told(&mut git, None, Duration::from_secs(90));
+    if pushed.is_err() {
+        // The remote branch is not where this computer last saw it: Git's
+        // lease or the remote said so for the one branch pushed.
+        let moved = ["[rejected] (stale info)", "[rejected] (fetch first)", "[rejected] (non-fast-forward)"];
+        return Err(if said.lines().any(|line| line.starts_with('!') && moved.iter().any(|why| line.contains(why))) { MOVED } else { REJECTED });
+    }
 
     if preview.set_upstream {
         // Git cannot infer a local branch for -u when pushing a literal

@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod takeback;
+mod held;
 
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
@@ -31,6 +32,13 @@ const QUIET: Duration = Duration::from_secs(10 * 60);
 /// How long Claude takes at most to go on by itself once work in the
 /// background is back.
 const GOES_ON: Duration = Duration::from_secs(2);
+
+/// How many times in a row the loop may find a time it waits for passed
+/// already, and nothing to read and nothing done once woken: a time that
+/// stays in the past would turn it for ever. Past that the loop waits
+/// [`HELD_BACK`] at least each time, and a build for tests stops at once.
+const IDLE_MAX: u32 = 4;
+const HELD_BACK: Duration = Duration::from_millis(100);
 
 /// Since sub-agents worked in the background: the agent is told of each that
 /// is back and goes on by itself a moment later, maybe more than once. "Done"
@@ -220,6 +228,21 @@ pub struct Host {
     leaving_front: Option<Instant>,
     /// What was said in the Terminal, read on a thread of its own.
     reading: Option<std::sync::mpsc::Receiver<Vec<J>>>,
+    /// parity (0.29): which conversation the Terminal form held, asked of
+    /// the Core on a thread; and the same, still asked after the chat came
+    /// back without an answer.
+    holding: Option<held::Holding>,
+    late: Option<held::Holding>,
+    /// The chat said that this computer's Moonship is of before 0.29.
+    earlier_told: bool,
+    /// The chat told the agent's program in front to go, rather than it
+    /// ending itself.
+    ended_front: bool,
+    /// When the agent's program in front was started.
+    front_begun: Option<std::time::SystemTime>,
+    /// The agent's own record of what its program in front held, read as
+    /// it was told to go.
+    said: Option<super::drive::Said>,
     /// The socket's own file: only it is removed at the end.
     own: Option<u64>,
     /// The conversation of the agent's that was told beside the socket.
@@ -230,6 +253,10 @@ pub struct Host {
     closing: io::PipeReader,
     /// The checkpoints of its turns, and what is asked of taking back.
     taking: takeback::Taking,
+    /// Turns in a row that waited for no time and found nothing to do; and
+    /// whether the loop's turn so far took in or told anything.
+    idle: u32,
+    stirred: bool,
 }
 
 fn identity(path: &Path) -> Option<u64> {
@@ -277,25 +304,55 @@ impl Host {
             own: identity(&path),
             session: String::new(),
             reading: None,
+            holding: None,
+            late: None,
+            earlier_told: false,
+            ended_front: false,
+            front_begun: None,
+            said: None,
             yielded: false,
             later: HashMap::new(),
             closing,
             path,
+            idle: 0,
+            stirred: false,
         })
     }
 
     pub fn run(mut self) -> Result<(), String> {
         let mut events = [EMPTY; 64];
+        held::probe();
+        self.settle();
+        // What a chat that followed this conversation in a Terminal could
+        // not type there, after what was said: one that gave way to this
+        // one has kept it by now.
+        self.talk.take_unsent();
         self.settle();
         loop {
             self.watch_driver();
             // Nothing rests or renews while the agent's own program runs in
             // front: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none()).map(|since| since + self.quiet);
-            let soon = (self.going.is_some() || self.reading.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
-            let wake = [self.talk.wake(), self.driver.wake(), rest, super::drive::process::wake(), self.leaving_front, self.back.wake(), soon].into_iter().flatten().min();
-            let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
+            let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
+            // An answer that comes late is looked for now and then.
+            let later = self.late.as_ref().map(|_| Instant::now() + Duration::from_millis(250));
+            let wakes = [("talk", self.talk.wake()), ("driver", self.driver.wake()), ("rest", rest), ("process", super::drive::process::wake()), ("front", self.leaving_front), ("back", self.back.wake()), ("soon", soon), ("later", later)];
+            let wake = wakes.iter().filter_map(|(_, at)| *at).min();
+            let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
+            let passed = timeout.is_some_and(|t| t.is_zero());
+            if self.idle >= IDLE_MAX {
+                let now = Instant::now();
+                let late: Vec<&str> = wakes.iter().filter(|(_, at)| at.is_some_and(|at| at <= now)).map(|(name, _)| *name).collect();
+                debug_assert!(self.idle < IDLE_MAX, "the chat's loop woke {} times in a row for nothing: the times of {late:?} stay in the past", self.idle);
+                timeout = timeout.map(|t| t.max(HELD_BACK));
+            }
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
+            // Woken before any time it waits for, with nothing to read: an
+            // interruption, nothing to do.
+            if n == 0 && wake.is_none_or(|at| Instant::now() < at) {
+                continue;
+            }
+            self.stirred = false;
             for event in &events[..n] {
                 let fd = event.ident as RawFd;
                 if event.filter == sys::EVFILT_PROC {
@@ -325,6 +382,10 @@ impl Host {
                     }
                 } else if self.watched.contains(&fd) {
                     self.driver.ready(fd);
+                } else {
+                    // Nobody's any more: kept, it would wake the loop for
+                    // ever.
+                    let _ = self.kq.change(event.ident, event.filter, sys::EV_DELETE, 0);
                 }
             }
             let now = Instant::now();
@@ -336,6 +397,7 @@ impl Host {
             if self.yielded || self.driver.over() {
                 return Ok(());
             }
+            self.idle = if passed && n == 0 && !self.stirred { self.idle + 1 } else { 0 };
             self.driver.clients(self.clients.len());
             if !self.rested && self.front.is_none() && self.going.is_none() && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
                 self.rested = true;
@@ -375,10 +437,15 @@ impl Host {
         if self.talk.working() && !self.driver.keeps() {
             return Err("It works now: stop it first.".into());
         }
-        if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() {
+        if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() || self.holding.is_some() {
             return Err("It changes form now: a moment.".into());
         }
-        let command = self.driver.terminal()?;
+        let mut command = self.driver.terminal()?;
+        self.late = None;
+        self.ended_front = false;
+        // A Core of before would take what it tells for the Terminal's own
+        // agent: it tells only to one that keeps it for the chat (parity).
+        held::told_to(&mut command);
         self.settle();
         if self.raw.is_some() {
             let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_DELETE, 0);
@@ -401,6 +468,7 @@ impl Host {
     fn forms(&mut self, now: Instant) {
         if self.going.is_some() && !super::drive::process::leaving() {
             let mut command = self.going.take().unwrap();
+            self.front_begun = Some(std::time::SystemTime::now());
             match sys::in_front(&mut command) {
                 Ok(child) => {
                     let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
@@ -420,11 +488,19 @@ impl Host {
                 self.finish_back();
             }
         }
+        self.held_heard();
         if let Some(reading) = &self.reading {
             match reading.try_recv() {
-                Ok(items) => {
+                Ok(mut items) => {
                     self.reading = None;
+                    // What could not be read is not known: going on at a
+                    // reset is off for the turn its plan stopped.
+                    let unread = items.iter().any(|item| item.flag("unread"));
+                    items.retain(|item| !item.flag("unread"));
                     self.talk.import(items);
+                    if unread {
+                        self.talk.going_unread();
+                    }
                     self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
                     self.settle();
                     // An update that came meanwhile takes over now.
@@ -433,6 +509,7 @@ impl Host {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.reading = None;
+                    self.talk.going_unread();
                     self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
                 }
             }
@@ -448,10 +525,12 @@ impl Host {
             self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
             return;
         }
-        let Some(child) = self.front.as_mut() else { return };
+        let Some(pid) = self.front.as_ref().map(std::process::Child::id) else { return };
         if self.leaving_front.is_none() {
+            // What it holds, in its own words, before it goes (parity).
+            self.heed(pid);
             // TERM now; the loop kills it after the grace, if need be.
-            let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGTERM);
+            let _ = sys::signal_group(pid as sys::Pid, sys::SIGTERM);
             self.leaving_front = Some(Instant::now() + super::drive::process::GRACE);
         }
     }
@@ -473,12 +552,8 @@ impl Host {
             }
         }
         self.show.pause(false);
-        let read = self.driver.reader(self.talk.last_key().as_deref());
-        let (tell, heard) = std::sync::mpsc::channel();
-        let _ = std::thread::Builder::new().name("chat-back".into()).spawn(move || {
-            let _ = tell.send(read());
-        });
-        self.reading = Some(heard);
+        // Which conversation it held, then what was said there (parity).
+        self.ask_held(child.id());
     }
 
     /// Quiet, and the app was updated meanwhile: the program goes on as the
@@ -557,6 +632,8 @@ impl Host {
 
     /// Takes in what the driver told, then tells everyone what changed.
     fn settle(&mut self) {
+        // Going on at a reset waits as a message does, and asks as one.
+        self.talk.go_on_if_due(self.driver.as_mut());
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
             self.ahead_of_next();
@@ -567,6 +644,7 @@ impl Host {
             if events.is_empty() {
                 break;
             }
+            self.stirred = true;
             for event in events {
                 self.talk.apply(event, self.driver.as_mut());
             }
@@ -590,6 +668,7 @@ impl Host {
         self.talk.publish_state();
         let lines = self.talk.take_out();
         if !lines.is_empty() {
+            self.stirred = true;
             let mut bytes = Vec::with_capacity(lines.iter().map(|l| l.len() + 1).sum());
             for line in &lines {
                 bytes.extend_from_slice(line.as_bytes());
@@ -726,13 +805,19 @@ impl Host {
                 } else {
                     Some(self.talk.request(&who, &value, self.driver.as_mut()))
                 };
+                // One answered later goes to whoever asked last by its key:
+                // noted before what the request changed goes out, as its
+                // answer may be among it.
+                // (Takeback's `None` is answered by takeback itself once its
+                // work ends.)
+                if answer.as_deref() == Some("")
+                    && let Some(key) = value.str("key")
+                {
+                    self.later.insert(key.to_owned(), fd);
+                }
                 // What the request changed goes first, then its answer.
                 self.settle();
-                // One answered later goes to whoever asked last by its key.
                 if answer.as_deref() == Some("") {
-                    if let Some(key) = value.str("key") {
-                        self.later.insert(key.to_owned(), fd);
-                    }
                     continue;
                 }
                 if let Some(answer) = answer
@@ -830,6 +915,18 @@ impl Drop for Host {
         self.come_back();
         self.awake(false);
         self.driver.end();
+        // Its journal goes with it: what it had not typed stays, for the
+        // next chat of the conversation, before its socket goes; what it
+        // ended of what was on its way first.
+        if self.driver.follows() {
+            for event in self.driver.events() {
+                self.talk.apply(event, self.driver.as_mut());
+            }
+            let session = self.driver.conversation().or_else(|| self.talk.head.str("session").map(str::to_owned)).unwrap_or_default();
+            if let Err(why) = self.talk.keep_unsent(&session) {
+                eprintln!("moonship: what was not sent could not be kept ({why})");
+            }
+        }
         self.talk.forget_unsent();
         self.let_go();
     }
@@ -876,7 +973,9 @@ mod tests {
             }
         };
         copy(&program);
-        let mut child = std::process::Command::new(&program).arg("30").spawn().unwrap();
+        // A process another test starts that very moment holds the copy
+        // open for writing until it runs its own program: tried again.
+        let mut child = crate::started::started(|| std::process::Command::new(&program).arg("30").spawn()).unwrap();
         let pid = child.id() as sys::Pid;
         let deadline = Instant::now() + Duration::from_secs(5);
         while !moonship(pid) {

@@ -383,3 +383,40 @@ fn a_request_still_open_when_the_turn_is_done_keeps_its_card_and_is_answered() {
     let log = logged(&ms, "answer behind ");
     assert!(log.contains(r#""behavior":"allow""#), "{log}");
 }
+
+/// A kept draft that a later message of the person's says, sent where the
+/// chat's program heard of no draft (a window of 0.28, the Terminal), is
+/// let go when the chat starts again; one that says other words stays.
+#[test]
+fn a_kept_draft_a_later_message_says_is_let_go_at_the_chats_start_and_one_with_other_words_stays() {
+    let (ms, _, mut client) = claude_chat();
+    send(&mut client, "deploy it");
+    quiet(&mut client);
+    drop(client);
+    let chats = ms.dir.join("home/.local/state/moonship/chats");
+    let journal = std::fs::read_dir(&chats).unwrap().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "jsonl")).unwrap();
+    let chat = journal.file_stem().unwrap().to_str().unwrap().to_owned();
+    let draft = chats.join(&chat).join("draft.json");
+    let exe = ms.dir.join("moonship");
+    let exe = exe.to_str().unwrap();
+    let mut program = format!("{exe} chat --agent claude");
+    for (words, left) in [("deploy it", ""), ("deploy it to staging", "deploy it to staging")] {
+        let pid = super::setup::process(&program).expect("the chat's program");
+        Command::new("kill").args(["-9", &pid]).status().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while super::setup::process(&program).is_some() {
+            assert!(Instant::now() < deadline, "the chat's program never ended");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        // Kept before the message, by a window or a phone of this version.
+        std::fs::create_dir_all(draft.parent().unwrap()).unwrap();
+        std::fs::write(&draft, format!(r#"{{"text":"{words}","at":1,"by":"Ada's iPhone","after":0}}"#)).unwrap();
+        let again = ms.open(&[exe, "chat", "--open", &chat]);
+        program = format!("{exe} chat --open {chat}");
+        let (_, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+        let told = first.iter().find(|l| l.contains(r#""draft":{"#)).cloned().unwrap_or_default();
+        assert!(told.contains(&format!(r#""draft":{{"text":"{left}""#)), "{first:?}");
+        let kept = std::fs::read_to_string(&draft).unwrap();
+        assert!(kept.contains(&format!(r#""text":"{left}""#)), "{kept}");
+    }
+}

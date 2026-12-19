@@ -259,6 +259,14 @@ impl Talks {
             if visible && let Some(end) = talk.guard_ends() {
                 view.waker().wake_after(end.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
             }
+            // A panel's question no answer came to says so in time.
+            if let Some(open) = &mut talk.panel {
+                let (changed, next) = open.panel.tick();
+                redraw |= changed && visible;
+                if visible && let Some(next) = next {
+                    view.waker().wake_after(next.saturating_duration_since(Instant::now()) + Duration::from_millis(5));
+                }
+            }
             if !visible && talk.seen.elapsed() > REST && !talk.resting() {
                 talk.rest();
             }
@@ -274,6 +282,12 @@ impl Talks {
     }
 
     /// Whether the chat in front has the keys for its text.
+    /// The field of the chat of Terminal `terminal`, on a computer: talking
+    /// writes in it (voice, 0.29).
+    pub fn composer(&mut self, route: &Connection, terminal: u32) -> Option<&mut composer::Composer> {
+        self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| &mut t.composer)
+    }
+
     pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
         bar.selection().is_some_and(|id| self.shows(route, bar, id) == Some(true))
     }
@@ -380,6 +394,9 @@ impl Talks {
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
+                            // The first to go has a key of its own.
+                            (Some(composer::Press::SendNow(id)), _) if talk.queued().first().is_some_and(|(first, _)| first == id) => Some(format!("Send it now ({})", writing::FIRST_NOW)),
+                            (Some(composer::Press::SendAll), _) => Some("Send every waiting message now, in their order".to_owned()),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;

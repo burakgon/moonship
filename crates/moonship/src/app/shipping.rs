@@ -192,6 +192,8 @@ struct Work {
     /// A look the remote did not answer stops the looks by themselves, until
     /// one the person asked for goes through.
     fetch_stopped: bool,
+    /// Looks in a row that ran out of time.
+    fetch_slow: u8,
     /// A question that came, for the window to ask.
     question: Option<Asking>,
     /// The branches read for a switch, for the window to show.
@@ -234,6 +236,7 @@ impl Work {
             fetch_asked: false,
             fetch_limit: FETCH_LIMIT,
             fetch_stopped: false,
+            fetch_slow: 0,
             question: None,
             branches: None,
         }
@@ -342,6 +345,57 @@ impl Work {
         let due = self.fetch_soon && since >= FETCH_SOON || since >= FETCH_EVERY;
         due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && !self.fetch_stopped
             && self.fetching.is_none() && self.job.is_none() && self.question.is_none()
+    }
+
+    /// What came of a look at its remote, `None` where the answer was lost,
+    /// and what the panel says of it: all of it where the person asked for
+    /// it, and of a look by itself only that the looks stop.
+    fn looked(&mut self, answer: Option<Fetched>, asked: bool) -> Option<String> {
+        let remote = self.state.as_ref().map(|state| visible(&state.remote)).unwrap_or_default();
+        let stopped = format!("Moonship stops looking at {remote} by itself until Fetch from {remote} goes through.");
+        if !matches!(answer, Some(Fetched::Slow)) {
+            self.fetch_slow = 0;
+        }
+        match answer {
+            // What it saw is read as soon as nothing else is done.
+            Some(Fetched::Looked) => {
+                (self.fetch_never, self.fetch_stopped) = (false, false);
+                self.clock.again(Look::Here);
+                asked.then(|| format!("Fetched from {remote}."))
+            }
+            Some(Fetched::Never) => {
+                self.fetch_never = true;
+                asked.then(|| UPDATE.to_owned())
+            }
+            // A large first look is given twice the time the next time. A
+            // second look in a row that runs out of time, or one that had
+            // the most time, stops the looks: a key that waits for a touch
+            // or an approval is not asked for again and again.
+            Some(Fetched::Slow) => {
+                let given = self.fetch_limit;
+                self.fetch_limit = (given * 2).min(FETCH_MOST);
+                self.fetch_slow = self.fetch_slow.saturating_add(1);
+                let stops = !self.fetch_stopped && (self.fetch_slow >= 2 || given >= FETCH_MOST);
+                self.fetch_stopped |= stops;
+                if stops {
+                    Some(format!("{remote} did not answer in time. {stopped}"))
+                } else if asked && self.fetch_limit > given {
+                    Some(format!("{remote} took longer to answer than it was given. The next look waits longer."))
+                } else {
+                    asked.then(|| format!("{remote} did not answer in time."))
+                }
+            }
+            Some(Fetched::Refused) | None => {
+                let first = !std::mem::replace(&mut self.fetch_stopped, true);
+                (asked || first).then(|| format!("{remote} did not answer without a password or a prompt. {stopped}"))
+            }
+            // The repository's own settings, or what else its computer
+            // said: the same each time, so it is not asked again by itself.
+            Some(Fetched::Failed(reason)) => {
+                let first = !std::mem::replace(&mut self.fetch_stopped, true);
+                (asked || first).then(|| format!("{reason} {stopped}"))
+            }
+        }
     }
 
     /// Whether its remote can be looked at by hand now.
@@ -470,32 +524,7 @@ impl Work {
                 answer => {
                     self.fetching = None;
                     let asked = std::mem::take(&mut self.fetch_asked);
-                    let remote = self.state.as_ref().map(|state| visible(&state.remote)).unwrap_or_default();
-                    let words = match answer {
-                        // What it saw is read as soon as nothing else is done.
-                        Ok(Fetched::Looked) => {
-                            (self.fetch_never, self.fetch_stopped) = (false, false);
-                            self.clock.again(Look::Here);
-                            asked.then(|| format!("Fetched from {remote}."))
-                        }
-                        Ok(Fetched::Never) => {
-                            self.fetch_never = true;
-                            asked.then(|| UPDATE.to_owned())
-                        }
-                        // A large first look is given twice the time the
-                        // next time, rather than the same again.
-                        Ok(Fetched::Slow) => {
-                            self.fetch_limit = (self.fetch_limit * 2).min(FETCH_MOST);
-                            asked.then(|| format!("{remote} took longer to answer than it was given. The next look waits longer."))
-                        }
-                        // A key that wants a touch or an approval is not
-                        // asked for again and again: the panel says so once.
-                        Ok(Fetched::Refused) | Err(_) => {
-                            let first = !std::mem::replace(&mut self.fetch_stopped, true);
-                            (asked || first).then(|| format!("{remote} did not answer without a password or a prompt. Moonship stops looking at it by itself until Fetch from {remote} goes through."))
-                        }
-                    };
-                    if let Some(words) = words {
+                    if let Some(words) = self.looked(answer.ok(), asked) {
                         self.notice = Some((words, None));
                         came = true;
                     }
@@ -1215,41 +1244,23 @@ impl Shipping {
     pub fn discard(&mut self, view: View, files: Vec<String>) -> Outcome {
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref().filter(|state| state.onward && state.paused.is_none()) else { return Outcome::Stay };
-        let rows: Vec<&state::Row> = state.files.iter().filter(|row| row.paths().any(|path| files.iter().any(|file| file == path))).collect();
-        if rows.is_empty() {
+        let files: Vec<String> = state.files.iter().filter(|row| row.paths().any(|path| files.iter().any(|file| file == path))).flat_map(state::Row::paths).map(str::to_owned).collect();
+        if files.is_empty() {
             return Outcome::Stay;
         }
-        let name = |row: &state::Row| format!("“{}”", visible(row.path.rsplit('/').next().unwrap_or(&row.path)));
-        // A deletion that is discarded brings the file back, as Orca and
-        // VS Code call it.
-        let restores = rows.iter().all(|row| row.status == 'D');
-        let (title, accept) = match rows.as_slice() {
-            [row] if restores => (format!("Restore {}?", name(row)), "Restore"),
-            [row] => (format!("Discard the changes to {}?", name(row)), "Discard"),
-            _ if rows.len() == state.files.len() => (format!("Discard all changes to {}?", state::files(rows.len())), "Discard"),
-            _ => (format!("Discard the changes to {}?", state::files(rows.len())), "Discard"),
+        let asking = Asking {
+            connection: work.connection.clone(),
+            id: work.id.clone(),
+            what: Asked::Discard(files),
+            title: String::new(),
+            lines: Vec::new(),
+            accept: String::new(),
+            check: None,
+            key: String::new(),
         };
-        let mut lines = Vec::new();
-        // The files by name, as GitHub Desktop lists them, up to a few.
-        if rows.len() > 1 {
-            const NAMED: usize = 8;
-            let mut named: Vec<String> = rows.iter().take(NAMED).map(|row| name(row)).collect();
-            if rows.len() > NAMED {
-                named.push(format!("and {} more", rows.len() - NAMED));
-            }
-            lines.push((false, format!("{}.", named.join(", "))));
-        }
-        let mut back = if restores { "It comes back as the last commit has it.".to_owned() } else { "The files go back to how the last commit has them.".to_owned() };
-        if rows.iter().any(|row| row.status == 'A' && !row.staged) {
-            back += " New files leave the folder.";
-        }
-        lines.push((false, back));
-        lines.push((false, "Moonship keeps the changes in Git’s stash first: Undo brings them back.".into()));
-        let files = rows.iter().flat_map(|row| row.paths()).map(str::to_owned).collect();
-        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Discard(files), title, lines, accept: accept.into(), check: None, key: String::new() };
-        // The files as they are now are what the yes discards: one written
-        // to after the question opened stops it.
-        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "discard", asking, |asking, _| Ok(asking)));
+        // The files as they are now are what the yes discards, and what the
+        // question says: one written to after the question opened stops it.
+        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "discard", asking, onward::discarding));
         Outcome::Stay
     }
 

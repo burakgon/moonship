@@ -110,6 +110,17 @@ pub(super) enum Offer {
     /// always goes, in the words of `moonship profiles always`.
     StartWith(String),
     AlwaysPlace(String, &'static str),
+    /// What a menu of the browser's profiles, elements or a project's
+    /// pages chose.
+    Browser(super::browser_more::Do),
+    /// The Projects page on the project of a workspace; its cleanup; and
+    /// Add Project on a computer.
+    ProjectPage(String),
+    CleanUp(String),
+    AddProjectOn(String),
+    /// The branch new work of a project starts from, chosen on the
+    /// Projects page of a computer there.
+    ProjectStart(usize, String, String),
 }
 
 /// What a chat's menu does.
@@ -432,6 +443,7 @@ impl Viewer {
             Button::Actions => return self.actions_menu(view),
             Button::Editors => return self.open_in_menu(view),
             Button::Folded => return self.folded_menu(view),
+            Button::PageErrors(key) => return self.page_errors_menu(view, key),
             _ => return false,
         }
         let under = self.bar.as_ref().and_then(|bar| bar.place_of(button));
@@ -458,6 +470,22 @@ impl Viewer {
         // A cross is a part of what it closes.
         if let Some(Button::Close(id)) = bar.button_at(x, y) {
             let menu = self.tab_menu(id, bar.tab_at(x, y).is_some());
+            self.offer(view, menu);
+            return true;
+        }
+        // Over the text of a file in front: what can be done with it.
+        if let Some((chosen, notes)) = self.files.as_deref().and_then(|file| file.menu_at(x, y)) {
+            let mut menu = Menu::new();
+            if chosen {
+                menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
+            }
+            menu.add("Select All", Offer::Command(Command::SelectAll));
+            menu.rule();
+            if notes {
+                menu.add("Add Note…", Offer::File(crate::app::files::Item::Note));
+            }
+            menu.add("Find…", Offer::Command(Command::Find));
+            menu.add("Go to Line…", Offer::Command(Command::GoToLine));
             self.offer(view, menu);
             return true;
         }
@@ -632,6 +660,7 @@ impl Viewer {
                 if bar.projects.ready && bar.projects.setups && ws.git {
                     menu.add("Setup Command…", Offer::Setup(workspace.clone()));
                 }
+                self.project_browser_item(&mut menu, &computer, &ws.root);
                 // What the project always starts with, and where its work
                 // always goes: on a computer that keeps them.
                 if let Some(last) = bar.projects.last_start.as_ref().filter(|last| last.carries && ws.main() && bar.projects.ready) {
@@ -672,6 +701,14 @@ impl Viewer {
                     self.editor_items(&mut menu, Self::folder_target(&ws.folder));
                 }
                 self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
+                // Its project's own page, and what of it can go.
+                if bar.projects.ready {
+                    menu.rule();
+                    menu.add("Project Settings…", Offer::ProjectPage(workspace.clone()));
+                    if ws.git {
+                        menu.add("Clean Up Workspaces…", Offer::CleanUp(workspace.clone()));
+                    }
+                }
                 if bar.projects.ready {
                     menu.rule();
                     menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
@@ -709,6 +746,7 @@ impl Viewer {
                 if connected != Some(false) {
                     menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
                     menu.add("Open Folder…", Offer::List(Action::Folder(name.clone())));
+                    menu.add("Add Project…", Offer::AddProjectOn(name.clone()));
                     menu.rule();
                 }
                 if let Some(connected) = connected {
@@ -774,6 +812,10 @@ impl Viewer {
                 let connection = self.connection.clone();
                 self.set_always_place(view, &connection, &root, place);
             }
+            Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
+            Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
+            Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
+            Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
@@ -827,6 +869,7 @@ impl Viewer {
                 }
             }
             offer @ (Offer::Page(..) | Offer::PageTab(_) | Offer::PageBeside(_)) => self.page_offer(view, offer),
+            Offer::Browser(what) => self.browser_offer(view, what),
             Offer::Close(id) => self.close(view, id),
             Offer::CloseTab(ids) => {
                 let ids: Vec<_> = ids.into_iter().filter(there).collect();

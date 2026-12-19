@@ -96,6 +96,23 @@ pub struct Values {
     again: Option<(Instant, bool)>,
 }
 
+impl Values {
+    /// A change of its own was answered for `names`: an answer asked before
+    /// would tell what was, and is asked anew; what is asked alone of them
+    /// goes. Whether an eye pressed meanwhile wants one of them shown.
+    fn changed(&mut self, names: &[&str]) -> bool {
+        self.asking = None;
+        self.asked.clear();
+        let mut show = false;
+        self.one.retain(|(asked, _, shown)| {
+            let of = names.contains(&asked.as_str());
+            show |= of && *shown;
+            !of
+        });
+        show
+    }
+}
+
 #[cfg(test)]
 impl Values {
     /// Values told of the profile `id` of the section `section`, as its
@@ -222,11 +239,12 @@ impl Agents {
         }
     }
 
-    /// Whether the eye of `name` is pressed.
+    /// Whether the eye of `name` is pressed: its value shown, or to be
+    /// shown once its computer told it.
     fn eye_open(&self, name: &str) -> bool {
         match &self.adding {
             Some(_) => self.form_shown.iter().any(|shown| shown == name),
-            None => self.values_of_chosen().is_some_and(|values| values.shown.iter().any(|shown| shown == name)),
+            None => self.values_of_chosen().is_some_and(|values| values.shown.iter().any(|shown| shown == name) || values.one.iter().any(|(asked, _, show)| asked == name && *show)),
         }
     }
 
@@ -425,8 +443,9 @@ impl Agents {
         came
     }
 
-    /// The eye of the row `at`: a press shows its value, asked of its
-    /// computer where it is not known; another hides it.
+    /// The eye of the row `at`: a press shows its value, at once where it
+    /// is known, else once its computer told it; another hides it. A press
+    /// is never lost to a question on its way, nor undone by its answer.
     pub(super) fn press_eye(&mut self, at: usize, waker: &Waker) {
         let Some(name) = self.env.get(at).and_then(|row| row.held.clone()) else { return };
         if self.adding.is_some() {
@@ -438,16 +457,24 @@ impl Agents {
             return;
         }
         let known = self.known_value(&name).is_some();
+        let open = self.eye_open(&name);
         let connection = self.section().map(|section| section.connection.clone());
         let Some(id) = self.chosen_id().map(str::to_owned) else { return };
         let tab = self.tab;
         let Some(values) = self.values.as_mut().filter(|values| values.section == tab && values.id == id) else { return };
-        if let Some(open) = values.shown.iter().position(|shown| *shown == name) {
-            values.shown.remove(open);
-        } else if known {
+        values.shown.retain(|shown| *shown != name);
+        // What is asked of it alone already, as after its name was called
+        // anew, shows it once told as the press says.
+        let mut asking = false;
+        for (_, _, show) in values.one.iter_mut().filter(|(asked, ..)| *asked == name) {
+            *show = !open;
+            asking = true;
+        }
+        if !open && known {
             values.shown.push(name);
-        } else if let Some(connection) = connection
-            && !values.one.iter().any(|(asked, ..)| *asked == name)
+        } else if !open
+            && !asking
+            && let Some(connection) = connection
         {
             let rx = ask(connection, vec!["value".to_owned(), id, name.clone()], waker);
             values.one.push((name, rx, true));
@@ -850,6 +877,9 @@ impl Agents {
                     let value = said.split_once('=').map_or("", |(_, value)| value).to_owned();
                     // One of before tells none: it stays dotted.
                     if let Some(values) = self.values.as_mut().filter(|values| !values.earlier) {
+                        if values.changed(&[name]) && !values.shown.iter().any(|known| known == name) {
+                            values.shown.push(name.to_owned());
+                        }
                         match values.told.iter_mut().find(|(known, _)| known == name) {
                             Some(known) => known.1 = Some(value),
                             None => values.told.push((name.to_owned(), Some(value))),
@@ -860,16 +890,29 @@ impl Agents {
                 (Control::EnvName(_), Some([_, id, old, new])) => {
                     let connection = self.sections.get(self.tab).map(|section| section.connection.clone());
                     if let Some(values) = &mut self.values {
+                        let pressed = values.changed(&[old.as_str(), new.as_str()]);
+                        // Its value, by its new name: what it was, known at
+                        // once where it was told, else asked alone. Shown
+                        // where it was, where its eye was pressed meanwhile,
+                        // or where its new name is no key's; else dotted.
+                        let known = values.told.iter().find(|(known, _)| known == old).and_then(|(_, value)| value.clone());
                         values.told.retain(|(known, _)| known != old && known != new);
-                        // Its value, by its new name: shown where it was, or
-                        // where its new name is no key's; else dotted.
-                        let shown = values.shown.contains(old);
-                        values.shown.retain(|known| known != old);
-                        if let Some(connection) = connection {
-                            let rx = ask(connection, vec!["value".to_owned(), id.clone(), new.clone()], waker);
-                            values.one.push((new.clone(), rx, shown));
+                        let shown = values.shown.contains(old) || pressed;
+                        values.shown.retain(|known| known != old && known != new);
+                        match known {
+                            Some(value) => {
+                                values.told.push((new.clone(), Some(value)));
+                                if shown {
+                                    values.shown.push(new.clone());
+                                }
+                            }
+                            None => {
+                                if let Some(connection) = connection {
+                                    let rx = ask(connection, vec!["value".to_owned(), id.clone(), new.clone()], waker);
+                                    values.one.push((new.clone(), rx, shown));
+                                }
+                            }
                         }
-                        values.asked.clear();
                     }
                     if let Some(row) = self.env.iter_mut().find(|row| row.held.as_deref() == Some(old.as_str())) {
                         row.held = Some(new.clone());
@@ -878,6 +921,7 @@ impl Agents {
                 }
                 (Control::Variable, _) => {
                     if let Some(values) = &mut self.values {
+                        values.changed(&[name]);
                         values.told.retain(|(known, _)| known != name);
                         values.shown.retain(|known| known != name);
                     }

@@ -5,7 +5,7 @@
 
 use super::chips::{self, Fill, Parked};
 use super::panel::{self, Panel};
-use super::composer::{Drag, Editing, File, Press, QueueShown, Shown};
+use super::composer::{Drag, Editing, File, Kept, Press, QueueShown, Shown};
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
@@ -31,6 +31,9 @@ const PANEL_GAP: f64 = 8.;
 /// What Reply quotes of a message: so many of its first lines.
 const REPLY_LINES: usize = 4;
 
+/// The key that sends the first waiting message now, as tips name it.
+pub const FIRST_NOW: &str = if cfg!(target_os = "linux") { "Ctrl+Return with the field empty" } else { "⌘↩ with the field empty" };
+
 /// Codes of the keys the composer reads itself.
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
@@ -46,23 +49,42 @@ fn said_path(computer: &str, project: &str) -> Option<std::path::PathBuf> {
 
 /// What was said in a project, the newest last.
 pub fn project_said(computer: &str, project: &str) -> Vec<String> {
-    let kept = said_path(computer, project).and_then(|p| crate::app::kept::get(&p)).and_then(|b| J::parse(&String::from_utf8_lossy(&b)));
-    kept.map(|j| j.as_arr().iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default()
+    said_path(computer, project).map_or(Ok(Vec::new()), |path| said_at(&path)).unwrap_or_default()
 }
 
-/// Keeps a message among what was said in its project.
+/// What was said, as kept at `path`: none where nothing is kept, an error
+/// where a file is there that cannot be read, or is no list of words.
+fn said_at(path: &std::path::Path) -> Result<Vec<String>, String> {
+    let Some(bytes) = crate::app::kept::read(path)? else { return Ok(Vec::new()) };
+    match String::from_utf8(bytes).ok().and_then(|text| J::parse(&text)) {
+        Some(J::Arr(list)) => Ok(list.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()),
+        _ => Err("it is not a list this Moonship reads".into()),
+    }
+}
+
+/// Keeps a message among what was said in its project: the oldest go
+/// where there are too many, or where the list would be more than can be
+/// read back. A list that could not be read is left as it is.
 fn remember_said(computer: &str, project: &str, text: &str) {
     if text.trim().is_empty() || text.len() > 64 << 10 {
         return;
     }
-    let mut said = project_said(computer, project);
+    let Some(path) = said_path(computer, project) else { return };
+    let Ok(mut said) = said_at(&path) else { return };
     said.retain(|s| s != text);
     said.push(text.to_owned());
     let over = said.len().saturating_sub(SAID_MOST);
     said.drain(..over);
-    if let Some(path) = said_path(computer, project) {
-        let _ = crate::app::kept::put(&path, J::Arr(said.into_iter().map(J::Str).collect()).text().as_bytes());
+    // Each as it is written, with the comma or bracket after it.
+    let sizes: Vec<usize> = said.iter().map(|s| J::Str(s.clone()).text().len() + 1).collect();
+    let mut total = sizes.iter().sum::<usize>() + 1;
+    let mut first = 0;
+    while total > crate::app::kept::MOST as usize && first + 1 < sizes.len() {
+        total -= sizes.get(first).copied().unwrap_or(0);
+        first += 1;
     }
+    said.drain(..first);
+    let _ = crate::app::kept::put(&path, J::Arr(said.into_iter().map(J::Str).collect()).text().as_bytes());
 }
 
 impl Talk {
@@ -334,6 +356,9 @@ impl Talk {
         if let Some(editing) = &self.composer.editing {
             let _ = writeln!(out, "write-editing {} {} 0 0 0 {}", self.terminal, editing.place, editing.id.as_deref().unwrap_or("back to its place"));
         }
+        if super::panels::runs(&self.composer, &self.conv.state) {
+            let _ = writeln!(out, "parity-bang {} 0 0 0 0", self.terminal);
+        }
         for (press, r) in &self.dock_hits {
             let name = match press {
                 Press::Plus => "plus".to_owned(),
@@ -475,7 +500,19 @@ impl Talk {
                 }
                 true
             }
-            "draft" => false,
+            // A draft the program would not keep stands here alone.
+            "draft" => match error {
+                Some(why) => {
+                    self.composer.draft_refused(&why);
+                    true
+                }
+                None => {
+                    self.composer.refused = None;
+                    false
+                }
+            },
+            // A line run with ! that did not run comes back (0.29, parity).
+            "shell" => super::panels::shell_refused(self, given, error),
             "commands" => {
                 let list = answer.arr("commands").iter().filter_map(|c| Some((c.str("name")?.to_owned(), c.str("about").unwrap_or_default().to_owned(), c.str("hint").unwrap_or_default().to_owned()))).collect();
                 self.composer.commands = Some(list);
@@ -557,10 +594,11 @@ impl Talk {
     pub fn restore_files(&mut self) {
         for kept in std::mem::take(&mut self.composer.restore) {
             let Some(path) = kept.str("local") else { continue };
+            chips::come_back_to(std::path::Path::new(path));
             let Some(mut file) = File::of(path) else { continue };
             if let Some(lines) = kept.num("pasted") {
                 file.pasted = Some(lines.max(0.) as usize);
-                file.name = format!("{}.txt", chips::PASTED);
+                file.name = kept.str("name").filter(|n| n.ends_with(".txt")).map_or_else(|| format!("{}.txt", chips::PASTED), str::to_owned);
             }
             self.attach_file(file);
         }
@@ -793,7 +831,9 @@ impl Talk {
         word.starts_with('/') && self.composer.commands.as_ref().is_some_and(|list| list.iter().any(|(name, _, _)| name == word))
     }
 
-    /// The first waiting message goes now (⌘⇧Return, as in both peers).
+    /// The first waiting message goes now: ⌘Return in an empty field. Both
+    /// peers' ⇧⌘Return is Zoom Pane here (Ghostty's key), and ⌥⌘Return is
+    /// Always Allow on a card that asks: it has no other key.
     fn send_first_now(&mut self) {
         let Some((id, _)) = self.queued().first().cloned() else { return };
         if self.can("move") {
@@ -816,8 +856,11 @@ impl Talk {
             return true;
         }
         // A panel over the field has the keys first; Esc it leaves puts it
-        // away.
-        if let Some(open) = &mut self.panel {
+        // away. The drafts put aside take the keys that let one go only
+        // while the field is empty: else they change the field, as
+        // everywhere.
+        let written = !self.composer.text().is_empty() || !self.composer.files.is_empty() || !self.composer.quotes.is_empty();
+        if let Some(open) = self.panel.as_mut().filter(|open| !(written && open.of == super::drafts::OF && super::drafts::lets_go(key))) {
             let reply = open.panel.key(key);
             if self.panel_did(reply) {
                 return true;
@@ -849,9 +892,9 @@ impl Talk {
                         } else {
                             self.follow_menu();
                         }
-                    } else if primary && !key.repeat && (shift || self.composer.empty()) && self.working() && self.composer.editing.is_none() {
-                        // ⌘⇧Return, and ⌘Return with nothing written: the
-                        // first waiting message goes now, as in both peers.
+                    } else if primary && !key.repeat && self.composer.empty() && self.working() && self.composer.editing.is_none() {
+                        // ⌘Return with nothing written: the first waiting
+                        // message goes now.
                         self.send_first_now();
                     } else if !key.repeat {
                         // Return as the settings say while it works; ⌘Return
@@ -862,10 +905,9 @@ impl Talk {
                     self.composer.keep();
                     return true;
                 }
-                RETURN | ENTER if shift && primary && !key.repeat && self.working() && self.composer.editing.is_none() => {
-                    self.send_first_now();
-                    return true;
-                }
+                // ⇧⌘Return is Zoom Pane's, in the Window menu, also while
+                // the field has the keys: the field takes nothing of it.
+                RETURN | ENTER if shift && primary => return false,
                 ESCAPE => {
                     if self.composer.menu.take().is_some() {
                     } else if self.composer.editing.is_some() {
@@ -926,14 +968,18 @@ impl Talk {
                 return true;
             }
             // ⌘⇧V pastes words as they are, a long paste too, as both peers
-            // have it.
-            if primary && shift && !option && key.base.eq_ignore_ascii_case("v") {
+            // have it. On Linux Ctrl+Alt+V: its menus' Paste is Ctrl+Shift+V
+            // and has the key first.
+            let as_they_are = if cfg!(target_os = "linux") { option && !shift } else { shift && !option };
+            if primary && as_they_are && key.base.eq_ignore_ascii_case("v") {
                 if let Some(text) = view.pasteboard_text() {
                     self.insert(&text);
                 }
                 return true;
             }
         }
+        // A ! typed first makes the field a line to run (0.29, parity).
+        let begins = super::panels::begins(self, key);
         let before = self.composer.text().to_owned();
         if !self.composer.editor.key(view, key, field, scale) {
             self.composer.warning = Some("A message says at most 1 MB.".into());
@@ -943,6 +989,9 @@ impl Talk {
             self.composer.warning = None;
         }
         self.after_edit();
+        if begins {
+            super::panels::began(self);
+        }
         true
     }
 
@@ -1027,6 +1076,7 @@ impl Talk {
     }
 
     fn after_edit(&mut self) {
+        super::panels::edited(self);
         if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {
             self.composer.asked_commands = true;
             self.ask(J::obj().with("do", "commands"));
@@ -1062,12 +1112,14 @@ impl Talk {
 
     /// The draft the chat's program told, by whoever wrote it: it stands in
     /// the field where nothing was written here since the last one, or it
-    /// is the newer; else what is written here goes to the others.
+    /// is the newer; else what is written here goes to the others. Against
+    /// what 0.28 left in the field, the one that loses is put aside.
     pub fn heard_draft(&mut self) {
         if !self.conv.drafts_new || !self.conv.ready {
             return;
         }
         self.conv.drafts_new = false;
+        let since = self.composer.since.take();
         let remote = self.conv.draft.clone().unwrap_or_else(J::obj);
         let mut theirs = J::obj().with("text", remote.str("text").unwrap_or_default());
         for key in ["quotes", "files"] {
@@ -1079,18 +1131,53 @@ impl Talk {
         let ours = self.composer.shared().text();
         if text == ours {
             self.composer.synced = Some(text);
+            if since.is_some() {
+                self.composer.keep_anew();
+            }
             return;
         }
-        let untouched = self.composer.synced.as_deref() == Some(ours.as_str()) || self.composer.synced.is_none() && remote.num("at").unwrap_or(0.) > self.composer.at;
-        if untouched && self.composer.editing.is_none() {
-            // Files of this computer stay with the field.
-            let local: Vec<File> = self.composer.files.iter().filter(|f| !f.there).cloned().collect();
+        // The program's copy of what this window kept before 0.28 changed
+        // or sent it is never taken again, and nothing of it is lost.
+        let stale = since.as_deref().is_some_and(|was| !was.is_empty() && remote.str("text") == Some(was));
+        let takes = !stale && self.composer.takes_theirs(remote.num("at").unwrap_or(0.));
+        let loser = match (&since, takes) {
+            (None, _) => None,
+            (Some(_), true) => (!self.composer.empty()).then(|| self.composer.draft()),
+            (Some(_), false) => (!stale && !chips::says_nothing(&theirs)).then(|| theirs.clone()),
+        };
+        let mut aside = false;
+        if let Some(loser) = loser {
+            match self.put_aside(loser) {
+                Ok(()) if takes => {
+                    aside = true;
+                    self.composer.warning = Some("A newer draft came from another device; what stood here was put aside.".into());
+                }
+                Ok(()) => self.composer.warning = Some("An older draft from another device was put aside; what stands here is newer.".into()),
+                // Neither is ever dropped: both stand in the field.
+                Err(why) => {
+                    self.composer.add(&theirs);
+                    self.composer.keep();
+                    self.composer.warning = Some(format!("This draft and another device's stand together in the field: neither could be put aside. {why}"));
+                    self.composer.unsaid.get_or_insert_with(Instant::now);
+                    self.say_draft(true);
+                    return;
+                }
+            }
+        }
+        if takes {
+            // Files of this computer stay with the field, unless they went
+            // aside with what stood here.
+            let local: Vec<File> = if aside { Vec::new() } else { self.composer.files.iter().filter(|f| !f.there).cloned().collect() };
             self.composer.take(&theirs);
             self.composer.files.splice(0..0, local);
             self.composer.synced = Some(text);
             self.composer.keep();
             self.composer.unsaid = None;
         } else {
+            // What 0.28 left stands: kept as this version keeps a draft.
+            if since.is_some() {
+                self.composer.keep_anew();
+            }
             self.composer.unsaid.get_or_insert_with(Instant::now);
             self.say_draft(true);
         }
@@ -1145,15 +1232,52 @@ impl Talk {
         self.fill(&Fill::quote(chips::Quote { from, text, code: None }));
     }
 
-    /// What another part puts in the field.
+    /// What another part puts in the field. In place of what stands there
+    /// only where that could be put aside first: else nothing changes, and
+    /// the field says why.
     pub fn fill(&mut self, fill: &Fill) {
         if fill.replace && !self.composer.empty() {
             self.park();
+            if !self.composer.empty() {
+                return;
+            }
         }
-        let local = self.composer.fill(fill);
+        // Quotes go as far as the chat's program keeps them with a draft;
+        // one past that goes as a file of its own, as a long paste does.
+        let mut fill = fill.clone();
+        let held: usize = if fill.replace { 0 } else { self.composer.quotes.iter().map(|q| q.text.len()).sum() };
+        let mut room = crate::chat::TEXT_MAX.saturating_sub(held);
+        let mut filed = Vec::new();
+        fill.quotes.retain(|quote| {
+            let fits = quote.text.len() <= room;
+            if fits {
+                room -= quote.text.len();
+            } else {
+                filed.push(quote.clone());
+            }
+            fits
+        });
+        let local = self.composer.fill(&fill);
         self.attach(&local);
+        for quote in &filed {
+            self.attach_quote(quote);
+        }
         self.composer.keep();
         self.say_draft(false);
+    }
+
+    /// A quote past what a draft may hold, as a file of its own in the
+    /// field: its source and words, to read or to put back as words.
+    fn attach_quote(&mut self, quote: &chips::Quote) {
+        let words = quote.markdown();
+        let Some(mut file) = chips::keep_pasted(&words).and_then(|path| File::of(&path.to_string_lossy())) else {
+            self.composer.warning = Some(format!("The quote of {} is too long to go with a message, and could not be kept as a file.", quote.from));
+            return;
+        };
+        file.pasted = Some(words.lines().count().max(1));
+        file.name = chips::quote_file_name(&quote.from);
+        file.kind = "text/plain".into();
+        self.attach_file(file);
     }
 
     /// Puts what stands in the field aside in the project's list, and
@@ -1170,12 +1294,20 @@ impl Talk {
             }
             return self.show_parked();
         }
+        // What stood before the waiting message being changed is in no
+        // list: it would go with the field.
+        if self.composer.editing.is_some() {
+            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            return;
+        }
         let Some((computer, project)) = self.composer.project.clone() else {
             self.composer.warning = Some("Only a chat of a project parks what is written.".into());
             return;
         };
         let mut parked = Parked::of(&computer, &project);
         let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
+        // A list that could not be read is never written over: what
+        // stands in the field stays, and the field says why.
         match parked.park(self.composer.draft(), &chat) {
             Ok(()) => {
                 self.composer.parked = parked.drafts.len();
@@ -1188,24 +1320,50 @@ impl Talk {
         }
     }
 
+    /// Puts a draft aside in the project's list, as ⌘S does.
+    fn put_aside(&mut self, draft: J) -> Result<(), String> {
+        let Some((computer, project)) = self.composer.project.clone() else { return Err("This chat is of no project.".into()) };
+        let mut parked = Parked::of(&computer, &project);
+        let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
+        parked.park(draft, &chat)?;
+        self.composer.parked = parked.drafts.len();
+        Ok(())
+    }
+
     /// Takes a parked draft up again; what stands in the field is parked
     /// in its place.
     pub fn take_parked(&mut self, at: usize) {
+        // What stood before the waiting message being changed is in no
+        // list: it would go with the field.
+        if self.composer.editing.is_some() {
+            self.composer.warning = Some("Send or put back the one being changed first.".into());
+            return;
+        }
         let Some((computer, project)) = self.composer.project.clone() else { return };
         let mut parked = Parked::of(&computer, &project);
-        let Some(draft) = parked.take(at) else { return };
-        if !self.composer.empty() {
-            let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
-            if let Err(why) = parked.park(self.composer.draft(), &chat) {
+        let chat = self.conv.hello.str("chat").unwrap_or_default().to_owned();
+        let field = (!self.composer.empty()).then(|| self.composer.draft());
+        let draft = match parked.take_up(at, field, &chat) {
+            Ok(draft) => draft,
+            Err(why) => {
                 self.composer.warning = Some(why);
                 return;
             }
-        }
-        self.composer.parked = parked.drafts.len();
+        };
         self.composer.clear();
         self.composer.take(&draft);
         self.restore_files();
-        self.composer.keep();
+        // Let go of in the list once the field kept it.
+        match self.composer.keep() {
+            Kept::Failed => self.composer.warning = Some("It stays put aside as well: the field could not be kept on the disk.".into()),
+            Kept::Nowhere => self.composer.warning = Some("It stays put aside as well: this field keeps nothing on the disk.".into()),
+            Kept::Yes => {
+                if parked.take(at).is_none() {
+                    self.composer.warning = Some("It stays put aside as well: the list could not be written.".into());
+                }
+            }
+        }
+        self.composer.parked = parked.drafts.len();
         self.say_draft(false);
     }
 

@@ -46,8 +46,11 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         }
         ("continue" | "abort", []) => {
             let p = ship::resume_preview(folder)?;
+            // Since 0.29 also the commands a rebase still runs between its
+            // commits, which going on runs.
+            let commands = if action == "continue" { list(&p.commands) } else { String::new() };
             Ok(format!(
-                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"resolved":[{}],"unresolved":[{}],"hooks":{}}}"#,
+                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"resolved":[{}],"unresolved":[{}],"hooks":{},"commands":[{commands}]}}"#,
                 key(action, id, &p.fingerprint()), p.operation.word(), quoted(&p.onto), quoted(&p.branch), list(&p.resolved), list(&p.unresolved),
                 action == "continue" && p.hooks,
             ))
@@ -59,9 +62,14 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         }
         ("discard", []) => {
             let p = ship::discard_preview(folder)?;
+            // Each file with what discarding does to it, for the words of
+            // the question that this key confirms.
+            let files: Vec<String> = p.files.iter()
+                .map(|(path, from, kind)| format!(r#"{{"path":{},"from":{},"kind":"{kind}"}}"#, quoted(path), quoted(from)))
+                .collect();
             Ok(format!(
-                r#"{{"version":1,"key":"{}","branch":{},"paths":[{}]}}"#,
-                key(action, id, &p.fingerprint()), quoted(&p.branch), list(&p.paths),
+                r#"{{"version":1,"key":"{}","branch":{},"paths":[{}],"files":[{}]}}"#,
+                key(action, id, &p.fingerprint()), quoted(&p.branch), list(&p.paths), files.join(","),
             ))
         }
         ("discard", [given] | [given, "--", _, ..]) => {

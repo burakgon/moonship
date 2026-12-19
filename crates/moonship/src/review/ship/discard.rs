@@ -18,6 +18,10 @@ pub(crate) struct Discard {
     pub branch: String,
     /// Every changed path, and the old name of a renamed one.
     pub paths: Vec<String>,
+    /// Each changed file: its path, its old name or nothing, and what
+    /// discarding does to it: `new` leaves the folder, `deleted` comes
+    /// back, `changed` goes back to the last commit.
+    pub files: Vec<(String, String, &'static str)>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -53,12 +57,19 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
         return Err(CONFLICTS);
     }
     let mut paths: Vec<String> = Vec::new();
+    let mut files = Vec::new();
     for row in &rows {
         for path in row.from.iter().chain([&row.path]) {
             if !paths.contains(path) {
                 paths.push(path.clone());
             }
         }
+        let kind = match (row.index, row.disk) {
+            (b'?' | b'A', _) => "new",
+            (b'D', _) | (_, b'D') => "deleted",
+            _ => "changed",
+        };
+        files.push((row.path.clone(), row.from.clone().unwrap_or_default(), kind));
     }
     if paths.is_empty() {
         return Err(NOTHING);
@@ -66,13 +77,9 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
     // A file written again since it was shown is not what was chosen.
     let mut seen = listed.into_bytes();
     for path in &paths {
-        let meta = fs::symlink_metadata(Path::new(root).join(path)).ok();
-        let size = meta.as_ref().map_or(u64::MAX, std::fs::Metadata::len);
-        let time = meta.and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |time| time.as_nanos());
-        seen.extend(size.to_le_bytes());
-        seen.extend(time.to_le_bytes());
+        seen.extend(stamp(&Path::new(root).join(path)));
     }
-    Ok(Discard { branch, paths, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings })
+    Ok(Discard { branch, paths, files, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings })
 }
 
 /// The stash entries, newest first: each one's commit and its message.
@@ -111,13 +118,62 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     }
     let label: String = name.chars().filter(|c| !c.is_control()).take(200).collect();
     let message = format!("Discarded from {}", if label.trim().is_empty() { preview.branch.as_str() } else { label.trim() });
-    let before = entries(&root).first().map(|(id, _)| id.clone());
+    let before = ids(&root);
     let names: Vec<u8> = chosen.iter().flat_map(|path| [":(literal)", path, "\0"]).flat_map(str::bytes).collect();
     let mut git = command(&root);
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
     update(&mut git, Some(&names), 60, KEEP_FAILED)?;
-    let kept = entries(&root).into_iter().next().filter(|(id, said)| Some(id) != before.as_ref() && said.ends_with(&message)).ok_or(KEEP_FAILED)?;
-    Ok((kept.0, chosen.len()))
+    let kept = pushed(&root, &before, &message).ok_or(KEEP_FAILED)?;
+    Ok((kept, chosen.len()))
+}
+
+/// The size, times and file number of a file as it is, or that it is not
+/// there: a file written again, even to the same size and time, as `cp -p`
+/// or `touch -r` leave it, has another stamp.
+pub(super) fn stamp(path: &Path) -> Vec<u8> {
+    let mut stamp = Vec::with_capacity(48);
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            for value in [meta.len(), meta.ino(), meta.mtime() as u64, meta.mtime_nsec() as u64, meta.ctime() as u64, meta.ctime_nsec() as u64] {
+                stamp.extend(value.to_le_bytes());
+            }
+        }
+        Err(_) => stamp.extend(u64::MAX.to_le_bytes()),
+    }
+    stamp
+}
+
+/// The commits of the stash entries there are now.
+pub(super) fn ids(root: &str) -> Vec<String> {
+    entries(root).into_iter().map(|(id, _)| id).collect()
+}
+
+/// The entry a `stash push` just made, by its commit: the newest one that
+/// was not there `before` and says what it was asked to say. Another entry
+/// that came meanwhile, from an agent or another window, is never taken
+/// for it, nor an older one that says the same.
+pub(super) fn pushed(root: &str, before: &[String], message: &str) -> Option<String> {
+    entries(root).into_iter().find(|(id, said)| !before.contains(id) && said.ends_with(message)).map(|(id, _)| id)
+}
+
+/// Drops one stash entry by its commit. Git drops by place, so the place is
+/// read just before, and if what went was another entry, which came in
+/// that moment, that one is stored again and the place read anew: no
+/// entry is ever lost, and the one asked for goes.
+fn drop_entry(root: &str, id: &str) {
+    for _ in 0..3 {
+        let Some(at) = entries(root).iter().position(|(entry, _)| entry == id) else { return };
+        let Ok(said) = capture(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "drop", &format!("stash@{{{at}}}")]), None, Duration::from_secs(20), LIMIT, false, BACK_FAILED) else { return };
+        let said = String::from_utf8_lossy(&said);
+        let Some(went) = said.trim_end().strip_suffix(')').and_then(|said| said.rsplit_once('(')).map(|(_, went)| went.to_owned()) else { return };
+        if went == id || !oid(&went) {
+            return;
+        }
+        let message = read(root, &["log", "-1", "--no-show-signature", "--format=%s", &went, "--"]).unwrap_or_default();
+        if update(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "store", "--quiet", "-m", message.trim(), &went]), None, 20, BACK_FAILED).is_err() {
+            return;
+        }
+    }
 }
 
 /// The paths a stash entry holds: its changes to tracked files and the new
@@ -140,7 +196,9 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<usize> {
         return Err(GONE);
     }
     guarded(root, &[])?;
-    let at = entries(root).iter().position(|(entry, said)| entry == id && (said.contains("Discarded from ") || said.contains(KEPT))).ok_or(GONE)?;
+    if !entries(root).iter().any(|(entry, said)| entry == id && (said.contains("Discarded from ") || said.contains(KEPT))) {
+        return Err(GONE);
+    }
     let paths = held(root, id)?;
     let listed = status(root)?;
     let (_, rows) = super::super::rows(format!("## x\0{listed}").as_bytes())?;
@@ -157,9 +215,7 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<usize> {
         update(&mut git, None, 60, BACK_FAILED)
     };
     apply(true).or_else(|_| apply(false))?;
-    // The entry goes only now, and only if it is still the same one.
-    if entries(root).get(at).is_some_and(|(entry, _)| entry == id) {
-        let _ = update(command(root).args(["stash", "drop", "--quiet", &format!("stash@{{{at}}}")]), None, 20, BACK_FAILED);
-    }
+    // The entry goes only now, and only it.
+    drop_entry(root, id);
     Ok(paths.len())
 }

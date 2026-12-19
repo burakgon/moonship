@@ -26,7 +26,7 @@ esac
 input=$(cat)
 case "$input" in
     *mutation*) printf '%s\n' "$input" >> "$HOME/writes"; echo '{"data":{}}' ;;
-    *viewerDefaultMergeMethod*) cat "$HOME/page" ;;
+    *viewerDefaultMergeMethod*) [ ! -f "$HOME/slow" ] || sleep 1; cat "$HOME/page" ;;
     *) cat "$HOME/reply" ;;
 esac
 "#;
@@ -102,24 +102,52 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     // Its failed run is run again by its number.
     app.click("pr rerun-failed");
     until(|| writes(&host).contains("REST POST repos/team/Orbit/actions/runs/31/rerun-failed-jobs"));
-    // A reply goes to its thread, with what was typed, on ⌘↩.
+    // From here GitHub answers each read of the page a second late.
+    std::fs::write(host.0.join("slow"), "").unwrap();
+    // A reply typed while the page is read anew stays, with the keys.
     app.click("pr tab-conversation");
     see(&mut app, "\npr reply-0 ");
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    std::fs::write(host.0.join("page"), page.replace(r#""title":"Draw less""#, r#""title":"Draw less often""#)).unwrap();
+    app.click("pr refresh");
     app.click("pr reply-0");
     app.ask("paste Two rows, one each.");
-    see(&mut app, " text Two rows, one each.\n");
+    see(&mut app, "#128 Draw less often\n");
+    see(&mut app, " focus text Two rows, one each.\n");
+    // A reply goes to its thread, with what was typed, on ⌘↩.
     app.ask(COMMAND_RETURN);
     until(|| writes(&host).contains("addPullRequestReviewThreadReply"));
     let sent = writes(&host);
     assert!(sent.contains(r#""pullRequestReviewThreadId":"PRRT_1""#) && sent.contains("Two rows, one each."), "{sent}");
-    // A merge asks for a second press, and goes with the head it saw.
+    // A merge asks for a second press, also while the reply is on its way,
+    // and the reply's answer leaves it open.
     assert!(!sent.contains("mergePullRequest"));
     app.click("pr merge");
     see(&mut app, " Confirm Squash and Merge\n");
+    let sent_and_shown = |scene: &str| scene.lines().any(|line| line.starts_with("pr reply-0 ") && line.ends_with(" text "));
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(6);
+    while !sent_and_shown(&app.scene()) {
+        assert!(std::time::Instant::now() < end, "the reply's answer never came: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(app.scene().contains(" Confirm Squash and Merge\n"), "{}", app.scene());
     assert!(!writes(&host).contains("mergePullRequest"));
+    // New commits come while it waits: it stays open and says so, and its
+    // press asks for a fresh one rather than merging what was not seen.
+    let seen = git(&folder, &host.0, &["rev-parse", "HEAD"]);
+    git(&folder, &host.0, &["commit", "-q", "--allow-empty", "-m", "Later"]);
+    let head = git(&folder, &host.0, &["rev-parse", "HEAD"]);
+    let page = std::fs::read_to_string(host.0.join("page")).unwrap();
+    std::fs::write(host.0.join("page"), page.replace(&seen, &head)).unwrap();
+    app.click("pr refresh");
+    see(&mut app, "New commits came to topic since you pressed");
+    assert!(app.scene().contains(" Confirm Squash and Merge\n"), "{}", app.scene());
+    app.click("pr merge");
+    see(&mut app, " Confirm Squash and Merge\n");
+    assert!(!writes(&host).contains("mergePullRequest"));
+    // The fresh press merges, with the head it saw.
     app.click("pr merge");
     until(|| writes(&host).contains("mergePullRequest"));
-    let head = git(&folder, &host.0, &["rev-parse", "HEAD"]);
     let sent = writes(&host);
     assert!(sent.contains(&format!(r#""expectedHeadOid":"{head}""#)) && sent.contains(r#""mergeMethod":"SQUASH""#), "{sent}");
 }

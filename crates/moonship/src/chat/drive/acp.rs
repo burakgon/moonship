@@ -960,17 +960,12 @@ impl Driver for Acp {
         if message.steer {
             return Err("It reads messages between turns.".into());
         }
+        // Each picture is looked at before the agent is started for it; one
+        // it cannot see goes by its path, unread.
+        let (pictures, words) = super::given(message.files, self.images);
+        let mut prompt: Vec<J> = pictures.into_iter().map(|(kind, bytes)| J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))).collect();
+        let text = format!("{}{words}", message.text);
         self.start()?;
-        let mut prompt = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") && self.images => prompt.push(J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))),
-                _ => text += &format!("\n\n[Attached file: {path}]"),
-            }
-        }
         prompt.push(J::obj().with("type", "text").with("text", text));
         self.prompts += 1;
         let id = self.call("session/prompt", J::obj().with("sessionId", self.session.as_str()).with("prompt", J::Arr(prompt)), "prompt", false);

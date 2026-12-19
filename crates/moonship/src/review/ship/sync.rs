@@ -10,7 +10,7 @@ const NO_BASE: &str = "The branch this one started from is not on this computer.
 const PUBLISHED: &str = "This branch is on its remote already. Update by merging, so that nothing there is rewritten.";
 const TOUCHING: &str = "Commit or discard the changed files that the incoming commits change too, then try again.";
 const FAILED: &str = "Git did not bring the commits in. Look at the folder in Terminal.";
-const UNREACHABLE: &str = "The remote did not answer without a password or a prompt.";
+pub(crate) const UNREACHABLE: &str = "The remote did not answer without a password or a prompt.";
 /// A look at the remote that took longer than it was given: the next one is
 /// given more.
 pub(crate) const SLOW: &str = "The remote took longer to answer than it was given.";
@@ -53,7 +53,7 @@ impl Bring {
         for (dev, ino) in self.state.checkout {
             w.u64(dev).u64(ino);
         }
-        w.bytes(&self.state.settings.config);
+        self.state.settings.seal(&mut w);
         for path in &self.touching {
             w.str(path);
         }

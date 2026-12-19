@@ -105,6 +105,7 @@ home = ~/.config/moonship/homes/claude-work
 | Start a project always with one profile, its work in one place | `moonship profiles always ~/Orbit profile claude@work place branch` |
 | Start it again with the one used last, from the place chosen last | `moonship profiles always ~/Orbit profile none place none` |
 | See what each project always starts with | `moonship profiles always`, with `--json` for programs |
+| Have a chat its plan stopped go on once the plan starts anew, or not: Claude Code and Codex | `moonship chat go-on 7`, `… go-on 7 off` |
 | Ask an agent through a profile | `moonship ask claude@work "Which edge case did I miss?"` |
 
 ### Keep them current

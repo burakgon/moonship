@@ -193,3 +193,75 @@ fn attributes(src: &File, dst: &File) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+const NO_REPLACE: u32 = 4;
+#[cfg(target_os = "linux")]
+const NO_REPLACE: u32 = 1;
+#[cfg(target_os = "macos")]
+const HERE: i32 = -2;
+#[cfg(target_os = "linux")]
+const HERE: i32 = -100;
+
+unsafe extern "C" {
+    fn renameat(src: i32, a: *const c_char, dst: i32, b: *const c_char) -> i32;
+}
+
+/// Makes a folder that is not there yet, as `mkdir` does: its mode what the
+/// user's mask leaves of 0777.
+pub fn make_directory(parent: &File, name: &str) -> io::Result<File> {
+    let name = component(name)?;
+    // SAFETY: a live directory and a terminated single component.
+    check(unsafe { mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o777) })?;
+    open(parent, &name, FLAGS.1)
+}
+
+/// Makes an empty file that is not there yet, as an editor makes one: its
+/// mode what the user's mask leaves of 0666.
+pub fn make_file(parent: &File, name: &str) -> io::Result<File> {
+    let name = component(name)?;
+    // SAFETY: as `open`; O_RDWR | O_CREAT | O_EXCL never takes a file that
+    // is there, nor follows a link.
+    let fd = check(unsafe {
+        openat(parent.as_raw_fd(), name.as_ptr(), FLAGS.0 | O_NONBLOCK | O_NOCTTY | 2 | FLAGS.2, 0o666u32)
+    })?;
+    // SAFETY: a successful openat gives us a new descriptor.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Gives the item `a` of folder `from` the name `b` in folder `to`, only
+/// where nothing has that name: nothing is ever replaced.
+pub fn rename_new(from: &File, a: &str, to: &File, b: &str) -> io::Result<()> {
+    let (a, b) = (component(a)?, component(b)?);
+    // SAFETY: live descriptors and terminated single components; no link
+    // is followed by a rename.
+    check(unsafe { exchange(from.as_raw_fd(), a.as_ptr(), to.as_raw_fd(), b.as_ptr(), NO_REPLACE) }).map(drop)
+}
+
+/// Gives an item a name that differs from its own in case alone, where the
+/// file system takes both names for the one item: the only rename that
+/// finds its new name taken, and is let through as nothing else is there.
+pub fn rename_case(dir: &File, a: &str, b: &str) -> io::Result<()> {
+    let (a, b) = (component(a)?, component(b)?);
+    let same = |x: &CStr, y: &CStr| {
+        let (Ok(x), Ok(y)) = (open(dir, x, 0).and_then(|f| f.metadata()), open(dir, y, 0).and_then(|f| f.metadata())) else { return false };
+        x.dev() == y.dev() && x.ino() == y.ino()
+    };
+    if a == b || a.to_string_lossy().to_lowercase() != b.to_string_lossy().to_lowercase() || !same(&a, &b) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    // SAFETY: a live descriptor and two terminated components of it, both
+    // names of the one item.
+    check(unsafe { renameat(dir.as_raw_fd(), a.as_ptr(), dir.as_raw_fd(), b.as_ptr()) }).map(drop)
+}
+
+/// Brings the item at the absolute path `from` to the name `b` in folder
+/// `to`, only where nothing has that name.
+pub fn bring(from: &std::path::Path, to: &File, b: &str) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let a = CString::new(from.as_os_str().as_bytes())?;
+    let b = component(b)?;
+    // SAFETY: a terminated absolute path, a live descriptor and a
+    // terminated single component.
+    check(unsafe { exchange(HERE, a.as_ptr(), to.as_raw_fd(), b.as_ptr(), NO_REPLACE) }).map(drop)
+}

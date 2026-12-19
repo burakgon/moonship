@@ -20,6 +20,9 @@ const SOCKET_MOST: usize = 103;
 /// and whose made-up home is `home`.
 pub fn sealed(own: &Path, home: &Path) -> Vec<(&'static str, PathBuf)> {
     let temporary = temporary(own);
+    // Read only where it is a folder of this user's that is there.
+    let trash = own.join("trash");
+    made(&trash);
     let mut all = vec![
         ("TMPDIR", temporary.clone()),
         ("HOME", home.to_owned()),
@@ -27,6 +30,9 @@ pub fn sealed(own: &Path, home: &Path) -> Vec<(&'static str, PathBuf)> {
         // that no install a test presses reaches the network; the folder
         // the harnesses named before, now also for Cores over ssh.
         ("MOONSHIP_AGENT_INSTALLS", own.join("installs")),
+        // The trash of the files a test's App moves there (Files, 0.29):
+        // a folder of the test's, never the person's Trash.
+        ("MOONSHIP_TRASH", trash),
     ];
     if cfg!(target_os = "linux") {
         let run = temporary.join("run");

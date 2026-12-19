@@ -1,0 +1,1445 @@
+//! The Projects page: each computer's projects and what each is set to,
+//! what holds for all of them, a project added from an address or made
+//! new, and the workspaces that can go. Every change goes to the
+//! project's own computer as a `projects` request, in the background: the
+//! window waits for nothing, and what has not come yet has its own look.
+use super::{connection::Connection, text_field::TextField};
+use crate::json::{self, Kind, Value};
+use desktop::window::Waker;
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+mod page;
+
+pub use page::{Outcome, Spot};
+
+/// What the right side of the page shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// What every project follows.
+    All,
+    Project(String),
+    /// A project from an address, or a new one.
+    Add,
+    /// The workspaces that can go: of one project, or of all.
+    Cleanup(Option<String>),
+}
+
+/// A field of the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Control {
+    Name,
+    Mark,
+    Workspaces,
+    Branch,
+    Days,
+    /// Where a project's folder is now, typed.
+    Moved,
+    Projects,
+    AllWorkspaces,
+    AllBranch,
+    AllDays,
+    Address,
+    CloneInto,
+    NewName,
+    NewIn,
+    EnvName(u16),
+    EnvValue(u16),
+}
+
+impl Control {
+    /// How the seam names it.
+    fn word(self) -> String {
+        match self {
+            Control::Name => "name".into(),
+            Control::Mark => "mark".into(),
+            Control::Workspaces => "workspaces".into(),
+            Control::Branch => "branch".into(),
+            Control::Days => "days".into(),
+            Control::Moved => "moved".into(),
+            Control::Projects => "all-projects".into(),
+            Control::AllWorkspaces => "all-workspaces".into(),
+            Control::AllBranch => "all-branch".into(),
+            Control::AllDays => "all-days".into(),
+            Control::Address => "address".into(),
+            Control::CloneInto => "clone-into".into(),
+            Control::NewName => "new-name".into(),
+            Control::NewIn => "new-in".into(),
+            Control::EnvName(at) => format!("env-name-{at}"),
+            Control::EnvValue(at) => format!("env-value-{at}"),
+        }
+    }
+
+    /// The setting a field keeps, where leaving it saves: of the project
+    /// shown, or of all (`true`).
+    fn setting(self) -> Option<(&'static str, bool)> {
+        Some(match self {
+            Control::Name => ("name", false),
+            Control::Mark => ("mark", false),
+            Control::Workspaces => ("workspaces", false),
+            Control::Branch => ("branch", false),
+            Control::Days => ("cleanup-days", false),
+            Control::Projects => ("projects", true),
+            Control::AllWorkspaces => ("workspaces", true),
+            Control::AllBranch => ("branch", true),
+            Control::AllDays => ("cleanup-days", true),
+            _ => return None,
+        })
+    }
+}
+
+/// The ink of words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ink {
+    Label,
+    Secondary,
+    Tertiary,
+    Done,
+    Blocked,
+}
+
+/// A project of a computer's list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listed {
+    pub root: String,
+    pub name: String,
+    /// Its own folder's row in the list.
+    pub workspace: String,
+    pub letters: String,
+    pub hue: usize,
+    pub missing: bool,
+    pub git: bool,
+}
+
+/// What holds for all projects of a computer, and Moonship's own.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct All {
+    pub projects: String,
+    pub by_owner: bool,
+    pub workspaces: String,
+    pub branch: Option<String>,
+    pub merged: Option<bool>,
+    pub days: Option<u32>,
+    pub auto: Option<bool>,
+    pub default_projects: String,
+    pub default_workspaces: String,
+    pub default_branch: String,
+    /// The computer's home and GitHub name, where it tells them (0.29).
+    pub home: String,
+    pub user: String,
+    /// Why the settings file there does not read, where it does not: then
+    /// nothing is changed.
+    pub trouble: String,
+}
+
+impl All {
+    pub fn place(&self) -> &str {
+        if self.projects.is_empty() { &self.default_projects } else { &self.projects }
+    }
+
+    pub fn workspaces_place(&self) -> &str {
+        if self.workspaces.is_empty() { &self.default_workspaces } else { &self.workspaces }
+    }
+
+    pub fn branch_pattern(&self) -> &str {
+        self.branch.as_deref().unwrap_or(&self.default_branch)
+    }
+
+    pub fn merged(&self) -> bool {
+        self.merged.unwrap_or(true)
+    }
+
+    pub fn days(&self) -> u32 {
+        self.days.unwrap_or(30)
+    }
+
+    pub fn auto(&self) -> bool {
+        self.auto.unwrap_or(false)
+    }
+}
+
+/// What a project is set to on its computer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub name: String,
+    pub color: String,
+    pub mark: String,
+    pub workspaces: String,
+    pub branch: Option<String>,
+    pub start: String,
+    pub shared: Vec<(String, String)>,
+    /// By name; none where its value may be a key.
+    pub variables: Vec<(String, Option<String>)>,
+    pub merged: Option<bool>,
+    pub days: Option<u32>,
+    pub auto: Option<bool>,
+}
+
+/// What a project is on disk, as its computer reads it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub missing: bool,
+    pub found: Option<String>,
+    /// The folder found is the very one that moved, not a copy.
+    pub moved: bool,
+    /// Copies of the same repository, none surely the one that moved.
+    pub copies: Vec<String>,
+    pub shown: String,
+    pub remote: String,
+    pub default: String,
+    pub branches: Vec<String>,
+    /// Folders Git ignores that a workspace could bring along: their path,
+    /// size, and whether there is more than was counted.
+    pub candidates: Vec<(String, u64, bool)>,
+    pub cheap: bool,
+    pub user: String,
+    pub workspaces_shown: String,
+    pub gh: bool,
+}
+
+/// A workspace the cleanup looked at.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gone {
+    pub id: String,
+    pub name: String,
+    pub root: String,
+    pub folder: String,
+    pub branch: String,
+    pub merged: String,
+    pub touched: u64,
+    pub bytes: u64,
+    pub more: bool,
+    pub why: String,
+    pub holds: String,
+    pub terminals: u32,
+    pub safe: bool,
+    pub key: String,
+    pub fate: String,
+    pub problem: String,
+    /// What Delete keeps of it, and what it cannot: files not committed
+    /// (to Git's stash), commits found nowhere else (on its branch, which
+    /// stays) and ignored files found nowhere else (lost).
+    pub uncommitted: u64,
+    pub commits: u64,
+    pub lost: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cleanup {
+    pub now: u64,
+    pub items: Vec<Gone>,
+    /// When Moonship last deleted merged workspaces by itself, and which.
+    pub last: Option<(u64, Vec<String>)>,
+}
+
+/// A clone, as the computer that makes it tells it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cloning {
+    pub id: String,
+    pub address: String,
+    pub folder: String,
+    pub shown: String,
+    pub state: String,
+    pub stage: String,
+    pub percent: i64,
+    pub detail: String,
+    pub said: String,
+}
+
+/// A repository of the person's on GitHub.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Repo {
+    pub name: String,
+    pub private: bool,
+    pub about: String,
+}
+
+/// A computer's part of the page: its tab.
+pub struct Section {
+    /// `local` for this one, and as a person calls it.
+    pub computer: String,
+    pub title: String,
+    pub connection: Connection,
+    pub projects: Vec<Listed>,
+    /// Its list not read yet.
+    pub unread: bool,
+    /// A Moonship of before 0.29, which keeps no settings of a project.
+    pub earlier: bool,
+    pub all: Option<All>,
+    pub told: HashMap<String, Told>,
+    pub about: HashMap<String, Result<About, String>>,
+    pub cleanup: Option<Result<Cleanup, String>>,
+    pub clones: Vec<Cloning>,
+    polling: bool,
+    pub repositories: Option<Result<Vec<Repo>, String>>,
+    /// Whether this computer is the one the window has in front.
+    pub here: bool,
+}
+
+impl Section {
+    pub fn new(computer: String, title: String, connection: Connection, here: bool) -> Section {
+        Section {
+            computer,
+            title,
+            connection,
+            projects: Vec::new(),
+            unread: true,
+            earlier: false,
+            all: None,
+            told: HashMap::new(),
+            about: HashMap::new(),
+            cleanup: None,
+            clones: Vec::new(),
+            polling: false,
+            repositories: None,
+            here,
+        }
+    }
+
+    /// A folder of this computer as the page writes it: from `~` where it
+    /// lies under the home the computer told.
+    pub fn shown(&self, path: &str) -> String {
+        let home = self.all.as_ref().map_or("", |all| all.home.trim_end_matches('/'));
+        match path.strip_prefix(home) {
+            Some(rest) if !home.is_empty() && rest.is_empty() => "~".into(),
+            Some(rest) if !home.is_empty() && rest.starts_with('/') => format!("~{rest}"),
+            _ => path.to_owned(),
+        }
+    }
+
+    pub fn listed(&self, root: &str) -> Option<&Listed> {
+        self.projects.iter().find(|p| p.root == root)
+    }
+}
+
+/// A variable of the project shown, as a row of two fields.
+#[derive(Clone, Debug, Default)]
+pub struct Var {
+    /// Its name as its computer holds it: none for the empty row at the end.
+    pub held: Option<String>,
+    pub name: TextField,
+    pub value: TextField,
+    /// Its value was not told, as it may be a key: dotted until its eye.
+    pub hidden: bool,
+    pub shown: bool,
+}
+
+/// What was asked of a computer, for its answer.
+#[derive(Clone, Debug)]
+enum Asked {
+    All,
+    Told(String),
+    /// A change of a project's setting, or of all's (none), and what says
+    /// Saved once it is kept.
+    Change(Option<String>, String),
+    Value(String, String),
+    About(String),
+    Cleanup,
+    Deleted(String),
+    DeletedAll,
+    Clones,
+    Clone,
+    CloneDone,
+    Repositories,
+    New,
+    Publish(String),
+    Relocate(String, String),
+    Remove(String),
+}
+
+struct Answer {
+    section: usize,
+    asked: Asked,
+    said: Result<String, String>,
+}
+
+/// The form of Add Project.
+#[derive(Clone, Debug)]
+pub struct Adding {
+    /// From an address, or new.
+    pub address: bool,
+    /// Into a folder per host and owner: none follows all projects.
+    pub by_owner: Option<bool>,
+    pub ignore: &'static str,
+    pub github: bool,
+    pub private: bool,
+    /// An address on the pasteboard, offered while nothing is typed.
+    pub paste: Option<String>,
+    /// What the computer made last, and what it said of it.
+    pub made: Option<(String, String)>,
+}
+
+impl Default for Adding {
+    fn default() -> Self {
+        Adding { address: true, by_owner: None, ignore: "general", github: false, private: true, paste: None, made: None }
+    }
+}
+
+/// The kinds of `.gitignore` a new project can begin with, as the Core
+/// names them, and how a person calls them.
+pub const IGNORES: [(&str, &str); 7] = [("none", "None"), ("general", "General"), ("node", "Node"), ("python", "Python"), ("rust", "Rust"), ("go", "Go"), ("swift", "Swift")];
+
+/// What stands in a field whose value is not shown.
+pub const DOTS: &str = "••••••••••••";
+
+/// The number of a row's field; past the 65,536th row none.
+pub fn field_at(at: usize) -> u16 {
+    u16::try_from(at).unwrap_or(u16::MAX)
+}
+
+/// How long Saved stands beside what was kept.
+const SAVED_FOR: Duration = super::card::SAVED_FOR;
+
+pub struct ProjectsPage {
+    pub sections: Vec<Section>,
+    pub tab: usize,
+    pub chosen: Pick,
+    focus: Option<Spot>,
+    hover: Option<Spot>,
+    list_top: f64,
+    detail_top: f64,
+    fields: HashMap<Control, TextField>,
+    /// What each field was last filled with from its computer: a field is
+    /// filled again only where nobody changed it since.
+    filled: HashMap<Control, String>,
+    env: Vec<Var>,
+    /// The row whose × asks first, as its value may be a key.
+    env_removing: Option<usize>,
+    /// What is on its way to its computer, and what was kept a moment ago
+    /// or refused, by the same names.
+    on_way: HashSet<String>,
+    saved: Option<(String, Instant)>,
+    refused: Option<(String, String)>,
+    /// A sentence over the detail about what was done last.
+    note: Option<(String, Ink)>,
+    /// The folder a project moved to as typed, where its repository may be
+    /// another: how it differs, for a person to choose it anyway.
+    differs: Option<(String, String)>,
+    removing: bool,
+    /// Publish to GitHub, asked: private or not.
+    publishing: Option<bool>,
+    pub adding: Adding,
+    ticks: HashSet<String>,
+    /// How many of the ticked are deleted, of how many, while it goes on;
+    /// and what each said.
+    deleting: Option<(usize, usize)>,
+    deleted: HashMap<String, Result<(), String>>,
+    tx: mpsc::Sender<Answer>,
+    rx: mpsc::Receiver<Answer>,
+}
+
+/// How a computer is called on the page.
+pub fn title_of(connection: &Connection) -> String {
+    let here = if cfg!(target_os = "macos") { "This Mac" } else { "This computer" };
+    if connection.name() == "local" { here.to_owned() } else { connection.name().to_owned() }
+}
+
+impl ProjectsPage {
+    pub fn new(sections: Vec<Section>, chosen: Pick) -> ProjectsPage {
+        let (tx, rx) = mpsc::channel();
+        ProjectsPage {
+            sections,
+            tab: 0,
+            chosen,
+            focus: None,
+            hover: None,
+            list_top: 0.,
+            detail_top: 0.,
+            fields: HashMap::new(),
+            filled: HashMap::new(),
+            env: Vec::new(),
+            env_removing: None,
+            on_way: HashSet::new(),
+            saved: None,
+            refused: None,
+            note: None,
+            differs: None,
+            removing: false,
+            publishing: None,
+            adding: Adding::default(),
+            ticks: HashSet::new(),
+            deleting: None,
+            deleted: HashMap::new(),
+            tx,
+            rx,
+        }
+    }
+
+    pub fn section(&self) -> Option<&Section> {
+        self.sections.get(self.tab)
+    }
+
+    fn section_mut(&mut self) -> Option<&mut Section> {
+        self.sections.get_mut(self.tab)
+    }
+
+    /// The project the detail shows.
+    pub fn root(&self) -> Option<&str> {
+        match &self.chosen {
+            Pick::Project(root) => Some(root),
+            _ => None,
+        }
+    }
+
+    /// Asks `args` of the computer of section `at`, in the background.
+    fn ask(&self, at: usize, asked: Asked, args: Vec<String>, waker: &Waker) {
+        let Some(connection) = self.sections.get(at).map(|section| section.connection.clone()) else { return };
+        let (tx, waker) = (self.tx.clone(), waker.clone());
+        let _ = std::thread::Builder::new().name("projects-page".into()).spawn(move || {
+            let words: Vec<&str> = args.iter().map(String::as_str).collect();
+            let said = super::projects::request(&connection, &words);
+            if tx.send(Answer { section: at, asked, said }).is_ok() {
+                waker.wake();
+            }
+        });
+    }
+
+    /// Asks what the detail shows, of the computer in front: once, and
+    /// again where `again`.
+    pub fn look(&mut self, waker: &Waker, again: bool) {
+        let at = self.tab;
+        let Some(section) = self.sections.get(at) else { return };
+        if section.earlier {
+            return;
+        }
+        if again || section.all.is_none() {
+            self.ask(at, Asked::All, words(&["settings", "all"]), waker);
+        }
+        match self.chosen.clone() {
+            Pick::Project(root) => {
+                if again || !section.told.contains_key(&root) {
+                    self.ask(at, Asked::Told(root.clone()), words(&["settings", &root]), waker);
+                }
+                if again || !section.about.contains_key(&root) {
+                    self.ask(at, Asked::About(root.clone()), words(&["about", &root]), waker);
+                }
+            }
+            Pick::Add => {
+                if again || section.repositories.is_none() {
+                    self.ask(at, Asked::Repositories, words(&["repositories"]), waker);
+                }
+                if again || section.clones.is_empty() {
+                    self.ask(at, Asked::Clones, words(&["clones"]), waker);
+                }
+            }
+            Pick::Cleanup(_) => {
+                if again || section.cleanup.is_none() {
+                    self.look_again(waker);
+                }
+            }
+            Pick::All => {}
+        }
+    }
+
+    /// Asks the computer in front which workspaces can go now.
+    fn look_again(&mut self, waker: &Waker) {
+        let Pick::Cleanup(of) = self.chosen.clone() else { return };
+        let at = self.tab;
+        if let Some(section) = self.sections.get_mut(at) {
+            section.cleanup = None;
+        }
+        self.deleted.clear();
+        self.ask(at, Asked::Cleanup, words(&["cleanup", of.as_deref().unwrap_or("all")]), waker);
+    }
+
+    /// Shows `pick` on the computer in front.
+    pub fn choose(&mut self, pick: Pick, waker: &Waker) {
+        if self.chosen != pick {
+            self.detail_top = 0.;
+            self.removing = false;
+            self.publishing = None;
+            self.refused = None;
+            self.note = None;
+            self.differs = None;
+            self.env_removing = None;
+            if matches!(pick, Pick::Cleanup(_))
+                && let Some(section) = self.section_mut()
+            {
+                section.cleanup = None;
+            }
+        }
+        // Add Project is for typing: its caret waits in the first field.
+        self.focus = (pick == Pick::Add).then_some(Spot::Field(if self.adding.address { Control::Address } else { Control::NewName }));
+        self.chosen = pick;
+        self.fill(true);
+        self.look(waker, false);
+    }
+
+    /// Goes to the tab of `at`.
+    pub fn go_to_tab(&mut self, at: usize, waker: &Waker) {
+        if at == self.tab || at >= self.sections.len() {
+            return;
+        }
+        self.tab = at;
+        self.list_top = 0.;
+        let pick = match &self.chosen {
+            Pick::Project(_) | Pick::Cleanup(Some(_)) => Pick::All,
+            other => other.clone(),
+        };
+        self.chosen = Pick::All;
+        self.choose(pick, waker);
+    }
+
+    /// Takes what came from the computers. Whether anything did.
+    pub fn poll(&mut self, waker: &Waker) -> bool {
+        let mut any = false;
+        while let Ok(answer) = self.rx.try_recv() {
+            any = true;
+            self.take(answer, waker);
+        }
+        if self.saved.as_ref().is_some_and(|(_, at)| at.elapsed() >= SAVED_FOR) {
+            self.saved = None;
+            any = true;
+        }
+        any
+    }
+
+    fn take(&mut self, answer: Answer, waker: &Waker) {
+        let Answer { section: at, asked, said } = answer;
+        if said.as_ref().is_err_and(|why| why == crate::projects::UNKNOWN) {
+            if let Some(section) = self.sections.get_mut(at) {
+                section.earlier = true;
+            }
+            return;
+        }
+        let in_front = at == self.tab;
+        match asked {
+            Asked::All => {
+                if let Some(all) = said.ok().as_deref().and_then(read_all) {
+                    if let Some(section) = self.sections.get_mut(at) {
+                        section.all = Some(all);
+                    }
+                    if in_front {
+                        self.fill(false);
+                    }
+                }
+            }
+            Asked::Told(root) => {
+                if let Ok(body) = said
+                    && let Some((told, all)) = read_told(&body)
+                    && let Some(section) = self.sections.get_mut(at)
+                {
+                    section.told.insert(root.clone(), told);
+                    section.all = Some(all);
+                    if in_front && self.root() == Some(root.as_str()) {
+                        self.fill(false);
+                    }
+                }
+            }
+            Asked::Change(root, key) => {
+                self.on_way.remove(&key);
+                match said {
+                    Ok(body) => {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            match &root {
+                                Some(root) => {
+                                    if let Some((told, all)) = read_told(&body) {
+                                        section.told.insert(root.clone(), told);
+                                        section.all = Some(all);
+                                    }
+                                }
+                                None => {
+                                    if let Some(all) = read_all(&body) {
+                                        section.all = Some(all);
+                                    }
+                                }
+                            }
+                        }
+                        if self.refused.as_ref().is_some_and(|(refused, _)| *refused == key) {
+                            self.refused = None;
+                        }
+                        self.saved = Some((key, Instant::now()));
+                        let waker = waker.clone();
+                        let _ = std::thread::Builder::new().name("projects-saved".into()).spawn(move || {
+                            std::thread::sleep(SAVED_FOR);
+                            waker.wake();
+                        });
+                        if in_front {
+                            self.fill(false);
+                        }
+                    }
+                    Err(why) => self.refused = Some((key, why)),
+                }
+            }
+            Asked::Value(root, name) => {
+                if let Ok(body) = said
+                    && let Some(value) = json::parse(&body).as_ref().and_then(|v| super::projects::text(v, "value"))
+                    && in_front
+                    && self.root() == Some(root.as_str())
+                    && let Some(row) = self.env.iter_mut().find(|row| row.held.as_deref() == Some(name.as_str()))
+                {
+                    row.value = TextField::new(value, false);
+                    row.shown = true;
+                }
+            }
+            Asked::About(root) => {
+                let older = self.sections.get(at).map(|section| super::projects::older(&section.connection)).unwrap_or_default();
+                let about = said.and_then(|body| read_about(&body).ok_or(older));
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.about.insert(root, about);
+                }
+            }
+            Asked::Cleanup => {
+                let cleanup = said.and_then(|body| read_cleanup(&body).ok_or_else(|| "The computer told nothing Moonship can read.".to_owned()));
+                if let Ok(found) = &cleanup {
+                    // What can go and holds nothing is ticked; the rest only
+                    // where a person ticks it.
+                    self.ticks = found.items.iter().filter(|gone| !gone.why.is_empty() && gone.safe && !gone.key.is_empty()).map(|gone| gone.id.clone()).collect();
+                }
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.cleanup = Some(cleanup);
+                }
+            }
+            Asked::Deleted(id) => {
+                if let Some((done, _)) = &mut self.deleting {
+                    *done += 1;
+                }
+                if said.is_ok() {
+                    self.ticks.remove(&id);
+                }
+                self.deleted.insert(id, said.map(|_| ()));
+            }
+            Asked::DeletedAll => {
+                self.deleting = None;
+                let failed = self.deleted.values().filter(|said| said.is_err()).count();
+                let gone = self.deleted.len() - failed;
+                self.note = Some(match (gone, failed) {
+                    (_, 0) => (if gone == 1 { "Deleted 1 workspace.".into() } else { format!("Deleted {gone} workspaces.") }, Ink::Done),
+                    (0, _) => ("Nothing was deleted: each says why.".into(), Ink::Blocked),
+                    _ => (format!("Deleted {gone}; {failed} stayed, each says why."), Ink::Blocked),
+                });
+                // What the computer says now; what each said stays in sight.
+                let deleted = std::mem::take(&mut self.deleted);
+                if let Pick::Cleanup(of) = self.chosen.clone() {
+                    self.ask(at, Asked::Cleanup, words(&["cleanup", of.as_deref().unwrap_or("all")]), waker);
+                }
+                self.deleted = deleted.into_iter().filter(|(_, said)| said.is_err()).collect();
+            }
+            Asked::Clones => {
+                let polling = match said.ok().as_deref().and_then(read_clones) {
+                    Some(clones) => {
+                        let running = clones.iter().any(|clone| clone.state == "running");
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.clones = clones;
+                        }
+                        running
+                    }
+                    None => false,
+                };
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.polling = polling;
+                }
+                if polling {
+                    self.poll_clones(at, waker);
+                }
+            }
+            Asked::Clone => {
+                self.on_way.remove("clone");
+                match said.ok().as_deref().map(|body| json::parse(body).and_then(|v| v.get("clone").and_then(|clone| read_clone(body, clone)))) {
+                    Some(Some(clone)) => {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.clones.retain(|known| known.id != clone.id);
+                            section.clones.insert(0, clone);
+                            if !section.polling {
+                                section.polling = true;
+                                self.poll_clones(at, waker);
+                            }
+                        }
+                        self.fields.insert(Control::Address, TextField::default());
+                        self.refused = None;
+                        // The new clone stands at the top of the form.
+                        self.detail_top = 0.;
+                    }
+                    Some(None) => self.refused = Some(("clone".into(), "The computer told nothing Moonship can read.".into())),
+                    None => {}
+                }
+            }
+            Asked::CloneDone => self.ask(at, Asked::Clones, words(&["clones"]), waker),
+            Asked::Repositories => {
+                let repositories = said.and_then(|body| read_repositories(&body).ok_or_else(|| "GitHub told nothing Moonship can read.".to_owned()));
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.repositories = Some(repositories);
+                }
+            }
+            Asked::New => {
+                self.on_way.remove("make");
+                if let Ok(body) = &said
+                    && let Some(value) = json::parse(body)
+                {
+                    let folder = super::projects::text(&value, "folder").unwrap_or_default();
+                    let shown = super::projects::text(&value, "shown").unwrap_or_default();
+                    let note = super::projects::text(&value, "note").unwrap_or_default();
+                    let github = super::projects::text(&value, "github").unwrap_or_default();
+                    let mut said = format!("Made {shown}.");
+                    if !github.is_empty() {
+                        said = format!("Made {shown} and published it to {}.", github.trim_start_matches("https://"));
+                    }
+                    if !note.is_empty() {
+                        said = format!("{said} {note}");
+                    }
+                    self.adding.made = Some((folder, said));
+                    self.fields.insert(Control::NewName, TextField::default());
+                    self.refused = None;
+                }
+                if let Err(why) = said {
+                    self.refused = Some(("make".into(), why));
+                }
+            }
+            Asked::Publish(root) => {
+                self.on_way.remove("publish");
+                match said {
+                    Ok(body) => {
+                        let url = json::parse(&body).as_ref().and_then(|v| super::projects::text(v, "github")).unwrap_or_default();
+                        self.publishing = None;
+                        self.note = Some((format!("Published to {}.", url.trim_start_matches("https://")), Ink::Done));
+                        self.ask(at, Asked::About(root.clone()), words(&["about", &root]), waker);
+                    }
+                    Err(why) => self.refused = Some(("publish".into(), why)),
+                }
+            }
+            Asked::Relocate(root, to) => {
+                self.on_way.remove("relocate");
+                match said {
+                    Ok(body) => {
+                        let value = json::parse(&body);
+                        if let Some(differs) = value.as_ref().and_then(|v| super::projects::text(v, "differs")) {
+                            self.differs = Some((to, differs));
+                            return;
+                        }
+                        self.differs = None;
+                        let note = value.as_ref().and_then(|v| super::projects::text(v, "note")).unwrap_or_default();
+                        // As its computer has it: its real path.
+                        let to = value.as_ref().and_then(|v| super::projects::text(v, "root")).filter(|root| !root.is_empty()).unwrap_or(to);
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.about.remove(&root);
+                            section.told.remove(&root);
+                            if let Some(listed) = section.projects.iter_mut().find(|p| p.root == root) {
+                                listed.root.clone_from(&to);
+                                listed.missing = false;
+                            }
+                        }
+                        if in_front {
+                            self.chosen = Pick::Project(to);
+                            self.note = Some((if note.is_empty() { "Found again.".into() } else { note }, Ink::Done));
+                            self.fields.remove(&Control::Moved);
+                            self.look(waker, false);
+                        }
+                    }
+                    Err(why) => self.refused = Some(("relocate".into(), why)),
+                }
+            }
+            Asked::Remove(root) => {
+                self.on_way.remove("remove");
+                match said {
+                    Ok(_) => {
+                        let name = self.sections.get(at).and_then(|section| section.listed(&root)).map(|p| p.name.clone()).unwrap_or_default();
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.projects.retain(|p| p.root != root);
+                            section.told.remove(&root);
+                            section.about.remove(&root);
+                        }
+                        self.removing = false;
+                        if in_front && self.root() == Some(root.as_str()) {
+                            self.chosen = Pick::All;
+                            self.note = Some((format!("{name} is no longer in Moonship. Its folder and workspaces are where they were."), Ink::Done));
+                        }
+                    }
+                    Err(why) => self.refused = Some(("remove".into(), why)),
+                }
+            }
+        }
+    }
+
+    /// Asks again in a moment how the clones of section `at` go.
+    fn poll_clones(&self, at: usize, waker: &Waker) {
+        let Some(connection) = self.sections.get(at).map(|section| section.connection.clone()) else { return };
+        let (tx, waker) = (self.tx.clone(), waker.clone());
+        let _ = std::thread::Builder::new().name("projects-clones".into()).spawn(move || {
+            std::thread::sleep(Duration::from_millis(700));
+            let said = super::projects::request(&connection, &["clones"]);
+            if tx.send(Answer { section: at, asked: Asked::Clones, said }).is_ok() {
+                waker.wake();
+            }
+        });
+    }
+
+    /// The fields of the detail, as its computer told them: every one, or
+    /// only those nobody changed since they were filled.
+    fn fill(&mut self, all: bool) {
+        let section = self.sections.get(self.tab);
+        let told = self.root().and_then(|root| section.and_then(|section| section.told.get(root))).cloned();
+        let every = section.and_then(|section| section.all.clone());
+        let mut values: Vec<(Control, String)> = Vec::new();
+        if let Some(told) = &told {
+            values.push((Control::Name, told.name.clone()));
+            values.push((Control::Mark, told.mark.clone()));
+            values.push((Control::Workspaces, told.workspaces.clone()));
+            values.push((Control::Branch, told.branch.clone().unwrap_or_default()));
+            values.push((Control::Days, told.days.map(|days| days.to_string()).unwrap_or_default()));
+        }
+        if let Some(every) = &every {
+            values.push((Control::Projects, every.projects.clone()));
+            values.push((Control::AllWorkspaces, every.workspaces.clone()));
+            values.push((Control::AllBranch, every.branch.clone().unwrap_or_default()));
+            values.push((Control::AllDays, every.days.map(|days| days.to_string()).unwrap_or_default()));
+        }
+        let focused = match &self.focus {
+            Some(Spot::Field(control)) => Some(*control),
+            _ => None,
+        };
+        for (control, value) in values {
+            let changed = self.fields.get(&control).is_some_and(|field| Some(&field.value) != self.filled.get(&control));
+            if Some(control) == focused || (!all && changed && self.refused.as_ref().is_some_and(|(key, _)| *key == key_of(control))) {
+                continue;
+            }
+            if all || !changed || self.on_way.contains(&key_of(control)) || self.saved.as_ref().is_some_and(|(key, _)| *key == key_of(control)) {
+                self.fields.insert(control, TextField::new(value.clone(), false));
+                self.filled.insert(control, value);
+            }
+        }
+        // The variables: a row for each, and an empty one last.
+        let variables = told.map(|told| told.variables).unwrap_or_default();
+        let typing = match focused {
+            Some(Control::EnvName(at) | Control::EnvValue(at)) => Some(usize::from(at)),
+            _ => None,
+        };
+        let mut rows: Vec<Var> = Vec::new();
+        for (name, value) in variables {
+            let before = self.env.iter().find(|row| row.held.as_deref() == Some(name.as_str()));
+            let mut row = Var { held: Some(name.clone()), name: TextField::new(name.clone(), false), value: TextField::default(), hidden: value.is_none(), shown: false };
+            match (&value, before) {
+                (Some(value), _) => row.value = TextField::new(value.clone(), false),
+                // A value shown by its eye stays shown.
+                (None, Some(before)) if before.shown => {
+                    row.value = before.value.clone();
+                    row.shown = true;
+                }
+                _ => {}
+            }
+            rows.push(row);
+        }
+        // The row being typed keeps what is typed in it.
+        if let Some(at) = typing
+            && let Some(row) = self.env.get(at)
+        {
+            match rows.get_mut(at) {
+                Some(kept) if kept.held == row.held => *kept = row.clone(),
+                None if row.held.is_none() => rows.push(row.clone()),
+                _ => {}
+            }
+        }
+        if rows.last().is_none_or(|row| row.held.is_some()) {
+            rows.push(Var::default());
+        }
+        self.env = rows;
+    }
+
+    /// Keeps what a field says, where leaving it saves. Whether it went.
+    fn keep(&mut self, control: Control, waker: &Waker) -> bool {
+        if let Control::EnvName(at) | Control::EnvValue(at) = control {
+            return self.keep_env(usize::from(at), matches!(control, Control::EnvValue(_)), waker);
+        }
+        let Some((key, all)) = control.setting() else { return true };
+        let Some(value) = self.fields.get(&control).map(|field| field.value.trim().to_owned()) else { return true };
+        if self.filled.get(&control).is_some_and(|filled| *filled == value) {
+            return true;
+        }
+        let root = if all { None } else { self.root().map(str::to_owned) };
+        if !all && root.is_none() {
+            return true;
+        }
+        let value = match (key, value.as_str()) {
+            ("branch", "") => "--follow".to_owned(),
+            ("cleanup-days", "") => "follow".to_owned(),
+            ("cleanup-days", "0") => "never".to_owned(),
+            _ => value,
+        };
+        self.filled.insert(control, self.fields.get(&control).map(|field| field.value.trim().to_owned()).unwrap_or_default());
+        self.change(root, key, vec![value], key_of(control), waker);
+        true
+    }
+
+    /// Sends a change of a setting: of the project at `root`, or of all.
+    fn change(&mut self, root: Option<String>, key: &str, value: Vec<String>, saved: String, waker: &Waker) {
+        let mut args = vec!["settings".to_owned(), root.clone().unwrap_or_else(|| "all".into()), key.to_owned()];
+        args.extend(value);
+        self.on_way.insert(saved.clone());
+        if self.refused.as_ref().is_some_and(|(key, _)| *key == saved) {
+            self.refused = None;
+        }
+        self.ask(self.tab, Asked::Change(root, saved), args, waker);
+    }
+
+    /// Keeps a row of the variables: its name, or its value.
+    fn keep_env(&mut self, at: usize, value: bool, waker: &Waker) -> bool {
+        let Some(root) = self.root().map(str::to_owned) else { return true };
+        let Some(row) = self.env.get(at).cloned() else { return true };
+        let name = row.name.value.trim().to_owned();
+        let saved = format!("var:{at}");
+        match (&row.held, value) {
+            // Called anew where it stands.
+            (Some(held), false) if !name.is_empty() && name != *held => {
+                self.change(Some(root), "rename-variable", vec![held.clone(), name], saved, waker);
+            }
+            (Some(_), false) => {
+                if name.is_empty()
+                    && let Some(row) = self.env.get_mut(at)
+                {
+                    row.name = TextField::new(row.held.clone().unwrap_or_default(), false);
+                }
+            }
+            (Some(held), true) => {
+                // A hidden value nobody showed or typed stays as it is.
+                if row.hidden && !row.shown && row.value.value.is_empty() {
+                    return true;
+                }
+                self.change(Some(root), "variable", vec![format!("{held}={}", row.value.value)], saved, waker);
+            }
+            // The row being typed: kept once it has a name, from its value,
+            // or as its name is left for elsewhere.
+            (None, _) if name.is_empty() && !row.value.value.is_empty() => {
+                self.refused = Some((saved, "A variable needs a name, as API_URL.".into()));
+                return false;
+            }
+            (None, _) if name.is_empty() => {}
+            (None, _) => self.change(Some(root), "variable", vec![format!("{name}={}", row.value.value)], saved, waker),
+        }
+        true
+    }
+
+    /// A paste of `NAME=value` lines, or of a whole `.env` file, into a
+    /// row's name: a row for each. Whether it was such a paste.
+    fn paste_env(&mut self, words: &str, waker: &Waker) -> bool {
+        let Some(pairs) = super::agents::pasted_variables(words) else { return false };
+        let Some(root) = self.root().map(str::to_owned) else { return false };
+        let pairs: Vec<(String, String)> = pairs.into_iter().take(crate::projects::settings::MOST_VARIABLES).collect();
+        let saved = "var:paste".to_owned();
+        self.on_way.insert(saved.clone());
+        let Some(connection) = self.section().map(|section| section.connection.clone()) else { return true };
+        let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
+        let _ = std::thread::Builder::new().name("projects-paste".into()).spawn(move || {
+            let mut last = Err("Nothing was pasted.".to_owned());
+            for (name, value) in pairs {
+                let set = format!("{name}={value}");
+                last = super::projects::request(&connection, &["settings", &root, "variable", &set]);
+                if last.is_err() {
+                    break;
+                }
+            }
+            if tx.send(Answer { section: at, asked: Asked::Change(Some(root), saved), said: last }).is_ok() {
+                waker.wake();
+            }
+        });
+        self.focus = None;
+        true
+    }
+
+    /// Takes a variable away.
+    fn unset(&mut self, at: usize, waker: &Waker) {
+        let Some(root) = self.root().map(str::to_owned) else { return };
+        let Some(row) = self.env.get(at) else { return };
+        let Some(held) = row.held.clone() else {
+            // The row being typed is only emptied.
+            if let Some(row) = self.env.get_mut(at) {
+                *row = Var::default();
+            }
+            return;
+        };
+        if row.hidden && self.env_removing != Some(at) {
+            self.env_removing = Some(at);
+            return;
+        }
+        self.env_removing = None;
+        self.change(Some(root), "variable", vec![held], format!("var:{at}"), waker);
+    }
+
+    /// Shows a value that may be a key, or dots it again.
+    fn press_eye(&mut self, at: usize, waker: &Waker) {
+        let Some(root) = self.root().map(str::to_owned) else { return };
+        let Some(row) = self.env.get_mut(at) else { return };
+        let Some(held) = row.held.clone() else { return };
+        if row.shown {
+            row.shown = false;
+            row.value = TextField::default();
+            return;
+        }
+        self.ask(self.tab, Asked::Value(root.clone(), held.clone()), words(&["value", &root, &held]), waker);
+    }
+
+    /// Flips a switch of the project shown, or of all.
+    fn flip(&mut self, key: &'static str, waker: &Waker) {
+        let Some(section) = self.section() else { return };
+        let all = section.all.clone().unwrap_or_default();
+        match key {
+            "all:by-owner" => self.change(None, "by-owner", vec![on_off(!all.by_owner)], key.into(), waker),
+            "all:cleanup-merged" => self.change(None, "cleanup-merged", vec![on_off(!all.merged())], key.into(), waker),
+            "all:cleanup-auto" => self.change(None, "cleanup-auto", vec![on_off(!all.auto())], key.into(), waker),
+            "cleanup-merged" | "cleanup-auto" => {
+                let Some(root) = self.root().map(str::to_owned) else { return };
+                let told = section.told.get(&root).cloned().unwrap_or_default();
+                let on = if key == "cleanup-merged" { told.merged.unwrap_or(all.merged()) } else { told.auto.unwrap_or(all.auto()) };
+                self.change(Some(root), key, vec![on_off(!on)], key.into(), waker);
+            }
+            "add:by-owner" => self.adding.by_owner = Some(!self.adding.by_owner.unwrap_or(all.by_owner)),
+            "add:github" => self.adding.github = !self.adding.github,
+            _ => {}
+        }
+    }
+
+    /// A project's own setting is left to what all projects say.
+    fn follow(&mut self, key: &'static str, waker: &Waker) {
+        let Some(root) = self.root().map(str::to_owned) else { return };
+        self.change(Some(root), key, vec!["follow".into()], key.into(), waker);
+    }
+
+    /// What Add Project's address field would clone into, as a person
+    /// reads it, or why it cannot.
+    pub fn clone_target(&self) -> Option<Result<String, String>> {
+        let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_owned()).unwrap_or_default();
+        if typed.is_empty() {
+            return None;
+        }
+        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
+        let by_owner = self.adding.by_owner.unwrap_or(all.by_owner);
+        let address = match crate::projects::address::read(&typed, crate::projects::address::Protocol::Https) {
+            Ok(address) => address,
+            Err(why) => return Some(Err(why)),
+        };
+        let below = crate::projects::address::folder_below(&address, by_owner)?;
+        let parent = self.fields.get(&Control::CloneInto).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
+        Some(Ok(format!("{}/{}", parent.trim_end_matches('/'), below)))
+    }
+
+    /// Where a new project would be made, as a person reads it.
+    pub fn new_target(&self) -> Option<String> {
+        let name = self.fields.get(&Control::NewName).map(|field| field.value.trim().to_owned()).filter(|name| !name.is_empty())?;
+        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
+        let parent = self.fields.get(&Control::NewIn).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
+        Some(format!("{}/{}", parent.trim_end_matches('/'), crate::review::workspaces::slug(&name)))
+    }
+
+    /// Begins the clone the form says.
+    fn clone_now(&mut self, waker: &Waker) {
+        let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_owned()).unwrap_or_default();
+        if typed.is_empty() {
+            self.refused = Some(("clone".into(), "Paste a repository’s address, or type owner/name.".into()));
+            return;
+        }
+        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
+        let parent = self.fields.get(&Control::CloneInto).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
+        let mut args = vec!["clone".to_owned(), typed, parent];
+        if self.adding.by_owner.unwrap_or(all.by_owner) {
+            args.push("--by-owner".into());
+        }
+        self.on_way.insert("clone".into());
+        self.refused = None;
+        self.ask(self.tab, Asked::Clone, args, waker);
+    }
+
+    /// Clones again what failed, into the same folder.
+    fn clone_again(&mut self, id: &str, waker: &Waker) {
+        let Some(clone) = self.section().and_then(|section| section.clones.iter().find(|clone| clone.id == id)).cloned() else { return };
+        self.fields.insert(Control::Address, TextField::new(clone.address.clone(), false));
+        // The folder it went to, less what the address adds to it.
+        let parent = crate::projects::address::read(&clone.address, crate::projects::address::Protocol::Https).ok().and_then(|address| {
+            [true, false].into_iter().find_map(|by_owner| {
+                let below = crate::projects::address::folder_below(&address, by_owner)?;
+                let folder = std::path::Path::new(&clone.folder);
+                folder.ends_with(&below).then(|| {
+                    self.adding.by_owner = Some(by_owner);
+                    folder.ancestors().nth(std::path::Path::new(&below).components().count()).map(|parent| parent.display().to_string())
+                })?
+            })
+        });
+        if let Some(parent) = parent {
+            self.fields.insert(Control::CloneInto, TextField::new(parent, false));
+        }
+        self.ask(self.tab, Asked::CloneDone, words(&["clone-dismiss", id]), waker);
+        self.clone_now(waker);
+    }
+
+    /// Makes the new project the form says.
+    fn make_now(&mut self, waker: &Waker) {
+        let name = self.fields.get(&Control::NewName).map(|field| field.value.trim().to_owned()).unwrap_or_default();
+        if name.is_empty() {
+            self.refused = Some(("make".into(), "Name the project first.".into()));
+            return;
+        }
+        let all = self.section().and_then(|section| section.all.clone()).unwrap_or_default();
+        let parent = self.fields.get(&Control::NewIn).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.place().to_owned());
+        let mut args = vec!["new".to_owned(), name, parent, "--ignore".into(), self.adding.ignore.into()];
+        if self.adding.github {
+            args.push("--github".into());
+            args.push(if self.adding.private { "private" } else { "public" }.into());
+        }
+        self.on_way.insert("make".into());
+        self.refused = None;
+        self.adding.made = None;
+        self.ask(self.tab, Asked::New, args, waker);
+    }
+
+    /// Deletes the ticked workspaces, one after the other, each by the key
+    /// of what it was found to hold: one that changed since is refused by
+    /// its computer and stays.
+    fn delete_ticked(&mut self, waker: &Waker) {
+        let Some(Ok(cleanup)) = self.section().and_then(|section| section.cleanup.clone()) else { return };
+        let chosen: Vec<(String, String)> = cleanup.items.iter().filter(|gone| self.ticks.contains(&gone.id) && !gone.key.is_empty()).map(|gone| (gone.id.clone(), gone.key.clone())).collect();
+        if chosen.is_empty() || self.deleting.is_some() {
+            return;
+        }
+        self.deleting = Some((0, chosen.len()));
+        self.deleted.clear();
+        self.note = None;
+        let Some(connection) = self.section().map(|section| section.connection.clone()) else { return };
+        let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
+        let _ = std::thread::Builder::new().name("projects-cleanup".into()).spawn(move || {
+            for (id, key) in chosen {
+                let said = super::projects::request(&connection, &["delete", &id, &key]);
+                if tx.send(Answer { section: at, asked: Asked::Deleted(id), said }).is_err() {
+                    return;
+                }
+                waker.wake();
+            }
+            if tx.send(Answer { section: at, asked: Asked::DeletedAll, said: Ok(String::new()) }).is_ok() {
+                waker.wake();
+            }
+        });
+    }
+
+    /// The branch new work of the project at `root` starts from, as its
+    /// menu chose it: empty for its default.
+    pub fn set_start(&mut self, at: usize, root: String, branch: String, waker: &Waker) {
+        if at != self.tab || self.root() != Some(root.as_str()) {
+            return;
+        }
+        self.change(Some(root), "start", vec![branch], "start".into(), waker);
+    }
+
+    /// The list of the computer in front changed: its projects as it lists
+    /// them now.
+    pub fn listed(&mut self, computer: &str, projects: Vec<Listed>) {
+        if let Some(section) = self.sections.iter_mut().find(|section| section.computer == computer) {
+            section.unread = false;
+            if section.projects != projects {
+                section.projects = projects;
+            }
+        }
+    }
+
+    /// Selects all of the field with the keys.
+    pub fn select_all(&mut self) {
+        if let Some(Spot::Field(control)) = self.focus
+            && let Some(field) = self.fields.get_mut(&control)
+        {
+            field.select_all();
+        }
+    }
+}
+
+/// What was kept, refused or is on its way, for a field.
+fn key_of(control: Control) -> String {
+    format!("field:{}", control.word())
+}
+
+fn on_off(on: bool) -> String {
+    if on { "on".into() } else { "off".into() }
+}
+
+fn words(all: &[&str]) -> Vec<String> {
+    all.iter().map(|word| (*word).to_owned()).collect()
+}
+
+fn flag(body: &str, value: &Value, key: &str) -> Option<bool> {
+    value.get(key).filter(|v| matches!(v.kind, Kind::Bool)).map(|v| &body[v.start..v.end] == "true")
+}
+
+fn int(body: &str, value: &Value, key: &str) -> Option<i64> {
+    value.get(key).filter(|v| matches!(v.kind, Kind::Number)).and_then(|v| body[v.start..v.end].parse().ok())
+}
+
+fn string(value: &Value, key: &str) -> String {
+    super::projects::text(value, key).unwrap_or_default()
+}
+
+fn rule(body: &str, value: Option<&Value>) -> (Option<bool>, Option<u32>, Option<bool>) {
+    let Some(value) = value else { return (None, None, None) };
+    (flag(body, value, "merged"), int(body, value, "days").and_then(|days| u32::try_from(days).ok()), flag(body, value, "auto"))
+}
+
+fn read_all_in(body: &str, value: &Value) -> Option<All> {
+    let all = value.get("all")?;
+    let defaults = value.get("defaults")?;
+    let (merged, days, auto) = rule(body, all.get("cleanup"));
+    Some(All {
+        projects: string(all, "projects"),
+        by_owner: flag(body, all, "byOwner").unwrap_or(false),
+        workspaces: string(all, "workspaces"),
+        branch: all.get("branch").and_then(Value::as_str).map(str::to_owned),
+        merged,
+        days,
+        auto,
+        default_projects: string(defaults, "projects"),
+        default_workspaces: string(defaults, "workspaces"),
+        default_branch: string(defaults, "branch"),
+        home: string(value, "home"),
+        user: string(value, "user"),
+        trouble: string(value, "trouble"),
+    })
+}
+
+fn read_all(body: &str) -> Option<All> {
+    read_all_in(body, &super::projects::read(body)?)
+}
+
+fn read_told(body: &str) -> Option<(Told, All)> {
+    let value = super::projects::read(body)?;
+    let all = read_all_in(body, &value)?;
+    let shared = super::projects::array(&value, "shared").unwrap_or_default().iter().map(|v| (string(v, "path"), string(v, "how"))).filter(|(path, _)| !path.is_empty()).collect();
+    let variables = super::projects::array(&value, "variables")
+        .unwrap_or_default()
+        .iter()
+        .map(|v| (string(v, "name"), if flag(body, v, "hidden") == Some(true) { None } else { Some(string(v, "value")) }))
+        .filter(|(name, _)| !name.is_empty())
+        .collect();
+    let (merged, days, auto) = rule(body, value.get("cleanup"));
+    let told = Told {
+        name: string(&value, "name"),
+        color: string(&value, "color"),
+        mark: string(&value, "mark"),
+        workspaces: string(&value, "workspaces"),
+        branch: value.get("branch").and_then(Value::as_str).map(str::to_owned),
+        start: string(&value, "start"),
+        shared,
+        variables,
+        merged,
+        days,
+        auto,
+    };
+    Some((told, all))
+}
+
+fn read_about(body: &str) -> Option<About> {
+    let value = super::projects::read(body)?;
+    if flag(body, &value, "missing") == Some(true) {
+        let copies = super::projects::array(&value, "copies").unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect();
+        return Some(About { missing: true, found: value.get("found").and_then(Value::as_str).map(str::to_owned), moved: flag(body, &value, "moved") == Some(true), copies, ..About::default() });
+    }
+    let names = |key: &str| super::projects::array(&value, key).unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>();
+    let candidates = super::projects::array(&value, "candidates")
+        .unwrap_or_default()
+        .iter()
+        .map(|v| (string(v, "path"), int(body, v, "bytes").and_then(|n| u64::try_from(n).ok()).unwrap_or(0), flag(body, v, "more").unwrap_or(false)))
+        .filter(|(path, ..)| !path.is_empty())
+        .collect();
+    Some(About {
+        missing: false,
+        found: None,
+        moved: false,
+        copies: Vec::new(),
+        shown: string(&value, "shown"),
+        remote: string(&value, "remote"),
+        default: string(&value, "default"),
+        branches: names("branches"),
+        candidates,
+        cheap: string(&value, "copying") == "cheap",
+        user: string(&value, "user"),
+        workspaces_shown: string(&value, "workspacesShown"),
+        gh: flag(body, &value, "gh").unwrap_or(false),
+    })
+}
+
+fn read_cleanup(body: &str) -> Option<Cleanup> {
+    let value = super::projects::read(body)?;
+    let number = |v: &Value, key: &str| int(body, v, key).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+    let items = super::projects::array(&value, "workspaces")?
+        .iter()
+        .map(|v| Gone {
+            id: string(v, "id"),
+            name: string(v, "name"),
+            root: string(v, "root"),
+            folder: string(v, "folder"),
+            branch: string(v, "branch"),
+            merged: string(v, "merged"),
+            touched: number(v, "touched"),
+            bytes: number(v, "bytes"),
+            more: flag(body, v, "more").unwrap_or(false),
+            why: string(v, "why"),
+            holds: string(v, "holds"),
+            terminals: u32::try_from(number(v, "terminals")).unwrap_or(u32::MAX),
+            safe: flag(body, v, "safe").unwrap_or(false),
+            key: string(v, "key"),
+            fate: string(v, "fate"),
+            problem: string(v, "problem"),
+            uncommitted: number(v, "uncommitted"),
+            commits: number(v, "commits"),
+            lost: number(v, "lost"),
+        })
+        .filter(|gone| !gone.id.is_empty())
+        .collect();
+    let last = value.get("last").filter(|v| matches!(v.kind, Kind::Object(_))).map(|v| (number(v, "at"), super::projects::array(v, "deleted").unwrap_or_default().iter().filter_map(Value::as_str).map(str::to_owned).collect()));
+    Some(Cleanup { now: number(&value, "now"), items, last })
+}
+
+fn read_clone(body: &str, v: &Value) -> Option<Cloning> {
+    let id = string(v, "id");
+    if id.is_empty() {
+        return None;
+    }
+    Some(Cloning {
+        id,
+        address: string(v, "address"),
+        folder: string(v, "folder"),
+        shown: string(v, "shown"),
+        state: string(v, "state"),
+        stage: string(v, "stage"),
+        // Below 0 where git has not said how far it is.
+        percent: int(body, v, "percent").unwrap_or(-1),
+        detail: string(v, "detail"),
+        said: string(v, "said"),
+    })
+}
+
+fn read_clones(body: &str) -> Option<Vec<Cloning>> {
+    let value = super::projects::read(body)?;
+    Some(super::projects::array(&value, "clones")?.iter().filter_map(|v| read_clone(body, v)).collect())
+}
+
+fn read_repositories(body: &str) -> Option<Vec<Repo>> {
+    let value = super::projects::read(body)?;
+    Some(
+        super::projects::array(&value, "repositories")?
+            .iter()
+            .map(|v| Repo { name: string(v, "name"), private: flag(body, v, "private").unwrap_or(false), about: string(v, "about") })
+            .filter(|repo| repo.name.contains('/'))
+            .collect(),
+    )
+}
+
+/// A size as a person reads it: 412 MB, 1.2 GB.
+pub fn size(bytes: u64, more: bool) -> String {
+    let more = if more { "over " } else { "" };
+    let (value, unit) = match bytes {
+        0..1_000 => return format!("{more}{bytes} bytes"),
+        1_000..1_000_000 => (bytes as f64 / 1e3, "KB"),
+        1_000_000..1_000_000_000 => (bytes as f64 / 1e6, "MB"),
+        _ => (bytes as f64 / 1e9, "GB"),
+    };
+    if value < 10. { format!("{more}{value:.1} {unit}") } else { format!("{more}{value:.0} {unit}") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_computer_tells_of_a_project_reads_back_with_its_hidden_values_unknown() {
+        let body = r#"{"version":1,"root":"/w/orbit","name":"Orbit","color":"teal","mark":"","workspaces":"","branch":null,"start":"","shared":[{"path":"node_modules","how":"link"}],"variables":[{"name":"API_URL","value":"https://x.test"},{"name":"GITHUB_TOKEN","hidden":true}],"cleanup":{"days":7},"all":{"projects":"","byOwner":true,"workspaces":"~/wt","branch":"{user}/{name}","cleanup":{}},"defaults":{"projects":"~/Developer","workspaces":"~/Moonship Workspaces","branch":"ms/{name}","merged":true,"days":30,"auto":false}}"#;
+        let (told, all) = read_told(body).unwrap();
+        assert_eq!(told.variables, vec![("API_URL".into(), Some("https://x.test".into())), ("GITHUB_TOKEN".into(), None)]);
+        assert_eq!((told.days, told.merged, told.branch), (Some(7), None, None));
+        assert_eq!((all.place(), all.workspaces_place(), all.branch_pattern(), all.by_owner, all.merged()), ("~/Developer", "~/wt", "{user}/{name}", true, true));
+        assert_eq!(size(412_300_000, false), "412 MB");
+        assert_eq!(size(1_234_000_000, true), "over 1.2 GB");
+    }
+}

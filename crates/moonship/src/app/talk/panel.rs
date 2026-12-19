@@ -69,6 +69,11 @@ pub trait Panel {
     }
     /// The chat's state changed: what its program now tells of itself.
     fn state(&mut self, _state: &J) {}
+    /// Time passed: whether what it shows changed, and when it would next
+    /// change by itself, as an answer that does not come.
+    fn tick(&mut self) -> (bool, Option<std::time::Instant>) {
+        (false, None)
+    }
     /// Lines for the control channel's `describe`, each beginning with its
     /// part's name, in pixels as every line is.
     fn describe(&self, r: Rect, out: &mut String);

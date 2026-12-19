@@ -139,7 +139,10 @@ esac
     }
     assert_eq!(std::fs::read_to_string(host.0.join("off")).unwrap().trim(), r#"{"version":1,"watch":false}"#);
     let after = std::fs::read_to_string(&note).unwrap();
+    // Nothing was told, and nothing was tried: a try where no chat is
+    // would be noted as untold and missed.
     assert!(after.contains(r#""watch":false"#) && after.contains(r#""told":[]"#), "{after}");
+    assert!(after.contains(r#""untold":"""#) && after.contains(r#""missed":[]"#), "{after}");
     assert!(after.contains(r#""checks":"failing""#), "the look was noted: {after}");
     // And what it saw is in the bell's list of the computer, which every
     // window rings.

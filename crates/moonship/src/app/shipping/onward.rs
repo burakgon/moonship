@@ -8,7 +8,7 @@ use super::scene::capital;
 use super::state::{Operation, Paused, State, count, flag};
 use super::{Asked, Asking, Done, UPDATE, made};
 use crate::app::{connection::Connection, projects::{array, read, request, text}, text_field::visible};
-use crate::{projects, review::ship::{REFUSED, SLOW}};
+use crate::{projects, review::ship::{REFUSED, SLOW, UNREACHABLE}};
 
 /// A key from a preview's answer.
 fn key(body: &str) -> Result<String, String> {
@@ -89,7 +89,8 @@ pub fn asked(connection: &Connection, id: &str, verb: &str, mut asking: Asking, 
 }
 
 /// Goes on with a paused operation, at once, or after a question where it
-/// runs the repository's hooks, as a commit tells of them.
+/// runs programs: the commands a rebase was given to run between its
+/// commits, and the repository's hooks, as a commit tells of them.
 pub fn go_on(connection: &Connection, id: &str) -> Done {
     let body = match request(connection, &["continue", id]) {
         Ok(body) => body,
@@ -97,21 +98,88 @@ pub fn go_on(connection: &Connection, id: &str) -> Done {
     };
     let Some(root) = read(&body) else { return Done::Failed(UPDATE.into()) };
     let Some(key) = text(&root, "key") else { return Done::Failed(UPDATE.into()) };
-    if !flag(&body, &root, "hooks").unwrap_or(false) {
+    // A computer before 0.29's last builds sends no commands.
+    let commands: Vec<String> = array(&root, "commands").unwrap_or_default().iter().filter_map(text_of).collect();
+    let hooks = flag(&body, &root, "hooks").unwrap_or(false);
+    if !hooks && commands.is_empty() {
         return confirm(connection, id, "continue", &key, &[]);
     }
     let verb = text(&root, "operation").unwrap_or_else(|| "merge".into());
     let what = if verb == "merge" { "Committing the merge" } else { "Going on" };
+    let mut lines = Vec::new();
+    if !commands.is_empty() {
+        const NAMED: usize = 3;
+        let mut named: Vec<String> = commands.iter().take(NAMED).map(|command| format!("“{}”", visible(command))).collect();
+        if commands.len() > NAMED {
+            named.push(format!("and {} more", commands.len() - NAMED));
+        }
+        let how_many = if commands.len() == 1 { "a command".to_owned() } else { format!("{} commands", commands.len()) };
+        lines.push((true, format!("Going on runs {how_many} this rebase was given to run between its commits: {}.", named.join(", "))));
+    }
+    if hooks {
+        lines.push((false, format!("{what} runs this repository’s hooks, as a commit does.")));
+    }
     Done::Ask(Box::new(Asking {
         connection: connection.clone(),
         id: id.into(),
         what: Asked::Continue,
         title: format!("Continue the {verb}?"),
-        lines: vec![(false, format!("{what} runs this repository’s hooks, as a commit does."))],
+        lines,
         accept: format!("Continue {}", capital(&verb)),
         check: None,
         key,
     }))
+}
+
+/// A text of a list, where it shows as it is.
+fn text_of(value: &crate::json::Value) -> Option<String> {
+    value.as_str().filter(|text| !text.chars().any(char::is_control)).map(str::to_owned)
+}
+
+/// The words of the question before a discard, from the preview its key
+/// comes from: the files as they were read after the press, not as the
+/// panel last showed them. The chosen files that have no changes any more
+/// are left out; where none is left, there is nothing to ask.
+pub fn discarding(mut asking: Asking, body: &str) -> Result<Asking, String> {
+    let root = read(body).ok_or(UPDATE)?;
+    let Asked::Discard(chosen) = &asking.what else { return Err(UPDATE.into()) };
+    let listed: Vec<(String, String, String)> = array(&root, "files").ok_or(UPDATE)?.iter()
+        .map(|file| Some((text(file, "path")?, text(file, "from").unwrap_or_default(), text(file, "kind")?)))
+        .collect::<Option<_>>()
+        .ok_or(UPDATE)?;
+    let rows: Vec<&(String, String, String)> = listed.iter().filter(|(path, from, _)| chosen.contains(path) || !from.is_empty() && chosen.contains(from)).collect();
+    if rows.is_empty() {
+        return Err("The chosen files have no changes any more.".into());
+    }
+    let name = |path: &str| format!("“{}”", visible(path.rsplit('/').next().unwrap_or(path)));
+    // A deletion that is discarded brings the file back, as Orca and
+    // VS Code call it.
+    let restores = rows.iter().all(|(_, _, kind)| kind == "deleted");
+    let (title, accept) = match rows.as_slice() {
+        [(path, _, _)] if restores => (format!("Restore {}?", name(path)), "Restore"),
+        [(path, _, _)] => (format!("Discard the changes to {}?", name(path)), "Discard"),
+        _ if rows.len() == listed.len() => (format!("Discard all changes to {}?", super::state::files(rows.len())), "Discard"),
+        _ => (format!("Discard the changes to {}?", super::state::files(rows.len())), "Discard"),
+    };
+    let mut lines = Vec::new();
+    // The files by name, as GitHub Desktop lists them, up to a few.
+    if rows.len() > 1 {
+        const NAMED: usize = 8;
+        let mut named: Vec<String> = rows.iter().take(NAMED).map(|(path, _, _)| name(path)).collect();
+        if rows.len() > NAMED {
+            named.push(format!("and {} more", rows.len() - NAMED));
+        }
+        lines.push((false, format!("{}.", named.join(", "))));
+    }
+    let mut back = if restores { "It comes back as the last commit has it.".to_owned() } else { "The files go back to how the last commit has them.".to_owned() };
+    if rows.iter().any(|(_, _, kind)| kind == "new") {
+        back += " New files leave the folder.";
+    }
+    lines.push((false, back));
+    lines.push((false, "Moonship keeps the changes in Git’s stash first: Undo brings them back.".into()));
+    let files = rows.iter().flat_map(|(path, from, _)| [from, path]).filter(|path| !path.is_empty()).cloned().collect();
+    (asking.title, asking.accept, asking.lines, asking.what) = (title, accept.into(), lines, Asked::Discard(files));
+    Ok(asking)
 }
 
 /// The words of the question before a push that replaces the remote
@@ -215,17 +283,21 @@ pub fn fetch(connection: &Connection, id: &str, seconds: u64) -> Fetched {
         Ok(_) => Fetched::Looked,
         Err(reason) if reason == projects::UNKNOWN => Fetched::Never,
         Err(reason) if reason == SLOW => Fetched::Slow,
-        Err(_) => Fetched::Refused,
+        Err(reason) if reason == UNREACHABLE || reason.trim().is_empty() => Fetched::Refused,
+        Err(reason) => Fetched::Failed(reason),
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
     Looked,
     /// It took longer than it was given: the next look is given more.
     Slow,
     /// The remote did not answer without a password or a prompt.
     Refused,
+    /// What else its computer said, such as a repository whose own settings
+    /// name a program.
+    Failed(String),
     Never,
 }
 

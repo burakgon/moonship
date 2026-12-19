@@ -45,15 +45,12 @@ impl Core {
             ["ship-access"] => Ok(Reply::Text { text: String::new() }),
             // A project's setup runs in every new workspace: only a person
             // sets or ticks it, never a program in one of the Terminals.
-            ["setup-access"] => match sys::peer_pid(client) {
-                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
-                _ => Err("A program in a Terminal cannot change a project's setup. Change it in the App.".into()),
-            },
+            ["setup-access"] => self.as_person(sys::peer_pid(client), "change a project's setup", "Change it in the App.").map(|()| Reply::Text { text: String::new() }),
             // Files go to another computer from a person, as setups change.
-            ["upload-access"] => match sys::peer_pid(client) {
-                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
-                _ => Err("A program in a Terminal cannot send files to another computer. Drop them in the App.".into()),
-            },
+            ["upload-access"] => self.as_person(sys::peer_pid(client), "send files to another computer", "Drop them in the App.").map(|()| Reply::Text { text: String::new() }),
+            // Since 0.29 a project's settings and variables go to every
+            // Terminal of it: only a person changes them, as its setup.
+            ["settings-access"] => self.as_person(sys::peer_pid(client), "change a project's settings or read its variables", "Use the App.").map(|()| Reply::Text { text: String::new() }),
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {
@@ -218,11 +215,9 @@ impl Core {
             return;
         }
         let Ok((_, env)) = startup("", "", None, &Default::default()) else { return };
-        for action in actions {
-            let word = format!("{}{action}", crate::projects::actions::WORD);
-            if self.open_in(&[word], folder, &env, None, Some(id), None).is_err() {
-                break;
-            }
+        // One that no longer runs by itself leaves the others to.
+        for argv in actions {
+            let _ = self.open_in(&argv, folder, &env, None, Some(id), None);
         }
         self.keep_layout_now();
     }
