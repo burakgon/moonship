@@ -123,6 +123,8 @@ internal class Computer(
     var hasLogin by mutableStateOf(initial.login != null)
         private set
     var onAttention: (Facts) -> Unit = {}
+    /** A Status of `error` that waits for the Sidebar answer that may name its plan's stop (0.29). */
+    internal val hold = StatusHold()
     var workspaceOpening by mutableStateOf(false)
     private var temporary: Credential? = null
     private var connection: Job? = null
@@ -686,6 +688,7 @@ internal class Computer(
         // its time by the computer's, so the difference is kept.
         if (layout.clock != 0L) clockOffset = layout.clock - System.currentTimeMillis() / 1000
         sidebar = layout.byClock(System.currentTimeMillis() / 1000)
+        hold.answered()
         val ids = layout.ordered.toSet()
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()
@@ -710,6 +713,11 @@ internal class Computer(
         if (value.id !in sessions) return
         sessions[value.id]?.rememberFolder(value.folder)
         val old = facts.put(value.id, value)
+        // Said as it was until the Sidebar answer after it was read, which names a plan's stop where there is one.
+        if (hold.told(old, value, sidebar, android.os.SystemClock.elapsedRealtime())) scope.launch {
+            delay(StatusHold.WAIT)
+            hold.expire(value.id, android.os.SystemClock.elapsedRealtime())
+        }
         if (old != null && value.needsAttention && (old.marks < value.marks ||
                 old.status != value.status || old.openAsyncQuestions < value.openAsyncQuestions)
         ) onAttention(value)

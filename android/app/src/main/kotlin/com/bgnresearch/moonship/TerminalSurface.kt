@@ -375,7 +375,7 @@ private fun PaneSurface(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val options = t(R.string.pane_options, visibleText(session.tabTitle))
-                    val info = session.facts
+                    val info = session.shownFacts
                     // A conversation its plan stopped waits for it: the plan's words and clock, not the error's.
                     val plan = session.plan
                     val status = if (plan != null) planWords(plan, System.currentTimeMillis()) else info.summary()

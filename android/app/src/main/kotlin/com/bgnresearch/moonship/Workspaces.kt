@@ -61,8 +61,18 @@ internal enum class Signal(val label: Int) {
 internal val Session.plan: PlanStop?
     get() = host.sidebar.list?.plans?.get(id)?.takeIf { facts.status == "error" && facts.exitStatus == null && !ended }
 
+/** What the list, the tabs and a pane's title show of its facts: a Status of `error` waits as it was before for the Sidebar
+ * answer that may name its plan's stop ([StatusHold]). */
+internal val Session.shownFacts: Facts get() = host.hold.shown(facts, android.os.SystemClock.elapsedRealtime())
+
 internal val Session.signal: Signal
-    get() = signal(facts, latestTurn, id in host.sidebar.unseen, ended, plan, System.currentTimeMillis() / 1000)
+    get() {
+        val told = facts
+        val shown = host.hold.shown(told, android.os.SystemClock.elapsedRealtime())
+        // While it waits, no failure of its turn is told either.
+        val turn = latestTurn?.takeUnless { shown !== told && it.state == Turn.State.Failed }
+        return signal(shown, turn, id in host.sidebar.unseen, ended, plan, System.currentTimeMillis() / 1000)
+    }
 
 /** A wait status as a shell says it: the exit code, or 128 and the signal. */
 internal val Facts.exitCode: Int?
@@ -381,6 +391,7 @@ private fun Computer.listed(tabs: Map<Int, Tab>, folded: Set<String>, query: Str
  * phone's words. */
 private fun Session.tab(say: (String) -> String): Tab {
     val turn = latestTurn
+    val facts = shownFacts
     val text = turn?.let { it.question.takeIf { _ -> it.waiting }.orEmpty().ifBlank { it.answer.ifBlank { it.question } } }
         .orEmpty().ifBlank { facts.message }
     val line = text.summaryLine()
