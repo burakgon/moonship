@@ -635,3 +635,37 @@ impl Files {
         result
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// A PDF of one page of `side` points a side.
+    fn pdf(side: &str) -> Vec<u8> {
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] >>"),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut at = vec![];
+        for (i, o) in objects.iter().enumerate() {
+            at.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+        for a in at {
+            out.extend_from_slice(format!("{a:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
+        out
+    }
+
+    #[test]
+    fn a_page_of_any_size_is_drawn_no_larger_than_the_side_or_not_at_all() {
+        for side in ["1000000000", "900000", "3e38", "612"] {
+            if let Ok((width, height, pixels)) = desktop::pdf::page(&pdf(side), 0, 2., 512) {
+                assert!(width <= 512 && height <= 512 && pixels.len() == width * height * 4, "{side}: {width} × {height}");
+            }
+        }
+    }
+}

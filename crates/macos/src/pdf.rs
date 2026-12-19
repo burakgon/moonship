@@ -56,10 +56,17 @@ pub fn page(bytes: &[u8], index: usize, scale: f64, side: usize) -> Result<(usiz
         if !(w.is_finite() && h.is_finite()) || w < 1. || h < 1. {
             return Err("a page of no size".into());
         }
-        let scale = scale.min(side as f64 / w.max(h)).max(0.01);
-        let (width, height) = ((w * scale).round().max(1.) as usize, (h * scale).round().max(1.) as usize);
+        // However large the page says it is, never more pixels than the
+        // side allows: a page that would be is not drawn.
+        let scale = scale.min(side as f64 / w.max(h));
+        let (width, height) = ((w * scale).round().max(1.), (h * scale).round().max(1.));
+        if !(width <= side as f64 && height <= side as f64) {
+            return Err("a page too large to draw".into());
+        }
+        let (width, height) = (width as usize, height as usize);
+        let bytes = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or("a page too large to draw")?;
         let space = Cf::take((os.cg.CGColorSpaceCreateWithName)(os.cg.kCGColorSpaceSRGB)).ok_or("no sRGB")?;
-        let mut pixels = vec![0u8; width * height * 4];
+        let mut pixels = vec![0u8; bytes];
         let context = Cf::take((os.cg.CGBitmapContextCreate)(pixels.as_mut_ptr().cast(), width, height, 8, width * 4, space.as_ptr(), ALPHA_PREMULTIPLIED_LAST))
             .ok_or("cannot draw the page")?;
         let all = CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: width as f64, height: height as f64 } };
