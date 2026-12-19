@@ -72,6 +72,9 @@ impl Viewer {
         self.hold_words(view, words);
     }
 
+    /// A new Agent, in the form the settings say: one that starts as a chat
+    /// has the words in its field once its program says it is one, as a
+    /// paste (`settle_opening`); one in a Terminal at its prompt.
     pub(super) fn hand_to_new(&mut self, view: View, agent: agents::Agent, words: Words) {
         self.set_aside();
         self.open_agent(view, agent);

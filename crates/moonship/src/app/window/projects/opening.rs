@@ -646,12 +646,15 @@ impl Viewer {
             }
             // A chat takes what was typed for it as it takes what is typed
             // now, in its field: the program in its Terminal reads none of
-            // it, and Return there sends what was written.
+            // it, and Return there sends what was written. Words handed to a
+            // new agent go there too, as a paste: a long text a file of its
+            // own where the chat can attach one (0.29, as `hand` gives them
+            // to a chat that is open).
             // One started here waits until its program said it is a chat;
             // one shown as its Terminal gets it as a Terminal does.
             let form = self.bar.as_ref().and_then(|bar| self.talks.shows(&self.connection, bar, target));
             let shows = form == Some(true);
-            if job.words.is_none() && (shows || job.chat && form.is_none()) {
+            if shows || job.chat && form.is_none() {
                 // Its view is made at the end of the turn it shows in.
                 if !shows || !self.talks.made(&self.connection, target) {
                     self.project_actions.opening = Some(job);
@@ -667,6 +670,9 @@ impl Viewer {
                         Input::Physical(key) => Event::Key(key),
                     };
                     self.chat_input(view, &event);
+                }
+                if let Some(origin) = job.words.and_then(|words| words.notes) {
+                    self.words_given(&origin);
                 }
                 view.request_frame();
                 return;
