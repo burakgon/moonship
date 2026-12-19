@@ -89,11 +89,17 @@ fn held_by(action: &str, p: &ship::Resume, folder: &str) -> Result<(), String> {
         }
     }
     if action == "abort" && !p.lost.is_empty() {
-        return Err(format!(
-            "Aborting the {} would throw away these files, which are not saved anywhere: {}. Commit or stash them, then Abort.",
-            p.operation.word(),
-            named(&p.lost)
-        ));
+        // Each way out is one Git takes there: it keeps no stash while a
+        // file is in conflict, and a merge, a cherry-pick or a revert
+        // aborts keeping what is not staged.
+        let then = if p.operation != ship::Operation::Rebase {
+            "Unstage them first, in Terminal (git restore --staged with their names): Git keeps what is not staged when it aborts."
+        } else if p.unresolved.is_empty() && p.resolved.is_empty() {
+            "Stash them first, in Terminal (git stash push --include-untracked), then Abort: git stash pop brings them back after."
+        } else {
+            "Git keeps no stash while a file is in conflict: settle each conflict here first, then stash them in Terminal (git stash push --include-untracked) and Abort. git stash pop brings them back after."
+        };
+        return Err(format!("Aborting the {} would throw away these files, which are not saved anywhere: {}. {then}", p.operation.word(), named(&p.lost)));
     }
     if action == "abort" && !p.hidden.is_empty() {
         return Err(hidden(folder));

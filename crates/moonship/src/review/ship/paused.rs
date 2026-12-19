@@ -134,7 +134,7 @@ const ON_FAILED: &str = "Git did not go on. Look at the files and the hooks in T
 pub(crate) const UNSTAGED: &str = "Git will not go on while files have changes that are not staged. Stage or stash them, then Continue.";
 /// Aborting sets back what was staged, and a rebase every file: what was
 /// written since it stopped, or a file that is in the way, would go.
-pub(crate) const IN_THE_WAY: &str = "Aborting would throw away files that are not saved anywhere. Commit or stash them, then Abort.";
+pub(crate) const IN_THE_WAY: &str = "Aborting would throw away files that are not saved anywhere. Look at the panel again: it names them.";
 /// An abort that failed, or was stopped at its time limit in the middle of
 /// setting files back, which only Terminal can finish.
 const BACK_FAILED: &str = "Git did not abort, or was stopped in the middle of it, so some files may be set back and others not. Look at the folder in Terminal: git status says where it is.";
