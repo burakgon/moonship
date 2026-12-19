@@ -90,6 +90,8 @@ pub(super) enum Offer {
     /// A conversation an agent keeps, to go on with as a chat or in a
     /// Terminal.
     Resume(Connection, crate::app::conversations::Conversation, bool),
+    /// How the pull request on its page is merged.
+    PullMethod(&'static str),
 }
 
 /// What a chat's menu does.
@@ -672,6 +674,7 @@ impl Viewer {
             Offer::Secure(secure) => self.secure_previews = secure,
             Offer::Talk(id, option, value) => self.talks.choose(&self.connection, id, &option, &value),
             Offer::AgentChange(section, id, change) => self.agent_change(view, section, id, change),
+            Offer::PullMethod(word) => self.pull_method(view, word),
             Offer::TalkDo(id, what) => self.talk_do(view, id, what),
             Offer::Show(id, chat) => self.show_form(view, id, chat),
             Offer::Setting(name, value) => drop(self.write_setting(view, name, &value)),

@@ -1,0 +1,184 @@
+//! The page of a pull request in the window: the workspace it is of, who
+//! its words go to, and what a press on it opens.
+use super::handing::Words;
+use super::menu::{Menu, Offer};
+use super::*;
+use crate::app::pull_page::{Outcome as Pulled, PullPage};
+
+/// How many pages closed are kept, with what was written on them.
+const KEPT: usize = 8;
+
+impl Viewer {
+    /// Opens the page of pull request `number` of the workspace in front.
+    /// A computer of before 0.29 shows it on GitHub, as before.
+    pub(super) fn open_pull_page(&mut self, view: View, number: u64, url: String) {
+        let Some(bar) = &self.bar else { return };
+        let Some(id) = bar.workspace_in_front().map(|ws| ws.id.clone()) else { return };
+        if !bar.projects.pulls {
+            self.open(&url);
+            return;
+        }
+        self.unveil();
+        self.set_aside();
+        self.agent_picker = None;
+        self.finding = None;
+        let page = match self.pull_pages.iter().position(|page| page.id == id && page.connection.same(&self.connection)) {
+            Some(at) => {
+                let mut page = self.pull_pages.remove(at);
+                page.again(view, number);
+                page
+            }
+            None => PullPage::open(view, self.connection.clone(), id, number, url),
+        };
+        self.pull_page = Some(page);
+        self.tell_page_its_agent();
+        self.pressed = None;
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
+    pub(super) fn close_pull_page(&mut self, view: View) {
+        if let Some(page) = self.pull_page.take() {
+            self.pull_pages.insert(0, page);
+            self.pull_pages.truncate(KEPT);
+        }
+        native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
+        view.request_frame();
+    }
+
+    /// The first Terminal of the page's workspace.
+    fn page_terminal(&self) -> Option<u32> {
+        let page = self.pull_page.as_ref().filter(|page| page.connection.same(&self.connection))?;
+        self.first_terminal(&page.id)
+    }
+
+    fn first_terminal(&self, workspace: &str) -> Option<u32> {
+        self.bar.as_ref()?.projects.workspaces.iter().find(|ws| ws.id == workspace)?.terminals.first().copied()
+    }
+
+    fn tell_page_its_agent(&mut self) {
+        let agent = self.page_terminal().and_then(|first| {
+            let agents = self.agents_beside(first);
+            let bar = self.bar.as_ref()?;
+            match agents.as_slice() {
+                [] => None,
+                &[(id, _)] => Some(bar.terminal_facts(id).and_then(|facts| crate::agents::Agent::named(facts.app())).map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned())),
+                _ => Some("the agent you choose".to_owned()),
+            }
+        });
+        if let Some(page) = &mut self.pull_page {
+            page.agent = agent;
+        }
+    }
+
+    /// Takes what the computers said for the page.
+    pub(super) fn tend_pull_page(&mut self, view: View) {
+        let Some(page) = &mut self.pull_page else { return };
+        if page.connection.retired() {
+            self.close_pull_page(view);
+            return;
+        }
+        if let Some(Pulled::Tell(text)) = page.wake(view) {
+            let id = page.id.clone();
+            self.close_pull_page(view);
+            self.tell_workspace_agent(view, &id, text);
+        }
+        self.tell_page_its_agent();
+    }
+
+    /// Gives the words to the workspace's agent: a chat takes them as a
+    /// message of the person's, a Terminal in its prompt, for the person to
+    /// send.
+    fn tell_workspace_agent(&mut self, view: View, workspace: &str, text: String) {
+        let Some(first) = self.first_terminal(workspace) else {
+            return self.opening_failed(view, "Start an agent in this workspace first.");
+        };
+        let agents = self.agents_beside(first);
+        if let &[(agent, _)] = agents.as_slice()
+            && let Some(bar) = &self.bar
+            && self.talks.shows(&self.connection, bar, agent) == Some(true)
+            && self.talks.send(&self.connection, agent, &text)
+        {
+            self.set_aside();
+            self.look_at(view, agent);
+            return;
+        }
+        self.ask_agent(view, first, Words { text, notes: None });
+    }
+
+    /// The page gets every event while it is open.
+    pub(super) fn pull_page_input(&mut self, view: View, event: &Event) -> bool {
+        let Some(page) = &mut self.pull_page else { return false };
+        match event {
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { .. } => return true,
+            Event::Command(number) => {
+                match Command::numbered(*number) {
+                    Some(Command::SelectAll) => page.select_all(),
+                    Some(Command::CloseTerminal) => self.close_pull_page(view),
+                    Some(Command::ClearScrollback) => {}
+                    Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) => {
+                        self.close_pull_page(view);
+                        return false;
+                    }
+                }
+                view.request_frame();
+                return true;
+            }
+            _ => return false,
+        }
+        let outcome = page.input(view, event, self.size, self.glyphs.scale, &self.theme);
+        let methods = page.methods();
+        let id = page.id.clone();
+        self.copy_told(view, event);
+        match outcome {
+            Pulled::Stay => {}
+            Pulled::Close => self.close_pull_page(view),
+            Pulled::Url(url) => self.open(&url),
+            Pulled::Files => {
+                let branch = self.shipping.branch();
+                self.close_pull_page(view);
+                if let Some((what, name)) = branch {
+                    self.open_change(view, what, &name);
+                }
+            }
+            Pulled::Methods(under) => {
+                let mut menu = Menu::new();
+                for (title, holds, word) in methods {
+                    menu.choose(title.to_owned(), holds, Offer::PullMethod(word));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Pulled::Tell(text) => {
+                self.close_pull_page(view);
+                self.tell_workspace_agent(view, &id, text);
+            }
+        }
+        true
+    }
+
+    /// The merge method chosen in the menu under Merge.
+    pub(super) fn pull_method(&mut self, view: View, word: &str) {
+        if let Some(page) = &mut self.pull_page {
+            page.choose(word);
+            view.request_frame();
+        }
+    }
+
+    pub(super) fn pull_page_turns(&self) -> bool {
+        self.pull_page.as_ref().is_some_and(PullPage::turns)
+    }
+
+    pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+        let (Some(page), Some(bar)) = (&self.pull_page, &self.bar) else { return };
+        if let Some(at) = page.draw(bar.step(), self.size, self.glyphs.scale, &self.theme, marks) {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_pull_page(&self) -> String {
+        self.pull_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale, &self.theme)).unwrap_or_default()
+    }
+}

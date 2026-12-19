@@ -107,6 +107,7 @@ struct Directory {
     profiles: Option<Vec<super::new_tab::Profile>>,
     versions: bool,
     last_start: Option<super::new_tab::LastStart>,
+    pulls: bool,
 }
 
 // Only duplicate folder names need a longer label. In leaf-first order a
@@ -275,6 +276,8 @@ fn decode(body: &str) -> Option<Directory> {
         versions: says("agentVersions"),
         // Since 0.27: what each project was last started with.
         last_start: super::new_tab::LastStart::read(&root),
+        // Since 0.29: its workspaces' pull requests, and a writer.
+        pulls: says("pullRequests"),
         agents,
     })
 }
@@ -373,6 +376,9 @@ pub struct Projects {
     /// What each project, and the computer, was last started with: since
     /// 0.27.
     pub last_start: Option<super::new_tab::LastStart>,
+    /// The computer shows its workspaces' pull requests, and has an agent
+    /// write a commit message or a pull request: since 0.29.
+    pub pulls: bool,
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
     own: HashMap<u32, Own>,
@@ -668,6 +674,7 @@ impl Projects {
                         self.conversations = rows.conversations;
                         self.profiles = rows.profiles;
                         self.versions = rows.versions;
+                        self.pulls = rows.pulls;
                         self.told_starts(rows.last_start);
                         self.agent_models = rows.agent_models;
                         self.tasks = rows.tasks;

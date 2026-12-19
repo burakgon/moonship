@@ -418,6 +418,15 @@ impl Talks {
         talk.conv.items.iter().rev().find(|i| i.kind == "text" && !i.str("text").trim().is_empty()).map(|i| i.str("text").to_owned())
     }
 
+    /// Sends words to the chat of Terminal `id` as a message of the
+    /// person's: whether it has one that takes them.
+    pub fn send(&mut self, route: &Connection, id: u32, text: &str) -> bool {
+        let talks = self.talks.get_mut();
+        let Some(talk) = talks.iter_mut().find(|t| t.terminal == id && t.route.same(route) && t.conv.ready) else { return false };
+        talk.ask(crate::chat::js::J::obj().with("do", "send").with("text", text).with("files", crate::chat::js::J::Arr(vec![])).with("when", "now"));
+        true
+    }
+
     /// Does what a menu asked of the chat of `id`.
     pub fn act(&mut self, route: &Connection, id: u32, act: Act) {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)) {

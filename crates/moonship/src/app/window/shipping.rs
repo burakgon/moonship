@@ -134,7 +134,7 @@ impl Viewer {
         match pressed {
             Pressed::Stay => {}
             Pressed::Show(what, name) => self.open_change(view, what, &name),
-            Pressed::Url(url) => self.open(&url),
+            Pressed::Page(number, url) => self.open_pull_page(view, number, url),
             Pressed::Open => self.open_pull_request(view),
             Pressed::Delete => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone()) {

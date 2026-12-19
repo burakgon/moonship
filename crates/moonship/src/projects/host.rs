@@ -233,6 +233,85 @@ impl Page {
     }
 }
 
+/// The word of `known` that `said` is, so that a page read back holds only
+/// words a window knows; `known[0]` for any other.
+fn one_of(said: Option<&str>, known: &[&'static str]) -> &'static str {
+    let said = said.unwrap_or_default();
+    known.iter().find(|word| **word == said).copied().unwrap_or(known[0])
+}
+
+fn count(j: &J, key: &str) -> u64 {
+    j.num(key).filter(|n| *n >= 0. && *n < 9e15).map_or(0, |n| n as u64)
+}
+
+fn said(j: &J, key: &str) -> String {
+    j.str(key).unwrap_or_default().to_owned()
+}
+
+const CHECKS: [&str; 7] = ["neutral", "passing", "failing", "running", "waiting", "skipped", "cancelled"];
+const KINDS: [&str; 5] = ["comment", "approved", "changes", "commented", "dismissed"];
+
+impl Comment {
+    fn read(j: &J) -> Option<Self> {
+        Some(Self { id: j.str("id")?.to_owned(), author: said(j, "author"), body: said(j, "body"), at: count(j, "at"), url: said(j, "url"), kind: one_of(j.str("kind"), &KINDS) })
+    }
+}
+
+impl Page {
+    /// A page as `json` wrote it, from a computer of this version or a
+    /// later one: what it does not know reads as nothing.
+    pub(crate) fn read(j: &J) -> Option<Self> {
+        let list = |key: &str| j.arr(key);
+        let number = count(j, "number");
+        if number == 0 {
+            return None;
+        }
+        Some(Self {
+            id: j.str("id")?.to_owned(),
+            number,
+            title: said(j, "title"),
+            url: said(j, "url"),
+            state: one_of(j.str("state"), &["open", "draft", "merged", "closed"]),
+            author: said(j, "author"),
+            branch: said(j, "branch"),
+            base: said(j, "base"),
+            head: said(j, "head"),
+            updated: count(j, "updated"),
+            mergeable: one_of(j.str("mergeable"), &["unknown", "yes", "no"]),
+            blocked: said(j, "blocked"),
+            review: one_of(j.str("review"), &["none", "approved", "changes", "required"]),
+            methods: list("methods").iter().filter_map(|word| Method::named(word.as_str()?)).collect(),
+            auto: j.str("auto").and_then(Method::named),
+            auto_allowed: j.flag("autoAllowed"),
+            write: j.flag("write"),
+            viewer: said(j, "viewer"),
+            added: count(j, "added"),
+            removed: count(j, "removed"),
+            files: count(j, "files"),
+            reviewers: list("reviewers").iter().filter_map(|r| Some(Reviewer { name: r.str("name")?.to_owned(), state: one_of(r.str("state"), &["requested", "approved", "changes", "commented", "dismissed"]) })).collect(),
+            checks: list("checks")
+                .iter()
+                .filter_map(|c| Some(Check { name: c.str("name")?.to_owned(), state: one_of(c.str("state"), &CHECKS), required: c.flag("required"), job: said(c, "job"), url: said(c, "url"), seconds: count(c, "seconds") }))
+                .collect(),
+            threads: list("threads")
+                .iter()
+                .filter_map(|t| {
+                    Some(Thread {
+                        id: t.str("id")?.to_owned(),
+                        path: said(t, "path"),
+                        line: count(t, "line"),
+                        resolved: t.flag("resolved"),
+                        outdated: t.flag("outdated"),
+                        comments: t.arr("comments").iter().filter_map(Comment::read).collect(),
+                    })
+                })
+                .collect(),
+            comments: list("comments").iter().filter_map(Comment::read).collect(),
+            host: one_of(j.str("host"), &["GitHub"]),
+        })
+    }
+}
+
 /// Seconds since 1970 of a time as hosts write it, `2026-12-19T10:20:30Z`
 /// with or without its fraction; 0 for anything else.
 pub(crate) fn seconds(iso: &str) -> u64 {
@@ -319,5 +398,28 @@ mod tests {
         assert_eq!(log_end(raw, 1, 4096), "Error: Process completed with exit code 101.");
         // Cut from its start, at a character.
         assert_eq!(log_end("éééé", 5, 3), "é");
+    }
+
+    #[test]
+    fn a_page_reads_back_as_it_was_written_and_unknown_words_as_nothing() {
+        let page = Page {
+            id: "PR_1".into(),
+            number: 7,
+            state: "draft",
+            mergeable: "no",
+            review: "changes",
+            methods: vec![Method::Squash, Method::Rebase],
+            auto: Some(Method::Squash),
+            host: "GitHub",
+            reviewers: vec![Reviewer { name: "sam".into(), state: "approved" }],
+            checks: vec![Check { name: "test".into(), state: "failing", required: true, job: "9".into(), url: "u".into(), seconds: 61 }],
+            threads: vec![Thread { id: "T".into(), path: "a.rs".into(), line: 3, outdated: true, comments: vec![Comment { id: "C".into(), kind: "comment", ..Comment::default() }], ..Thread::default() }],
+            ..Page::default()
+        };
+        assert_eq!(Page::read(&J::parse(&page.json().text()).unwrap()), Some(page));
+        let odd = J::parse(r#"{"id":"P","number":3,"state":"exploded","checks":[{"name":"x","state":"on fire"},{"state":"failing"}],"methods":["octopus"]}"#).unwrap();
+        let read = Page::read(&odd).unwrap();
+        assert_eq!((read.state, read.checks.len(), read.checks[0].state, read.methods.len()), ("open", 1, "neutral", 0));
+        assert_eq!(Page::read(&J::parse(r#"{"id":"P"}"#).unwrap()), None);
     }
 }

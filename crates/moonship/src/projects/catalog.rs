@@ -250,6 +250,9 @@ impl Snapshot {
                 // Since 0.27 what was last started there, by the profile:
                 // that it says it at all tells that it notes starts.
                 whole += &started.computer();
+                // Since 0.29 its workspaces' pull requests, and an agent
+                // that writes a commit message or a pull request.
+                whole += r#","pullRequests":true"#;
             }
         }
         whole.push('}');

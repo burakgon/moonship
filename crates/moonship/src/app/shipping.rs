@@ -443,7 +443,6 @@ pub enum Outcome {
     /// The diff of a changed file, of a commit or of all of the branch, with
     /// what that is called.
     Show(Shown, String),
-    Url(String),
     /// The card for a pull request.
     Open,
     Delete,
@@ -453,6 +452,8 @@ pub enum Outcome {
     About(String, bool),
     /// The Moonship on its computer, to this window's.
     Update,
+    /// The page of the workspace's pull request: its number and address.
+    Page(u64, String),
 }
 
 /// What the strip says of a workspace whose panel is closed.
@@ -614,6 +615,14 @@ impl Shipping {
         Told { looks: work.map_or(0, |work| work.looks), branch: own.zip(state).map(|(own, state)| (own.key, state.since(own))) }
     }
 
+    /// The diff of all of the branch of the workspace in front, and what
+    /// it is called: the Files of its pull request.
+    pub fn branch(&self) -> Option<(Shown, String)> {
+        let state = self.work()?.state.as_ref()?;
+        let own = state.commits.as_ref()?;
+        Some((Shown::Branch(own.key), state.since(own)))
+    }
+
     /// Whether the computer of the workspace in front is from before 0.17.
     pub fn older(&self) -> bool {
         self.work().is_some_and(|work| work.older)
@@ -652,7 +661,7 @@ impl Shipping {
                 Outcome::Stay
             }
             Step::Open => Outcome::Open,
-            Step::View => work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
+            Step::View => work.pull().map_or(Outcome::Stay, |pull| Outcome::Page(u64::from(pull.number), pull.url.clone())),
             Step::Delete => Outcome::Delete,
         }
     }
@@ -691,7 +700,7 @@ impl Shipping {
                 let steps = state.others(work.leaves).into_iter().map(|step| (step, state.says(step))).collect();
                 return scene.place(Action::Next).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
             }
-            Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
+            Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Page(u64::from(pull.number), pull.url.clone())),
             Action::Message => {}
             Action::Cancel => self.put_away(),
             Action::Commit => self.commit(view),
