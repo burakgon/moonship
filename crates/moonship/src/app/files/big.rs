@@ -12,7 +12,7 @@
 //! at a time and copied whole.
 use super::{
     Action, Files, Outcome,
-    editor::cells,
+    editor::{ascii_end, breaks_after, cells, wrap},
     layout::{Bounds, Canvas, px, rect, right},
 };
 use crate::app::{
@@ -185,7 +185,7 @@ fn rows_of(part: &[u8], at: u64, line: u64, mut first: bool, columns: usize, row
     if shown.is_ascii() && !shown.contains(&b'\t') {
         let mut start = 0;
         loop {
-            let end = (start + columns).min(shown.len());
+            let end = ascii_end(shown, start, columns);
             push(start, end, &mut first);
             if end >= shown.len() {
                 return;
@@ -193,20 +193,16 @@ fn rows_of(part: &[u8], at: u64, line: u64, mut first: bool, columns: usize, row
             start = end;
         }
     }
-    let (mut start, mut used, mut pos) = (0, 0, 0);
-    for chunk in shown.utf8_chunks() {
-        let bad = (!chunk.invalid().is_empty()).then_some((chunk.invalid().len(), 1));
-        for (len, width) in vt::graphemes(chunk.valid()).map(|g| (g.len(), cells(g))).chain(bad) {
-            if used > 0 && used + width > columns {
-                push(start, pos, &mut first);
-                start = pos;
-                used = 0;
-            }
-            used += width;
-            pos += len;
-        }
-    }
-    push(start, pos, &mut first);
+    // Bytes that are no UTF-8 are a mark each, after which no row ends.
+    let pieces = shown.utf8_chunks().flat_map(|chunk| {
+        let bad = (!chunk.invalid().is_empty()).then_some((chunk.invalid().len(), 1, false));
+        vt::graphemes(chunk.valid()).map(|g| (g.len(), cells(g), breaks_after(g))).chain(bad)
+    });
+    let mut start = 0;
+    wrap(pieces, columns, |end, _| {
+        push(start, end, &mut first);
+        start = end;
+    });
 }
 
 /// The text of a row as drawn, and the places a caret can be in it: their

@@ -115,7 +115,8 @@ impl Editor {
         let shown = ((y - first) / height + self.top)
             .floor()
             .clamp(0., (self.shown_rows() - 1) as f64) as usize;
-        let item = self.rows[self.at_shown(shown).0];
+        let index = self.at_shown(shown).0;
+        let item = self.rows[index];
         if !drag {
             self.field.dragging = true;
             self.gutter_drag = (x < b.code.x as f64 || clicks >= 3).then_some(if shift {
@@ -128,7 +129,9 @@ impl Editor {
             self.select_lines(start, item.line);
         } else {
             let col = nearest(&self.field.value[item.range()], x - b.code.x as f64 + f64::from(self.left), b);
-            self.move_to(item.start + col, shift || drag);
+            // Past the end of a row its line goes on from: on that row.
+            let pos = self.on_row(index, item.start + col);
+            self.move_to(pos, shift || drag);
             if !drag && clicks == 2 {
                 self.field.select_word_at(self.field.cursor)
             }
