@@ -37,11 +37,12 @@ pub enum Outcome {
     Play,
 }
 
-/// The kinds, as the page names them, in the order of `Kind::ALL`.
-const KINDS: [(Kind, &str); 5] = [
+/// The kinds, as the page names them: an agent's first.
+const KINDS: [(Kind, &str); 6] = [
     (Kind::Done, "An agent finished"),
     (Kind::Asks, "An agent asks you"),
     (Kind::Failed, "An agent stopped with an error"),
+    (Kind::Limit, "An agent reached its plan's limit"),
     (Kind::Checks, "Checks of a pull request"),
     (Kind::Tasks, "A scheduled task ran"),
 ];
@@ -102,7 +103,7 @@ impl Page {
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Laid {
         let px = |n: f64| (n * scale).round() as i32;
         let width = px(WIDE).min(size.0 as i32 - px(24.)).max(0);
-        let full_h = px(HEAD + 30. + KIND * 5. + 24. + SETTING * 3. + 30. + SETTING * 2. + 36. + 16.);
+        let full_h = px(HEAD + 30. + KIND * KINDS.len() as f64 + 24. + SETTING * 3. + 30. + SETTING * 2. + 36. + 16.);
         let height = full_h.min(size.1 as i32 - px(100.)).max(px(HEAD + 60.));
         let card = Rect { x: (size.0 as i32 - width) / 2, y: px(60.), width, height };
         let done_w = (Style::Entry.wide("Done") * scale).ceil() as i32 + px(28.);
@@ -297,7 +298,8 @@ impl Page {
             Spot::Way(at, way) => {
                 let (kind, _) = KINDS.get(at).copied().unwrap_or(KINDS[0]);
                 let ways = rings.ways(kind);
-                Outcome::Write(crate::notifications::NAMES.get(at).copied().unwrap_or("ring-done"), ways.with(way, !ways.has(way)).words())
+                let name = crate::notifications::NAMES.iter().find(|name| name.strip_prefix("ring-") == Some(kind.word()));
+                Outcome::Write(name.copied().unwrap_or("ring-done"), ways.with(way, !ways.has(way)).words())
             }
             Spot::Sound | Spot::Quiet => {
                 self.typing = Some(spot);

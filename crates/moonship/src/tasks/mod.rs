@@ -658,7 +658,7 @@ pub fn list(core: &mut UnixStream, now: i64) -> String {
     let book = store::read();
     let plain = plain(core);
     let tasks: Vec<J> = book.tasks.iter().map(|t| told(t, now, &plain)).collect();
-    let zone = crate::sys::utc_offset(now).unwrap_or(0);
+    let zone = crate::sys::utc_offset(u64::try_from(now).unwrap_or(0));
     let mut j = J::obj().with("version", 1u64).with("now", now as f64).with("zone", zone as f64).with("tasks", J::Arr(tasks));
     match clock {
         Some(Ok(())) => j.set("clock", true),

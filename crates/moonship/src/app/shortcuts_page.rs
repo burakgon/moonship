@@ -12,6 +12,7 @@ use super::{
     menus::Command,
     renderer::{Align, Mark},
     search,
+    place_keys,
     shortcuts::{self, Change, Chord, Keymap, Refused},
     sidebar::Rect,
     text_field::TextField,
@@ -34,6 +35,11 @@ const CAP: f64 = 22.;
 const SHOWN: usize = 3;
 /// The width of the field keys are recorded in.
 const RECORDER: f64 = 150.;
+/// How far a place's keys stand in from its fold.
+const INDENT: f64 = 26.;
+/// The head of the keys of each place, and what it says of them.
+const PLACES: &str = "In each place";
+const PLACES_SAY: &str = "These keys belong to their places and cannot be changed yet.";
 
 /// Which rows show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +76,8 @@ pub enum Part {
     TakeOver,
     Ghostty,
     ResetAll,
+    /// The fold of a place's keys, by its place in `place_keys::PLACES`.
+    Fold(usize),
 }
 
 /// What the window is to do after an event.
@@ -111,6 +119,12 @@ struct Recording {
 enum Line {
     Head(&'static str),
     Row(usize),
+    /// The head of the keys of each place, and its line.
+    Places,
+    /// A place's fold, by its place in `place_keys::PLACES`.
+    Fold(usize),
+    /// A key of a place: the place, and the row's place in it.
+    Key(usize, usize),
 }
 
 struct Laid {
@@ -173,6 +187,19 @@ pub struct ShortcutsPage {
     base: Keymap,
     /// Why the last change could not be written.
     refused: Option<String>,
+    /// The folds of places opened by hand, and those closed by hand while
+    /// a search opened them.
+    open: Vec<usize>,
+    shut: Vec<usize>,
+    /// The fold with the keyboard, where one has it rather than a command.
+    fold_at: Option<usize>,
+}
+
+/// A row of the list the arrows go through: a command, or a place's fold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stop {
+    Command(Command),
+    Fold(usize),
 }
 
 impl ShortcutsPage {
@@ -195,6 +222,9 @@ impl ShortcutsPage {
             ghostty: None,
             base: Keymap::default(),
             refused: None,
+            open: Vec::new(),
+            shut: Vec::new(),
+            fold_at: None,
         };
         page.read();
         page
@@ -330,12 +360,119 @@ impl ShortcutsPage {
             }
             lines.push(Line::Row(at));
         }
+        // The keys of each place, under the commands: with a filter of
+        // the commands, none.
+        if self.filter == Filter::All {
+            let mut head = false;
+            for (place, rows) in self.found_keys() {
+                if !head {
+                    lines.push(Line::Places);
+                    head = true;
+                }
+                lines.push(Line::Fold(place));
+                if self.unfolded(place) {
+                    lines.extend(rows.into_iter().map(|row| Line::Key(place, row)));
+                }
+            }
+        }
         lines
+    }
+
+    /// Whether the find field holds words or keys to find.
+    fn searching(&self) -> bool {
+        !self.find.value.trim().is_empty() || self.found.is_some()
+    }
+
+    /// Whether a place's fold shows its keys: opened by hand, or by a
+    /// search that finds some of them, unless closed since.
+    fn unfolded(&self, place: usize) -> bool {
+        self.open.contains(&place) || self.searching() && !self.shut.contains(&place)
+    }
+
+    /// The places found, each with the rows of its keys found, by their
+    /// places: every place with keys on this computer while nothing is
+    /// looked for.
+    fn found_keys(&self) -> Vec<(usize, Vec<usize>)> {
+        let words: Vec<String> = search::fold(&self.find.value).split_whitespace().map(str::to_owned).collect();
+        let mut found = Vec::new();
+        for (at, place) in place_keys::PLACES.iter().enumerate() {
+            let rows: Vec<usize> = place
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| !row.keys().is_empty())
+                .filter(|(_, row)| match &self.found {
+                    Some(chord) => row.keys().iter().any(|key| key == chord),
+                    None => Self::key_found_by(place, row, &words),
+                })
+                .map(|(n, _)| n)
+                .collect();
+            if !rows.is_empty() {
+                found.push((at, rows));
+            }
+        }
+        found
+    }
+
+    /// Whether every word is in a place's key: in the place's name, in what
+    /// it does or when, or in its keys, as the commands' keys are found.
+    fn key_found_by(place: &place_keys::Place, row: &place_keys::Row, words: &[String]) -> bool {
+        let text = search::fold(&format!("{} {} {} {}", place.name, place.word.replace('-', " "), row.does, row.when));
+        let by_text = words.iter().all(|word| text.split_whitespace().any(|part| part.starts_with(word.as_str())));
+        by_text
+            || row.keys().iter().any(|key| {
+                let (tokens, label) = (key.words_as_held(), key.label_as_held().to_lowercase());
+                let tokens: Vec<&str> = tokens.split_whitespace().collect();
+                let signs = |word: &str| !word.chars().all(char::is_alphanumeric) && label.contains(word);
+                words.iter().flat_map(|word| word.split('+')).filter(|word| !word.is_empty()).all(|word| tokens.contains(&word) || signs(word))
+            })
+    }
+
+    /// The page's own keys, as the table of each place's keys has them.
+    fn keys() -> Option<&'static place_keys::Place> {
+        place_keys::place("shortcuts")
+    }
+
+    /// The rows the arrows go through, in the order they stand.
+    fn stops(lines: &[Line]) -> Vec<Stop> {
+        lines
+            .iter()
+            .filter_map(|line| match line {
+                Line::Row(at) => shortcuts::table().get(*at).map(|row| Stop::Command(row.command)),
+                Line::Fold(place) => Some(Stop::Fold(*place)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The row with the keyboard: a fold chosen, if it is found, or else
+    /// the command chosen.
+    fn stop(&self, lines: &[Line]) -> Option<Stop> {
+        match self.fold_at {
+            Some(place) if lines.contains(&Line::Fold(place)) => Some(Stop::Fold(place)),
+            _ => self.chosen(lines).map(Stop::Command).or_else(|| Self::stops(lines).first().copied()),
+        }
+    }
+
+    /// Opens a place's fold, or closes it.
+    fn fold(&mut self, place: usize) {
+        if self.unfolded(place) {
+            self.open.retain(|p| *p != place);
+            if self.searching() {
+                self.shut.push(place);
+            }
+        } else {
+            self.shut.retain(|p| *p != place);
+            self.open.push(place);
+        }
     }
 
     /// The row with the keyboard: the one chosen, if it is found, or the
     /// first.
     fn chosen(&self, lines: &[Line]) -> Option<Command> {
+        if self.fold_at.is_some_and(|place| lines.contains(&Line::Fold(place))) {
+            return None;
+        }
         let rows = || lines.iter().filter_map(|line| if let Line::Row(at) = line { shortcuts::table().get(*at).map(|row| row.command) } else { None });
         rows().find(|command| Some(*command) == self.at).or_else(|| rows().next())
     }
@@ -368,7 +505,7 @@ impl ShortcutsPage {
     /// How tall the page would be with every row in sight, in pixels.
     pub fn height(&self, map: &Keymap, scale: f64) -> i32 {
         let px = |n: f64| (n * scale).round() as i32;
-        let rows: i32 = self.lines(map).iter().map(|line| self.line_height(*line, map, scale)).sum();
+        let rows: i32 = self.lines(map).iter().map(|line| self.line_height(*line, map, scale, None)).sum();
         self.above(scale) + rows.max(px(ROW) * 2) + px(8.) + px(FOOT)
     }
 
@@ -378,10 +515,19 @@ impl ShortcutsPage {
         px(TOP) + px(FIELD) + px(8.) + px(CHIPS) + px(10.) + if problem { px(LINE) + px(8.) } else { 0 }
     }
 
-    fn line_height(&self, line: Line, map: &Keymap, scale: f64) -> i32 {
+    /// How tall a line is: with `inner`, the room the rows have, a place's
+    /// key as many lines as its words take there.
+    fn line_height(&self, line: Line, map: &Keymap, scale: f64, inner: Option<i32>) -> i32 {
         let px = |n: f64| (n * scale).round() as i32;
         match line {
             Line::Head(_) => px(HEAD),
+            Line::Places => px(HEAD) + px(LINE) + px(6.),
+            Line::Fold(_) => px(ROW),
+            Line::Key(place, at) => {
+                let (does, under) = Self::key_lines(place, at, map, inner, scale);
+                let more = does.len().saturating_sub(1) + under.len();
+                px(ROW) + px(LINE) * more as i32 + if more > 0 { px(6.) } else { 0 }
+            }
             Line::Row(at) => {
                 let under = shortcuts::table().get(at).map_or(0, |row| self.under(row.command, map).len());
                 px(ROW) + px(LINE) * under as i32 + if under > 0 { px(6.) } else { 0 }
@@ -400,8 +546,8 @@ impl ShortcutsPage {
         let mut y = 0;
         let mut laid = Vec::new();
         for line in self.lines(map) {
-            let height = self.line_height(line, map, scale);
-            let row = if matches!(line, Line::Head(_)) { height } else { px(ROW) };
+            let height = self.line_height(line, map, scale, Some(inner));
+            let row = if matches!(line, Line::Head(_) | Line::Places) { height } else { px(ROW) };
             let rect = Rect { x: card.x + pad - px(8.), y, width: inner + px(16.), height };
             laid.push(Laid { line, rect, row: Rect { height: row, ..rect }, caps: Vec::new(), add: None, reset: None, take_over: None });
             y += height;
@@ -495,6 +641,26 @@ impl ShortcutsPage {
         width
     }
 
+    /// A key of a place, by the place and its row there.
+    fn place_row(place: usize, at: usize) -> Option<&'static place_keys::Row> {
+        place_keys::PLACES.get(place)?.rows.get(at)
+    }
+
+    /// What a place's key does, in lines beside its keys, and what is said
+    /// under it (its condition, and who else has its keys): in `inner`, the
+    /// room the rows have, or each on one line.
+    fn key_lines(place: usize, at: usize, map: &Keymap, inner: Option<i32>, scale: f64) -> (Vec<String>, Vec<String>) {
+        let Some(row) = Self::place_row(place, at) else { return (Vec::new(), Vec::new()) };
+        let under = row.under(map);
+        let Some(inner) = inner else { return (vec![row.does.to_owned()], if under.is_empty() { Vec::new() } else { vec![under] }) };
+        let px = |n: f64| (n * scale).round() as i32;
+        let text = inner - px(INDENT) - px(20.);
+        let beside = text - place_caps_wide(&row.keys(), scale) - px(16.);
+        let does = wrapped(row.does, f64::from(beside.max(px(80.))) / scale);
+        let under = if under.is_empty() { Vec::new() } else { wrapped(&under, f64::from(text.max(px(80.))) / scale) };
+        (does, under)
+    }
+
     /// The control at a pixel.
     fn at(form: &Form, x: f64, y: f64) -> Option<Part> {
         if form.close.contains(x, y) {
@@ -525,6 +691,9 @@ impl ShortcutsPage {
             return None;
         }
         form.lines.iter().find_map(|laid| {
+            if let Line::Fold(place) = laid.line {
+                return laid.rect.contains(x, y).then_some(Part::Fold(place));
+            }
             let Line::Row(at) = laid.line else { return None };
             let command = shortcuts::table().get(at)?.command;
             if laid.take_over.is_some_and(|r| r.contains(x, y)) {
@@ -547,10 +716,16 @@ impl ShortcutsPage {
     fn reveal(&mut self, map: &Keymap, card: Rect, scale: f64) {
         let form = self.form(map, card, scale);
         let lines: Vec<Line> = form.lines.iter().map(|laid| laid.line).collect();
-        let Some(command) = self.recording.as_ref().map(|recording| recording.command).or_else(|| self.chosen(&lines)) else { return };
-        let Some(laid) = form.lines.iter().position(|laid| matches!(laid.line, Line::Row(at) if shortcuts::table().get(at).is_some_and(|row| row.command == command))) else { return };
+        let Some(stop) = self.recording.as_ref().map(|recording| Stop::Command(recording.command)).or_else(|| self.stop(&lines)) else { return };
+        let Some(laid) = form.lines.iter().position(|laid| match (laid.line, stop) {
+            (Line::Row(at), Stop::Command(command)) => shortcuts::table().get(at).is_some_and(|row| row.command == command),
+            (Line::Fold(place), Stop::Fold(chosen)) => place == chosen,
+            _ => false,
+        }) else {
+            return;
+        };
         // The head over the first row of a menu comes into sight with it.
-        let from = if laid > 0 && matches!(form.lines[laid - 1].line, Line::Head(_)) { laid - 1 } else { laid };
+        let from = if laid > 0 && matches!(form.lines[laid - 1].line, Line::Head(_) | Line::Places) { laid - 1 } else { laid };
         let (top, bottom) = (form.lines[from].rect.y, form.lines[laid].rect.y + form.lines[laid].rect.height);
         let (view_top, view_bottom) = (form.view.y, form.view.y + form.view.height);
         let by = if top < view_top { top - view_top } else if bottom > view_bottom { bottom - view_bottom } else { 0 };
@@ -568,7 +743,8 @@ impl ShortcutsPage {
 
     /// The list starts again from its top, for what is found now.
     fn found_anew(&mut self) {
-        (self.at, self.top, self.sure) = (None, 0., false);
+        (self.at, self.top, self.sure, self.fold_at) = (None, 0., false, None);
+        self.shut.clear();
     }
 
     pub fn input(&mut self, view: View, event: &Event, map: &Keymap, card: Rect, scale: f64) -> Asked {
@@ -616,19 +792,18 @@ impl ShortcutsPage {
         if key.kind != Some(KeyKind::Down) || key.repeat {
             return Asked::Stay;
         }
-        let alone = key.modifiers & shortcuts::HELD == 0;
-        match key.code {
-            0x35 if alone => {
+        match Self::keys().and_then(|place| place.act(key, |act| matches!(act, "end-finding" | "forget"))) {
+            Some("end-finding") => {
                 self.finding_keys = false;
                 if self.found.take().is_some() {
                     self.found_anew();
                 }
             }
-            0x33 | 0x75 if alone => {
+            Some(_) => {
                 self.found = None;
                 self.found_anew();
             }
-            _ => {
+            None => {
                 if let Some(chord) = shortcuts::pressed(key) {
                     self.found = Some(chord);
                     self.found_held = 0;
@@ -654,20 +829,18 @@ impl ShortcutsPage {
             let (command, instead) = (recording.command, recording.instead.clone());
             // Keys another command has are given on Return, and kept on
             // Escape; other keys are recorded in their place.
-            if let Some(Said::Taken(chord, _)) = &recording.said
-                && key.modifiers & shortcuts::HELD == 0
-            {
-                match key.code {
-                    0x24 | 0x4c => {
+            if let Some(Said::Taken(chord, _)) = &recording.said {
+                match Self::keys().and_then(|place| place.act(key, |act| matches!(act, "give" | "keep"))) {
+                    Some("give") => {
                         let chord = chord.clone();
                         self.recording = None;
                         return Asked::Change(Change::Give(command, chord, instead));
                     }
-                    0x35 => {
+                    Some(_) => {
                         self.recording = None;
                         return Asked::Stay;
                     }
-                    _ => {}
+                    None => {}
                 }
             }
             return match shortcuts::recorded(key) {
@@ -709,49 +882,66 @@ impl ShortcutsPage {
             return Asked::Stay;
         }
         let lines: Vec<Line> = form.lines.iter().map(|laid| laid.line).collect();
-        let rows: Vec<Command> = lines.iter().filter_map(|line| if let Line::Row(at) = line { shortcuts::table().get(*at).map(|row| row.command) } else { None }).collect();
-        let chosen = self.chosen(&lines);
-        let place = chosen.and_then(|command| rows.iter().position(|row| *row == command)).unwrap_or(0);
-        let held = key.modifiers & shortcuts::HELD;
+        let stops = Self::stops(&lines);
+        let stop = self.stop(&lines);
+        let place = stop.and_then(|stop| stops.iter().position(|at| *at == stop)).unwrap_or(0);
         let page = ((f64::from(form.view.height) / (ROW * scale)) as usize).max(1);
-        if !key.composing {
-            match key.code {
-                0x35 if key.repeat => return Asked::Stay,
-                0x35 if self.sure => {
-                    self.sure = false;
-                    return Asked::Stay;
-                }
-                0x35 if !self.find.value.is_empty() => {
-                    self.find = TextField::default();
-                    self.found_anew();
-                    return Asked::Stay;
-                }
-                0x35 if self.filter != Filter::All => {
-                    self.filter = Filter::All;
-                    self.found_anew();
-                    return Asked::Stay;
-                }
-                0x35 => return if self.from_settings { Asked::Back } else { Asked::Close },
-                0x24 | 0x4c if key.repeat => return Asked::Stay,
-                0x24 | 0x4c if held == 0 => {
-                    if let Some(command) = chosen {
-                        self.record(command, map.keys(command).first().cloned());
-                        view.request_frame();
-                    }
-                    return Asked::Stay;
-                }
-                0x7e | 0x7d if held == 0 => {
-                    let to = if key.code == 0x7e { place.saturating_sub(1) } else { (place + 1).min(rows.len().saturating_sub(1)) };
-                    self.at = rows.get(to).copied();
-                    return Asked::Stay;
-                }
-                0x74 | 0x79 => {
-                    let to = if key.code == 0x74 { place.saturating_sub(page) } else { (place + page).min(rows.len().saturating_sub(1)) };
-                    self.at = rows.get(to).copied();
-                    return Asked::Stay;
-                }
-                _ => {}
+        // What the key means here, as the table of each place's keys says.
+        let act = Self::keys().and_then(|place| {
+            place.act(key, |act| match act {
+                "unsure" => self.sure,
+                "record" => matches!(stop, Some(Stop::Command(_))),
+                "fold" => matches!(stop, Some(Stop::Fold(_))),
+                "give" | "keep" | "end-finding" | "forget" => false,
+                _ => true,
+            })
+        });
+        let to = |at: usize| match stops.get(at) {
+            Some(Stop::Command(command)) => (Some(*command), None),
+            Some(Stop::Fold(place)) => (None, Some(*place)),
+            None => (None, None),
+        };
+        match act {
+            Some(_) if key.repeat && !matches!(act, Some("step" | "page")) => return Asked::Stay,
+            Some("unsure") => {
+                self.sure = false;
+                return Asked::Stay;
             }
+            Some("back") if !self.find.value.is_empty() => {
+                self.find = TextField::default();
+                self.found_anew();
+                return Asked::Stay;
+            }
+            Some("back") if self.filter != Filter::All => {
+                self.filter = Filter::All;
+                self.found_anew();
+                return Asked::Stay;
+            }
+            Some("back") => return if self.from_settings { Asked::Back } else { Asked::Close },
+            Some("record") => {
+                if let Some(Stop::Command(command)) = stop {
+                    self.record(command, map.keys(command).first().cloned());
+                    view.request_frame();
+                }
+                return Asked::Stay;
+            }
+            Some("fold") => {
+                if let Some(Stop::Fold(place)) = stop {
+                    self.fold(place);
+                }
+                return Asked::Stay;
+            }
+            Some("step") => {
+                let at = if key.code == 0x7e { place.saturating_sub(1) } else { (place + 1).min(stops.len().saturating_sub(1)) };
+                (self.at, self.fold_at) = to(at);
+                return Asked::Stay;
+            }
+            Some("page") => {
+                let at = if key.code == 0x74 { place.saturating_sub(page) } else { (place + page).min(stops.len().saturating_sub(1)) };
+                (self.at, self.fold_at) = to(at);
+                return Asked::Stay;
+            }
+            _ => {}
         }
         if self.find.edit_key(view, key) {
             self.found_anew();
@@ -855,6 +1045,13 @@ impl ShortcutsPage {
             }
             Part::ResetAll => {
                 self.sure = true;
+                Asked::Stay
+            }
+            Part::Fold(place) => {
+                self.recording = None;
+                self.sure = sure;
+                self.fold_at = Some(place);
+                self.fold(place);
                 Asked::Stay
             }
         }
@@ -966,7 +1163,8 @@ impl ShortcutsPage {
             p.fill(Rect { y: form.view.y - p.px(1.), height: p.px(1.), ..form.view }, 0., c.rule);
         }
         p.marks.push(Mark::Clip(Some(form.view)));
-        let chosen = self.chosen(&form.lines.iter().map(|laid| laid.line).collect::<Vec<_>>());
+        let lines: Vec<Line> = form.lines.iter().map(|laid| laid.line).collect();
+        let (chosen, stop) = (self.chosen(&lines), self.stop(&lines).filter(|_| self.recording.is_none()));
         let right = form.find.x + form.find.width;
         for laid in &form.lines {
             if laid.rect.y + laid.rect.height < form.view.y || laid.rect.y > form.view.y + form.view.height {
@@ -976,6 +1174,20 @@ impl ShortcutsPage {
                 Line::Head(name) => {
                     let r = Rect { x: laid.rect.x + p.px(8.), y: laid.rect.y + p.px(8.), height: laid.rect.height - p.px(8.), ..laid.rect };
                     p.text(r, name, Style::Section, Align::Start, c.secondary);
+                    continue;
+                }
+                Line::Places => {
+                    let r = Rect { x: laid.rect.x + p.px(8.), y: laid.rect.y + p.px(8.), width: laid.rect.width - p.px(16.), height: p.px(HEAD) - p.px(8.) };
+                    p.text(r, PLACES, Style::Section, Align::Start, c.secondary);
+                    p.text(Rect { y: r.y + r.height, height: p.px(LINE), ..r }, PLACES_SAY, Style::Entry, Align::Start, c.secondary);
+                    continue;
+                }
+                Line::Fold(place) => {
+                    self.draw_fold(&mut p, laid, place, stop, theme);
+                    continue;
+                }
+                Line::Key(place, at) => {
+                    Self::draw_key(&mut p, laid, place, at, map, right, theme);
                     continue;
                 }
                 Line::Row(at) => at,
@@ -1116,6 +1328,60 @@ impl ShortcutsPage {
         caret.filter(|_| !self.recording())
     }
 
+    /// A place's fold: open or closed, its name, and how many of its keys
+    /// there are, or are found.
+    fn draw_fold(&self, p: &mut Paint<'_, '_>, laid: &Laid, place: usize, stop: Option<Stop>, theme: &Theme) {
+        let c = &theme.chrome;
+        let Some(it) = place_keys::PLACES.get(place) else { return };
+        if stop == Some(Stop::Fold(place)) {
+            p.fill(laid.rect, 8., c.focus_on_card());
+        } else if self.hover == Some(Part::Fold(place)) {
+            p.fill(laid.rect, 8., c.hover);
+        }
+        let r = laid.row;
+        let open = self.unfolded(place);
+        p.sized(Rect { x: r.x + p.px(8.), width: p.px(14.), ..r }, if open { Icon::Down } else { Icon::Right }, 12., c.secondary);
+        let count = self.found_keys().into_iter().find(|(at, _)| *at == place).map_or(0, |(_, rows)| rows.len());
+        let many = if count == 1 { "1 key".to_owned() } else { format!("{count} keys") };
+        let w = (Style::Note.wide(&many) * p.scale).ceil() as i32 + p.px(10.);
+        p.text(Rect { x: r.x + r.width - w - p.px(8.), width: w, ..r }, &many, Style::Note, Align::End, c.tertiary);
+        let name = Rect { x: r.x + p.px(INDENT), width: r.width - p.px(INDENT) - w - p.px(16.), ..r };
+        p.text(name, it.name, Style::Title, Align::Start, c.label);
+    }
+
+    /// A key of a place, as it is pressed on this computer: what it does,
+    /// its keys at the right, and its condition under it in the quiet ink.
+    fn draw_key(p: &mut Paint<'_, '_>, laid: &Laid, place: usize, at: usize, map: &Keymap, right: i32, theme: &Theme) {
+        let c = &theme.chrome;
+        let Some(row) = Self::place_row(place, at) else { return };
+        let r = laid.row;
+        let keys = row.keys();
+        let mut x = right - place_caps_wide(&keys, p.scale);
+        for (i, key) in keys.iter().enumerate() {
+            if let Some(before) = i.checked_sub(1).and_then(|i| keys.get(i)) {
+                let gap = place_gap(before, key, p.scale);
+                if gap > p.px(10.) {
+                    let w = (Style::Note.wide("or") * p.scale).ceil() as i32;
+                    p.text(Rect { x: x + p.px(10.), width: w, ..r }, "or", Style::Note, Align::Start, c.tertiary);
+                }
+                x += gap;
+            }
+            x = draw_caps(p, &key.caps_as_held(), x, r, theme);
+        }
+        let (does, under) = Self::key_lines(place, at, map, Some(laid.rect.width - p.px(16.)), p.scale);
+        let left = r.x + p.px(INDENT) + p.px(10.);
+        let width = right - place_caps_wide(&keys, p.scale) - p.px(16.) - left;
+        for (i, line) in does.iter().enumerate() {
+            let y = if i == 0 { r.y } else { r.y + r.height - p.px(4.) + p.px(LINE) * (i as i32 - 1) };
+            let height = if i == 0 { r.height } else { p.px(LINE) };
+            p.text(Rect { x: left, y, width, height }, line, Style::Entry, Align::Start, c.label);
+        }
+        let below = r.y + r.height - p.px(4.) + p.px(LINE) * does.len().saturating_sub(1) as i32;
+        for (i, line) in under.iter().enumerate() {
+            p.text(Rect { x: left, y: below + p.px(LINE) * i as i32, width: right - left, height: p.px(LINE) }, line, Style::Entry, Align::Start, c.secondary);
+        }
+    }
+
     /// Where everything is, as the window's tests read it.
     pub fn describe(&self, map: &Keymap, ghostty: bool, card: Rect, scale: f64) -> String {
         let form = self.form(map, card, scale);
@@ -1145,10 +1411,29 @@ impl ShortcutsPage {
         if form.lines.is_empty() {
             let _ = writeln!(out, "keys-says nothing {}", self.nothing());
         }
+        let stop = self.stop(&lines).filter(|_| self.recording.is_none());
         for laid in form.lines.iter().filter(|laid| seen(laid.row)) {
             let row = match laid.line {
                 Line::Head(name) => {
                     let _ = writeln!(out, "keys-head {name} {}", laid.rect);
+                    continue;
+                }
+                Line::Places => {
+                    let _ = writeln!(out, "keys-places {} {PLACES}: {PLACES_SAY}", laid.rect);
+                    continue;
+                }
+                Line::Fold(place) => {
+                    let Some(it) = place_keys::PLACES.get(place) else { continue };
+                    let count = self.found_keys().into_iter().find(|(at, _)| *at == place).map_or(0, |(_, rows)| rows.len());
+                    let chosen = if stop == Some(Stop::Fold(place)) { " chosen" } else { "" };
+                    let source = if it.source == place_keys::Source::Reads { "reads" } else { "copied" };
+                    let _ = writeln!(out, "keys-fold {} {} {}{chosen} {count} {source} | {}", it.word, laid.rect, if self.unfolded(place) { "open" } else { "closed" }, it.name);
+                    continue;
+                }
+                Line::Key(place, at) => {
+                    let (Some(it), Some(row)) = (place_keys::PLACES.get(place), Self::place_row(place, at)) else { continue };
+                    let keys: Vec<String> = row.keys().iter().map(Chord::label_as_held).collect();
+                    let _ = writeln!(out, "keys-key {}:{at} {} {} | {} | {}", it.word, laid.rect, row.does, keys.join(" or "), row.under(map));
                     continue;
                 }
                 Line::Row(at) => match shortcuts::table().get(at) {
@@ -1200,6 +1485,25 @@ enum Ink {
 /// A quiet line in the lines it takes in `room` points.
 fn wrapped(text: &str, room: f64) -> Vec<String> {
     super::multiline::display_lines(text, room).into_iter().map(|range| text[range].trim_end().to_owned()).collect()
+}
+
+/// How far apart two keys of a place are drawn: with "or" between them
+/// where either is held with another, else a little apart, as ↑ ↓.
+fn place_gap(one: &Chord, other: &Chord, scale: f64) -> i32 {
+    let px = |n: f64| (n * scale).round() as i32;
+    if one.held != 0 || other.held != 0 { px(20.) + (Style::Note.wide("or") * scale).ceil() as i32 } else { px(10.) }
+}
+
+/// How wide a place's keys are drawn.
+fn place_caps_wide(keys: &[Chord], scale: f64) -> i32 {
+    let mut width = 0;
+    for (i, key) in keys.iter().enumerate() {
+        if let Some(before) = i.checked_sub(1).and_then(|i| keys.get(i)) {
+            width += place_gap(before, key, scale);
+        }
+        width += caps_width(&key.caps_as_held(), scale);
+    }
+    width
 }
 
 /// How wide keys are drawn as caps.

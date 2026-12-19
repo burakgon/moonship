@@ -20,7 +20,7 @@ use super::said::Saying;
 use super::servers::Servers;
 use crate::bridge::preview::Server;
 use crate::review::files::{self, Answer, Call, Catalog, Issue};
-use desktop::window::{Event, KeyKind, MouseKind, View, modifiers};
+use desktop::window::{Event, KeyKind, MouseKind, View};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -689,6 +689,12 @@ impl Finder {
         self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), foot).with_heads(heads)
     }
 
+    /// Whether a key pressed does this here, as the table of each place's
+    /// keys says.
+    fn means(key: &desktop::window::Key, act: &str) -> bool {
+        super::place_keys::place("search").and_then(|here| here.act(key, |asked| asked == act)).is_some()
+    }
+
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
         view.request_frame();
         let layout = self.lay_out(size, scale);
@@ -697,7 +703,7 @@ impl Finder {
             let chips = self.chip_rects(&layout, scale);
             let chosen = match event {
                 Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 0 => chips.iter().find(|(_, r)| r.contains(mouse.x, mouse.y)).map(|(here, _)| *here),
-                Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == 0x30 && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION) == 0 => Some(!self.here_only),
+                Event::Key(key) if key.kind == Some(KeyKind::Down) && Self::means(key, "chips") => Some(!self.here_only),
                 _ => None,
             };
             if let Some(here) = chosen {
@@ -715,7 +721,7 @@ impl Finder {
         // A server can be opened in more than one way.
         let asked = match event {
             Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 1 => layout.row_at(mouse.x, mouse.y),
-            Event::Key(key) if key.kind == Some(KeyKind::Down) && key.code == 0x7c && self.list.text.value.len() == self.list.text.cursor => self.list.chosen(&layout),
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && Self::means(key, "menu") && self.list.text.value.len() == self.list.text.cursor => self.list.chosen(&layout),
             _ => None,
         };
         if let Some(at) = asked

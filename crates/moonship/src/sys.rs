@@ -913,8 +913,7 @@ pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
 }
 
-/// `struct tm` as Darwin and glibc both lay it out on 64-bit computers:
-/// nine ints, then the offset from UTC and the zone's abbreviation.
+/// The C library's broken-down time, as macOS and glibc lay it out.
 #[repr(C)]
 struct Tm {
     sec: c_int,
@@ -926,29 +925,30 @@ struct Tm {
     wday: c_int,
     yday: c_int,
     isdst: c_int,
-    gmtoff: i64,
-    zone: *const c_char,
+    gmtoff: std::ffi::c_long,
+    zone: *const std::ffi::c_char,
 }
 
-unsafe extern "C" {
-    fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
-    fn tzset();
-}
-
-/// How many seconds this computer's time zone is ahead of UTC at `time`
-/// (seconds since 1970), as its clock shows it then: daylight saving
-/// included. None where the system cannot say.
-pub fn utc_offset(time: i64) -> Option<i64> {
-    let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: ptr::null() };
-    // SAFETY: localtime_r reads one time_t and fills the one `struct tm` it
-    // is given; it keeps neither.
-    let done = unsafe { localtime_r(&time, &mut tm) };
-    (!done.is_null()).then_some(tm.gmtoff)
+/// How far east of Greenwich this computer's clock is at `at` (seconds
+/// since 1970), as its time zone says: read with no program started, which
+/// the Core would wait for. 0 where it cannot be read.
+pub fn utc_offset(at: u64) -> i64 {
+    unsafe extern "C" {
+        fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+    }
+    let time = i64::try_from(at).unwrap_or(i64::MAX);
+    let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+    // SAFETY: localtime_r reads `time` and writes only the whole `tm` it is given.
+    let told = unsafe { localtime_r(&time, &mut tm) };
+    if told.is_null() { 0 } else { tm.gmtoff }
 }
 
 /// Reads the computer's time zone again, as it may have changed since this
 /// process started (a laptop that travelled).
 pub fn reread_time_zone() {
+    unsafe extern "C" {
+        fn tzset();
+    }
     // SAFETY: tzset takes nothing and sets the C library's own zone.
     unsafe { tzset() };
 }

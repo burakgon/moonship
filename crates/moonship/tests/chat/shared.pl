@@ -4,7 +4,8 @@
 # 0.178 answered in the lab; in the Terminal its own keys, words and reports. What a message begins with says
 # what it does; lines that begin with a slash drive the stand-in itself. `app-server daemon start` starts the
 # server alone in the background, as a chat of its own does; files in HOME make it a Codex nobody signed in
-# to (codex-signed-out), one older than the daemon (codex-old), or one whose server does not come (codex-down).
+# to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
+# one whose server comes late (codex-slow).
 use strict;
 use warnings;
 use Cwd;
@@ -192,7 +193,12 @@ sub acts {
     my $end = sub { says($t, 'Finished.'); ended($t, 'completed') };
     if ($word eq 'slow') {
         my ($turn, $item, $n, $more) = ($t->{turn}, started($t, { type => 'agentMessage', text => '' }), 0);
-        $more = sub { return if ($t->{turn} // 0) != $turn || !$t->{open}{ $item->{id} }; grows($t, $item, 'word' . $n++ . ' '); after(0.02, $more) };
+        $more = sub {
+            return if ($t->{turn} // 0) != $turn || !$t->{open}{ $item->{id} };
+            # Told to end by the test, it ends by itself, done.
+            if (unlink "$home/stand-in-end") { done($t, $item); return ended($t, 'completed') }
+            grows($t, $item, 'word' . $n++ . ' '); after(0.02, $more);
+        };
         return $more->();
     }
     return command($t, $rest, 0, $end) if $word eq 'run';
@@ -362,6 +368,8 @@ sub serve {
     if (-e "$ENV{HOME}/codex-old") { print STDERR "error: unrecognized subcommand 'daemon'\n\nUsage: codex app-server [OPTIONS]\n"; exit 2 }
     if (IO::Socket::UNIX->new(Peer => $socket)) { print $json->encode({ status => 'alreadyRunning', backend => 'pid', socketPath => $socket }), "\n"; exit 0 }
     if (-e "$ENV{HOME}/codex-down") { print STDERR "Error: the app server did not become ready\n"; exit 1 }
+    # One whose server takes its time to come (codex-slow).
+    Time::HiRes::sleep(3) if -e "$ENV{HOME}/codex-slow";
     print STDERR "WARNING: a stand-in\n";
     my $pid = fork // die "no fork: $!";
     if ($pid) {

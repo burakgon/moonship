@@ -87,7 +87,7 @@ pub struct Local;
 
 impl Zone for Local {
     fn offset(&self, at: i64) -> i64 {
-        crate::sys::utc_offset(at).unwrap_or(0)
+        crate::sys::utc_offset(u64::try_from(at).unwrap_or(0))
     }
 }
 

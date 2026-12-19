@@ -25,6 +25,8 @@ mod editing;
 mod foot;
 #[path = "handing.rs"]
 mod handing;
+#[path = "keys.rs"]
+mod keys;
 #[path = "list.rs"]
 mod list;
 #[path = "menus.rs"]

@@ -86,6 +86,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         close $to;
         rename "$home/sessions/.$pid", "$home/sessions/$pid.json";
     };
+    # Its own record, as Claude Code 2.1.353 keeps one for each process:
+    # which session it has, since when. Kept in a chat's Terminal form, as
+    # the tests of that form want it, unless told `no-record`; gone as it
+    # ends, by /exit or TERM.
+    my $recorded = ($ENV{MOONSHIP_CHAT} // '') =~ m{/terminal$} && !-e "$ENV{HOME}/no-record";
+    my $began = int(Time::HiRes::time() * 1000);
+    my $record = sub { $entry->($$, kind => 'interactive', sessionId => $session, startedAt => $began, @_) if $recorded };
+    my $unrecord = sub { unlink "$home/sessions/$$.json" if $recorded };
+    $record->();
     my $start = sub {
         my ($called, $from) = @_;
         my $me = $$;
@@ -306,7 +315,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         $draw->();
     };
-    $SIG{TERM} = sub { print "\e[r"; exit 0 };
+    $SIG{TERM} = sub { print "\e[r"; $unrecord->(); exit 0 };
     # Its Terminal got another size: it draws all anew.
     local $SIG{WINCH} = sub {
         local ($!, $?);
@@ -389,7 +398,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
         # Done a while later, as by someone else meanwhile. Another size of
         # the Terminal ends a sleep.
         if ($line =~ s/^in (\d+) //) { my $then = time + $1; sleep 1 while time < $then }
-        if ($line eq '/exit') { print "\e[r"; exit 0 }
+        if ($line eq '/exit') { print "\e[r"; $unrecord->(); exit 0 }
         if ($line eq 'box') { ($box, $typed) = (1, ''); system('stty', '-echo', '-ixon') if -t STDIN; print "\e[?2004h\e[2J\e[1;" . ($rows - 12) . "r"; $draw->(); $say->('boxed'); next }
         # A new conversation, as /clear begins one: told the Terminal.
         # Told `slow`, the next /clear tells the Terminal only after the
@@ -446,7 +455,21 @@ unless (grep { $_ eq '-p' } @ARGV) {
         }
         # Suspended and back: its Status goes, and comes again.
         if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
-        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; logged("session $session"); if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        if ($line eq '/clear') { $session = sprintf('%08x-2222-4222-8222-%012x', $$, time); $file = "$home/projects/stand-in/$session.jsonl"; logged("session $session"); $record->(sessionSince => int(Time::HiRes::time() * 1000)); if ($slow) { ($slow, $late) = (0, 1) } else { $report->() } $say->('cleared'); next }
+        # `claude -p` run by its own Bash tool: below it, with the same
+        # secret, it tells of a session of its own while it runs.
+        if ($line eq 'nested') {
+            my $child = fork() // die "fork: $!";
+            if (!$child) {
+                $session = sprintf('%08x-5555-4555-8555-%012x', $$, time);
+                logged("nested $session");
+                $report->();
+                select undef, undef, undef, 1;
+                require POSIX; POSIX::_exit(0);
+            }
+            waitpid $child, 0;
+            $say->('nested'); next;
+        }
         if ($line eq 'slow') { $slow = 1; $say->('slow'); next }
         if ($line =~ /^menu(?: (.+))?$/) { $menu = $1 // 'file'; $draw->(); next }
         # Asks what the test wrote, as the tool AskUserQuestion is given it.

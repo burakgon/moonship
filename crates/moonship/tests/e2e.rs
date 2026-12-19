@@ -7250,6 +7250,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "ring-done = sound system dock",
             "ring-asks = sound system dock",
             "ring-failed = sound system dock",
+            "ring-limit = sound system dock",
             "ring-checks = system",
             "ring-tasks = system",
             "sound-file =",
@@ -7294,6 +7295,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "ring-done = sound system dock",
             "ring-asks = sound system dock",
             "ring-failed = sound system dock",
+            "ring-limit = sound system dock",
             "ring-checks = system",
             "ring-tasks = system",
             "sound-file =",
@@ -7342,6 +7344,7 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "ring-done = sound system dock",
             "ring-asks = sound system dock",
             "ring-failed = sound system dock",
+            "ring-limit = sound system dock",
             "ring-checks = system",
             "ring-tasks = system",
             "sound-file =",
@@ -7757,7 +7760,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-limit = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
             VOICE_SETTINGS.iter().map(|line| format!("{line}\n")).collect::<String>()
         )
     );
