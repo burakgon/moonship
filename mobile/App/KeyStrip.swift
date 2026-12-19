@@ -380,7 +380,7 @@ struct KeyBarAttach: View {
             if task != nil {
                 ProgressView().controlSize(.small).frame(width: 44, height: 44)
             } else {
-                ToolIcon(name: "paperclip", label: "Attach")
+                ToolIcon(name: "paperclip", label: LocalizedStringKey(String(localized: "attach.files", defaultValue: "Attach")))
             }
         }
         .menuIndicator(.hidden)

@@ -398,11 +398,11 @@ struct ChatComposer: View {
             // The paperclip and "Attach" (0.31), the symbol alone in a row of one line.
             HStack(spacing: 5) {
                 Image(systemName: "paperclip").chatFont(size: 16)
-                if !oneRow { Text("Attach").chatFont(size: 14.5) }
+                if !oneRow { Text(String(localized: "attach.files", defaultValue: "Attach")).chatFont(size: 14.5) }
             }
             .padding(.horizontal, oneRow ? 0 : 4).frame(minWidth: 30, minHeight: 34).contentShape(.rect)
         }
-        .accessibilityLabel("Attach")
+        .accessibilityLabel(Text(String(localized: "attach.files", defaultValue: "Attach")))
         .accessibilityIdentifier("chat-attach")
     }
 
