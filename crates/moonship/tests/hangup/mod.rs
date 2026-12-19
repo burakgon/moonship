@@ -34,7 +34,7 @@ fn a_terminal_closed_ends_a_job_its_shell_put_in_a_group_of_its_own_and_leaves_w
     // A job control shell: the stand-in listener in a group of its own, and
     // one that left the session, as a daemon does.
     let script = format!(
-        "set -m; sleep 1000 & echo $! > '{}'; perl -e 'use POSIX; POSIX::setsid(); exec \"sleep\", \"1001\"' & echo $! > '{}'; exec cat",
+        "set -m; sleep 1000 & echo $! > '{}'; perl -e 'use POSIX; exit if fork; POSIX::setsid() or die; open F, \">\", $ARGV[0]; print F $$; close F; exec \"sleep\", \"1001\"' '{}'; exec cat",
         job.display(),
         away.display()
     );
