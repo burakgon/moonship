@@ -375,6 +375,8 @@ pub(crate) struct Creation<'a> {
     pub head: String,
     pub status: &'static str,
     pub incomplete: bool,
+    /// The folders of the project that did not come along, by name.
+    pub unbrought: Vec<String>,
 }
 
 pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_>) -> Result<Answer> {
@@ -450,6 +452,8 @@ pub(crate) fn start(mut core: UnixStream, call: Call, creation: &mut Creation<'_
             creation.head.clone_from(&created.head);
             let main = project.checkouts.iter().find(|c| c.main).map_or(root.as_str(), |c| &c.path);
             creation.incomplete = include::setup(main, &created.path).is_err();
+            // The folders the project brings along, as its settings say.
+            creation.unbrought = crate::projects::bring::along(Path::new(main), Path::new(&created.path));
             if let Some(saved) = call.saved {
                 return crate::projects::open_created(
                     &mut core, &saved.id, created, &first, &saved.title,

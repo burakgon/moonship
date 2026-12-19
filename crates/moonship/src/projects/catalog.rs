@@ -66,8 +66,9 @@ impl Workspace {
     /// and a worktree Moonship made.
     fn deletable(&self, home: Option<&Path>, checkout: Option<&(String, String)>) -> bool {
         self.additional
-            || checkout.is_some_and(|(root, _)| *root != self.folder)
-                && home.is_some_and(|home| crate::review::workspaces::removal::made(Path::new(&self.folder), home))
+            || checkout.is_some_and(|(root, _)| {
+                *root != self.folder && home.is_some_and(|home| crate::review::workspaces::removal::made(Path::new(&self.folder), home, root))
+            })
     }
 
     /// What it is called where it has no name of its own and no branch.
@@ -226,6 +227,10 @@ impl Snapshot {
                 // On the row of the project's own folder, as its setup.
                 if of.titles && !w.additional && checkout.as_ref().is_none_or(|(root, _)| *root == w.folder) {
                     flags += &started.row(&w.folder);
+                }
+                // Since 0.29: its folder is gone, moved or deleted.
+                if of.titles && checkout.is_none() && !Path::new(&w.folder).exists() {
+                    flags += r#","missing":true"#;
                 }
                 w.json(ids, &flags, checkout.as_ref())
             }).collect();
@@ -621,10 +626,13 @@ impl Catalog {
         }
         let (root, branch) = super::checkout::describe(folder).ok_or(DIRECTORY)?;
         let (parent, _) = super::checkout::describe(&origin).ok_or(STALE)?;
+        // The branch is named as the project says, with the folder's name
+        // in it: `ms/fix` up to 0.28, `burak/fix` or `fix` since.
+        let label = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
         if root != parent || origin == folder
-            || branch.strip_prefix("ms/") != path.file_name().and_then(|s| s.to_str())
+            || label.is_empty() || !branch.contains(label)
             || !title.is_empty() && (!super::valid_title(title)
-                || branch.strip_prefix("ms/") != Some(crate::review::workspaces::slug(title).as_str()))
+                || crate::review::workspaces::slug(title) != label)
             || self.data.workspaces.iter().any(|w| w.folder == folder)
         {
             return Err(STALE.into());

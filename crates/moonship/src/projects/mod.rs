@@ -10,6 +10,14 @@ mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
 mod shipping;
+mod address;
+mod asked;
+pub(crate) mod bring;
+mod cleanup;
+mod cloning;
+mod making;
+pub(crate) mod settings;
+pub(crate) mod tools;
 use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, first_after, open_created};
@@ -87,6 +95,24 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   conversations                         the conversations of Claude Code, Codex and
                                         Antigravity here, newest first
   resume AGENT ID [chat]                resume one in its folder, or show its tab
+  settings FOLDER|all [KEY VALUE]       a project's own settings, or those of all
+                                        projects here, and change one; --follow
+                                        leaves it to the one above
+  value FOLDER NAME                     the value of one of a project's variables
+  about FOLDER                          its remote, branches and the folders a new
+                                        workspace could bring along
+  clone ADDRESS FOLDER [--by-owner] [--ssh|--https]
+                                        clone a URL or owner/name into FOLDER in the
+                                        background and add it; clones tells how far
+  clones | clone-stop ID | clone-dismiss ID
+  repositories                          your repositories on GitHub, through gh
+  new NAME FOLDER [--ignore KIND] [--github private|public]
+                                        make a project: Git, README, first commit
+  publish FOLDER private|public [NAME]  make its repository on GitHub and push
+  cleanup FOLDER|all                    the workspaces that can go, and why; each
+                                        goes with delete ID KEY
+  find FOLDER | relocate FOLDER NEW     find a project's moved folder, or use NEW
+  remove FOLDER                         take a project out of Moonship; its files stay
 
 Commands return JSON. Use workspace IDs from list on the same computer.
 Use --base to pin the listed commit or --latest to refresh a remote branch.
@@ -101,6 +127,10 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     if matches!(args, ["help" | "--help" | "-h"]) {
         println!("{HELP}");
         return Ok(());
+    }
+    // The process a clone runs in, started by the computer that clones.
+    if let ["clone-run", id] = args {
+        return cloning::run(id);
     }
     let mut args = args.to_vec();
     let mut input = String::new();
@@ -120,10 +150,20 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let absolute;
     let args = match args {
         // A folder named from here, as `add` takes it.
-        ["setup", folder, rest @ ..] if !remote && !folder.starts_with('/') => {
+        [word @ ("setup" | "settings" | "value" | "about" | "cleanup" | "publish" | "find" | "remove" | "relocate"), folder, rest @ ..]
+            if !remote && !folder.starts_with('/') && *folder != "all" =>
+        {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
             absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
-            let mut owned: Vec<&str> = vec!["setup", absolute.as_str()];
+            let mut owned: Vec<&str> = vec![word, absolute.as_str()];
+            owned.extend_from_slice(rest);
+            return run(stream, false, &owned).map(|text| println!("{text}"));
+        }
+        // Where a clone or a new project goes, named from here.
+        [word @ ("clone" | "new"), first, folder, rest @ ..] if !remote && !folder.starts_with(['/', '~']) => {
+            let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
+            absolute = cwd.join(folder).to_str().ok_or("Choose a UTF-8 folder name.")?.to_owned();
+            let mut owned: Vec<&str> = vec![word, first, absolute.as_str()];
             owned.extend_from_slice(rest);
             return run(stream, false, &owned).map(|text| println!("{text}"));
         }
@@ -159,7 +199,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -206,6 +246,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
                 _ => Err("Use projects upload NAME BYTES, then projects upload-part ID OFFSET BASE64.".into()),
             };
         }
+    }
+    if let Some(answer) = asked::answer(&mut stream, route, args) {
+        return answer;
     }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
@@ -281,12 +324,14 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _])
+        || matches!(args, ["settings" | "about" | "cleanup" | "find", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
+        (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

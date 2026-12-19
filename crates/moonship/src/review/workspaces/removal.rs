@@ -46,9 +46,15 @@ pub(crate) struct Kept {
     pub branch: String,
 }
 
-/// Whether `folder` is where Moonship puts the worktrees it makes.
-pub(crate) fn made(folder: &Path, home: &Path) -> bool {
-    folder.parent().and_then(Path::parent).is_some_and(|place| place == home.join(FOLDER))
+/// Whether `folder` is where Moonship puts the worktrees it makes: in
+/// Moonship Workspaces, or since 0.29 in the folder Moonship names for the
+/// project at `root` wherever its settings put them.
+pub(crate) fn made(folder: &Path, home: &Path, root: &str) -> bool {
+    let parent = folder.parent();
+    parent.and_then(Path::parent).is_some_and(|place| place == home.join(FOLDER))
+        || !root.is_empty() && parent.and_then(Path::file_name).and_then(OsStr::to_str).is_some_and(|name| {
+            name == super::destination_name(root) || crate::projects::settings::formerly(root).iter().any(|before| before == name)
+        })
 }
 
 /// Git's own move keeps its entry right, and refuses a locked worktree.
@@ -106,9 +112,17 @@ pub(crate) fn plan(folder: &str) -> Result<Plan> {
 }
 
 /// The branch that was made along with `folder`, whatever is checked out
-/// there now.
+/// there now: the one Git notes was made for it since 0.29, else `ms/` and
+/// its name.
 fn branch(dir: &Path, folder: &Path) -> Option<String> {
-    let name = format!("ms/{}", folder.file_name()?.to_str()?);
+    let noted = git(dir, &["config", "--local", "--null", "--get-regexp", r"^branch\..*\.moonshipfolder$"], None, FAILED).ok().and_then(|found| {
+        let folder = folder.to_str()?;
+        found.split(|b| *b == 0).filter_map(|row| std::str::from_utf8(row).ok()).find_map(|row| {
+            let (key, value) = row.split_once('\n')?;
+            (value == folder).then(|| key.strip_prefix("branch.")?.strip_suffix(".moonshipfolder").map(str::to_owned))?
+        })
+    });
+    let name = noted.unwrap_or(format!("ms/{}", folder.file_name()?.to_str()?));
     let full = format!("refs/heads/{name}");
     git(dir, &["show-ref", "--verify", "--quiet", &full], None, FAILED).is_ok().then_some(name)
 }
@@ -311,7 +325,13 @@ fn drop_branch(main: &Path, folder: &Path, merged: Option<&str>) -> String {
         let _ = git(main, &["config", "--local", "--remove-section", &format!("branch.{name}")], None, FAILED);
         Some(())
     };
-    if drop().is_some() { String::new() } else { name }
+    if drop().is_some() {
+        return String::new();
+    }
+    // A branch that stays was made with a folder that is gone: a new
+    // workspace there is another's.
+    let _ = git(main, &["config", "--local", "--unset-all", &format!("branch.{name}.moonshipFolder")], None, FAILED);
+    name
 }
 
 const GONE: &str = ".deleted-";

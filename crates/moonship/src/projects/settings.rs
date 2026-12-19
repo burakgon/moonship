@@ -1,0 +1,686 @@
+//! A project's own settings, and those of all projects on a computer: kept
+//! on the computer that has the project, beside the projects' own file,
+//! never in the repository and never told to a phone. A setting a project
+//! leaves alone follows the one for all projects, and that one Moonship's
+//! own; every answer says which a value comes from.
+use super::tools::{expand, tilde};
+use crate::json::{self, Kind, Value, quoted};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The colours a project's mark can be, by the names the file keeps.
+pub const COLORS: [&str; 10] = ["red", "orange", "yellow", "green", "teal", "blue", "indigo", "purple", "pink", "gray"];
+/// What a new workspace's branch is called where nothing says otherwise:
+/// `{name}` is the workspace's name, `{user}` the person's on GitHub.
+pub const BRANCH: &str = "ms/{name}";
+/// Where Moonship puts a new workspace's folder unless told otherwise.
+pub const WORKSPACES: &str = "~/Moonship Workspaces";
+/// The most variables a project has, and the longest value.
+pub const MOST_VARIABLES: usize = 200;
+const VALUE_MOST: usize = 16 << 10;
+/// The most folders a new workspace brings along.
+pub const MOST_SHARED: usize = 32;
+/// Untouched this many days, a workspace is proposed for cleanup unless
+/// told otherwise.
+pub const DAYS: u32 = 30;
+const FILE_MOST: usize = 4 << 20;
+
+/// How a folder comes into a new workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    /// A copy of its own: the cheap way where the disk can, else a plain one.
+    Copy,
+    /// A link to the project's own folder: every workspace shares it.
+    Link,
+}
+
+impl How {
+    pub fn word(self) -> &'static str {
+        match self {
+            How::Copy => "copy",
+            How::Link => "link",
+        }
+    }
+}
+
+/// When workspaces are proposed for cleanup; none follows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rule {
+    pub merged: Option<bool>,
+    /// Untouched this many days; 0 never.
+    pub days: Option<u32>,
+    /// Merged ones go by themselves, without a press.
+    pub auto: Option<bool>,
+}
+
+/// What a project says of itself; empty or none follows all projects.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Project {
+    pub name: String,
+    pub color: String,
+    /// Up to two letters, or an emoji.
+    pub mark: String,
+    pub workspaces: String,
+    /// What a new branch is called, with `{name}` and `{user}` in it.
+    pub branch: Option<String>,
+    /// The branch new work starts from; empty is the project's own default.
+    pub start: String,
+    pub shared: Vec<(String, How)>,
+    pub variables: Vec<(String, String)>,
+    pub cleanup: Rule,
+    /// The repository's first commit and its address, by which a project
+    /// whose folder moved is found again.
+    pub first: String,
+    pub remote: String,
+    /// The names its workspaces' folder had where the project was before
+    /// it moved: those are still the workspaces Moonship made.
+    pub formerly: Vec<String>,
+}
+
+/// What holds for every project of the computer; empty is Moonship's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct All {
+    /// Where a cloned or new project goes.
+    pub projects: String,
+    /// In a folder per host and owner: `github.com/owner/name`.
+    pub by_owner: bool,
+    pub workspaces: String,
+    pub branch: Option<String>,
+    pub cleanup: Rule,
+    /// The person's name on GitHub, as it was found once: for `{user}`.
+    pub user: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Store {
+    pub all: All,
+    pub projects: BTreeMap<String, Project>,
+}
+
+/// Where the settings are: beside the projects' own file.
+fn path() -> Option<PathBuf> {
+    let mut name = crate::restore::path()?.into_os_string();
+    name.push(".projects.settings");
+    Some(name.into())
+}
+
+/// Where cloned and new projects go where nothing says: `~/Developer` where
+/// it is, as Xcode makes it, else `~/Projects`.
+pub fn projects_default() -> String {
+    match expand("~/Developer") {
+        Some(folder) if folder.is_dir() => "~/Developer".into(),
+        _ => "~/Projects".into(),
+    }
+}
+
+fn rule_of(value: Option<&Value>, text: &str) -> Rule {
+    let Some(value) = value else { return Rule::default() };
+    let flag = |key: &str| value.get(key).filter(|v| matches!(v.kind, Kind::Bool)).map(|v| &text[v.start..v.end] == "true");
+    let days = value.get("days").filter(|v| matches!(v.kind, Kind::Number)).and_then(|v| text[v.start..v.end].parse::<u32>().ok()).map(|days| days.min(3650));
+    Rule { merged: flag("merged"), days, auto: flag("auto") }
+}
+
+fn rule_json(rule: &Rule) -> String {
+    let mut parts = Vec::new();
+    if let Some(merged) = rule.merged {
+        parts.push(format!(r#""merged":{merged}"#));
+    }
+    if let Some(days) = rule.days {
+        parts.push(format!(r#""days":{days}"#));
+    }
+    if let Some(auto) = rule.auto {
+        parts.push(format!(r#""auto":{auto}"#));
+    }
+    format!("{{{}}}", parts.join(","))
+}
+
+fn string(value: &Value, key: &str) -> String {
+    value.get(key).and_then(Value::as_str).filter(|s| !s.contains('\0')).unwrap_or_default().to_owned()
+}
+
+impl Store {
+    /// What the file says; an unreadable file is none, and is never
+    /// written over by a read.
+    pub fn parse(text: &str) -> Store {
+        let mut store = Store::default();
+        let Some(value) = json::parse(text) else { return store };
+        if let Some(all) = value.get("all") {
+            store.all = All {
+                projects: string(all, "projects"),
+                by_owner: all.get("byOwner").is_some_and(|v| matches!(v.kind, Kind::Bool) && &text[v.start..v.end] == "true"),
+                workspaces: string(all, "workspaces"),
+                branch: all.get("branch").and_then(Value::as_str).map(str::to_owned),
+                cleanup: rule_of(all.get("cleanup"), text),
+                user: string(all, "user"),
+            };
+        }
+        let Some(Value { kind: Kind::Object(members), .. }) = value.get("projects") else { return store };
+        for member in members {
+            let p = &member.value;
+            let shared = match p.get("shared").map(|v| &v.kind) {
+                Some(Kind::Array(rows)) => rows
+                    .iter()
+                    .filter_map(|row| {
+                        let path = row.get("path")?.as_str()?;
+                        let how = match row.get("how")?.as_str()? {
+                            "link" => How::Link,
+                            _ => How::Copy,
+                        };
+                        shared_path(path).ok().map(|()| (path.to_owned(), how))
+                    })
+                    .take(MOST_SHARED)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let variables = match p.get("variables").map(|v| &v.kind) {
+                Some(Kind::Array(rows)) => rows
+                    .iter()
+                    .filter_map(|row| match &row.kind {
+                        Kind::Array(pair) => Some((pair.first()?.as_str()?.to_owned(), pair.get(1)?.as_str()?.to_owned())),
+                        _ => None,
+                    })
+                    .filter(|(name, _)| crate::profiles::variable_name(name).is_ok())
+                    .take(MOST_VARIABLES)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            store.projects.insert(member.name.clone(), Project {
+                name: string(p, "name"),
+                color: string(p, "color"),
+                mark: string(p, "mark"),
+                workspaces: string(p, "workspaces"),
+                branch: p.get("branch").and_then(Value::as_str).map(str::to_owned),
+                start: string(p, "start"),
+                shared,
+                variables,
+                cleanup: rule_of(p.get("cleanup"), text),
+                first: string(p, "first"),
+                remote: string(p, "remote"),
+                formerly: match p.get("formerly").map(|v| &v.kind) {
+                    Some(Kind::Array(names)) => names.iter().filter_map(Value::as_str).filter(|name| !name.contains('/') && !name.is_empty()).map(str::to_owned).take(8).collect(),
+                    _ => Vec::new(),
+                },
+            });
+        }
+        store
+    }
+
+    pub fn text(&self) -> String {
+        let all = &self.all;
+        let branch = |b: &Option<String>| b.as_ref().map(|b| format!(r#","branch":{}"#, quoted(b))).unwrap_or_default();
+        let mut text = format!(
+            r#"{{"version":1,"all":{{"projects":{},"byOwner":{},"workspaces":{}{},"cleanup":{},"user":{}}},"projects":{{"#,
+            quoted(&all.projects), all.by_owner, quoted(&all.workspaces), branch(&all.branch), rule_json(&all.cleanup), quoted(&all.user)
+        );
+        let rows: Vec<String> = self
+            .projects
+            .iter()
+            .map(|(root, p)| {
+                let shared = p.shared.iter().map(|(path, how)| format!(r#"{{"path":{},"how":"{}"}}"#, quoted(path), how.word())).collect::<Vec<_>>().join(",");
+                let variables = p.variables.iter().map(|(name, value)| format!("[{},{}]", quoted(name), quoted(value))).collect::<Vec<_>>().join(",");
+                let formerly = p.formerly.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(",");
+                format!(
+                    r#"{}:{{"name":{},"color":{},"mark":{},"workspaces":{}{},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},"first":{},"remote":{},"formerly":[{formerly}]}}"#,
+                    quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), branch(&p.branch), quoted(&p.start), rule_json(&p.cleanup), quoted(&p.first), quoted(&p.remote)
+                )
+            })
+            .collect();
+        text += &rows.join(",");
+        text += "}}\n";
+        text
+    }
+
+    /// The folder a project's new workspaces go into, and what says so:
+    /// `project`, `all` or empty for Moonship's own.
+    pub fn workspaces_of(&self, root: &str) -> (String, &'static str) {
+        match self.projects.get(root).map(|p| p.workspaces.as_str()).filter(|w| !w.is_empty()) {
+            Some(own) => (own.to_owned(), "project"),
+            None if !self.all.workspaces.is_empty() => (self.all.workspaces.clone(), "all"),
+            None => (WORKSPACES.to_owned(), ""),
+        }
+    }
+
+    /// What a project's new branches begin with, and what says so.
+    pub fn branch_of(&self, root: &str) -> (String, &'static str) {
+        match self.projects.get(root).and_then(|p| p.branch.clone()) {
+            Some(own) => (own, "project"),
+            None => match &self.all.branch {
+                Some(all) => (all.clone(), "all"),
+                None => (BRANCH.to_owned(), ""),
+            },
+        }
+    }
+
+    /// The rule of a project: merged, days, by themselves.
+    pub fn rule_of(&self, root: &str) -> (bool, u32, bool) {
+        let own = self.projects.get(root).map(|p| p.cleanup.clone()).unwrap_or_default();
+        let all = &self.all.cleanup;
+        (
+            own.merged.or(all.merged).unwrap_or(true),
+            own.days.or(all.days).unwrap_or(DAYS),
+            own.auto.or(all.auto).unwrap_or(false),
+        )
+    }
+
+    /// Where a new or cloned project goes.
+    pub fn projects_place(&self) -> String {
+        if self.all.projects.is_empty() { projects_default() } else { self.all.projects.clone() }
+    }
+}
+
+/// The settings saved on this computer; none where there is no file.
+pub fn load() -> Store {
+    let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, FILE_MOST).ok().flatten()) else { return Store::default() };
+    std::str::from_utf8(&bytes).map(Store::parse).unwrap_or_default()
+}
+
+/// Whether there is a file that does not read: it is never written over.
+fn unreadable() -> bool {
+    let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, FILE_MOST).ok().flatten()) else { return false };
+    std::str::from_utf8(&bytes).ok().and_then(json::parse).is_none()
+}
+
+pub fn store(all: &Store) -> Result<(), String> {
+    let path = path().ok_or("Moonship cannot keep settings on this computer.")?;
+    if unreadable() {
+        return Err("The projects’ settings file does not read. Look at it before changing a setting.".into());
+    }
+    crate::restore::write(&path, all.text().as_bytes()).map_err(|_| "Moonship could not save the setting.".to_owned())
+}
+
+/// Why `path` cannot be a folder brought into a new workspace: it is one
+/// inside the project, as `node_modules` or `packages/web/.venv`.
+pub fn shared_path(path: &str) -> Result<(), String> {
+    let bad = path.is_empty()
+        || path.len() > 255
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.chars().any(char::is_control)
+        || path.split('/').any(|part| part.is_empty() || part == "." || part == ".." || part == ".git");
+    if bad { Err(format!("{path:?} is no folder of the project: name one inside it, as node_modules.")) } else { Ok(()) }
+}
+
+/// Why a branch's name cannot be made of `pattern`: it has `{name}` once,
+/// `{user}` at most, and keeps Git's rules for a branch's name.
+pub fn branch_ok(pattern: &str) -> Result<(), String> {
+    if pattern.matches("{name}").count() != 1 {
+        return Err("A branch’s name says {name} once, where the workspace’s name goes: as ms/{name} or {user}/{name}.".into());
+    }
+    let name = pattern.replace("{user}", "user").replace("{name}", "name");
+    let bad = name.starts_with(['-', '/', '.'])
+        || name.ends_with(['/', '.'])
+        || name.contains("..")
+        || name.contains("//")
+        || name.contains("@{")
+        || name.contains(['{', '}'])
+        || name.chars().any(|c| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c))
+        || name.split('/').any(|part| part.starts_with('.') || part.ends_with(".lock"))
+        || pattern.len() > 100;
+    if bad { Err(format!("{pattern:?} cannot name a branch: leave out spaces, .., ~, ^, :, ?, * and [.")) } else { Ok(()) }
+}
+
+/// The branch of a new workspace called `label` of the project at `root`.
+pub fn branch_for(root: &str, label: &str) -> String {
+    let store = load();
+    let (pattern, _) = store.branch_of(root);
+    let user = if pattern.contains("{user}") {
+        let found = super::making::github_user(&store);
+        let fallback = || std::env::var("USER").ok().map(|user| crate::review::workspaces::slug(&user)).filter(|user| !user.is_empty()).unwrap_or_else(|| "me".into());
+        if found.is_empty() { fallback() } else { found }
+    } else {
+        String::new()
+    };
+    let branch = pattern.replace("{user}", &user).replace("{name}", label);
+    if branch_ok(&pattern).is_ok() { branch } else { format!("ms/{label}") }
+}
+
+/// A folder setting as typed: `~`, `~/…` or a full path.
+fn folder_ok(text: &str) -> Result<(), String> {
+    if text.is_empty() || expand(text).is_some() { Ok(()) } else { Err("Name a folder from / or from ~, as ~/Projects.".into()) }
+}
+
+fn mark_ok(mark: &str) -> Result<(), String> {
+    if vt::graphemes(mark).count() <= 2 && !mark.chars().any(char::is_control) && mark.len() <= 64 { Ok(()) } else { Err("A mark is up to two letters, or an emoji.".into()) }
+}
+
+fn switch(word: &str) -> Result<Option<bool>, String> {
+    match word {
+        "on" => Ok(Some(true)),
+        "off" => Ok(Some(false)),
+        "follow" | "--follow" => Ok(None),
+        _ => Err("Say on, off or follow.".into()),
+    }
+}
+
+fn days(word: &str) -> Result<Option<u32>, String> {
+    match word {
+        "follow" | "--follow" => Ok(None),
+        "never" => Ok(Some(0)),
+        _ => word.parse::<u32>().ok().filter(|days| *days <= 3650).map(Some).ok_or_else(|| "Say a number of days up to 3650, never, or follow.".into()),
+    }
+}
+
+/// Changes the rule of cleanup in `rule` by a key.
+fn change_rule(rule: &mut Rule, key: &str, value: &str) -> Result<bool, String> {
+    match key {
+        "cleanup-merged" => rule.merged = switch(value)?,
+        "cleanup-days" => rule.days = days(value)?,
+        "cleanup-auto" => rule.auto = switch(value)?,
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+/// Changes what holds for all projects.
+pub fn change_all(store: &mut Store, key: &str, value: &str) -> Result<(), String> {
+    let all = &mut store.all;
+    if change_rule(&mut all.cleanup, key, value)? {
+        return Ok(());
+    }
+    match key {
+        "projects" => {
+            folder_ok(value)?;
+            value.trim().clone_into(&mut all.projects);
+        }
+        "by-owner" => all.by_owner = switch(value)?.unwrap_or(false),
+        "workspaces" => {
+            folder_ok(value)?;
+            value.trim().clone_into(&mut all.workspaces);
+        }
+        "branch" if value == "--follow" => all.branch = None,
+        "branch" => {
+            branch_ok(value)?;
+            all.branch = Some(value.to_owned());
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}
+
+/// Changes one setting of the project at `root`. A variable is `NAME=value`
+/// to set and `NAME` alone to take away.
+pub fn change(store: &mut Store, root: &str, key: &str, value: &[&str]) -> Result<(), String> {
+    let project = store.projects.entry(root.to_owned()).or_default();
+    let one = || match value {
+        [one] => Ok(*one),
+        _ => Err(USAGE.to_owned()),
+    };
+    if key.starts_with("cleanup-") {
+        return change_rule(&mut project.cleanup, key, one()?).and_then(|known| if known { Ok(()) } else { Err(USAGE.into()) });
+    }
+    match key {
+        "name" => {
+            let name = one()?.trim();
+            if !name.is_empty() && !super::valid_title(name) {
+                return Err("A project’s name is one line, up to 512 bytes.".into());
+            }
+            name.clone_into(&mut project.name);
+        }
+        "color" => {
+            let color = one()?;
+            if !color.is_empty() && !COLORS.contains(&color) {
+                return Err(format!("A colour is one of {}.", COLORS.join(", ")));
+            }
+            color.clone_into(&mut project.color);
+        }
+        "mark" => {
+            let mark = one()?.trim();
+            mark_ok(mark)?;
+            mark.clone_into(&mut project.mark);
+        }
+        "workspaces" => {
+            let folder = one()?.trim();
+            folder_ok(folder)?;
+            if !folder.is_empty() && expand(folder).is_some_and(|folder| folder.starts_with(root)) {
+                return Err("Workspaces go outside the project’s own folder: choose another.".into());
+            }
+            folder.clone_into(&mut project.workspaces);
+        }
+        "branch" if value == ["--follow"] => project.branch = None,
+        "branch" => {
+            let prefix = one()?;
+            branch_ok(prefix)?;
+            project.branch = Some(prefix.to_owned());
+        }
+        "start" => {
+            let start = one()?.trim();
+            if !start.is_empty() {
+                branch_ok(&format!("{start}/{{name}}")).map_err(|_| format!("{start:?} is no branch’s name."))?;
+            }
+            start.clone_into(&mut project.start);
+        }
+        "share" => {
+            let [path, how] = value else { return Err(USAGE.into()) };
+            shared_path(path)?;
+            let how = match *how {
+                "copy" => Some(How::Copy),
+                "link" => Some(How::Link),
+                "off" => None,
+                _ => return Err("Say copy, link or off.".into()),
+            };
+            match (project.shared.iter().position(|(known, _)| known == path), how) {
+                (Some(at), Some(how)) => project.shared[at].1 = how,
+                (Some(at), None) => {
+                    project.shared.remove(at);
+                }
+                (None, Some(how)) if project.shared.len() < MOST_SHARED => project.shared.push(((*path).to_owned(), how)),
+                (None, Some(_)) => return Err(format!("A project brings up to {MOST_SHARED} folders along.")),
+                (None, None) => {}
+            }
+        }
+        "variable" => {
+            let said = one()?;
+            let (name, set) = match said.split_once('=') {
+                Some((name, value)) => (name.trim(), Some(value)),
+                None => (said.trim(), None),
+            };
+            crate::profiles::variable_name(name)?;
+            let at = project.variables.iter().position(|(known, _)| known == name);
+            match (at, set) {
+                (_, Some(value)) if value.len() > VALUE_MOST || value.contains('\0') => return Err(format!("The value of {name} is too long: up to 16 KB.")),
+                (Some(at), Some(value)) => project.variables[at].1 = value.to_owned(),
+                (None, Some(_)) if project.variables.len() >= MOST_VARIABLES => return Err(format!("A project has up to {MOST_VARIABLES} variables.")),
+                (None, Some(value)) => project.variables.push((name.to_owned(), value.to_owned())),
+                (Some(at), None) => {
+                    project.variables.remove(at);
+                }
+                (None, None) => {}
+            }
+        }
+        "rename-variable" => {
+            let [old, new] = value else { return Err(USAGE.into()) };
+            crate::profiles::variable_name(new)?;
+            if old != new && project.variables.iter().any(|(known, _)| known == new) {
+                return Err(format!("{new} is set already: take one of the two away first."));
+            }
+            let at = project.variables.iter().position(|(known, _)| known == old).ok_or_else(|| format!("{old} is not set in this project."))?;
+            (*new).clone_into(&mut project.variables[at].0);
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}
+
+pub const USAGE: &str = "Use projects settings FOLDER [KEY VALUE] or projects settings all [KEY VALUE]. A project's keys: name, color, mark, workspaces, branch, start, share PATH copy|link|off, variable NAME=value, variable NAME, rename-variable OLD NEW, cleanup-merged, cleanup-days, cleanup-auto; for all: projects, by-owner, workspaces, branch, cleanup-merged, cleanup-days, cleanup-auto. --follow leaves a setting to the one above it.";
+
+/// The answer for the project at `root`: what it says, what all projects
+/// say, and Moonship's own, so that a window can tell where each comes
+/// from. A variable whose value may be a key is told by its name alone.
+pub fn json(store: &Store, root: &str) -> String {
+    let p = store.projects.get(root).cloned().unwrap_or_default();
+    let branch = p.branch.as_ref().map_or_else(|| "null".to_owned(), |b| quoted(b));
+    let shared = p.shared.iter().map(|(path, how)| format!(r#"{{"path":{},"how":"{}"}}"#, quoted(path), how.word())).collect::<Vec<_>>().join(",");
+    let variables = p
+        .variables
+        .iter()
+        .map(|(name, value)| if crate::profiles::hidden(name, value) { format!(r#"{{"name":{},"hidden":true}}"#, quoted(name)) } else { format!(r#"{{"name":{},"value":{}}}"#, quoted(name), quoted(value)) })
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{}}}"#,
+        quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store)
+    )
+}
+
+/// What holds for all projects, and Moonship's own, as members.
+fn all_json(store: &Store) -> String {
+    let all = &store.all;
+    let branch = all.branch.as_ref().map_or_else(|| "null".to_owned(), |b| quoted(b));
+    format!(
+        r#""all":{{"projects":{},"byOwner":{},"workspaces":{},"branch":{branch},"cleanup":{}}},"defaults":{{"projects":{},"workspaces":{},"branch":{},"merged":true,"days":{DAYS},"auto":false}}"#,
+        quoted(&all.projects), all.by_owner, quoted(&all.workspaces), rule_json(&all.cleanup), quoted(&projects_default()), quoted(WORKSPACES), quoted(BRANCH)
+    )
+}
+
+/// The answer for all projects alone.
+pub fn all_answer(store: &Store) -> String {
+    format!(r#"{{"version":1,{}}}"#, all_json(store))
+}
+
+/// The value of one variable, hidden or not: for its eye.
+pub fn value(store: &Store, root: &str, name: &str) -> Result<String, String> {
+    let project = store.projects.get(root).ok_or_else(|| format!("{name} is not set in this project."))?;
+    let (_, value) = project.variables.iter().find(|(known, _)| known == name).ok_or_else(|| format!("{name} is not set in this project."))?;
+    Ok(format!(r#"{{"version":1,"name":{},"value":{}}}"#, quoted(name), quoted(value)))
+}
+
+/// The project a folder is in: its main checkout, or the nearest folder
+/// above it that has settings, for a project without Git.
+pub fn root_of(folder: &str, store: &Store) -> Option<String> {
+    let path = Path::new(folder);
+    let checkout = super::checkout::folder(path);
+    if let Some(root) = checkout.to_str().and_then(super::checkout::describe).map(|(root, _)| root) {
+        return Some(root);
+    }
+    path.ancestors().filter_map(Path::to_str).find(|at| store.projects.contains_key(*at)).map(str::to_owned)
+}
+
+/// What every Terminal opened in `folder` is given: the variables of the
+/// project it is in, in their order. Read without starting a program,
+/// as the Core opens a Terminal.
+pub fn variables_for(folder: &str) -> Vec<(String, String)> {
+    if folder.is_empty() {
+        return Vec::new();
+    }
+    let store = load();
+    if store.projects.values().all(|p| p.variables.is_empty()) {
+        return Vec::new();
+    }
+    root_of(folder, &store).and_then(|root| store.projects.get(&root).map(|p| p.variables.clone())).unwrap_or_default()
+}
+
+/// Moves what is kept of a project from one folder to another, as it was
+/// found again there.
+pub fn moved(from: &str, to: &str) -> Result<(), String> {
+    let mut store = load();
+    let mut project = store.projects.remove(from).unwrap_or_default();
+    let before = crate::review::workspaces::destination_name(from);
+    project.formerly.retain(|name| *name != before);
+    project.formerly.insert(0, before);
+    project.formerly.truncate(8);
+    store.projects.insert(to.to_owned(), project);
+    self::store(&store)
+}
+
+/// The names the folder of a project's workspaces had before it moved.
+pub fn formerly(root: &str) -> Vec<String> {
+    load().projects.get(root).map(|p| p.formerly.clone()).unwrap_or_default()
+}
+
+/// Notes the repository's first commit and address, by which it is found
+/// again where its folder moved: only where they changed.
+pub fn note_identity(root: &str, first: &str, remote: &str) {
+    let mut store = load();
+    let project = store.projects.entry(root.to_owned()).or_default();
+    if project.first == first && project.remote == remote {
+        return;
+    }
+    first.clone_into(&mut project.first);
+    remote.clone_into(&mut project.remote);
+    let _ = self::store(&store);
+}
+
+/// The folder a project's new workspaces go into, on this computer.
+pub fn workspaces_folder(root: &str) -> Option<PathBuf> {
+    expand(&load().workspaces_of(root).0)
+}
+
+/// Where a folder setting leads, as a person reads it.
+pub fn shown(folder: &str) -> String {
+    expand(folder).map_or_else(|| folder.to_owned(), |path| tilde(&path))
+}
+
+/// Answers `projects settings …` on the computer that has the project.
+pub fn command(args: &[&str]) -> Result<String, String> {
+    let mut all = load();
+    match args {
+        ["all"] => Ok(all_answer(&all)),
+        ["all", key, value] => {
+            change_all(&mut all, key, value)?;
+            store(&all)?;
+            Ok(all_answer(&all))
+        }
+        [root] => Ok(json(&all, root)),
+        [root, key, value @ ..] if !value.is_empty() => {
+            change(&mut all, root, key, value)?;
+            store(&all)?;
+            Ok(json(&all, root))
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_left_alone_follows_all_projects_and_then_moonships_own() {
+        let mut store = Store::default();
+        assert_eq!(store.workspaces_of("/p"), (WORKSPACES.to_owned(), ""));
+        assert_eq!(store.branch_of("/p"), (BRANCH.to_owned(), ""));
+        change_all(&mut store, "workspaces", "~/worktrees").unwrap();
+        change_all(&mut store, "branch", "{user}/{name}").unwrap();
+        assert_eq!(store.workspaces_of("/p"), ("~/worktrees".to_owned(), "all"));
+        assert_eq!(store.branch_of("/p").1, "all");
+        change(&mut store, "/p", "branch", &["{name}"]).unwrap();
+        assert_eq!(store.branch_of("/p"), ("{name}".to_owned(), "project"));
+        change(&mut store, "/p", "branch", &["--follow"]).unwrap();
+        assert_eq!(store.branch_of("/p"), ("{user}/{name}".to_owned(), "all"));
+        assert!(change(&mut store, "/p", "branch", &["ms/"]).is_err());
+        assert!(change(&mut store, "/p", "branch", &["{name}/{name}"]).is_err());
+        change(&mut store, "/p", "cleanup-days", &["7"]).unwrap();
+        change_all(&mut store, "cleanup-merged", "off").unwrap();
+        assert_eq!(store.rule_of("/p"), (false, 7, false));
+        assert_eq!(store.rule_of("/q"), (false, DAYS, false));
+        assert!(change(&mut store, "/p", "workspaces", &["/p/inside"]).is_err());
+        assert!(change(&mut store, "/p", "branch", &["my branch/{name}"]).is_err());
+        assert!(change(&mut store, "/p", "share", &["../up", "link"]).is_err());
+        assert!(change(&mut store, "/p", "mark", &["ABC"]).is_err());
+        change(&mut store, "/p", "mark", &["🚀"]).unwrap();
+    }
+
+    #[test]
+    fn settings_come_back_as_they_were_written_and_a_file_of_later_versions_keeps_what_it_says() {
+        let mut store = Store::default();
+        change(&mut store, "/w/orbit", "name", &["Orbit"]).unwrap();
+        change(&mut store, "/w/orbit", "color", &["teal"]).unwrap();
+        change(&mut store, "/w/orbit", "share", &["node_modules", "link"]).unwrap();
+        change(&mut store, "/w/orbit", "share", &["target", "copy"]).unwrap();
+        change(&mut store, "/w/orbit", "variable", &["API_URL=https://x.test/?a=1&b=\"2\""]).unwrap();
+        change(&mut store, "/w/orbit", "variable", &["GITHUB_TOKEN=ghp_x"]).unwrap();
+        change(&mut store, "/w/orbit", "rename-variable", "API_URL BASE_URL".split(' ').collect::<Vec<_>>().as_slice()).unwrap();
+        change_all(&mut store, "by-owner", "on").unwrap();
+        let again = Store::parse(&store.text());
+        assert_eq!(again, store);
+        let answer = json(&again, "/w/orbit");
+        assert!(answer.contains(r#"{"name":"GITHUB_TOKEN","hidden":true}"#), "{answer}");
+        assert!(answer.contains(r#""value":"https://x.test/?a=1&b=\"2\"""#), "{answer}");
+        assert!(!answer.contains("ghp_x"));
+        let later = r#"{"version":2,"all":{"projects":"~/Code","byOwner":false,"workspaces":"","cleanup":{},"lights":"on"},"projects":{"/a":{"name":"A","new":[1],"variables":[["OK","1"],["9BAD","x"]]}}}"#;
+        let read = Store::parse(later);
+        assert_eq!(read.all.projects, "~/Code");
+        assert_eq!(read.projects["/a"].variables, vec![("OK".to_owned(), "1".to_owned())]);
+        assert_eq!(Store::parse("{not json"), Store::default());
+    }
+}

@@ -672,3 +672,13 @@ impl Termios {
         self.flags[1] = saved.flags[1]; // c_oflag
     }
 }
+
+/// A folder is cloned whole on APFS alone: `cp --reflink` does it here.
+pub fn clone_tree(_: &std::path::Path, _: &std::path::Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Whether the disk shares blocks between copies is asked of `cp` here.
+pub fn copies_cheaply(_: &std::path::Path) -> bool {
+    false
+}

@@ -152,8 +152,10 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
             Err(e) => return Err(e.message().into()),
             Ok(Answer::Opened(terminal)) => {
                 let warning = if creation.incomplete {
-                    r#","warning":"Some ignored files could not be copied. Check .worktreeinclude.""#
-                } else { "" };
+                    r#","warning":"Some ignored files could not be copied. Check .worktreeinclude.""#.to_owned()
+                } else if !creation.unbrought.is_empty() {
+                    format!(r#","warning":{}"#, quoted(&format!("{} did not come along. Check the project’s settings.", creation.unbrought.join(", "))))
+                } else { String::new() };
                 return Ok(format!(
                     r#"{{"version":1,"terminal":{terminal},"name":{},"head":"{}","baseStatus":"{}"{warning}}}"#,
                     quoted(&title), creation.head, creation.status,

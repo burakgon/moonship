@@ -54,6 +54,12 @@ impl Core {
                 Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
                 _ => Err("A program in a Terminal cannot send files to another computer. Drop them in the App.".into()),
             },
+            // Since 0.29 a project's settings and variables go to every
+            // Terminal of it: only a person changes them, as its setup.
+            ["settings-access"] => match sys::peer_pid(client) {
+                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
+                _ => Err("A program in a Terminal cannot change a project's settings or read its variables. Use the App.".into()),
+            },
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),
             // A worker from before 0.17 says a link after the folder.
             ["creation-slot", source, folder, _, args @ ..] => match args {

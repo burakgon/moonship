@@ -73,7 +73,8 @@ impl Fate {
 
     fn of(facts: &Facts) -> Result<Self, String> {
         let folder = Path::new(&facts.folder);
-        let made = home().is_some_and(|home| removal::made(folder, &home));
+        let root = super::checkout::describe(&facts.folder).map(|(root, _)| root).unwrap_or_default();
+        let made = home().is_some_and(|home| removal::made(folder, &home, &root));
         if facts.shared {
             return Ok(Self::Shared);
         }

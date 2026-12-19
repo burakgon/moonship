@@ -393,3 +393,54 @@ impl Termios {
         self.c_oflag = saved.c_oflag;
     }
 }
+
+/// Makes `to` a clone of the folder `from`, every file in it sharing its
+/// blocks until either side changes them: one call for the whole tree, on
+/// APFS (sys/clonefile.h). `to` must not be there.
+pub fn clone_tree(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    unsafe extern "C" {
+        fn clonefile(src: *const c_char, dst: *const c_char, flags: u32) -> c_int;
+    }
+    const CLONE_NOFOLLOW: u32 = 1;
+    let src = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let dst = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    // SAFETY: both names end in NUL; clonefile refuses a `to` that is there.
+    check(unsafe { clonefile(src.as_ptr(), dst.as_ptr(), CLONE_NOFOLLOW) }).map(drop)
+}
+
+/// Whether `path` is on APFS, where a folder is cloned (sys/mount.h).
+pub fn copies_cheaply(path: &std::path::Path) -> bool {
+    #[repr(C)]
+    struct Statfs {
+        bsize: u32,
+        iosize: i32,
+        blocks: u64,
+        bfree: u64,
+        bavail: u64,
+        files: u64,
+        ffree: u64,
+        fsid: [i32; 2],
+        owner: u32,
+        kind: u32,
+        flags: u32,
+        subtype: u32,
+        typename: [u8; 16],
+        mntonname: [u8; 1024],
+        mntfromname: [u8; 1024],
+        flags_ext: u32,
+        reserved: [u32; 7],
+    }
+    unsafe extern "C" {
+        #[cfg_attr(target_arch = "x86_64", link_name = "statfs$INODE64")]
+        fn statfs(path: *const c_char, buf: *mut Statfs) -> c_int;
+    }
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
+    let mut buf = std::mem::MaybeUninit::<Statfs>::zeroed();
+    // SAFETY: the name ends in NUL and the buffer is laid out as the system's.
+    if unsafe { statfs(name.as_ptr(), buf.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: statfs filled it.
+    let buf = unsafe { buf.assume_init() };
+    buf.typename.starts_with(b"apfs\0")
+}
