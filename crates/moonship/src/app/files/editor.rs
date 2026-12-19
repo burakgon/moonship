@@ -45,6 +45,61 @@ pub(super) fn cells(c: &str) -> usize {
 /// goes on in the row under it, so that what is drawn of a row is bounded.
 pub(super) const LONGEST: usize = 4096;
 
+/// Whether a row may end after the byte `b`: a space, or a mark that ends
+/// a part of a sentence, a path or an expression.
+fn breaks(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b',' | b'.' | b';' | b':' | b'-' | b'/' | b'\\' | b')' | b']' | b'}' | b'>' | b'|' | b'&' | b'?' | b'!' | b'=')
+}
+
+/// Whether a row may end after the character `c`.
+pub(super) fn breaks_after(c: &str) -> bool {
+    matches!(c.as_bytes(), [b] if breaks(*b))
+}
+
+/// Where the row of the ASCII `line` that starts at `start` ends, no more
+/// than `columns` on: after the last space or mark in its last third, and
+/// within a word only where there is none.
+pub(super) fn ascii_end(line: &[u8], start: usize, columns: usize) -> usize {
+    let columns = columns.max(1);
+    let hard = start + columns;
+    if hard >= line.len() {
+        return line.len();
+    }
+    let least = (hard - columns / 3).max(start + 1);
+    (least..=hard).rev().find(|&at| line.get(at - 1).is_some_and(|&b| breaks(b))).unwrap_or(hard)
+}
+
+/// Splits a line, given as its characters' bytes, cells and whether a row
+/// may end after each, into rows of no more than `columns` cells: a row ends
+/// after the last space or mark in its last third, and within a word only
+/// where there is none. Each row is told by where it ends, in bytes from
+/// the line's start, and its cells; the last ends where the line does.
+pub(super) fn wrap(pieces: impl Iterator<Item = (usize, usize, bool)>, columns: usize, mut row: impl FnMut(usize, usize)) {
+    let columns = columns.max(1);
+    let least = columns - columns / 3;
+    let (mut used, mut end) = (0, 0);
+    // Where the last place a row may end is, and the cells before it.
+    let mut after: Option<(usize, usize)> = None;
+    for (len, width, breaks) in pieces {
+        if used > 0 && used + width > columns {
+            if let Some((at, cells)) = after.take().filter(|&(_, cells)| cells >= least) {
+                row(at, cells);
+                used -= cells;
+            }
+            if used > 0 && used + width > columns {
+                row(end, used);
+                used = 0;
+            }
+        }
+        used += width;
+        end += len;
+        if breaks {
+            after = Some((end, used));
+        }
+    }
+    row(end, used);
+}
+
 /// Its rows of at most `columns` cells, where each of its lines starts, and
 /// how many cells its widest row has.
 fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>, usize) {
@@ -55,36 +110,27 @@ fn rows(text: &str, columns: usize) -> (Vec<Row>, Vec<usize>, usize) {
     for (line, part) in text.split('\n').enumerate() {
         lines.push(start);
         if part.is_ascii() && !part.contains('\t') {
-            let end = start + part.len();
-            while end - start > columns {
-                rows.push(Row {
-                    start,
-                    end: start + columns,
-                    line,
-                });
-                start += columns;
-                widest = widest.max(columns);
+            let bytes = part.as_bytes();
+            let mut at = 0;
+            loop {
+                let end = ascii_end(bytes, at, columns);
+                rows.push(Row { start: start + at, end: start + end, line });
+                widest = widest.max(end - at);
+                if end >= bytes.len() {
+                    break;
+                }
+                at = end;
             }
-            rows.push(Row { start, end, line });
-            widest = widest.max(end - start);
-            start = end + 1;
+            start += part.len() + 1;
             continue;
         }
-        let (mut used, mut end) = (0, start);
-        for c in vt::graphemes(part) {
-            let width = cells(c);
-            if used > 0 && used + width > columns {
-                rows.push(Row { start, end, line });
-                start = end;
-                widest = widest.max(used);
-                used = 0
-            }
-            used += width;
-            end += c.len();
-        }
-        rows.push(Row { start, end, line });
-        widest = widest.max(used);
-        start = end + 1;
+        let mut from = start;
+        wrap(vt::graphemes(part).map(|c| (c.len(), cells(c), breaks_after(c))), columns, |end, used| {
+            rows.push(Row { start: from, end: start + end, line });
+            from = start + end;
+            widest = widest.max(used);
+        });
+        start += part.len() + 1;
     }
     (rows, lines, widest)
 }
@@ -475,18 +521,19 @@ impl Editor {
             }
             pos += c.len();
         }
-        if pos == to.end
-            && self
-                .rows
-                .get(here.saturating_add_signed(delta).saturating_add(1))
-                .is_some_and(|next| next.line == to.line && next.start == pos)
-        {
-            pos = vt::graphemes(&src[to.range()])
-                .last()
-                .map_or(pos, |c| pos - c.len());
-        }
+        let pos = self.on_row(here.saturating_add_signed(delta).min(self.rows.len() - 1), pos);
         self.move_to(pos, extend);
         self.preferred = Some(target)
+    }
+    /// `pos`, at most the end of row `index`, kept on that row: at the end
+    /// of a row its line goes on from, before its last character, as that
+    /// end is where the next row starts.
+    pub fn on_row(&self, index: usize, pos: usize) -> usize {
+        let Some(&row) = self.rows.get(index) else { return pos };
+        if pos == row.end && self.rows.get(index + 1).is_some_and(|next| next.line == row.line && next.start == pos) {
+            return vt::graphemes(&self.field.value[row.range()]).last().map_or(pos, |c| pos - c.len());
+        }
+        pos
     }
     pub fn sideways(
         &mut self,

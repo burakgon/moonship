@@ -12,7 +12,7 @@
 //! at a time and copied whole.
 use super::{
     Action, Files, Outcome,
-    editor::cells,
+    editor::{ascii_end, breaks_after, cells, wrap},
     layout::{Bounds, Canvas, px, rect, right},
 };
 use crate::app::{
@@ -27,11 +27,11 @@ use crate::app::{
     text_field::{TextField, measure, visible},
     text_keys,
 };
-use crate::review::files::{self, Act, Answer, Call, FIND_LONGEST, FIND_MOST, Info, Issue, Key, Kind, Lines, PIECE};
+use crate::review::files::{self, Act, Answer, Call, FIND_LONGEST, FIND_MOST, Info, Issue, Key, Kind, Lines, Mark as LineMark, PIECE};
 use desktop::window::{Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers::*};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::mpsc;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
 use std::time::{Duration, Instant};
 
 /// A piece read at once, and how many are kept.
@@ -39,8 +39,10 @@ const SIZE: u64 = 256 << 10;
 const KEPT: usize = 32;
 /// Segments laid out and kept.
 const LAID: usize = 12;
-/// Pieces asked for at once.
-const AT_ONCE: usize = 3;
+/// Where the lines are counted from at first.
+const START: LineMark = LineMark { at: 0, line: 0, start: true };
+/// What is said where counting its lines took too long.
+const SLOW: &str = "Only the first 1 MB can be shown: counting its lines took too long. Try again.";
 /// The most copied at once.
 const COPY_MOST: u64 = 64 << 20;
 /// How often the file is looked at for a change.
@@ -65,7 +67,7 @@ struct Row {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Asked {
     Piece(u64),
-    Lines,
+    Lines(LineMark),
     Find(u32),
     Look,
 }
@@ -112,7 +114,19 @@ pub(super) struct Big {
     why: &'static str,
     lines: Option<Lines>,
     pieces: BTreeMap<u64, Vec<u8>>,
-    asked: Vec<Asked>,
+    /// What is asked of its computer: one call at a time, so that a view
+    /// never holds more than one of its permits; what stops it, where it is
+    /// a scan a newer one replaces.
+    out: Option<(u32, Asked)>,
+    stop: Option<Arc<AtomicBool>>,
+    /// What is wanted next: the pieces in view, nearest first; its lines
+    /// counted from a mark; a word looked for, from a byte; a copy.
+    wanted: Vec<u64>,
+    count_from: Option<LineMark>,
+    finding: Option<(String, u32, u64)>,
+    copy_wanted: bool,
+    /// Counting its lines took too long: only its start can be shown.
+    slow: bool,
     laid: HashMap<usize, Vec<Row>>,
     columns: usize,
     page: f64,
@@ -171,7 +185,7 @@ fn rows_of(part: &[u8], at: u64, line: u64, mut first: bool, columns: usize, row
     if shown.is_ascii() && !shown.contains(&b'\t') {
         let mut start = 0;
         loop {
-            let end = (start + columns).min(shown.len());
+            let end = ascii_end(shown, start, columns);
             push(start, end, &mut first);
             if end >= shown.len() {
                 return;
@@ -179,20 +193,16 @@ fn rows_of(part: &[u8], at: u64, line: u64, mut first: bool, columns: usize, row
             start = end;
         }
     }
-    let (mut start, mut used, mut pos) = (0, 0, 0);
-    for chunk in shown.utf8_chunks() {
-        let bad = (!chunk.invalid().is_empty()).then_some((chunk.invalid().len(), 1));
-        for (len, width) in vt::graphemes(chunk.valid()).map(|g| (g.len(), cells(g))).chain(bad) {
-            if used > 0 && used + width > columns {
-                push(start, pos, &mut first);
-                start = pos;
-                used = 0;
-            }
-            used += width;
-            pos += len;
-        }
-    }
-    push(start, pos, &mut first);
+    // Bytes that are no UTF-8 are a mark each, after which no row ends.
+    let pieces = shown.utf8_chunks().flat_map(|chunk| {
+        let bad = (!chunk.invalid().is_empty()).then_some((chunk.invalid().len(), 1, false));
+        vt::graphemes(chunk.valid()).map(|g| (g.len(), cells(g), breaks_after(g))).chain(bad)
+    });
+    let mut start = 0;
+    wrap(pieces, columns, |end, _| {
+        push(start, end, &mut first);
+        start = end;
+    });
 }
 
 /// The text of a row as drawn, and the places a caret can be in it: their
@@ -259,7 +269,13 @@ impl Big {
             why,
             lines: None,
             pieces: BTreeMap::new(),
-            asked: vec![],
+            out: None,
+            stop: None,
+            wanted: vec![],
+            count_from: Some(START),
+            finding: None,
+            copy_wanted: false,
+            slow: false,
             laid: HashMap::new(),
             columns: 0,
             page: 1.,
@@ -293,21 +309,132 @@ impl Big {
                 big.pieces.insert(i as u64, piece.to_vec());
             }
         }
-        big.ask(Asked::Lines, Act::Lines { path: path.to_owned() });
+        big.next();
         big.waker.wake_after(LOOK_EVERY);
         big
     }
 
     fn ask(&mut self, what: Asked, act: Act) {
-        let (tx, conn, call, project, waker, generation) = (self.tx.clone(), self.conn.clone(), self.call.clone(), self.project, self.waker.clone(), self.generation);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (tx, conn, call, project, waker, generation, stopped) = (self.tx.clone(), self.conn.clone(), self.call.clone(), self.project, self.waker.clone(), self.generation, stop.clone());
         let spawned = std::thread::Builder::new().name("file-large".into()).spawn(move || {
-            let answer = run(&conn, &call, project, act);
+            // A scan of this computer's file stops once a newer is wanted.
+            let answer = files::stopping(stopped, || run(&conn, &call, project, act));
             if tx.send(Came::Answer(generation, what, answer)).is_ok() {
                 waker.wake();
             }
         });
         if spawned.is_ok() {
-            self.asked.push(what);
+            (self.out, self.stop) = (Some((generation, what)), Some(stop));
+        }
+    }
+
+    /// Asks for what is wanted most, if nothing is asked: the pieces in
+    /// view, then its lines, then a word, then a look at the file.
+    fn next(&mut self) {
+        if self.out.is_some() || self.copying || self.resting.is_some_and(|until| Instant::now() < until) {
+            return;
+        }
+        if std::mem::take(&mut self.copy_wanted) {
+            return self.start_copy();
+        }
+        let path = self.path.clone();
+        if self.issue != Some(Issue::Gone) {
+            while !self.wanted.is_empty() {
+                let i = self.wanted.remove(0);
+                if i * SIZE < self.info.size && !self.pieces.contains_key(&i) {
+                    return self.ask(Asked::Piece(i), Act::Read { path, from: i * SIZE, most: SIZE as u32 });
+                }
+            }
+        }
+        if self.issue.is_none()
+            && let Some(from) = self.count_from.take()
+        {
+            return self.ask(Asked::Lines(from), Act::Lines { path, from });
+        }
+        if let Some((query, n, from)) = self.finding.take() {
+            return self.ask(Asked::Find(n), Act::Find { path, query, from, most: FIND_MOST });
+        }
+        if self.looked.elapsed() >= LOOK_EVERY {
+            self.looked = Instant::now();
+            self.ask(Asked::Look, Act::Look { path });
+        }
+    }
+
+    /// A scan out that a newer one replaces stops, where it can: a count
+    /// of its lines only where the file is another (`lines` too), a Find
+    /// where another word is looked for.
+    fn stop_scan(&mut self, lines: bool) {
+        let replaced = match self.out {
+            Some((_, Asked::Lines(_))) => lines,
+            Some((_, Asked::Find(_))) => true,
+            _ => false,
+        };
+        if replaced && let Some(stop) = &self.stop {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether `info` is of this file grown longer, and nothing else.
+    fn only_grew(&self, info: &Info) -> bool {
+        info.kind == Kind::File && info.file != 0 && info.file == self.info.file && info.size > self.info.size
+    }
+
+    /// It grew: what was read of it stays, and its lines are counted on
+    /// from the last mark; Find goes on from where it looked.
+    fn grow(&mut self, info: Info) {
+        let old = self.info.size;
+        self.info = info;
+        // The piece that ended where it did is read again, whole.
+        if !old.is_multiple_of(SIZE) {
+            self.pieces.remove(&(old / SIZE));
+        }
+        if let Some(lines) = &self.lines {
+            self.laid.remove(&(lines.marks.len() - 1));
+            self.count_from = lines.marks.last().copied();
+        }
+        if let Some(f) = &mut self.find {
+            f.done = f.hits.len() >= HITS_MOST;
+        }
+        if self.info.size > files::MOST_SIZE {
+            self.issue = Some(Issue::Large);
+        }
+    }
+
+    /// Marks counted from `from` take the place of those after it.
+    fn take_lines(&mut self, from: LineMark, lines: Lines) {
+        let byte = self.top_byte();
+        let at = match &mut self.lines {
+            Some(old) if from != START => match old.marks.iter().position(|m| *m == from) {
+                Some(at) => {
+                    old.marks.truncate(at);
+                    old.marks.extend(lines.marks);
+                    (old.count, old.info) = (lines.count, lines.info);
+                    at
+                }
+                // Not a mark it has: counted again from the start.
+                None => {
+                    self.count_from = Some(START);
+                    return;
+                }
+            },
+            _ => {
+                self.lines = Some(lines);
+                0
+            }
+        };
+        self.laid.retain(|&seg, _| seg < at);
+        if self.goal.is_none() && at == 0 {
+            self.goal = Some(Goal::Byte(byte, 0.));
+        }
+    }
+
+    /// Lines are counted again, after counting them took too long.
+    pub(super) fn count_again(&mut self) {
+        if self.slow {
+            self.slow = false;
+            self.count_from = Some(START);
+            self.next();
         }
     }
 
@@ -357,18 +484,12 @@ impl Big {
         Some(Cow::Owned(out))
     }
 
-    /// Asks for the pieces of `from` to `to` not read yet.
+    /// Wants the pieces of `from` to `to` not read yet.
     fn want(&mut self, from: u64, to: u64) {
-        if self.resting.is_some_and(|until| Instant::now() < until) || self.issue == Some(Issue::Gone) {
-            return;
-        }
         for i in from / SIZE..=to.saturating_sub(1) / SIZE {
-            let waiting = self.asked.iter().filter(|a| matches!(a, Asked::Piece(_))).count();
-            if waiting >= AT_ONCE {
-                return;
-            }
-            if i * SIZE < self.info.size && !self.pieces.contains_key(&i) && !self.asked.contains(&Asked::Piece(i)) {
-                self.ask(Asked::Piece(i), Act::Read { path: self.path.clone(), from: i * SIZE, most: SIZE as u32 });
+            let out = matches!(self.out, Some((_, Asked::Piece(o))) if o == i);
+            if i * SIZE < self.info.size && !self.pieces.contains_key(&i) && !out && !self.wanted.contains(&i) {
+                self.wanted.push(i);
             }
         }
     }
@@ -525,14 +646,13 @@ impl Big {
     }
 
     fn look(&mut self) {
-        let resting = self.resting.is_some_and(|until| Instant::now() < until);
-        if !resting && self.lines.is_none() && self.issue.is_none() && !self.asked.contains(&Asked::Lines) {
-            self.ask(Asked::Lines, Act::Lines { path: self.path.clone() });
+        // Its lines, where they were not counted and nothing stands in the
+        // way; and what is wanted most.
+        let counting = matches!(self.out, Some((_, Asked::Lines(_))));
+        if self.lines.is_none() && self.issue.is_none() && !self.slow && !counting && self.count_from.is_none() {
+            self.count_from = Some(START);
         }
-        if !self.asked.contains(&Asked::Look) && self.looked.elapsed() >= LOOK_EVERY {
-            self.looked = Instant::now();
-            self.ask(Asked::Look, Act::Look { path: self.path.clone() });
-        }
+        self.next();
     }
 
     /// It is not what it was: read again from where it was.
@@ -542,13 +662,16 @@ impl Big {
         self.info = info;
         self.pieces.clear();
         self.laid.clear();
-        self.asked.clear();
+        self.wanted.clear();
+        self.stop_scan(true);
         self.lines = None;
+        self.slow = false;
         (self.seg, self.row) = (0, 0.);
         self.goal = Some(Goal::Byte(byte, 0.));
         self.chosen = None;
         self.issue = (self.info.size > files::MOST_SIZE).then_some(Issue::Large);
-        self.ask(Asked::Lines, Act::Lines { path: self.path.clone() });
+        self.count_from = Some(START);
+        self.finding = None;
         if let Some(f) = &mut self.find {
             f.asked = None;
             f.typed = Some(due());
@@ -568,19 +691,23 @@ impl Big {
         while let Ok(came) = self.rx.try_recv() {
             any = true;
             match came {
-                Came::Answer(generation, what, answer) if generation == self.generation => {
-                    self.asked.retain(|a| *a != what);
-                    self.came(what, answer);
+                Came::Answer(generation, what, answer) => {
+                    if self.out == Some((generation, what)) {
+                        (self.out, self.stop) = (None, None);
+                    }
+                    if generation == self.generation {
+                        self.came(what, answer);
+                    }
                 }
                 Came::Copied(generation, answer) => {
                     self.copying = false;
+                    self.waker.wake();
                     self.said = Some(match answer {
                         Ok(data) if generation == self.generation && view.set_pasteboard_text(&String::from_utf8_lossy(&data)).is_ok() => "Copied",
                         Ok(_) | Err(Issue::Conflict) => "It changed while being copied. Copy again.",
                         Err(_) => "Couldn’t copy it. Try again.",
                     });
                 }
-                Came::Answer(..) => {}
             }
         }
         // Rested after a busy Core: what is wanted is asked for again.
@@ -606,37 +733,54 @@ impl Big {
                 // The Core has as much as it takes: a moment, then again.
                 self.resting = Some(Instant::now() + Duration::from_millis(200));
                 self.waker.wake_after(Duration::from_millis(220));
-                if let (Asked::Find(_), Some(f)) = (what, &mut self.find) {
-                    f.looking = false;
-                    f.asked = None;
-                    f.typed = Some(due());
+                match what {
+                    Asked::Lines(from) => self.count_from = self.count_from.or(Some(from)),
+                    Asked::Find(_) => {
+                        if let Some(f) = &mut self.find {
+                            f.looking = false;
+                            f.asked = None;
+                            f.typed = Some(due());
+                        }
+                    }
+                    _ => {}
                 }
             }
             (Asked::Piece(i), Ok(Answer::Piece(p))) => {
-                let whole = p.data.len() as u64 == SIZE.min(self.info.size.saturating_sub(i * SIZE));
-                if stale(&p.info, &self.info) || !whole {
-                    self.changed(p.info);
-                } else {
+                if stale(&p.info, &self.info) {
+                    if !self.only_grew(&p.info) {
+                        return self.changed(p.info);
+                    }
+                    self.grow(p.info.clone());
+                }
+                if p.data.len() as u64 == SIZE.min(self.info.size.saturating_sub(i * SIZE)) {
                     self.pieces.insert(i, p.data);
                     self.issue = self.issue.filter(|e| *e != Issue::Offline);
                 }
             }
-            (Asked::Lines, Ok(Answer::Lines(lines))) => {
+            (Asked::Lines(from), Ok(Answer::Lines(lines))) => {
                 if stale(&lines.info, &self.info) {
-                    self.changed(lines.info);
-                } else {
-                    let byte = self.top_byte();
-                    self.lines = Some(lines);
-                    self.laid.clear();
-                    if self.goal.is_none() {
-                        self.goal = Some(Goal::Byte(byte, 0.));
+                    if !self.only_grew(&lines.info) {
+                        return self.changed(lines.info);
                     }
+                    self.grow(lines.info.clone());
+                    // Counted to the end it has now.
+                    self.count_from = None;
                 }
+                self.take_lines(from, lines);
+            }
+            // Counting them took too long: its start is shown, with Try Again.
+            (Asked::Lines(_), Err(Issue::Slow)) => self.slow = true,
+            // Not a mark of the file as it is now: another file is there.
+            (Asked::Lines(_), Err(Issue::Changed)) => {
+                let info = self.info.clone();
+                self.changed(info);
             }
             (Asked::Find(n), Ok(Answer::Found(found))) => {
                 if stale(&found.info, &self.info) {
-                    self.changed(found.info);
-                    return;
+                    if !self.only_grew(&found.info) {
+                        return self.changed(found.info);
+                    }
+                    self.grow(found.info.clone());
                 }
                 let top = self.top_byte();
                 let Some(f) = self.find.as_mut().filter(|f| f.asked.as_ref().is_some_and(|(_, m)| *m == n)) else { return };
@@ -668,7 +812,11 @@ impl Big {
                         self.issue = None;
                     }
                     if stale(&info, &self.info) {
-                        self.changed(info);
+                        if self.only_grew(&info) {
+                            self.grow(info);
+                        } else {
+                            self.changed(info);
+                        }
                     }
                 }
             }
@@ -713,7 +861,10 @@ impl Big {
         self.searches = self.searches.wrapping_add(1);
         let n = self.searches;
         (f.asked, f.done, f.looking) = (Some((query.clone(), n)), false, true);
-        self.ask(Asked::Find(n), Act::Find { path: self.path.clone(), query, from: 0, most: FIND_MOST });
+        // The word looked for before is no longer wanted.
+        self.finding = Some((query, n, 0));
+        self.stop_scan(false);
+        self.next();
     }
 
     /// The next match, or the one before; more of them asked for past the
@@ -737,7 +888,8 @@ impl Big {
             if let Some((query, number)) = f.asked.clone() {
                 (f.looking, f.onward) = (true, true);
                 let from = f.reached;
-                self.ask(Asked::Find(number), Act::Find { path: self.path.clone(), query, from, most: FIND_MOST });
+                self.finding = Some((query, number, from));
+                self.next();
             }
             return;
         }
@@ -777,6 +929,7 @@ impl Big {
         let typed = self.going.as_ref().map(|f| f.value.trim().to_owned()).unwrap_or_default();
         let line = typed.split([':', ',']).next().unwrap_or("").trim().replace(',', "");
         match (line.parse::<u64>(), self.count()) {
+            (_, None) if self.slow => self.said = Some(SLOW),
             (_, None) => self.said = Some("Its lines are still being counted."),
             (Ok(n), Some(count)) if (1..=count).contains(&n) => {
                 self.close_bar();
@@ -809,9 +962,17 @@ impl Big {
             }
             return;
         }
-        if self.copying {
+        if self.copying || self.copy_wanted {
             return;
         }
+        // Once nothing else is asked of its computer.
+        self.copy_wanted = true;
+        self.said = Some("Copying…");
+        self.next();
+    }
+
+    fn start_copy(&mut self) {
+        let Some((a, z)) = self.chosen() else { return };
         // What is not read yet is read for it, off the window's thread.
         let (tx, conn, call, project, waker, generation, path, stamp) = (self.tx.clone(), self.conn.clone(), self.call.clone(), self.project, self.waker.clone(), self.generation, self.path.clone(), self.info.stamp);
         let spawned = std::thread::Builder::new().name("file-copy".into()).spawn(move || {
@@ -833,10 +994,7 @@ impl Big {
                 waker.wake();
             }
         });
-        if spawned.is_ok() {
-            self.copying = true;
-            self.said = Some("Copying…");
-        }
+        self.copying = spawned.is_ok();
     }
 
     /// The rows in view, where they are drawn.
@@ -963,6 +1121,7 @@ impl Big {
         let lines = match self.count() {
             Some(1) => "1 line".to_owned(),
             Some(n) => format!("{} lines", grouped(n)),
+            None if self.slow => "lines not counted".to_owned(),
             None => "counting lines…".to_owned(),
         };
         format!("Read only: {} · {} · {lines}", self.why, bytes(self.info.size))
@@ -973,9 +1132,8 @@ impl Big {
         self.issue.map(|issue| match issue {
             Issue::Gone => "This file is no longer there.".to_owned(),
             Issue::Large => "Over 2 GB now: too large to read here.".to_owned(),
-            Issue::Slow => "Counting its lines took too long. Its start is shown.".to_owned(),
             other => other.message().to_owned(),
-        })
+        }).or_else(|| self.slow.then(|| SLOW.to_owned()))
     }
 
     pub(super) fn describe(&self, b: Bounds, out: &mut String) {
@@ -1021,6 +1179,12 @@ impl Files {
         let find = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
         c.icon(Find, find, Icon::Search, 15.);
         end = find.x - p(8.);
+        if big.slow {
+            let width = (Style::Message.wide("Try Again") * b.scale).ceil() as i32 + p(24.);
+            let again = rect(end - width, middle(p(24.)), width, p(24.));
+            c.button(CountAgain, again, "Try Again", Style::Message, ch.label);
+            end = again.x - p(8.);
+        }
         let status = match (big.trouble(), self.notice()) {
             (Some(trouble), _) => (trouble, true),
             (None, Some(notice)) => (notice.to_owned(), false),
@@ -1223,6 +1387,7 @@ impl Files {
             OpenGoing => big.open_going(),
             GoLine => big.go(),
             Check => big.reload(),
+            CountAgain => big.count_again(),
             _ => return self.activate(view, a),
         }
         if let Some(said) = self.big_mut().and_then(|big| big.said.take()) {

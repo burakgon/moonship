@@ -224,16 +224,25 @@ pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
 
 fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
     // Reads that go on by themselves have permits of their own: those that
-    // hang on a dead mount never take one that Open or Save needs.
+    // hang on a dead mount never take one that Open or Save needs; and Save
+    // has its own, so that long changes or opens never make it wait.
     static FRONT: AtomicUsize = AtomicUsize::new(0);
     static BACK: AtomicUsize = AtomicUsize::new(0);
+    static SAVE: AtomicUsize = AtomicUsize::new(0);
     struct Permit(&'static AtomicUsize);
     impl Drop for Permit {
         fn drop(&mut self) {
             self.0.fetch_sub(1, Ordering::Relaxed);
         }
     }
-    let active = if call.acting().is_some_and(manage::Act::background) { &BACK } else { &FRONT };
+    let saving = call.update.is_some() || call.acting().is_some_and(|act| matches!(act, manage::Act::Save { .. }));
+    let active = if saving {
+        &SAVE
+    } else if call.acting().is_some_and(manage::Act::background) {
+        &BACK
+    } else {
+        &FRONT
+    };
     let n = active.fetch_add(1, Ordering::Relaxed);
     let _guard = Permit(active);
     if n >= 4 {
@@ -283,6 +292,8 @@ pub fn run(mut stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
             NAMES + 4 * COUNT + 8192
         },
     )
-    .map_err(|_| fail)?;
+    // No answer in time is a slow computer or disk, not an older Moonship;
+    // of a change, it is not known whether it was made.
+    .map_err(|e| if !saving && matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) { Issue::Slow } else { fail })?;
     decode(&data, &call).ok_or(fail)?
 }

@@ -53,6 +53,7 @@ mod tidying;
 mod welcome;
 mod voice;
 mod browser_more;
+mod sent_notes;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -432,9 +433,12 @@ fn open(
         bar.foot.on = settings.bar;
         bar
     });
-    for kind in ["notes", "forms", "edits", "file-notes"] {
+    for kind in ["notes", "forms"] {
         super::kept::tidy(kind);
     }
+    // What was typed in files and the notes on them go by age only where
+    // their file is gone.
+    super::files::tidy_kept();
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -565,6 +569,7 @@ fn open(
         capture: None,
         marked: (String::new(), 0),
         copy_wanted: false,
+        sent_notes: None,
         stats: Stats::default(),
         // Tests see it still, as they see each frame they ask for.
         turning: !control,
@@ -1236,6 +1241,8 @@ struct Viewer {
     marked: (String, usize),
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
+    /// The notes on files an agent was just given, with Undo for a while.
+    sent_notes: Option<sent_notes::Sent>,
     /// What the App measures of itself, with `--control` only.
     stats: Stats,
     /// A working Agent's arc: whether it turns, as it does unless the
@@ -1712,6 +1719,9 @@ impl Viewer {
             return;
         }
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+            return;
+        }
+        if self.sent_notes_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -3362,6 +3372,7 @@ impl Viewer {
         }
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
+        self.describe_sent_notes(&mut rows);
         self.describe_link(&mut rows);
         self.describe_drops(&mut rows);
         if let Some(bar) = &self.bar {
@@ -3679,7 +3690,9 @@ impl Viewer {
             changes.draw(view, page, self.glyphs.scale, &self.theme, reads, &mut over);
         }
         let file_area = self.file_area();
+        let open_in = self.editor_for(false).map(|(_, name, more)| (name, more));
         if let Some(f) = &mut self.files && self.renaming.is_none() {
+            f.open_in = open_in;
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
         self.draw_new_work(view, &mut over);
@@ -3691,6 +3704,7 @@ impl Viewer {
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
         self.draw_fall(&mut over);
+        self.draw_sent_notes(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         self.draw_request(view, &mut over);

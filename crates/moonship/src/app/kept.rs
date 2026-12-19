@@ -91,6 +91,17 @@ pub fn get(path: &Path) -> Option<Vec<u8>> {
     read(path).ok().flatten()
 }
 
+/// The folder of what is kept of a kind.
+pub fn place(kind: &str) -> Option<PathBuf> {
+    folder(kind)
+}
+
+/// Whether nobody came back to what is kept at `meta` for so long that,
+/// where what it was written on is gone, it may be taken away.
+pub fn old(meta: &fs::Metadata) -> bool {
+    meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > AGE)
+}
+
 /// The files kept of a kind, as `path` names them.
 pub fn all(kind: &str) -> io::Result<Vec<PathBuf>> {
     let Some(folder) = folder(kind) else { return Ok(Vec::new()) };

@@ -39,7 +39,15 @@ fn nearest(line: &str, x: f64, b: Bounds) -> usize {
     }
 }
 fn colored(c: &mut Canvas, b: Bounds, r: Rect, x0: i32, line: &str, lang: syntax::Language) {
-    syntax::draw(&mut c.p,c.theme,Rect{x:x0,width:right(b.body)-x0,..r},line,lang);
+    colored_from(c, b, r, x0, line, 0, lang)
+}
+
+/// How far before a row its line is read for the row's colours.
+const CONTEXT: usize = 4096;
+
+/// What of `line` is from its byte `from`, coloured as all of it is.
+fn colored_from(c: &mut Canvas, b: Bounds, r: Rect, x0: i32, line: &str, from: usize, lang: syntax::Language) {
+    syntax::draw_row(&mut c.p,c.theme,Rect{x:x0,width:right(b.body)-x0,..r},line,from,lang);
 }
 /// The width of a cell of the code's font.
 fn advance(b: Bounds) -> f64 {
@@ -115,7 +123,8 @@ impl Editor {
         let shown = ((y - first) / height + self.top)
             .floor()
             .clamp(0., (self.shown_rows() - 1) as f64) as usize;
-        let item = self.rows[self.at_shown(shown).0];
+        let index = self.at_shown(shown).0;
+        let item = self.rows[index];
         if !drag {
             self.field.dragging = true;
             self.gutter_drag = (x < b.code.x as f64 || clicks >= 3).then_some(if shift {
@@ -128,7 +137,9 @@ impl Editor {
             self.select_lines(start, item.line);
         } else {
             let col = nearest(&self.field.value[item.range()], x - b.code.x as f64 + f64::from(self.left), b);
-            self.move_to(item.start + col, shift || drag);
+            // Past the end of a row its line goes on from: on that row.
+            let pos = self.on_row(index, item.start + col);
+            self.move_to(pos, shift || drag);
             if !drag && clicks == 2 {
                 self.field.select_word_at(self.field.cursor)
             }
@@ -225,7 +236,10 @@ impl Editor {
                 );
                 colored(c, b, r, x + width, &line[at..], lang)
             } else if self.wrap || line.len() <= 512 {
-                colored(c, b, r, x0, line, lang)
+                // Coloured as its line is, read from its start where that
+                // is near: a comment or a string goes on into the next row.
+                let start = self.lines.get(row.line).copied().filter(|&s| s <= row.start && row.start - s <= CONTEXT).unwrap_or(row.start);
+                colored_from(c, b, r, x0, &self.field.value[start..row.end], row.start - start, lang)
             } else {
                 // Of a long row, what is in sight.
                 let (from, to) = in_sight(line, self.left, right(b.body) - b.code.x, b);

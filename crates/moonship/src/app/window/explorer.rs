@@ -22,6 +22,10 @@ use std::{
 /// takes no more than a fiftieth of what one core can do.
 const AGAIN: Duration = Duration::from_secs(4);
 const SHARE: u32 = 50;
+/// While the agent writes, a share of the time again, every other second
+/// at the most.
+const WRITING_SHARE: u32 = 20;
+const WRITING: Duration = Duration::from_secs(2);
 const LONGEST: Duration = Duration::from_secs(600);
 
 #[derive(Clone)]
@@ -355,8 +359,10 @@ impl Explorer {
             return;
         }
         // A file the agent wrote, or one it took away, shows: the list is
-        // asked for again, at most every other second.
-        if self.catalog.is_some() && self.listed.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
+        // asked for again, at most every other second, and less often as
+        // a listing costs more.
+        let wait = self.cost.saturating_mul(WRITING_SHARE).clamp(WRITING, LONGEST);
+        if self.catalog.is_some() && self.listed.is_none_or(|at| at.elapsed() >= wait) {
             self.fresh(view);
             return;
         }
@@ -377,12 +383,14 @@ impl Explorer {
 
     /// Lists again what shows, as it may have changed, once in a while:
     /// as often as what the last listing cost allows, and over a link
-    /// nothing comes back while the project and its index are as they were.
+    /// nothing comes back while what the tree shows is as it was; the
+    /// folders open that the listing does not go into, too.
     fn again(&mut self, view: View) {
         let wait = self.cost.saturating_mul(SHARE).clamp(AGAIN, LONGEST);
         let due = self.listed.map(|at| at + wait);
         if self.pending.is_none() && self.catalog.is_some() && !self.manage.busy() && due.is_none_or(|due| Instant::now() >= due) {
             self.load_since(view.waker(), true, self.stamp);
+            self.list_open(view);
             return;
         }
         // Woken once for when it is due.
@@ -399,6 +407,11 @@ impl Explorer {
             return;
         }
         self.load(view.waker(), true);
+        self.list_open(view);
+    }
+
+    /// The folders open that a listing does not go into, listed again.
+    fn list_open(&mut self, view: View) {
         let open: Vec<String> = self.folders.keys().filter(|p| p.is_empty() || self.expanded.contains(*p)).cloned().collect();
         self.folders.retain(|p, _| open.contains(p));
         for path in open {

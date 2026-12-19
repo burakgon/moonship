@@ -33,6 +33,7 @@ const STEPS: [f64; 13] = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1., 1.5, 2., 3., 4.,
 /// says it is.
 const PAGE_SCALE: f64 = 2.;
 const PAGE_SIDE: usize = 4096;
+const PAGE_BYTES: usize = 64 << 20;
 /// How far the wheel goes past a page's end before the next page comes.
 const TURN: f64 = 120.;
 
@@ -63,34 +64,79 @@ pub(super) struct Picture {
     clear: bool,
 }
 
+/// Drawings of SVGs under way in the whole App: no more than two at once,
+/// the others wait their turn.
+static DRAWINGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const DRAWINGS_MOST: usize = 2;
+/// A drawing under way so long is said to take too long.
+const SLOW: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// A turn to draw, given back however the drawing ends.
+struct Turn;
+
+impl Turn {
+    fn take() -> Option<Turn> {
+        use std::sync::atomic::Ordering::SeqCst;
+        DRAWINGS.try_update(SeqCst, SeqCst, |n| (n < DRAWINGS_MOST).then_some(n + 1)).ok().map(|_| Turn)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        DRAWINGS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// What a person is told of a drawing that failed; the call that failed
+/// goes to the log.
+fn failed(why: &str) -> &'static str {
+    eprintln!("svg: {why}");
+    if why.starts_with("NSImage initWithData") {
+        "macOS could not read it as a picture. Its text is under Source."
+    } else if why.starts_with("NSImage size") {
+        "It has no size macOS can draw. Its text is under Source."
+    } else {
+        "macOS could not draw it. Its text is under Source."
+    }
+}
+
 /// An SVG's picture, drawn from its text off the window's thread, by
-/// AppKit on a Mac; drawn again once the text changed since. Never more
-/// than 4096 pixels on a side, 64 MB.
+/// AppKit on a Mac; drawn again once the text changed since. One drawing
+/// at a time for a view, the last text wanted next; never more than 4096
+/// pixels on a side, 64 MB. What is refused is never handed to AppKit.
 #[derive(Default)]
 pub(super) struct Drawing {
     /// The hash of the text drawn, or being drawn.
     from: Option<u64>,
     picture: Option<Picture>,
-    /// Why it could not be drawn: the call that failed.
-    problem: Option<String>,
-    waiting: Option<mpsc::Receiver<Result<Picture, String>>>,
+    /// Why it is not drawn, in words for a person, and whether it was
+    /// refused before anything drew it.
+    problem: Option<&'static str>,
+    refused: bool,
+    waiting: Option<(mpsc::Receiver<Result<Picture, String>>, std::time::Instant)>,
 }
 
 impl Drawing {
     /// Takes the picture drawn, and draws `text` when it is not what was
-    /// drawn, unless a drawing is on its way.
+    /// drawn, unless a drawing is on its way or two are in the App.
     pub(super) fn keep_up(&mut self, view: desktop::window::View, text: &str) {
         use std::hash::{Hash, Hasher};
-        if let Some(waiting) = &self.waiting {
+        if let Some((waiting, since)) = &self.waiting {
             let drawn = match waiting.try_recv() {
                 Ok(drawn) => drawn,
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Empty) => {
+                    // Said once it is slow.
+                    if let Some(left) = SLOW.checked_sub(since.elapsed()) {
+                        view.waker().wake_after(left + std::time::Duration::from_millis(20));
+                    }
+                    return;
+                }
                 Err(mpsc::TryRecvError::Disconnected) => Err("the drawing stopped".to_owned()),
             };
             self.waiting = None;
-            (self.picture, self.problem) = match drawn {
-                Ok(picture) => (Some(picture), None),
-                Err(why) => (None, Some(why)),
+            (self.picture, self.problem, self.refused) = match drawn {
+                Ok(picture) => (Some(picture), None, false),
+                Err(why) => (None, Some(failed(&why)), false),
             };
         }
         let mut hasher = std::hash::DefaultHasher::new();
@@ -99,6 +145,15 @@ impl Drawing {
         if self.from == Some(key) {
             return;
         }
+        if let Some(refusal) = super::svg_safe::refused(text) {
+            self.from = Some(key);
+            (self.picture, self.problem, self.refused) = (None, Some(refusal.why), true);
+            return;
+        }
+        let Some(turn) = Turn::take() else {
+            view.waker().wake_after(std::time::Duration::from_millis(250));
+            return;
+        };
         self.from = Some(key);
         let (tx, rx) = mpsc::channel();
         let (bytes, waker) = (text.as_bytes().to_vec(), view.waker());
@@ -107,6 +162,7 @@ impl Drawing {
                 let clear = pixels.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
                 given(width, height, pixels, clear)
             });
+            drop(turn);
             // Gone unwanted: what it gave the screen goes too.
             if let Err(mpsc::SendError(drawn)) = tx.send(drawn) {
                 drop(drawn);
@@ -115,9 +171,16 @@ impl Drawing {
             }
         });
         match started {
-            Ok(_) => self.waiting = Some(rx),
-            Err(_) => self.problem = Some("no thread to draw it on".to_owned()),
+            Ok(_) => {
+                self.waiting = Some((rx, std::time::Instant::now()));
+                view.waker().wake_after(SLOW + std::time::Duration::from_millis(20));
+            }
+            Err(_) => (self.problem, self.refused) = (Some("There is no thread to draw it on now. Its text is under Source."), false),
         }
+    }
+
+    fn slow(&self) -> bool {
+        self.waiting.as_ref().is_some_and(|(_, since)| since.elapsed() >= SLOW)
     }
 
     /// The picture fitted in the view, no larger than it is; or why it is
@@ -131,11 +194,18 @@ impl Drawing {
             let (w, h) = ((picture.width as f64 * s).round() as i32, (picture.height as f64 * s).round() as i32);
             let at = rect(body.x + (body.width - w) / 2, body.y + (body.height - h) / 2, w, h);
             paint(c, b, body, at, picture);
-        } else if let Some(why) = &self.problem {
+        } else if self.problem.is_some() || self.slow() {
+            let (title, why) = match self.problem {
+                Some(why) if self.refused => ("This SVG isn’t drawn here", why),
+                Some(why) => ("This SVG can’t be drawn here", why),
+                None => ("This SVG takes too long to draw", "Its text is under Source."),
+            };
             let ch = &c.theme.chrome;
             let mid = body.y + body.height / 2;
-            c.p.text(rect(body.x + p(20.), mid - p(24.), body.width - p(40.), p(24.)), "This SVG can’t be drawn here", Style::Title, Align::Center, ch.label);
-            c.p.text(rect(body.x + p(20.), mid + p(2.), body.width - p(40.), p(22.)), why, Style::Message, Align::Center, ch.secondary);
+            c.p.text(rect(body.x + p(20.), mid - p(44.), body.width - p(40.), p(24.)), title, Style::Title, Align::Center, ch.label);
+            c.p.text(rect(body.x + p(20.), mid - p(18.), body.width - p(40.), p(22.)), why, Style::Message, Align::Center, ch.secondary);
+            let width = (Style::Message.wide("Show Source") * b.scale).ceil() as i32 + p(24.);
+            c.button(Action::Source, rect(body.x + (body.width - width) / 2, mid + p(14.), width, p(28.)), "Show Source", Style::Message, ch.label);
         }
     }
 
@@ -143,7 +213,9 @@ impl Drawing {
         use std::fmt::Write;
         let _ = match (&self.picture, &self.problem) {
             (Some(p), _) => writeln!(out, "files svg picture {} {} {}", p.width, p.height, p.clear),
+            (None, Some(why)) if self.refused => writeln!(out, "files svg refused {why}"),
             (None, Some(why)) => writeln!(out, "files svg problem {why}"),
+            (None, None) if self.slow() => writeln!(out, "files svg slow"),
             (None, None) => writeln!(out, "files svg drawing"),
         };
     }
@@ -352,8 +424,28 @@ fn given(width: usize, height: usize, pixels: Vec<u8>, clear: bool) -> Picture {
 
 /// The page `index` of a PDF, drawn on white.
 fn page_picture(document: &desktop::pdf::Document, index: usize) -> Option<Picture> {
-    let (width, height, pixels) = document.page(index, PAGE_SCALE, PAGE_SIDE).ok()?;
+    let (width, height, pixels) = document.page(index, |w, h| page_fit(w, h, PAGE_SCALE, PAGE_SIDE)).ok()?;
     Some(given(width, height, pixels, false))
+}
+
+/// How a page `w` by `h` points is drawn at `scale` pixels a point and no
+/// side longer than `side`: its width and height in pixels, and the scale
+/// it is drawn at. However large the page says it is, never more than 64 MB
+/// of pixels; a page of no size, or one that would be more, is not drawn.
+fn page_fit(w: f64, h: f64, scale: f64, side: usize) -> Result<desktop::pdf::Fit, String> {
+    if !(w.is_finite() && h.is_finite() && scale.is_finite()) || w < 1. || h < 1. || scale <= 0. {
+        return Err("a page of no size".into());
+    }
+    let scale = scale.min(side as f64 / w.max(h));
+    let (width, height) = ((w * scale).round().max(1.), (h * scale).round().max(1.));
+    if !(width <= side as f64 && height <= side as f64) {
+        return Err("a page too large to draw".into());
+    }
+    let (width, height) = (width as usize, height as usize);
+    if width.checked_mul(height).and_then(|n| n.checked_mul(4)).is_none_or(|n| n > PAGE_BYTES) {
+        return Err("a page too large to draw".into());
+    }
+    Ok((width, height, scale))
 }
 
 /// A picture no wider nor taller than the screen takes, each pixel the
@@ -643,16 +735,25 @@ impl Files {
                 c.p.text(rect(body.x + p(20.), mid - p(24.), body.width - p(40.), p(24.)), name, Style::Title, Align::Center, ch.label);
                 c.p.text(rect(body.x + p(20.), mid + p(2.), body.width - p(40.), p(22.)), what, Style::Message, Align::Center, ch.secondary);
                 c.p.text(rect(body.x + p(20.), mid + p(24.), body.width - p(40.), p(22.)), &bytes(seen.info.size), Style::Message, Align::Center, ch.tertiary);
-                let mut buttons: Vec<(Action, &str)> = vec![(Action::CopyPath, "Copy Path")];
+                // What can be done with it elsewhere: its folder, another
+                // program, its path, as the tree's menu offers them.
+                let mut buttons: Vec<(Action, std::borrow::Cow<'_, str>)> = vec![];
                 if !self.connection.remote() {
-                    buttons.insert(0, (Action::Reveal, if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }));
+                    buttons.push((Action::Reveal, std::borrow::Cow::Borrowed(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" })));
                 }
+                if let Some((name, more)) = self.open_in {
+                    buttons.push((Action::OpenIn, std::borrow::Cow::Owned(format!("Open in {name}"))));
+                    if more {
+                        buttons.push((Action::OpenInMenu, std::borrow::Cow::Borrowed("Open In…")));
+                    }
+                }
+                buttons.push((Action::CopyPath, std::borrow::Cow::Borrowed("Copy Path")));
                 let wide = |t: &str| (Style::Tab.wide(t) * b.scale).ceil() as i32 + p(28.);
                 let total: i32 = buttons.iter().map(|(_, t)| wide(t)).sum::<i32>() + p(8.) * (buttons.len() as i32 - 1);
                 let mut x = body.x + (body.width - total) / 2;
                 for (action, title) in buttons {
-                    let r = rect(x, mid + p(60.), wide(title), p(28.));
-                    c.button(action, r, title, Style::Tab, ch.label);
+                    let r = rect(x, mid + p(60.), wide(&title), p(28.));
+                    c.button(action, r, &title, Style::Tab, ch.label);
                     x = right(r) + p(8.);
                 }
             }
@@ -742,6 +843,11 @@ impl Files {
         {
             return super::Outcome::Menu(under);
         }
+        if a == Some(Action::OpenInMenu)
+            && let Some(&(_, under)) = self.scene(b, theme, false).hits.iter().find(|(hit, _)| *hit == Action::OpenInMenu)
+        {
+            return super::Outcome::OpenIn(Some(under));
+        }
         let result = a.map_or(super::Outcome::Stay, |a| self.activate(view, a));
         view.request_frame();
         result
@@ -750,34 +856,19 @@ impl Files {
 
 #[cfg(test)]
 mod tests {
-    /// A PDF of one page of `side` points a side.
-    fn pdf(side: &str) -> Vec<u8> {
-        let objects = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {side} {side}] >>"),
-        ];
-        let mut out = b"%PDF-1.4\n".to_vec();
-        let mut at = vec![];
-        for (i, o) in objects.iter().enumerate() {
-            at.push(out.len());
-            out.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
-        }
-        let xref = out.len();
-        out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
-        for a in at {
-            out.extend_from_slice(format!("{a:010} 00000 n \n").as_bytes());
-        }
-        out.extend_from_slice(format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes());
-        out
-    }
-
     #[test]
-    fn a_page_of_any_size_is_drawn_no_larger_than_the_side_or_not_at_all() {
-        for side in ["1000000000", "900000", "3e38", "612"] {
-            if let Ok((width, height, pixels)) = desktop::pdf::page(&pdf(side), 0, 2., 512) {
-                assert!(width <= 512 && height <= 512 && pixels.len() == width * height * 4, "{side}: {width} × {height}");
-            }
+    fn a_page_of_any_size_is_drawn_in_no_more_than_64_mb_or_not_at_all() {
+        let fit = |w: f64, h: f64| super::page_fit(w, h, super::PAGE_SCALE, super::PAGE_SIDE);
+        // A page box that is no number, infinite, or under a point.
+        for (w, h) in [(f64::NAN, 612.), (612., f64::INFINITY), (f64::NEG_INFINITY, 612.), (0.5, 792.), (612., 0.), (-612., 792.)] {
+            assert!(fit(w, h).is_err(), "{w} × {h}");
         }
+        assert!(super::page_fit(612., 792., f64::NAN, super::PAGE_SIDE).is_err());
+        // However large it says it is: no more than the side, nor 64 MB.
+        for (w, h) in [(1e9, 1e9), (1e9, 1.), (1., 1e9), (3e38, 3e38), (f64::MAX, f64::MAX), (900_000., 2.), (612., 792.), (1., 1.)] {
+            let (width, height, scale) = fit(w, h).unwrap();
+            assert!(width <= 4096 && height <= 4096 && width * height * 4 <= 64 << 20 && scale <= 2., "{w} × {h}: {width} × {height}");
+        }
+        assert_eq!(fit(612., 792.).unwrap(), (1224, 1584, 2.));
     }
 }
