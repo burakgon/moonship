@@ -122,7 +122,9 @@ While you talk, this computer records and sends the sound over the connection
 it already has, about 64 KB a second; the other one hears it and sends the
 words back as they come. It never hears elsewhere without saying so. Only a
 person, from a window or a shell outside Moonship, can hear or download a
-model there: a program in a Terminal is refused. A computer with a Moonship
+model there: Moonship refuses a program inside a Terminal, which it tells by
+where the program runs. That is no wall against a program that sets out to
+leave its Terminal. A computer with a Moonship
 before 0.30 says that it is older and cannot hear with a model of its own.
 Nor can, yet, a Moonship that **Install and Connect** put on a Linux computer,
 nor one on a Linux computer with an Arm processor; a Linux processor without

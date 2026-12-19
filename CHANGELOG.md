@@ -6,7 +6,7 @@
 - In a chat: the agent’s panels by name above the field, a field that says what it takes, and a head with what goes on from the chat.
 - Talking instead of typing: choose who hears your words, on this computer, on another of yours or at a service, on Linux too.
 - In Settings: one place for everything, and New Work where the one used last was.
-- In Agents: a profile’s variables locked away, and what each plan has left in the same words everywhere.
+- In Agents: a profile’s variables one row each, and what each plan has left in the same words everywhere.
 - In pull requests: a page of them all, and a pull request’s page that no longer invites a bad merge.
 - The phone apps did not change in this release, and still read 0.29’s words.
 
@@ -41,9 +41,9 @@
 - Settings ▸ New Work sets what new work starts with and where it goes, for All Projects and for one project: a project’s own has Reset beside it, and one it does not set says “Follows All Projects”. A start opens on the project’s own, else on that of All Projects, else on the first agent, never on the one used last: The One Used Last and Where It Went Last are gone, and New Work Defaults… on a project’s page leads there.
 - On the Projects page Brought along is now Copied into new workspaces, Git programs are Git hooks, with Ask Again Before Running Them, and Look Again is Refresh. On the Scheduled Tasks page Unattended is Permission, Check First is Runs Only If This Command Succeeds, and After Sleep is Missed While Asleep. Split and the right panel no longer look alike.
 
-### Locked variables, and what is left
+### A profile’s variables, and what is left
 
-- Lock a variable of a profile and its value goes into the Keychain, on Linux into a file only you can read, never into the profiles file, and it is never shown again: typing a new one replaces it. Nothing is locked by its name. + Add Variable adds a row, Paste .env… says what it found before it adds it, and Lock It moves a key already in the profiles file away. No program in a Terminal can ask Moonship for one.
+- A profile’s variables are a row each with their captions, a value that may be a key shows behind its eye and is corrected where it stands, + Add Variable adds a row, and Paste .env… says what it found before it adds it. Add and Sign In… signs an account in as it is added.
 - What a plan has left reads the same everywhere: “19% left · resets 18:44”, or “used up until 09:00” in the waiting colour, never a red 0%. A used-up profile in the picker says what starts in its place, “Used up until 09:00 · starts Personal instead”, the usage popover has Sign In… for each account signed out, and the model chip has a dot where little is left.
 
 ### Pull requests
@@ -62,10 +62,12 @@
 ### Not in this release
 
 - The phone apps did not change. They read 0.29’s words, have none of the pages and names of this release, and cannot yet send what their microphone hears to a computer to be heard.
-- Going back to 0.29 starts a profile with locked variables without them: nothing is lost, and they are there again in 0.30. The first time you talk with a real microphone, macOS asks whether Moonship may use it.
+- A variable’s value is still kept as plain text in the profiles file, which agents can read: locking one comes in a later release.
+- Moonship tells a person from a program inside a Terminal by where the program runs; a program that detaches itself from its Terminal is not told apart yet.
+- The first time you talk with a real microphone, macOS asks whether Moonship may use it.
 - Whisper on Linux runs on the processor alone, never yet on a graphics card, and needs a processor with AVX2. A Linux computer with an ARM processor, or a server Moonship set up over SSH, cannot hear with a model yet. Only Whisper models download: Parakeet, Nemotron and the other engines are not there yet.
 - Your own agent profiles cannot tidy the words yet, only a service’s model. OpenRouter has no sign-in and no service a Get a Key link. Nothing translates speech into English, no recording goes to an agent as sound, and the browser’s fields and side chats cannot be talked into. No sound plays as talking starts and stops, a word cannot be given another spelling, a talk key of your own works by a press, not held, and a model is let go after five idle minutes, with no graphics card to choose.
-- The pull requests page lists open ones alone: no closed or merged, no saved views, sort or labels, and no workspace started on another’s branch. A profile signs in through a Terminal, not on the Agents page itself, and locked values come from the Keychain alone. No usage history, no Fork into a New Workspace from the head, and on Linux the menus show no headings. What may run unasked and a plan’s fallback cannot be set per project yet, and Search finds a page’s row but not the fields inside it.
+- The pull requests page lists open ones alone: no closed or merged, no saved views, sort or labels, and no workspace started on another’s branch. A profile signs in through a Terminal, not on the Agents page itself. No usage history, no Fork into a New Workspace from the head, and on Linux the menus show no headings. What may run unasked and a plan’s fallback cannot be set per project yet, and Search finds a page’s row but not the fields inside it.
 
 ## 0.29.0 · 2026-12-19
 
