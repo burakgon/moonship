@@ -38,7 +38,10 @@ enum Style {
 struct Kind {
     id: &'static str,
     name: &'static str,
+    // Where a Mac finds it: Linux looks on the PATH alone.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     apps: &'static [&'static str],
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     inside: &'static str,
     commands: &'static [&'static str],
     base: &'static [&'static str],
@@ -188,6 +191,7 @@ fn editor(kind: &Kind, program: String, app: bool) -> Editor {
 /// Whether `entry` is the app `name` with a version, as JetBrains Toolbox
 /// names them: "IntelliJ IDEA 2024.3.app". A name alone that begins the
 /// same is not: "Visual Studio Code - Insiders.app" is not VS Code's.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn versioned(entry: &str, name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".app") else { return false };
     entry
