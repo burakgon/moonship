@@ -987,7 +987,9 @@ impl Driver for Pi {
                     return Err("Pi runs a command once it is quiet. Send it again then.".into());
                 }
                 self.start()?;
-                let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command), &self.folder);
+                // In sight as it runs and once done, not folded into a turn:
+                // the turn it begins is there for Stop alone.
+                let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command), &self.folder).with("turn", J::Null);
                 let id = self.call(J::obj().with("type", "bash").with("command", command).with("excludeFromContext", hidden), "bash", false);
                 self.events.push(Event::Set(step.clone()));
                 self.events.push(Event::Sent(message.id.to_owned()));
