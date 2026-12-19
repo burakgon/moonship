@@ -5,6 +5,7 @@ mod checkout;
 mod creation;
 mod deletion;
 mod github;
+pub(crate) mod issues;
 mod names;
 mod resuming;
 pub(crate) mod setup;
@@ -221,6 +222,13 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         }
         return transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { crate::tasks::OLDER.into() } else { e });
     }
+    // A project's GitHub issues are asked of the computer it is on.
+    if let ["issues", rest @ ..] = args {
+        if !remote {
+            return issues::serve(rest);
+        }
+        return transact(&mut stream, route, args).map_err(|e| if e == UNKNOWN { ISSUES_OLDER.into() } else { e });
+    }
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
@@ -263,6 +271,9 @@ fn setup_root(folder: &str) -> Result<String, String> {
 
 /// Asks this computer's Core who the caller is, as `setup-access` and the
 /// like tell it.
+/// What an older computer's issues are, as a window shows them.
+pub(crate) const ISSUES_OLDER: &str = "Update Moonship on that computer to see its issues here.";
+
 pub(crate) fn access(stream: &mut UnixStream, what: &str) -> Result<String, String> {
     exchange(stream, false, &[what])
 }
@@ -306,7 +317,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "tasks", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "tasks" | "issues", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;
