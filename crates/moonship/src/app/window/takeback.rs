@@ -131,7 +131,7 @@ impl Viewer {
         if let Err(why) = &edit.files {
             lines.push((Tone::Plain, why.clone()));
         }
-        let words = Words { card: "takeback edit", cancel: "cancel", accept: "edit" };
+        let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
         let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Edit from Here");
         if edit.files.is_ok() {
             question.check = Some(("Also take the files back (yours included)".to_owned(), false));

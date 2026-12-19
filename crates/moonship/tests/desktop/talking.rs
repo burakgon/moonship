@@ -429,8 +429,8 @@ talk-said i1 ");
 talk-under i1/edit ");
         app.click("talk-under i1/edit");
         see(app, "
-takeback edit ");
-        app.click("takeback edit");
+takeback keep ");
+        app.click("takeback keep");
     };
     edit(&mut app);
     see(&mut app, "talk-warning 1 0 0 0 0 The words in the field could not be put aside, so nothing was taken back.");
@@ -474,8 +474,8 @@ fn words_put_aside_for_a_going_back_that_is_refused_come_back_into_the_field() {
     app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
     see(&mut app, "\ntalk-under i4/edit ");
     app.click("talk-under i4/edit");
-    see(&mut app, "\ntakeback edit ");
-    app.click("takeback edit");
+    see(&mut app, "\ntakeback keep ");
+    app.click("takeback keep");
     see(&mut app, "talk-warning 1 0 0 0 0 That message did not go to the agent.");
     until(|| written(&app.scene()).as_deref() == Some("half a thought"));
     assert_eq!(read().matches(r#""kind":"#).count(), before.matches(r#""kind":"#).count(), "{}", read());
