@@ -630,7 +630,7 @@ pub fn icon_for(title: &str) -> Option<Icon> {
         "Split Down" => Icon::PaneDown,
         "Show as Chat" => Icon::Chat,
         "Find…" => Icon::Search,
-        "Keep as Its Own Tab" | "Move to Its Own Tab" | "Open" => Icon::External,
+        "Keep as Its Own Tab" | "Move to Its Own Tab" | "Open" => Icon::OpenOut,
         "Move Beside Terminal" | "Open to the Side" => Icon::PaneRight,
         "Open Diff" | "Open File" => Icon::File,
         "Try Again…" | "Refresh" => Icon::Refresh,

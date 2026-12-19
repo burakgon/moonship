@@ -80,13 +80,11 @@ pub enum Icon {
     /// What shows a value kept out of sight: an eye.
     Eye,
     /// For menus and the sections of Settings: what destroys, the keys, how
-    /// it looks, what it is, what opens elsewhere, a window divided down,
-    /// and going back a step.
+    /// it looks, what it is, a window divided down, and going back a step.
     Trash,
     Keyboard,
     Palette,
     Info,
-    External,
     PaneDown,
     /// For a toast's or a menu's Undo.
     #[allow(dead_code)]
@@ -471,11 +469,6 @@ fn shape(icon: Icon) -> Vec<Part> {
         }
         Icon::Palette => vec![ring((8.0, 8.0), 6.0), disc((5.7, 6.7), 0.75), disc((8.0, 5.0), 0.75), disc((10.3, 6.7), 0.75)],
         Icon::Info => vec![ring((8.0, 8.0), 5.7), line([(8.0, 7.4), (8.0, 11.0)]), disc((8.0, 5.1), 0.75)],
-        Icon::External => vec![
-            line([(9.4, 2.8), (13.2, 2.8), (13.2, 6.6)]),
-            line([(13.2, 2.8), (7.6, 8.4)]),
-            round([(11.6, 9.4), (11.6, 13.2), (2.8, 13.2), (2.8, 4.4), (6.6, 4.4)], 1.4),
-        ],
         Icon::PaneDown => vec![window(), line([(2.2, 8.0), (13.8, 8.0)])],
         Icon::Undo => {
             let mut back = vec![(2.8, 6.2), (9.6, 6.2)];
@@ -600,7 +593,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 68] = [
+    const ALL: [Icon; 77] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -669,6 +662,15 @@ mod tests {
         Icon::Speaker,
         Icon::SpeakerOff,
         Icon::Private,
+        Icon::Trash,
+        Icon::Keyboard,
+        Icon::Palette,
+        Icon::Info,
+        Icon::PaneDown,
+        Icon::Undo,
+        Icon::Gear,
+        Icon::User,
+        Icon::Pin,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

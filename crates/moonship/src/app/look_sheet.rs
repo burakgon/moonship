@@ -47,7 +47,7 @@ fn row_menu() -> Vec<Line> {
         Line::Row(Row { icon: Some(Icon::Clock), title: "Snooze".into(), sub: snooze, ..Row::default() }),
         row(Some(Icon::Muted), "Mute", ""),
         Line::Rule,
-        Line::Row(Row { icon: Some(Icon::External), title: "Open In".into(), sub: vec![row(None, "Finder", "")], ..Row::default() }),
+        Line::Row(Row { icon: Some(Icon::OpenOut), title: "Open In".into(), sub: vec![row(None, "Finder", "")], ..Row::default() }),
         row(Some(Icon::Copy), "Copy Path", "⌥⌘C"),
         Line::Rule,
         row(Some(Icon::Archive), "Archive", ""),
