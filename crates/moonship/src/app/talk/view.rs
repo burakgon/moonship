@@ -205,6 +205,10 @@ pub struct Talk {
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
     pub(super) waker: desktop::window::Waker,
+    /// The panel a command opened over the field (0.29), and where the
+    /// pointer is, for it to light what it is over.
+    pub panel: Option<super::panel::Open>,
+    pub panel_pointer: Option<(f64, f64)>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -315,6 +319,8 @@ impl Talk {
             files_at: None,
             files_due: None,
             files_failed: 0,
+            panel: None,
+            panel_pointer: None,
         }
     }
 
@@ -333,7 +339,7 @@ impl Talk {
     }
 
     pub fn dock_pressed_any(&self) -> bool {
-        self.dock_pressed.is_some() || self.card_pressed.is_some()
+        self.dock_pressed.is_some() || self.card_pressed.is_some() || self.panel.as_ref().is_some_and(|o| o.pressed)
     }
 
     pub fn resting(&self) -> bool {

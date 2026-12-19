@@ -16,6 +16,8 @@ mod line;
 mod looking;
 pub mod markdown;
 mod model;
+mod drafts;
+pub(crate) mod panel;
 mod question;
 mod queue;
 pub(crate) mod slash;
@@ -186,8 +188,11 @@ impl Talks {
         self.closed |= talks.len() < before;
         for talk in talks.iter_mut() {
             let visible = talk.route.same(route) && shown.contains(&talk.terminal);
-            if talk.poll() && visible {
-                redraw = true;
+            if talk.poll() {
+                redraw |= visible;
+                if let Some(open) = &mut talk.panel {
+                    open.panel.state(&talk.conv.state);
+                }
             }
             talk.composer.return_waits = self.return_waits;
             if talk.route.same(route) {
@@ -299,8 +304,13 @@ impl Talks {
                 if m.kind == MouseKind::Down && m.button == 0 && bar.selection() != Some(shown.id) {
                     focus = Some(shown.id);
                 }
-                let in_dock = talk.dock_at(m.x, m.y).is_some() || talk.card_at(m.x, m.y).is_some() || talk.dock.card.contains(m.x, m.y);
+                let in_dock = talk.dock_at(m.x, m.y).is_some() || talk.card_at(m.x, m.y).is_some() || talk.dock.card.contains(m.x, m.y) || talk.panel_at(m.x, m.y);
                 if m.kind == MouseKind::Moved {
+                    // A panel lights what the pointer is over.
+                    if talk.panel_at(m.x, m.y) || talk.panel_pointer.is_some_and(|(x, y)| talk.panel_at(x, y)) {
+                        talk.panel_pointer = Some((m.x, m.y));
+                        view.request_frame();
+                    }
                     let card = talk.card_at(m.x, m.y);
                     if talk.card_hover != card {
                         talk.card_hover = card.clone();
@@ -361,7 +371,13 @@ impl Talks {
                 let field = talk.field_place();
                 // One's own words scroll within their row only where they are
                 // more than it shows.
-                if field.contains(s.x, s.y) && (!talk.writing_own() || talk.field().overflows(field, scale)) {
+                if talk.panel_at(s.x, s.y) {
+                    if let Some(open) = &mut talk.panel
+                        && !open.panel.scroll(-s.dy * if s.precise { 1. } else { 24. })
+                    {
+                        return Some(None);
+                    }
+                } else if field.contains(s.x, s.y) && (!talk.writing_own() || talk.field().overflows(field, scale)) {
                     talk.field().scroll(s.dy, s.precise, field, scale);
                 } else if talk.card_rect.is_some_and(|r| r.contains(s.x, s.y)) {
                     talk.scroll_card(s.dy * step, f64::from(frame.column.width) / scale, scale);

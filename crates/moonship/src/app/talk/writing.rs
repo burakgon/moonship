@@ -4,6 +4,7 @@
 //! puts long pastes and files along, and keeps and parks the draft.
 
 use super::chips::{self, Fill, Parked};
+use super::panel::{self, Panel};
 use super::composer::{Drag, Editing, File, Press, QueueShown, Shown};
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
@@ -25,6 +26,8 @@ const QUEUE_MOST: usize = 3;
 pub const SAY_DRAFT: Duration = Duration::from_millis(700);
 /// What ↑ brings back of a project: so many of its messages.
 const SAID_MOST: usize = 100;
+/// Between a panel and what stands under it, in points.
+const PANEL_GAP: f64 = 8.;
 /// What Reply quotes of a message: so many of its first lines.
 const REPLY_LINES: usize = 4;
 
@@ -90,6 +93,13 @@ impl Talk {
             }
         };
         self.card_full.set(card);
+        // A panel over the field takes what it needs of what the feed can
+        // spare, after the field itself.
+        let panel = self.panel.as_ref().filter(|_| !question).map_or(0., |o| {
+            let spare = (room - FEED_LEAST - self.composer.height(width, 0, 0, scale) - header).max(0.);
+            o.panel.height(width, (spare - PANEL_GAP).max(0.)).min(spare).max(0.) + PANEL_GAP
+        });
+        let total = |rows: usize, cut: f64| total(rows, cut) + panel;
         let mut rows = QUEUE_MOST;
         let mut most = (room - FEED_LEAST).max(0.);
         let mut height = total(rows, 0.);
@@ -155,7 +165,7 @@ impl Talk {
 
     /// What the chat tells of itself, for its commands.
     pub fn facts(&self) -> Facts<'_> {
-        Facts { state: &self.conv.state }
+        Facts { agent: self.conv.hello.str("agent").unwrap_or_default(), state: &self.conv.state }
     }
 
     /// Whether Return adds what is written to the turn that runs now: as
@@ -167,7 +177,7 @@ impl Talk {
     /// The menu for what is written now.
     fn follow_menu(&mut self) {
         let files = self.files.clone();
-        let facts = Facts { state: &self.conv.state };
+        let facts = Facts { agent: self.conv.hello.str("agent").unwrap_or_default(), state: &self.conv.state };
         self.composer.follow(files.as_deref().map(|c| c.paths.as_slice()), &facts);
     }
 
@@ -250,9 +260,21 @@ impl Talk {
         let (dock, hits, caret) = self.composer.paint_parked(p, t, frame.column, foot, &shown, self.dock_hover.as_ref(), self.focused, if self.composer.parked == usize::MAX { 0 } else { self.composer.parked });
         self.dock = dock;
         self.dock_hits = hits;
-        self.cards_place = Some((frame.column, self.dock.top + frame.px(6.)));
-        let (mut cards, _) = self.paint_cards(p, t, frame.column, self.dock.top + frame.px(6.), false);
-        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, self.dock.top) {
+        // A panel over the field: over the queue, under what the agent asks.
+        let mut over = self.dock.top;
+        if let Some(open) = &mut self.panel {
+            let width = f64::from(self.dock.card.width) / frame.scale;
+            let room = (f64::from(self.dock.top - frame.feed.y) / frame.scale - FEED_LEAST - PANEL_GAP).max(0.);
+            let h = frame.px(open.panel.height(width, room).min(room).max(0.));
+            let r = Rect { x: self.dock.card.x, y: self.dock.top - frame.px(PANEL_GAP) - h, width: self.dock.card.width, height: h };
+            let pointer = self.panel_pointer.filter(|&(x, y)| r.contains(x, y));
+            open.panel.paint(p, t, r, pointer);
+            open.place = r;
+            over = r.y;
+        }
+        self.cards_place = Some((frame.column, over + frame.px(6.)));
+        let (mut cards, _) = self.paint_cards(p, t, frame.column, over + frame.px(6.), false);
+        if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, over) {
             // What lies under the menu is not pressed through it.
             let apart = |r: &Rect| r.x >= place.x + place.width || place.x >= r.x + r.width || r.y >= place.y + place.height || place.y >= r.y + r.height;
             cards.retain(|(_, card)| apart(card));
@@ -336,6 +358,11 @@ impl Talk {
         if let Some(why) = &self.composer.warning {
             let _ = writeln!(out, "talk-warning {} 0 0 0 0 {why}", self.terminal);
         }
+        if let Some(open) = &self.panel {
+            let r = open.place;
+            let _ = writeln!(out, "write-panel {} {} {} {} {}", open.of, r.x, r.y, r.width, r.height);
+            open.panel.describe(r, out);
+        }
     }
 
     /// The tokens the conversation holds, and how many it may, where the
@@ -359,6 +386,11 @@ impl Talk {
     pub(super) fn answered(&mut self, request: &J, answer: &J) -> bool {
         let error = answer.str("error").map(str::to_owned);
         let key = request.str("key").unwrap_or_default().to_owned();
+        // An answer to the panel's request is the panel's.
+        if let Some(open) = self.panel.as_mut().filter(|o| o.keys.contains(&key)) {
+            open.keys.retain(|k| *k != key);
+            return open.panel.heard(request, answer);
+        }
         // What went and was taken leaves the field's memory of it.
         let given = self.composer.in_flight.iter().position(|(k, _)| *k == key).map(|at| self.composer.in_flight.remove(at).1);
         match request.str("do").unwrap_or_default() {
@@ -596,6 +628,7 @@ impl Talk {
             }
             Run::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Run::Window => self.wants.push(Want::Slash(self.terminal, slash.name.to_owned(), rest.to_owned())),
+            Run::Chat(run) => run(self, rest),
         }
     }
 
@@ -712,6 +745,18 @@ impl Talk {
             self.own_written(taken);
             return true;
         }
+        // A panel over the field has the keys first; Esc it leaves puts it
+        // away.
+        if let Some(open) = &mut self.panel {
+            let reply = open.panel.key(key);
+            if self.panel_did(reply) {
+                return true;
+            }
+            if key.code == ESCAPE && !key.composing {
+                self.panel = None;
+                return true;
+            }
+        }
         let held = key.modifiers;
         let shift = held & modifiers::SHIFT != 0;
         let option = held & modifiers::OPTION != 0;
@@ -799,6 +844,12 @@ impl Talk {
 
     /// Words typed or pasted in the field.
     pub fn insert(&mut self, text: &str) {
+        if let Some(open) = &mut self.panel {
+            let reply = open.panel.text(text);
+            if self.panel_did(reply) {
+                return;
+            }
+        }
         self.over_question();
         self.typed = Some(Instant::now());
         if self.writing_own() {
@@ -814,6 +865,9 @@ impl Talk {
 
     /// Words pasted: a long text is a file of its own over the field.
     pub fn paste(&mut self, text: &str) {
+        if self.panel.is_some() {
+            return self.insert(text);
+        }
         if !self.writing_own() && chips::long_paste(text) && self.attach_pasted(text) {
             self.composer.recall = None;
             self.after_edit();
@@ -938,6 +992,40 @@ impl Talk {
         }
     }
 
+    /// Opens a panel over the field in place of the one open, if any;
+    /// `of` names it, for the control channel and for whether it is open.
+    pub fn open_panel(&mut self, of: &'static str, mut panel: Box<dyn Panel>) {
+        panel.state(&self.conv.state);
+        self.composer.menu = None;
+        self.panel = Some(panel::Open { of, panel, keys: vec![], place: Rect::default(), pressed: false });
+    }
+
+    /// Whether a point, in pixels, is on the panel.
+    pub fn panel_at(&self, x: f64, y: f64) -> bool {
+        self.panel.as_ref().is_some_and(|o| o.place.contains(x, y))
+    }
+
+    /// Does what the panel asked; whether it took the event.
+    fn panel_did(&mut self, reply: panel::Reply) -> bool {
+        for what in reply.does {
+            match what {
+                panel::Do::Ask(request) => {
+                    let key = self.ask(request);
+                    if let Some(open) = &mut self.panel {
+                        // The last few are enough: an answer comes soon.
+                        if open.keys.len() >= 16 {
+                            open.keys.remove(0);
+                        }
+                        open.keys.push(key);
+                    }
+                }
+                panel::Do::Then(then) => then(self),
+                panel::Do::Close => self.panel = None,
+            }
+        }
+        reply.taken
+    }
+
     /// Reply: the first lines of a message, quoted in the field.
     pub fn reply(&mut self, id: &str) {
         let Some(item) = self.conv.get(id) else { return };
@@ -967,9 +1055,9 @@ impl Talk {
     /// Puts what stands in the field aside in the project's list, and
     /// empties it.
     pub fn park(&mut self) {
+        // With nothing written, ⌘S shows what was put aside.
         if self.composer.empty() {
-            self.composer.warning = Some("There is nothing to park. ⌘S puts what is written aside for later.".into());
-            return;
+            return self.show_parked();
         }
         let Some((computer, project)) = self.composer.project.clone() else {
             self.composer.warning = Some("Only a chat of a project parks what is written.".into());
@@ -1010,26 +1098,35 @@ impl Talk {
         self.say_draft(false);
     }
 
-    /// The menu of the parked drafts: Park This Draft, and each to take up.
-    fn parked_menu(&self) -> Vec<(String, bool, String)> {
-        let mut lines = vec![];
-        if !self.composer.empty() {
-            lines.push(("Park This Draft  ⌘S".to_owned(), false, "park".to_owned()));
-            lines.push((String::new(), false, String::new()));
+    /// Shows the drafts put aside in the project over the field, or puts
+    /// them away where they show.
+    pub fn show_parked(&mut self) {
+        if self.panel.as_ref().is_some_and(|o| o.of == super::drafts::OF) {
+            self.panel = None;
+            return;
         }
-        if let Some((computer, project)) = &self.composer.project {
-            let parked = Parked::of(computer, project);
-            for (n, draft) in parked.drafts.iter().enumerate().rev() {
-                let now = crate::chat::js::now_ms() / 1000.;
-                let age = draft.num("parked").map(|at| crate::app::shipping::age(now.max(0.) as u64, (at / 1000.).max(0.) as u64)).unwrap_or_default();
-                lines.push((format!("{}   {age}", Parked::title(draft)), false, format!("parked:{n}")));
-            }
-        }
-        lines
+        let Some((computer, project)) = self.composer.project.clone() else {
+            self.composer.warning = Some("Only a chat of a project puts drafts aside.".into());
+            return;
+        };
+        self.open_panel(super::drafts::OF, Box::new(super::drafts::Drafts::new(&computer, &project)));
     }
 
     /// A press, a drag or a release in the dock; whether it was there.
     pub fn dock_mouse(&mut self, m: &Mouse, scale: f64) -> bool {
+        if let Some(open) = &mut self.panel
+            && (open.pressed || open.place.contains(m.x, m.y))
+        {
+            match m.kind {
+                MouseKind::Down => open.pressed = true,
+                MouseKind::Up => open.pressed = false,
+                _ => {}
+            }
+            let place = open.place;
+            let reply = open.panel.mouse(m, place);
+            self.panel_did(reply);
+            return true;
+        }
         let at = self.dock_at(m.x, m.y);
         let place = self.field_place();
         // The field for one's own words is in a row of its card.
@@ -1125,10 +1222,7 @@ impl Talk {
                     self.choose("mode", if on { &back } else { &plan });
                 }
             }
-            Press::Parked => {
-                let lines = self.parked_menu();
-                self.wants.push(Want::Pick(self.terminal, lines, self.dock.parked));
-            }
+            Press::Parked => self.show_parked(),
             Press::Send => {
                 if !self.instead() {
                     let adds = self.return_adds() || !self.working();

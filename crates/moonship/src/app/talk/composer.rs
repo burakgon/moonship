@@ -438,9 +438,8 @@ pub struct Dock {
     pub field: Rect,
     pub model: Rect,
     pub mode: Rect,
-    /// The permissions' chip and the plan switch, the parked drafts.
+    /// The permissions' chip and the plan switch.
     pub access: Rect,
-    pub parked: Rect,
     /// The top of what stands over the composer.
     pub top: i32,
     /// Where the cards of the queue begin and how high each is, for a drag.
@@ -608,7 +607,6 @@ impl Composer {
         let mut model = Rect::default();
         let mut mode = Rect::default();
         let mut access_r = Rect::default();
-        let mut parked_r = Rect::default();
         // In a narrow column the effort goes first, then the mode keeps only
         // its icon, then the model's name is cut.
         let model_o = option("model");
@@ -723,7 +721,6 @@ impl Composer {
             p.sized(Rect { x: r.x + px(8.), width: px(15.), ..r }, Icon::File, 14., ink);
             p.text(Rect { x: r.x + px(8. + 15. + 5.), width: r.width - px(8. + 15. + 5.), ..r }, &parked.to_string(), Style::Quiet, Align::Start, ink);
             hits.push((Press::Parked, r));
-            parked_r = r;
             right = r.x - px(4.);
         }
         // What Return does now, while the agent works and words wait to go,
@@ -758,7 +755,7 @@ impl Composer {
             let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.status[2]);
         }
-        (Dock { card, field, model, mode, access: access_r, parked: parked_r, top, queue_top: laid.cards_top, queue_row: laid.row }, hits, focused.then_some(caret))
+        (Dock { card, field, model, mode, access: access_r, top, queue_top: laid.cards_top, queue_row: laid.row }, hits, focused.then_some(caret))
     }
 
     /// The menu of files or commands floats over what stands there, so it
@@ -877,7 +874,7 @@ mod tests {
     #[test]
     fn an_at_or_a_slash_opens_its_menu_and_a_choice_takes_its_place() {
         let state = J::obj().with("can", J::Arr(vec![J::from("compact")]));
-        let facts = super::super::slash::Facts { state: &state };
+        let facts = super::super::slash::Facts { agent: "claude", state: &state };
         let mut c = Composer::new(None);
         c.editor.insert("Look at @ren");
         let files = vec!["src/render.rs".to_owned(), "tests/render_test.rs".to_owned(), "README.md".to_owned()];
