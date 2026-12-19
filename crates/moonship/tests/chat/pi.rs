@@ -245,7 +245,8 @@ fn a_message_that_begins_with_a_bang_never_runs_in_a_chat_with_pi_however_it_com
     if !first.iter().any(|l| l.contains(r#""shown":"Neon""#)) {
         window.until(|l| l.contains(r#""shown":"Neon""#));
     }
-    let ran = window.ask_lines(r#"{"do":"shell","command":"!echo run"}"#).join("\n") + &quiet(&mut window);
+    // The field sends what follows the `!` the person typed first.
+    let ran = window.ask_lines(r#"{"do":"shell","command":"echo run"}"#).join("\n") + &quiet(&mut window);
     assert!(ran.contains(r#""what":"echo run""#), "{ran}");
     logged(&ms, "bash echo run shown");
     // From the queue: it waited behind a turn, and goes once it is let go.
