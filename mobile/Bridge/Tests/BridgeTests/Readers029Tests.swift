@@ -1,0 +1,288 @@
+import Foundation
+import Testing
+
+@testable import MoonshipBridge
+
+private func line(_ json: String) -> [String: ChatValue] {
+    ChatValue(try! JSONSerialization.jsonObject(with: Data(json.utf8))).object ?? [:]
+}
+
+/// What 0.29 tells the phones, read with rubbish, missing and unknown
+/// members: none of it breaks what a computer of before tells.
+@MainActor @Suite struct Readers029 {
+    /// A Sidebar of two Terminals, 7 and 9, as a computer of 0.26 to 0.28
+    /// writes it: since, the clock, no profiles, and the awake flag.
+    private func head(awake: UInt32 = 1) -> Writer {
+        var w = Writer()
+        w.tag(13, 2, 0, 7, 0, 9, 0, 0, 0, 8)
+        w.u64(17)
+        w.u64(32)
+        w.u32(0)
+        w.u32(0)
+        w.u32(1)
+        w.u32(7)
+        w.u64(5000)
+        w.u64(5060)
+        w.u32(0)
+        w.u32(awake)
+        return w
+    }
+
+    private func sidebar(_ w: Writer) throws -> Sidebar {
+        guard case .sidebar(let layout) = try Reply.decode(w.data) else { throw BridgeFailure.malformed }
+        return layout
+    }
+
+    private let workspace = "0123456789abcdef0123456789abcdef"
+
+    /// The list's part after the awake flag, as `Sidebar::write` puts it.
+    private func tail(_ w: inout Writer, put: UInt32 = 1, kind: UInt32 = 1) {
+        w.u32(2)
+        w.u32(7)
+        w.string(workspace)
+        w.u32(40)
+        w.string("not-a-listed-one")
+        w.u32(2)
+        w.u32(0)
+        w.string(workspace)
+        w.u32(0)
+        w.u64(0)
+        w.u64(4000)
+        w.u32(0)
+        w.u32(kind)
+        w.u32(9)
+        w.u32(put)
+        w.u64(9000)
+        w.u64(4100)
+        w.u32(1)
+        w.u32(1)
+        w.string(workspace)
+        w.u32(1)
+        w.u32(1)
+        w.u32(7)
+        w.u64(5050)
+        w.u64(44)
+        w.u32(3)
+        w.u32(0)
+    }
+
+    @Test func aSidebarOf029TellsTheMarksTheBellAndTheAwakeFlagAgain() throws {
+        // A computer of before: no list, and the awake flag as it was.
+        let before = try sidebar(head())
+        #expect(before.list == nil && before.awake)
+        var w = head()
+        tail(&w)
+        let now = try sidebar(w)
+        let list = try #require(now.list)
+        #expect(list.workspaces == [7: workspace])
+        #expect(list.marks[.workspace(workspace)] == RowMark(put: .done, at: 4000, why: .person))
+        #expect(list.marks[.terminal(9)] == RowMark(put: .snoozed(until: 9000), at: 4100, why: .merged))
+        #expect(list.muted == [workspace] && list.touched == [.terminal(7): 5050])
+        #expect(list.revision == 44 && list.unread == 3)
+        // The flag told again at the end holds.
+        #expect(!now.awake && now.ordered == before.ordered && now.since == before.since)
+    }
+
+    @Test func aListPartThatCannotBeReadLeavesTheSidebarAsBefore() throws {
+        let before = try sidebar(head())
+        for (put, kind) in [(UInt32(7), UInt32(1)), (1, 5)] {
+            var w = head()
+            tail(&w, put: put, kind: kind)
+            let read = try sidebar(w)
+            #expect(read.list == nil && read.ordered == before.ordered && read.awake)
+        }
+        var whole = head()
+        tail(&whole)
+        let size = head().data.count
+        // Cut anywhere inside it: the rest stands, the list is none.
+        for cut in stride(from: 1, to: whole.data.count - size - 4, by: 3) {
+            var torn = Writer()
+            torn.data = Data(whole.data.dropLast(cut + 4))
+            let read = try sidebar(torn)
+            #expect(read.list == nil && read.ordered == before.ordered)
+        }
+    }
+
+    @Test func theListIsAskedByTag130AndNeverPastEightKilobytes() throws {
+        var w = Writer()
+        w.tag(130, 3)
+        for word in ["snooze", "9", "+3600"] { w.string(word) }
+        #expect(try Request.list(["snooze", "9", "+3600"]).encode() == Data(little: UInt32(w.data.count)) + w.data)
+        #expect(throws: BridgeFailure.overflow) {
+            try Request.list(["notify", "done", String(repeating: "x", count: 9000)]).encode()
+        }
+        #expect(ListAnswer.done(#"{"done":true}"#) == true && ListAnswer.done(#"{"done":false}"#) == false)
+        #expect(ListAnswer.done("It asks you. Answer it, or snooze it.") == nil)
+    }
+
+    @Test func theBellsListKeepsWhatItCanRead() throws {
+        let text = """
+            {"version":1,"unread":2,"revision":9,"notifications":[
+            {"number":4,"kind":"checks","title":"Checks failed","body":"lint","workspace":"\(workspace)","terminal":7,"link":"https://example.com/pull/1","about":"Orbit","at":1797000000,"read":false},
+            {"kind":"done","title":"no number"},
+            {"number":5,"kind":"later-kind","title":"Something new","link":"javascript:alert(1)","read":true},
+            {"number":6,"title":7}
+            ]}
+            """
+        let list = try #require(ListNotices.reading(text))
+        #expect(list.unread == 2 && list.revision == 9)
+        #expect(list.notifications.map(\.number) == [4, 5, 6])
+        #expect(list.notifications[0].kind == .checks && list.notifications[0].page != nil && !list.notifications[0].read)
+        #expect(list.notifications[1].kind == nil && list.notifications[1].page == nil)
+        #expect(list.notifications[2].title.isEmpty)
+        #expect(ListNotices.reading("[]") == nil && ListNotices.reading("rubbish") == nil)
+        #expect(ListNotices.reading(#"{"notifications":"no"}"#)?.notifications.isEmpty == true)
+    }
+
+    @Test func aProfileTellsItsFallbackItsColourAndWhetherItIsHidden() throws {
+        let text = """
+            {"profiles":[
+            {"id":"claude@work","agent":"claude","title":"Claude Code · Work","fallback":"claude@home","hidden":true,"colour":"teal"},
+            {"id":"claude@home","agent":"claude","fallback":"claude@home","colour":"magenta"},
+            {"id":"gemini","agent":"gemini","title":"Gemini CLI","fallback":"two words"},
+            {"id":"Bad","agent":"Bad"},
+            {"id":"qwen@x","agent":"gemini"},
+            {"id":"opencode","agent":"opencode","hidden":"yes"}
+            ]}
+            """
+        let profiles = try #require(AgentProfile.list(reading: text))
+        #expect(profiles.map(\.id) == ["claude@work", "claude@home", "gemini", "opencode"])
+        #expect(profiles[0].fallback == "claude@home" && profiles[0].hidden && profiles[0].colour == "teal")
+        // Its own id is no fallback; a colour of none of the eight is none.
+        #expect(profiles[1].fallback.isEmpty && profiles[1].colour.isEmpty && !profiles[1].hidden)
+        // An agent the app has no mark of is read by the computer's title.
+        #expect(profiles[2].title == "Gemini CLI" && profiles[2].fallback.isEmpty)
+        #expect(!profiles[3].hidden)
+    }
+
+    @Test func aChatsDraftUsageAndGoingOnAreReadOrLeftOut() {
+        let chat = ChatSession(terminal: 4, app: "test", by: "Phone")
+        chat.apply(
+            line(
+                #"{"hello":1,"chat":"c","epoch":"e1","agent":"claude","name":"Claude Code","from":{"chat":"b","at":"t3","as":"continue","agent":"codex"}}"#
+            ))
+        #expect(chat.hello?.from?.chat == "b" && chat.hello?.from?.way == "continue")
+        chat.apply(line(#"{"n":1,"draft":{"text":"Half a thought","at":1797000000000,"by":"Window","quotes":[{"from":"a.rs","text":"x"}]}}"#))
+        #expect(chat.draft?.text == "Half a thought" && chat.draft?.by == "Window" && chat.draft?.quotes.count == 1)
+        // Rubbish leaves the draft that stood.
+        chat.apply(line(#"{"n":2,"draft":{"words":"no text"}}"#))
+        chat.apply(line(#"{"n":3,"draft":"just words"}"#))
+        #expect(chat.draft?.text == "Half a thought")
+        chat.apply(line(#"{"n":4,"draft":{"text":"","at":1}}"#))
+        #expect(chat.draft?.empty == true)
+        chat.apply(
+            line(
+                #"{"n":5,"state":{"phase":"quiet","context":{"used":84000,"of":1000000},"usage":{"input":1800000,"cached":1600000,"output":92000,"cost":4.21},"goOn":{"at":1797000000000},"background":2,"limit":{"until":1797000000000,"name":"Max plan"}}}"#
+            ))
+        #expect(chat.state?.context?.used == 84000 && chat.state?.usage?.cost == 4.21)
+        #expect(chat.state?.goOn == 1_797_000_000_000 && chat.state?.background == 2)
+        chat.apply(
+            line(
+                #"{"n":6,"state":{"phase":"quiet","context":{"used":-1,"of":1000},"usage":{"input":"many","output":2},"goOn":{"at":"soon"},"background":-4}}"#
+            ))
+        #expect(chat.state?.context == nil && chat.state?.usage == nil && chat.state?.goOn == nil)
+        #expect(chat.state?.background == 0)
+        // Another epoch: the draft goes with the rest.
+        chat.apply(line(#"{"hello":1,"chat":"c","epoch":"e2"}"#))
+        #expect(chat.draft == nil && chat.hello?.from == nil)
+    }
+
+    @Test func aProjectsActionsAndItsPullRequestAreReadMemberByMember() throws {
+        // Actions: one without a name and one whose name is a number are
+        // left out; a "when" it does not know runs when pressed.
+        let actions = try #require(ProjectActions(.object(line(#"""
+            {"version":1,"actions":[
+              {"id":"dev","name":"Dev","command":"pnpm dev","icon":"play","source":"own","on":false},
+              {"name":7,"command":"x"},{"command":"y"},
+              {"id":"seed","name":"Seed","command":"make seed","source":"repository","when":"made","on":false,"later":1},
+              {"id":"odd","name":"Odd","command":"z","when":"sometimes"}],
+             "last":"dev","proposed":[],"file":".moonship/actions.json"}
+            """#))))
+        #expect(actions.actions.map(\.id) == ["dev", "seed", "odd"] && actions.last == "dev" && !actions.broken)
+        #expect(actions.actions[1].asks && !actions.actions[0].asks && actions.actions[2].when == "")
+        #expect(ProjectActions(.object(line(#"{"version":1,"actions":"none"}"#))) == nil)
+
+        // A page: checks without names, threads without ids and unknown
+        // methods go; what is missing reads as nothing.
+        let answer = ChatValue.object(line(#"""
+            {"version":1,"watch":true,"untold":"Two checks failed since the agent was told.","outside":2,"pull":{
+              "id":"PR_1","number":12,"title":"Draw less","url":"https://example.com/p/12","state":"open",
+              "branch":"orbit","base":"main","head":"abc","mergeable":"yes","review":"required",
+              "checks_state":"failing","methods":["squash","fast-forward",3],"write":true,
+              "added":10,"removed":-4,"files":"two",
+              "checks":[{"name":"build","state":"failing","job":"9","required":true},{"state":"passing"},
+                        {"name":"lint","state":"passing","seconds":"slow"}],
+              "threads":[{"id":"T1","path":"a.rs","line":3,"resolved":false,"comments":[{"id":"c","author":"ada","body":"Why?"}]},
+                         {"path":"b.rs"},{"id":"T2","resolved":true}],
+              "unknown":{"deep":[1,2]}}}
+            """#))
+        let page = try #require(PullPage(answer: answer))
+        #expect(page.number == 12 && page.head == "abc" && page.methods == ["squash"] && page.write)
+        #expect(page.removed == 0 && page.files == 0 && page.host == "GitHub" && page.watch)
+        #expect(page.checks.map(\.name) == ["build", "lint"] && page.failing.map(\.job) == ["9"])
+        #expect(page.checks[1].seconds == 0)
+        #expect(page.threads.map(\.id) == ["T1", "T2"] && page.openThreads.map(\.id) == ["T1"])
+        #expect(page.threads[0].comments.first?.author == "ada")
+        #expect(page.untold.hasPrefix("Two checks") && page.outside == 2 && page.page?.host == "example.com")
+        // None, or one without a number or head, is no page.
+        #expect(PullPage(answer: .object(line(#"{"version":1,"pull":null,"watch":false}"#))) == nil)
+        #expect(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":0,"head":"a"}}"#))) == nil)
+        #expect(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":4}}"#))) == nil)
+        // A page that is no web address opens nothing.
+        #expect(PullPage(answer: .object(line(#"{"pull":{"number":4,"head":"a","url":"file:///etc"}}"#)))?.page == nil)
+
+        // The watcher's list: rows without a workspace or a number go.
+        let notes = PullNote.list(.object(line(#"""
+            {"version":1,"pulls":[{"workspace":"w1","number":12,"state":"open","checks":"failing","conflict":true},
+              {"workspace":"","number":3},{"number":4},{"workspace":"w2","number":"5"},
+              {"workspace":"w3","number":7}]}
+            """#)))
+        #expect(notes.keys.sorted() == ["w1", "w3"] && notes["w1"]?.conflict == true && notes["w3"]?.state == "open")
+        #expect(PullNote.list(.object(line(#"{"version":1}"#))).isEmpty)
+    }
+
+    @Test func aProjectAnswerIsTheComputersWordsOrItsObject() throws {
+        func frame(_ tag: UInt8, _ body: Data) -> Data {
+            var data = Data([tag])
+            withUnsafeBytes(of: UInt32(body.count).littleEndian) { data.append(contentsOf: $0) }
+            data.append(body)
+            return data
+        }
+        let told = try ProjectAnswer.read(frame(18, Data(#"{"version":1,"text":"Fix it"}"#.utf8)))
+        #expect(told["text"]?.string == "Fix it")
+        #expect(throws: BridgeFailure.self) { try ProjectAnswer.read(frame(18, Data("[1]".utf8))) }
+        #expect(throws: BridgeFailure.self) { try ProjectAnswer.read(frame(18, Data("not json".utf8))) }
+        #expect(throws: BridgeFailure.self) { try ProjectAnswer.read(frame(9, Data())) }
+        do {
+            _ = try ProjectAnswer.read(frame(4, Data("No such pull request.".utf8)))
+            Issue.record("A refusal reads as one.")
+        } catch BridgeFailure.remote(let words) {
+            #expect(words == "No such pull request.")
+        }
+    }
+
+    @Test func aBranchsStepOf029AndAPausedMergeAreReadOrLeftOut() throws {
+        func status(_ more: String) throws -> ShipStatus {
+            let json = #"{"version":1,"workspace":"w","branch":"cover-lines","next":"commit","files":2"# + more + "}"
+            return try JSONDecoder().decode(ShipStatus.self, from: Data(json.utf8))
+        }
+        // Of before: no step, and nothing paused.
+        let before = try status("")
+        #expect(before.step == "" && before.paused == nil && before.behind == 0 && before.keptStash == nil)
+        let paused = try status(#"""
+            ,"step":"none","why":"2 files are in conflict.","behind":3,"baseNew":-4,"rewritten":true,
+            "paused":{"operation":"merge","onto":"origin/main","branch":"cover-lines","at":0,"of":0,
+              "conflicts":["a.rs","b.rs",7],"unresolved":["a.rs"],"kinds":["both-changed","deleted-by-us"],
+              "settled":[{"path":"b.rs","took":"theirs","kind":"deleted-by-us","undo":true},{"took":"ours"}]},
+            "kept":{"stash":"abc123","to":"main"}
+            """#)
+        #expect(paused.step == "none" && paused.why.hasPrefix("2 files") && paused.behind == 3 && paused.baseNew == 0)
+        let p = try #require(paused.paused)
+        #expect(p.operation == "merge" && p.conflicts == ["a.rs", "b.rs"] && p.unresolved == ["a.rs"])
+        #expect(p.kinds["b.rs"] == "deleted-by-us" && p.settled.map(\.path) == ["b.rs"] && p.settled[0].undo)
+        #expect(paused.keptStash == "abc123")
+        // A step, an operation or a kept stash it does not know is none.
+        let later = try status(#","step":"teleport","paused":{"operation":"octopus"},"kept":{"to":"x"}"#)
+        #expect(later.step == "" && later.paused == nil && later.keptStash == nil && later.next == .commit)
+    }
+}

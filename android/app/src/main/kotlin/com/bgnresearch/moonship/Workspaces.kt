@@ -195,6 +195,8 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
             Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(t(R.string.workspaces), Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
                     fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ListFilter(fleet)
+                Bell(fleet)
                 Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
                     Round(S.Devices, t(R.string.computers), Modifier.testTag("computers")) { fleet.open(Panel.Computers) }
                     Round(S.Gear, t(R.string.settings), Modifier.testTag("settings")) { fleet.open(Panel.Settings) }
@@ -205,8 +207,11 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
             SearchField(fleet, true)
         }
         WorkspaceList(fleet, size, compact, Modifier.weight(1f))
+        ListFootLine()
         if (compact) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             ColumnAction(S.Devices, t(R.string.computers), Modifier.weight(1f).testTag("computers")) { fleet.open(Panel.Computers) }
+            ListFilter(fleet)
+            Bell(fleet)
             Round(S.Gear, t(R.string.settings), Modifier.testTag("settings"), tint = ink.muted) { fleet.open(Panel.Settings) }
         } else Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -219,6 +224,7 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
             }
         }
     }
+    SnoozeSheet()
 }
 
 @Composable
@@ -249,13 +255,32 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, compact: Boolean, modifi
     LaunchedEffect(query) { refusals.clear() }
     val now = System.currentTimeMillis()
     val clock = minutes()
+    val startOfDay = java.util.Calendar.getInstance().apply {
+        timeInMillis = now
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
+    }.timeInMillis / 1000
+    // Each workspace's pull request as its watcher saw it: when the list comes on screen and every two minutes while it is seen.
+    val boards = fleet.saved.filter { it.board.able }.map { it.connectionId }
+    LaunchedEffect(boards) {
+        if (boards.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                for (host in fleet.saved) host.board.readPulls(force = true)
+                kotlinx.coroutines.delay(120_000)
+            }
+        }
+    }
     val say = engineSays()
     val lists = fleet.saved.map { host ->
         val all = query.isEmpty() || host.profile.name.contains(query, true)
         val tabs = host.sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }
         val starts = fleet.starts.filter { it.host === host && !it.listed(host.projects.listing) }
         // While something is typed, nothing is folded.
-        val rows = host.listed(tabs, if (query.isEmpty()) host.folded else emptySet(), if (all) "" else query, starts)
+        val listed = host.listed(tabs, if (query.isEmpty()) host.folded else emptySet(), if (all) "" else query, starts)
+        // 0.29's marks: what is archived is out, Done and snoozed rows wait at their project's foot; a search opens them.
+        val rows = if (query.isEmpty()) putAway(listed, host.board.marks, now / 1000, prefs.listFilter, prefs.hideDone, prefs.hideEmpty,
+            { host.board.open[it] == true }, startOfDay)
+            else putAway(listed, host.board.marks, now / 1000, open = { true })
         val talks = if (host.conversations.able) inSearch(host.conversations.rows.orEmpty(), host.projects.listing, query) else emptyList()
         Listed(host, all, rows, talks)
     }
@@ -291,6 +316,7 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, compact: Boolean, modifi
                         is AgentRow -> AgentLine(fleet, host, row, size, lit, clock)
                         is HelperRow -> HelperLine(fleet, host, row, size, lit)
                         is StartRow -> StartLine(fleet, row.start, size)
+                        is AwayRow -> AwayLine(host, row, size)
                     }
                 }
             }
@@ -415,7 +441,7 @@ private fun lit(fleet: Fleet, host: Computer, row: Row): Boolean {
         is ProjectRow -> if (row.sum != null) shown?.root == row.entry.workspace.root
             else row.entry.own && !row.entry.hasRow(focus) && of(row.entry.workspace)
         is TaskRow -> !row.entry.hasRow(focus) && of(row.entry.workspace)
-        is StartRow -> false
+        is StartRow, is AwayRow -> false
     }
 }
 
@@ -432,11 +458,12 @@ private fun Modifier.face(lit: Boolean, radius: Dp): Modifier {
 @Composable
 private fun Line(
     size: ListSize, depth: Int, height: Dp, lit: Boolean, live: Boolean, tag: String, description: String, offers: List<Offer>,
-    press: () -> Unit, rule: Boolean = false, sign: @Composable () -> Unit, words: @Composable RowScope.() -> Unit,
+    press: () -> Unit, rule: Boolean = false, swipe: ListSwipe? = null, sign: @Composable () -> Unit, words: @Composable RowScope.() -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     val labels = offers.map { t(it.text) }
     val hairline = ink.hairline
+    Swiped(swipe, size.radius) {
     Box(Modifier.padding(horizontal = 8.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = height).testTag(tag).face(lit, size.radius)
             // A Helper hangs from the column of the agent that opened it.
@@ -459,6 +486,35 @@ private fun Line(
         }
         Menu(menu, { menu = false }) { Offers(offers) { menu = false } }
     }
+    }
+}
+
+/** A row that a swipe puts away (0.29): toward the end Done, toward the start Snooze; the row comes back to rest either way,
+ * and a swipe never deletes. Without [swipe] the row is as it was. */
+@Composable
+private fun Swiped(swipe: ListSwipe?, radius: Dp, row: @Composable () -> Unit) {
+    if (swipe == null) return row()
+    val state = rememberSwipeToDismissBoxState()
+    LaunchedEffect(state.currentValue) {
+        when (state.currentValue) {
+            SwipeToDismissBoxValue.StartToEnd -> swipe.done()
+            SwipeToDismissBoxValue.EndToStart -> swipe.snooze()
+            SwipeToDismissBoxValue.Settled -> return@LaunchedEffect
+        }
+        state.reset()
+    }
+    SwipeToDismissBox(state, backgroundContent = {
+        val toEnd = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+        val toStart = state.dismissDirection == SwipeToDismissBoxValue.EndToStart
+        if (toEnd || toStart) Row(Modifier.fillMaxSize().padding(horizontal = 8.dp).clip(RoundedCornerShape(radius))
+            .background(if (toEnd) ink.good.copy(alpha = .22f) else ink.tint.copy(alpha = .20f)).padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = if (toEnd) Arrangement.Start else Arrangement.End) {
+            Glyph(if (toEnd) G.Check else G.Clock3, tint = if (toEnd) ink.good else ink.tint, size = 18.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(t(if (toEnd) R.string.list_done else R.string.list_snooze), color = if (toEnd) ink.good else ink.tint, fontSize = 15.sp,
+                fontWeight = FontWeight.Medium)
+        }
+    }) { Box(Modifier.background(ink.base)) { row() } }
 }
 
 /** A name, and at the row's end how it goes; under it what it says, and at its end since when. One at rest steps back behind
@@ -545,7 +601,7 @@ private fun Heading(fleet: Fleet, host: Computer, row: ProjectRow, size: ListSiz
     // The project's own folder offers what its row did; a project without it, what may start from it.
     val offers = if (!live) emptyList() else buildList {
         if (entry.own || !host.profile.isBridge) addAll(rowOffers(fleet, host, ws) { renaming = true })
-        else if (host.projects.available && ws.id.isNotEmpty()) add(Offer(R.string.from_here, "row-from-here") { fleet.newWorkspace(host, ws) })
+        else if (host.projects.available && ws.id.isNotEmpty()) add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, ws) })
         if (folds) add(Offer(if (sum != null) R.string.list_show_project else R.string.list_fold_project, "row-fold", run = fold))
     }
     val labels = offers.map { t(it.text) }
@@ -624,20 +680,20 @@ private fun Beside(modifier: Modifier, content: @Composable () -> Unit) = Layout
 /** What the row of a workspace offers, as it did before each agent had its own. */
 private fun rowOffers(fleet: Fleet, host: Computer, row: WorkspaceInfo, rename: () -> Unit): List<Offer> = buildList {
     val usable = host.interactive && host.projects.available && row.id.isNotEmpty()
-    if (usable || !host.profile.isBridge) add(Offer(R.string.new_tab_here, "row-new-tab") {
+    if (usable || !host.profile.isBridge) add(Offer(R.string.new_tab_here, "row-new-tab", G.Plus) {
         if (usable) host.projects.open(fleet, row) else { fleet.show(host); host.openShell() }
     })
     if (usable) {
-        add(Offer(R.string.from_here, "row-from-here") { fleet.newWorkspace(host, row) })
-        if (host.projects.listing.workspaceTasks) add(Offer(R.string.rename_space, "row-rename", run = rename))
+        add(Offer(R.string.from_here, "row-from-here", G.GitBranch) { fleet.newWorkspace(host, row) })
+        if (host.projects.listing.workspaceTasks) add(Offer(R.string.rename_space, "row-rename", G.Pencil, run = rename))
     }
     val pinned = row.terminals.firstOrNull { it in host.sidebar.pins }
     val pinTarget = pinned ?: host.projects.destination(row)?.id
-    if (host.profile.isBridge && pinTarget != null) add(Offer(if (pinned != null) R.string.unpin else R.string.pin, "row-pin") {
+    if (host.profile.isBridge && pinTarget != null) add(Offer(if (pinned != null) R.string.unpin else R.string.pin, "row-pin", if (pinned != null) G.PinOff else G.Pin) {
         if (pinTarget in host.sessions) host.perform(Request.pin(pinTarget, pinned == null))
     })
     // The same command: a folder Moonship made goes, any other stays.
-    if (usable) add(Offer(if (row.deletable) R.string.delete_space else R.string.remove_space, "row-delete", danger = true) {
+    if (usable) add(Offer(if (row.deletable) R.string.delete_space else R.string.remove_space, "row-delete", G.Trash, danger = true) {
         fleet.open(DeleteWorkspace(host, row))
     })
 }
@@ -680,7 +736,8 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
     val since = entry.since.takeIf { says }
     val allow = localNetwork()
     var renaming by remember { mutableStateOf(false) }
-    val offers = if (live) rowOffers(fleet, host, ws) { renaming = true } else emptyList()
+    val mark = row.listRow()
+    val offers = if (live) rowOffers(fleet, host, ws) { renaming = true } + listOffers(host, mark, true) else emptyList()
     val press = {
         if (!live) {
             if (host.needsLogin) fleet.signIn(host) else allow { host.start() }
@@ -698,9 +755,11 @@ private fun TaskLine(fleet: Fleet, host: Computer, row: TaskRow, size: ListSize,
         }
     }
     Line(size, 0, if (says) size.two else size.one, lit, live, "workspace-" + ws.id.ifBlank { ws.folder },
-        told(visibleText(entry.name), one?.made, signal, line, since, clock), offers, press,
+        told(visibleText(entry.name), one?.made, signal, line, since, clock), offers, press, swipe = host.swipe(mark),
         sign = { if (one != null) MakerMark(one.maker, size.mark, ink.muted) else Sign(S.Branch, tint = ink.muted, size = size.mark) }) {
         Words(visibleText(entry.name), 0, one != null, signal, line, short(since, clock), says, size)
+        MutedMark(host, mark)
+        if (ws.id.isNotEmpty()) PullMark(host, ws.id) { fleet.open(PullPage(host, ws)) }
     }
     if (renaming) RenameWorkspace(fleet, host, ws) { renaming = false }
 }
@@ -715,13 +774,16 @@ private fun AgentLine(fleet: Fleet, host: Computer, row: AgentRow, size: ListSiz
     val line = agent.line.words()
     val two = agent.says
     Line(size, row.depth, if (two) size.two else size.one, lit, live, "agent-row-${agent.terminal}",
-        told(agent.name, agent.made, agent.signal, line, agent.since, clock), listTabOffers(fleet, host, agent.terminal) { renaming = it },
+        told(agent.name, agent.made, agent.signal, line, agent.since, clock),
+        listTabOffers(fleet, host, agent.terminal) { renaming = it } + (if (row.entry.own) listOffers(host, row.listRow(), false) else emptyList()),
+        swipe = if (row.entry.own) host.swipe(row.listRow()) else null,
         press = {
             if (!live) { if (host.needsLogin) fleet.signIn(host) else allow { host.start() } }
             else { fleet.show(host, agent.terminal); fleet.search = "" }
         },
         sign = { MakerMark(agent.maker, size.mark, ink.muted) }) {
         Words(agent.name, agent.shared, false, agent.signal, line, short(agent.since, clock), two, size)
+        if (row.entry.own) MutedMark(host, row.listRow())
     }
     renaming?.let { RenameTab(it) { renaming = null } }
 }

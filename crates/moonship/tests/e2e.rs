@@ -562,8 +562,10 @@ impl Drop for Moonship {
         for pid in followers(&self.dir) {
             let _ = Command::new("kill").args(["-9", &pid]).status();
         }
+        let trips = trips::read(&[&self.dir], &self.dir);
         let _ = std::fs::remove_dir_all(&self.dir);
         sealed::end(&self.dir);
+        trips::fail_on(&trips);
     }
 }
 
@@ -16354,6 +16356,8 @@ mod consultations;
 mod sealed;
 #[path = "harness/started.rs"]
 mod started;
+#[path = "harness/trips.rs"]
+mod trips;
 mod usage;
 mod versions;
 

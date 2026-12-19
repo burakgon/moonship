@@ -10,7 +10,7 @@
 use super::asks::{self, Asks};
 use super::prompt::{self, Menu};
 use super::transcript::{Transcript, unmarked};
-use super::watch::{BEHIND, CLOSED, Fault, OUT_OF_REACH, Told, Watch};
+use super::watch::{BEHIND, CLOSED, Fault, OUT_OF_REACH, Told, Watch, worked};
 use super::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -472,6 +472,7 @@ impl Follow {
 
     /// Asks the Core what goes on in the Terminal.
     fn hear(&mut self, now: Instant) {
+        let began = Instant::now();
         match self.watch.hear(now) {
             Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE, now),
             Some(Ok(told)) => {
@@ -486,7 +487,7 @@ impl Follow {
             None => return,
         }
         if self.held.is_some() {
-            self.watch.again(now + STEP);
+            self.watch.again(worked(now, began) + STEP);
         }
     }
 
@@ -513,6 +514,7 @@ impl Follow {
         if now < out.at {
             return;
         }
+        let began = Instant::now();
         let (step, until) = (out.step, out.until);
         if step == Step::Lands {
             // Taken once the prompt no longer shows it: empty, the words put
@@ -529,7 +531,7 @@ impl Follow {
                 self.events.push(Event::Unsure(id));
                 self.next_out(now);
             } else {
-                self.out[0].at = now + STEP;
+                self.out[0].at = worked(now, began) + STEP;
             }
             return;
         }
@@ -540,7 +542,7 @@ impl Follow {
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = self.watch.after(now);
+            self.out[0].at = self.watch.after(worked(now, began));
             return;
         };
         let modes = screen.modes();
@@ -548,7 +550,7 @@ impl Follow {
             // Brought back to the front, it draws its prompt and sets its
             // modes again: a moment for that.
             if self.out[0].behind.is_some() && now < self.out[0].until {
-                self.out[0].at = now + STEP;
+                self.out[0].at = worked(now, began) + STEP;
                 return;
             }
             self.fail(ELSEWHERE, now);
@@ -585,9 +587,9 @@ impl Follow {
                 let out = &mut self.out[0];
                 out.step = step;
                 out.until = until;
-                out.at = now + STEP;
+                out.at = worked(now, began) + STEP;
             }
-            Err(Fault::Behind(words)) => self.behind(words, now),
+            Err(Fault::Behind(words)) => self.behind(words, worked(now, began)),
             Err(Fault::Failed(why)) => self.fail(&why, now),
         }
     }

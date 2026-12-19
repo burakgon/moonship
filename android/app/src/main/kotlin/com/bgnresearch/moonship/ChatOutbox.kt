@@ -19,14 +19,18 @@ internal class ChatFile(val name: String, val type: String, val size: Long, val 
 
 /** A message said and not yet taken by the chat: it waits in the app, through
  * a lost connection and a restart of the app, and goes once, with its key. */
-internal class Outgoing(val key: String, val text: String, val files: List<ChatFile>, val now: Boolean) {
+internal class Outgoing(val key: String, val text: String, val files: List<ChatFile>, val now: Boolean,
+    /** Files already on the chat's computer (0.29): a message taken back, or a draft of the window's. */
+    val kept: List<JSONObject> = emptyList()) {
     fun json(): JSONObject = JSONObject().put("key", key).put("text", text).put("now", now)
         .put("files", JSONArray().apply { files.forEach { put(it.json()) } })
+        .put("kept", JSONArray().apply { kept.forEach { put(it) } })
 
     companion object {
         fun of(json: JSONObject) = Outgoing(json.getString("key"), json.optString("text"),
             json.optJSONArray("files")?.let { a -> (0 until a.length()).map { ChatFile.of(a.getJSONObject(it)) } }.orEmpty(),
-            json.optBoolean("now", true))
+            json.optBoolean("now", true),
+            json.optJSONArray("kept")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty())
     }
 }
 
@@ -40,6 +44,10 @@ internal class ChatKeep(context: Context, computer: String, chat: String) {
     var draft: String
         get() = file.getString("draft.$id", "").orEmpty()
         set(value) { file.edit { putString("draft.$id", value) } }
+    /** The words this phone and the chat last agreed the field holds (0.29): what differs from them was typed here since. */
+    var synced: String
+        get() = file.getString("synced.$id", "").orEmpty()
+        set(value) { file.edit { putString("synced.$id", value) } }
 
     var outbox: List<Outgoing>
         get() = try {

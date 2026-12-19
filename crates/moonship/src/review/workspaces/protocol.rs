@@ -348,6 +348,9 @@ fn launch(core: &mut UnixStream, cwd: &str, argv: Vec<String>, env: Vec<String>)
         cwd: cwd.into(),
         env,
     };
+    // A Bridge's channel comes non-blocking: a folder browsed from home
+    // asked nothing on it before.
+    core.set_nonblocking(false).map_err(|_| Issue::Offline)?;
     core.set_read_timeout(Some(Duration::from_secs(5)))
         .map_err(|_| Issue::Offline)?;
     wire::send(core, &request.encode()).map_err(|_| Issue::Check)?;

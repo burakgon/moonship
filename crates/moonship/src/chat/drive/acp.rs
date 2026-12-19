@@ -1092,6 +1092,7 @@ impl Driver for Acp {
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
         self.ready = false;
+        self.booted = None;
         true
     }
 }
