@@ -11,7 +11,7 @@ use super::confirm::Matter;
 use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::question::{Question, Tone, Words};
-use crate::app::talk::takeback::{Ask, From};
+use crate::app::talk::takeback::{Answered, Ask, From};
 use crate::app::talk::{Fill, Quote};
 
 /// How a new chat goes on from the chat it comes from.
@@ -31,7 +31,25 @@ pub(super) struct Taking {
     /// The chat "Continue with Another Agent…" continues, by its computer
     /// and Terminal, while the agent picker is open for it.
     continuing: Option<(Connection, u32)>,
+    /// A copy whose chat's program is asked whether it can begin, to be
+    /// opened once it says so.
+    checking: Option<Checking>,
 }
+
+/// A copy asked about: of the chat of `terminal` on `route`, after `at`,
+/// started as `argv` once its chat's program says it can begin.
+struct Checking {
+    route: Connection,
+    terminal: u32,
+    at: String,
+    argv: Vec<String>,
+    way: Way,
+    since: Instant,
+}
+
+/// How long an answer to whether a copy can begin is waited for: one that
+/// comes later opens nothing, as the person went on meanwhile.
+const CHECKED: Duration = Duration::from_secs(20);
 
 impl Viewer {
     /// What a press under a message of a chat asks.
@@ -257,6 +275,46 @@ impl Viewer {
             Some(Begin::Draft(text)) => argv.extend(["--draft".to_owned(), text]),
             None => {}
         }
+        // The agent's own record is read first, by the chat's program: a
+        // copy it cannot begin opens no tab, and the chat says why.
+        if way != Way::Continue && self.talks.check_fork(&self.connection, terminal, &from.at, way == Way::Side) {
+            self.takeback.checking = Some(Checking { route: self.connection.clone(), terminal, at: from.at, argv, way, since: Instant::now() });
+            return;
+        }
+        self.open_from(view, terminal, argv, way);
+    }
+
+    /// What the answers of the chats' programs asked of the window: a copy
+    /// opens, or its chat says why not; Changes is read again where files
+    /// were taken back, as at a turn's end.
+    pub(super) fn takeback_answered(&mut self, view: View) {
+        for (route, terminal, answered) in self.talks.take_answered() {
+            match answered {
+                Answered::Fork { at, result } => {
+                    let asked = |c: &Checking| c.route.same(&route) && c.terminal == terminal && c.at == at;
+                    let Some(checking) = self.takeback.checking.take_if(|c| asked(c)) else { continue };
+                    match result {
+                        Ok(()) if !route.same(&self.connection) => {}
+                        Ok(()) if checking.since.elapsed() > CHECKED => self.talks.takeback_refused(&route, terminal, "The chat took too long to say whether it can go on from there: ask again."),
+                        Ok(()) => self.open_from(view, terminal, checking.argv, checking.way),
+                        Err(why) => self.talks.takeback_refused(&route, terminal, &why),
+                    }
+                    view.request_frame();
+                }
+                Answered::Files => {
+                    let workspace = self.bar.as_ref().and_then(|bar| bar.workspace_of(terminal)).map(|ws| ws.id.clone());
+                    if let Some(workspace) = workspace.filter(|_| route.same(&self.connection)) {
+                        self.shipping.files_changed(&route, &workspace);
+                        self.tend_shipping(view);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Starts `argv`, a copy of the chat of `terminal`, in its workspace: a
+    /// side question in a Split to its right.
+    fn open_from(&mut self, view: View, terminal: u32, argv: Vec<String>, way: Way) {
         let Some(bar) = &self.bar else { return };
         let (_, start, env) = self.connection.shell(&self.settings);
         if way == Way::Side {

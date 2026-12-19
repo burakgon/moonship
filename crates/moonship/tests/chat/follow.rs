@@ -490,9 +490,24 @@ fn words_given_for_claude_code_while_it_asks_wait_in_its_conversation_with_nothi
     boxed(&ms, &id);
     say(&ms, &id, "status blocked kind=permission", "told", 1);
     let pastes = log(&ms).matches("pasted").count();
-    // A program in a Terminal does not choose whose its words are.
-    let inside = ms.command(&["chat", "give", &id, "--by", "Pull requests", "as someone else"]).env("MOONSHIP_TERMINAL", &id).output().unwrap();
-    assert!(!inside.status.success() && String::from_utf8_lossy(&inside.stderr).contains("--by is not its to choose"), "{inside:?}");
+    // A program in a Terminal does not choose whose its words are, as the
+    // Core tells it is one: with MOONSHIP_TERMINAL taken away too.
+    let out = ms.dir.join("inside");
+    let line = format!(
+        "env -u MOONSHIP_TERMINAL MOONSHIP_RUNTIME_DIR='{dir}/run' MOONSHIP_SETTINGS='{dir}/config/settings' MOONSHIP_RESTORE='{dir}/state/restore' HOME='{dir}/home' TMPDIR='{dir}' '{dir}/moonship' chat give {id} --by 'Pull requests' 'as someone else' > '{out}' 2>&1; echo \"exit $?\" >> '{out}'; exec cat",
+        dir = ms.dir.display(),
+        out = out.display(),
+    );
+    ms.open(&["/bin/sh", "-c", &line]);
+    let end = Instant::now() + Duration::from_secs(20);
+    let inside = loop {
+        match std::fs::read_to_string(&out) {
+            Ok(text) if text.contains("exit") => break text,
+            _ if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(inside.contains("--by is not for them") && !inside.contains("exit 0"), "{inside}");
     let given = ms.ok(&["chat", "give", &id, "--by", "Pull requests", "after your question"]);
     let given = given.trim();
     let item = given.strip_prefix("waiting ").and_then(|rest| rest.split(' ').next()).unwrap_or_else(|| panic!("{given}"));

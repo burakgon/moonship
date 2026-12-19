@@ -81,6 +81,8 @@ pub enum Act {
     Dismiss(String),
     TryAgain(String),
     Show(String),
+    /// Show in Finder, or in the file manager: a folder a clone left.
+    Reveal(String),
     Make,
     OpenFolder,
     Paste,
@@ -106,6 +108,7 @@ impl Act {
             Act::Dismiss(_) => "dismiss".into(),
             Act::TryAgain(_) => "try-again".into(),
             Act::Show(_) => "show-project".into(),
+            Act::Reveal(_) => "reveal".into(),
             Act::Make => "make".into(),
             Act::OpenFolder => "open-folder".into(),
             Act::Paste => "paste".into(),
@@ -128,6 +131,8 @@ pub enum Outcome {
     Start(Rect),
     /// Open Folder… on the computer of the tab in front.
     OpenFolder,
+    /// A folder of this computer in Finder, or in the file manager.
+    Reveal(String),
 }
 
 /// How a button looks.
@@ -1043,17 +1048,32 @@ impl ProjectsPage {
                 form.words(&said, Ink::Blocked, Style::Message, 5);
                 let y = form.y;
                 let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain, form.x, y);
-                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, again.x + again.width + form.px(8.), y);
+                let x = self.reveal_button(form, clone, again.x + again.width + form.px(8.), y);
+                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, x, y);
                 form.y += form.px(CONTROL + 6.);
             }
             _ => {
-                form.words("Stopped. Nothing of it was kept.", Ink::Tertiary, Style::Message, 1);
+                let said = if clone.left && !clone.said.is_empty() { clone.said.as_str() } else { "Stopped. Nothing of it was kept." };
+                form.words(said, Ink::Tertiary, Style::Message, 3);
                 let y = form.y;
-                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, form.x, y);
+                let x = self.reveal_button(form, clone, form.x, y);
+                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, x, y);
                 form.y += form.px(CONTROL + 6.);
             }
         }
         form.y += form.px(10.);
+    }
+
+    /// Show in Finder, or in the file manager, for the folder a clone left
+    /// on this computer, at `x`: where the next button goes.
+    fn reveal_button(&self, form: &mut Form, clone: &super::Cloning, x: i32, y: i32) -> i32 {
+        let here = self.section().is_some_and(|section| !section.connection.remote());
+        if !clone.left || !here {
+            return x;
+        }
+        let label = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+        let reveal = form.button(Spot::Act(Act::Reveal(clone.folder.clone())), label, Look::Plain, x, y);
+        reveal.x + reveal.width + form.px(8.)
     }
 
     fn cleanup_parts(&self, section: &Section, of: Option<&str>, form: &mut Form) {
@@ -1399,6 +1419,7 @@ impl ProjectsPage {
             }
             Act::Make => self.make_now(waker),
             Act::OpenFolder => return Outcome::OpenFolder,
+            Act::Reveal(folder) => return Outcome::Reveal(folder),
             Act::Paste => {
                 if let Some(paste) = self.adding.paste.take() {
                     self.fields.insert(Control::Address, TextField::new(paste, false));

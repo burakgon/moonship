@@ -928,7 +928,7 @@ impl Viewer {
     }
 
     /// Shows a folder or a file where the system shows files.
-    fn reveal(&mut self, path: &str) {
+    pub(super) fn reveal(&mut self, path: &str) {
         let path = PathBuf::from(path);
         if self.control {
             self.opened = Some(path);

@@ -172,7 +172,12 @@ impl Talk {
         }
         self.remove(&back.gone);
         let first = super::super::show::sentence(back.message.str("text").unwrap_or_default());
-        let quoted = if first.is_empty() { "your message".to_owned() } else { format!("“{}”", first.chars().take(60).collect::<String>()) };
+        // Cut as the question cuts it: "…" where it was, no space before.
+        let quoted = match first.char_indices().nth(60) {
+            _ if first.is_empty() => "your message".to_owned(),
+            Some((cut, _)) => format!("“{}…”", first[..cut].trim_end()),
+            None => format!("“{first}”"),
+        };
         let mut text = format!("Went back to before {quoted}.");
         match &files {
             Some(files) if files.stayed.is_empty() => text.push_str(" The files were taken back too."),
@@ -307,8 +312,13 @@ impl Talk {
         } else {
             format!("This turn could not be recorded, so it cannot be taken back: {why}{stop}")
         };
-        // In its own turn, also where the next one runs by now.
-        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text));
+        // In its own turn, also where the next one runs by now; why its
+        // beginning was not, for the question before going back (0.29).
+        let mut note = J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text);
+        if !end {
+            note.set("why", format!("{why}{stop}"));
+        }
+        self.put(note);
     }
 
     /// Says once that this conversation's turns cannot be taken back with
@@ -430,7 +440,14 @@ pub struct Copied {
     pub items: Vec<J>,
     /// The turn it ends with.
     pub turn: String,
+    /// The key of the message that begins the turn after it.
     pub next: Option<String>,
+    /// The id of the item that begins the turn after it, a message that
+    /// went or a turn: a message typed in the agent's Terminal has no key.
+    pub after: Option<String>,
+    /// Every conversation of the agent's the journal named, in the order
+    /// it named them: the chat's, and each a going back copied.
+    pub sessions: Vec<String>,
 }
 
 /// The items of conversation `chat` of this computer up to the end of the
@@ -440,7 +457,13 @@ pub struct Copied {
 pub fn up_to(chat: &str, at: &str) -> Result<Copied, String> {
     let path = journal::path(chat).filter(|p| p.is_file()).or_else(|| theirs(chat)).ok_or("That conversation is not kept on this computer.")?;
     let bytes = std::fs::read(&path).map_err(|e| format!("That conversation could not be read ({e})."))?;
+    copied(&bytes, at)
+}
+
+/// As `up_to`, from the journal's bytes.
+pub(crate) fn copied(bytes: &[u8], at: &str) -> Result<Copied, String> {
     let mut head: Option<J> = None;
+    let mut sessions: Vec<String> = Vec::new();
     let mut items: Vec<J> = Vec::new();
     let mut places: HashMap<String, usize> = HashMap::new();
     let mut gone: std::collections::HashSet<String> = std::collections::HashSet::new();
@@ -460,14 +483,18 @@ pub fn up_to(chat: &str, at: &str) -> Result<Copied, String> {
                     }
                 }
             }
-            (None, _) => match &mut head {
-                None => head = Some(value),
-                Some(head) => {
-                    for (key, member) in value.members() {
-                        head.set(key, member.clone());
+            (None, _) => {
+                let named = [value.str("session"), value.get("fork").and_then(|fork| fork.str("from"))];
+                sessions.extend(named.into_iter().flatten().filter(|s| !s.is_empty()).map(str::to_owned));
+                match &mut head {
+                    None => head = Some(value),
+                    Some(head) => {
+                        for (key, member) in value.members() {
+                            head.set(key, member.clone());
+                        }
                     }
                 }
-            },
+            }
             _ => {}
         }
     }
@@ -484,6 +511,7 @@ pub fn up_to(chat: &str, at: &str) -> Result<Copied, String> {
     // The next turn begins with a message of its own, or with the agent.
     let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || (i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str())));
     let next_key = after.filter(|i| i.str("kind") == Some("user")).and_then(|i| i.str("key")).map(str::to_owned);
+    let after_id = after.and_then(|i| i.str("id")).map(str::to_owned);
     let next = after.and_then(|i| i.num("at")).unwrap_or(f64::MAX);
     let earlier: std::collections::HashSet<String> = items.iter().filter(|i| i.str("kind") == Some("turn") && i.num("at").is_some_and(|a| a <= turn_at)).filter_map(|i| i.str("id").map(str::to_owned)).collect();
     let kept = items
@@ -494,7 +522,7 @@ pub fn up_to(chat: &str, at: &str) -> Result<Copied, String> {
         })
         .filter(|i| !(i.str("kind") == Some("user") && matches!(i.str("state"), Some("waiting" | "failed" | "sending"))))
         .collect();
-    Ok(Copied { head, items: kept, turn, next: next_key })
+    Ok(Copied { head, items: kept, turn, next: next_key, after: after_id, sessions })
 }
 
 /// Where a program in a Terminal keeps conversation `chat`: the user's own

@@ -4,10 +4,7 @@ use super::*;
 use crate::launch::Tab;
 
 impl Core {
-    pub(super) fn agent_tab(&mut self, client: RawFd, tab: Tab) -> Result<u32, String> {
-        if sys::peer_pid(client).is_none_or(|p| self.owner_of(p as Pid).is_some()) {
-            return Err("Open a new agent tab from a Moonship window.".into());
-        }
+    pub(super) fn agent_tab(&mut self, tab: Tab) -> Result<u32, String> {
         if let Some(id) = self.layout.launches.lookup(&tab)? {
             return self.live(id).then_some(id).ok_or_else(|| {
                 "The original tab has closed. Open a new tab to start again.".into()

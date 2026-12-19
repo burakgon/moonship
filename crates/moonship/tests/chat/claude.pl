@@ -463,6 +463,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $gone = 1;
             system('stty', 'icanon', 'echo') if -t STDIN;
             print "\e[?2004l\e[r\e[2J\e[H", "Claude Code is suspended. Run `fg` to bring it back\n";
+            logged('stopping');
             kill 'TSTP', -getpgrp();
             next;
         }
