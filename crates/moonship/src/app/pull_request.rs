@@ -2,6 +2,13 @@
 //! goes. The computer proposes the words from the commits. What the user has
 //! written is never replaced, and closed without opening anything it is
 //! there again the next time.
+//!
+//! 0.31 (drawing `10d-pulls.html` 3): Title and Description are named, the
+//! agent writes both from a button in words, Into offers the open pull
+//! requests to stack on, Reviewers, Labels and Issue are chosen from what
+//! GitHub says, what goes in folds as "3 commits, 4 files", and a branch not
+//! on GitHub yet is pushed first. Read from T3 Code's
+//! `CreatePullRequestDialog.tsx` and GitHub's own form.
 use super::{
     card::{self, Paint, tint},
     connection::Connection,
@@ -17,7 +24,8 @@ use super::{
     theme::Theme,
     writer::{self, Button, Kind, Writer, Writing, Written},
 };
-use crate::projects::{CHANGED, CHECK, UNSURE};
+use crate::chat::js::J;
+use crate::projects::{CHANGED, CHECK, UNPUSHED, UNSURE};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::{
     fmt::Write as _,
@@ -41,13 +49,43 @@ pub struct Draft {
     draft: bool,
 }
 
-/// What the computer proposes, with the key that says yes to it.
+/// What the computer proposes, with the key that says yes to it, and what
+/// goes in: the commits and the files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Offer {
     key: String,
     way: Way,
     title: String,
     body: String,
+    commits: Vec<(String, String)>,
+    files: Vec<(String, u64, u64)>,
+}
+
+/// An open pull request of the project, to stack this one on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stack {
+    pub number: u64,
+    pub branch: String,
+    pub title: String,
+}
+
+/// What GitHub offers to choose for the form (0.31).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Choices {
+    reviewers: Vec<String>,
+    labels: Vec<(String, [u8; 3])>,
+    issues: Vec<(u64, String)>,
+}
+
+fn choices_of(text: &str) -> Option<Choices> {
+    let j = J::parse(text)?;
+    let hex = |h: &str| -> [u8; 3] { std::array::from_fn(|i| h.get(i * 2..i * 2 + 2).and_then(|b| u8::from_str_radix(b, 16).ok()).unwrap_or(0x88)) };
+    Some(Choices {
+        // Logins as GitHub makes them, the only ones the form may ask for.
+        reviewers: j.arr("reviewers").iter().filter_map(J::as_str).filter(|l| (1..=39).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).map(str::to_owned).take(100).collect(),
+        labels: j.arr("labels").iter().filter_map(|l| Some((visible(l.str("name")?), hex(l.str("color").unwrap_or_default())))).take(100).collect(),
+        issues: j.arr("issues").iter().filter_map(|i| Some((i.num("number").filter(|n| *n >= 1. && *n < 1e10)? as u64, visible(i.str("title").unwrap_or_default())))).take(50).collect(),
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,18 +102,29 @@ enum Part {
     Body,
     Draft,
     Open,
-    /// The agent's button in the title's corner.
+    /// The agent's button, "Write both with …".
     Write,
+    Into,
+    Reviewers,
+    Labels,
+    Issue,
+    /// "3 commits, 4 files", folded or not.
+    Fold,
 }
 
 pub enum Outcome {
     Stay,
     Close,
+    /// A menu under a chip: each item its title, whether it is ticked, and
+    /// the word `pick` takes; a word of "none" is a heading, None a rule.
+    Menu(Rect, Vec<Option<(String, bool, String)>>),
 }
 
 struct Job {
     /// It opens the pull request, and does not only read.
     opens: bool,
+    /// It pushes the branch first.
+    pushes: bool,
     since: Instant,
     answer: mpsc::Receiver<Answer>,
 }
@@ -102,6 +151,22 @@ pub struct PullRequest {
     /// window finds it, and while it writes.
     pub writer: Option<Writer>,
     writing: Option<Writing>,
+    /// The project's open pull requests, as the window's list has them.
+    pub stacks: Vec<Stack>,
+    /// The pull request this one is stacked on, by its number.
+    into: Option<u64>,
+    reviewers: Vec<String>,
+    labels: Vec<String>,
+    issue: Option<u64>,
+    /// The issue was chosen by the person, not found in the branch's name.
+    chose_issue: bool,
+    choices: Option<Result<Choices, String>>,
+    asking: Option<mpsc::Receiver<Result<String, String>>>,
+    commits: Vec<(String, String)>,
+    files: Vec<(String, u64, u64)>,
+    unfolded: bool,
+    /// The branch is not on GitHub yet: the button pushes it first.
+    unpushed: bool,
 }
 
 const PAD: f64 = 18.;
@@ -119,15 +184,25 @@ const LOST: &str = "The connection broke off. Nothing is sent twice: try again."
 
 struct Form {
     card: Rect,
+    /// The captions "Title" and "Description".
+    named: (Rect, Rect),
     title: Rect,
     rule: i32,
     body: Rect,
     repo: Rect,
     base: Rect,
     draft: Rect,
+    /// "Stacked on #126: it merges after it."
+    stacked: Option<Rect>,
+    reviewers: Rect,
+    labels: Rect,
+    issue: Rect,
+    fold: Option<Rect>,
+    /// The lines of what goes in, unfolded.
+    going: Vec<Rect>,
     open: Rect,
     note: Option<Rect>,
-    /// The agent's button, and the room of the title's text beside it.
+    /// The agent's button, "Write both with …".
     write: Option<Rect>,
     words: Rect,
 }
@@ -144,6 +219,11 @@ fn parse(body: &str) -> Option<Answer> {
         title: text(&root, "title")?,
         // It can have lines of its own, so it is taken as it is.
         body: root.get("body")?.as_str()?.to_owned(),
+        // What goes in (0.31): none from an older computer.
+        commits: J::parse(body).map(|j| j.arr("commits").iter().filter_map(|c| Some((visible(c.str("short")?), visible(c.str("title").unwrap_or_default())))).take(50).collect()).unwrap_or_default(),
+        files: J::parse(body)
+            .map(|j| j.arr("files").iter().filter_map(|f| Some((visible(f.str("path")?), f.num("added").filter(|n| *n >= 0.).unwrap_or(0.) as u64, f.num("removed").filter(|n| *n >= 0.).unwrap_or(0.) as u64))).take(500).collect())
+            .unwrap_or_default(),
     }))
 }
 
@@ -161,9 +241,11 @@ fn ask(connection: &Connection, args: &[&str]) -> Answer {
 /// asked for once more, and it must still go the same way. Nothing else is
 /// ever tried twice. Where no answer comes it may be open all the same, and
 /// the form tells.
-fn open(connection: &Connection, id: &str, key: Option<String>, way: &Way, [mode, title, body]: [&str; 3]) -> Answer {
+fn open(connection: &Connection, id: &str, key: Option<String>, way: &Way, [mode, title, body]: [&str; 3], options: &[String]) -> Answer {
     let confirm = |key: &str| {
-        let answer = ask(connection, &["pr", id, key, mode, title, body]);
+        let mut args = vec!["pr", id, key, mode, title, body];
+        args.extend(options.iter().map(String::as_str));
+        let answer = ask(connection, &args);
         let why = match &answer {
             Answer::Failed(reason) if reason == UNSURE => SILENT,
             Answer::Failed(reason) if reason == CHECK => LOST,
@@ -182,10 +264,25 @@ fn open(connection: &Connection, id: &str, key: Option<String>, way: &Way, [mode
         }
     }
     match ask(connection, &["pr", id]) {
-        Answer::Offer(offer) if offer.way == *way => confirm(&offer.key),
+        // A form never had (the branch was pushed just now) takes the way
+        // the computer gives.
+        Answer::Offer(offer) if offer.way == *way || way.base.is_empty() => confirm(&offer.key),
         Answer::Offer(_) => Answer::Failed(CHANGED.into()),
         answer => answer,
     }
+}
+
+/// Pushes the branch as Changes would where nothing needs asking: a push
+/// that would take another's place, or runs the repository's own
+/// programs, is left to Changes, which asks first.
+fn push(connection: &Connection, id: &str) -> Result<(), String> {
+    let preview = request(connection, &["push", id])?;
+    let j = J::parse(&preview).ok_or("Update Moonship on this computer to push from here.")?;
+    if j.flag("replaces") || j.flag("hooks") {
+        return Err("This push needs a question first: push it from Changes.".into());
+    }
+    let key = j.str("key").filter(|k| !k.is_empty()).ok_or("Update Moonship on this computer to push from here.")?;
+    request(connection, &["push", id, key]).map(drop)
 }
 
 impl PullRequest {
@@ -210,9 +307,192 @@ impl PullRequest {
             held: None,
             writer: None,
             writing: None,
+            stacks: Vec::new(),
+            into: None,
+            reviewers: Vec::new(),
+            labels: Vec::new(),
+            issue: None,
+            chose_issue: false,
+            choices: None,
+            asking: None,
+            commits: Vec::new(),
+            files: Vec::new(),
+            unfolded: false,
+            unpushed: false,
         };
         card.start(view, false);
+        card.ask_choices(view);
         card
+    }
+
+    /// Asks GitHub, through the computer, who may review, its labels and
+    /// its open issues.
+    fn ask_choices(&mut self, view: View) {
+        let (tx, rx) = mpsc::channel();
+        let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
+        let asked = std::thread::Builder::new().name("pull-request-choices".into()).spawn(move || {
+            let told = request(&connection, &["pr-choices", &id]).map_err(|why| if why == crate::projects::UNKNOWN { OLDER.to_owned() } else { why });
+            if tx.send(told).is_ok() {
+                waker.wake();
+            }
+        });
+        if asked.is_ok() {
+            self.asking = Some(rx);
+        }
+    }
+
+    /// Takes the choices where they came; the issue a branch's name gives.
+    fn take_choices(&mut self) {
+        let Some(told) = self.asking.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.asking = None;
+        let choices = told.and_then(|text| choices_of(&text).ok_or_else(|| OLDER.to_owned()));
+        if let Ok(choices) = &choices
+            && self.issue.is_none()
+            && !self.chose_issue
+        {
+            // ms/41-tile-cache, issue-41, fix/41: a number of the name that
+            // is an open issue.
+            let named = self.way.branch.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse::<u64>().ok()).find(|n| choices.issues.iter().any(|(number, _)| number == n));
+            if let Some(number) = named {
+                self.issue = Some(number);
+                self.close_line();
+            }
+        }
+        self.choices = Some(choices);
+    }
+
+    /// The description ends with "Closes #N" for the chosen issue, and
+    /// with no other such line.
+    fn close_line(&mut self) {
+        let lines: Vec<&str> = self.body.field.value.lines().filter(|line| !is_close_line(line)).collect();
+        let mut text = lines.join("\n").trim_end().to_owned();
+        if let Some(number) = self.issue {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(&format!("Closes #{number}"));
+        }
+        if text != self.body.field.value {
+            let written = self.written.1;
+            self.body = Editor::body(text);
+            self.body.field.set_cursor(0, false);
+            self.written.1 = written;
+        }
+    }
+
+    /// The `pr` options of what was chosen.
+    fn options(&self) -> Vec<String> {
+        let mut options = Vec::new();
+        if let Some(stack) = self.into.and_then(|n| self.stacks.iter().find(|s| s.number == n)) {
+            options.extend(["--base".to_owned(), stack.branch.clone()]);
+        }
+        for reviewer in &self.reviewers {
+            options.extend(["--reviewer".to_owned(), reviewer.clone()]);
+        }
+        for label in &self.labels {
+            options.extend(["--label".to_owned(), label.clone()]);
+        }
+        options
+    }
+
+    /// What a menu of the form picked.
+    pub fn pick(&mut self, word: &str) {
+        let toggle = |list: &mut Vec<String>, value: &str| {
+            if let Some(at) = list.iter().position(|v| v == value) {
+                list.remove(at);
+            } else if list.len() < 20 {
+                list.push(value.to_owned());
+            }
+        };
+        if let Some(value) = word.strip_prefix("into:") {
+            self.into = value.parse().ok().filter(|n| self.stacks.iter().any(|s| s.number == *n));
+        } else if let Some(value) = word.strip_prefix("reviewer:") {
+            toggle(&mut self.reviewers, value);
+        } else if let Some(value) = word.strip_prefix("label:") {
+            toggle(&mut self.labels, value);
+        } else if let Some(value) = word.strip_prefix("issue:") {
+            self.issue = value.parse().ok();
+            self.chose_issue = true;
+            self.close_line();
+        }
+    }
+
+    /// The menu of a chip.
+    fn menu(&self, part: Part) -> Vec<Option<(String, bool, String)>> {
+        let mut items = Vec::new();
+        let failed = |items: &mut Vec<Option<(String, bool, String)>>| match &self.choices {
+            None => items.push(Some(("Reading from GitHub…".to_owned(), false, "none".to_owned()))),
+            Some(Err(why)) => items.push(Some((why.clone(), false, "none".to_owned()))),
+            Some(Ok(_)) => {}
+        };
+        let choices = self.choices.as_ref().and_then(|c| c.as_ref().ok());
+        match part {
+            Part::Into => {
+                items.push(Some((format!("{} (the default)", visible(&self.way.base)), self.into.is_none(), "into:".to_owned())));
+                let stacks: Vec<&Stack> = self.stacks.iter().filter(|s| s.branch != self.way.branch).collect();
+                if !stacks.is_empty() {
+                    items.push(None);
+                    items.push(Some(("Stack on a pull request".to_owned(), false, "none".to_owned())));
+                    for stack in stacks {
+                        items.push(Some((format!("#{} {} · {}", stack.number, stack.title, stack.branch), self.into == Some(stack.number), format!("into:{}", stack.number))));
+                    }
+                }
+            }
+            Part::Reviewers => {
+                failed(&mut items);
+                for login in choices.map_or(&[][..], |c| c.reviewers.as_slice()) {
+                    items.push(Some((login.clone(), self.reviewers.contains(login), format!("reviewer:{login}"))));
+                }
+                if choices.is_some_and(|c| c.reviewers.is_empty()) {
+                    items.push(Some(("Nobody else can review here".to_owned(), false, "none".to_owned())));
+                }
+            }
+            Part::Labels => {
+                failed(&mut items);
+                for (name, _) in choices.map_or(&[][..], |c| c.labels.as_slice()) {
+                    items.push(Some((name.clone(), self.labels.contains(name), format!("label:{name}"))));
+                }
+                if choices.is_some_and(|c| c.labels.is_empty()) {
+                    items.push(Some(("This repository has no labels".to_owned(), false, "none".to_owned())));
+                }
+            }
+            Part::Issue => {
+                failed(&mut items);
+                items.push(Some(("None".to_owned(), self.issue.is_none(), "issue:".to_owned())));
+                for (number, title) in choices.map_or(&[][..], |c| c.issues.as_slice()) {
+                    items.push(Some((format!("#{number} {title}"), self.issue == Some(*number), format!("issue:{number}"))));
+                }
+            }
+            _ => {}
+        }
+        items
+    }
+
+    /// What the chips say.
+    fn chip_words(&self, part: Part) -> String {
+        let listed = |list: &[String], none: &str| match list {
+            [] => none.to_owned(),
+            [one] => one.clone(),
+            [one, rest @ ..] => format!("{one} +{}", rest.len()),
+        };
+        match part {
+            Part::Reviewers => format!("Reviewers: {}", listed(&self.reviewers, "none")),
+            Part::Labels => format!("Labels: {}", listed(&self.labels, "none")),
+            Part::Issue => self.issue.map_or_else(|| "Issue: none".to_owned(), |n| format!("Closes #{n}")),
+            _ => String::new(),
+        }
+    }
+
+    fn going_words(&self) -> String {
+        let (c, f) = (self.commits.len(), self.files.len());
+        format!("{c} commit{}, {f} file{}", if c == 1 { "" } else { "s" }, if f == 1 { "" } else { "s" })
+    }
+
+    /// The lines of what goes in, unfolded: its commits, then its files.
+    fn going_lines(&self) -> Vec<(String, String, bool)> {
+        let mut lines: Vec<(String, String, bool)> = self.commits.iter().map(|(short, title)| (short.clone(), title.clone(), false)).collect();
+        lines.extend(self.files.iter().map(|(path, added, removed)| (path.clone(), format!("+{added} −{removed}"), true)));
+        lines
     }
 
     /// What is worth keeping of it, if anything is.
@@ -235,9 +515,19 @@ impl PullRequest {
         let (connection, id, key, way) = (self.connection.clone(), self.id.clone(), self.key.clone(), self.way.clone());
         let (title, body) = (self.title.field.value.trim().to_owned(), self.body.field.value.trim_end().to_owned());
         let mode = if self.draft { "draft" } else { "ready" };
+        let options = self.options();
+        let pushes = opens && self.unpushed;
         let waker = view.waker();
         let work = move || {
-            let answer = if opens { open(&connection, &id, key, &way, [mode, &title, &body]) } else { ask(&connection, &["pr", &id]) };
+            let pushed = if pushes { push(&connection, &id) } else { Ok(()) };
+            let answer = match pushed {
+                Err(why) => Answer::Failed(why),
+                // Pushed, with no title written: the form the computer
+                // gives now, its words filled in where nobody wrote.
+                Ok(()) if opens && title.is_empty() => ask(&connection, &["pr", &id]),
+                Ok(()) if opens => open(&connection, &id, key, &way, [mode, &title, &body], &options),
+                Ok(()) => ask(&connection, &["pr", &id]),
+            };
             if tx.send(answer).is_ok() {
                 waker.wake();
             }
@@ -245,7 +535,7 @@ impl PullRequest {
         view.waker().wake_after(PATIENCE + Duration::from_millis(2));
         self.says = None;
         match std::thread::Builder::new().name("pull-request".into()).spawn(work) {
-            Ok(_) => self.job = Some(Job { opens, since: Instant::now(), answer }),
+            Ok(_) => self.job = Some(Job { opens, pushes, since: Instant::now(), answer }),
             Err(_) => self.says = Some("This computer has no room for another task right now.".into()),
         }
     }
@@ -297,6 +587,7 @@ impl PullRequest {
                 self.body = Editor::body(body);
                 self.body.field.set_cursor(0, false);
                 self.written = (true, true);
+                self.close_line();
                 self.focus = Part::Title;
             }
             Ok(Written::Message(_)) => {}
@@ -307,6 +598,10 @@ impl PullRequest {
     /// Takes what the computer answered. The pull request, once it is open.
     pub fn wake(&mut self, view: View) -> Option<Result<Pull, String>> {
         self.take_written(view);
+        if self.asking.is_some() {
+            self.take_choices();
+            view.request_frame();
+        }
         let job = self.job.as_ref()?;
         let answer = match job.answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => {
@@ -328,6 +623,7 @@ impl PullRequest {
             Answer::Open(pull) => return Some(Ok(pull)),
             Answer::Offer(offer) => {
                 (self.key, self.way) = (Some(offer.key), offer.way);
+                (self.commits, self.files, self.unpushed) = (offer.commits, offer.files, false);
                 // Only what nobody has touched is filled in.
                 if !self.written.0 {
                     self.title = Editor::title(offer.title);
@@ -335,7 +631,13 @@ impl PullRequest {
                 if !self.written.1 {
                     self.body = Editor::body(offer.body);
                     self.body.field.set_cursor(0, false);
+                    self.close_line();
                 }
+            }
+            // Not on GitHub yet: the button pushes it first.
+            Answer::Failed(reason) if reason == UNPUSHED && !opens => {
+                self.key = None;
+                self.unpushed = true;
             }
             Answer::Failed(reason) => {
                 self.key = None;
@@ -354,14 +656,26 @@ impl PullRequest {
     /// something, or could not be had and is asked for again.
     fn ready(&self) -> bool {
         let said = !self.title.field.value.trim().is_empty();
-        !self.lost() && self.job.is_none() && (said || self.key.is_none())
+        !self.lost() && self.job.is_none() && (said || self.key.is_none() || self.unpushed)
     }
 
     fn label(&self) -> &'static str {
+        let pushes = self.job.as_ref().is_some_and(|job| job.pushes);
         match (self.opening(), self.key.is_none() && self.says.is_some() && self.title.field.value.trim().is_empty()) {
+            (true, _) if pushes => "Pushing…",
             (true, _) => "Opening…",
+            _ if self.unpushed => "Push and open pull request",
             (_, true) => "Try again",
             _ => "Open pull request",
+        }
+    }
+
+    /// The agent's button's words.
+    fn write_words(&self) -> String {
+        match (&self.writing, &self.writer) {
+            (Some(_), _) => "Stop writing".to_owned(),
+            (None, Some(writer)) => format!("Write both with {}", writer.title),
+            (None, None) => String::new(),
         }
     }
 
@@ -387,13 +701,13 @@ impl PullRequest {
         let px = |n: f64| (n * scale).round() as i32;
         let wide = picker::place(size, scale, px(100.)).width - 2 * px(PAD);
         let repo = px(7. + 18. + 7. + Style::Tab.wide(&visible(&self.way.repo)) + 11.);
-        let base = px(10. + 14. + 7. + Style::Tab.wide(&self.into()) + 11.);
+        let base = px(10. + 14. + 7. + Style::Tab.wide(&self.into()) + 8. + 12. + 8. + 4.);
         let draft = px(10. + Style::Tab.wide("Draft") + 8. + super::theme::scale::SWITCH.0 + 8.);
-        let open = px(13. + 14. + 8. + Style::Heading.wide("Open pull request") + 8. + Style::Heading.wide(key()) + 14.);
+        let label = self.label();
+        let open = px(13. + 14. + 8. + Style::Heading.wide(label) + 8. + Style::Heading.wide(key()) + 14.);
         let gap = px(GAP);
-        // Where the card is too narrow the button has a row of its own, and
-        // the longest name gives way.
-        let two = repo + base + draft + 3 * gap + open > wide;
+        // The button has a row of its own (0.31); where the card is too
+        // narrow for the chips the longest name gives way.
         let mut widths = [repo, base, draft];
         while widths.iter().sum::<i32>() + 2 * gap > wide {
             let Some(longest) = widths[..2].iter_mut().max().filter(|width| **width > px(48.)) else { break };
@@ -401,38 +715,104 @@ impl PullRequest {
         }
         let note = if self.note().is_some() { px(26.) } else { 0 };
         let most = size.1 as i32 - 2 * px(8.);
-        let foot = px(10. + HIGH) + if two { px(CHIP) + gap } else { 0 } + note + px(PAD);
-        let around = px(PAD) + px(8.) + px(1.).max(1) + px(10.);
+        // The fields' names, but in a window too low for them.
+        let caption = if most >= px(300.) { px(24.) } else { 0 };
+        // What the 0.31 rows take: the stack's line, the pickers, and what
+        // goes in, folded or open; in a low window they give way, the
+        // lines first.
+        let stacked = if self.into.is_some() { px(22.) } else { 0 };
+        let pickers = px(CHIP) + gap;
+        let going = self.going_lines();
+        let fold = if going.is_empty() { 0 } else { px(26.) };
+        let shown = if self.unfolded { going.len().min(8) } else { 0 };
+        // The chips' row, then the 0.31 rows, then the button's own row.
+        let foot_base = px(10.) + px(CHIP) + gap + px(HIGH) + note + px(PAD);
+        let around = px(PAD) + caption + px(8.) + px(1.).max(1) + px(10.) + caption;
+        let least_title = px(4. + 22.);
+        let spare = most - around - foot_base - least_title - px(LEAST);
+        let (pickers, fold, shown) = if spare >= stacked + pickers + fold + px(20.) * shown as i32 {
+            (pickers, fold, shown)
+        } else if spare >= stacked + pickers + fold {
+            (pickers, fold, 0)
+        } else if spare >= stacked + pickers {
+            (pickers, 0, 0)
+        } else {
+            (0, 0, 0)
+        };
+        // The stack's line last: the Into chip names it too.
+        let stacked = if spare >= stacked { stacked } else { 0 };
+        let foot = foot_base + stacked + pickers + fold + px(20.) * shown as i32;
         // A title of several lines gives way to what is under it.
-        let title = self.title.height(wide, scale).min(px(4. + 3. * 22.)).min((most - foot - around - px(LEAST)).max(px(4. + 22.)));
+        let title = self.title.height(wide, scale).min(px(4. + 3. * 22.)).min((most - foot - around - px(LEAST)).max(least_title));
         let room = (most - around - title - foot).max(px(LEAST));
         let body = self.body.height(wide, scale).max(px(BODY)).min((size.1 as i32 / 2).max(px(BODY))).min(room);
         let card = picker::place(size, scale, around + title + body + foot);
         let x = card.x + px(PAD);
-        let title = Rect { x, y: card.y + px(PAD), width: wide, height: title };
+        let title_named = Rect { x, y: card.y + px(PAD), width: wide, height: caption };
+        // The agent's button in words, at the right of "Title".
+        let write = self.writer.as_ref().map(|_| {
+            let w = (Style::Note.wide(&self.write_words()) * scale).ceil() as i32 + px(36.);
+            // Beside the title itself where the names are left out.
+            let y = if caption > 0 { title_named.y - px(3.) } else { title_named.y };
+            Rect { x: x + wide - w.min(wide / 2), y, width: w.min(wide / 2), height: px(26.) }
+        });
+        let title = Rect { x, y: title_named.y + caption, width: wide, height: title };
+        let words = match write {
+            Some(button) if caption == 0 => Rect { width: button.x - x - px(8.), ..title },
+            _ => title,
+        };
         let rule = title.y + title.height + px(8.);
-        let body = Rect { x, y: rule + px(1.).max(1) + px(10.), width: wide, height: body };
+        let body_named = Rect { x, y: rule + px(1.).max(1) + px(6.), width: wide, height: caption };
+        let body = Rect { x, y: body_named.y + caption, width: wide, height: body };
         let row = body.y + body.height + px(10.);
-        let last = if two { row + px(CHIP) + gap } else { row };
-        let chip = |x: i32, width: i32| Rect { x, y: row + px(1.), width, height: px(CHIP) };
-        let repo = chip(x, widths[0]);
-        let base = chip(repo.x + repo.width + gap, widths[1]);
-        let draft = chip(base.x + base.width + gap, widths[2]);
-        let open = Rect { x: x + (wide - open).max(0), y: last, width: open.min(wide), height: px(HIGH) };
+        let chip = |x: i32, y: i32, width: i32| Rect { x, y: y + px(1.), width, height: px(CHIP) };
+        let repo = chip(x, row, widths[0]);
+        let base = chip(repo.x + repo.width + gap, row, widths[1]);
+        let draft = chip(base.x + base.width + gap, row, widths[2]);
+        let mut y = row + px(CHIP) + gap;
+        let stacked = (stacked > 0).then(|| {
+            let r = Rect { x: x + px(4.), y, width: wide - px(8.), height: px(18.) };
+            y += px(22.);
+            r
+        });
+        let third = (wide - 2 * gap) / 3;
+        let (reviewers, labels, issue) = if pickers > 0 {
+            let r = (chip(x, y, third), chip(x + third + gap, y, third), chip(x + 2 * (third + gap), y, third));
+            y += pickers;
+            r
+        } else {
+            (Rect::default(), Rect::default(), Rect::default())
+        };
+        let fold = (fold > 0).then(|| {
+            let r = Rect { x, y, width: wide, height: px(24.) };
+            y += px(26.);
+            r
+        });
+        let going = (0..shown).map(|n| Rect { x: x + px(22.), y: y + px(20.) * n as i32, width: wide - px(22.), height: px(20.) }).collect();
+        y += px(20.) * shown as i32;
+        let open = Rect { x: x + (wide - open).max(0), y, width: open.min(wide), height: px(HIGH) };
         let note = (note > 0).then(|| Rect { x: x + px(4.), y: open.y + open.height + px(8.), width: wide - px(8.), height: px(18.) });
-        let (words, write) = writer::corner(title, scale, self.button().as_ref());
-        Form { card, title, rule, body, repo, base, draft, open, note, write, words }
+        Form { card, named: (title_named, body_named), title, rule, body, repo, base, draft, stacked, reviewers, labels, issue, fold, going, open, note, write, words }
     }
 
     fn into(&self) -> String {
-        format!("into {}", visible(&self.way.base))
+        match self.into.and_then(|n| self.stacks.iter().find(|s| s.number == n)) {
+            Some(stack) => format!("into {} (#{})", visible(&stack.branch), stack.number),
+            None => format!("into {}", visible(&self.way.base)),
+        }
     }
 
     fn at(&self, form: &Form, x: f64, y: f64) -> Option<Part> {
         if form.write.is_some_and(|rect| rect.contains(x, y)) {
             return Some(Part::Write);
         }
-        let parts = [(Part::Draft, form.draft), (Part::Open, form.open), (Part::Title, form.words), (Part::Body, form.body)];
+        let mut parts = vec![(Part::Draft, form.draft), (Part::Into, form.base), (Part::Open, form.open), (Part::Title, form.words), (Part::Body, form.body)];
+        if form.reviewers.width > 0 {
+            parts.extend([(Part::Reviewers, form.reviewers), (Part::Labels, form.labels), (Part::Issue, form.issue)]);
+        }
+        if let Some(fold) = form.fold {
+            parts.push((Part::Fold, fold));
+        }
         parts.into_iter().find(|(_, rect)| rect.contains(x, y)).map(|(part, _)| part)
     }
 
@@ -441,7 +821,7 @@ impl PullRequest {
         match self.focus {
             Part::Title => Some((&mut self.title, form.words)),
             Part::Body => Some((&mut self.body, form.body)),
-            Part::Draft | Part::Open | Part::Write => None,
+            _ => None,
         }
     }
 
@@ -449,7 +829,7 @@ impl PullRequest {
         match self.focus {
             Part::Title => self.title.select_all(),
             Part::Body => self.body.select_all(),
-            Part::Draft | Part::Open | Part::Write => {}
+            _ => {}
         }
     }
 
@@ -491,7 +871,7 @@ impl PullRequest {
                             Some(_) => Pointer::Link,
                             None => Pointer::Arrow,
                         });
-                        let said = [(form.repo, format!("github.com/{}", self.way.repo)), (form.base, format!("{} into {}", self.way.branch, self.way.base))];
+                        let said = [(form.repo, format!("github.com/{}", self.way.repo)), (form.base, format!("{} into {}: choose another branch, or a pull request to stack on", self.way.branch, self.way.base))];
                         let tip = said.iter().find(|(rect, _)| rect.contains(mouse.x, mouse.y)).map(|(_, says)| says.clone());
                         let writes = (part == Some(Part::Write)).then(|| self.button().map(|button| writer::tip(&button, Kind::Pull, self.why_not_write()))).flatten();
                         view.tool_tip(tip.or(writes).as_deref().or((part == Some(Part::Draft)).then_some("Not ready for a review yet")));
@@ -505,8 +885,10 @@ impl PullRequest {
                     }
                     MouseKind::Up => {
                         let held = self.held.take();
-                        if held == part && let Some(part) = part {
-                            self.press(view, part);
+                        if held == part
+                            && let Some(part) = part
+                        {
+                            return self.press(view, part, &form);
                         }
                     }
                     _ => {}
@@ -517,27 +899,35 @@ impl PullRequest {
         Outcome::Stay
     }
 
-    fn press(&mut self, view: View, part: Part) {
+    fn press(&mut self, view: View, part: Part, form: &Form) -> Outcome {
+        let frozen = self.opening() || self.writing.is_some();
         match part {
             Part::Draft if !self.opening() => {
                 self.draft = !self.draft;
                 self.focus = Part::Draft;
             }
             Part::Open if self.ready() && self.writing.is_none() => {
-                // Without a title there is only the form to ask for again.
-                let opens = !self.title.field.value.trim().is_empty();
+                // Without a title there is only the form to ask for again,
+                // unless the branch is to be pushed first.
+                let opens = !self.title.field.value.trim().is_empty() || self.unpushed;
                 self.start(view, opens);
             }
             Part::Write => self.write_with_agent(view),
+            Part::Into if !frozen => return Outcome::Menu(form.base, self.menu(Part::Into)),
+            Part::Reviewers if !frozen => return Outcome::Menu(form.reviewers, self.menu(Part::Reviewers)),
+            Part::Labels if !frozen => return Outcome::Menu(form.labels, self.menu(Part::Labels)),
+            Part::Issue if !frozen => return Outcome::Menu(form.issue, self.menu(Part::Issue)),
+            Part::Fold => self.unfolded = !self.unfolded,
             _ => {}
         }
+        Outcome::Stay
     }
 
     fn write(&mut self, words: &str) {
         let (editor, written, most) = match self.focus {
             Part::Title => (&mut self.title, &mut self.written.0, "A title holds up to 512 characters."),
             Part::Body => (&mut self.body, &mut self.written.1, "A description holds up to 24 KB."),
-            Part::Draft | Part::Open | Part::Write => return,
+            _ => return,
         };
         let one = words.split(['\n', '\r']).map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
         let fits = editor.insert(if self.focus == Part::Title && words.contains(['\n', '\r']) { &one } else { words });
@@ -549,6 +939,7 @@ impl PullRequest {
         let held = key.modifiers;
         let primary = held & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && held & modifiers::CONTROL != 0;
         let enter = matches!(key.code, 0x24 | 0x4c);
+        let chip = !matches!(self.focus, Part::Title | Part::Body);
         if !key.composing {
             match key.code {
                 // Esc stops the agent first, and closes the card after.
@@ -561,12 +952,19 @@ impl PullRequest {
                 0x35 => return if key.repeat { Outcome::Stay } else { Outcome::Close },
                 _ if enter && primary => {
                     if !key.repeat {
-                        self.press(view, Part::Open);
+                        return self.press(view, Part::Open, form);
                     }
                     return Outcome::Stay;
                 }
                 0x30 => {
-                    let mut order = vec![Part::Title, Part::Body, Part::Draft, Part::Open];
+                    let mut order = vec![Part::Title, Part::Body, Part::Into, Part::Draft];
+                    if form.reviewers.width > 0 {
+                        order.extend([Part::Reviewers, Part::Labels, Part::Issue]);
+                    }
+                    if form.fold.is_some() {
+                        order.push(Part::Fold);
+                    }
+                    order.push(Part::Open);
                     if form.write.is_some() {
                         order.insert(1, Part::Write);
                     }
@@ -583,9 +981,9 @@ impl PullRequest {
                     self.write("\n");
                     return Outcome::Stay;
                 }
-                0x31 | 0x24 | 0x4c if matches!(self.focus, Part::Draft | Part::Open | Part::Write) => {
+                0x31 | 0x24 | 0x4c if chip => {
                     if !key.repeat {
-                        self.press(view, self.focus);
+                        return self.press(view, self.focus, form);
                     }
                     return Outcome::Stay;
                 }
@@ -593,7 +991,7 @@ impl PullRequest {
             }
         }
         // With a chip or the button chosen, typing goes on in the text.
-        if matches!(self.focus, Part::Draft | Part::Open | Part::Write) {
+        if chip {
             return Outcome::Stay;
         }
         if frozen && !(primary && key.base.eq_ignore_ascii_case("c")) {
@@ -622,14 +1020,28 @@ impl PullRequest {
         let mut p = Paint { marks, scale };
         let writes = !self.opening() && self.writing.is_none();
         let by = self.writing.as_ref().map(|writing| format!("{} is writing…", writing.by));
-        let title = self.title.draw_focused(&mut p, form.words, theme, by.as_deref().unwrap_or("Title"), writes && self.focus == Part::Title);
+        // The fields, named.
+        if form.named.0.height > 0 {
+            p.text(form.named.0, "Title", Style::Caption, Align::Start, c.secondary);
+            p.text(form.named.1, "Description", Style::Caption, Align::Start, c.secondary);
+        }
+        let title = self.title.draw_focused(&mut p, form.words, theme, by.as_deref().unwrap_or("What it does, in a line"), writes && self.focus == Part::Title);
         p.fill(Rect { y: form.rule, height: p.px(1.).max(1), ..form.title }, 0., theme.edge());
         let body = self.body.draw_focused(&mut p, form.body, theme, if by.is_some() { "" } else { "What changes, and why" }, writes && self.focus == Part::Body);
-        if let (Some(rect), Some(button)) = (form.write, self.button()) {
+        // "Write both with Claude Code", or Stop while it writes.
+        if let Some(rect) = form.write {
+            let ready = self.why_not_write().is_none() || self.writing.is_some();
+            let lit = self.hover == Some(Part::Write) && ready;
+            if lit {
+                p.fill(rect, super::theme::scale::CONTROL, theme.over());
+            }
             if self.focus == Part::Write {
                 card::ring(&mut p, rect, 6., theme);
             }
-            writer::draw(&mut p, rect, theme, &button, self.why_not_write().is_none(), self.hover == Some(Part::Write), step);
+            let ink = if ready { c.label } else { c.tertiary };
+            let icon = if self.writing.is_some() { Icon::Spinner(step) } else { Icon::Agent };
+            p.sized(Rect { x: rect.x + p.px(8.), width: p.px(14.), ..rect }, icon, 13., if ready { theme.accent() } else { c.tertiary });
+            p.text(Rect { x: rect.x + p.px(28.), width: rect.width - p.px(30.), ..rect }, &self.write_words(), Style::Note, Align::Start, ink);
         }
         // The window's chips: the control's face with its edge.
         let chip = |p: &mut Paint<'_, '_>, r: Rect, lit: bool| {
@@ -648,9 +1060,15 @@ impl PullRequest {
         p.text(tile, &letters, Style::Chip, Align::Center, ink);
         let name = |r: Rect, x: i32, p: &Paint<'_, '_>| Rect { x, width: r.x + r.width - p.px(10.) - x + 1, ..r };
         p.text(name(form.repo, tile.x + side + p.px(7.), &p), &visible(&self.way.repo), Style::Tab, Align::Start, c.label);
-        chip(&mut p, form.base, false);
+        // Into, with its menu.
+        chip(&mut p, form.base, self.hover == Some(Part::Into) && writes);
+        if self.focus == Part::Into {
+            super::look::ring(&mut p, form.base, super::theme::scale::CONTROL, theme);
+        }
         p.sized(Rect { x: form.base.x + p.px(10.), width: p.px(14.), ..form.base }, Icon::Branch, 14., c.secondary);
-        p.text(name(form.base, form.base.x + p.px(31.), &p), &self.into(), Style::Tab, Align::Start, c.label);
+        let into_room = Rect { x: form.base.x + p.px(31.), width: form.base.width - p.px(31. + 28.), ..form.base };
+        p.text(into_room, &super::tasks_page::fit(&self.into(), Style::Tab, into_room.width, scale), Style::Tab, Align::Start, c.label);
+        p.sized(Rect { x: form.base.x + form.base.width - p.px(22.), width: p.px(12.), ..form.base }, Icon::Down, 10., c.secondary);
         chip(&mut p, form.draft, self.hover == Some(Part::Draft) && writes);
         if self.focus == Part::Draft {
             super::look::ring(&mut p, form.draft, super::theme::scale::CONTROL, theme);
@@ -659,7 +1077,44 @@ impl PullRequest {
         // The window's switch.
         let track = super::look::switch_at(form.draft.x + form.draft.width - p.px(8.), form.draft.y + form.draft.height / 2, scale);
         super::look::switch(&mut p, track, self.draft, super::look::State::REST.off(!writes), theme);
-
+        if let (Some(r), Some(n)) = (form.stacked, self.into) {
+            p.text(r, &format!("Stacked on #{n}: it merges after it."), Style::Note, Align::Start, theme.status_label("blocked"));
+        }
+        // Reviewers, Labels and Issue.
+        if form.reviewers.width > 0 {
+            for (part, r) in [(Part::Reviewers, form.reviewers), (Part::Labels, form.labels), (Part::Issue, form.issue)] {
+                let words = super::tasks_page::fit(&self.chip_words(part), Style::Quiet, r.width - p.px(37.), scale);
+                super::look::select(&mut p, r, &words, super::look::State::hover(self.hover == Some(part) && writes).focused(self.focus == part), theme);
+            }
+        }
+        // What goes in, folded or open.
+        if let Some(r) = form.fold {
+            if self.hover == Some(Part::Fold) {
+                p.fill(r, 6., theme.over());
+            }
+            if self.focus == Part::Fold {
+                card::ring(&mut p, r, 6., theme);
+            }
+            p.sized(Rect { x: r.x + p.px(4.), width: p.px(12.), ..r }, if self.unfolded { Icon::Down } else { Icon::Right }, 10., c.secondary);
+            p.text(Rect { x: r.x + p.px(22.), width: r.width - p.px(22.), ..r }, &self.going_words(), Style::Message, Align::Start, c.secondary);
+            let lines = self.going_lines();
+            let more = lines.len().saturating_sub(form.going.len());
+            for (n, (rect, (first, second, file))) in form.going.iter().zip(&lines).enumerate() {
+                if more > 0 && n + 1 == form.going.len() {
+                    p.text(*rect, &format!("and {} more", more + 1), Style::Note, Align::Start, c.tertiary);
+                    break;
+                }
+                let first_w = if *file { rect.width - p.px(90.) } else { p.px(70.) };
+                let shown = super::tasks_page::fit(first, if *file { Style::Message } else { Style::Code }, first_w, scale);
+                p.text(Rect { width: first_w, ..*rect }, &shown, if *file { Style::Message } else { Style::Code }, Align::Start, if *file { c.label } else { c.secondary });
+                if *file {
+                    p.text(Rect { x: rect.x + rect.width - p.px(84.), width: p.px(84.), ..*rect }, second, Style::Note, Align::End, c.tertiary);
+                } else {
+                    let room = rect.width - first_w;
+                    p.text(Rect { x: rect.x + first_w, width: room, ..*rect }, &super::tasks_page::fit(second, Style::Message, room, scale), Style::Message, Align::Start, c.label);
+                }
+            }
+        }
         if self.focus == Part::Open {
             card::ring(&mut p, form.open, 9., theme);
         }
@@ -669,7 +1124,7 @@ impl PullRequest {
         let label = self.label();
         let icon = if self.waits() { Icon::Spinner(step) } else { Icon::PullRequest };
         let width = (Style::Heading.wide(label) * scale).ceil() as i32 + 1;
-        let whole = self.label() == "Open pull request";
+        let whole = matches!(label, "Open pull request" | "Push and open pull request");
         let keys = if whole { (Style::Heading.wide(key()) * scale).ceil() as i32 + 1 + p.px(8.) } else { 0 };
         let x = form.open.x + (form.open.width - p.px(22.) - width - keys) / 2;
         p.sized(Rect { x, width: p.px(14.), ..form.open }, icon, 14., c.card);
@@ -685,7 +1140,7 @@ impl PullRequest {
             _ if !writes => None,
             Part::Title => Some(title),
             Part::Body => Some(body),
-            Part::Draft | Part::Open | Part::Write => None,
+            _ => None,
         }
     }
 
@@ -696,14 +1151,28 @@ impl PullRequest {
         let one = |editor: &Editor| format!("{} text {}", editor.field.describe(), visible(&editor.field.value.replace('\n', "⏎")));
         let _ = writeln!(out, "request card {}{}", form.card, if self.job.is_some() && !self.opening() { " reading" } else { "" });
         let _ = writeln!(out, "request title {}{}{}", form.words, focus(Part::Title), one(&self.title));
-        if let (Some(rect), Some(button)) = (form.write, self.button()) {
-            let state = if button.writing { "writing" } else if self.why_not_write().is_some() { "off" } else { "ready" };
-            let _ = writeln!(out, "request write {rect}{} {state} by {}", focus(Part::Write), button.by);
+        if let Some(rect) = form.write {
+            let state = if self.writing.is_some() { "writing" } else if self.why_not_write().is_some() { "off" } else { "ready" };
+            let _ = writeln!(out, "request write {rect}{} {state} {}", focus(Part::Write), self.write_words());
         }
         let _ = writeln!(out, "request body {}{}{}", form.body, focus(Part::Body), one(&self.body));
         let _ = writeln!(out, "request repo {} {}", form.repo, visible(&self.way.repo));
         let _ = writeln!(out, "request base {} {}", form.base, self.into());
         let _ = writeln!(out, "request draft {}{} {}", form.draft, focus(Part::Draft), if self.draft { "on" } else { "off" });
+        if let (Some(r), Some(n)) = (form.stacked, self.into) {
+            let _ = writeln!(out, "request stacked {r} Stacked on #{n}: it merges after it.");
+        }
+        if form.reviewers.width > 0 {
+            for (word, part, r) in [("reviewers", Part::Reviewers, form.reviewers), ("labels", Part::Labels, form.labels), ("issue", Part::Issue, form.issue)] {
+                let _ = writeln!(out, "request {word} {r} {}", self.chip_words(part));
+            }
+        }
+        if let Some(r) = form.fold {
+            let _ = writeln!(out, "request going {r} {}{}", self.going_words(), if self.unfolded { " open" } else { "" });
+        }
+        for (rect, (first, second, _)) in form.going.iter().zip(self.going_lines()) {
+            let _ = writeln!(out, "request line {rect} {first} {second}");
+        }
         let _ = writeln!(out, "request open {}{} {}{}", form.open, focus(Part::Open), self.label(), if self.ready() { "" } else { " off" });
         if let (Some(rect), Some((says, _))) = (form.note, self.note()) {
             let _ = writeln!(out, "request note {rect} {says}");
@@ -711,6 +1180,13 @@ impl PullRequest {
         out
     }
 }
+
+/// A line "Closes #41" of a description, as the Issue picker writes it.
+fn is_close_line(line: &str) -> bool {
+    line.trim().strip_prefix("Closes #").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+const OLDER: &str = "Update Moonship on that computer to choose reviewers, labels and an issue here.";
 
 fn key() -> &'static str {
     if cfg!(target_os = "linux") { "Ctrl ⏎" } else { "⌘⏎" }
@@ -727,7 +1203,7 @@ mod tests {
     }
 
     fn offer(title: &str, body: &str) -> Answer {
-        Answer::Offer(Offer { key: "k".into(), way: way("ms/search"), title: title.into(), body: body.into() })
+        Answer::Offer(Offer { key: "k".into(), way: way("ms/search"), title: title.into(), body: body.into(), commits: Vec::new(), files: Vec::new() })
     }
 
     fn card(kept: Option<Draft>) -> PullRequest {
@@ -750,6 +1226,18 @@ mod tests {
             held: None,
             writer: None,
             writing: None,
+            stacks: Vec::new(),
+            into: None,
+            reviewers: Vec::new(),
+            labels: Vec::new(),
+            issue: None,
+            chose_issue: false,
+            choices: None,
+            asking: None,
+            commits: Vec::new(),
+            files: Vec::new(),
+            unfolded: false,
+            unpushed: false,
         }
     }
 
@@ -786,6 +1274,32 @@ mod tests {
         assert_eq!((ui.title.field.value.as_str(), ui.says.as_deref()), ("First second", Some("A title holds up to 512 characters.")));
     }
 
+    /// What GitHub offers to choose is read whatever it holds, and the
+    /// issue's line is the description's one "Closes #N".
+    #[test]
+    fn choices_are_read_whatever_they_hold_and_one_issue_closes() {
+        let told = r#"{"version":1,"reviewers":["sam",7,"kai\u0007"],"labels":[{"name":"bug","color":"d73a4a"},{"color":"zz"},{"name":"x","color":"q"}],"issues":[{"number":41,"title":"Tiles"},{"number":-3},{"number":"9"}]}"#;
+        let choices = choices_of(told).unwrap();
+        assert_eq!(choices.reviewers, ["sam"]);
+        assert_eq!(choices.labels, [("bug".to_owned(), [0xd7, 0x3a, 0x4a]), ("x".to_owned(), [0x88, 0x88, 0x88])]);
+        assert_eq!(choices.issues, [(41, "Tiles".to_owned())]);
+        assert_eq!(choices_of("not json"), None);
+        let mut ui = card(None);
+        ui.take(offer("Search", "- One"), false);
+        ui.pick("issue:41");
+        ui.pick("issue:38");
+        assert_eq!(ui.body.field.value, "- One\n\nCloses #38");
+        ui.pick("issue:");
+        assert_eq!((ui.body.field.value.as_str(), ui.written.1), ("- One", false));
+        // A stack that is not offered is no base, and the options say what
+        // was chosen.
+        ui.pick("into:5");
+        ui.pick("reviewer:sam");
+        ui.pick("label:bug");
+        ui.pick("reviewer:sam");
+        assert_eq!(ui.options(), ["--label", "bug"]);
+    }
+
     #[test]
     fn a_failure_keeps_the_words_and_asks_for_the_form_again() {
         let mut ui = card(None);
@@ -804,7 +1318,14 @@ mod tests {
     #[test]
     fn everything_stays_in_sight_in_the_smallest_window() {
         let mut ui = card(None);
-        ui.take(offer("A title that is longer than a small window is wide, so it goes over several lines of it", &"- One more thing it does\n".repeat(30)), false);
+        // With everything 0.31 adds: a stack, and what goes in, open.
+        ui.stacks = vec![Stack { number: 126, branch: "ms/settings".into(), title: "Settings".into() }];
+        ui.into = Some(126);
+        ui.unfolded = true;
+        let Answer::Offer(mut long) = offer("A title that is longer than a small window is wide, so it goes over several lines of it", &"- One more thing it does\n".repeat(30)) else { unreachable!() };
+        long.commits = (0..12).map(|n| (format!("abc{n:04}"), format!("Commit {n}"))).collect();
+        long.files = (0..30).map(|n| (format!("src/file{n}.rs"), 3, 1)).collect();
+        ui.take(Answer::Offer(long), false);
         ui.way.repo = "a-team-with-a-long-name/and-a-repository-with-a-longer-one".into();
         for says in [None, Some("It could not be done.".to_owned())] {
             ui.says = says;
@@ -814,8 +1335,10 @@ mod tests {
                     let form = ui.form(size, scale);
                     let within = |r: Rect| r.x >= form.card.x && r.y >= form.card.y && r.x + r.width <= form.card.x + form.card.width && r.y + r.height <= form.card.y + form.card.height;
                     assert!(form.card.y >= 0 && form.card.y + form.card.height <= size.1 as i32, "{width}×{height}");
-                    let parts = [form.title, form.body, form.repo, form.base, form.draft, form.open];
-                    assert!(parts.into_iter().chain(form.note).all(within), "{width}×{height}: {}", ui.describe(size, scale));
+                    let mut parts = vec![form.title, form.body, form.repo, form.base, form.draft, form.open];
+                    parts.extend([form.reviewers, form.labels, form.issue].into_iter().filter(|r| r.width > 0));
+                    parts.extend(form.stacked.into_iter().chain(form.fold).chain(form.going.iter().copied()));
+                    assert!(parts.iter().copied().chain(form.note).all(within), "{width}×{height}: {}", ui.describe(size, scale));
                     for (at, part) in parts.iter().enumerate() {
                         for other in &parts[at + 1..] {
                             let apart = part.x + part.width <= other.x || other.x + other.width <= part.x || part.y + part.height <= other.y || other.y + other.height <= part.y;

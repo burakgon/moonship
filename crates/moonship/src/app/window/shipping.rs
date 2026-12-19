@@ -377,6 +377,7 @@ impl Viewer {
     fn open_pull_request(&mut self, view: View) {
         let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front) else { return };
         let project = (ws.root.clone(), ws.project.clone());
+        let project_root = ws.root.clone();
         let Some((connection, id, way, kept)) = self.shipping.request() else { return };
         self.unveil();
         self.set_aside();
@@ -386,6 +387,11 @@ impl Viewer {
             Some(at) => self.pull_requests.swap_remove(at),
             None => PullRequest::open(view, connection, id, project, way, kept),
         });
+        // The project's open pull requests, to stack this one on.
+        let root = project_root;
+        if let Some(card) = &mut self.pull_request {
+            card.stacks = self.pulls.stacks_of(&root);
+        }
         self.place();
         view.request_frame();
     }
@@ -452,10 +458,30 @@ impl Viewer {
         }
         let outcome = card.input(view, event, self.size, self.glyphs.scale);
         self.copy_told(view, event);
-        if matches!(outcome, Closed::Close) {
-            self.close_request(view);
+        match outcome {
+            Closed::Close => self.close_request(view),
+            Closed::Menu(under, items) => {
+                let mut menu = super::menu::Menu::new();
+                for item in items {
+                    match item {
+                        Some((title, _, word)) if word == "none" => menu.heading(title),
+                        Some((title, ticked, word)) => menu.choose(title, ticked, super::menu::Offer::Pull(format!("form:{word}"))),
+                        None => menu.rule(),
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Closed::Stay => {}
         }
         true
+    }
+
+    /// What a menu of the form that opens a pull request picked.
+    pub(super) fn request_pick(&mut self, view: View, word: &str) {
+        if let Some(card) = &mut self.pull_request {
+            card.pick(word);
+            view.request_frame();
+        }
     }
 
     pub(super) fn draw_request(&self, view: View, marks: &mut Vec<Mark<'_>>) {

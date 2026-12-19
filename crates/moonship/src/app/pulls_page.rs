@@ -505,6 +505,11 @@ impl PullList {
         })
     }
 
+    /// A project's open pull requests, for the form to stack on.
+    pub fn stacks_of(&self, root: &str) -> Vec<super::pull_request::Stack> {
+        self.open_rows().iter().filter(|row| row.root == root).map(|row| super::pull_request::Stack { number: row.number, branch: row.branch.clone(), title: row.title.clone() }).collect()
+    }
+
     pub fn reading(&self) -> bool {
         self.sets.values().any(|set| set.waiting > 0)
     }
@@ -590,6 +595,9 @@ pub enum Outcome {
     Changes,
 }
 
+/// Buttons in words, with where they stand.
+type Buttons = Vec<(Spot, Rect, String)>;
+
 struct Layout {
     sheet: Rect,
     title: Rect,
@@ -608,7 +616,7 @@ struct Layout {
     rows: Vec<(usize, Rect)>,
     actions: Vec<(Spot, Rect, String)>,
     /// Lines over the rows: projects that failed, with their buttons.
-    notes: Vec<(String, Rect, Vec<(Spot, Rect, String)>)>,
+    notes: Vec<(String, Rect, Buttons)>,
     more: Option<(Rect, Rect, String)>,
     bottom: i32,
 }
@@ -1122,7 +1130,7 @@ impl PullsPage {
 
     /// The one state of an empty list, where it is empty: its lines, and
     /// its buttons with where they stand.
-    fn empty(&self, list: &PullList, l: &Layout, scale: f64) -> Option<(Vec<(String, bool)>, Vec<(Spot, Rect, String)>)> {
+    fn empty(&self, list: &PullList, l: &Layout, scale: f64) -> Option<(Vec<(String, bool)>, Buttons)> {
         if !l.rows.is_empty() {
             return None;
         }
@@ -1304,11 +1312,11 @@ impl PullsPage {
                 self.naming = Some(TextField::new(name, true));
                 self.focus = Some(Spot::ViewName);
             }
-        } else if let Some(n) = word.strip_prefix("view-delete:").and_then(|n| n.parse::<usize>().ok()) {
-            if n < self.views.len() {
-                self.views.remove(n);
-                self.says = write_views(&self.views).err();
-            }
+        } else if let Some(n) = word.strip_prefix("view-delete:").and_then(|n| n.parse::<usize>().ok())
+            && n < self.views.len()
+        {
+            self.views.remove(n);
+            self.says = write_views(&self.views).err();
         }
         let _ = (waker, list);
         self.scroll = 0;
@@ -1512,10 +1520,10 @@ impl PullsPage {
                 self.focus = Some(Spot::Search);
             }
             Spot::Row(root, number) => {
-                if self.chosen.as_ref() == Some(&(root.clone(), number)) {
-                    if let Some(row) = self.chosen_row(list) {
-                        return Outcome::Open(Box::new(row), false);
-                    }
+                if self.chosen.as_ref() == Some(&(root.clone(), number))
+                    && let Some(row) = self.chosen_row(list)
+                {
+                    return Outcome::Open(Box::new(row), false);
                 }
                 self.chosen = Some((root, number));
             }

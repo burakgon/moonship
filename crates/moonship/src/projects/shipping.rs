@@ -7,6 +7,9 @@ use crate::wire::Writer;
 use std::os::unix::net::UnixStream;
 
 mod form;
+/// The form's answer where its branch is not on GitHub yet (0.31: the
+/// form offers to push it first).
+pub(crate) use form::FIRST as UNPUSHED;
 pub(super) mod merged;
 mod onward;
 mod remote;
@@ -53,6 +56,7 @@ fn run_in(mut core: UnixStream, action: &str, id: &str, rest: &[&str], folder: &
     let folder = folder.to_owned();
     match (action, rest) {
         ("pr", [] | [_, "ready" | "draft", _, _, ..]) => form::run(&mut core, id, &folder, rest),
+        ("pr-choices", []) => form::choices(&folder),
         ("ship", [] | ["--refresh"]) => status::report(&mut core, id, &folder, !rest.is_empty()),
         ("commit", []) => {
             let p = ship::choice(&folder)?;

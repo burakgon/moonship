@@ -8,7 +8,7 @@ use std::fs::File;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 
-const FIRST: &str = "Push this branch to GitHub before opening a pull request.";
+pub(crate) const FIRST: &str = "Push this branch to GitHub before opening a pull request.";
 const BASE: &str = "Publish the starting branch on GitHub or choose a different base in Terminal.";
 
 // A lost answer can precede the PR becoming visible. Serialize forms
@@ -92,6 +92,41 @@ fn wants(options: &[&str]) -> Result<Wants, String> {
             _ => return Err("The form asks for a base branch, reviewers by their logins and labels by their names.".into()),
         }
     }
+}
+
+/// What the form offers to choose (0.31): who may review, the labels, and
+/// the open issues, newest first; read from GitHub, never written.
+const CHOICES: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\
+assignableUsers(first:100){nodes{login}} labels(first:100){nodes{name color}} \
+issues(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title}}} viewer{login}}";
+
+pub(super) fn choices(folder: &str) -> Result<String, String> {
+    let p = ship::progress(folder)?;
+    let push = p.push.as_ref().ok_or(p.reason)?;
+    let repo = github::repository(&push.destination).map_err(|_| "This branch does not go to GitHub.")?;
+    let _permit = github::Permit::acquire()?;
+    let gh = github::Github::connect(repo)?;
+    let (owner, name) = gh.repo.split_once('/').unwrap_or_default();
+    let request = J::obj().with("query", CHOICES).with("variables", J::obj().with("owner", owner).with("name", name)).text();
+    let text = gh.graphql(&request, "GitHub did not say who may review, nor its labels.")?;
+    read_choices(&text)
+}
+
+/// GitHub's answer as the form reads it: whatever it holds, a line each.
+fn read_choices(text: &str) -> Result<String, String> {
+    let told = J::parse(text).ok_or("GitHub's answer could not be read.")?;
+    if let Some(error) = told.arr("errors").first() {
+        let said: String = error.str("message").unwrap_or("it refused").chars().filter(|c| !c.is_control()).take(200).collect();
+        return Err(format!("GitHub said: {said}"));
+    }
+    let repo = told.get("data").and_then(|d| d.get("repository")).ok_or("GitHub's answer could not be read.")?;
+    let viewer = told.get("data").and_then(|d| d.get("viewer")).and_then(|v| v.str("login")).unwrap_or_default();
+    let clean = |s: &str, most: usize| s.chars().filter(|c| !c.is_control()).take(most).collect::<String>();
+    let nodes = |key: &str| repo.get(key).map(|k| k.arr("nodes").to_vec()).unwrap_or_default();
+    let reviewers: Vec<J> = nodes("assignableUsers").iter().filter_map(|u| u.str("login")).filter(|l| *l != viewer && !l.is_empty()).map(|l| J::from(clean(l, 39).as_str())).collect();
+    let labels: Vec<J> = nodes("labels").iter().filter_map(|l| Some(J::obj().with("name", clean(l.str("name")?, 100).as_str()).with("color", clean(l.str("color").unwrap_or_default(), 6).as_str()))).collect();
+    let issues: Vec<J> = nodes("issues").iter().filter_map(|i| Some(J::obj().with("number", i.num("number").filter(|n| *n >= 1. && *n < 1e10)?).with("title", clean(i.str("title").unwrap_or_default(), 300).as_str()))).collect();
+    Ok(J::obj().with("version", 1u64).with("reviewers", J::Arr(reviewers)).with("labels", J::Arr(labels)).with("issues", J::Arr(issues)).text())
 }
 
 pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, args: &[&str]) -> Result<String, String> {

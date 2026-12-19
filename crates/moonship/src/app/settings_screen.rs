@@ -3204,6 +3204,21 @@ impl Work {
     }
 }
 
+/// What the watcher may tell a workspace's agent of its pull requests, by
+/// the setting's word (0.31).
+const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures only"), ("everything", "Everything")];
+
+/// What each choice of "Tell the agent" covers, in words; an agent typed in
+/// a Terminal is never typed to.
+fn pull_tell_about(level: &str) -> String {
+    let covers = match level {
+        "off" => "Nothing is told to the agent; the list's marks and the alerts stay.",
+        "everything" => "Checks failed, changes asked for, new comments and conflicts with main; and checks passed, approved, left the merge queue, merged or closed.",
+        _ => "Checks failed, changes asked for, new comments and conflicts with main. Everything adds checks passed, approved, left the merge queue, merged or closed.",
+    };
+    format!("{covers} Each pull request may choose otherwise in its own head. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3471,17 +3486,3 @@ mod tests {
     }
 }
 
-/// What the watcher may tell a workspace's agent of its pull requests, by
-/// the setting's word (0.31).
-const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures only"), ("everything", "Everything")];
-
-/// What each choice of "Tell the agent" covers, in words; an agent typed in
-/// a Terminal is never typed to.
-fn pull_tell_about(level: &str) -> String {
-    let covers = match level {
-        "off" => "Nothing is told to the agent; the list's marks and the alerts stay.",
-        "everything" => "Checks failed, changes asked for, new comments and conflicts with main; and checks passed, approved, left the merge queue, merged or closed.",
-        _ => "Checks failed, changes asked for, new comments and conflicts with main. Everything adds checks passed, approved, left the merge queue, merged or closed.",
-    };
-    format!("{covers} Each pull request may choose otherwise in its own head. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
-}

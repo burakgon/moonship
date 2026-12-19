@@ -225,6 +225,9 @@ impl Viewer {
         if let Some(word) = word.strip_prefix("list:") {
             return self.pulls_pick(view, word);
         }
+        if let Some(word) = word.strip_prefix("form:") {
+            return self.request_pick(view, word);
+        }
         if let Some(page) = &mut self.pull_page {
             let outcome = page.pick(view, word);
             self.pulled(view, outcome);
