@@ -36,10 +36,30 @@ const GOES_ON: Duration = Duration::from_secs(2);
 /// How many times in a row the loop may find a time it waits for passed
 /// already, and nothing to read and nothing done once woken: a time that
 /// stays in the past would turn it for ever. Past that the loop waits
-/// [`HELD_BACK`] at least each time, and a build for tests stops at once.
-/// A turn whose work took that long is slow, not idle: it counts not.
+/// [`HELD_BACK`] at least each time, and a build for tests writes it down
+/// in [`TRIPS`] for the test to fail on. A turn whose work took that long
+/// is slow, not idle: it counts not.
 const IDLE_MAX: u32 = 4;
 const HELD_BACK: Duration = Duration::from_millis(100);
+/// Where a build for tests writes each time its guard held its loop back,
+/// in the runtime folder: a line with the time, the chat, the times that
+/// stayed in the past and how many turns were idle.
+pub const TRIPS: &str = "chat-guard.log";
+
+/// Writes down that the guard held the loop of `chat` back after `idle`
+/// idle turns, with the times of `late` in the past. A release build writes
+/// nothing.
+#[cfg(debug_assertions)]
+fn tripped(chat: &str, socket: &Path, late: &[&str], idle: u32) {
+    let line = format!("{} chat {chat} at {}: the times of {} stayed in the past for {idle} idle turns\n", super::js::now_ms() as u64, socket.display(), late.join(", "));
+    let path = crate::runtime::Runtime::locate().dir.join(TRIPS);
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn tripped(_: &str, _: &Path, _: &[&str], _: u32) {}
 
 /// Since sub-agents worked in the background: the agent is told of each that
 /// is back and goes on by itself a moment later, maybe more than once. "Done"
@@ -342,9 +362,6 @@ impl Host {
             let mut timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let passed = timeout.is_some_and(|t| t.is_zero());
             if self.idle >= IDLE_MAX {
-                let now = Instant::now();
-                let late: Vec<&str> = wakes.iter().filter(|(_, at)| at.is_some_and(|at| at <= now)).map(|(name, _)| *name).collect();
-                debug_assert!(self.idle < IDLE_MAX, "the chat's loop woke {} times in a row for nothing: the times of {late:?} stay in the past", self.idle);
                 timeout = timeout.map(|t| t.max(HELD_BACK));
             }
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
@@ -400,6 +417,11 @@ impl Host {
                 return Ok(());
             }
             self.idle = if passed && n == 0 && !self.stirred && turned.elapsed() < HELD_BACK { self.idle + 1 } else { 0 };
+            // Written down as it trips, and as the count doubles after.
+            if self.idle >= IDLE_MAX && self.idle.is_power_of_two() {
+                let late: Vec<&str> = wakes.iter().filter(|(_, at)| at.is_some_and(|at| at <= turned)).map(|(name, _)| *name).collect();
+                tripped(&self.talk.chat, &self.path, &late, self.idle);
+            }
             self.driver.clients(self.clients.len());
             if !self.rested && self.front.is_none() && self.going.is_none() && self.quiet_since.is_some_and(|since| now >= since + self.quiet) {
                 self.rested = true;
