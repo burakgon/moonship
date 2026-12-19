@@ -108,6 +108,13 @@ impl Talk {
 
     /// What it says, and its controls with their words.
     fn going_words(&self) -> (String, Vec<(Press, String)>) {
+        let (words, _, controls) = self.going_forms();
+        (words, controls)
+    }
+
+    /// What it says, the same said shorter for a narrow column, and its
+    /// controls with their words.
+    fn going_forms(&self) -> (String, String, Vec<(Press, String)>) {
         let plan = self.going.plan.clone().unwrap_or_default();
         let name = if plan.name.is_empty() { "Its".to_owned() } else { format!("{}'s", plan.name) };
         let clock = |ms: f64| crate::usage::when((ms / 1000.) as u64, plan.now, plan.offset);
@@ -116,11 +123,11 @@ impl Talk {
         let carry = (Press::Carry, plan.fallback.as_ref().map_or_else(|| "Continue With…".to_owned(), |to| format!("Continue with {to}")));
         let past = until.is_some_and(|until| until / 1000. <= plan.now as f64);
         match (self.going_at(), until) {
-            (Some(at), _) => (format!("Goes on at {} unless you write first.", clock(at)), vec![(Press::Off, "Don't Go On".to_owned()), carry]),
-            (None, Some(until)) if past => (format!("{name} plan started anew at {}.", clock(until)), vec![(Press::Now, "Go On Now".to_owned())]),
-            (None, Some(until)) if can => (format!("{name} plan is used up until {}.", clock(until)), vec![(Press::At, format!("Go On at {}", clock(until))), carry]),
-            (None, Some(until)) => (format!("{name} plan is used up until {}.", clock(until)), vec![carry]),
-            (None, None) => (format!("{name} plan is used up."), vec![carry]),
+            (Some(at), _) => (format!("Goes on at {} unless you write first.", clock(at)), format!("Goes on at {}.", clock(at)), vec![(Press::Off, "Don't Go On".to_owned()), carry]),
+            (None, Some(until)) if past => (format!("{name} plan started anew at {}.", clock(until)), format!("Started anew at {}.", clock(until)), vec![(Press::Now, "Go On Now".to_owned())]),
+            (None, Some(until)) if can => (format!("{name} plan is used up until {}.", clock(until)), format!("Used up until {}.", clock(until)), vec![(Press::At, format!("Go On at {}", clock(until))), carry]),
+            (None, Some(until)) => (format!("{name} plan is used up until {}.", clock(until)), format!("Used up until {}.", clock(until)), vec![carry]),
+            (None, None) => (format!("{name} plan is used up."), "Used up.".to_owned(), vec![carry]),
         }
     }
 
@@ -138,13 +145,15 @@ impl Talk {
         let c = &t.chrome;
         let r = Rect { x: column.x, y: top - px(HIGH), width: column.width, height: px(HIGH - 6.) };
         p.fill(r, 12., tint(c.status[2], if t.is_dark() { 0x1f } else { 0x16 }));
-        let (words, controls) = self.going_words();
-        // The controls from the right; where they do not fit, Continue
-        // says less, and the words go first.
-        let mut controls = controls;
+        let (long, short, mut controls) = self.going_forms();
+        // The controls from the right. Where all does not fit, the words
+        // say it shorter first, then Continue says less, and last the
+        // words are cut.
         let button = |words: &str| wide(Style::Quiet, words) + px(20.);
         let room = |controls: &[(Press, String)]| controls.iter().map(|(_, words)| button(words) + px(6.)).sum::<i32>();
-        if room(&controls) + px(40.) > r.width {
+        let fits = |words: &str, controls: &[(Press, String)]| px(12. + 14. + 8.) + wide(Style::Quiet, words) + px(8. + 5.) + room(controls) <= r.width;
+        let words = if fits(&long, &controls) { long } else { short };
+        if !fits(&words, &controls) {
             for (press, words) in &mut controls {
                 if *press == Press::Carry {
                     *words = "Continue…".to_owned();
