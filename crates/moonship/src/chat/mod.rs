@@ -26,41 +26,60 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 
-const USAGE: &str = "moonship chat --agent claude|codex|antigravity [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
+const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|gemini|… [--model M] [--effort E] [--mode M] [--resume SESSION] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL";
 
-/// The agents a chat can be held with, by the names clients use. One comes
-/// here once real turns, with an approval, have run through its driver.
-const AGENTS: [&str; 3] = ["claude", "antigravity", "codex"];
+/// The agents a chat can be held with, by the names clients use: those with
+/// a driver of their own, then every one that speaks ACP (`agents::acp`).
+fn known() -> impl Iterator<Item = &'static str> {
+    const OWN: [&str; 3] = ["claude", "codex", "pi"];
+    let spoken = crate::agents::OFFERED.into_iter().filter(|agent| crate::agents::acp::start(*agent).is_some()).map(crate::agents::Agent::chat_name);
+    OWN.into_iter().chain(spoken)
+}
+
+/// The agent a chat names, as Moonship knows it.
+fn agent_of(name: &str) -> Option<crate::agents::Agent> {
+    crate::agents::OFFERED.into_iter().find(|agent| agent.chat_name() == name)
+}
 
 /// `chat:claude` and the like, wherever a client names the agent to start:
 /// the agent named, as a chat. The one place such a name is read.
 pub fn named(word: &str) -> Option<&'static str> {
     let name = word.strip_prefix("chat:")?;
-    AGENTS.into_iter().find(|agent| *agent == name)
+    known().find(|agent| *agent == name)
 }
 
+/// Whether its program is on this computer.
 fn installed(agent: &str) -> bool {
-    crate::directory::program(if agent == "antigravity" { crate::directory::ANTIGRAVITY } else { agent }).is_some()
+    agent_of(agent).is_some_and(|agent| crate::directory::program(agent.name()).is_some())
 }
 
 /// The agents this computer can talk with in a chat: those installed here
 /// (`chatAgents` of `projects list`).
 pub fn agents() -> Vec<&'static str> {
-    AGENTS.into_iter().filter(|agent| installed(agent)).collect()
+    known().filter(|agent| installed(agent)).collect()
+}
+
+/// What an agent is called, by its name as a chat.
+pub fn title(agent: &str) -> &'static str {
+    agent_of(agent).map_or("Agent", crate::agents::Agent::title)
 }
 
 /// Why a chat with `agent` is not started here, in plain words.
 pub fn refused(agent: &str) -> String {
-    let name = match agent {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        agent => drive::acp::Acp::name(agent),
-    };
-    format!("{name} is not installed on this computer, so it cannot start as a chat.")
+    format!("{} is not installed on this computer, so it cannot start as a chat.", title(agent))
+}
+
+/// Whether `id` can name a conversation of `agent` to go on with: Claude
+/// Code's, Codex's and Pi's are UUIDs, OpenCode's its own.
+pub fn session_id(agent: &str, id: &str) -> bool {
+    match agent {
+        "opencode" => crate::resume::opencode_session(id),
+        _ => crate::resume::uuid(id),
+    }
 }
 
 /// What a chat is told at its start of the model and effort chosen, as
@@ -82,7 +101,7 @@ pub fn told(choice: &crate::models::Choice) -> Vec<String> {
 /// it with each, so that a window or a phone need not know the rule of the
 /// computer it looks at.
 pub fn resumes_as_chat(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex")
+    matches!(agent, "claude" | "codex" | "pi" | "opencode")
 }
 
 /// The program of a Terminal a client named as `chat:AGENT`, alone or with
@@ -114,7 +133,7 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     if let [flag, id, more @ ..] = rest
         && flag == "--resume"
     {
-        if !resumes_as_chat(agent) || !crate::resume::uuid(id) {
+        if !resumes_as_chat(agent) || !session_id(agent, id) {
             return wrong();
         }
         program.extend([flag.clone(), id.clone()]);
@@ -212,7 +231,7 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
                     "--model" => new.model = Some(value),
                     "--effort" => new.effort = Some(value),
                     "--mode" => new.mode = Some(value),
-                    "--resume" if crate::resume::uuid(&value) => new.resume = Some(value),
+                    "--resume" if session_id(agent, &value) => new.resume = Some(value),
                     "--after" => new.after = Some(value.parse().map_err(|_| "--after takes a process")?),
                     // The first words, as they are: also "-".
                     "--first" => new.message = Some(value),
@@ -285,10 +304,9 @@ fn program(start: Start) -> Result<(), String> {
             let (head, player) = play::load(file)?;
             let chat = journal::new_id()?;
             let agent = head.str("agent").unwrap_or("claude");
-            let name = head.str("name").unwrap_or(match agent {
-                "codex" => "Codex",
-                "antigravity" => "Antigravity",
-                _ => "Claude Code",
+            let name = head.str("name").unwrap_or(match title(agent) {
+                "Agent" => "Claude Code",
+                title => title,
             });
             let head = J::obj()
                 .with("chat", chat.as_str())
@@ -351,10 +369,18 @@ fn program(start: Start) -> Result<(), String> {
                     }
                     Box::new(joined)
                 }
-                Some(agent @ "antigravity") => {
+                Some("pi") => {
                     let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
                     let session = talk.head.str("session").unwrap_or_default().to_owned();
-                    Box::new(drive::acp::Acp::new(agent, &talk.chat, &place, &session, chosen("model"), mode))
+                    Box::new(drive::pi::Pi::new(&talk.chat, &place, &session, chosen("model"), chosen("effort")))
+                }
+                Some(agent) if drive::acp::Acp::agent(agent).is_some() => {
+                    let place = talk.head.str("folder").unwrap_or(&folder).to_owned();
+                    let session = talk.head.str("session").unwrap_or_default().to_owned();
+                    let mut acp = drive::acp::Acp::new(agent, &talk.chat, &place, &session, chosen("model"), mode);
+                    acp.effort(chosen("effort"));
+                    acp.replays(talk.len() == 0);
+                    Box::new(acp)
                 }
                 Some(agent) => return Err(format!("Moonship {} cannot go on with a chat with {agent}", env!("CARGO_PKG_VERSION"))),
                 None => return Err("this conversation names no agent".into()),
@@ -390,10 +416,49 @@ fn program(start: Start) -> Result<(), String> {
             }
             (talk, Box::new(joined))
         }
-        Start::New(new) if new.agent == "antigravity" => {
+        Start::New(new) if new.agent == "pi" => {
+            let chat = journal::new_id()?;
+            // A conversation of Pi's found again, or one that ran in a
+            // Terminal, goes on here; else one of its own, named now.
+            let session = match &new.resume {
+                Some(session) => session.clone(),
+                None => drive::claude::uuid_of(&journal::new_id()?),
+            };
+            let mut head = J::obj()
+                .with("chat", chat.as_str())
+                .with("agent", "pi")
+                .with("name", "Pi")
+                .with("folder", folder.as_str())
+                .with("session", session.as_str())
+                .with("version", env!("CARGO_PKG_VERSION"))
+                .with("created", js::now_ms());
+            for (id, chosen) in [("model", &new.model), ("effort", &new.effort)] {
+                if let Some(chosen) = chosen {
+                    head.set(id, chosen.as_str());
+                }
+            }
+            let mut talk = talk::Talk::create(&chat, with_setup(head))?;
+            let mut pi = drive::pi::Pi::new(&chat, &folder, &session, new.model.clone(), new.effort.clone());
+            pi.after(new.after);
+            if new.resume.is_some() {
+                // What was said so far, from Pi's own file of it.
+                talk.import(drive::pi::said(&session, &folder));
+            }
+            first = new.message.filter(|m| !m.trim().is_empty());
+            // A new chat asks Pi what it offers at once; no turn runs.
+            if first.is_none()
+                && setup.is_none()
+                && new.after.is_none()
+                && let Err(why) = pi.start()
+            {
+                eprintln!("moonship: {why}");
+            }
+            (talk, Box::new(pi))
+        }
+        Start::New(new) if drive::acp::Acp::agent(new.agent).is_some() => {
             let chat = journal::new_id()?;
             let session = new.resume.clone().unwrap_or_default();
-            let head = J::obj()
+            let mut head = J::obj()
                 .with("chat", chat.as_str())
                 .with("agent", new.agent)
                 .with("name", drive::acp::Acp::name(new.agent))
@@ -401,8 +466,16 @@ fn program(start: Start) -> Result<(), String> {
                 .with("session", session.as_str())
                 .with("version", env!("CARGO_PKG_VERSION"))
                 .with("created", js::now_ms());
+            for (id, chosen) in [("model", &new.model), ("effort", &new.effort), ("mode", &new.mode)] {
+                if let Some(chosen) = chosen {
+                    head.set(id, chosen.as_str());
+                }
+            }
             let talk = talk::Talk::create(&chat, with_setup(head))?;
             let mut acp = drive::acp::Acp::new(new.agent, &chat, &folder, &session, new.model.clone(), new.mode.clone());
+            acp.effort(new.effort.clone());
+            // One found again tells what was said as it loads it.
+            acp.replays(new.resume.is_some());
             first = new.message.filter(|m| !m.trim().is_empty());
             if first.is_none()
                 && setup.is_none()
@@ -523,6 +596,7 @@ fn follow(terminal: &str) -> Result<(), String> {
         "claude" => ("claude", "Claude Code"),
         "codex" => ("codex", "Codex"),
         "antigravity" => ("antigravity", "Antigravity"),
+        "pi" => ("pi", "Pi"),
         _ => return Err("This Moonship cannot show that agent's conversation.".into()),
     };
     let listener = match host::listen(&path, false) {
@@ -541,6 +615,12 @@ fn follow(terminal: &str) -> Result<(), String> {
             let joined = drive::antigravity::joined::Joined::open(watch, told).inspect_err(|why| tell(&listener, &path, why))?;
             let folder = joined.folder().to_owned();
             (Box::new(joined), folder)
+        }
+        "pi" => {
+            let mut follow = drive::pi::follow::Follow::new(watch, told);
+            follow.read();
+            let folder = follow.folder().to_owned();
+            (Box::new(follow), folder)
         }
         _ => {
             let mut follow = drive::follow::Follow::new(watch, told);

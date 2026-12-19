@@ -446,7 +446,7 @@ fn ask_whole(agent: Agent, command: Command, parent: &Path, limit: Duration) -> 
         Agent::Claude => claude::read(command, parent, limit, &mut who),
         Agent::Codex => codex::read(command, parent, limit, &mut who),
         Agent::Antigravity => antigravity::read(command, parent, limit),
-        Agent::OpenCode | Agent::Pi => Err(Problem::Unsupported),
+        Agent::OpenCode | Agent::Pi | Agent::Acp(_) => Err(Problem::Unsupported),
     };
     // Only where it told what is left.
     if told.is_err() {

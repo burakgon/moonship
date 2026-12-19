@@ -185,7 +185,7 @@ fn attach(command: &mut Command, exe: &str, agent: Agent, options: Options) -> R
                 .arg("--standalone");
         }
         // Never set up: it starts as it is.
-        Agent::Antigravity => {}
+        Agent::Antigravity | Agent::Acp(_) => {}
     }
     Ok(())
 }
