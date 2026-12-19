@@ -163,9 +163,8 @@ internal object PlanProblem {
 /** The app's words for a plan's reading, filled in. */
 @Composable
 internal fun appWords(): Words {
-    val context = LocalContext.current
-    LocalConfiguration.current
-    return { id, values -> context.getString(id, *values) }
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    return { id, values -> resources.getString(id, *values) }
 }
 
 /** The computer's clock as the marks read it: when a window starts anew, in this phone's zone, words and hours. */
@@ -174,7 +173,7 @@ internal class PlanClock(val now: Long, val zone: TimeZone, val locale: Locale, 
 @Composable
 internal fun planClock(now: Long): PlanClock {
     val context = LocalContext.current
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
     return PlanClock(now, TimeZone.getDefault(), locale, android.text.format.DateFormat.is24HourFormat(context))
 }
 
@@ -266,7 +265,7 @@ internal fun PlanShare(left: PlanLeft, modifier: Modifier = Modifier, ring: Dp =
 @Composable
 internal fun SheetLabel(words: String, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit = {}) {
     Row(modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 7.dp), verticalAlignment = Alignment.Bottom) {
-        Text(words.uppercase(LocalConfiguration.current.locales[0] ?: Locale.getDefault()), Modifier.weight(1f).semantics { heading() },
+        Text(words.uppercase(LocalConfiguration.current.locales[0] ?: Locale.ROOT), Modifier.weight(1f).semantics { heading() },
             color = ink.quiet, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = .5.sp)
         trailing()
     }

@@ -42,8 +42,9 @@ fn recipe(sound: Sound) -> Recipe {
             seconds: 0.45,
             peak: 0.5,
         },
-        // One soft note, G5, coming in slower and fading long: finished.
-        Sound::Done => Recipe {
+        // One soft note, G5, coming in slower and fading long: finished,
+        // or a plan that stopped, which is no failure.
+        Sound::Done | Sound::Limit => Recipe {
             notes: &[Note { at: 0.0, hz: 783.99, decay: 0.16 }],
             partials: &[(1.0, 1.0), (2.0, 0.12)],
             attack: 0.008,
@@ -109,7 +110,7 @@ fn rise(x: f64) -> f64 {
 /// Plays the Alerts' sounds, each made the first time it sounds.
 #[derive(Debug, Default)]
 pub struct Player {
-    made: [Option<desktop::sound::Sound>; 3],
+    made: [Option<desktop::sound::Sound>; 4],
     /// The person's own sound, by the file the settings named when it was
     /// read: none where it did not read or play.
     own: Option<(std::path::PathBuf, Option<desktop::sound::Sound>)>,

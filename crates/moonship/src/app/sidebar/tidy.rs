@@ -11,8 +11,10 @@ use crate::rows::{Mark as Placed, Put, Row};
 pub enum Filter {
     #[default]
     All,
-    /// Those that ask, failed, or have an answer nobody read.
+    /// Those that ask, failed, have an answer nobody read, or wait for
+    /// their plan with nothing to go on without the person.
     NeedsYou,
+    /// Those at work, and those that wait for their plan to go on.
     Working,
     /// Those the person looked at since midnight.
     MineToday,
@@ -39,11 +41,11 @@ impl Filter {
         }
     }
 
-    fn passes(self, state: State, touched: Option<u64>, midnight: u64) -> bool {
+    pub(super) fn passes(self, state: State, touched: Option<u64>, midnight: u64) -> bool {
         match self {
             Filter::All => true,
-            Filter::NeedsYou => matches!(state, State::Waiting | State::Failed | State::Done),
-            Filter::Working => state == State::Working,
+            Filter::NeedsYou => matches!(state, State::Waiting | State::Failed | State::Done | State::PlanNeedsYou),
+            Filter::Working => matches!(state, State::Working | State::Plan),
             Filter::MineToday => touched.is_some_and(|at| at >= midnight),
         }
     }
@@ -622,9 +624,12 @@ impl Bar {
             let kind = match self.alert_sound(id) {
                 Some(super::super::alerts::Sound::Blocked) => Kind::Asks,
                 Some(super::super::alerts::Sound::Error) => Kind::Failed,
+                Some(super::super::alerts::Sound::Limit) => Kind::Limit,
                 _ => Kind::Done,
             };
-            (kind == Kind::Asks || !put(id)).then(|| (kind, self.terminal_muted(id)))
+            // One that waits for its plan to go on by itself is not waited for.
+            let waits = kind == Kind::Limit && self.plan_stop(id).is_some_and(|stop| !stop.needs_you(crate::core::seconds()));
+            (kind == Kind::Asks || !put(id) && !waits).then(|| (kind, self.terminal_muted(id)))
         })
     }
 

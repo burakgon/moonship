@@ -6,6 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.bgnresearch.moonship.bridge.Change
 import com.bgnresearch.moonship.bridge.CommitChoice
+import com.bgnresearch.moonship.bridge.Discarded
+import com.bgnresearch.moonship.bridge.GitPreview
 import com.bgnresearch.moonship.bridge.LinkException
 import com.bgnresearch.moonship.bridge.PullAnswer
 import com.bgnresearch.moonship.bridge.PushPreview
@@ -52,6 +54,12 @@ internal fun sinceBase(commits: List<String>, branches: List<Pair<String, String
     }
 }
 
+/** A question before a Git step: its words, made from [preview], and the yes said with [more] (or the [paths] of a discard). */
+internal class GitQuestion(
+    val preview: GitPreview, val title: String, val lines: List<Pair<String, Boolean>>, val accept: String, val danger: Boolean,
+    val more: List<String> = emptyList(), val paths: List<String> = emptyList(),
+)
+
 /** Commit, push, pull request and delete of the workspace in Changes. Each
  * write goes once; after it the next step is read again. */
 internal class ShipDesk(private val page: ReviewPage) {
@@ -71,6 +79,13 @@ internal class ShipDesk(private val page: ReviewPage) {
     var pushing by mutableStateOf<PushPreview?>(null)
     var pulling by mutableStateOf<PullAnswer?>(null)
     var sheetProblem by mutableStateOf<String?>(null)
+    /** A question before a Git step of 0.29 that rewrites or throws away; its yes is to the preview it was built from. */
+    var asking by mutableStateOf<GitQuestion?>(null)
+    /** The last discard, for Undo while it is the last thing done here. */
+    var discarded by mutableStateOf<Discarded?>(null)
+    /** How many files that discard put away. */
+    var discardedCount by mutableStateOf(0)
+        private set
     /** What was typed into the commit message, kept for this workspace while the app lives. */
     var message by mutableStateOf("")
     private val api get() = Shipping(host::request)
@@ -143,6 +158,8 @@ internal class ShipDesk(private val page: ReviewPage) {
                 throw cancelled
             } catch (error: Exception) {
                 note = error.explanation() ?: host.app.getString(error.projectMessage())
+                // "Changed while you were asked": what holds now is read, to be looked at again.
+                read(force = true)
             } finally {
                 working = null
             }
@@ -214,6 +231,120 @@ internal class ShipDesk(private val page: ReviewPage) {
                 read(force = true)
                 throw error
             }
+        }
+    }
+
+    /** Pull and Update from the base go at once, as the window's do: the preview read, and yes to it. */
+    fun bring(update: Boolean) = act(if (update) R.string.git_updating else R.string.git_pulling) {
+        val id = workspace?.id ?: return@act
+        discarded = null
+        done(if (update) api.take("update", id, "merge") else api.take("pull", id))
+    }
+
+    /** Continue asks first only where it runs the repository's hooks. */
+    fun proceed() = act(R.string.git_continuing) {
+        val id = workspace?.id ?: return@act
+        val preview = api.preview("continue", id)
+        val verb = preview.json.optString("operation", "merge").ifEmpty { "merge" }
+        if (preview.json.optBoolean("hooks")) {
+            asking = GitQuestion(preview, host.app.getString(R.string.git_continue_title, verb),
+                listOf(host.app.getString(if (verb == "merge") R.string.git_continue_hooks_merge else R.string.git_continue_hooks) to false),
+                host.app.getString(R.string.git_continue, verb), danger = false)
+        } else done(api.confirm(preview))
+    }
+
+    fun abort() = act(R.string.ship_reading) {
+        val id = workspace?.id ?: return@act
+        val paused = status?.paused ?: return@act
+        val preview = api.preview("abort", id)
+        val verb = paused.operation
+        val lines = mutableListOf(host.app.getString(R.string.git_abort_line, verb) to false)
+        val resolved = (preview.json.optJSONArray("resolved")?.length() ?: 0) > 0
+        if (resolved || paused.unresolved.size < paused.conflicts.size || paused.settled.isNotEmpty()) {
+            lines += host.app.getString(R.string.git_abort_lost) to true
+        }
+        asking = GitQuestion(preview, host.app.getString(R.string.git_abort_title, verb), lines,
+            host.app.getString(R.string.git_abort, verb.replaceFirstChar { it.uppercase() }), danger = true)
+    }
+
+    /** Settles one file of a paused operation: `ours`, `theirs`, `keep`, `delete`, or `undo` to put it back in conflict. */
+    fun resolve(path: String, how: String) = act(R.string.git_resolving) {
+        val id = workspace?.id ?: return@act
+        done(api.take("resolve", id, how, path))
+    }
+
+    /** Push in the place of a rewritten remote branch: asks with how many commits it takes away. */
+    fun replace() = act(R.string.ship_reading) {
+        val id = workspace?.id ?: return@act
+        val preview = api.preview("push", id)
+        val lease = preview.json.optString("lease", "")
+        if (lease.isEmpty() || preview.json.optBoolean("replaces") != true) {
+            note = host.app.getString(R.string.git_replace_nothing)
+            return@act
+        }
+        val target = preview.json.optString("remote", "") + "/" + preview.json.optString("target", "")
+        val count = preview.json.optInt("replacing", 0).coerceAtLeast(0)
+        val theirs = host.app.resources.getQuantityString(R.plurals.git_commits, count, count)
+        asking = GitQuestion(preview, host.app.getString(R.string.git_replace_title),
+            listOf(host.app.getString(R.string.git_replace_line, visibleText(target), theirs) to true,
+                host.app.getString(R.string.git_replace_safe) to false),
+            host.app.getString(R.string.git_replace), danger = true, more = listOf("replace", lease))
+    }
+
+    /** Discard asks first and names the files; the changes are kept in Git's stash, with Undo. */
+    fun discard(paths: List<String>, all: Boolean) = act(R.string.ship_reading) {
+        val id = workspace?.id ?: return@act
+        if (paths.isEmpty()) return@act
+        val preview = api.preview("discard", id)
+        val rows = status?.changes.orEmpty().filter { it.path in paths || it.from in paths }
+        val restores = rows.isNotEmpty() && rows.all { it.status == 'D' }
+        val name = { path: String -> "\u201c" + visibleText(path.substringAfterLast('/')) + "\u201d" }
+        val count = paths.size
+        val title = when {
+            count == 1 && restores -> host.app.getString(R.string.git_restore_title, name(paths[0]))
+            count == 1 -> host.app.getString(R.string.git_discard_one, name(paths[0]))
+            all -> host.app.resources.getQuantityString(R.plurals.git_discard_all, count, count)
+            else -> host.app.resources.getQuantityString(R.plurals.git_discard_some, count, count)
+        }
+        val lines = mutableListOf<Pair<String, Boolean>>()
+        if (count > 1) lines += (paths.take(8).map(name) + listOfNotNull(
+            (count - 8).takeIf { it > 0 }?.let { host.app.getString(R.string.git_and_more, it) })).joinToString(", ") + "." to false
+        var back = host.app.getString(if (restores) R.string.git_restore_back else R.string.git_discard_back)
+        if (rows.any { (it.status == 'A' || it.status == '?') && !it.staged }) back += " " + host.app.getString(R.string.git_discard_new)
+        lines += back to false
+        lines += host.app.getString(R.string.git_discard_kept) to false
+        asking = GitQuestion(preview, title, lines, host.app.getString(if (restores) R.string.git_restore else R.string.git_discard),
+            danger = true, paths = paths)
+    }
+
+    /** The person said yes to [question]: done to what it showed, or refused where that changed. */
+    fun answer(question: GitQuestion) {
+        if (asking !== question) return
+        asking = null
+        act(R.string.git_working) {
+            val preview = question.preview
+            if (preview.verb == "discard") {
+                val kept = api.discard(preview, question.paths)
+                discarded = kept
+                discardedCount = question.paths.size
+                page.done = null
+                note = null
+                read(force = true)
+                page.refresh()
+                return@act
+            }
+            discarded = null
+            done(api.confirm(preview, *question.more.toTypedArray()))
+        }
+    }
+
+    /** Undo of the last discard: brings the files back from Git's stash. */
+    fun undoDiscard() {
+        val kept = discarded ?: return
+        val id = workspace?.id ?: return
+        act(R.string.git_working) {
+            discarded = null
+            done(api.restore(id, kept.stash))
         }
     }
 

@@ -13,6 +13,9 @@ pub const MERGE: Duration = Duration::from_millis(150);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sound {
     Done,
+    /// An agent's plan stopped its turn (0.29): Done's soft note, rung as
+    /// its own kind says.
+    Limit,
     Error,
     Blocked,
 }
@@ -22,6 +25,7 @@ impl Sound {
     pub fn of(status: &str) -> Option<Sound> {
         match status {
             "done" => Some(Sound::Done),
+            "limit" => Some(Sound::Limit),
             "error" => Some(Sound::Error),
             "blocked" => Some(Sound::Blocked),
             _ => None,
@@ -31,8 +35,20 @@ impl Sound {
     pub fn name(self) -> &'static str {
         match self {
             Sound::Done => "done",
+            Sound::Limit => "limit",
             Sound::Error => "error",
             Sound::Blocked => "blocked",
+        }
+    }
+}
+
+impl Sound {
+    /// The file of it the bundle keeps, for a notification to play.
+    pub fn file(self) -> &'static str {
+        match self {
+            Sound::Done | Sound::Limit => "done.wav",
+            Sound::Error => "error.wav",
+            Sound::Blocked => "blocked.wav",
         }
     }
 }

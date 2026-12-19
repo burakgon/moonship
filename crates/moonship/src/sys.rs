@@ -162,6 +162,7 @@ unsafe extern "C" {
     fn access(path: *const c_char, mode: c_int) -> c_int;
     fn mmap(addr: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, offset: i64) -> *mut c_void;
     fn munmap(addr: *mut c_void, len: usize) -> c_int;
+    fn statvfs(path: *const c_char, buf: *mut u64) -> c_int;
 
 }
 
@@ -351,6 +352,22 @@ fn variable_in(environment: &[u8], name: &str) -> Option<Vec<u8>> {
 }
 
 /// The user this process runs as.
+/// The bytes this user may still write on the disk that holds `path`.
+pub fn free_bytes(path: &Path) -> io::Result<u64> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    // Larger than `struct statvfs` on either system (64 bytes on macOS, 112
+    // on Linux), and as aligned.
+    let mut buf = [0u64; 32];
+    // SAFETY: the path is NUL-terminated; statvfs writes one struct into
+    // the buffer, which holds it.
+    check(unsafe { statvfs(path.as_ptr(), buf.as_mut_ptr()) })?;
+    // `f_frsize`, then `f_bavail`: after three blocks counts of 32 bits on
+    // macOS, of 64 on Linux.
+    let size = buf.get(1).copied().unwrap_or(0);
+    let free = if cfg!(target_os = "macos") { buf.get(3).map_or(0, |pair| u64::from(pair.to_ne_bytes().first_chunk::<4>().map_or(0, |b| u32::from_ne_bytes(*b)))) } else { buf.get(4).copied().unwrap_or(0) };
+    Ok(size.saturating_mul(free))
+}
+
 pub fn uid() -> u32 {
     // SAFETY: getuid cannot fail.
     unsafe { getuid() }
@@ -896,6 +913,36 @@ pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
 }
 
+/// The C library's broken-down time, as macOS and glibc lay it out.
+#[repr(C)]
+struct Tm {
+    sec: c_int,
+    min: c_int,
+    hour: c_int,
+    mday: c_int,
+    mon: c_int,
+    year: c_int,
+    wday: c_int,
+    yday: c_int,
+    isdst: c_int,
+    gmtoff: std::ffi::c_long,
+    zone: *const std::ffi::c_char,
+}
+
+/// How far east of Greenwich this computer's clock is at `at` (seconds
+/// since 1970), as its time zone says: read with no program started, which
+/// the Core would wait for. 0 where it cannot be read.
+pub fn utc_offset(at: u64) -> i64 {
+    unsafe extern "C" {
+        fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+    }
+    let time = i64::try_from(at).unwrap_or(i64::MAX);
+    let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+    // SAFETY: localtime_r reads `time` and writes only the whole `tm` it is given.
+    let told = unsafe { localtime_r(&time, &mut tm) };
+    if told.is_null() { 0 } else { tm.gmtoff }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -937,6 +984,16 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(!open_files(own).contains(&path));
         assert!(open_files(Pid::MAX).is_empty());
+    }
+
+    #[test]
+    fn the_free_bytes_of_a_disk_are_as_df_tells_them() {
+        let dir = std::env::temp_dir();
+        let told = std::process::Command::new("df").arg("-Pk").arg(&dir).output().unwrap();
+        let told = String::from_utf8(told.stdout).unwrap();
+        let kib: u64 = told.lines().nth(1).and_then(|line| line.split_whitespace().nth(3)).and_then(|n| n.parse().ok()).unwrap();
+        let free = free_bytes(&dir).unwrap();
+        assert!(free.abs_diff(kib * 1024) < 256 << 20, "{free} {kib} KiB");
     }
 
     #[test]
