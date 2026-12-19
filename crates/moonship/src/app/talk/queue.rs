@@ -79,12 +79,13 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
     if header {
         let r = Rect { x: column.x, y, width: column.width, height: px(HEADER - 4.) };
         let mut right = r.x + r.width - px(12.);
+        // The window's buttons: the one the line is for in the label's ink.
         let mut button = |p: &mut Paint<'_, '_>, words: &str, press: Press, main: bool| {
-            let w = px(text::wide(Style::Section, words));
-            let b = Rect { x: right - w - px(20.), width: w + px(20.), ..r };
-            let lit = hover == Some(&press);
-            p.fill(b, 8., if main { tint(t.accent(), if lit { 0xee } else { 0xff }) } else { tint(c.label, if lit { 0x1c } else { 0x10 }) });
-            p.text(Rect { x: b.x + px(10.), width: w + 2, ..b }, words, Style::Section, Align::Start, if main { [0xff; 3] } else { c.label });
+            use crate::app::look::{Kind, State};
+            let w = crate::app::look::button_wide(words, false, scale);
+            let high = px(26.).min(r.height);
+            let b = Rect { x: right - w, y: r.y + (r.height - high) / 2, width: w, height: high };
+            crate::app::look::button(p, b, words, None, if main { Kind::Primary } else { Kind::Plain }, State::hover(hover == Some(&press)), t);
             hits.push((press, b));
             right = b.x - px(8.);
         };
@@ -135,7 +136,7 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
             let b = Rect { x: right - px(26.), y: r.y + (r.height - px(26.)) / 2, width: px(26.), height: px(26.) };
             let on = hover == Some(&press);
             if on {
-                p.fill(b, 7., tint(c.label, 0x14));
+                p.fill(b, crate::app::theme::scale::CONTROL, t.over());
             }
             p.sized(b, glyph, 13., if on { c.label } else { c.secondary });
             hits.push((press, b));
@@ -146,11 +147,10 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
         // Into the turn that runs, or past a held queue.
         if q.moves && (q.working && q.now || held) {
             let words = "Send Now";
-            let w = px(text::wide(Style::Section, words));
-            let b = Rect { x: right - w - px(16.), y: r.y + (r.height - px(24.)) / 2, width: w + px(16.), height: px(24.) };
+            let w = crate::app::look::button_wide(words, false, scale);
+            let b = Rect { x: right - w, y: r.y + (r.height - px(24.)) / 2, width: w, height: px(24.) };
             let on = hover == Some(&Press::SendNow(id.to_owned()));
-            p.fill(b, 7., tint(c.label, if on { 0x1c } else { 0x0f }));
-            p.text(Rect { x: b.x + px(8.), width: w + 2, ..b }, words, Style::Section, Align::Start, if on { c.label } else { c.secondary });
+            crate::app::look::button(p, b, words, None, crate::app::look::Kind::Plain, crate::app::look::State::hover(on), t);
             hits.push((Press::SendNow(id.to_owned()), b));
             right = b.x - px(6.);
         }

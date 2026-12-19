@@ -450,9 +450,10 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
         if width == 1280 {
             let alone = panel_buttons(&host, &mut app);
             assert_ne!(alone[0], alone[1]);
-            // Under the card, dimmed as the window is behind every card, the
-            // tab chosen still stands out as it did.
-            app.ask("settings");
+            // Under a card, dimmed as the window is behind every card, the
+            // tab chosen still stands out as it did. (Settings is a page
+            // over the panel since 0.29: the Computers card leaves it seen.)
+            app.ask("computers");
             let behind = panel_buttons(&host, &mut app);
             assert_eq!(behind[0] > behind[1], alone[0] > alone[1]);
             send_key(&mut app, 0x35, 0);

@@ -483,18 +483,8 @@ impl Viewer {
     /// front, where the person watches it; the page waits aside until it
     /// ends.
     fn install_agent(&mut self, view: View, agent: Agent) {
-        if self.connection.remote() {
-            return;
-        }
-        self.set_aside();
         let before = self.installs().into_iter().map(|(id, _, _)| id).collect();
-        let (_, start, env) = self.connection.shell(&self.settings);
-        let argv = vec![format!("{}{}", catalogue::INSTALL, agent.name())];
-        let Some(request) = self.agent_request(None, argv, start, env) else { return };
-        let answer = self.begin_opening(view, format!("Install {}", agent.title()), false);
-        self.opening_for(&request);
-        if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
-            self.opening_failed(view, "Could not open terminal.");
+        if !self.open_install(view, agent) {
             return;
         }
         if let Some(card) = &mut self.welcome {
@@ -503,6 +493,26 @@ impl Viewer {
         }
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
+    }
+
+    /// Opens the Terminal that installs `agent` on this computer, with its
+    /// makers' own line: Welcome's first step and the Agents page with no
+    /// agent both. Whether it was asked for.
+    pub(super) fn open_install(&mut self, view: View, agent: Agent) -> bool {
+        if self.connection.remote() {
+            return false;
+        }
+        self.set_aside();
+        let (_, start, env) = self.connection.shell(&self.settings);
+        let argv = vec![format!("{}{}", catalogue::INSTALL, agent.name())];
+        let Some(request) = self.agent_request(None, argv, start, env) else { return false };
+        let answer = self.begin_opening(view, format!("Install {}", agent.title()), false);
+        self.opening_for(&request);
+        if self.requests.send((request, Some(Asker::Opened(answer)))).is_err() {
+            self.opening_failed(view, "Could not open terminal.");
+            return false;
+        }
+        true
     }
 
     /// The seam's `welcome alerts not-asked|asking|granted|denied|system`:

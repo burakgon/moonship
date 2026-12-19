@@ -174,6 +174,14 @@ impl Viewer {
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::SignIn(section, profile) => self.sign_in(view, section, *profile),
+            // As Welcome's first step: the page goes, its Terminal in front.
+            Outcome::Install(agent) => {
+                self.close_agents_card(view);
+                if self.open_install(view, agent) {
+                    native::set_pointer(Pointer::Arrow);
+                    view.request_frame();
+                }
+            }
             // The one picker, for what starts in the chosen profile's place.
             Outcome::Fallback(under) => {
                 let picked = card.chosen_id().map(str::to_owned).and_then(|id| {

@@ -1,0 +1,473 @@
+//! What floats over the window and belongs to no one screen: the one menu
+//! every menu is drawn as, the tooltip, the toasts, and the sheet of the
+//! look the seam's `look-sheet` word shows over everything.
+use super::{Event, MenuItem, MouseKind, Rect, View, Viewer, reply};
+use crate::app::{
+    card::Paint,
+    icons::Icon,
+    look::{self, Toast},
+    look_sheet,
+    popup::{self, Anchor, Line, Popup, Row, Took, What},
+    renderer::Mark,
+    theme::Theme,
+};
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+/// How long a toast stays, while the pointer is not on it.
+const TOAST_FOR: Duration = Duration::from_secs(5);
+/// The most toasts at once: an older one goes for a new one.
+const TOASTS: usize = 3;
+
+/// What floats, as the window holds it.
+#[derive(Default)]
+pub(super) struct Floating {
+    /// The sheet of the look, in its theme, while it shows.
+    sheet: Option<Theme>,
+    /// The menu open.
+    menu: Option<Popup>,
+    /// Where the pointer was last, in pixels.
+    pointer: (f64, f64),
+    /// The tip drawn last, to know when a wake brings another.
+    tip: RefCell<Option<String>>,
+    /// The toasts, the newest last; and the action the pointer is on.
+    toasts: Vec<Shown>,
+    over_action: Option<usize>,
+}
+
+/// A toast as it shows: what it says, the command its action gives, and
+/// since when it shows, or whether the pointer holds it.
+pub(super) struct Shown {
+    icon: Option<Icon>,
+    /// It says that something could not be done: its mark in red.
+    failed: bool,
+    words: String,
+    action: Option<(&'static str, isize)>,
+    since: Instant,
+    held: bool,
+}
+
+/// How an item of a menu looks beyond its words.
+#[derive(Default)]
+pub(super) struct Look {
+    pub(super) icon: Option<Icon>,
+    pub(super) key: Option<String>,
+    pub(super) danger: bool,
+    pub(super) off: bool,
+    pub(super) line: String,
+    /// Its sub-menu: as drawn, and its items.
+    pub(super) sub: Option<(Vec<Line>, Vec<MenuItem>)>,
+}
+
+/// The lines a menu's items are drawn as.
+pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
+    let mut lines = Vec::new();
+    for (at, item) in items.iter().enumerate() {
+        let look = looks.iter().find(|(of, _)| *of == at).map(|(_, look)| look);
+        let (title, key, tick, what): (String, String, bool, Option<What>) = match item {
+            MenuItem::Action(title, selector, key, held) => {
+                let what = match selector.to_bytes() {
+                    b"copy:" => What::Copy,
+                    b"paste:" => What::Paste,
+                    _ => continue,
+                };
+                ((*title).to_owned(), popup::key_text(key, *held), false, Some(what))
+            }
+            MenuItem::Command(title, number, key, held) => ((*title).to_owned(), popup::key_text(key, *held), false, Some(What::Command(*number))),
+            MenuItem::Choice(title, number) => (title.clone(), String::new(), false, Some(What::Command(*number))),
+            MenuItem::Chosen(title, number) => (title.clone(), String::new(), true, Some(What::Command(*number))),
+            MenuItem::Heading(title) if look.is_some_and(|look| look.sub.is_some()) => (title.clone(), String::new(), false, None),
+            MenuItem::Heading(title) => {
+                lines.push(Line::Caption(title.clone()));
+                continue;
+            }
+            MenuItem::Separator => {
+                if !matches!(lines.last(), None | Some(Line::Rule)) {
+                    lines.push(Line::Rule);
+                }
+                continue;
+            }
+            MenuItem::Hidden(..) | MenuItem::Services => continue,
+        };
+        // A choice that says what it runs under its title, as the menus of
+        // a project's actions and Open In give it.
+        let (title, detail) = match title.split_once(desktop::window::MENU_DETAIL) {
+            Some((title, detail)) => (title.to_owned(), detail.to_owned()),
+            None => (title, String::new()),
+        };
+        let icon = look.and_then(|look| look.icon).or_else(|| popup::icon_for(&title));
+        lines.push(Line::Row(Row {
+            icon,
+            tint: None,
+            key: look.and_then(|look| look.key.clone()).unwrap_or(key),
+            danger: look.is_some_and(|look| look.danger) || popup::destroys(&title),
+            off: look.is_some_and(|look| look.off),
+            line: look.map(|look| look.line.clone()).filter(|line| !line.is_empty()).unwrap_or(detail),
+            sub: look.and_then(|look| look.sub.as_ref().map(|(lines, _)| lines.clone())).unwrap_or_default(),
+            title,
+            tick,
+            what,
+        }));
+    }
+    while matches!(lines.last(), Some(Line::Rule)) {
+        lines.pop();
+    }
+    // Every row of a menu has an icon, or none has: a menu where some have
+    // none shows none.
+    let rows = || lines.iter().filter_map(|line| match line {
+        Line::Row(row) => Some(row),
+        _ => None,
+    });
+    if rows().any(|row| row.icon.is_some()) && rows().any(|row| row.icon.is_none()) {
+        for line in &mut lines {
+            if let Line::Row(row) = line {
+                row.icon = None;
+            }
+        }
+    }
+    lines
+}
+
+impl Viewer {
+    /// Opens a menu of `lines` under a button, or where the pointer is.
+    pub(super) fn show_menu(&mut self, view: View, lines: Vec<Line>, under: Option<Rect>) {
+        if lines.is_empty() {
+            return;
+        }
+        let (x, y) = self.floating.pointer;
+        let anchor = match under {
+            Some(r) => Anchor::Under(r),
+            None => Anchor::At(x.round() as i32, y.round() as i32),
+        };
+        self.floating.menu = Some(Popup::new(lines, anchor));
+        view.tool_tip(None);
+        view.request_frame();
+    }
+
+    pub(super) fn close_menu(&mut self, view: View) {
+        if self.floating.menu.take().is_some() {
+            view.request_frame();
+        }
+    }
+
+    /// Says something for a moment at the bottom right, with an action
+    /// such as Undo that gives a command of the menu bar, or of a menu.
+    pub(super) fn toast(&mut self, view: View, icon: Option<Icon>, words: impl Into<String>, action: Option<(&'static str, isize)>) {
+        let toasts = &mut self.floating.toasts;
+        if toasts.len() >= TOASTS {
+            toasts.remove(0);
+        }
+        toasts.push(Shown { icon, failed: false, words: words.into(), action, since: Instant::now(), held: false });
+        view.waker().wake_after(TOAST_FOR);
+        view.request_frame();
+    }
+
+    /// Says for a moment that something could not be done, and why.
+    pub(super) fn toast_failed(&mut self, view: View, words: impl Into<String>) {
+        self.toast(view, Some(Icon::Problem), words, None);
+        if let Some(shown) = self.floating.toasts.last_mut() {
+            shown.failed = true;
+        }
+    }
+
+    /// Where each toast stands: the newest at the bottom right, the older
+    /// over it.
+    fn toast_rects(&self) -> Vec<Rect> {
+        let scale = self.glyphs.scale;
+        let px = |n: f64| (n * scale).round() as i32;
+        let (w, h) = (self.size.0 as i32, self.size.1 as i32);
+        let mut y = h - px(16.);
+        let mut rects: Vec<Rect> = self
+            .floating
+            .toasts
+            .iter()
+            .rev()
+            .map(|shown| {
+                let wide = look::toast_wide(&Self::toast_of(shown, &self.theme), scale).min(w - px(32.)).min(px(420.)).max(0);
+                y -= px(36.);
+                let r = Rect { x: w - px(16.) - wide, y, width: wide, height: px(36.) };
+                y -= px(8.);
+                r
+            })
+            .collect();
+        rects.reverse();
+        rects
+    }
+
+    fn toast_of<'a>(shown: &'a Shown, theme: &Theme) -> Toast<'a> {
+        let ink = if shown.failed { theme.status_label("error") } else { [0x8e, 0x8e, 0x93] };
+        Toast { icon: shown.icon.map(|icon| (icon, ink)), words: &shown.words, action: shown.action.map(|(words, _)| words) }
+    }
+
+    /// Where a toast's action is, inside it.
+    fn action_rect(&self, shown: &Shown, r: Rect) -> Option<Rect> {
+        let scale = self.glyphs.scale;
+        let words = shown.action?.0;
+        let w = (crate::app::glyphs::Style::Heading.wide(words) * scale).ceil() as i32;
+        let pad = (12. * scale).round() as i32;
+        Some(Rect { x: r.x + r.width - pad - w - pad / 2, width: w + pad, ..r })
+    }
+
+    /// Copies words, and says so a moment; or says why it could not.
+    pub(super) fn copy_and_say(&mut self, view: View, text: &str) {
+        match view.set_pasteboard_text(text) {
+            Ok(()) => self.toast(view, Some(Icon::Copy), "Copied", None),
+            Err(reason) => self.toast(view, None, format!("Cannot copy: {reason}"), None),
+        }
+    }
+
+    /// A link of a Terminal, opened as a ⌘-click opens it: a preview, a
+    /// page of the browser, or the system's.
+    pub(super) fn open_link(&mut self, view: View, terminal: u32, uri: &str) {
+        if self.preview_link(view, uri) {
+            return;
+        }
+        let web = uri.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"));
+        if web && self.has_browser() {
+            if let Err(reason) = self.open_page(view, terminal, Some(uri), super::sidebar::Opening::Link(terminal)) {
+                self.toast(view, None, format!("Cannot open the link: {reason}"), None);
+            }
+        } else {
+            self.open(uri);
+        }
+    }
+
+    /// The toasts take a press on them, and go when their time is up.
+    fn toasts_input(&mut self, view: View, event: &Event) -> bool {
+        if self.floating.toasts.is_empty() {
+            return false;
+        }
+        let rects = self.toast_rects();
+        match event {
+            Event::Wake => {
+                let before = self.floating.toasts.len();
+                self.floating.toasts.retain(|shown| shown.held || shown.since.elapsed() < TOAST_FOR);
+                if let Some(next) = self.floating.toasts.iter().filter(|shown| !shown.held).map(|shown| TOAST_FOR.saturating_sub(shown.since.elapsed())).min() {
+                    view.waker().wake_after(next);
+                }
+                if self.floating.toasts.len() != before {
+                    view.request_frame();
+                }
+                false
+            }
+            Event::Mouse(mouse) => {
+                let on = rects.iter().position(|r| r.contains(mouse.x, mouse.y));
+                // Held while the pointer is on it; its five seconds again
+                // once it leaves.
+                let mut changed = false;
+                for (at, shown) in self.floating.toasts.iter_mut().enumerate() {
+                    let held = on == Some(at);
+                    if shown.held && !held {
+                        shown.since = Instant::now();
+                        view.waker().wake_after(TOAST_FOR);
+                    }
+                    changed |= shown.held != held;
+                    shown.held = held;
+                }
+                let action = on.filter(|&at| self.floating.toasts.get(at).and_then(|shown| self.action_rect(shown, rects[at])).is_some_and(|r| r.contains(mouse.x, mouse.y)));
+                changed |= std::mem::replace(&mut self.floating.over_action, action) != action;
+                if changed {
+                    view.request_frame();
+                }
+                let Some(at) = on else { return false };
+                // The window's tests press where they mean to, a toast or not.
+                if self.control && action.is_none() {
+                    return false;
+                }
+                if mouse.kind == MouseKind::Down && mouse.button == 0 {
+                    let shown = self.floating.toasts.remove(at);
+                    self.floating.over_action = None;
+                    view.request_frame();
+                    if let (Some(_), Some((_, command))) = (action, shown.action) {
+                        self.handle(view, Event::Command(command));
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What floats takes an event first: the menu open takes all the
+    /// pointer and the keys do, but what the system says.
+    pub(super) fn floating_input(&mut self, view: View, event: &Event) -> bool {
+        if let Event::Mouse(mouse) = event {
+            self.floating.pointer = (mouse.x, mouse.y);
+            // A press puts the tip away, as the system's does.
+            if mouse.kind == MouseKind::Down && view.put_tip_away() {
+                view.request_frame();
+            }
+        }
+        if matches!(event, Event::Wake) && desktop::window::held_tip() != *self.floating.tip.borrow() {
+            view.request_frame();
+        }
+        if self.floating.menu.is_none() && self.toasts_input(view, event) {
+            return true;
+        }
+        let Some(menu) = &mut self.floating.menu else { return false };
+        let (size, scale) = (self.size, self.glyphs.scale);
+        match event {
+            Event::Wake => {
+                if menu.tick(size, scale) {
+                    view.request_frame();
+                }
+                return false;
+            }
+            Event::Focus(false) | Event::Close | Event::Resized { .. } => {
+                self.close_menu(view);
+                return false;
+            }
+            // A command of the menu bar closes it and is done; its own
+            // items' numbers are the menu's to take.
+            Event::Command(_) => {
+                self.floating.menu = None;
+                view.request_frame();
+                return false;
+            }
+            // The window's tests type with a menu open as they did when the
+            // system's menu showed nowhere: it closes and the keys go on.
+            Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } if self.control => {
+                self.close_menu(view);
+                return false;
+            }
+            // And their right presses show what is there, wherever the
+            // menu before stood.
+            Event::Mouse(mouse) if self.control && mouse.kind == MouseKind::Down && mouse.button != 0 => {
+                self.close_menu(view);
+                return false;
+            }
+            Event::Frame | Event::Appearance | Event::Visible(_) | Event::Browser { .. } | Event::Picture(_) | Event::Focus(true) | Event::Copy => return false,
+            _ => {}
+        }
+        let took = menu.input(event, size, scale);
+        if let Some(rest) = menu.waits() {
+            view.waker().wake_after(rest);
+        }
+        view.request_frame();
+        match took {
+            Took::Stay => true,
+            Took::Pass => false,
+            Took::Close => {
+                self.floating.menu = None;
+                // A press outside closes it; a right press opens what is
+                // there at once, as the tests' presses always go on.
+                matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down && mouse.button == 0 && !self.control)
+                    || !matches!(event, Event::Mouse(_))
+            }
+            Took::Choose(what) => {
+                self.floating.menu = None;
+                match what {
+                    What::Command(number) => {
+                        if !self.menu_input(view, &Event::Command(number)) {
+                            self.handle(view, Event::Command(number));
+                        }
+                    }
+                    What::Copy => self.handle(view, Event::Copy),
+                    What::Paste => {
+                        if let Some(text) = view.pasteboard_text() {
+                            self.handle(view, Event::Paste(text));
+                        }
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    /// `look-sheet THEME` shows the sheet in dark, slate, light or oled;
+    /// `look-sheet off` takes it away.
+    pub(super) fn obey_look(&mut self, view: View, words: &[&str]) {
+        match words {
+            ["off"] => {
+                self.floating.sheet = None;
+                view.request_frame();
+                reply(Ok(()));
+            }
+            [word] => match look_sheet::theme(word) {
+                Some(theme) => {
+                    self.floating.sheet = Some(theme);
+                    view.request_frame();
+                    reply(Ok(()));
+                }
+                None => reply(Err(format!("no such look: {word}"))),
+            },
+            _ => reply(Err("look-sheet dark|slate|light|oled|off".into())),
+        }
+    }
+
+    /// Draws what floats over all else.
+    pub(super) fn draw_floating(&self, over: &mut Vec<Mark<'_>>) {
+        let scale = self.glyphs.scale;
+        if !self.floating.toasts.is_empty() {
+            over.push(Mark::Clip(None));
+            let mut p = Paint { marks: over, scale };
+            for (at, (shown, r)) in self.floating.toasts.iter().zip(self.toast_rects()).enumerate() {
+                look::toast(&mut p, r, &Self::toast_of(shown, &self.theme), self.floating.over_action == Some(at), &self.theme);
+            }
+        }
+        if let Some(menu) = &self.floating.menu {
+            over.push(Mark::Clip(None));
+            menu.draw(self.size, scale, &self.theme, over);
+        }
+        // The tip of what the pointer rests on, under it; none over a menu.
+        let tip = desktop::window::held_tip().filter(|_| self.floating.menu.is_none());
+        if let Some(text) = &tip {
+            over.push(Mark::Clip(None));
+            let (name, key) = split_tip(text);
+            let name = name.as_str();
+            let (x, y) = self.floating.pointer;
+            let anchor = Rect { x: x.round() as i32, y: y.round() as i32, width: 1, height: (16. * scale).round() as i32 };
+            look::tooltip(&mut Paint { marks: over, scale }, self.size, anchor, name, key, &self.theme);
+        }
+        *self.floating.tip.borrow_mut() = tip;
+        if let Some(theme) = &self.floating.sheet {
+            over.push(Mark::Clip(None));
+            look_sheet::draw(self.size, self.glyphs.scale, theme, over);
+        }
+    }
+
+    pub(super) fn describe_floating(&self, rows: &mut String) {
+        if let Some(menu) = &self.floating.menu {
+            rows.push_str(&menu.describe(self.size, self.glyphs.scale));
+        }
+        for (at, (shown, r)) in self.floating.toasts.iter().zip(self.toast_rects()).enumerate() {
+            let action = shown.action.map(|(words, _)| format!(" | {words}")).unwrap_or_default();
+            rows.push_str(&format!("toast {at} {r} {}{action}\n", shown.words));
+        }
+        if let Some(theme) = &self.floating.sheet {
+            rows.push_str(&format!("look-sheet {} 0 0 {} {}\n", theme.name, self.size.0, self.size.1));
+        }
+    }
+}
+
+/// A tip's words and its key, where it says one in brackets, as "Show the
+/// sidebar (⌘B)": the key goes in a cap at its end.
+fn split_tip(text: &str) -> (String, &str) {
+    let keyish = |key: &str| key.contains(['⌘', '⌥', '⌃', '⇧']) || ["Ctrl+", "Alt+", "Shift+"].iter().any(|held| key.starts_with(held)) || key.starts_with('F') && (2..=3).contains(&key.len());
+    if !text.contains('\n') {
+        let mut from = 0;
+        while let Some(open) = text[from..].find(" (").map(|at| from + at) {
+            let Some(close) = text[open..].find(')').map(|at| open + at) else { break };
+            let key = &text[open + 2..close];
+            if keyish(key) {
+                return (format!("{}{}", &text[..open], &text[close + 1..]), key);
+            }
+            from = close;
+        }
+    }
+    (text.to_owned(), "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_tip;
+
+    #[test]
+    fn a_tips_key_in_brackets_goes_in_a_cap() {
+        assert_eq!(split_tip("Show the sidebar (⌘B)"), ("Show the sidebar".into(), "⌘B"));
+        assert_eq!(split_tip("What changed in this workspace (Ctrl+Alt+Shift+G)"), ("What changed in this workspace".into(), "Ctrl+Alt+Shift+G"));
+        assert_eq!(split_tip("Split to the right (⌘D) · Right-click to split down"), ("Split to the right · Right-click to split down".into(), "⌘D"));
+        assert_eq!(split_tip("Claude Code (beta)"), ("Claude Code (beta)".into(), ""));
+        assert_eq!(split_tip("Two (lines)\nhere (⌘B)"), ("Two (lines)\nhere (⌘B)".into(), ""));
+    }
+}

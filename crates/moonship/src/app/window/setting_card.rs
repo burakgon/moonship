@@ -23,6 +23,26 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// The control seam's `settings SECTION`: Settings open at a section,
+    /// as a click on it in the list shows it.
+    pub(super) fn settings_at(&mut self, view: View, word: &str) {
+        let shown = self.settings_section(view, word);
+        reply(if shown { Ok(()) } else { Err(format!("no section called {word}")) });
+    }
+
+    /// Settings, open at a section: whether there is one of that word.
+    pub(super) fn settings_section(&mut self, view: View, word: &str) -> bool {
+        if self.screen.is_none() {
+            self.toggle_settings(view);
+        }
+        let shown = self.screen.as_mut().is_some_and(|card| {
+            card.keys = None;
+            card.show_word(word)
+        });
+        view.request_frame();
+        shown
+    }
+
     /// Puts the card away, keeping what a field says. What cannot be kept
     /// keeps the card, the first time, to say why; unless something else
     /// takes the window.
@@ -37,6 +57,7 @@ impl Viewer {
             _ => {}
         }
         self.screen = None;
+        view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         self.forget_pointer(view);
     }
@@ -73,6 +94,7 @@ impl Viewer {
             Event::Command(number) => {
                 match Command::numbered(*number) {
                     Some(Command::SelectAll) => card.select_all(),
+                    Some(Command::Find) => card.find(),
                     Some(Command::Settings | Command::CloseTerminal) => self.close_settings(view, false),
                     // Opened from here, Escape comes back.
                     Some(Command::Shortcuts) => card.keys = Some(crate::app::shortcuts_page::ShortcutsPage::new(true)),
@@ -94,6 +116,9 @@ impl Viewer {
         let Answer { writes, then } = card.input(view, event, &now, self.size, self.glyphs.scale);
         if let Event::Mouse(mouse) = event {
             self.pointer = card.pointer(&now, self.size, self.glyphs.scale, mouse.x, mouse.y);
+            if mouse.kind == MouseKind::Moved {
+                view.tool_tip(card.tip(&now, self.size, self.glyphs.scale, mouse.x, mouse.y));
+            }
         }
         view.request_frame();
         for (name, value) in writes {
@@ -101,7 +126,7 @@ impl Viewer {
                 return true;
             }
             // A field typed in says a moment that it was kept.
-            if let ("command" | "folder" | "voice-words", Some(card)) = (name, &mut self.screen) {
+            if let ("command" | "folder" | "voice-words" | "sound-file" | "quiet-hours", Some(card)) = (name, &mut self.screen) {
                 card.saved(name);
                 view.waker().wake_after(crate::app::card::SAVED_FOR + std::time::Duration::from_millis(5));
             }
@@ -112,13 +137,13 @@ impl Viewer {
             Outcome::Menu(part, under) => self.settings_menu(view, part, under),
             Outcome::Agents => self.ask_about_agents(view),
             Outcome::Profiles => self.open_agents_card(view),
-            Outcome::Notifications => {
-                self.close_settings(view, true);
-                self.open_rings(view);
-            }
+            Outcome::Play => self.play_alert(alerts::Sound::Done),
             Outcome::Browser => self.open_browser_page(view, None, false),
             Outcome::Projects => self.open_projects(view, crate::app::projects_page::Pick::All, None),
             Outcome::File => self.open_settings_file(view),
+            Outcome::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
+            Outcome::CheckUpdates => self.handle(view, Event::Command(Command::CheckForUpdates as isize)),
+            Outcome::Licences => self.open_licences(view),
             Outcome::Shortcuts => self.open_shortcuts(view, true),
         }
         true
@@ -178,6 +203,21 @@ impl Viewer {
                     card.refuse("", format!("the settings file could not be opened ({e})"));
                 }
             }
+        }
+        view.request_frame();
+    }
+
+    /// The licences Moonship and what it is made with are under, in the
+    /// browser the system has.
+    fn open_licences(&mut self, view: View) {
+        const LICENCES: &str = "https://github.com/burakgon/moonship/blob/main/LICENSE";
+        if self.control {
+            self.opened = Some(PathBuf::from(LICENCES));
+            return;
+        }
+        let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+        if let Ok(mut open) = std::process::Command::new(opener).arg(LICENCES).spawn() {
+            drop(std::thread::spawn(move || open.wait()));
         }
         view.request_frame();
     }

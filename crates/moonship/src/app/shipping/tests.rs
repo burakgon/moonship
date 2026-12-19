@@ -75,7 +75,7 @@ fn the_button_says_the_next_step_of_every_answer() {
         (vec![("next", "\"commit\""), ("files", "1"), ("changes", &one)], "Commit 1 file…"),
         (vec![("next", "\"push\""), ("ahead", "2")], "Push 2 commits"),
         (vec![("next", "\"push\""), ("ahead", "1")], "Push 1 commit"),
-        (vec![("next", "\"push\""), ("ahead", "0")], "Push branch"),
+        (vec![("next", "\"push\""), ("ahead", "0")], "Push Branch"),
         (vec![("next", "\"open\""), ("checked", "true")], "Open pull request…"),
         (vec![("next", "\"view\""), ("checked", "true"), ("pr", PR)], "View #128"),
         (vec![("next", "\"delete\""), ("checked", "true"), ("pr", PR)], "Delete workspace…"),

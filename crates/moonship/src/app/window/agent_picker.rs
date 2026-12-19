@@ -251,7 +251,6 @@ impl Viewer {
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.fallback_of().is_some()) => self.fallback_chosen(view, &chosen),
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.always_of().is_some()) => self.always_chosen(view, &chosen),
             Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.carried().is_some()) => self.carry_chosen(view, &chosen),
-            Outcome::Always(profile) => self.page_always(view, profile),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
             Outcome::Open(start) => self.start_from_picker(view, start),
             Outcome::Agent(agent) => {

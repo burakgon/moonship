@@ -690,6 +690,10 @@ pub struct Dock {
     /// Where the cards of the queue begin and how high each is, for a drag.
     pub queue_top: i32,
     pub queue_row: i32,
+    /// Whether the model's chip and what the agent may do are folded into
+    /// "+", as on the phones, where the line under the field has no room
+    /// for them.
+    pub folded: bool,
 }
 
 /// What a press in the dock does.
@@ -854,9 +858,9 @@ impl Composer {
         let mut x = low.x - px(6.) + px(6.);
         let plus = Rect { x, width: px(31.), ..chip };
         if hover == Some(&Press::Plus) {
-            p.fill(plus, 8., tint(c.label, 0x10));
+            p.fill(plus, crate::app::theme::scale::CONTROL, t.over());
         }
-        p.sized(plus, Icon::Plus, 15., c.tertiary);
+        p.sized(plus, Icon::Plus, 15., if hover == Some(&Press::Plus) { c.label } else { c.secondary });
         hits.push((Press::Plus, plus));
         x += px(35.);
         let option = |id: &str| shown.options.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned();
@@ -920,8 +924,13 @@ impl Composer {
                 }
             }
         }
+        // Where even then the model's name is cut, the chips fold into "+"
+        // as on the phones, and "+" offers them.
+        let folded = (has_model || has_mode || access.is_some()) && model_w(false, false) + 4. + mode_icon > room;
         let model_room = (room - 4. - if icon_mode { mode_icon } else { mode_full }).max(40.);
-        if let Some(o) = &model_o {
+        if folded {
+            (model, mode, access_r) = (plus, plus, plus);
+        } else if let Some(o) = &model_o {
             let effort = effort.as_deref().filter(|_| show_effort);
             let r = Rect { x, width: px(model_chip_w(&model_name, effort, show_held).min(model_room)), ..chip };
             paint_model_chip(p, t, r, (&model_name, effort), who, show_held, o.flag("locked"), hover == Some(&Press::Model));
@@ -929,7 +938,7 @@ impl Composer {
             model = r;
             x += r.width + px(4.);
         }
-        if let Some(access) = &access {
+        if let Some(access) = access.as_ref().filter(|_| !folded) {
             let (r, plan) = access.paint(p, t, Rect { x, ..chip }, icon_mode, hover);
             hits.push((Press::Access, r));
             access_r = r;
@@ -939,7 +948,7 @@ impl Composer {
                 x = plan.x + plan.width + px(4.);
             }
         }
-        if let Some(o) = &mode_o {
+        if let Some(o) = mode_o.as_ref().filter(|_| !folded) {
             // In a narrow column the mode keeps only its icon.
             let nw = if icon_mode { 15. } else { text::wide(Style::Tab, &mode_name) };
             let r = Rect { x, width: px(8. + nw + mode_arrow + 8.), ..chip };
@@ -1028,7 +1037,7 @@ impl Composer {
             let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.status[2]);
         }
-        (Dock { card, field, model, mode, access: access_r, top, queue_top: laid.cards_top, queue_row: laid.row }, hits, focused.then_some(caret))
+        (Dock { card, field, model, mode, access: access_r, top, queue_top: laid.cards_top, queue_row: laid.row, folded }, hits, focused.then_some(caret))
     }
 
     /// The menu of files or commands floats over what stands there, so it
@@ -1115,7 +1124,8 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
         let mut hits: Vec<(Press, Rect)> = vec![];
-        crate::app::card::small(r, 12., scale, t, p.marks);
+        // The window's one menu: its float, its rows' highlight.
+        crate::app::look::float(p, r, crate::app::look::Float::Menu, t);
         if menu.items.is_empty() {
             p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, none, Style::Entry, Align::Start, c.tertiary);
         }
@@ -1123,8 +1133,7 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
             let row = Rect { x: r.x + px(6.), y: r.y + px(6. + MENU_ROW * n as f64), width: r.width - px(12.), height: px(MENU_ROW) };
             let chosen = n == menu.chosen;
             if chosen {
-                // As in Search: the row in use stands out, quietly.
-                p.fill(row, 7., c.focus_on_card());
+                p.fill(row, crate::app::theme::scale::HIGHLIGHT, t.over());
             }
             let mut at = row.x + px(8.);
             if menu.files {

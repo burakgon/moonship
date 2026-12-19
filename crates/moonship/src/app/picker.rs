@@ -47,10 +47,10 @@ pub fn place_under(size: (usize, usize), scale: f64, height: i32, under: Rect) -
     Rect { x, y, width, height: height.min(high - y - px(8.)).max(0) }
 }
 
-/// What lies behind a card: the window, a little out of reach.
+/// What lies behind a card: the window, dimmed as under Settings and a
+/// dialog, so that every card over it stands alike.
 pub fn behind(size: (usize, usize), theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let color = if theme.is_dark() { [0, 0, 0, 0x4d] } else { [0x1a, 0x26, 0x40, 0x22] };
-    marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., color));
+    super::look::scrim(&mut Paint { marks, scale: 1. }, size, theme);
 }
 
 /// What stands before a row's name.
@@ -107,6 +107,12 @@ pub struct Layout {
     /// The rows that only say what the ones under them are.
     heads: Vec<usize>,
     button: Option<Rect>,
+    /// Its button cannot be pressed now, as what the card says tells why.
+    button_off: bool,
+    /// What an empty list shows as the window's one empty state, its icon,
+    /// where the list is drawn so; and how many rows the card has room for.
+    empty: Option<Icon>,
+    tallest: usize,
     /// How many rows there are, and fit.
     count: usize,
     room: usize,
@@ -166,7 +172,7 @@ impl Picker {
             let width = (Style::Heading.wide(label) * scale) as i32 + px(32.);
             Rect { x: card.x + card.width - px(12.) - width, y: card.y + card.height - px(12.) - px(30.), width, height: px(30.) }
         });
-        Layout { card, field, list, rows, heads: vec![], button, count, room: most, scale }
+        Layout { card, field, list, rows, heads: vec![], button, button_off: false, empty: None, tallest, count, room: most, scale }
     }
 
     fn go(&mut self, to: usize, layout: &Layout) {
@@ -325,8 +331,8 @@ impl Picker {
         let lead = Rect { x: layout.card.x + p.px(18.), width: p.px(18.), ..layout.field };
         p.sized(lead, Icon::Search, 16., c.secondary);
         let caret = self.text.paint_in(Style::Task, &mut p, theme, layout.text(), true, hint).unwrap_or(layout.field);
-        let rule = p.px(0.5).max(1);
-        p.fill(Rect { y: layout.field.y + layout.field.height - rule, height: rule, ..layout.field }, 0., c.rule);
+        let rule = p.px(1.).max(1);
+        p.fill(Rect { y: layout.field.y + layout.field.height - rule, height: rule, ..layout.field }, 0., theme.edge());
         let chosen = self.current(layout);
         for &(at, r) in &layout.rows {
             if layout.heads.contains(&at) {
@@ -334,10 +340,9 @@ impl Picker {
                 p.text(low, &item(at).name, Style::Section, Align::Start, c.tertiary);
                 continue;
             }
-            if at == chosen {
-                p.fill(r, 9., c.focus_on_card());
-            } else if self.hover == Some(at) {
-                p.fill(r, 9., c.hover);
+            // The chosen row as a menu's: the highlight of its rows.
+            if at == chosen || self.hover == Some(at) {
+                p.fill(r, crate::app::theme::scale::HIGHLIGHT, theme.over());
             }
             let item = item(at);
             let lead = Rect { x: r.x + p.px(8.), width: p.px(20.), ..r };
@@ -379,16 +384,22 @@ impl Picker {
             p.fill(Rect { x: layout.card.x + layout.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
         }
         if layout.rows.is_empty() {
-            let row = Rect { height: p.px(ROW), ..layout.list };
-            p.text(row, note, Style::Title, Align::Center, c.secondary);
+            match layout.empty {
+                Some(icon) => {
+                    super::look::empty(&mut p, layout.list, icon, note, false, None, theme);
+                }
+                None => {
+                    let row = Rect { height: p.px(ROW), ..layout.list };
+                    p.text(row, note, Style::Title, Align::Center, c.secondary);
+                }
+            }
         }
         if let (Some(r), Some(label)) = (layout.button, button) {
             let x = layout.card.x + p.px(18.);
             if !layout.rows.is_empty() {
                 p.text(Rect { x, width: r.x - x - p.px(10.), ..r }, note, Style::Note, Align::Start, c.secondary);
             }
-            p.fill(r, 9., tint(c.label, if self.over_button { 0xdd } else { 0xff }));
-            p.text(r, label, Style::Heading, Align::Center, c.card);
+            super::look::button(&mut p, r, label, None, super::look::Kind::Primary, super::look::State::hover(self.over_button).off(layout.button_off), theme);
         }
         caret
     }
@@ -408,7 +419,7 @@ impl Picker {
             out.push_str(&format!("pick {at} {rect}{mark} {}{aside}\n", visible(&item.name)));
         }
         if let Some(rect) = layout.button {
-            out.push_str(&format!("button pick-done {rect}\n"));
+            out.push_str(&format!("button pick-done {rect}{}\n", if layout.button_off { " off" } else { "" }));
         }
         out
     }
@@ -417,6 +428,28 @@ impl Picker {
 impl Layout {
     pub fn with_heads(mut self, heads: Vec<usize>) -> Self {
         self.heads = heads;
+        self
+    }
+
+    /// With no row found, the window's one empty state with `icon` in
+    /// place of the line that says so: the list three rows high for it,
+    /// where the card has room for them.
+    pub fn with_empty(mut self, icon: Icon) -> Self {
+        if self.rows.is_empty() && self.tallest >= 3 {
+            let grow = (ROW * 2. * self.scale).round() as i32;
+            self.list.height += grow;
+            self.card.height += grow;
+            if let Some(button) = &mut self.button {
+                button.y += grow;
+            }
+            self.empty = Some(icon);
+        }
+        self
+    }
+
+    /// Its button drawn as one that cannot be pressed, where `off`.
+    pub fn with_button_off(mut self, off: bool) -> Self {
+        self.button_off = off;
         self
     }
 

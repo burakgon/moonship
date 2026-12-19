@@ -128,6 +128,12 @@ pub(super) enum Offer {
     /// The branch new work of a project starts from, chosen on the
     /// Projects page of a computer there.
     ProjectStart(usize, String, String),
+    /// Since 0.29: what new work of a project always starts with, or where
+    /// it always goes, chosen on its own page: in the words of `moonship
+    /// profiles always`, its key and its value.
+    ProjectAlways(usize, String, &'static str, String),
+    /// A link in a Terminal, opened as a ⌘-click opens it.
+    Link(u32, String),
 }
 
 /// What a chat's menu does.
@@ -150,11 +156,93 @@ pub(super) struct Offers {
 pub(super) struct Menu {
     items: Vec<MenuItem>,
     offers: Vec<Offer>,
+    /// How items look beyond their words, by their place among the items.
+    looks: Vec<(usize, floating::Look)>,
+    /// What it is the menu of, over its items: drawn alone, not an item.
+    caption: Option<String>,
 }
 
+/// How a menu's items look beyond their words is told by the methods after
+/// `caption`: what each kind of menu needs, though not every menu yet uses
+/// each.
 impl Menu {
     pub(super) fn new() -> Self {
-        Self { items: Vec::new(), offers: Vec::new() }
+        Self { items: Vec::new(), offers: Vec::new(), looks: Vec::new(), caption: None }
+    }
+
+    /// What the menu is of, as a row's or a tab's name, in small dim type
+    /// over its items.
+    pub(super) fn caption(&mut self, name: &str) {
+        let name = name.trim();
+        self.caption = (!name.is_empty()).then(|| name.to_owned());
+    }
+
+    /// How the last item looks, to be told more.
+    fn last_look(&mut self) -> Option<&mut floating::Look> {
+        let at = self.items.len().checked_sub(1)?;
+        if self.looks.last().is_none_or(|(of, _)| *of != at) {
+            self.looks.push((at, floating::Look::default()));
+        }
+        self.looks.last_mut().map(|(_, look)| look)
+    }
+
+    /// The last item's icon, in the column before the words.
+    #[allow(dead_code)]
+    pub(super) fn icon(&mut self, icon: crate::app::icons::Icon) {
+        if let Some(look) = self.last_look() {
+            look.icon = Some(icon);
+        }
+    }
+
+    /// The last item's key or value, dim at its right, as "⌘D" or "19:00".
+    #[allow(dead_code)]
+    pub(super) fn key(&mut self, key: &str) {
+        if let Some(look) = self.last_look() {
+            look.key = Some(key.to_owned());
+        }
+    }
+
+    /// The last item destroys something: in red.
+    #[allow(dead_code)]
+    pub(super) fn danger(&mut self) {
+        if let Some(look) = self.last_look() {
+            look.danger = true;
+        }
+    }
+
+    /// The last item, a choice that needs saying, says what it does under
+    /// its name.
+    #[allow(dead_code)]
+    pub(super) fn line(&mut self, line: &str) {
+        if let Some(look) = self.last_look() {
+            look.line = line.to_owned();
+        }
+    }
+
+    /// The last item is shown, not to be chosen now.
+    #[allow(dead_code)]
+    pub(super) fn off(&mut self) {
+        if let Some(look) = self.last_look() {
+            look.off = true;
+        }
+    }
+
+    /// An item that opens `sub` beside it.
+    #[allow(dead_code)]
+    pub(super) fn sub(&mut self, title: impl Into<String>, sub: Menu) {
+        let offset = self.offers.len() as isize;
+        let mut items = sub.items;
+        for item in &mut items {
+            if let MenuItem::Choice(_, number) | MenuItem::Chosen(_, number) | MenuItem::Command(_, number, ..) = item {
+                *number += offset;
+            }
+        }
+        let lines = floating::lines(&items, &sub.looks);
+        self.offers.extend(sub.offers);
+        self.items.push(MenuItem::Heading(title.into()));
+        if let Some(look) = self.last_look() {
+            look.sub = Some((lines, items));
+        }
     }
 
     pub(super) fn add(&mut self, title: impl Into<String>, offer: Offer) {
@@ -221,10 +309,21 @@ impl Viewer {
             return;
         }
         self.offers = Offers { computer: Some(self.connection.clone()), offers: menu.offers };
-        match under {
-            _ if self.control => self.context = Some(menu.items),
-            Some(r) => view.pop_up_menu_at(menu.items, f64::from(r.x), f64::from(r.y + r.height) + 5. * self.glyphs.scale),
-            None => view.pop_up_menu(menu.items),
+        // Every menu is the one menu, drawn: under its button, or where the
+        // pointer is.
+        let mut lines = floating::lines(&menu.items, &menu.looks);
+        if let Some(caption) = menu.caption.take() {
+            lines.insert(0, crate::app::popup::Line::Caption(caption));
+        }
+        self.show_menu(view, lines, under);
+        if self.control {
+            let mut items = menu.items;
+            for (_, look) in menu.looks {
+                if let Some((_, sub)) = look.sub {
+                    items.extend(sub);
+                }
+            }
+            self.context = Some(items);
         }
     }
 
@@ -338,6 +437,7 @@ impl Viewer {
     /// What a right click on a changed file offers.
     pub(super) fn change_menu(&mut self, view: View, path: String, gone: bool) {
         let mut menu = Menu::new();
+        menu.caption(path.rsplit('/').next().unwrap_or(&path));
         menu.add("Open Diff", Offer::Diff(path.clone()));
         if !gone {
             menu.add("Open File", Offer::Changed(path.clone()));
@@ -506,9 +606,17 @@ impl Viewer {
                     return false;
                 }
                 let (id, selected) = (pane.id, pane.selects_all() || pane.selected().is_some_and(|text| !text.is_empty()));
+                let link = pane.link_at(x, y).map(|(_, uri)| uri).filter(|uri| !uri.starts_with("moonship-helper:"));
                 let quotable = selected && !pane.selects_all();
                 if i != self.focused {
                     self.look_at(view, id);
+                }
+                // A link under the pointer: opened as a ⌘-click opens it, or
+                // its address copied.
+                if let Some(uri) = link {
+                    menu.add("Open Link", Offer::Link(id, uri.clone()));
+                    menu.add("Copy Link", Offer::Copy(uri));
+                    menu.rule();
                 }
                 if selected {
                     menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
@@ -568,6 +676,7 @@ impl Viewer {
         if bar.browsers.page(id).is_some() {
             return self.page_tab_menu(id);
         }
+        menu.caption(&bar.name(id));
         // A conversation that has two forms shows in the other.
         let shows = self.talks.shows(&self.connection, bar, id);
         match self.talks.forms(&self.connection, bar, id) {
@@ -615,6 +724,9 @@ impl Viewer {
         let Some(bar) = &self.bar else { return menu };
         let front = self.files.as_deref().filter(|file| file.tab == key);
         if let Some(file) = front.or_else(|| self.editors.file(key)) {
+            if let Some((path, _)) = file.places() {
+                menu.caption(path.rsplit('/').next().unwrap_or(&path));
+            }
             let beside = front.is_some() && bar.file_dock().is_some();
             if beside {
                 menu.add("Move to Its Own Tab", Offer::Dock(key, false));
@@ -659,6 +771,10 @@ impl Viewer {
                     return menu;
                 }
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
+                // The project's folder for its own workspace, as the row
+                // names it; a task's name for the others.
+                let folder = ws.folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+                menu.caption(if ws.main() && !folder.is_empty() { folder } else { &ws.name });
                 menu.add("New Tab", Offer::Shell(workspace.clone()));
                 if bar.projects.ready {
                     menu.add("New Workspace from Here…", Offer::From(workspace.clone()));
@@ -673,8 +789,8 @@ impl Viewer {
                 if let Some(last) = bar.projects.last_start.as_ref().filter(|last| last.carries && ws.main() && bar.projects.ready) {
                     let called = |id: &str| bar.projects.profiles.iter().flatten().find(|profile| profile.id == id).map(|profile| profile.title.clone());
                     menu.add(match last.always(&ws.root).and_then(called) {
-                        Some(title) => format!("Always Starts With {title}…"),
-                        None => "Always Start With…".to_owned(),
+                        Some(title) => format!("Starts New Work With {title}…"),
+                        None => "Start New Work With…".to_owned(),
                     }, Offer::StartWith(workspace.clone()));
                     if ws.git {
                         let holds = match last.always_in_folder(&ws.root) {
@@ -749,6 +865,7 @@ impl Viewer {
                 }
             }
             Action::Computer(name) => {
+                menu.caption(&name);
                 let connected = self.fleet.connected(&name);
                 if connected != Some(false) {
                     menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
@@ -776,6 +893,7 @@ impl Viewer {
         }
         let chosen = std::mem::take(&mut self.offers);
         self.context = None;
+        self.close_menu(view);
         let current = chosen.computer.is_some_and(|computer| computer.same(&self.connection));
         if let Some(offer) = chosen.offers.into_iter().nth((number - FIRST) as usize).filter(|_| current) {
             self.take_offer(view, offer);
@@ -823,6 +941,7 @@ impl Viewer {
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
+            Offer::ProjectAlways(section, root, key, value) => self.project_always(view, section, &root, key, &value),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
@@ -892,11 +1011,8 @@ impl Viewer {
                 }
             }
             Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
-            Offer::Copy(text) => {
-                if let Err(reason) = view.set_pasteboard_text(&text) {
-                    eprintln!("moonship: cannot copy: {reason}");
-                }
-            }
+            Offer::Copy(text) => self.copy_and_say(view, &text),
+            Offer::Link(id, uri) => self.open_link(view, id, &uri),
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),
@@ -963,7 +1079,7 @@ impl Viewer {
             }
             TalkDo::CopyLast => {
                 if let Some(text) = self.talks.last_answer(&self.connection, id) {
-                    let _ = view.set_pasteboard_text(&text);
+                    self.copy_and_say(view, &text);
                 }
             }
             TalkDo::Compact => self.talks.act(&self.connection, id, crate::app::talk::Act::Compact),

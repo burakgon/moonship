@@ -73,7 +73,8 @@ pub struct Held {
 
 impl Held {
     fn of(why: &str, most: f64, terminal: bool) -> Held {
-        Held { laid: against_right(why, most, Ink::Amber), terminal }
+        // The one quiet style of the lines the chat writes of itself.
+        Held { laid: against_right(why, most, Ink::Secondary), terminal }
     }
 
     /// How much higher the bubble's row is for it: the words, and its

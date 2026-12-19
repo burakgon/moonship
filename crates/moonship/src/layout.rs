@@ -992,6 +992,11 @@ impl Layout {
         }
     }
 
+    /// The process group last seen in front of a Terminal's shell.
+    pub fn front(&self, id: u32) -> Option<i32> {
+        self.fronts.get(&id).copied()
+    }
+
     /// Whether a Terminal waits to be looked at.
     pub fn unseen(&self, id: u32) -> bool {
         self.unseen.contains(&id)

@@ -5,7 +5,7 @@
 //! or its chat's field; words cancelled, refused or gone elsewhere leave
 //! them where they were.
 use super::*;
-use crate::app::card::{self, Paint};
+use crate::app::card::Paint;
 use std::cell::Cell;
 use std::path::PathBuf;
 
@@ -62,24 +62,23 @@ impl Viewer {
         }
         let px = |n: f64| (self.glyphs.scale * n).round() as i32;
         let words = sent.words();
-        let undo = (Style::Message.wide("Undo") * self.glyphs.scale).ceil() as i32 + px(24.);
+        // The window's toast, its Undo at its end.
+        let toast = crate::app::look::Toast { icon: None, words: &words, action: Some("Undo") };
         let main = self.main_workspace();
-        let width = ((Style::Tab.wide(&words) * self.glyphs.scale).ceil() as i32 + undo + px(46.)).min(main.width - px(24.)).max(0);
+        let width = crate::app::look::toast_wide(&toast, self.glyphs.scale).min(main.width - px(24.)).max(0);
         let height = px(38.);
         let area = Rect { x: main.x + (main.width - width) / 2, y: main.y + main.height - height - px(16.), width, height };
-        let button = Rect { x: area.x + area.width - px(6.) - undo, y: area.y + px(6.), width: undo, height: area.height - px(12.) };
+        let undo = (Style::Heading.wide("Undo") * self.glyphs.scale).ceil() as i32;
+        let button = Rect { x: area.x + area.width - px(12.) - undo - px(6.), y: area.y, width: undo + px(12.), height: area.height };
         Some((area, button, words))
     }
 
     pub(super) fn draw_sent_notes(&self, marks: &mut Vec<Mark<'_>>) {
         let Some((area, button, words)) = self.sent_area() else { return };
-        let chrome = self.theme.chrome;
-        card::small(area, 10., self.glyphs.scale, &self.theme, marks);
         let mut p = Paint { marks, scale: self.glyphs.scale };
-        let x = area.x + p.px(16.);
-        p.text(Rect { x, width: button.x - x - p.px(8.), ..area }, &words, Style::Tab, Align::Start, chrome.label);
-        p.fill(button, 6., card::tint(chrome.label, 0x14));
-        p.text(button, "Undo", Style::Message, Align::Center, chrome.label);
+        let toast = crate::app::look::Toast { icon: None, words: &words, action: Some("Undo") };
+        let _ = button;
+        crate::app::look::toast(&mut p, area, &toast, false, &self.theme);
     }
 
     pub(super) fn describe_sent_notes(&self, rows: &mut String) {

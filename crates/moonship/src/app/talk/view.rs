@@ -21,9 +21,21 @@ use desktop::window::View;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-/// The column's widest, and the room beside it, in points.
+/// The column's widest by default, and the room beside it, in points.
 pub const COLUMN: f64 = 720.;
 const SIDE: f64 = 24.;
+
+/// The column's widest as the settings' `chat-width` says, in points.
+static WIDEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(COLUMN.to_bits());
+
+/// Lets chats be as wide as `points`, or as their Pane for infinity.
+pub fn set_widest(points: f64) {
+    WIDEST.store(points.max(COLUMN / 2.).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn widest() -> f64 {
+    f64::from_bits(WIDEST.load(std::sync::atomic::Ordering::Relaxed))
+}
 /// The room over the composer and under it.
 const DOCK_TOP: f64 = 14.;
 /// The feed's height the dock leaves it at most, and its least where an
@@ -62,7 +74,7 @@ impl Frame {
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
-        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
+        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., widest().max(120.));
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
         // A pane too low for it has no line at its top.
         let high = f64::from(area.height) / scale;
@@ -1281,6 +1293,9 @@ pub(super) fn jump(frame: &Frame) -> Rect {
 pub fn composer_face(t: &Theme) -> [u8; 3] {
     match (t.is_dark(), t.background == [0, 0, 0]) {
         (true, true) => [0x16, 0x16, 0x18],
+        // Dark's planes are neutral since 0.29; Slate and themes made from
+        // a palette keep the blue-grey.
+        (true, false) if t.name == "dark" => [0x23, 0x23, 0x26],
         (true, false) => [0x2a, 0x2b, 0x31],
         (false, _) => [0xff, 0xff, 0xff],
     }
@@ -1639,7 +1654,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
                 let right = x + px(*width);
                 let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6. + why), width: px(a) + 2, height: px(16.) };
-                p.text(line, words, Style::Message, Align::Start, c.status[2]);
+                // The chat's own line, quiet; red only where it was not sent.
+                p.text(line, words, Style::Message, Align::Start, if *failed { t.danger() } else { c.secondary });
                 p.text(Rect { x: right - px(b), width: px(b) + 2, ..line }, again, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
             }
             // Why it waits where the agent is, and what may be done.
@@ -1807,8 +1823,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 let bw = note_button_width(name);
                 let b = Rect { x: x + px(at), y: y + px(laid.height.max(20.) + 8. + 8.), width: px(bw), height: px(32.) };
                 let lit = hovered.is_some_and(|h| matches!(h, Act::Note(item, action) if *item == row.id && action == id));
-                p.fill(b, 9., tint(c.label, if lit { 0x24 } else { 0x17 }));
-                p.text(b, name, Style::Heading, Align::Center, c.label);
+                crate::app::look::button(p, b, name, None, crate::app::look::Kind::Plain, crate::app::look::State::hover(lit), t);
                 at += bw + NOTE_GAP;
             }
         }
@@ -1822,8 +1837,8 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let r = Rect { x, y, width: w, height: h };
             p.sized(Rect { width: px(15.), ..r }, if *yes { Icon::Complete } else { Icon::Close }, 15., if *yes { c.status[3] } else { c.tertiary });
             let mut at = x + px(23.);
-            let sw = text::wide(Style::Entry, said);
-            p.text(Rect { x: at, width: px(sw) + 2, ..r }, said, Style::Entry, Align::Start, c.secondary);
+            let sw = text::wide(Style::Message, said);
+            p.text(Rect { x: at, width: px(sw) + 2, ..r }, said, Style::Message, Align::Start, c.secondary);
             at += px(sw + 6.);
             if !code.is_empty() {
                 let cw = text::wide(Style::Mono, code).min(f64::from(w) / scale * 0.5);
@@ -1832,7 +1847,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             }
             if !by.is_empty() {
                 let words = format!("· {by}");
-                p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Entry, Align::Start, c.secondary);
+                p.text(Rect { x: at, width: (x + w - at).max(0), ..r }, &words, Style::Message, Align::Start, c.secondary);
             }
         }
         Body::Files { chips } => {

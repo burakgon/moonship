@@ -3,8 +3,9 @@
 //! tone that says how little is left.
 use super::{
     card::{Paint, tint},
+    glyphs::Style,
     icons::Icon,
-    renderer::Mark,
+    renderer::{Align, Mark},
     sidebar::Rect,
     theme::{Rgb, Theme},
 };
@@ -31,13 +32,36 @@ pub fn stroke(tone: Tone, theme: &Theme) -> Rgb {
 }
 
 /// An agent's tile: the maker's tint with its glyph. Drawn as large as `at`
-/// (16, 20 or 34 points square; radius 5, 6, 10). `None` is the shell.
+/// (16, 20 or 34 points square; radius 5, 6, 10). `None` is the shell. An
+/// agent without a mark of its own shows the first letter of its name, as
+/// a project's tile shows its letters; the star is for an agent not named.
 pub fn tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, theme: &Theme) {
     let glyph = match agent {
         Some(agent) => Icon::agent(agent.name()),
         None => Icon::Prompt,
     };
-    tile_of(p, at, glyph, theme.agent_tint(agent));
+    let letter = agent.filter(|agent| glyph == Icon::Agent && agent.title() != "Agent").and_then(|agent| agent.title().chars().find(|c| c.is_alphanumeric())).map(|c| c.to_uppercase().to_string());
+    match letter {
+        Some(letter) => {
+            let (face, ink) = theme.agent_tint(agent);
+            let side = f64::from(at.width.min(at.height)) / p.scale;
+            p.fill(at, radius_of(side), tint(face, 0xff));
+            let style = if side >= 30. { Style::Task } else { Style::Chip };
+            p.text(at, &letter, style, Align::Center, ink);
+        }
+        None => tile_of(p, at, glyph, theme.agent_tint(agent)),
+    }
+}
+
+/// A tile's corners at a side, in points: the mock-up's three, and as much
+/// of the side between them.
+fn radius_of(side: f64) -> f64 {
+    match side.round() as i32 {
+        16 => 5.,
+        20 => 6.,
+        34 => 10.,
+        _ => side * 0.3,
+    }
 }
 
 /// A tile with another glyph, in a tint as `Theme::agent_tint` gives one:

@@ -67,6 +67,11 @@ void main() {
         float edge = length(max(d,0.))+min(max(d.x,d.y),0.)-atlas.x;
         a *= atlas.y > 0. ? 1.-smoothstep(-atlas.y,atlas.y,edge) : clamp(0.5-edge,0.,1.);
     }
+    if (kind == 4u) {
+        vec2 d = abs(local-sizePx*0.5) - (sizePx*0.5-atlas.x);
+        float edge = length(max(d,0.))+min(max(d.x,d.y),0.)-atlas.x;
+        a *= clamp(0.5-edge,0.,1.) - clamp(0.5-edge-atlas.y,0.,1.);
+    }
     fragment = vec4(tint.rgb*a,a);
 #else
     fragment = texture(mono,clamp(texel,limits.xy,limits.zw)/vec2(textureSize(mono,0)));

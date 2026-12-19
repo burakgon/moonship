@@ -283,16 +283,19 @@ impl Shipping {
         let Some(state) = &work.state else {
             if let Some((name, version)) = look.older.as_ref().filter(|_| d.away.is_none() && work.unread.is_some()) {
                 let words = format!("{} runs Moonship {version}. Update it to see what changed here.", visible(name));
-                middle(&mut d, area, &words, Some(("Update", Action::Update)));
+                middle(&mut d, area, Icon::Monitor, &words, false, Some(("Update", Action::Update)));
                 return scene;
             }
             let late = || work.late(std::time::Instant::now()).then(|| "Reading changes…".into());
+            // Only a read that failed is said in red.
+            let failed = d.away.is_none() && work.unread.is_some();
+            let icon = if d.away.is_some() { Icon::Monitor } else if failed { Icon::Problem } else { Icon::Branch };
             let words = d.away.clone().or_else(|| work.unread.clone()).or_else(late).unwrap_or_default();
-            middle(&mut d, area, &words, None);
+            middle(&mut d, area, icon, &words, failed, None);
             return scene;
         };
         if !state.git {
-            middle(&mut d, area, "This folder has no Git repository.", None);
+            middle(&mut d, area, Icon::Folder, "This folder has no Git repository.", false, None);
             return scene;
         }
         // Beside the choice between the panel's sides this keeps the room
@@ -323,9 +326,7 @@ impl Shipping {
         let (rows, commits) = (state.files.len(), if writing { None } else { state.commits.as_ref().filter(|own| !own.list.is_empty()) });
         if rows == 0 && commits.is_none() {
             if list.height > d.px(40.) {
-                let rest = Rect { height: list.height - d.px(80.).min(list.height / 3), ..list };
-                d.p.text(rest, "No changes", Style::Quiet, Align::Center, theme.chrome.tertiary);
-                d.say(format_args!("ship empty"), rest, "No changes");
+                middle(&mut d, list, Icon::Check, "No changes since the last commit.", false, None);
             }
             return scene;
         }
@@ -535,7 +536,7 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     d.p.marks.push(Mark::Clip(None));
     d.clip = None;
     // Over what scrolls under it.
-    d.p.fill(Rect { y: list.y, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
+    d.p.fill(Rect { y: list.y, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., d.theme.edge());
     if most > 0. {
         let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
         let at = list.y + (f64::from(list.height - height) * (work.scroll / most).clamp(0., 1.)) as i32;
@@ -543,7 +544,7 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
     }
     // The foot.
     let top = list.y + list.height;
-    d.p.fill(Rect { y: top, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
+    d.p.fill(Rect { y: top, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., d.theme.edge());
     let mut y = top + d.px(4.);
     if let Some(reason) = reason {
         let at = y;
@@ -559,12 +560,12 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
         turning(d, allow, doing.says(), step, ink);
         d.say(format_args!("ship busy"), allow, doing.says());
     } else if d.away.is_some() {
-        d.p.fill(allow, 10., tint(c.label, 0x12));
-        d.p.text(allow, label, Style::Heading, Align::Center, c.tertiary);
+        // The window's button, its first, off while away.
+        crate::app::look::button(&mut d.p, allow, label, None, crate::app::look::Kind::Primary, crate::app::look::State::REST.off(true), d.theme);
         d.say(format_args!("ship allow"), allow, &format!("{label} off"));
     } else {
-        let ink = d.face(allow, 10., if d.over(Action::Allow) { 0xdd } else { 0xff });
-        d.p.text(allow, label, Style::Heading, Align::Center, ink);
+        let state = crate::app::look::State::hover(d.over(Action::Allow));
+        crate::app::look::button(&mut d.p, allow, label, None, crate::app::look::Kind::Primary, state, d.theme);
         d.say(format_args!("ship allow"), allow, label);
         d.hit(Action::Allow, allow);
     }
@@ -573,25 +574,18 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
 
 /// The one thing there is to say, where everything else would be, and the
 /// one thing to do about it.
-fn middle(d: &mut Draft<'_>, area: Rect, words: &str, then: Option<(&str, Action)>) {
+fn middle(d: &mut Draft<'_>, area: Rect, icon: Icon, words: &str, failed: bool, then: Option<(&str, Action)>) {
     if words.is_empty() {
         return;
     }
-    let room = f64::from(area.width) / d.p.scale - 32.;
-    let lines = wrap(words, room.max(40.), |text| wide(Style::Quiet, text));
-    let line = d.px(18.);
-    let mut y = area.y + (area.height - d.px(80.).min(area.height / 3) - line * lines.len() as i32) / 2;
-    let rect = Rect { y, height: line * lines.len() as i32, ..area };
-    for range in lines {
-        d.p.text(Rect { y, height: line, ..area }, words[range].trim_end(), Style::Quiet, Align::Center, d.theme.chrome.tertiary);
-        y += line;
-    }
-    d.say(format_args!("ship empty"), rect, words);
-    if let Some((label, action)) = then {
-        let width = d.wide(Style::Heading, label) + d.px(28.);
-        let rect = Rect { x: area.x + (area.width - width) / 2, y: y + d.px(14.), width, height: d.px(30.) };
-        let ink = d.face(rect, 9., if d.over(action) { 0xdd } else { 0xff });
-        d.p.text(rect, label, Style::Heading, Align::Center, ink);
+    // The window's one empty state.
+    let at = crate::app::look::empty_at(area, words, then.map(|(label, _)| label), d.p.scale);
+    let state = then.map(|(_, action)| crate::app::look::State::hover(d.over(action)));
+    let button = crate::app::look::empty(&mut d.p, area, icon, words, failed, then.zip(state).map(|((label, _), state)| (label, state)), d.theme);
+    let first = at.lines.first().map_or(area, |(r, _)| *r);
+    let last = at.lines.last().map_or(first, |(r, _)| *r);
+    d.say(format_args!("ship empty"), Rect { height: last.y + last.height - first.y, ..first }, words);
+    if let (Some((label, action)), Some(rect)) = (then, button) {
         d.say(format_args!("ship then"), rect, label);
         d.hit(action, rect);
     }
@@ -781,9 +775,10 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
 
 /// A small button that stands back, the width of its words, under a line.
 fn small(d: &mut Draft<'_>, area: Rect, y: i32, label: &str, action: Action, what: &str) -> i32 {
-    let rect = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width: d.wide(Style::Tab, label) + d.px(24.), height: d.px(28.) };
-    let ink = d.raised(rect, 8., d.over(action));
-    d.p.text(rect, label, Style::Tab, Align::Center, ink);
+    // The window's plain button.
+    let rect = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width: crate::app::look::button_wide(label, false, d.p.scale), height: d.px(crate::app::theme::scale::CONTROL_HIGH) };
+    let state = crate::app::look::State::hover(d.over(action));
+    crate::app::look::button(&mut d.p, rect, label, None, crate::app::look::Kind::Plain, state, d.theme);
     d.say(format_args!("ship {what}"), rect, label);
     d.hit(action, rect);
     rect.y + rect.height
@@ -813,16 +808,15 @@ fn restorable(d: &mut Draft<'_>, area: Rect, y: i32, branch: &str, to: &str) -> 
 /// kept meanwhile.
 fn offer(d: &mut Draft<'_>, area: Rect, y: i32, (said, name): (&str, &str), (action, link_words, link_name): (Action, &str, &str), kept: &str) -> i32 {
     let c = d.theme.chrome;
-    let row = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width: area.width - d.px(24.), height: d.px(LINE) };
-    let link_width = d.wide(Style::Note, link_words) + d.px(4.);
-    let said_shown = cut(Style::Note, said, f64::from(row.width - link_width - d.px(6.)).max(20.) / d.p.scale).into_owned();
-    let width = d.wide(Style::Note, &said_shown);
-    d.p.text(Rect { width, ..row }, &said_shown, Style::Note, Align::Start, c.label);
-    let link = Rect { x: row.x + width + d.px(6.), width: link_width, y: row.y - d.px(4.), height: row.height + d.px(8.) };
-    if d.over(action) {
-        d.p.fill(link, 5., c.hover);
-    }
-    d.p.text(Rect { x: link.x + d.px(2.), y: row.y, height: row.height, ..link }, link_words, Style::Note, Align::Start, c.status[1]);
+    // The window's toast: what was done, and its way back at its end.
+    let room = area.width - d.px(24.);
+    let link_width = (Style::Heading.wide(link_words) * d.p.scale).ceil() as i32 + d.px(12.);
+    let said_shown = cut(Style::Quiet, said, f64::from(room - link_width - d.px(25.)).max(20.) / d.p.scale).into_owned();
+    let toast = crate::app::look::Toast { icon: None, words: &said_shown, action: Some(link_words) };
+    let width = crate::app::look::toast_wide(&toast, d.p.scale).min(room);
+    let row = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width, height: d.px(34.) };
+    let over = d.over(action);
+    let link = crate::app::look::toast(&mut d.p, row, &toast, over, d.theme).unwrap_or(row);
     d.say(format_args!("ship {name}"), row, said);
     d.say(format_args!("ship {link_name}"), link, link_words);
     d.hit(action, link);
@@ -1095,9 +1089,9 @@ fn message(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
     } else {
         let count = form.count(&state.files);
         let label = match (form.amend, form.push, count) {
-            (true, _, 0) => "Amend message".into(),
+            (true, _, 0) => "Amend Message".into(),
             (true, _, count) => format!("Amend with {}", files(count)),
-            (false, _, 0) => "Choose a file".into(),
+            (false, _, 0) => "Choose a File".into(),
             (false, true, count) => format!("Commit and push {}", files(count)),
             (false, false, count) => format!("Commit {}", files(count)),
         };

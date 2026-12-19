@@ -166,7 +166,7 @@ fn profiles_file(home: &Path) -> String {
 #[track_caller]
 fn open_page(app: &mut App) {
     app.ask("settings");
-    app.settings_to_end();
+    app.settings_to_agents();
     until(|| app.scene().contains("setting agent-profiles "));
     app.click("setting agent-profiles");
     see(app, "\nagents page ");
@@ -277,11 +277,11 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     holds(&mut app, "agents-refused local.claude@work ", " | Nothing to run at ~/bin/claude-nightly");
     picture(&mut app, &dir, &named("agents-form-refused"));
     app.click("button agents-new-sign-in local.own");
-    holds(&mut app, "button agents-form-add ", " | Add and sign in…");
+    holds(&mut app, "button agents-form-add ", " | Add and Sign In…");
     picture(&mut app, &dir, &named("agents-form-own"));
     app.click("button agents-new-sign-in local.folder");
     app.ask("commit ~/.claude-work");
-    holds(&mut app, "button agents-form-add ", " | Add profile");
+    holds(&mut app, "button agents-form-add ", " | Add Profile");
     picture(&mut app, &dir, &named("agents-form-folder"));
     // Esc once on a form half filled: it asks.
     send_key(&mut app, ESCAPE, 0);
@@ -340,7 +340,7 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     app.ask("resize 1360 850");
     until(|| !app.scene().contains("\nagents page "));
     picture(&mut app, &dir, &named("bar"));
-    // Right after Add and sign in…: the page goes, and the agent starts in
+    // Right after Add and Sign In…: the page goes, and the agent starts in
     // a Terminal to sign in, as Sign in… starts it.
     open_page(&mut app);
     app.click("button agents-add local");
@@ -348,7 +348,7 @@ fn pictures_of_the_agents_page_and_the_usage_popover() {
     app.ask("commit Solo");
     app.click("button agents-new-sign-in local.own");
     let add = line(&mut app, "button agents-form-add ");
-    assert!(add.ends_with(" | Add and sign in…"), "{add}");
+    assert!(add.ends_with(" | Add and Sign In…"), "{add}");
     app.click(&add.split(' ').take(3).collect::<Vec<_>>().join(" "));
     until(|| !app.scene().contains("\nagents page "));
     std::thread::sleep(std::time::Duration::from_millis(500));
@@ -788,7 +788,7 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     see(&mut app, "\nagents-says local.claude@work | work@example.com ·\n");
     let again = place(&line(&mut app, "button agents-sign-in local.claude@work "));
     let back = place(&line(&mut app, "button agents-shared-login local.claude@work "));
-    assert!(line(&mut app, "button agents-sign-in local.claude@work ").ends_with(" | Sign in again…"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-sign-in local.claude@work ").ends_with(" | Sign In Again…"), "{}", app.scene());
     assert!(line(&mut app, "button agents-shared-login local.claude@work ").ends_with(" | Share Personal's sign-in"), "{}", app.scene());
     assert!(again[0] == back[0] && again[2] == back[2] && back[1] >= again[1] + again[3], "{again:?} {back:?}");
     // The folder under the sentence, to the left of the buttons.
@@ -811,7 +811,7 @@ fn the_sign_in_reads_its_sentence_and_folder_beside_two_buttons_one_under_the_ot
     app.click("agents-account local.claude");
     see(&mut app, "\nagents-detail local.claude ");
     see(&mut app, "\nbutton agents-own-login local.claude ");
-    assert!(line(&mut app, "button agents-own-login local.claude ").ends_with(" | Sign in separately…"), "{}", app.scene());
+    assert!(line(&mut app, "button agents-own-login local.claude ").ends_with(" | Sign In Separately…"), "{}", app.scene());
     assert!(!lines(&mut app, "agents-says local.claude ").iter().any(|said| said.contains("/homes/")), "{}", app.scene());
     // In a window 700 points wide the folder keeps its last parts.
     send_key(&mut app, ESCAPE, 0);
@@ -1281,13 +1281,13 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     let signs: Vec<String> = lines(&mut app, "button agents-new-sign-in ").iter().map(|line| line.split(" | ").nth(1).unwrap_or_default().to_owned()).collect();
     assert_eq!(signs, ["Share Personal's sign-in", "Share Work's sign-in", "Sign in separately", "Use a folder that is signed in already…"], "{}", app.scene());
     holds(&mut app, "button agents-new-sign-in local.claude ", " chosen | Share Personal's sign-in | The same account and plan as Personal. Nothing to sign in.");
-    holds(&mut app, "button agents-form-add local", " | Add profile");
+    holds(&mut app, "button agents-form-add local", " | Add Profile");
     // Where it is kept; all of the sentence where it fits, as on a Mac.
     let kept = if cfg!(target_os = "macos") { " | Kept on this Mac: every window and phone starts it the same." } else { " | Kept on this computer" };
     holds(&mut app, "agents-says local.claude@work ", kept);
     app.click("button agents-new-sign-in local.own");
     holds(&mut app, "button agents-new-sign-in local.own ", " chosen | Sign in separately | An account and a plan of its own. It asks you to sign in at its first start.");
-    holds(&mut app, "button agents-form-add local", " | Add and sign in…");
+    holds(&mut app, "button agents-form-add local", " | Add and Sign In…");
     app.click("button agents-new-sign-in local.claude@work");
     holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen | Share Work's sign-in | ");
     // Tab goes through it in the order it is drawn, and Shift-Tab back.
@@ -1430,7 +1430,7 @@ fn a_new_profile_is_made_whole_in_one_request_and_what_its_computer_refuses_mark
     app.ask("commit Solo");
     app.click("button agents-new-sign-in local.own");
     let before = tabs(&host);
-    holds(&mut app, "button agents-form-add local.claude@nightly-2 ", " | Add and sign in…");
+    holds(&mut app, "button agents-form-add local.claude@nightly-2 ", " | Add and Sign In…");
     app.click("button agents-form-add local.claude@nightly-2");
     until(|| tabs(&host).len() == before.len() + 1);
     until(|| !app.scene().contains("\nagents page "));
@@ -1456,7 +1456,7 @@ fn a_folder_that_is_there_already_becomes_a_profiles_sign_in_typed_or_chosen_in_
     holds(&mut app, "agents-field new-home ", " focused");
     reads(&mut app, "agents-hint new-home ", " | ~/.claude-work");
     see(&mut app, "\nbutton agents-choose-folder local");
-    reads(&mut app, "button agents-form-add local", " | Add profile");
+    reads(&mut app, "button agents-form-add local", " | Add Profile");
     // None given: said at its field, nothing asked.
     app.ask(COMMAND_RETURN);
     holds(&mut app, "agents-refused local.claude ", " | Give the folder it signs in with, as ~/.claude-work.");
@@ -1525,7 +1525,7 @@ fn a_computer_of_before_has_the_same_form_without_what_it_cannot_take_and_says_s
     let says = lines(&mut app, "agents-says studio.claude ").iter().map(|line| line.rsplit(" | ").next().unwrap_or_default().to_owned()).collect::<Vec<_>>().join(" ");
     assert!(says.contains("studio runs an older Moonship · update it to set a program, arguments and variables here"), "{says}");
     assert!(!says.contains("Kept on"), "{says}");
-    holds(&mut app, "button agents-form-add studio.claude ", " | Add profile");
+    holds(&mut app, "button agents-form-add studio.claude ", " | Add Profile");
     see(&mut app, "\nbutton agents-form-cancel ");
     // Return adds there as ever, with a sign-in of its own.
     app.ask("commit Remote");
@@ -1858,7 +1858,7 @@ fn the_ways_to_sign_in_are_rows_in_words_chosen_by_a_press_or_by_the_arrows_and_
     // A press chooses.
     app.click("button agents-new-sign-in local.own");
     holds(&mut app, "button agents-new-sign-in local.own ", " chosen | ");
-    holds(&mut app, "button agents-form-add local", " | Add and sign in…");
+    holds(&mut app, "button agents-form-add local", " | Add and Sign In…");
     // Tab comes to the first; Down and Up go between them; Space chooses.
     app.click("agents-field add");
     send_key(&mut app, TAB, 0);
@@ -1869,7 +1869,7 @@ fn the_ways_to_sign_in_are_rows_in_words_chosen_by_a_press_or_by_the_arrows_and_
     assert_eq!(focus_of(&mut app), "agents-new-sign-in local.claude@work", "{}", app.scene());
     app.ask("key down 31 0 20 20 20");
     holds(&mut app, "button agents-new-sign-in local.claude@work ", " chosen focused | ");
-    holds(&mut app, "button agents-form-add local", " | Add profile");
+    holds(&mut app, "button agents-form-add local", " | Add Profile");
     // Return chooses too: the folder, whose field takes the keys under it.
     send_key(&mut app, DOWN, 0);
     send_key(&mut app, DOWN, 0);
@@ -1882,7 +1882,7 @@ fn the_ways_to_sign_in_are_rows_in_words_chosen_by_a_press_or_by_the_arrows_and_
     leave_form(&mut app);
     // The detail says it in the same words.
     app.click("agents-account local.claude");
-    holds(&mut app, "button agents-own-login local.claude ", " | Sign in separately…");
+    holds(&mut app, "button agents-own-login local.claude ", " | Sign In Separately…");
 }
 
 #[test]
@@ -2091,7 +2091,7 @@ fn a_profile_that_signs_in_separately_is_given_a_folder_that_is_not_on_the_disk_
     see(&mut app, "\nagents-new ");
     app.ask("commit Solo");
     app.click("button agents-new-sign-in local.own");
-    holds(&mut app, "button agents-form-add ", " | Add and sign in…");
+    holds(&mut app, "button agents-form-add ", " | Add and Sign In…");
     let add = line(&mut app, "button agents-form-add ");
     app.click(&add.split(' ').take(3).collect::<Vec<_>>().join(" "));
     until(|| profiles_file(&host.0).contains("\n[claude@solo]\nname = Solo\nhome = ~/.config/moonship/homes/claude-solo-2\n"));

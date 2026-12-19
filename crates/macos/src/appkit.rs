@@ -123,7 +123,6 @@ methods! {
     fn convert_rect_to_screen(rect: CGRect) -> CGRect = Instance c"NSWindow" c"convertRectToScreen:";
     fn can_move_window() -> bool = Instance c"NSView" c"mouseDownCanMoveWindow";
     fn init_view(frame: CGRect) -> Id = Instance c"NSView" c"initWithFrame:";
-    fn set_tool_tip(text: Id) = Instance c"NSView" c"setToolTip:";
     fn set_wants_layer(wants: bool) = Instance c"NSView" c"setWantsLayer:";
     fn set_layer(layer: Id) = Instance c"NSView" c"setLayer:";
     fn bounds() -> CGRect = Instance c"NSView" c"bounds";
@@ -301,6 +300,12 @@ methods! {
 }
 
 /// Shows the pointer as `pointer` until it is shown otherwise.
+/// The tip of what the pointer is on, held long enough to be shown, unless
+/// a press put it away: Moonship draws it.
+pub fn held_tip() -> Option<String> {
+    crate::tip::held()
+}
+
 pub fn set_pointer(pointer: Pointer) {
     let Some(class) = crate::objc::class(c"NSCursor") else { return };
     // SAFETY: NSCursor answers these class methods with a shared cursor,
@@ -1072,10 +1077,19 @@ impl View {
     }
 
     /// The native help tag for the control the pointer is over.
+    /// The tip of what the pointer is on. Moonship draws its own tips, in
+    /// its look: the view keeps the words and wakes the window when they
+    /// have been held long enough to be shown.
     pub fn tool_tip(self, text: Option<&str>) {
-        let tip = text.and_then(|text| cf::string(text).ok());
-        // SAFETY: the live view copies the string. nil removes its tip.
-        unsafe { set_tool_tip(self.0, tip.as_ref().map_or(std::ptr::null_mut(), |tip| tip.as_id())) };
+        if let Some(after) = crate::tip::hold(text) {
+            self.waker().wake_after(after);
+        }
+    }
+
+    /// Puts the tip away until the pointer is on something else, as a
+    /// press does: whether one showed.
+    pub fn put_tip_away(self) -> bool {
+        crate::tip::put_away()
     }
 
     /// What the view's window is called.

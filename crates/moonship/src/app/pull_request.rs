@@ -388,7 +388,7 @@ impl PullRequest {
         let wide = picker::place(size, scale, px(100.)).width - 2 * px(PAD);
         let repo = px(7. + 18. + 7. + Style::Tab.wide(&visible(&self.way.repo)) + 11.);
         let base = px(10. + 14. + 7. + Style::Tab.wide(&self.into()) + 11.);
-        let draft = px(10. + Style::Tab.wide("Draft") + 8. + 26. + 8.);
+        let draft = px(10. + Style::Tab.wide("Draft") + 8. + super::theme::scale::SWITCH.0 + 8.);
         let open = px(13. + 14. + 8. + Style::Heading.wide("Open pull request") + 8. + Style::Heading.wide(key()) + 14.);
         let gap = px(GAP);
         // Where the card is too narrow the button has a row of its own, and
@@ -623,7 +623,7 @@ impl PullRequest {
         let writes = !self.opening() && self.writing.is_none();
         let by = self.writing.as_ref().map(|writing| format!("{} is writing…", writing.by));
         let title = self.title.draw_focused(&mut p, form.words, theme, by.as_deref().unwrap_or("Title"), writes && self.focus == Part::Title);
-        p.fill(Rect { y: form.rule, height: p.px(1.).max(1), ..form.title }, 0., c.rule);
+        p.fill(Rect { y: form.rule, height: p.px(1.).max(1), ..form.title }, 0., theme.edge());
         let body = self.body.draw_focused(&mut p, form.body, theme, if by.is_some() { "" } else { "What changes, and why" }, writes && self.focus == Part::Body);
         if let (Some(rect), Some(button)) = (form.write, self.button()) {
             if self.focus == Part::Write {
@@ -631,8 +631,15 @@ impl PullRequest {
             }
             writer::draw(&mut p, rect, theme, &button, self.why_not_write().is_none(), self.hover == Some(Part::Write), step);
         }
-        let chip = tint(c.label, 0x12);
-        p.fill(form.repo, 9., chip);
+        // The window's chips: the control's face with its edge.
+        let chip = |p: &mut Paint<'_, '_>, r: Rect, lit: bool| {
+            p.fill(r, super::theme::scale::CONTROL, theme.over());
+            if lit {
+                p.fill(r, super::theme::scale::CONTROL, theme.over());
+            }
+            super::look::edge(p, r, super::theme::scale::CONTROL, theme.edge());
+        };
+        chip(&mut p, form.repo, false);
         let (letters, hue) = bar.tile(&self.root, &self.project);
         let (ink, under) = theme.hue(hue);
         let side = p.px(18.);
@@ -641,19 +648,17 @@ impl PullRequest {
         p.text(tile, &letters, Style::Chip, Align::Center, ink);
         let name = |r: Rect, x: i32, p: &Paint<'_, '_>| Rect { x, width: r.x + r.width - p.px(10.) - x + 1, ..r };
         p.text(name(form.repo, tile.x + side + p.px(7.), &p), &visible(&self.way.repo), Style::Tab, Align::Start, c.label);
-        p.fill(form.base, 9., chip);
+        chip(&mut p, form.base, false);
         p.sized(Rect { x: form.base.x + p.px(10.), width: p.px(14.), ..form.base }, Icon::Branch, 14., c.secondary);
         p.text(name(form.base, form.base.x + p.px(31.), &p), &self.into(), Style::Tab, Align::Start, c.label);
+        chip(&mut p, form.draft, self.hover == Some(Part::Draft) && writes);
         if self.focus == Part::Draft {
-            card::ring(&mut p, form.draft, 9., theme);
+            super::look::ring(&mut p, form.draft, super::theme::scale::CONTROL, theme);
         }
-        p.fill(form.draft, 9., tint(c.label, if self.hover == Some(Part::Draft) && writes { 0x20 } else { 0x12 }));
         p.text(Rect { x: form.draft.x + p.px(10.), ..form.draft }, "Draft", Style::Tab, Align::Start, c.label);
-        let track = Rect { x: form.draft.x + form.draft.width - p.px(8. + 26.), y: form.draft.y + (form.draft.height - p.px(16.)) / 2, width: p.px(26.), height: p.px(16.) };
-        p.fill(track, 8., if self.draft { tint(theme.accent(), 255) } else { tint(c.label, 0x2e) });
-        let knob = p.px(12.);
-        let x = if self.draft { track.x + track.width - knob - p.px(2.) } else { track.x + p.px(2.) };
-        p.fill(Rect { x, y: track.y + p.px(2.), width: knob, height: knob }, 6., [255; 4]);
+        // The window's switch.
+        let track = super::look::switch_at(form.draft.x + form.draft.width - p.px(8.), form.draft.y + form.draft.height / 2, scale);
+        super::look::switch(&mut p, track, self.draft, super::look::State::REST.off(!writes), theme);
 
         if self.focus == Part::Open {
             card::ring(&mut p, form.open, 9., theme);

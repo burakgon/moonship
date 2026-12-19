@@ -9,6 +9,7 @@ use super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
+    look::{self as the, Cap, Kind, State},
     menus::Command,
     renderer::{Align, Mark},
     search,
@@ -16,7 +17,7 @@ use super::{
     shortcuts::{self, Change, Chord, Keymap, Refused},
     sidebar::Rect,
     text_field::TextField,
-    theme::Theme,
+    theme::{Theme, scale},
 };
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::fmt::Write as _;
@@ -146,6 +147,8 @@ struct Form {
     find: Rect,
     find_keys: Rect,
     chips: Vec<(Filter, Rect)>,
+    /// The filters' segmented control, round them all.
+    chips_box: Rect,
     file: Option<Rect>,
     problem: Option<Rect>,
     view: Rect,
@@ -600,28 +603,30 @@ impl ShortcutsPage {
             }
         }
         let title = Rect { x: card.x + pad, y: card.y + px(18.), width: inner - px(48.), height: px(24.) };
-        let close = Rect { x: right - px(40.), y: card.y + px(18.), width: px(40.), height: px(24.) };
+        let close_w = the::close_wide(scale);
+        let close = Rect { x: right + px(4.) - close_w, y: card.y + px(18.), width: close_w, height: px(24.) };
         let find = Rect { x: card.x + pad, y: card.y + px(TOP), width: inner, height: px(FIELD) };
         let keys_w = wide(Style::Note, "Record Keys") + px(16.);
         let find_keys = Rect { x: find.x + find.width - px(4.) - keys_w, y: find.y + px(4.), width: keys_w, height: find.height - px(8.) };
         let chips_y = find.y + find.height + px(8.);
         let counts = self.counts(map);
-        let mut x = find.x;
-        let mut chips = Vec::new();
-        for (i, (filter, name)) in FILTERS.iter().enumerate() {
-            let w = wide(Style::Note, &format!("{name} {}", counts[i])) + px(18.);
-            chips.push((*filter, Rect { x, y: chips_y, width: w, height: px(CHIPS) }));
-            x += w + px(6.);
-        }
-        let file_w = wide(Style::Note, "Open Settings File") + px(18.);
-        let file = (x + px(12.) + file_w <= right).then(|| Rect { x: right - file_w, y: chips_y, width: file_w, height: px(CHIPS) });
+        // The filters: the window's segmented control, at the left.
+        let words: Vec<String> = FILTERS.iter().enumerate().map(|(i, (_, name))| format!("{name} {}", counts[i])).collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let (whole, each) = the::segments(&words, 0, chips_y + px(CHIPS) / 2, scale);
+        let shift = find.x - whole.x;
+        let chips_box = Rect { x: find.x, ..whole };
+        let chips: Vec<(Filter, Rect)> = FILTERS.iter().zip(each).map(|((filter, _), r)| (*filter, Rect { x: r.x + shift, ..r })).collect();
+        let x = chips_box.x + chips_box.width;
+        let file_w = the::button_wide("Open Settings File", false, scale);
+        let file = (x + px(12.) + file_w <= right).then(|| Rect { x: right - file_w, y: chips_y + px(CHIPS) / 2 - px(scale::CONTROL_HIGH) / 2, width: file_w, height: px(scale::CONTROL_HIGH) });
         let problem = (!self.problems.is_empty() || self.refused.is_some()).then(|| Rect { x: card.x + pad, y: chips_y + px(CHIPS) + px(10.), width: inner, height: px(LINE) });
         let foot = card.y + card.height - px(FOOT);
-        let ghostty = Rect { x: card.x + pad, y: foot + px(16.), width: px(34.), height: px(20.) };
-        let all = wide(Style::Tab, if self.sure { "Reset Every Key?" } else { "Reset All Keys" }) + px(24.);
+        let ghostty = the::switch_at(card.x + pad + px(scale::SWITCH.0), foot + px(26.), scale);
+        let all = the::button_wide(if self.sure { "Reset Every Key?" } else { "Reset All Keys" }, false, scale);
         let reset_all = Rect { x: right - all, y: foot + (px(FOOT) - px(28.)) / 2, width: all, height: px(28.) };
         let ghostty_words = Rect { x: ghostty.x + ghostty.width + px(12.), y: foot + px(10.), width: reset_all.x - ghostty.x - ghostty.width - px(24.), height: px(FOOT) - px(20.) };
-        Form { card, title, close, find, find_keys, chips, file, problem, view, lines: laid, ghostty, ghostty_words, reset_all, scrolled, most }
+        Form { card, title, close, find, find_keys, chips, chips_box, file, problem, view, lines: laid, ghostty, ghostty_words, reset_all, scrolled, most }
     }
 
     /// How wide a command's keys are drawn, at the right of its row.
@@ -1117,14 +1122,9 @@ impl ShortcutsPage {
         let form = self.form(map, card, scale);
         let mut p = Paint { marks, scale };
         p.text(form.title, "Keyboard Shortcuts", Style::Dialog, Align::Start, c.label);
-        let close = if self.hover == Some(Part::Close) { c.secondary } else { c.tertiary };
-        p.text(form.close, "Esc", Style::Message, Align::End, close);
+        the::close(&mut p, form.close, self.hover == Some(Part::Close), theme);
         // The find field, and its switch that finds by keys.
-        if self.recording.is_none() {
-            card::ring(&mut p, form.find, 8., theme);
-        }
-        p.fill(form.find, 8., tint(c.label, 0x10));
-        p.sized(Rect { x: form.find.x + p.px(8.), width: p.px(18.), ..form.find }, Icon::Search, 14., c.secondary);
+        the::search(&mut p, form.find, "", true, "", State::REST.focused(self.recording.is_none()), theme);
         let text = Self::text_rect(form.find, form.find_keys, scale);
         let caret = if self.finding_keys || self.found.is_some() {
             let (words, ink) = match &self.found {
@@ -1137,30 +1137,33 @@ impl ShortcutsPage {
         } else {
             self.find.paint_in(Style::Entry, &mut p, theme, text, self.recording.is_none(), "Find a command or keys")
         };
+        // Record Keys: a quiet button, with a face while it is on.
         let over = self.hover == Some(Part::FindKeys);
-        let face = if self.finding_keys { tint(theme.accent(), 0x40) } else { tint(c.label, if over { 0x1a } else { 0x00 }) };
-        p.fill(form.find_keys, 6., face);
-        p.text(form.find_keys, "Record Keys", Style::Note, Align::Center, if self.finding_keys || over { c.label } else { c.secondary });
+        if self.finding_keys {
+            p.fill(form.find_keys, scale::HIGHLIGHT, tint(theme.accent(), 0x30));
+            p.text(form.find_keys, "Record Keys", Style::Note, Align::Center, c.label);
+        } else {
+            if over {
+                p.fill(form.find_keys, scale::HIGHLIGHT, theme.over());
+            }
+            p.text(form.find_keys, "Record Keys", Style::Note, Align::Center, if over { c.label } else { c.secondary });
+        }
         // The filters, each with how many it shows, and the file.
         let counts = self.counts(map);
-        for (i, (filter, r)) in form.chips.iter().enumerate() {
-            let on = self.filter == *filter;
-            let over = self.hover == Some(Part::Filter(*filter));
-            let face = if on { tint(c.label, 0x22) } else { tint(c.label, if over { 0x14 } else { 0x08 }) };
-            p.fill(*r, 13., face);
-            let words = format!("{} {}", FILTERS[i].1, counts[i]);
-            p.text(*r, &words, Style::Note, Align::Center, if on { c.label } else { c.secondary });
-        }
+        let words: Vec<String> = FILTERS.iter().enumerate().map(|(i, (_, name))| format!("{name} {}", counts[i])).collect();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let each: Vec<Rect> = form.chips.iter().map(|(_, r)| *r).collect();
+        let chosen = form.chips.iter().position(|(filter, _)| self.filter == *filter);
+        let hover = form.chips.iter().position(|(filter, _)| self.hover == Some(Part::Filter(*filter)));
+        the::segmented(&mut p, form.chips_box, &each, &words, chosen, hover, State::REST, theme);
         if let Some(r) = form.file {
-            let over = self.hover == Some(Part::File);
-            p.fill(r, 13., tint(c.label, if over { 0x14 } else { 0x00 }));
-            p.text(r, "Open Settings File", Style::Note, Align::Center, if over { c.label } else { c.secondary });
+            the::button(&mut p, r, "Open Settings File", None, Kind::Quiet, State::hover(self.hover == Some(Part::File)), theme);
         }
         if let Some(r) = form.problem {
             p.text(r, &self.problem_line(), Style::Entry, Align::Start, theme.status_label("error"));
         }
         if form.scrolled > 0 {
-            p.fill(Rect { y: form.view.y - p.px(1.), height: p.px(1.), ..form.view }, 0., c.rule);
+            p.fill(Rect { y: form.view.y - p.px(1.), height: p.px(1.), ..form.view }, 0., theme.edge());
         }
         p.marks.push(Mark::Clip(Some(form.view)));
         let lines: Vec<Line> = form.lines.iter().map(|laid| laid.line).collect();
@@ -1195,17 +1198,14 @@ impl ShortcutsPage {
             let Some(row) = shortcuts::table().get(at) else { continue };
             let recording = self.recording.as_ref().filter(|recording| recording.command == row.command);
             let mine = |part: Option<Part>| part.is_some_and(|part| matches!(part, Part::Row(c) | Part::Caps(c, _) | Part::Add(c) | Part::Reset(c) if c == row.command));
-            if recording.is_some() || Some(row.command) == chosen && self.recording.is_none() {
-                p.fill(laid.rect, 8., c.focus_on_card());
-            } else if mine(self.hover) {
-                p.fill(laid.rect, 8., c.hover);
+            if recording.is_some() || Some(row.command) == chosen && self.recording.is_none() || mine(self.hover) {
+                p.fill(laid.rect, scale::HIGHLIGHT, theme.over());
             }
             let r = laid.row;
             let mut end = right;
             if let Some(recording) = recording {
                 let field = Rect { x: end - p.px(RECORDER), y: r.y + (r.height - p.px(26.)) / 2, width: p.px(RECORDER), height: p.px(26.) };
-                card::ring(&mut p, field, 7., theme);
-                p.fill(field, 7., tint(c.label, 0x10));
+                the::field(&mut p, field, State::REST.focused(true), theme);
                 let held = Chord { key: String::new(), held: recording.held };
                 let (words, ink) = match &recording.said {
                     Some(Said::Taken(chord, _)) if recording.held == 0 => (chord.label(), c.label),
@@ -1222,7 +1222,7 @@ impl ShortcutsPage {
                         p.text(Rect { x: cap.x + p.px(3.) - p.px(10.) - w, width: w, ..r }, "or", Style::Note, Align::Start, c.tertiary);
                     }
                     if self.hover == Some(Part::Caps(row.command, i)) {
-                        p.fill(*cap, 7., tint(c.label, 0x12));
+                        p.fill(*cap, scale::CONTROL, theme.over());
                     }
                     let x = cap.x + p.px(3.);
                     draw_caps(&mut p, &chord.caps(), x, r, theme);
@@ -1237,7 +1237,7 @@ impl ShortcutsPage {
                 if let Some(add) = laid.add {
                     let over = self.hover == Some(Part::Add(row.command));
                     if over {
-                        p.fill(add, 6., tint(c.label, 0x14));
+                        p.fill(add, scale::CONTROL, theme.over());
                     }
                     p.sized(add, Icon::Plus, 12., if over { c.label } else { c.secondary });
                     end = add.x;
@@ -1251,7 +1251,7 @@ impl ShortcutsPage {
             if let Some(reset) = laid.reset {
                 let over = self.hover == Some(Part::Reset(row.command));
                 if over {
-                    p.fill(reset, 6., tint(c.label, 0x14));
+                    p.fill(reset, scale::CONTROL, theme.over());
                 }
                 p.text(reset, "Reset", Style::Note, Align::Center, if over { c.label } else { c.secondary });
                 end = reset.x;
@@ -1271,7 +1271,8 @@ impl ShortcutsPage {
                 if x + w <= end - p.px(10.) {
                     let pill = Rect { x, y: r.y + (r.height - p.px(18.)) / 2, width: w, height: p.px(18.) };
                     let changed = tag == "Changed";
-                    p.fill(pill, 9., tint(if changed { theme.accent() } else { c.secondary }, 0x24));
+                    p.fill(pill, 9., if changed { tint(theme.accent(), 0x24) } else { theme.over() });
+                    the::edge(&mut p, pill, 9., theme.edge());
                     p.text(pill, tag, Style::Note, Align::Center, if changed { c.label } else { c.secondary });
                 }
             }
@@ -1289,9 +1290,7 @@ impl ShortcutsPage {
                 p.text(line, words, Style::Entry, Align::Start, ink);
             }
             if let Some(button) = laid.take_over {
-                let over = self.hover == Some(Part::TakeOver);
-                p.fill(button, 7., tint(c.label, if over { 0x24 } else { 0x14 }));
-                p.text(button, "Take Over", Style::Tab, Align::Center, c.label);
+                the::button(&mut p, button, "Take Over", None, Kind::Plain, State::hover(self.hover == Some(Part::TakeOver)), theme);
             }
         }
         if form.lines.is_empty() {
@@ -1307,12 +1306,8 @@ impl ShortcutsPage {
         }
         // The foot: Ghostty's keys, and Reset All.
         let foot = Rect { x: form.card.x, y: form.card.y + form.card.height - p.px(FOOT), width: form.card.width, height: p.px(1.).max(1) };
-        p.fill(Rect { x: form.find.x, width: form.find.width, ..foot }, 0., c.rule);
-        let r = form.ghostty;
-        p.fill(r, 10., if ghostty { tint(theme.accent(), 0xff) } else { tint(c.label, 0x26) });
-        let side = p.px(16.);
-        let x = if ghostty { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
-        p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
+        p.fill(Rect { x: form.find.x, width: form.find.width, ..foot }, 0., theme.edge());
+        the::switch(&mut p, form.ghostty, ghostty, State::hover(self.hover == Some(Part::Ghostty)), theme);
         let words = form.ghostty_words;
         p.text(Rect { y: words.y + p.px(1.), height: p.px(20.), ..words }, "Use my Ghostty keys", Style::Title, Align::Start, c.label);
         let lines = wrapped(&self.ghostty_line(ghostty), f64::from(words.width) / scale);
@@ -1321,10 +1316,9 @@ impl ShortcutsPage {
         }
         let any = map != &Keymap::default() || ghostty;
         let over = self.hover == Some(Part::ResetAll);
-        let face = if self.sure { tint(theme.status_label("error"), 0x30) } else { tint(c.label, if over { 0x20 } else { 0x12 }) };
-        p.fill(form.reset_all, 8., face);
         let label = if self.sure { "Reset Every Key?" } else { "Reset All Keys" };
-        p.text(form.reset_all, label, Style::Tab, Align::Center, if self.sure { theme.status_label("error") } else if any { c.label } else { c.tertiary });
+        let kind = if self.sure { Kind::Danger } else { Kind::Plain };
+        the::button(&mut p, form.reset_all, label, None, kind, State::hover(over).off(!any && !self.sure), theme);
         caret.filter(|_| !self.recording())
     }
 
@@ -1333,10 +1327,8 @@ impl ShortcutsPage {
     fn draw_fold(&self, p: &mut Paint<'_, '_>, laid: &Laid, place: usize, stop: Option<Stop>, theme: &Theme) {
         let c = &theme.chrome;
         let Some(it) = place_keys::PLACES.get(place) else { return };
-        if stop == Some(Stop::Fold(place)) {
-            p.fill(laid.rect, 8., c.focus_on_card());
-        } else if self.hover == Some(Part::Fold(place)) {
-            p.fill(laid.rect, 8., c.hover);
+        if stop == Some(Stop::Fold(place)) || self.hover == Some(Part::Fold(place)) {
+            p.fill(laid.rect, scale::HIGHLIGHT, theme.over());
         }
         let r = laid.row;
         let open = self.unfolded(place);
@@ -1506,34 +1498,17 @@ fn place_caps_wide(keys: &[Chord], scale: f64) -> i32 {
     width
 }
 
-/// How wide keys are drawn as caps.
+/// How wide keys are drawn as caps: the window's, as a row has them.
 fn caps_width(caps: &[String], scale: f64) -> i32 {
-    let px = |n: f64| (n * scale).round() as i32;
-    let mut width = 0;
-    for (i, cap) in caps.iter().enumerate() {
-        if i > 0 {
-            width += px(3.);
-        }
-        width += ((Style::Message.wide(cap) * scale).ceil() as i32 + px(12.)).max(px(CAP));
-    }
-    width
+    let keys: Vec<&str> = caps.iter().map(String::as_str).collect();
+    the::caps_wide(&keys, Cap::Row, scale)
 }
 
-/// Draws keys as caps from `x`, in the middle of `r`: where they end.
-fn draw_caps(p: &mut Paint<'_, '_>, caps: &[String], mut x: i32, r: Rect, theme: &Theme) -> i32 {
-    let c = &theme.chrome;
-    for (i, cap) in caps.iter().enumerate() {
-        if i > 0 {
-            x += p.px(3.);
-        }
-        let width = ((Style::Message.wide(cap) * p.scale).ceil() as i32 + p.px(12.)).max(p.px(CAP));
-        let face = Rect { x, y: r.y + (r.height - p.px(CAP)) / 2, width, height: p.px(CAP) };
-        let edge = p.px(0.5).max(1);
-        p.fill(Rect { x: face.x - edge, y: face.y - edge, width: face.width + 2 * edge, height: face.height + 2 * edge }, 5.5, c.rule);
-        p.fill(face, 5., tint(c.card, 0xff));
-        p.fill(face, 5., tint(c.label, if theme.is_dark() { 0x14 } else { 0x08 }));
-        p.text(face, cap, Style::Message, Align::Center, c.label);
-        x += width;
-    }
-    x
+/// Draws keys as the window's caps from `x`, in the middle of `r`: where
+/// they end.
+fn draw_caps(p: &mut Paint<'_, '_>, caps: &[String], x: i32, r: Rect, theme: &Theme) -> i32 {
+    let keys: Vec<&str> = caps.iter().map(String::as_str).collect();
+    let end = x + the::caps_wide(&keys, Cap::Row, p.scale);
+    the::caps_in(p, end, r.y + r.height / 2, &keys, Cap::Row, theme);
+    end
 }

@@ -74,15 +74,23 @@ impl Viewer {
         Some(Target { source: source.clone(), catalog: tree.catalog.clone()?, paths, directory })
     }
 
-    fn show_menu(&mut self, view: View, items: Vec<MenuItem>, target: Target, under: Option<Rect>) {
+    /// Shows the tree's menu as every menu is drawn, what it is of over it:
+    /// the file's name, how many are chosen, or the folder's.
+    fn tree_menu_at(&mut self, view: View, items: Vec<MenuItem>, target: Target, under: Option<Rect>) {
+        let caption = match target.paths.as_slice() {
+            [] => target.catalog.root.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned(),
+            [one] => one.rsplit('/').next().unwrap_or(one).to_owned(),
+            many => format!("{} items", many.len()),
+        };
         self.explorer.menu = Some(target);
         self.explorer.pressed = None;
+        let mut lines = super::super::floating::lines(&items, &[]);
+        if !caption.is_empty() {
+            lines.insert(0, crate::app::popup::Line::Caption(caption));
+        }
+        self.show_menu(view, lines, under);
         if self.control {
             self.context = Some(items);
-        } else if let Some(r) = under {
-            view.pop_up_menu_at(items, f64::from(r.x), f64::from(r.y + r.height) + 5. * self.glyphs.scale);
-        } else {
-            view.pop_up_menu(items);
         }
     }
 
@@ -150,7 +158,7 @@ impl Viewer {
             items.extend(self.folder_items());
         }
         let Some(target) = self.tree_target(paths, directory) else { return };
-        self.show_menu(view, items, target, None);
+        self.tree_menu_at(view, items, target, None);
     }
 
     fn folder_items(&self) -> Vec<MenuItem> {
@@ -179,14 +187,14 @@ impl Viewer {
         let items = vec![item("New File…", Do::NewFile), item("New Folder…", Do::NewFolder)];
         let place = self.explorer.cursor.clone().into_iter().collect();
         let Some(target) = self.tree_target(place, false) else { return };
-        self.show_menu(view, items, target, Some(under));
+        self.tree_menu_at(view, items, target, Some(under));
     }
 
     /// The menu of the … at the top: the tree's own switches.
     pub(super) fn tree_menu(&mut self, view: View, under: Rect) {
         let items = self.folder_items();
         let Some(target) = self.tree_target(vec![], true) else { return };
-        self.show_menu(view, items, target, Some(under));
+        self.tree_menu_at(view, items, target, Some(under));
     }
 
     pub(in crate::app::window) fn file_menu_input(&mut self, view: View, event: &Event) -> bool {

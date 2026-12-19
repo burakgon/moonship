@@ -1,26 +1,34 @@
-//! The settings card: every setting in three groups, a row each, its
-//! control at the right. A change is written to the settings file at once,
+//! Settings, a page of its own over the window: at the left a search field
+//! and the sections, at the right the section shown, its groups of rows,
+//! each row a name, a line of what it does, and its control at the right.
+//! Search finds a setting by its name, its line and the words a person
+//! would type for it. A change is written to the settings file at once,
 //! its own line and no other, as a person would write it, and the window
 //! behind shows it. What a new Terminal runs and where it starts are typed:
 //! what a field says is kept when it loses the keyboard, on Return and when
 //! the card closes; Escape leaves it as its setting was. What the settings
 //! would not take is said in red under its row, as is what is wrong in the
-//! file.
+//! file. Every part's settings stand here: what rings is a section of it,
+//! and a page of its own (Shortcuts, Projects, Browser Profiles, Agents) is
+//! a row that opens it.
 use super::{
     card::{self, Paint, tint},
     glyphs::Style,
     icons::Icon,
-    multiline, picker,
+    look::{self as the, Cap, Kind, State},
+    multiline,
     renderer::{Align, Mark},
+    rings::{AFTER, RINGS, WAYS, after_words, quiet_words, ring_name},
     sidebar::Rect,
     text_field::{TextField, visible},
-    theme::{self, Theme},
+    theme::{self, Theme, scale},
     updater::Mode,
 };
 use crate::agents;
 use crate::settings::{self, Problem, Settings};
 use desktop::window::{self, Event, Key, KeyKind, MouseKind, OptionKey, Pointer, View, Waker, modifiers};
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -55,25 +63,32 @@ pub enum Part {
     Awake,
     Updates,
     OpenAs,
+    /// How wide a chat's column may be.
+    ChatWidth,
+    /// How much of an agent's work a chat shows.
+    Steps,
     /// What Return does in a chat while its agent works.
     Return,
     /// Whether a chat its plan stopped goes on when the plan starts anew.
     GoOn,
-    /// The Agents page, where each computer's profiles are set up.
-    Profiles,
-    /// The profile that writes commit messages and pull requests.
-    Writer,
-    /// Whether the computer looks at its workspaces' pull requests.
-    PullWatch,
-    /// The card that sets up Moonship's skill and hook in the agents.
-    Agents,
-    File,
-    /// How much of an agent's work a chat shows.
-    Steps,
-    /// The Shortcuts page, where each command's keys are changed.
+    /// The Shortcuts page, where each command's keys are changed; and
+    /// whether the keys of Ghostty's own file are taken.
     Shortcuts,
-    /// The page of what rings.
-    Notifications,
+    Ghostty,
+    /// A way a kind of notification rings, by their places in `RINGS` and
+    /// `WAYS`.
+    Way(u8, u8),
+    /// A sound of one's own, and a press to hear it; how loud; the quiet
+    /// hours.
+    SoundFile,
+    Play,
+    Quieter,
+    Louder,
+    Quiet,
+    /// When a row is marked Done by itself: as its pull request merges,
+    /// and after days untouched.
+    Merged,
+    After,
     /// Talking instead of typing (0.29), on or off; the language it hears,
     /// how its key works, whether Return is pressed after it, when it stops
     /// by itself, and the person's own words.
@@ -87,6 +102,25 @@ pub enum Part {
     Browser,
     /// The Projects page: where projects and workspaces go, and cleanup.
     Projects,
+    /// The profile that writes commit messages and pull requests.
+    Writer,
+    /// Whether the computer looks at its workspaces' pull requests.
+    PullWatch,
+    /// The Agents page, where each computer's profiles are set up.
+    Profiles,
+    /// The card that sets up Moonship's skill and hook in the agents.
+    Agents,
+    File,
+    /// The search field at the top of the sections.
+    Search,
+    /// A section of the list at the left.
+    Section(Section),
+    /// The Computers card, with the phones paired.
+    Computers,
+    /// Asks now whether there is a new version.
+    CheckUpdates,
+    /// The licences Moonship and what it is made with are under.
+    Licences,
 }
 
 /// What the window is to do after an event.
@@ -103,14 +137,20 @@ pub enum Outcome {
     Profiles,
     /// The settings file, in the editor the system has for it.
     File,
+    /// The Computers card.
+    Computers,
+    /// Check for Updates, as the menu bar's.
+    CheckUpdates,
+    /// The licences, in the browser.
+    Licences,
     /// The Shortcuts page, in place of the rows.
     Shortcuts,
-    /// The page of what rings.
-    Notifications,
     /// The Browser Profiles page.
     Browser,
     /// The Projects page.
     Projects,
+    /// The sound of a notification, as it is set, to hear it.
+    Play,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -149,16 +189,24 @@ enum Row {
     Awake,
     Updates,
     OpenAs,
+    ChatWidth,
+    Steps,
     Return,
     GoOn,
-    Profiles,
     Writer,
     PullWatch,
+    Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
-    Steps,
     Shortcuts,
-    Notifications,
+    Ghostty,
+    /// The ways a kind of notification rings, by its place in `RINGS`.
+    Ring(u8),
+    SoundFile,
+    Volume,
+    Quiet,
+    Merged,
+    After,
     Voice,
     Language,
     TalkKey,
@@ -168,22 +216,164 @@ enum Row {
     /// The browser's profiles and the cookies brought into them.
     Browser,
     Projects,
+    Computers,
+    Version,
+    File,
+    Licences,
 }
 
-/// The group of talking's rows: only where this Mac can hear.
-const VOICE: &str = "Voice";
+/// A section of the page, in the list at the left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    General,
+    Appearance,
+    Terminal,
+    Chat,
+    Shortcuts,
+    Voice,
+    Profiles,
+    Notifications,
+    Projects,
+    Git,
+    Browser,
+    Computers,
+    About,
+}
 
-const GROUPS: [(&str, &[Row]); 6] = [
-    ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
-    ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::GoOn, Row::Shortcuts, Row::Notifications]),
-    ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
-    ("Projects", &[Row::Projects]),
-    (VOICE, &[Row::Voice, Row::Language, Row::TalkKey, Row::Sends, Row::Silence, Row::Words]),
+/// The sections in their order, each under the caption it is listed
+/// under: none for the first few.
+const SECTIONS: [(Section, Option<&str>); 13] = [
+    (Section::General, None),
+    (Section::Appearance, None),
+    (Section::Terminal, None),
+    (Section::Chat, None),
+    (Section::Shortcuts, None),
+    (Section::Voice, None),
+    (Section::Profiles, Some("Agents")),
+    (Section::Notifications, Some("Agents")),
+    (Section::Projects, Some("Code")),
+    (Section::Git, Some("Code")),
+    (Section::Browser, Some("Code")),
+    (Section::Computers, Some("Devices")),
+    (Section::About, Some("Devices")),
 ];
 
-/// The browser's group: of macOS's browser alone for now.
-const BROWSER: &[(&str, &[Row])] = if cfg!(target_os = "macos") { &[("Browser", &[Row::Browser])] } else { &[] };
+/// The sections this computer has: talking only where this Mac can hear,
+/// the browser's profiles only on a Mac. One it has not is absent, not
+/// empty.
+fn listed() -> Vec<(Section, Option<&'static str>)> {
+    SECTIONS.into_iter().filter(|(section, _)| section.here()).collect()
+}
+
+/// The section shown last, for Settings to open on again.
+static LAST: AtomicU8 = AtomicU8::new(0);
+
+impl Section {
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Appearance => "Appearance",
+            Section::Terminal => "Terminal",
+            Section::Chat => "Chat",
+            Section::Shortcuts => "Shortcuts",
+            Section::Voice => "Voice",
+            Section::Projects => "Projects",
+            Section::Browser => "Browser",
+            Section::Git => "Git and Pull Requests",
+            Section::Profiles => "Profiles",
+            Section::Notifications => "Notifications",
+            Section::Computers => "Computers and Phones",
+            Section::About => "About",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Section::General => Icon::Gear,
+            Section::Appearance => Icon::Palette,
+            Section::Terminal => Icon::Prompt,
+            Section::Chat => Icon::Chat,
+            Section::Shortcuts => Icon::Keyboard,
+            Section::Voice => Icon::Mic,
+            Section::Projects => Icon::Folder,
+            Section::Browser => Icon::Browser,
+            Section::Git => Icon::Branch,
+            Section::Profiles => Icon::User,
+            Section::Notifications => Icon::Bell,
+            Section::Computers => Icon::Computers,
+            Section::About => Icon::Info,
+        }
+    }
+
+    /// How the seam names it.
+    fn word(self) -> String {
+        self.title().to_lowercase().replace(' ', "-")
+    }
+
+    /// Its groups, each a title and its rows.
+    fn groups(self) -> &'static [(&'static str, &'static [Row])] {
+        match self {
+            Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake])],
+            Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
+            Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth])],
+            Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
+            Section::Voice => &[("Talking", &[Row::Voice, Row::Language, Row::TalkKey]), ("Sending", &[Row::Sends, Row::Silence]), ("Words", &[Row::Words])],
+            Section::Git => &[("Writing", &[Row::Writer]), ("Pull Requests", &[Row::PullWatch])],
+            Section::Profiles => &[("Agents", &[Row::Profiles, Row::Skill]), ("When a Plan Stops", &[Row::GoOn])],
+            Section::Notifications => &[
+                (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2), Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
+                ("Sound", &[Row::Sounds, Row::SoundFile, Row::Volume]),
+                ("Quiet Hours", &[Row::Quiet]),
+                ("Marked Done by Itself", &[Row::Merged, Row::After]),
+            ],
+            Section::Projects => &[("Projects", &[Row::Projects])],
+            Section::Browser => &[("Browser", &[Row::Browser])],
+            Section::Computers => &[("Computers and Phones", &[Row::Computers])],
+            Section::About => &[("Moonship", &[Row::Version, Row::File, Row::Licences])],
+        }
+    }
+
+    /// Whether this computer has it.
+    fn here(self) -> bool {
+        match self {
+            Section::Voice => cfg!(target_os = "macos") && crate::app::voice::known().possible,
+            Section::Browser => cfg!(target_os = "macos"),
+            _ => true,
+        }
+    }
+
+    fn of(row: Row) -> Section {
+        SECTIONS.iter().map(|(section, _)| *section).find(|section| section.groups().iter().any(|(_, rows)| rows.contains(&row))).unwrap_or(Section::General)
+    }
+
+    fn number(self) -> u8 {
+        SECTIONS.iter().position(|(section, _)| *section == self).unwrap_or(0) as u8
+    }
+
+    fn numbered(n: u8) -> Section {
+        SECTIONS.get(usize::from(n)).map(|(section, _)| *section).filter(|section| section.here()).unwrap_or(Section::General)
+    }
+}
+
+/// The group of what rings, headed by the ways' columns.
+const RINGING: &str = "When Something Happens";
+
+/// Every row this computer has, in the order of the page.
+fn every_row() -> impl Iterator<Item = Row> {
+    listed().into_iter().flat_map(|(section, _)| section.groups().iter().flat_map(|(_, rows)| rows.iter().copied()))
+}
+
+/// Every setting, for Search to find it by name: the seam's word for its
+/// row, its title, its section, and the names its lines have in the file.
+pub fn findable() -> Vec<(String, &'static str, &'static str, String)> {
+    every_row()
+        .map(|row| {
+            let keys: Vec<String> = settings::NAMES.iter().filter(|name| Row::named(name) == Some(row)).map(|name| name.replace('-', " ")).collect();
+            (row.word(), row.label(), Section::of(row).title(), keys.join(" "))
+        })
+        .collect()
+}
 
 impl Row {
     fn label(self) -> &'static str {
@@ -202,15 +392,22 @@ impl Row {
             Row::Awake => "Keep awake while agents work",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
+            Row::ChatWidth => "Chat width",
+            Row::Steps => "Chats show",
             Row::Return => "Return while an agent works",
             Row::GoOn => "Chats go on at a reset",
-            Row::Profiles => "Profiles",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
+            Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
-            Row::Steps => "Chats show",
             Row::Shortcuts => "Keyboard shortcuts",
-            Row::Notifications => "Notifications",
+            Row::Ghostty => "Ghostty's keys",
+            Row::Ring(at) => RINGS.get(usize::from(at)).map_or("", |(_, name)| name),
+            Row::SoundFile => "Sound file",
+            Row::Volume => "Loudness",
+            Row::Quiet => "Quiet hours",
+            Row::Merged => "When its pull request is merged",
+            Row::After => "When finished and left alone",
             Row::Voice => "Talk instead of typing",
             Row::Language => "Language",
             Row::TalkKey => "Talk key",
@@ -218,42 +415,143 @@ impl Row {
             Row::Silence => "Stop after silence",
             Row::Words => "Your words",
             Row::Browser => "Profiles and cookies",
-            Row::Projects => "Projects",
+            Row::Projects => "Projects and workspaces",
+            Row::Computers => "Computers and phones",
+            Row::Version => "Version",
+            Row::File => "Settings file",
+            Row::Licences => "Licences",
         }
     }
 
-    /// How the seam names it: its title, in small letters with hyphens.
+    /// Words a person would type for it that its name and line do not say.
+    fn words(self) -> &'static str {
+        match self {
+            Row::Theme => "theme appearance look mode color colour auto system",
+            Row::Light => "light theme day bright white",
+            Row::Dark => "dark theme night oled slate black",
+            Row::Font => "font typeface family mono monospaced terminal",
+            Row::Size => "size text font zoom bigger smaller larger points",
+            Row::Bar => "bar bottom status usage quota plans servers footer",
+            Row::Command => "shell command program login zsh bash fish startup run",
+            Row::Folder => "folder directory start home path cwd",
+            Row::Option => "option alt meta key keyboard layout",
+            Row::Sounds => "sound sounds bell chime tone notification alert",
+            Row::Awake => "awake sleep caffeinate energy battery idle",
+            Row::Updates => "updates update version upgrade download install",
+            Row::OpenAs => "chat terminal open as conversation agent",
+            Row::ChatWidth => "chat width wide narrow column messages reading line length",
+            Row::Steps => "chat steps tools tool calls work hide show messages only collapse",
+            Row::Return => "return enter send queue wait turn steer while working busy",
+            Row::GoOn => "continue reset plan limit quota go on resume stopped",
+            Row::Shortcuts => "keys keyboard shortcuts keybindings bindings hotkeys commands",
+            Row::Ghostty => "ghostty keys keybind config terminal shared",
+            Row::Ring(_) => "notification notifications notify alert banner dock badge count sound ring",
+            Row::SoundFile => "sound file custom own tone wav aiff path",
+            Row::Volume => "volume loud loudness quiet sound level",
+            Row::Quiet => "quiet hours do not disturb night silence mute schedule",
+            Row::Merged => "done merged pull request automatically mark",
+            Row::After => "done days untouched automatically mark old stale idle",
+            Row::Voice => "voice talk dictation speech microphone mic speak",
+            Row::Language => "language dictation speech locale voice",
+            Row::TalkKey => "key hold press shortcut talk push voice",
+            Row::Sends => "send return enter automatically submit voice",
+            Row::Silence => "silence stop pause timeout voice",
+            Row::Words => "words vocabulary names dictionary custom voice",
+            Row::Browser => "browser profiles cookies chrome safari firefox sign in login web",
+            Row::Projects => "projects workspaces folders branches cleanup worktrees",
+            Row::Writer => "writer commit message pull request generate sparkle text agent model",
+            Row::PullWatch => "pull requests github checks ci review merge watch poll status",
+            Row::Profiles => "profiles agents accounts models arguments quota login",
+            Row::Skill => "skill hook claude codex set up mcp",
+            Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
+            Row::Version => "version about update check release",
+            Row::File => "settings file config configuration edit text",
+            Row::Licences => "licence license licenses agpl unicode open source",
+        }
+    }
+
+    /// How the seam names it: its title, in small letters with hyphens; a
+    /// kind of notification by its setting.
     fn word(self) -> String {
-        self.label().to_lowercase().replace('\'', "").replace(' ', "-")
+        match self {
+            Row::Ring(at) => RINGS.get(usize::from(at)).map_or_else(String::new, |(kind, _)| ring_name(*kind).to_owned()),
+            _ => self.label().to_lowercase().replace('\'', "").replace(' ', "-"),
+        }
     }
 
     /// The quiet line under its title, where the title cannot say it all:
     /// what the setting does, as it is chosen now.
     fn line(self, settings: &Settings) -> Option<String> {
         Some(match self {
-            Row::Theme | Row::Light | Row::Dark | Row::Font | Row::Size => return None,
-            Row::Bar => "What each plan has left, running servers and agent updates, under the window.".into(),
+            Row::Theme => "Auto follows the system's light and dark.".into(),
+            Row::Dark => "OLED is true black, for screens that switch pixels off. Slate is the blue-grey dark of before.".into(),
+            Row::Light | Row::Font | Row::Size => return None,
+            Row::Bar => "What each plan has left, running servers and agent updates.".into(),
             Row::Command => "A program with its arguments, such as /bin/zsh -l. Empty runs your login shell.".into(),
             Row::Folder => "The folder of a Terminal that belongs to no workspace.".into(),
             Row::Option => option_line(settings.option),
-            Row::Sounds => "A tone when an agent is done, runs into an error or waits for you.".into(),
+            Row::Sounds => "A tone for each kind ticked under Sound. Off, nothing sounds.".into(),
             Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
+            Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
+            Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
             Row::Return => return_line(settings.return_waits).into(),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
-            Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
-            Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
-            Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
-            Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
-            Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
-            Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty’s.".into(),
-            Row::Notifications => "What rings for each kind, your own sound, quiet hours.".into(),
+            Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty's.".into(),
+            Row::Ghostty => "Uses the keys Ghostty's settings file gives the commands the two share. Keys set here come first.".into(),
+            Row::Ring(_) => return None,
+            Row::SoundFile if cfg!(target_os = "linux") => "A mono 16-bit WAVE file of your own, by its path. Empty plays Moonship's tones.".into(),
+            Row::SoundFile => "A sound file of your own, by its path. Empty plays Moonship's tones.".into(),
+            Row::Volume => "How loud a sound plays, Moonship's or your own.".into(),
+            Row::Quiet if cfg!(target_os = "linux") => "From and to, such as 22:00-08:00: nothing sounds or comes up, and it is still counted. Empty for none.".into(),
+            Row::Quiet => "From and to, such as 22:00-08:00: nothing sounds or comes up, and the Dock still counts. Empty for none.".into(),
+            Row::Merged => "Unless an agent there works, asks or failed. Nothing is ever archived or deleted by itself.".into(),
+            Row::After => match settings.rings.done_after {
+                Some(days) => format!("A row whose agent finished is marked Done once it is left unopened for {days} days."),
+                None => "A row whose agent finished stays until you mark it Done.".into(),
+            },
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
+            Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
+            Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
+            Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
+            Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
+            Row::Version => format!("Moonship {}.", env!("CARGO_PKG_VERSION")),
+            Row::File => match settings::path() {
+                Some(path) => format!("Every setting here, as a line of {}.", shortened(&path)),
+                None => "Every setting here, as a line of text.".into(),
+            },
+            Row::Licences => "Moonship is free software under the GNU AGPL 3.0; its Unicode tables are under the Unicode License v3.".into(),
         })
     }
+
+    /// Whether its control goes under its lines, as a field that wants the
+    /// row's width.
+    /// How well it answers a search: 0 not at all; more for words in its
+    /// name than in its line or the words for it.
+    fn rank(self, query: &str, settings: &Settings) -> u8 {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return 0;
+        }
+        let title = self.label().to_lowercase();
+        let all = format!("{title} {} {} {}", self.line(settings).unwrap_or_default().to_lowercase(), self.words(), Section::of(self).title().to_lowercase());
+        if title == query {
+            5
+        } else if title.starts_with(&query) {
+            4
+        } else if title.contains(&query) {
+            3
+        } else if query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word))) {
+            2
+        } else {
+            0
+        }
+    }
+
 
     /// The row a setting of the file is shown in.
     fn named(name: &str) -> Option<Row> {
@@ -269,19 +567,26 @@ impl Row {
             "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
+            "chat-width" => Row::ChatWidth,
             "chat-steps" => Row::Steps,
             "writer" => Row::Writer,
             "pull-watch" => Row::PullWatch,
             "return-while-working" => Row::Return,
-            "keybind" | "ghostty-keys" => Row::Shortcuts,
+            "keybind" => Row::Shortcuts,
+            "ghostty-keys" => Row::Ghostty,
             "go-on-at-reset" => Row::GoOn,
+            "sound-file" => Row::SoundFile,
+            "sound-volume" => Row::Volume,
+            "quiet-hours" => Row::Quiet,
+            "done-when-merged" => Row::Merged,
+            "done-after" => Row::After,
             "voice" => Row::Voice,
             "voice-language" => Row::Language,
             "voice-key" => Row::TalkKey,
             "voice-sends" => Row::Sends,
             "voice-silence" => Row::Silence,
             "voice-words" => Row::Words,
-            _ => return None,
+            _ => return RINGS.iter().position(|(kind, _)| ring_name(*kind) == name).map(|at| Row::Ring(at as u8)),
         })
     }
 
@@ -300,15 +605,22 @@ impl Row {
             Part::Awake => Row::Awake,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
+            Part::ChatWidth => Row::ChatWidth,
+            Part::Steps => Row::Steps,
             Part::Return => Row::Return,
             Part::GoOn => Row::GoOn,
-            Part::Profiles => Row::Profiles,
             Part::Writer => Row::Writer,
             Part::PullWatch => Row::PullWatch,
+            Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
-            Part::Steps => Row::Steps,
             Part::Shortcuts => Row::Shortcuts,
-            Part::Notifications => Row::Notifications,
+            Part::Ghostty => Row::Ghostty,
+            Part::Way(at, _) => Row::Ring(at),
+            Part::SoundFile | Part::Play => Row::SoundFile,
+            Part::Quieter | Part::Louder => Row::Volume,
+            Part::Quiet => Row::Quiet,
+            Part::Merged => Row::Merged,
+            Part::After => Row::After,
             Part::Voice => Row::Voice,
             Part::Language => Row::Language,
             Part::TalkKey => Row::TalkKey,
@@ -317,8 +629,20 @@ impl Row {
             Part::Words => Row::Words,
             Part::Browser => Row::Browser,
             Part::Projects => Row::Projects,
-            Part::Close | Part::File => return None,
+            Part::Computers => Row::Computers,
+            Part::CheckUpdates => Row::Version,
+            Part::File => Row::File,
+            Part::Licences => Row::Licences,
+            Part::Close | Part::Search | Part::Section(_) => return None,
         })
+    }
+}
+
+/// A path from the home folder, as ~/….
+fn shortened(path: &std::path::Path) -> String {
+    match std::env::var_os("HOME").map(std::path::PathBuf::from).and_then(|home| path.strip_prefix(home).ok().map(std::path::Path::to_path_buf)) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     }
 }
 
@@ -343,6 +667,43 @@ fn option_line(option: OptionKey) -> String {
         OptionKey::RightAlt => "The right Option is Alt; the left one types its characters.",
     };
     if cfg!(target_os = "linux") { line.replace("Option is Alt", "The Alt key is Alt").replace("Option types", "The Alt key types").replace("Option", "Alt") } else { line.to_owned() }
+}
+
+/// What a choice of updates does, in a sentence.
+fn updates_line(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Download => "A new version comes down by itself and installs when you quit or click it. Open work is kept.",
+        Mode::Check => "Moonship asks before it installs a new version. Open work is kept.",
+        Mode::Off => "Moonship looks for a new version only when you choose Check for Updates.",
+    }
+}
+
+/// What an agent opens as, in a sentence.
+/// The writer a setting names, as the card shows it: by its agent where
+/// it is one as installed.
+fn writer_label(writer: &str) -> String {
+    match writer {
+        "" => "The Workspace's Agent".into(),
+        _ => agents::Agent::named(writer).map_or_else(|| visible(writer), |agent| agent.title().to_owned()),
+    }
+}
+
+/// What the chat width's menu calls a width the settings name.
+fn chat_width_label(name: &str) -> &'static str {
+    match name {
+        "narrow" => "Narrow",
+        "wide" => "Wide",
+        "full" => "Full width",
+        _ => "Medium",
+    }
+}
+
+fn open_as_line(chat: bool) -> &'static str {
+    if chat {
+        "A chat: the conversation as messages, where the agent can be one. Its own screen shows the same conversation; either switches to the other."
+    } else {
+        "The agent's own screen. A chat shows the same conversation as messages; either switches to the other."
+    }
 }
 
 /// What a row of talking says under its title, as it is chosen now.
@@ -381,33 +742,6 @@ fn language_label(id: &str) -> String {
         return "Follow the keyboard".into();
     }
     crate::app::voice::known().languages.iter().flatten().find(|l| l.id == id).map_or_else(|| id.to_owned(), |l| l.name.clone())
-}
-
-/// What a choice of updates does, in a sentence.
-fn updates_line(mode: Mode) -> &'static str {
-    match mode {
-        Mode::Download => "A new version comes down by itself and installs when you quit or click it. Open work is kept.",
-        Mode::Check => "Moonship asks before it installs a new version. Open work is kept.",
-        Mode::Off => "Moonship looks for a new version only when you choose Check for Updates.",
-    }
-}
-
-/// What an agent opens as, in a sentence.
-/// The writer a setting names, as the card shows it: by its agent where
-/// it is one as installed.
-fn writer_label(writer: &str) -> String {
-    match writer {
-        "" => "The Workspace's Agent".into(),
-        _ => agents::Agent::named(writer).map_or_else(|| visible(writer), |agent| agent.title().to_owned()),
-    }
-}
-
-fn open_as_line(chat: bool) -> &'static str {
-    if chat {
-        "A chat: the conversation as messages, where the agent can be one. Its own screen shows the same conversation; either switches to the other."
-    } else {
-        "The agent's own screen. A chat shows the same conversation as messages; either switches to the other."
-    }
 }
 
 /// What Return does in a chat while its agent works, as the menu says it.
@@ -482,6 +816,37 @@ pub(super) fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
 }
 
+impl Part {
+    /// Whether a press opens its menu under it.
+    fn menu(self) -> bool {
+        matches!(
+            self,
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After
+        )
+    }
+
+    /// Whether it is a field typed in.
+    fn field(self) -> bool {
+        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet)
+    }
+
+    /// The setting a field writes.
+    fn field_name(self) -> &'static str {
+        match self {
+            Part::Command => "command",
+            Part::Words => "voice-words",
+            Part::SoundFile => "sound-file",
+            Part::Quiet => "quiet-hours",
+            _ => "folder",
+        }
+    }
+
+    /// The part of a field by the setting it writes.
+    fn of_field(name: &str) -> Option<Part> {
+        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet].into_iter().find(|part| part.field_name() == name)
+    }
+}
+
 /// How a field is left keeping what it says: Return and Tab stay while
 /// that cannot be kept; a click elsewhere and closing the card let it go
 /// when they come again after that was said. Escape keeps nothing.
@@ -492,8 +857,8 @@ enum Leave {
 }
 
 /// Sizes, in points.
-const TOP: f64 = 42.;
-const ROW: f64 = 40.;
+const CRUMB: f64 = 46.;
+const ROW: f64 = 52.;
 /// A row with a line under its title: the air over the title, the title,
 /// a line, and the air under the last.
 const AIR: f64 = 9.;
@@ -501,7 +866,13 @@ const TITLE: f64 = 18.;
 const QUIET: f64 = 16.;
 const LINE: f64 = 16.;
 const CONTROL: f64 = 28.;
-const FIELD: f64 = 250.;
+/// A way's column of what rings.
+const CELL: f64 = 64.;
+/// The list of sections, wide and as icons in a narrow window.
+const NAV: f64 = 232.;
+const NAV_NARROW: f64 = 52.;
+/// The column the groups stand in, at most.
+const COLUMN: f64 = 720.;
 
 pub struct SettingsScreen {
     /// The Shortcuts page, while it shows in place of the rows.
@@ -533,74 +904,98 @@ pub struct SettingsScreen {
     reading: Option<mpsc::Receiver<agents::SetUp>>,
     /// The field kept last, for Saved beside it, and when.
     saved: Option<(Part, Instant)>,
+    /// The section shown while nothing is searched for.
+    section: Section,
+    /// What is searched for, and the result the keys are on.
+    query: TextField,
+    hit: usize,
+    /// The row a search led to, lit until something else is done.
+    found: Option<Row>,
+    /// Whether the pointer is over the rows, for their scroll bar.
+    over_rows: bool,
 }
 
 struct Laid {
     row: Row,
+    /// All of it, inside its group.
+    whole: Rect,
     label: Rect,
     /// The quiet line under the title, a rectangle a line.
     lines: Vec<(String, Rect)>,
     /// What the row of the skill says is so, left of its button.
     state: Option<Rect>,
     controls: Vec<(Part, Rect)>,
-    /// The text size, between its buttons.
+    /// The text size, between its buttons; the theme's control round its
+    /// segments.
     value: Option<Rect>,
+    track: Option<Rect>,
     says: Vec<(String, Rect)>,
-    rule: Rect,
+    /// The line over it, but over the first of a group.
+    rule: Option<Rect>,
 }
 
 struct Form {
     card: Rect,
-    title: Rect,
+    nav: Rect,
+    narrow: bool,
+    search: Rect,
+    sections: Vec<(Section, Rect)>,
+    captions: Vec<(&'static str, Rect)>,
+    crumb: Rect,
     close: Rect,
-    /// What scrolls: all under the title.
+    /// What scrolls: all right of the list and under the crumb.
     view: Rect,
     heads: Vec<(&'static str, Rect)>,
+    groups: Vec<Rect>,
     rows: Vec<Laid>,
     end: Vec<(String, Rect)>,
-    file: Rect,
+    /// Where it says that nothing answers the search.
+    none: Option<Rect>,
+    /// The names of the ways' columns over what rings.
+    columns: Vec<(&'static str, Rect)>,
     scrolled: i32,
     most: i32,
 }
 
 impl Form {
+    /// The controls in sight: the search field, the sections, and the
+    /// rows' controls.
     fn controls(&self) -> impl Iterator<Item = (Part, Rect)> + '_ {
-        let rows = self.rows.iter().flat_map(|laid| laid.controls.iter().copied());
-        rows.chain([(Part::File, self.file)]).filter(|(_, r)| r.y >= self.view.y && r.y + r.height <= self.view.y + self.view.height)
+        let rows = self.rows.iter().flat_map(|laid| laid.controls.iter().copied()).filter(|(_, r)| r.y >= self.view.y && r.y + r.height <= self.view.y + self.view.height);
+        [(Part::Search, self.search)].into_iter().chain(self.sections.iter().map(|(section, r)| (Part::Section(*section), *r))).chain(rows)
     }
 
     fn rect(&self, part: Part) -> Option<Rect> {
         let rows = self.rows.iter().flat_map(|laid| laid.controls.iter().copied());
-        rows.chain([(Part::File, self.file), (Part::Close, self.close)]).find(|(p, _)| *p == part).map(|(_, r)| r)
+        let sections = self.sections.iter().map(|(section, r)| (Part::Section(*section), *r));
+        rows.chain(sections).chain([(Part::Search, self.search), (Part::Close, self.close)]).find(|(p, _)| *p == part).map(|(_, r)| r)
     }
-}
-
-/// Every setting, for Search to find it by name: the seam's word for its
-/// row, its title, its group, and the names its lines have in the file.
-pub fn findable() -> Vec<(String, &'static str, &'static str, String)> {
-    const KEYS: [&str; 13] = ["theme", "font", "font-size", "bar", "command", "folder", "option", "sounds", "awake", "updates", "agents-open-as", "keybind", "ghostty-keys"];
-    GROUPS
-        .iter()
-        .flat_map(|(group, rows)| rows.iter().map(move |row| (row, *group)))
-        .map(|(row, group)| {
-            let keys: Vec<String> = KEYS.iter().filter(|key| Row::named(key) == Some(*row)).map(|key| key.replace('-', " ")).collect();
-            (row.word(), row.label(), group, keys.join(" "))
-        })
-        .collect()
 }
 
 impl SettingsScreen {
-    /// Puts the keyboard on the setting the seam calls `word`, in sight, as
-    /// Search found it by name.
-    pub fn show(&mut self, word: &str, now: &Now, size: (usize, usize), scale: f64) {
-        let form = self.form(now, size, scale);
-        let Some(laid) = form.rows.iter().find(|laid| laid.row.word() == word) else { return };
-        self.focus = laid.controls.first().map(|(part, _)| *part);
-        self.reveal(now, size, scale);
-    }
-
     pub fn new() -> Self {
-        Self { keys: None, fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
+        Self {
+            keys: None,
+            fonts: None,
+            focus: None,
+            hover: None,
+            held: None,
+            typing: None,
+            left: None,
+            refused: None,
+            told: None,
+            problems: Vec::new(),
+            read: Vec::new(),
+            top: 0.,
+            skill: None,
+            reading: None,
+            saved: None,
+            section: Section::numbered(LAST.load(Ordering::Relaxed)),
+            query: TextField::new(String::new(), false),
+            hit: 0,
+            found: None,
+            over_rows: false,
+        }
     }
 
     /// Reads how far Moonship is set up in the agents, beside the window:
@@ -636,11 +1031,7 @@ impl SettingsScreen {
 
     /// A field's value was written: Saved stands beside it a moment.
     pub fn saved(&mut self, name: &str) {
-        let part = match name {
-            "command" => Part::Command,
-            "voice-words" => Part::Words,
-            _ => Part::Folder,
-        };
+        let part = Part::of_field(name).unwrap_or(Part::Folder);
         self.saved = Some((part, Instant::now()));
     }
 
@@ -679,20 +1070,91 @@ impl SettingsScreen {
             .collect();
     }
 
-    /// Whether a field has the keyboard.
+    /// Whether a field has the keyboard: one of a setting, or the search.
     pub fn typing(&self) -> bool {
-        self.keys.as_ref().map_or(self.typing.is_some(), super::shortcuts_page::ShortcutsPage::typing)
+        self.keys.as_ref().map_or(self.typing.is_some() || self.searching(), super::shortcuts_page::ShortcutsPage::typing)
+    }
+
+    fn searching(&self) -> bool {
+        self.focus == Some(Part::Search)
     }
 
     /// What Copy copies.
     pub fn selected(&self) -> Option<&str> {
-        self.typing.as_ref()?.1.selected_text()
+        match &self.typing {
+            Some((_, field)) => field.selected_text(),
+            None if self.searching() => self.query.selected_text(),
+            None => None,
+        }
     }
 
     pub fn select_all(&mut self) {
-        if let Some((_, field)) = &mut self.typing {
-            field.select_all();
+        match &mut self.typing {
+            Some((_, field)) => field.select_all(),
+            None if self.focus == Some(Part::Search) => self.query.select_all(),
+            None => {}
         }
+    }
+
+    /// ⌘F and `/`: the keys to the search field, what it says selected.
+    pub fn find(&mut self) {
+        if self.typing.is_some() {
+            return;
+        }
+        self.focus = Some(Part::Search);
+        self.query.select_all();
+    }
+
+    /// The section shown, while nothing is searched for.
+    fn show_section(&mut self, section: Section) {
+        if self.section != section {
+            self.top = 0.;
+        }
+        self.section = section;
+        LAST.store(section.number(), Ordering::Relaxed);
+    }
+
+    /// Shows the section of a word, as the control seam names it: whether
+    /// there is one.
+    pub fn show_word(&mut self, word: &str) -> bool {
+        let Some(section) = listed().into_iter().map(|(section, _)| section).find(|section| section.word() == word) else { return false };
+        self.show_section(section);
+        self.query = TextField::new(String::new(), false);
+        (self.found, self.focus) = (None, None);
+        true
+    }
+
+    /// Puts the keyboard on the setting the seam calls `word`, in sight, as
+    /// Search found it by name.
+    pub fn show(&mut self, word: &str, now: &Now, size: (usize, usize), scale: f64) {
+        let Some(row) = every_row().find(|row| row.word() == word) else { return };
+        self.keys = None;
+        self.go_to(row, now);
+        self.reveal(now, size, scale);
+    }
+
+    /// Shows talking's rows, the keyboard at its language.
+    pub fn show_voice(&mut self, now: &Now, size: (usize, usize), scale: f64) {
+        self.keys = None;
+        self.go_to(Row::Language, now);
+        if self.focus.is_none() {
+            self.go_to(Row::Voice, now);
+        }
+        self.reveal(now, size, scale);
+    }
+
+    /// What is searched for, if anything.
+    fn query(&self) -> Option<&str> {
+        let query = self.query.value.trim();
+        (!query.is_empty()).then_some(query)
+    }
+
+    /// The rows that answer the search, the best first.
+    fn results(&self, settings: &Settings) -> Vec<Row> {
+        let Some(query) = self.query() else { return Vec::new() };
+        let mut found: Vec<(u8, usize, Row)> = every_row().enumerate().map(|(at, row)| (row.rank(query, settings), at, row)).filter(|(rank, ..)| *rank > 0).collect();
+        found.sort_by_key(|(rank, at, _)| (std::cmp::Reverse(*rank), *at));
+        found.into_iter().map(|(.., row)| row).collect()
     }
 
     /// Says why a setting could not be written. A field left for it has
@@ -736,10 +1198,12 @@ impl SettingsScreen {
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
             Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
+            Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
             Part::Return => [(false, "adds"), (true, "waits")]
                 .into_iter()
                 .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
                 .collect(),
+            Part::After => AFTER.into_iter().map(|days| (after_words(days), days == settings.rings.done_after, "done-after", days.map_or("off".into(), |days| days.to_string()))).collect(),
             Part::Language => {
                 use crate::app::voice::{KEYBOARD, known};
                 let held = &settings.voice.language;
@@ -783,7 +1247,8 @@ impl SettingsScreen {
             Part::Dark => look(now.settings) != Look::Light,
             // Talking off, its choices wait.
             Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words => now.settings.voice.on,
-            Part::Browser => !BROWSER.is_empty(),
+            // Sounds off, what a sound is waits.
+            Part::Way(_, 0) | Part::SoundFile | Part::Play | Part::Quieter | Part::Louder => now.settings.sounds,
             _ => true,
         }
     }
@@ -798,23 +1263,33 @@ impl SettingsScreen {
             Part::Option => option_label(settings.option).into(),
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
+            Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Steps => settings.steps.name().into(),
-            Part::Return => return_label(settings.return_waits).into(),
+            Part::Writer => writer_label(&settings.writer),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
-            Part::Writer => writer_label(&settings.writer),
-            Part::Shortcuts => "Open Shortcuts".into(),
-            Part::Notifications => "Choose…".into(),
-            Part::Browser => "Open Profiles".into(),
-            Part::Projects => "Open Projects".into(),
+            Part::Computers => "Open Computers".into(),
+            Part::CheckUpdates => "Check for Updates".into(),
+            Part::File => "Open".into(),
+            Part::Licences => "Show".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
+            Part::Section(section) => section.title().into(),
+            Part::Return => return_label(settings.return_waits).into(),
+            Part::Shortcuts => "Open Shortcuts".into(),
+            Part::Browser => "Open Profiles".into(),
+            Part::Projects => "Open Projects".into(),
+            Part::Play => "Play".into(),
+            Part::SoundFile => visible(&settings.rings.sound_file),
+            Part::Quiet => quiet_words(settings.rings.quiet),
+            Part::Quieter | Part::Louder => format!("{}%", settings.rings.volume),
+            Part::After => after_words(settings.rings.done_after),
             Part::Language => language_label(&settings.voice.language),
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
             Part::Words => visible(&settings.voice.words),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::GoOn | Part::Close | Part::File | Part::Voice | Part::Sends => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -844,83 +1319,161 @@ impl SettingsScreen {
         }
     }
 
+    /// The groups shown: the section's, or the rows a search finds under
+    /// the titles of their sections.
+    fn shown(&self, settings: &Settings) -> Vec<(&'static str, Vec<Row>)> {
+        if self.query().is_none() {
+            return self.section.groups().iter().map(|(title, rows)| (*title, rows.to_vec())).collect();
+        }
+        let mut groups: Vec<(&'static str, Vec<Row>)> = Vec::new();
+        for row in self.results(settings) {
+            let title = Section::of(row).title();
+            match groups.iter_mut().find(|(of, _)| *of == title) {
+                Some((_, rows)) => rows.push(row),
+                None => groups.push((title, vec![row])),
+            }
+        }
+        groups
+    }
+
     fn form(&self, now: &Now, size: (usize, usize), scale: f64) -> Form {
         let px = |n: f64| (n * scale).round() as i32;
         let wide = |style: Style, text: &str| (style.wide(text) * scale).ceil() as i32;
-        let width = picker::place(size, scale, px(100.)).width;
-        let pad = px(if width < px(400.) { 14. } else { 22. });
-        let inner = (width - 2 * pad).max(0);
-        let right = pad + inner;
-        let wrap = |texts: Vec<String>| -> Vec<String> {
-            let room = f64::from(inner) / scale;
-            texts.iter().flat_map(|text| multiline::display_lines(text, room).into_iter().map(|range| text[range].trim_end().to_owned()).collect::<Vec<_>>()).collect()
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        let margin = px(if w < px(700.) || h < px(500.) { 8. } else { 24. });
+        let width = (w - 2 * margin).min(px(1000.)).max(0);
+        let height = (h - 2 * margin).min(px(720.)).max(0);
+        let card = Rect { x: (w - width) / 2, y: (h - height) / 2, width, height };
+        let narrow = width < px(660.);
+        let nav = Rect { width: px(if narrow { NAV_NARROW } else { NAV }), ..card };
+        let line = px(1.).max(1);
+        let crumb = Rect { x: nav.x + nav.width + line, y: card.y, width: card.width - nav.width - line, height: px(CRUMB) };
+        let esc = the::caps_wide(&["Esc"], Cap::Small, scale);
+        let close = Rect { x: crumb.x + crumb.width - px(18.) - esc - px(4.), y: crumb.y + px(10.), width: esc + px(8.), height: px(26.) };
+        // In a narrow window the search takes the crumb's place.
+        let search = if narrow {
+            Rect { x: crumb.x + px(12.), y: crumb.y + px(8.), width: close.x - crumb.x - px(24.), height: px(30.) }
+        } else {
+            Rect { x: nav.x + px(12.), y: nav.y + px(12.), width: nav.width - px(24.), height: px(30.) }
         };
-        // From the card's top, before it scrolls.
-        let mut y = px(TOP);
-        // How much of it the red sentences take.
-        let mut said = 0;
-        let (mut heads, mut rows) = (Vec::new(), Vec::new());
-        let hears = crate::app::voice::known().possible;
-        for &(name, group) in GROUPS.iter().chain(BROWSER) {
-            if name == VOICE && !hears {
-                continue;
+        let (mut sections, mut captions) = (Vec::new(), Vec::new());
+        let mut y = if narrow { nav.y + px(12.) } else { search.y + search.height + px(10.) };
+        // In a short window the list of icons closes up to stay on the page.
+        let listed = listed();
+        let step = if narrow { ((nav.y + nav.height - y - px(32.)) / listed.len().max(1) as i32).clamp(px(20.), px(28.)) } else { px(28.) };
+        let mut under = None;
+        for (section, caption) in listed {
+            if caption != under {
+                if let Some(caption) = caption {
+                    if narrow {
+                        y += (step - px(18.)).max(px(2.));
+                    } else {
+                        captions.push((caption, Rect { x: nav.x + px(20.), y: y + px(8.), width: nav.width - px(40.), height: px(20.) }));
+                        y += px(28.);
+                    }
+                }
+                under = caption;
             }
-            y += px(16.);
-            heads.push((name, Rect { x: pad, y, width: inner, height: px(16.) }));
-            y += px(20.);
-            for &row in group {
-                let room = (inner - wide(Style::Title, row.label()) - px(12.)).max(px(40.));
+            sections.push((section, Rect { x: nav.x + px(8.), y, width: nav.width - px(16.), height: step }));
+            y += step;
+        }
+        let view = Rect { x: crumb.x, y: crumb.y + crumb.height + line, width: crumb.width, height: (card.y + card.height - crumb.y - crumb.height - line).max(0) };
+        let column = (view.width - px(44.)).min(px(COLUMN)).max(0);
+        let cx = view.x + (view.width - column) / 2;
+        let (pad, right) = (px(14.), cx + column - px(14.));
+        let inner = (column - 2 * pad).max(0);
+        let wrap = |texts: Vec<String>, room: i32| -> Vec<String> {
+            let room = f64::from(room.max(px(40.))) / scale;
+            texts.iter().flat_map(|text| wrapped(text, room)).collect()
+        };
+        // From the top of what scrolls, before it scrolls.
+        let mut y = px(22.);
+        let (mut heads, mut groups, mut rows, mut columns) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let shown = self.shown(now.settings);
+        // What rings: a cell a way, at the rows' right, named over the group.
+        let cell = px(CELL);
+        let cells = |at: u8| (0..WAYS.len()).map(move |way| (Part::Way(at, way as u8), Rect { x: right - (WAYS.len() - way) as i32 * cell, y: -px(CONTROL) / 2, width: cell, height: px(CONTROL) }));
+        for (title, group) in &shown {
+            heads.push((*title, Rect { x: cx + px(2.), y, width: column, height: px(20.) }));
+            if group.iter().any(|row| matches!(row, Row::Ring(_))) {
+                columns.extend(cells(0).zip(WAYS).map(|((_, r), (_, name))| (name, Rect { y, height: px(20.), ..r })));
+            }
+            y += px(28.);
+            let top = y;
+            for (i, &row) in group.iter().enumerate() {
+                let room = (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.));
                 // Laid out on a middle at 0 first: the row's height follows
                 // from how many lines its words take beside its controls.
                 let at = |end: i32, width: i32, height: f64| Rect { x: end - width, y: -px(height) / 2, width, height: px(height) };
-                let pop = |part: Part| (part, at(right, (wide(Style::Tab, &Self::shows(part, now)) + px(37.)).min(room), CONTROL));
-                let (mut controls, mut value) = (Vec::new(), None);
+                let button = |part: Part| (part, at(right, the::button_wide(&self.button(part, now), false, scale), CONTROL));
+                let pop = |part: Part| (part, at(right, the::select_wide(&Self::shows(part, now), scale).max(px(120.)).min(room), CONTROL));
+                let (mut controls, mut value, mut track) = (Vec::new(), None, None);
                 match row {
                     Row::Theme => {
-                        let looks = [(Look::Auto, "Auto"), (Look::Light, "Light"), (Look::Dark, "Dark")];
-                        let mut x = right - px(2.) - looks.iter().map(|(_, word)| wide(Style::Tab, word) + px(28.)).sum::<i32>();
-                        for (look, word) in looks {
-                            let width = wide(Style::Tab, word) + px(28.);
-                            controls.push((Part::Look(look), Rect { x, y: -px(12.), width, height: px(24.) }));
-                            x += width;
-                        }
+                        let (whole, each) = the::segments(&["Auto", "Light", "Dark"], right, 0, scale);
+                        controls.extend([Look::Auto, Look::Light, Look::Dark].into_iter().map(Part::Look).zip(each));
+                        track = Some(whole);
                     }
                     Row::Size => {
-                        let larger = at(right, px(CONTROL), CONTROL);
-                        let number = at(larger.x - px(2.), px(44.), CONTROL);
-                        controls.extend([(Part::Smaller, at(number.x - px(2.), px(CONTROL), CONTROL)), (Part::Larger, larger)]);
+                        let (less, number, more) = the::stepper_at(right, 0, scale);
+                        controls.extend([(Part::Smaller, less), (Part::Larger, more)]);
                         value = Some(number);
                     }
-                    Row::Command => controls.push((Part::Command, at(right, px(FIELD).min(room), CONTROL))),
-                    Row::Folder => controls.push((Part::Folder, at(right, px(FIELD).min(room), CONTROL))),
-                    Row::Bar => controls.push((Part::Bar, at(right, px(34.), 20.))),
-                    Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
-                    Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
-                    Row::PullWatch => controls.push((Part::PullWatch, at(right, px(34.), 20.))),
-                    Row::GoOn => controls.push((Part::GoOn, at(right, px(34.), 20.))),
-                    Row::Voice => controls.push((Part::Voice, at(right, px(34.), 20.))),
-                    Row::Sends => controls.push((Part::Sends, at(right, px(34.), 20.))),
-                    Row::Words => controls.push((Part::Words, at(right, px(FIELD).min(room), CONTROL))),
+                    Row::Volume => {
+                        // Wide enough for 100%.
+                        let (less, number, more) = the::stepper_at(right, 0, scale);
+                        let more_room = px(14.);
+                        controls.extend([(Part::Quieter, Rect { x: less.x - more_room, ..less }), (Part::Louder, more)]);
+                        value = Some(Rect { x: number.x - more_room, width: number.width + more_room, ..number });
+                    }
+                    Row::Bar => controls.push((Part::Bar, the::switch_at(right, 0, scale))),
+                    Row::Sounds => controls.push((Part::Sounds, the::switch_at(right, 0, scale))),
+                    Row::Awake => controls.push((Part::Awake, the::switch_at(right, 0, scale))),
+                    Row::PullWatch => controls.push((Part::PullWatch, the::switch_at(right, 0, scale))),
+                    Row::GoOn => controls.push((Part::GoOn, the::switch_at(right, 0, scale))),
+                    Row::Ghostty => controls.push((Part::Ghostty, the::switch_at(right, 0, scale))),
+                    Row::Merged => controls.push((Part::Merged, the::switch_at(right, 0, scale))),
+                    Row::Voice => controls.push((Part::Voice, the::switch_at(right, 0, scale))),
+                    Row::Sends => controls.push((Part::Sends, the::switch_at(right, 0, scale))),
+                    Row::Ring(at) => controls.extend(cells(at)),
+                    Row::Shortcuts => controls.push(button(Part::Shortcuts)),
+                    Row::Browser => controls.push(button(Part::Browser)),
+                    Row::Projects => controls.push(button(Part::Projects)),
+                    Row::Return => controls.push(pop(Part::Return)),
                     Row::Language => controls.push(pop(Part::Language)),
                     Row::TalkKey => controls.push(pop(Part::TalkKey)),
                     Row::Silence => controls.push(pop(Part::Silence)),
-                    Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
-                    Row::Shortcuts => controls.push((Part::Shortcuts, at(right, wide(Style::Tab, "Open Shortcuts") + px(24.), CONTROL))),
-                    Row::Notifications => controls.push((Part::Notifications, at(right, wide(Style::Tab, "Choose…") + px(24.), CONTROL))),
-                    Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
-                    Row::Browser => controls.push((Part::Browser, at(right, wide(Style::Tab, "Open Profiles") + px(24.), CONTROL))),
-                    Row::Projects => controls.push((Part::Projects, at(right, wide(Style::Tab, "Open Projects") + px(24.), CONTROL))),
+                    Row::After => controls.push(pop(Part::After)),
+                    Row::SoundFile => {
+                        let play = button(Part::Play);
+                        let end = play.1.x - px(8.);
+                        controls.push((Part::SoundFile, at(end, px(240.).min(room - play.1.width - px(8.)).max(px(120.)), CONTROL)));
+                        controls.push(play);
+                    }
+                    Row::Quiet => controls.push((Part::Quiet, at(right, px(150.).min(room), CONTROL))),
+                    Row::Words => controls.push((Part::Words, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL))),
+                    Row::Profiles => controls.push(button(Part::Profiles)),
+                    Row::Skill => controls.push(button(Part::Agents)),
+                    Row::Computers => controls.push(button(Part::Computers)),
+                    Row::Version => controls.push(button(Part::CheckUpdates)),
+                    Row::File => controls.push(button(Part::File)),
+                    Row::Licences => controls.push(button(Part::Licences)),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
                     Row::Font => controls.push(pop(Part::Font)),
                     Row::Option => controls.push(pop(Part::Option)),
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
+                    Row::ChatWidth => controls.push(pop(Part::ChatWidth)),
                     Row::Steps => controls.push(pop(Part::Steps)),
                     Row::Writer => controls.push(pop(Part::Writer)),
-                    Row::Return => controls.push(pop(Part::Return)),
+                    Row::Command | Row::Folder => {
+                        let part = if row == Row::Command { Part::Command } else { Part::Folder };
+                        controls.push((part, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL)));
+                    }
                 }
-                let mut first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
+                let x = cx + pad;
+                let mut first = controls.iter().map(|(_, r)| r.x).chain(track.map(|r| r.x)).min().unwrap_or(right);
                 let mut state = None;
                 if row == Row::Skill
                     && let (Some((words, _)), _) = skill_says(self.skill.as_ref())
@@ -930,60 +1483,72 @@ impl SettingsScreen {
                     first = r.x;
                     state = Some(r);
                 }
-                let room = f64::from(first - pad - px(16.)).max(40. * scale) / scale;
-                let words = row.line(now.settings).map(|line| wrapped(&line, room)).unwrap_or_default();
-                let tall = if words.is_empty() { px(ROW) } else { px(AIR + TITLE + AIR) + px(QUIET) * words.len() as i32 };
+                let words = row.line(now.settings).map(|line| wrap(vec![line], first - x - px(16.))).unwrap_or_default();
+                let lines_high = px(QUIET) * words.len() as i32;
+                let tall = if words.is_empty() {
+                    px(ROW)
+                } else {
+                    (px(AIR + TITLE + AIR) + lines_high).max(px(ROW))
+                };
                 let mid = y + tall / 2;
                 for (_, r) in &mut controls {
                     r.y += mid;
                 }
                 value = value.map(|r| Rect { y: r.y + mid, ..r });
+                track = track.map(|r| Rect { y: r.y + mid, ..r });
                 let state = state.map(|r| Rect { y: r.y + mid, ..r });
-                let width = first - pad - px(12.);
-                let label = if words.is_empty() { Rect { x: pad, y, width, height: px(ROW) } } else { Rect { x: pad, y: y + px(AIR), width, height: px(TITLE) } };
-                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: first - pad - px(16.), height: px(QUIET) })).collect();
-                let said_lines = wrap(self.says(Some(row)));
-                let says: Vec<_> = said_lines.into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + tall - px(4.) + px(LINE) * i as i32, width: inner, height: px(LINE) })).collect();
-                let high = tall + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(2.) };
-                said += high - tall;
-                let rule = Rect { x: pad, y: y + high - px(1.), width: inner, height: px(1.) };
-                rows.push(Laid { row, label, lines, state, controls, value, says, rule });
+                let label_w = first - x - px(12.);
+                let label = if words.is_empty() { Rect { x, y, width: label_w, height: tall } } else { Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) } };
+                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: first - x - px(16.), height: px(QUIET) })).collect();
+                let says: Vec<_> = wrap(self.says(Some(row)), inner).into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + tall - px(6.) + px(LINE) * i as i32, width: inner, height: px(LINE) })).collect();
+                let high = tall + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(4.) };
+                let rule = (i > 0).then_some(Rect { x: cx, y, width: column, height: line });
+                rows.push(Laid { row, whole: Rect { x: cx, y, width: column, height: high }, label, lines, state, controls, value, track, says, rule });
                 y += high;
             }
+            groups.push(Rect { x: cx, y: top, width: column, height: y - top });
+            y += px(22.);
         }
-        let end: Vec<_> = wrap(self.says(None)).into_iter().enumerate().map(|(i, text)| (text, Rect { x: pad, y: y + px(8. + LINE * i as f64), width: inner, height: px(LINE) })).collect();
+        let none = (self.query().is_some() && shown.is_empty()).then(|| {
+            let r = Rect { x: cx, y: px(22.), width: column, height: px(20.) };
+            y = r.y + r.height + px(22.);
+            r
+        });
+        let end: Vec<_> = wrap(self.says(None), column).into_iter().enumerate().map(|(i, text)| (text, Rect { x: cx, y: y + px(LINE) * i as i32, width: column, height: px(LINE) })).collect();
         if !end.is_empty() {
-            y += px(8.) + px(LINE) * end.len() as i32;
-            said += px(8.) + px(LINE) * end.len() as i32;
+            y += px(LINE) * end.len() as i32 + px(16.);
         }
-        let file = Rect { x: pad, y: y + px(10.), width: wide(Style::Message, "Open the settings file") + px(2.), height: px(18.) };
-        let natural = file.y + file.height + px(14.);
-        // Where it would be without what is said in red: it reaches down for
-        // that, so that the rows stay where they are as it comes and goes.
-        let calm = picker::place(size, scale, natural - said);
-        let card = Rect { height: natural.min(size.1 as i32 - calm.y - px(8.)).max(calm.height), ..calm };
-        let most = (natural - card.height).max(0);
+        let natural = y;
+        let most = (natural - view.height).max(0);
         let scrolled = px(self.top).clamp(0, most);
-        let place = |r: Rect| Rect { x: card.x + r.x, y: card.y + r.y - scrolled, ..r };
+        let place = |r: Rect| Rect { y: view.y + r.y - scrolled, ..r };
         for laid in &mut rows {
+            laid.whole = place(laid.whole);
             laid.label = place(laid.label);
-            laid.rule = place(laid.rule);
+            laid.rule = laid.rule.map(place);
             laid.state = laid.state.map(place);
             laid.lines.iter_mut().for_each(|(_, r)| *r = place(*r));
             laid.value = laid.value.map(place);
+            laid.track = laid.track.map(place);
             laid.controls.iter_mut().for_each(|(_, r)| *r = place(*r));
             laid.says.iter_mut().for_each(|(_, r)| *r = place(*r));
         }
-        let close = Rect { x: card.x + right - px(40.), y: card.y + px(18.), width: px(40.), height: px(24.) };
         Form {
             card,
-            title: Rect { x: card.x + pad, y: card.y + px(18.), width: inner - px(48.), height: px(24.) },
+            nav,
+            narrow,
+            search,
+            sections,
+            captions,
+            crumb,
             close,
-            view: Rect { x: card.x, y: card.y + px(TOP), width: card.width, height: card.height - px(TOP) },
+            view,
             heads: heads.into_iter().map(|(name, r)| (name, place(r))).collect(),
+            groups: groups.into_iter().map(place).collect(),
             rows,
             end: end.into_iter().map(|(text, r)| (text, place(r))).collect(),
-            file: place(file),
+            none: none.map(place),
+            columns: columns.into_iter().map(|(name, r)| (name, place(r))).collect(),
             scrolled,
             most,
         }
@@ -997,45 +1562,58 @@ impl SettingsScreen {
         form.controls().find(|(part, r)| r.contains(x, y) && Self::usable(*part, now)).map(|(part, _)| part)
     }
 
-    /// The controls Tab goes through, in their order.
-    fn stops(now: &Now) -> Vec<Part> {
-        let order = [
-            Part::Look(look(now.settings)),
-            Part::Light,
-            Part::Dark,
-            Part::Font,
-            Part::Smaller,
-            Part::Larger,
-            Part::Bar,
-            Part::Command,
-            Part::Folder,
-            Part::Option,
-            Part::Sounds,
-            Part::Awake,
-            Part::Updates,
-            Part::OpenAs,
-            Part::Steps,
-            Part::Return,
-            Part::GoOn,
-            Part::Shortcuts,
-            Part::Notifications,
-            Part::Profiles,
-            Part::Writer,
-            Part::PullWatch,
-            Part::Agents,
-            Part::Projects,
-            Part::Voice,
-            Part::Language,
-            Part::TalkKey,
-            Part::Sends,
-            Part::Silence,
-            Part::Words,
-            Part::Browser,
-            Part::File,
-        ];
-        let hears = crate::app::voice::known().possible;
-        let voice = |part: &Part| matches!(part, Part::Voice | Part::Language | Part::TalkKey | Part::Sends | Part::Silence | Part::Words);
-        order.into_iter().filter(|part| Self::usable(*part, now) && (hears || !voice(part))).collect()
+    /// The controls Tab goes through, in their order: the search, the
+    /// section shown, then the controls of its rows.
+    fn stops(&self, now: &Now) -> Vec<Part> {
+        let mut order = vec![Part::Search, Part::Section(self.section)];
+        for (_, rows) in self.shown(now.settings) {
+            for row in rows {
+                order.extend(match row {
+                    Row::Theme => vec![Part::Look(look(now.settings))],
+                    Row::Light => vec![Part::Light],
+                    Row::Dark => vec![Part::Dark],
+                    Row::Font => vec![Part::Font],
+                    Row::Size => vec![Part::Smaller, Part::Larger],
+                    Row::Bar => vec![Part::Bar],
+                    Row::Command => vec![Part::Command],
+                    Row::Folder => vec![Part::Folder],
+                    Row::Option => vec![Part::Option],
+                    Row::Sounds => vec![Part::Sounds],
+                    Row::Awake => vec![Part::Awake],
+                    Row::Updates => vec![Part::Updates],
+                    Row::OpenAs => vec![Part::OpenAs],
+                    Row::ChatWidth => vec![Part::ChatWidth],
+                    Row::Steps => vec![Part::Steps],
+                    Row::Return => vec![Part::Return],
+                    Row::GoOn => vec![Part::GoOn],
+                    Row::Shortcuts => vec![Part::Shortcuts],
+                    Row::Ghostty => vec![Part::Ghostty],
+                    Row::Ring(at) => (0..WAYS.len() as u8).map(|way| Part::Way(at, way)).collect(),
+                    Row::SoundFile => vec![Part::SoundFile, Part::Play],
+                    Row::Volume => vec![Part::Quieter, Part::Louder],
+                    Row::Quiet => vec![Part::Quiet],
+                    Row::Merged => vec![Part::Merged],
+                    Row::After => vec![Part::After],
+                    Row::Voice => vec![Part::Voice],
+                    Row::Language => vec![Part::Language],
+                    Row::TalkKey => vec![Part::TalkKey],
+                    Row::Sends => vec![Part::Sends],
+                    Row::Silence => vec![Part::Silence],
+                    Row::Words => vec![Part::Words],
+                    Row::Browser => vec![Part::Browser],
+                    Row::Projects => vec![Part::Projects],
+                    Row::Writer => vec![Part::Writer],
+                    Row::PullWatch => vec![Part::PullWatch],
+                    Row::Profiles => vec![Part::Profiles],
+                    Row::Skill => vec![Part::Agents],
+                    Row::Computers => vec![Part::Computers],
+                    Row::Version => vec![Part::CheckUpdates],
+                    Row::File => vec![Part::File],
+                    Row::Licences => vec![Part::Licences],
+                });
+            }
+        }
+        order.into_iter().filter(|part| Self::usable(*part, now)).collect()
     }
 
     /// The text of a field, inside it.
@@ -1047,26 +1625,16 @@ impl SettingsScreen {
     /// Scrolls the control with the keyboard into sight.
     fn reveal(&mut self, now: &Now, size: (usize, usize), scale: f64) {
         let form = self.form(now, size, scale);
-        let Some(r) = self.focus.and_then(|part| form.rect(part)) else { return };
-        let (top, bottom) = (form.view.y + (8. * scale) as i32, form.view.y + form.view.height - (12. * scale) as i32);
+        let Some(r) = self.focus.filter(|part| !matches!(part, Part::Search | Part::Section(_))).and_then(|part| form.rect(part)) else { return };
+        let (top, bottom) = (form.view.y + (12. * scale) as i32, form.view.y + form.view.height - (12. * scale) as i32);
         let by = if r.y < top { r.y - top } else if r.y + r.height > bottom { r.y + r.height - bottom } else { 0 };
         self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
     }
 
-    /// Shows talking's rows, the keyboard at its language.
-    pub fn show_voice(&mut self, now: &Now, size: (usize, usize), scale: f64) {
-        self.focus = Some(Part::Language);
-        self.reveal(now, size, scale);
-    }
-
     /// Opens a field to be typed in, all it says selected.
     fn open(&mut self, part: Part, now: &Now) {
-        let value = match part {
-            Part::Command => &now.settings.command,
-            Part::Words => &now.settings.voice.words,
-            _ => &now.settings.folder,
-        };
-        self.typing = Some((part, TextField::new(value.clone(), true)));
+        let value = Self::held(part, now);
+        self.typing = Some((part, TextField::new(value, true)));
         self.focus = Some(part);
         self.told = None;
     }
@@ -1077,13 +1645,15 @@ impl SettingsScreen {
     /// lets it go.
     fn keep(&mut self, now: &Now, leave: Leave) -> Result<Option<(&'static str, String)>, ()> {
         let Some((part, field)) = &self.typing else { return Ok(None) };
-        let (name, held) = match part {
-            Part::Command => ("command", &now.settings.command),
-            Part::Words => ("voice-words", &now.settings.voice.words),
-            _ => ("folder", &now.settings.folder),
-        };
+        let (name, held) = (part.field_name(), &Self::held(*part, now));
         let text = field.value.clone();
-        let kept = if text == *held { Ok(held.clone()) } else { settings::typed(name, &text) };
+        let kept = match *part {
+            _ if text == *held => Ok(held.clone()),
+            // No quiet hours are written as off.
+            Part::Quiet if text.trim().is_empty() => Ok("off".to_owned()),
+            Part::Quiet => settings::typed(name, &text).map_err(|_| "type from and to, such as 22:00-08:00, or leave it empty".to_owned()),
+            _ => settings::typed(name, &text),
+        };
         match kept {
             Err(why) if leave == Leave::Stay || self.told.as_ref() != Some(&text) => {
                 self.refused = Some((Row::of(*part), capitalized(&why)));
@@ -1104,10 +1674,32 @@ impl SettingsScreen {
         }
     }
 
+    /// What a field's setting says now, as it is typed.
+    fn held(part: Part, now: &Now) -> String {
+        let settings = now.settings;
+        match part {
+            Part::Command => settings.command.clone(),
+            Part::Words => settings.voice.words.clone(),
+            Part::SoundFile => settings.rings.sound_file.clone(),
+            Part::Quiet => quiet_words(settings.rings.quiet),
+            _ => settings.folder.clone(),
+        }
+    }
+
     /// What closing the card keeps: a field's value to write. While it
     /// cannot be kept, the card stays the first time and says why.
     pub fn closing(&mut self, now: &Now) -> Result<Option<(&'static str, String)>, ()> {
         self.keep(now, Leave::Go)
+    }
+
+    /// Goes to a row a search found: its section, the search let go, the
+    /// keys on its first control and the row lit.
+    fn go_to(&mut self, row: Row, now: &Now) {
+        self.show_section(Section::of(row));
+        self.query = TextField::new(String::new(), false);
+        self.hit = 0;
+        self.found = Some(row);
+        self.focus = self.stops(now).into_iter().find(|part| Row::of(*part) == Some(row));
     }
 
     /// What a press on a control does.
@@ -1116,8 +1708,18 @@ impl SettingsScreen {
         let write = |name: &'static str, value: String| Answer { writes: vec![(name, value)], then: Outcome::Stay };
         match part {
             Part::Close => Outcome::Close.into(),
+            Part::Search => {
+                self.focus = Some(Part::Search);
+                Answer::default()
+            }
+            Part::Section(section) => {
+                self.show_section(section);
+                self.query = TextField::new(String::new(), false);
+                self.found = None;
+                Answer::default()
+            }
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence => match form.rect(part) {
+            menu if menu.menu() => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -1125,7 +1727,9 @@ impl SettingsScreen {
                 let by = if part == Part::Larger { 1. } else { -1. };
                 write("font-size", (settings.font_size + by).clamp(6., 72.).to_string())
             }
-            Part::Command | Part::Folder | Part::Words => {
+            Part::Quieter => write("sound-volume", settings.rings.volume.saturating_sub(10).to_string()),
+            Part::Louder => write("sound-volume", settings.rings.volume.saturating_add(10).min(100).to_string()),
+            field if field.field() => {
                 if self.typing.as_ref().is_none_or(|(open, _)| *open != part) {
                     self.open(part, now);
                 }
@@ -1136,15 +1740,27 @@ impl SettingsScreen {
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             Part::GoOn => write("go-on-at-reset", if settings.go_on { "off" } else { "on" }.into()),
+            Part::Ghostty => write("ghostty-keys", if settings.ghostty_keys { "off" } else { "on" }.into()),
+            Part::Merged => write("done-when-merged", if settings.rings.done_when_merged { "off" } else { "on" }.into()),
             Part::Voice => write("voice", if settings.voice.on { "off" } else { "on" }.into()),
             Part::Sends => write("voice-sends", if settings.voice.sends { "off" } else { "on" }.into()),
-            Part::Agents => Outcome::Agents.into(),
-            Part::Profiles => Outcome::Profiles.into(),
+            Part::Way(at, way) => {
+                let (Some((kind, _)), Some((way, _))) = (RINGS.get(usize::from(at)), WAYS.get(usize::from(way))) else { return Answer::default() };
+                let ways = settings.rings.ways(*kind);
+                write(ring_name(*kind), ways.with(*way, !ways.has(*way)).words())
+            }
             Part::Shortcuts => Outcome::Shortcuts.into(),
-            Part::Notifications => Outcome::Notifications.into(),
             Part::Browser => Outcome::Browser.into(),
             Part::Projects => Outcome::Projects.into(),
+            Part::Play => Outcome::Play.into(),
+            Part::Agents => Outcome::Agents.into(),
+            Part::Profiles => Outcome::Profiles.into(),
             Part::File => Outcome::File.into(),
+            Part::Computers => Outcome::Computers.into(),
+            Part::CheckUpdates => Outcome::CheckUpdates.into(),
+            Part::Licences => Outcome::Licences.into(),
+            // Every menu and field is told above.
+            _ => Answer::default(),
         }
     }
 
@@ -1159,24 +1775,36 @@ impl SettingsScreen {
                     if field.insert(text, matches!(event, Event::Paste(_))) {
                         (self.refused, self.told) = (None, None);
                     }
+                } else if self.searching() {
+                    self.query.clear_composing();
+                    if self.query.insert(text, matches!(event, Event::Paste(_))) {
+                        (self.hit, self.top, self.found) = (0, 0., None);
+                    }
+                } else if text == "/" {
+                    self.find();
                 }
                 Answer::default()
             }
             Event::Marked { text, selected } => {
-                if let Some((_, field)) = &mut self.typing {
+                let field = match &mut self.typing {
+                    Some((_, field)) => Some(field),
+                    None if self.focus == Some(Part::Search) => Some(&mut self.query),
+                    None => None,
+                };
+                if let Some(field) = field {
                     field.composing.clone_from(text);
                     field.composing_cursor = *selected;
                 }
                 Answer::default()
             }
-            Event::Scroll(scroll) if form.card.contains(scroll.x, scroll.y) => {
+            Event::Scroll(scroll) if form.view.contains(scroll.x, scroll.y) => {
                 let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
                 self.top = (self.top - by).clamp(0., f64::from(form.most) / scale);
                 self.hover = None;
                 Answer::default()
             }
             Event::Left => {
-                (self.hover, self.held) = (None, None);
+                (self.hover, self.held, self.over_rows) = (None, None, false);
                 Answer::default()
             }
             Event::Mouse(mouse) => self.mouse(mouse, &form, now, scale),
@@ -1195,11 +1823,13 @@ impl SettingsScreen {
             MouseKind::Moved => {
                 window::set_pointer(Self::pointer_for(part));
                 self.hover = part;
+                self.over_rows = form.view.contains(mouse.x, mouse.y);
             }
             MouseKind::Down if mouse.button == 0 => {
                 if !form.card.contains(mouse.x, mouse.y) {
                     return Outcome::Close.into();
                 }
+                self.found = None;
                 // A new click: what was said of the last change is said no
                 // more, unless this one comes to the same.
                 if self.typing.is_none() {
@@ -1209,21 +1839,27 @@ impl SettingsScreen {
                     && r.contains(mouse.x, mouse.y)
                 {
                     let shift = mouse.modifiers & modifiers::SHIFT != 0;
-                    text.locate_in(Style::Entry, mouse.x, Self::text_rect(r, scale), scale, shift, mouse.clicks);
+                    text.locate_in(Style::Quiet, mouse.x, Self::text_rect(r, scale), scale, shift, mouse.clicks);
                     text.dragging = true;
                     return Answer::default();
                 }
                 // Elsewhere, a field typed in keeps what it says.
                 let Ok(kept) = self.keep(now, Leave::Go) else { return Answer::default() };
                 let mut answer = Answer { writes: kept.into_iter().collect(), then: Outcome::Stay };
-                // A click shows no ring: that is for the keyboard.
+                // A click shows no ring: that is for the keyboard; but the
+                // search, clicked, has the keys.
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence)) => {
-                        answer.then = self.press(menu, form, now).then;
+                    Some(menu) if menu.menu() => answer.then = self.press(menu, form, now).then,
+                    Some(field) if field.field() => self.open(field, now),
+                    Some(Part::Search) => {
+                        self.focus = Some(Part::Search);
+                        let shift = mouse.modifiers & modifiers::SHIFT != 0;
+                        self.query.locate_in(Style::Quiet, mouse.x, Self::search_text(form.search, scale), scale, shift, mouse.clicks);
+                        self.query.dragging = true;
                     }
-                    Some(field @ (Part::Command | Part::Folder | Part::Words)) => self.open(field, now),
+                    Some(section @ Part::Section(_)) => answer.then = self.press(section, form, now).then,
                     _ => self.held = part.and_then(|part| Some((part, form.rect(part)?))),
                 }
                 return answer;
@@ -1232,13 +1868,16 @@ impl SettingsScreen {
                 if let (Some(r), Some((_, text))) = (field, &mut self.typing)
                     && text.dragging
                 {
-                    text.locate_in(Style::Entry, mouse.x, Self::text_rect(r, scale), scale, true, 1);
+                    text.locate_in(Style::Quiet, mouse.x, Self::text_rect(r, scale), scale, true, 1);
+                } else if self.query.dragging {
+                    self.query.locate_in(Style::Quiet, mouse.x, Self::search_text(form.search, scale), scale, true, 1);
                 }
             }
             MouseKind::Up if mouse.button == 0 => {
                 if let Some((_, text)) = &mut self.typing {
                     text.dragging = false;
                 }
+                self.query.dragging = false;
                 if let Some((held, _)) = self.held.take().filter(|(_, at)| at.contains(mouse.x, mouse.y)) {
                     return self.press(held, form, now);
                 }
@@ -1248,11 +1887,28 @@ impl SettingsScreen {
         Answer::default()
     }
 
+    /// Where what is searched for is written in its field.
+    fn search_text(field: Rect, scale: f64) -> Rect {
+        let px = |n: f64| (n * scale).round() as i32;
+        Rect { x: field.x + px(30.), width: field.width - px(30. + 8.), ..field }
+    }
+
     fn pointer_for(part: Option<Part>) -> Pointer {
         match part {
-            Some(Part::Command | Part::Folder | Part::Words) => Pointer::Text,
+            Some(Part::Search) => Pointer::Text,
+            Some(field) if field.field() => Pointer::Text,
             Some(_) => Pointer::Link,
             None => Pointer::Arrow,
+        }
+    }
+
+    /// What a section's icon says, where the sections show their icons
+    /// alone.
+    pub fn tip(&self, now: &Now, size: (usize, usize), scale: f64, x: f64, y: f64) -> Option<&'static str> {
+        let form = self.form(now, size, scale);
+        match Self::at(&form, now, x, y) {
+            Some(Part::Section(section)) if form.narrow => Some(section.title()),
+            _ => None,
         }
     }
 
@@ -1294,18 +1950,68 @@ impl SettingsScreen {
             }
             return Answer { writes: kept.into_iter().collect(), then: Outcome::Stay };
         }
+        if self.searching() {
+            if key.composing {
+                self.query.edit_key(view, key);
+                return Answer::default();
+            }
+            let found = self.results(now.settings);
+            match key.code {
+                // Escape lets go of what is searched for, then closes.
+                0x35 if key.repeat => return Answer::default(),
+                0x35 if self.query().is_some() => {
+                    self.query = TextField::new(String::new(), false);
+                    (self.hit, self.top) = (0, 0.);
+                    return Answer::default();
+                }
+                0x35 => return Outcome::Close.into(),
+                0x24 | 0x4c => {
+                    if let Some(&row) = found.get(self.hit).or(found.first()) {
+                        self.go_to(row, now);
+                    }
+                    return Answer::default();
+                }
+                0x7d if !found.is_empty() => self.hit = (self.hit + 1).min(found.len() - 1),
+                0x7e => self.hit = self.hit.saturating_sub(1),
+                0x30 => self.step(Part::Search, back, now),
+                _ => {
+                    if self.query.edit_key(view, key) {
+                        (self.hit, self.top) = (0, 0.);
+                    }
+                }
+            }
+            return Answer::default();
+        }
         if key.repeat && matches!(key.code, 0x35 | 0x24 | 0x4c | 0x31) {
+            return Answer::default();
+        }
+        // ⌘F, as the menu bar's Find, to the search.
+        if key.code == 0x03 && key.modifiers & (modifiers::COMMAND | modifiers::CONTROL) != 0 {
+            self.find();
             return Answer::default();
         }
         match (key.code, self.focus) {
             (0x35, _) => Outcome::Close.into(),
             (0x30, _) => {
-                let from = self.focus.unwrap_or(if back { Part::Look(Look::Auto) } else { Part::File });
+                let from = self.focus.unwrap_or(if back { Part::Search } else { Part::Section(self.section) });
                 self.step(from, back, now);
                 Answer::default()
             }
+            // Up and Down go through the sections while no control has the
+            // keys, or the list has.
+            (0x7d | 0x7e, None | Some(Part::Section(_))) => {
+                let listed = listed();
+                let at = listed.iter().position(|(section, _)| *section == self.section).unwrap_or(0);
+                let to = if key.code == 0x7d { (at + 1).min(listed.len().saturating_sub(1)) } else { at.saturating_sub(1) };
+                self.show_section(listed.get(to).map_or(Section::General, |(section, _)| *section));
+                self.found = None;
+                if self.focus.is_some() {
+                    self.focus = Some(Part::Section(self.section));
+                }
+                Answer::default()
+            }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence))) => self.press(part, form, now),
+            (0x7d, Some(part)) if part.menu() => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -1320,8 +2026,11 @@ impl SettingsScreen {
     /// The keyboard to the next control, or the one before: a field is
     /// opened to be typed in.
     fn step(&mut self, from: Part, back: bool, now: &Now) {
-        let stops = Self::stops(now);
-        let same = |a: Part, b: Part| a == b || matches!((a, b), (Part::Look(_), Part::Look(_)));
+        let stops = self.stops(now);
+        if stops.is_empty() {
+            return;
+        }
+        let same = |a: Part, b: Part| a == b || matches!((a, b), (Part::Look(_), Part::Look(_)) | (Part::Section(_), Part::Section(_)));
         let at = stops.iter().position(|part| same(*part, from));
         let next = match (at, back) {
             (Some(at), false) => stops[(at + 1) % stops.len()],
@@ -1330,8 +2039,18 @@ impl SettingsScreen {
             (None, true) => stops[stops.len() - 1],
         };
         self.focus = Some(next);
-        if matches!(next, Part::Command | Part::Folder | Part::Words) {
+        self.found = None;
+        if next.field() {
             self.open(next, now);
+        }
+    }
+
+    fn state(&self, part: Part, now: &Now) -> State {
+        State {
+            hover: self.hover == Some(part),
+            pressed: self.held.is_some_and(|(held, _)| held == part),
+            off: !Self::usable(part, now),
+            focus: self.focus == Some(part),
         }
     }
 
@@ -1339,23 +2058,85 @@ impl SettingsScreen {
     pub fn draw(&self, now: &Now, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let c = &theme.chrome;
         let form = self.form(now, size, scale);
-        picker::behind(size, theme, marks);
-        card::frame(form.card, scale, theme, marks);
         let mut p = Paint { marks, scale };
-        p.text(form.title, "Settings", Style::Dialog, Align::Start, c.label);
-        let close = if self.hover == Some(Part::Close) { c.secondary } else { c.tertiary };
-        p.text(form.close, "Esc", Style::Message, Align::End, close);
-        if form.scrolled > 0 {
-            p.fill(Rect { y: form.view.y - p.px(1.), height: p.px(1.), ..form.view }, 0., c.rule);
+        let mut caret = None;
+        the::scrim(&mut p, size, theme);
+        the::surface(&mut p, form.card, scale::GROUP, theme.plane(0), true, theme);
+        // The list of sections, on the first plane, its corners the page's
+        // at the left.
+        let line = p.px(1.).max(1);
+        p.marks.push(Mark::Clip(Some(form.card)));
+        p.fill(Rect { width: form.nav.width + p.px(14.), ..form.nav }, scale::GROUP, tint(theme.plane(1), 0xff));
+        p.fill(Rect { x: form.nav.x + form.nav.width, width: p.px(14.), ..form.nav }, 0., tint(theme.plane(0), 0xff));
+        p.fill(Rect { x: form.nav.x + form.nav.width, width: line, ..form.nav }, 0., theme.edge());
+        p.fill(Rect { x: form.crumb.x, y: form.crumb.y + form.crumb.height, width: form.crumb.width, height: line }, 0., theme.edge());
+        p.marks.push(Mark::Clip(None));
+        the::edge(&mut p, form.card, scale::GROUP, theme.edge());
+        let searching = self.searching();
+        let typed = !self.query.value.is_empty() || !self.query.composing.is_empty();
+        the::search(&mut p, form.search, "Search settings", typed || searching, if searching { "" } else { "/" }, State::REST.focused(searching), theme);
+        if searching || typed {
+            let text = Self::search_text(form.search, scale);
+            if let Some(at) = self.query.paint_in(Style::Quiet, &mut p, theme, text, searching, "Search settings").filter(|_| searching) {
+                caret = Some(at);
+            }
         }
+        for (caption, r) in &form.captions {
+            p.text(*r, caption, Style::Caption, Align::Start, c.tertiary);
+        }
+        for &(section, r) in &form.sections {
+            let on = section == self.section && self.query().is_none();
+            if on || self.hover == Some(Part::Section(section)) {
+                p.fill(r, scale::HIGHLIGHT, theme.over());
+            }
+            if self.focus == Some(Part::Section(section)) {
+                the::ring(&mut p, r, scale::HIGHLIGHT, theme);
+            }
+            let ink = if on { c.label } else { c.secondary };
+            if form.narrow {
+                p.sized(r, section.icon(), 15., ink);
+            } else {
+                p.sized(Rect { x: r.x + p.px(10.), width: p.px(15.), ..r }, section.icon(), 15., ink);
+                p.text(Rect { x: r.x + p.px(34.), width: r.width - p.px(40.), ..r }, section.title(), Style::Quiet, Align::Start, ink);
+            }
+        }
+        // Where it is: Settings, and the section or the search.
+        if !form.narrow {
+            let at = Rect { x: form.crumb.x + p.px(22.), width: form.crumb.width - p.px(120.), ..form.crumb };
+            let first = (Style::Quiet.wide("Settings") * scale).ceil() as i32;
+            p.text(at, "Settings", Style::Quiet, Align::Start, c.secondary);
+            p.text(Rect { x: at.x + first + p.px(8.), width: p.px(12.), ..at }, "/", Style::Quiet, Align::Start, c.tertiary);
+            let shown = if self.query().is_some() { "Search" } else { self.section.title() };
+            p.text(Rect { x: at.x + first + p.px(22.), width: at.width - first - p.px(22.), ..at }, shown, Style::Heading, Align::Start, c.label);
+        }
+        if self.hover == Some(Part::Close) {
+            p.fill(form.close, scale::CONTROL, theme.over());
+        }
+        let end = form.close.x + form.close.width - p.px(4.);
+        the::caps(&mut p, end, form.close.y + form.close.height / 2, &["Esc"], theme);
+        // The rows.
         p.marks.push(Mark::Clip(Some(form.view)));
         for (name, r) in &form.heads {
-            p.text(*r, name, Style::Section, Align::Start, c.secondary);
+            p.text(*r, name, Style::Headline, Align::Start, c.label);
         }
-        let mut caret = None;
+        for (name, r) in &form.columns {
+            p.text(*r, name, Style::Caption, Align::Center, c.secondary);
+        }
+        for r in &form.groups {
+            the::group(&mut p, *r, theme);
+        }
         let red = theme.status_label("error");
+        let found = self.results(now.settings);
         for laid in &form.rows {
-            let usable = laid.controls.iter().all(|(part, _)| Self::usable(*part, now));
+            // A row a search found and the keys are on, or one it led to.
+            let lit = self.found == Some(laid.row) || (self.searching() && found.get(self.hit) == Some(&laid.row));
+            if lit {
+                p.fill(Rect { x: laid.whole.x + line, y: laid.whole.y + line, width: laid.whole.width - 2 * line, height: laid.whole.height - 2 * line }, scale::GROUP - 1., theme.over());
+            }
+            if let Some(r) = laid.rule {
+                p.fill(r, 0., theme.edge());
+            }
+            let usable = laid.controls.is_empty() || laid.controls.iter().any(|(part, _)| Self::usable(*part, now));
             p.text(laid.label, laid.row.label(), Style::Title, Align::Start, if usable { c.label } else { c.tertiary });
             for (text, r) in &laid.lines {
                 p.text(*r, text, Style::Message, Align::Start, c.secondary);
@@ -1363,46 +2144,46 @@ impl SettingsScreen {
             if let (Some(r), (Some((words, set)), _)) = (laid.state, skill_says(self.skill.as_ref())) {
                 p.text(r, &words, Style::Message, Align::End, if set { theme.status_label("done") } else { c.secondary });
             }
-            p.fill(laid.rule, 0., c.rule);
             for (text, r) in &laid.says {
-                p.text(*r, text, Style::Entry, Align::Start, red);
+                p.text(*r, text, Style::Message, Align::Start, red);
             }
-            if laid.row == Row::Theme {
-                let (first, last) = (laid.controls[0].1, laid.controls[laid.controls.len() - 1].1);
-                let track = Rect { x: first.x - p.px(2.), y: first.y - p.px(2.), width: last.x + last.width - first.x + p.px(4.), height: first.height + p.px(4.) };
-                if matches!(self.focus, Some(Part::Look(_))) {
-                    ring(&mut p, track, 9., theme);
-                }
-                p.fill(track, 9., tint(c.label, 0x14));
+            if let Some(track) = laid.track {
+                let each: Vec<Rect> = laid.controls.iter().map(|(_, r)| *r).collect();
+                let chosen = laid.controls.iter().position(|(part, _)| *part == Part::Look(look(now.settings)));
+                let hover = laid.controls.iter().position(|(part, _)| self.hover == Some(*part));
+                let focus = matches!(self.focus, Some(Part::Look(_)));
+                the::segmented(&mut p, track, &each, &["Auto", "Light", "Dark"], chosen, hover, State::REST.focused(focus), theme);
+            }
+            if let (Some(value), [(first, less), (last, more)]) = (laid.value, laid.controls.as_slice()) {
+                let over = match self.hover {
+                    Some(part) if part == *first => Some(false),
+                    Some(part) if part == *last => Some(true),
+                    _ => None,
+                };
+                let focus = self.focus.is_some_and(|part| part == *first || part == *last);
+                the::stepper(&mut p, (*less, value, *more), &Self::shows(*first, now), over, State::REST.focused(focus).off(!Self::usable(*first, now)), theme);
             }
             for &(part, r) in &laid.controls {
-                if self.focus == Some(part) && !matches!(part, Part::Look(_)) {
-                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn | Part::Voice | Part::Sends) { 10. } else { 8. }, theme);
-                }
                 if let Some(at) = self.control(part, r, now, theme, &mut p) {
                     caret = Some(at);
                     p.marks.push(Mark::Clip(Some(form.view)));
                 }
             }
-            if let Some(r) = laid.value {
-                p.text(r, &Self::shows(Part::Smaller, now), Style::Tab, Align::Center, c.label);
-            }
+        }
+        if let Some(r) = form.none {
+            let query = self.query().unwrap_or_default();
+            p.text(r, &format!("No setting answers “{query}”."), Style::Quiet, Align::Start, c.secondary);
         }
         for (text, r) in &form.end {
-            p.text(*r, text, Style::Entry, Align::Start, red);
+            p.text(*r, text, Style::Message, Align::Start, red);
         }
-        if self.focus == Some(Part::File) {
-            ring(&mut p, form.file, 4., theme);
-            p.fill(form.file, 4., tint(c.card, 0xff));
-        }
-        let over = self.hover == Some(Part::File);
-        p.text(form.file, "Open the settings file", Style::Message, Align::Start, if over { c.label } else { c.secondary });
         p.marks.push(Mark::Clip(None));
-        if form.most > 0 {
-            let track = form.view;
+        // A thin bar over the rows, while the pointer is on them.
+        if form.most > 0 && self.over_rows {
+            let track = Rect { y: form.view.y + p.px(4.), height: form.view.height - p.px(8.), ..form.view };
             let height = (track.height * track.height / (track.height + form.most)).max(p.px(24.));
             let y = track.y + (track.height - height) * form.scrolled / form.most;
-            p.fill(Rect { x: form.card.x + form.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+            p.fill(Rect { x: form.view.x + form.view.width - p.px(7.), y, width: p.px(4.), height }, 2., tint(c.secondary, 0x6e));
         }
         caret
     }
@@ -1410,34 +2191,13 @@ impl SettingsScreen {
     /// Draws a control; a field typed in tells where its caret is.
     fn control(&self, part: Part, r: Rect, now: &Now, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
         let c = &theme.chrome;
-        let usable = Self::usable(part, now);
-        let face = tint(c.label, if !usable { 0x08 } else if self.hover == Some(part) || self.held.is_some_and(|(held, _)| held == part) { 0x20 } else { 0x12 });
+        let state = self.state(part, now);
         match part {
-            Part::Look(choice) => {
-                let on = look(now.settings) == choice;
-                if on {
-                    let face = if theme.is_dark() {
-                        let mix = |i: usize| ((u16::from(c.card[i]) * 84 + u16::from(c.label[i]) * 16) / 100) as u8;
-                        [mix(0), mix(1), mix(2), 0xff]
-                    } else {
-                        let soft = p.px(3.) as u16;
-                        p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(1.), width: r.width as u16, height: r.height as u16, radius: p.px(7.) as u16, soft, color: [0, 0, 0, 0x22] });
-                        [0xff; 4]
-                    };
-                    p.fill(r, 7., face);
-                } else if self.hover == Some(part) {
-                    p.fill(r, 7., tint(c.label, 0x0c));
-                }
-                let word = match choice {
-                    Look::Auto => "Auto",
-                    Look::Light => "Light",
-                    Look::Dark => "Dark",
-                };
-                p.text(r, word, Style::Tab, Align::Center, if on { c.label } else { c.secondary });
-            }
-            Part::Command | Part::Folder | Part::Words => {
-                p.fill(r, 8., face);
-                let mut text = Self::text_rect(r, p.scale);
+            // Drawn with their rows: the theme's segments and the steppers.
+            Part::Look(_) | Part::Smaller | Part::Larger | Part::Quieter | Part::Louder => {}
+            field if field.field() => {
+                let typing = self.typing.as_ref().filter(|(open, _)| *open == part);
+                let mut text = the::field(p, r, State { focus: typing.is_some() || state.focus, ..state }, theme);
                 // Kept a moment ago: Saved at its end, inside it.
                 if self.saved_now() == Some(part) {
                     let w = card::saved_wide(p.scale);
@@ -1447,49 +2207,51 @@ impl SettingsScreen {
                 let empty = match part {
                     Part::Command => "Login shell",
                     Part::Words => "None yet",
+                    Part::SoundFile => "Moonship's tones",
+                    Part::Quiet => "None",
                     _ => "~",
                 };
-                if let Some((_, field)) = self.typing.as_ref().filter(|(open, _)| *open == part) {
-                    return field.paint_in(Style::Entry, p, theme, text, true, empty);
+                if let Some((_, field)) = typing {
+                    return field.paint_in(Style::Quiet, p, theme, text, true, empty);
                 }
                 let value = Self::shows(part, now);
-                let (shown, ink) = if value.is_empty() { (empty.to_owned(), c.tertiary) } else { (value, if usable { c.label } else { c.tertiary }) };
-                p.text(text, &shown, Style::Entry, Align::Start, ink);
+                let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
+                p.text(text, &shown, Style::Quiet, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn | Part::Voice | Part::Sends => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends => {
+                let settings = now.settings;
                 let on = match part {
-                    Part::Bar => now.settings.bar,
-                    Part::Awake => now.settings.awake,
-                    Part::PullWatch => now.settings.pull_watch,
-                    Part::GoOn => now.settings.go_on,
-                    Part::Voice => now.settings.voice.on,
-                    Part::Sends => now.settings.voice.sends,
-                    _ => now.settings.sounds,
+                    Part::Bar => settings.bar,
+                    Part::Awake => settings.awake,
+                    Part::PullWatch => settings.pull_watch,
+                    Part::GoOn => settings.go_on,
+                    Part::Ghostty => settings.ghostty_keys,
+                    Part::Merged => settings.rings.done_when_merged,
+                    Part::Voice => settings.voice.on,
+                    Part::Sends => settings.voice.sends,
+                    _ => settings.sounds,
                 };
-                let on_face = if usable { tint(theme.accent(), 0xff) } else { tint(theme.accent(), 0x60) };
-                p.fill(r, 10., if on { on_face } else { tint(c.label, if usable { 0x26 } else { 0x14 }) });
+                the::switch(p, r, on, state, theme);
+            }
+            Part::Way(..) => {
                 let side = p.px(16.);
-                let x = if on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
-                p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
+                let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+                the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Smaller | Part::Larger => {
-                p.fill(r, 8., face);
-                p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play => {
+                the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Shortcuts | Part::Notifications | Part::Browser | Part::Projects => {
-                p.fill(r, 8., face);
-                p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
-            }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence => {
-                p.fill(r, 8., face);
-                let ink = if usable { c.label } else { c.tertiary };
-                let text = Rect { x: r.x + p.px(11.), width: r.width - p.px(37.) + 1, ..r };
-                p.text(text, &Self::shows(part, now), Style::Tab, Align::Start, ink);
-                p.sized(Rect { x: r.x + r.width - p.px(20.), width: p.px(12.), ..r }, Icon::Down, 12., c.tertiary);
-            }
-            Part::Close | Part::File => {}
+            menu if menu.menu() => the::select(p, r, &Self::shows(part, now), state, theme),
+            _ => {}
         }
         None
+    }
+
+    /// Whether a way of what rings is ticked.
+    fn ticked(&self, part: Part, now: &Now) -> bool {
+        let Part::Way(at, way) = part else { return false };
+        let (Some((kind, _)), Some((way, _))) = (RINGS.get(usize::from(at)), WAYS.get(usize::from(way))) else { return false };
+        now.settings.rings.ways(*kind).has(*way)
     }
 
     /// Where everything is, as the window's tests read it.
@@ -1497,64 +2259,94 @@ impl SettingsScreen {
         let form = self.form(now, size, scale);
         let mut out = format!("setting card {}{}\n", form.card, if form.most > 0 { " scrolls" } else { "" });
         let _ = writeln!(out, "setting close {}", form.close);
+        let shown = if self.query().is_some() { "search".to_owned() } else { self.section.word() };
+        let _ = writeln!(out, "setting-page {shown} {}", form.crumb);
         for (part, r) in form.controls() {
             let name = match part {
-                Part::Look(Look::Auto) => "theme-auto",
-                Part::Look(Look::Light) => "theme-light",
-                Part::Look(Look::Dark) => "theme-dark",
-                Part::Light => "light",
-                Part::Dark => "dark",
-                Part::Font => "font",
-                Part::Smaller => "smaller",
-                Part::Larger => "larger",
-                Part::Command => "command",
-                Part::Folder => "folder",
-                Part::Option => "option",
-                Part::Bar => "bar",
-                Part::Sounds => "sounds",
-                Part::Awake => "awake",
-                Part::Updates => "updates",
-                Part::OpenAs => "agents-open-as",
-                Part::Steps => "chat-steps",
-                Part::Writer => "writer",
-                Part::PullWatch => "pull-watch",
-                Part::Return => "return-while-working",
-                Part::GoOn => "go-on-at-reset",
-                Part::Agents => "agents",
-                Part::Profiles => "agent-profiles",
-                Part::Shortcuts => "shortcuts",
-                Part::Notifications => "notifications",
-                Part::Browser => "browser-profiles",
-                Part::Projects => "projects",
-                Part::File => "open-file",
-                Part::Close => "close",
-                Part::Voice => "voice",
-                Part::Language => "voice-language",
-                Part::TalkKey => "voice-key",
-                Part::Sends => "voice-sends",
-                Part::Silence => "voice-silence",
-                Part::Words => "voice-words",
+                Part::Look(Look::Auto) => "theme-auto".to_owned(),
+                Part::Look(Look::Light) => "theme-light".to_owned(),
+                Part::Look(Look::Dark) => "theme-dark".to_owned(),
+                Part::Light => "light".to_owned(),
+                Part::Dark => "dark".to_owned(),
+                Part::Font => "font".to_owned(),
+                Part::Smaller => "smaller".to_owned(),
+                Part::Larger => "larger".to_owned(),
+                Part::Command => "command".to_owned(),
+                Part::Folder => "folder".to_owned(),
+                Part::Option => "option".to_owned(),
+                Part::Bar => "bar".to_owned(),
+                Part::Sounds => "sounds".to_owned(),
+                Part::Awake => "awake".to_owned(),
+                Part::Updates => "updates".to_owned(),
+                Part::OpenAs => "agents-open-as".to_owned(),
+                Part::ChatWidth => "chat-width".to_owned(),
+                Part::Steps => "chat-steps".to_owned(),
+                Part::Writer => "writer".to_owned(),
+                Part::PullWatch => "pull-watch".to_owned(),
+                Part::Agents => "agents".to_owned(),
+                Part::Profiles => "agent-profiles".to_owned(),
+                Part::File => "open-file".to_owned(),
+                Part::Close => "close".to_owned(),
+                Part::Search => "search".to_owned(),
+                Part::Section(section) => format!("section-{}", section.word()),
+                Part::Computers => "computers".to_owned(),
+                Part::CheckUpdates => "check-for-updates".to_owned(),
+                Part::Licences => "licences".to_owned(),
+                Part::Return => "return-while-working".to_owned(),
+                Part::GoOn => "go-on-at-reset".to_owned(),
+                Part::Shortcuts => "shortcuts".to_owned(),
+                Part::Ghostty => "ghostty-keys".to_owned(),
+                Part::Way(at, way) => match (RINGS.get(usize::from(at)), WAYS.get(usize::from(way))) {
+                    (Some((kind, _)), Some((_, name))) => format!("{}.{}", ring_name(*kind), name.to_lowercase()),
+                    _ => "ring".to_owned(),
+                },
+                Part::SoundFile => "sound-file".to_owned(),
+                Part::Play => "play".to_owned(),
+                Part::Quieter => "quieter".to_owned(),
+                Part::Louder => "louder".to_owned(),
+                Part::Quiet => "quiet-hours".to_owned(),
+                Part::Merged => "done-when-merged".to_owned(),
+                Part::After => "done-after".to_owned(),
+                Part::Voice => "voice".to_owned(),
+                Part::Language => "voice-language".to_owned(),
+                Part::TalkKey => "voice-key".to_owned(),
+                Part::Sends => "voice-sends".to_owned(),
+                Part::Silence => "voice-silence".to_owned(),
+                Part::Words => "voice-words".to_owned(),
+                Part::Browser => "browser-profiles".to_owned(),
+                Part::Projects => "projects".to_owned(),
             };
             let shown = match part {
                 Part::Look(choice) if look(now.settings) == choice => "on".into(),
+                Part::Section(section) if section == self.section && self.query().is_none() => "on".into(),
+                Part::Search => self.query.value.clone(),
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),
+                Part::Ghostty => (if now.settings.ghostty_keys { "on" } else { "off" }).into(),
+                Part::Merged => (if now.settings.rings.done_when_merged { "on" } else { "off" }).into(),
                 Part::Voice => (if now.settings.voice.on { "on" } else { "off" }).into(),
                 Part::Sends if Self::usable(part, now) => (if now.settings.voice.sends { "on" } else { "off" }).into(),
-                // The text size is said once, beside the larger.
-                Part::Smaller => String::new(),
+                Part::Way(..) if Self::usable(part, now) => (if self.ticked(part, now) { "on" } else { "off" }).into(),
+                Part::Way(..) => format!("off {}", if self.ticked(part, now) { "on" } else { "off" }),
+                // The text size and the loudness are said once, beside
+                // the larger.
+                Part::Smaller | Part::Quieter => String::new(),
                 _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
                 _ => self.button(part, now),
             };
             let focus = if self.focus == Some(part) { " focus" } else { "" };
             let _ = writeln!(out, "setting {name} {r}{focus} {shown}");
         }
-        // What a row says under its title, the lines of it as one, where
-        // they are in sight.
         for laid in &form.rows {
+            if laid.whole.y + laid.whole.height > form.view.y && laid.whole.y < form.view.y + form.view.height {
+                let lit = if self.found == Some(laid.row) { " found" } else { "" };
+                let _ = writeln!(out, "setting-row {} {}{lit}", laid.row.word(), laid.whole);
+            }
+            // What a row says under its title, the lines of it as one, where
+            // they are in sight.
             let shown: Vec<_> = laid.lines.iter().filter(|(_, r)| r.y >= form.view.y && r.y + r.height <= form.view.y + form.view.height).collect();
             if let (Some((_, first)), Some((_, last))) = (shown.first(), shown.last()) {
                 let r = Rect { height: last.y + last.height - first.y, width: shown.iter().map(|(_, r)| r.width).max().unwrap_or(0), ..*first };
@@ -1571,7 +2363,7 @@ impl SettingsScreen {
         if let Some(part) = self.saved_now()
             && let Some(r) = form.rect(part)
         {
-            let _ = writeln!(out, "setting-saved {} {r} {}", field_name(part), card::SAVED);
+            let _ = writeln!(out, "setting-saved {} {r} {}", part.field_name(), card::SAVED);
         }
         let says = form.rows.iter().flat_map(|laid| laid.says.iter().map(move |(text, r)| (laid.row.word(), text, r)));
         for (row, text, r) in says.chain(form.end.iter().map(|(text, r)| ("end".to_owned(), text, r))) {
@@ -1585,27 +2377,10 @@ impl SettingsScreen {
                 said if said.is_empty() => "caret".to_owned(),
                 said => said.trim_start().to_owned(),
             };
-            let _ = writeln!(out, "field {} {r} {state} {}", field_name(*part), field.value);
+            let _ = writeln!(out, "field {} {r} {state} {}", part.field_name(), field.value);
         }
         out
     }
-}
-
-/// The setting a field of the card writes.
-fn field_name(part: Part) -> &'static str {
-    match part {
-        Part::Command => "command",
-        Part::Words => "voice-words",
-        _ => "folder",
-    }
-}
-
-/// The keyboard's ring around a control: a larger shape behind it, the
-/// card's face inside, and the control over that.
-fn ring(p: &mut Paint<'_, '_>, r: Rect, radius: f64, theme: &Theme) {
-    let edge = p.px(2.);
-    p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, radius + 2., tint(theme.accent(), 0xc0));
-    p.fill(r, radius, tint(theme.chrome.card, 0xff));
 }
 
 #[cfg(test)]
@@ -1617,58 +2392,62 @@ mod tests {
         Now { settings, chosen: SettingsScreen::remembered(settings, (LIGHT, OLED)) }
     }
 
-    #[test]
-    fn the_card_stands_where_the_drawing_has_it() {
-        let settings = Settings { theme: (LIGHT, OLED), ..Settings::default() };
-        let (card, now) = (SettingsScreen::new(), now(&settings));
-        let form = card.form(&now, (1280, 800), 1.);
-        // `rest.html`: 620 wide, 18 and 14 points at its ends; `menus.html`:
-        // four groups, a row with a line under its title taller than a bare
-        // one. In a window 800 high it reaches down and scrolls.
-        assert_eq!(form.card, Rect { x: 330, y: 8, width: 620, height: 784 });
-        assert!(form.most > 0);
-        assert_eq!((form.title.x, form.title.y), (352, 8 + 18));
-        let first = &form.rows[0];
-        assert_eq!((first.label.x, first.label.y, first.label.height), (352, 8 + 78, 40));
-        // Since 0.29 a fifth, Projects, opens the Projects page.
-        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship", "Agents", "Projects"]));
-        // Five bare rows of the look, then the bar's with its line: 9 over
-        // the title, 18 for it, 16 for the line, 9 under.
-        let bar = form.rect(Part::Bar).unwrap();
-        assert_eq!(bar, Rect { x: 928 - 34, y: 8 + 278 + 26 - 10, width: 34, height: 20 });
-        assert_eq!(form.heads[1].1.y, 8 + 278 + 52 + 16);
-        // What a new Terminal runs: two lines under its title, the field in
-        // the row's middle.
-        let runs = form.rows.iter().find(|laid| laid.row == Row::Command).unwrap();
-        assert_eq!((runs.label.y, runs.lines.len()), (8 + 366 + 9, 2));
-        assert_eq!(form.rect(Part::Command).unwrap(), Rect { x: 928 - 250, y: 8 + 366 + 34 - 14, width: 250, height: 28 });
-        assert_eq!(form.rect(Part::Larger).unwrap().x + 28, 928);
+    fn on(section: Section) -> SettingsScreen {
+        let mut card = SettingsScreen::new();
+        card.section = section;
+        card
     }
 
     #[test]
-    fn in_a_small_window_the_rows_scroll_and_the_one_with_the_keyboard_stays_in_sight() {
+    fn the_page_stands_as_the_drawing_has_it() {
+        let settings = Settings { theme: (LIGHT, OLED), ..Settings::default() };
+        let now = now(&settings);
+        let form = on(Section::Appearance).form(&now, (1360, 850), 1.);
+        // `look.html`: the list 232 wide with the search on it, the crumb
+        // 46 high, the column at most 720 wide in the middle of the rest.
+        assert_eq!(form.card, Rect { x: 180, y: 65, width: 1000, height: 720 });
+        assert_eq!((form.nav.width, form.crumb.height), (232, 46));
+        assert_eq!(form.search, Rect { x: 192, y: 77, width: 208, height: 30 });
+        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Theme", "Text", "Window"]));
+        let groups = &form.groups;
+        assert!(groups.iter().all(|r| r.width == 720 && r.x == 180 + 233 + (767 - 720) / 2), "{groups:?}");
+        // Every section this computer has in the list, under its caption.
+        assert_eq!(form.sections.len(), listed().len());
+        assert!(form.captions.iter().map(|(name, _)| *name).eq(["Agents", "Code", "Devices"]));
+        // A bare row is 52 high, its control in its middle at the right.
+        let font = form.rows.iter().find(|laid| laid.row == Row::Font).unwrap();
+        let select = font.controls[0].1;
+        assert_eq!((font.whole.height, select.y + select.height / 2), (52, font.whole.y + 26));
+        assert_eq!(select.x + select.width, font.whole.x + font.whole.width - 14);
+    }
+
+    #[test]
+    fn in_a_small_window_the_list_is_its_icons_and_the_rows_scroll_with_the_keys() {
         let settings = Settings::default();
         let now = now(&settings);
-        let mut card = SettingsScreen::new();
-        for scale in [1., 2.] {
-            let size = ((320. * scale) as usize, (240. * scale) as usize);
-            let form = card.form(&now, size, scale);
-            assert!(form.card.x >= 0 && form.card.y >= 0 && form.card.x + form.card.width <= size.0 as i32 && form.card.y + form.card.height <= size.1 as i32);
-            assert!(form.most > 0);
-            // Every control fits in its row beside its label.
-            for laid in &form.rows {
-                for (_, r) in &laid.controls {
-                    assert!(r.x >= laid.label.x + laid.label.width && r.x + r.width <= form.card.x + form.card.width, "{:?}", laid.row);
-                }
-            }
-            for _ in 0..12 {
-                card.step(card.focus.unwrap_or(Part::File), false, &now);
-                card.reveal(&now, size, scale);
+        for section in [Section::Appearance, Section::Terminal, Section::About] {
+            let mut card = on(section);
+            for scale in [1., 2.] {
+                let size = ((420. * scale) as usize, (300. * scale) as usize);
                 let form = card.form(&now, size, scale);
-                let r = form.rect(card.focus.unwrap()).unwrap();
-                assert!(r.y >= form.view.y && r.y + r.height <= form.view.y + form.view.height, "{:?}", card.focus);
+                assert!(form.narrow && form.card.x >= 0 && form.card.y >= 0 && form.card.x + form.card.width <= size.0 as i32 && form.card.y + form.card.height <= size.1 as i32);
+                // Every control fits in its row beside its label.
+                for laid in &form.rows {
+                    for (_, r) in &laid.controls {
+                        assert!(r.x >= laid.label.x && r.x + r.width <= form.card.x + form.card.width, "{:?}", laid.row);
+                    }
+                }
+                for _ in 0..8 {
+                    card.step(card.focus.unwrap_or(Part::Search), false, &now);
+                    card.reveal(&now, size, scale);
+                    let form = card.form(&now, size, scale);
+                    let Some(part) = card.focus.filter(|part| !matches!(part, Part::Search | Part::Section(_))) else { continue };
+                    let r = form.rect(part).unwrap();
+                    assert!(r.y >= form.view.y && r.y + r.height <= form.view.y + form.view.height, "{part:?}");
+                }
+                card.typing = None;
+                card.focus = None;
             }
-            card.typing = None;
         }
     }
 
@@ -1709,28 +2488,49 @@ mod tests {
     }
 
     #[test]
-    fn tab_goes_through_every_control_that_can_be_used_and_opens_the_fields() {
+    fn tab_goes_through_the_search_the_section_and_its_controls_and_opens_the_fields() {
         let settings = Settings { theme: (DARK, DARK), ..Settings::default() };
         let now = now(&settings);
-        let mut card = SettingsScreen::new();
+        let mut card = on(Section::Appearance);
         let mut seen = Vec::new();
-        let browser: &[Part] = if BROWSER.is_empty() { &[] } else { &[Part::Browser] };
-        for _ in 0..25 + browser.len() {
-            card.step(card.focus.unwrap_or(Part::File), false, &now);
+        for _ in 0..9 {
+            card.step(card.focus.unwrap_or(Part::Bar), false, &now);
             seen.push(card.focus.unwrap());
-            if card.typing() {
-                assert_eq!(card.keep(&now, Leave::Stay), Ok(None));
-            }
         }
         // Always dark: no light theme to choose.
-        assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
-        assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        let tail = [&[Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Notifications, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::Projects][..], browser, &[Part::File]].concat();
-        assert_eq!(seen[12..12 + tail.len()], tail[..]);
-        assert_eq!(seen[12 + tail.len()], Part::Look(Look::Dark));
-        assert!(!seen.contains(&Part::Light));
+        assert_eq!(seen, [Part::Search, Part::Section(Section::Appearance), Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar, Part::Search]);
+        // What rings: a stop a way, a kind after a kind.
+        let mut card = on(Section::Notifications);
+        card.step(Part::Section(Section::Notifications), false, &now);
+        card.step(Part::Way(0, 0), false, &now);
+        assert_eq!(card.focus, Some(Part::Way(0, 1)));
+        let mut card = on(Section::Terminal);
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
+    }
+
+    #[test]
+    fn search_finds_a_setting_by_its_name_its_line_and_the_words_for_it_and_return_goes_there() {
+        let settings = Settings::default();
+        let now = now(&settings);
+        let mut card = on(Section::General);
+        let ask = |card: &mut SettingsScreen, words: &str| {
+            card.query = TextField::new(words.into(), false);
+            card.results(&settings)
+        };
+        assert_eq!(ask(&mut card, "dark")[0], Row::Dark);
+        assert!(ask(&mut card, "sleep").contains(&Row::Awake));
+        assert!(ask(&mut card, "bell").contains(&Row::Sounds));
+        assert!(ask(&mut card, "shell").contains(&Row::Command));
+        assert!(ask(&mut card, "font size").contains(&Row::Size));
+        assert!(ask(&mut card, "nothing like it").is_empty());
+        // Shown under their sections' titles; Return goes to the first.
+        ask(&mut card, "dark");
+        let form = card.form(&now, (1360, 850), 1.);
+        assert_eq!(form.heads[0].0, "Appearance");
+        card.focus = Some(Part::Search);
+        card.go_to(card.results(&settings)[0], &now);
+        assert_eq!((card.section, card.query(), card.focus, card.found), (Section::Appearance, None, Some(Part::Dark), Some(Row::Dark)));
     }
 
     #[test]
@@ -1741,6 +2541,7 @@ mod tests {
         let dark = card.menu(Part::Dark, &now);
         assert!(dark.iter().any(|item| *item == ("OLED".into(), true, "theme", "light/oled".into())), "{dark:?}");
         assert!(dark.iter().any(|item| *item == ("Dark".into(), false, "theme", "light/dark".into())), "{dark:?}");
+        assert!(dark.iter().any(|item| *item == ("Slate".into(), false, "theme", "light/slate".into())), "{dark:?}");
         let updates: Vec<_> = card.menu(Part::Updates, &now).into_iter().map(|(title, holds, _, value)| (title, holds, value)).collect();
         assert_eq!(updates, [("Install by themselves".into(), false, "download".into()), ("Ask first".into(), true, "check".into()), ("Never".into(), false, "off".into())]);
         let option = card.menu(Part::Option, &now);
@@ -1755,8 +2556,7 @@ mod tests {
         let options: Vec<String> = settings::OPTION_KEYS.iter().map(|(key, _)| option_line(*key)).collect();
         let updates: Vec<&str> = [Mode::Download, Mode::Check, Mode::Off].into_iter().map(updates_line).collect();
         let open_as: Vec<&str> = [true, false].into_iter().map(open_as_line).collect();
-        let returns: Vec<&str> = [true, false].into_iter().map(return_line).collect();
-        for lines in [options.iter().map(String::as_str).collect::<Vec<_>>(), updates, open_as, returns] {
+        for lines in [options.iter().map(String::as_str).collect::<Vec<_>>(), updates, open_as] {
             assert!(lines.iter().all(|line| line.ends_with('.') && line.len() > 20), "{lines:?}");
             let mut seen = lines.clone();
             seen.sort_unstable();
@@ -1766,11 +2566,10 @@ mod tests {
         // The rows whose titles say it all have none; every other row one,
         // which follows the choice.
         let mut settings = Settings::default();
-        let bare = [Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size];
-        for (_, rows) in GROUPS {
-            for &row in rows {
-                assert_eq!(row.line(&settings).is_none(), bare.contains(&row), "{row:?}");
-            }
+        // What rings is said by its columns' names.
+        let bare = [Row::Light, Row::Font, Row::Size];
+        for row in every_row().filter(|row| !matches!(row, Row::Ring(_))) {
+            assert_eq!(row.line(&settings).is_none(), bare.contains(&row), "{row:?}");
         }
         assert_eq!(Row::Updates.line(&settings).as_deref(), Some(updates_line(settings.updates)));
         settings.updates = Mode::Off;
@@ -1792,7 +2591,7 @@ mod tests {
         assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[Agent::Pi]))).0.unwrap().0, "Set up for Claude Code and Codex");
         // Read, it stands left of the button, which says what it does then.
         let settings = Settings::default();
-        let mut card = SettingsScreen::new();
+        let mut card = on(Section::Profiles);
         let form = card.form(&now(&settings), (1280, 800), 1.);
         assert!(form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap().state.is_none());
         card.skill = Some(state(&[Agent::Claude], &[]));
@@ -1801,35 +2600,31 @@ mod tests {
         let (state, button) = (row.state.unwrap(), row.controls[0].1);
         assert!(state.x + state.width <= button.x && state.y + state.height / 2 == button.y + button.height / 2, "{state:?} {button:?}");
         assert!(row.lines.iter().all(|(_, r)| r.x + r.width <= state.x));
-        let said = card.describe(&now(&settings), (1280, 1600), 1.);
+        let said = card.describe(&now(&settings), (1280, 1400), 1.);
         assert!(said.contains(" Set Up Again…\n") && said.contains("\nsetting-skill ") && said.contains(" ✓ Set up\n"), "{said}");
     }
 
     #[test]
     fn a_line_stands_under_its_title_and_the_control_in_the_rows_middle() {
         let settings = Settings::default();
-        let card = SettingsScreen::new();
-        let form = card.form(&now(&settings), (1280, 800), 1.);
-        for laid in &form.rows {
-            let row = Rect { y: laid.label.y - if laid.lines.is_empty() { 0 } else { 9 }, height: laid.rule.y + 1 - (laid.label.y - if laid.lines.is_empty() { 0 } else { 9 }), ..laid.label };
-            // At most two lines at the card's width, under the title and left
-            // of the controls.
-            assert!(laid.lines.len() <= 2, "{:?} {:?}", laid.row, laid.lines);
-            for (n, (_, r)) in laid.lines.iter().enumerate() {
-                assert_eq!(r.y, laid.label.y + laid.label.height + 16 * n as i32, "{:?}", laid.row);
-                assert!(laid.controls.iter().all(|(_, c)| r.x + r.width < c.x), "{:?}", laid.row);
-            }
-            for (_, c) in &laid.controls {
-                assert!((c.y + c.height / 2 - (row.y + row.height / 2)).abs() <= 1, "{:?} {c:?} {row:?}", laid.row);
+        for section in SECTIONS.map(|(section, _)| section) {
+            let card = on(section);
+            let form = card.form(&now(&settings), (1360, 850), 1.);
+            for laid in &form.rows {
+                for (n, (_, r)) in laid.lines.iter().enumerate() {
+                    assert_eq!(r.y, laid.label.y + laid.label.height + 16 * n as i32, "{:?}", laid.row);
+                    assert!(laid.controls.iter().all(|(_, c)| r.x + r.width < c.x), "{:?}", laid.row);
+                }
+                for (_, c) in &laid.controls {
+                    assert!((c.y + c.height / 2 - (laid.whole.y + laid.whole.height / 2)).abs() <= 1, "{:?} {c:?}", laid.row);
+                }
             }
         }
-        let lines = |row: Row| form.rows.iter().find(|laid| laid.row == row).unwrap().lines.len();
-        assert_eq!((lines(Row::Theme), lines(Row::Command), lines(Row::Awake)), (0, 2, 1));
     }
 
     #[test]
     fn the_files_problems_are_said_under_their_rows_and_the_rest_at_the_end() {
-        let mut card = SettingsScreen::new();
+        let mut card = on(Section::Appearance);
         card.problems = vec![
             (Some(Row::Size), "Line 2: font-size is a size in points from 6 to 72, not \"99\"".into()),
             (Some(Row::Size), "Line 5: font-size is a size in points from 6 to 72, not \"0\"".into()),
@@ -1841,9 +2636,6 @@ mod tests {
         let form = card.form(&now(&settings), (1280, 800), 1.);
         let size = form.rows.iter().find(|laid| laid.row == Row::Size).unwrap();
         assert_eq!(size.says.len(), 1);
-        assert!(size.rule.y > size.says[0].1.y && form.end.len() == 1 && form.end[0].1.y > size.rule.y);
-        // Too high for the window: it scrolls, as far further as they take.
-        let plain = SettingsScreen::new().form(&now(&settings), (1280, 800), 1.);
-        assert_eq!((form.card.height, form.most - plain.most), (800 - 8 - 8, (16 + 2) + (8 + 16)));
+        assert!(size.whole.y + size.whole.height > size.says[0].1.y + size.says[0].1.height && form.end.len() == 1 && form.end[0].1.y > size.whole.y);
     }
 }
