@@ -471,6 +471,8 @@ const DICTATION: &str = "x-apple.systempreferences:com.apple.Keyboard-Settings.e
 const SOUND: &str = "x-apple.systempreferences:com.apple.Sound-Settings.extension";
 /// Not a page of System Settings: Moonship's own, at talking's rows.
 pub const SETTINGS: &str = "moonship:settings/voice";
+/// Settings, at the language talking hears.
+pub const LANGUAGE: &str = "moonship:settings/voice-language";
 /// Not a page either: the recording heard again.
 const RETRY: &str = "moonship:voice/retry";
 /// The words as heard, in place of those a model tidied.
@@ -1166,7 +1168,7 @@ impl Voice {
                 let text = if spoke { format!("{} heard no words.", hearer.name) } else { "Nothing heard.".to_owned() };
                 self.say(text, spoke, None, Some(s.target), now);
             } else if spoke {
-                self.say(format!("Heard sound but no words in {name}."), true, Some(("Choose Language", SETTINGS)), Some(s.target), now);
+                self.say(format!("Heard sound but no words in {name}."), true, Some(("Choose Language", LANGUAGE)), Some(s.target), now);
             } else {
                 self.say("Nothing heard.", false, None, Some(s.target), now);
             }
@@ -1194,9 +1196,11 @@ impl Voice {
     /// The language a hearer elsewhere is told, as ISO 639-1: none where
     /// the model guesses.
     fn code(&self) -> Option<String> {
+        // Following the keyboard is the Mac's own recognizer's way: a model
+        // elsewhere told the keyboard's language would hear English said
+        // on a Turkish keyboard as Turkish. It guesses instead.
         let id = match self.choices.language.as_str() {
-            AUTO => return None,
-            KEYBOARD => self.ear.as_ref().and_then(|ear| ear.keyboard().into_iter().next().or_else(|| ear.preferred().into_iter().next()))?,
+            AUTO | KEYBOARD => return None,
             id => id.to_owned(),
         };
         let code = id.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
@@ -1212,19 +1216,25 @@ impl Voice {
         words.extend(names.iter().filter(|n| !n.trim().is_empty()).cloned());
         words.truncate(100);
         let tidying = self.tidying.clone();
+        let keyboard = self.ear.as_ref().and_then(|ear| ear.keyboard().into_iter().next()).unwrap_or_else(|| "en".into());
         let waker = waker.clone();
         let spawned = std::thread::Builder::new().name("voice-hear".into()).spawn(move || {
             let language = Some(language).filter(|l| !l.is_empty());
             let heard = hear(&wav, language.as_deref(), &words).map(|raw| {
-                let base = language.as_deref().unwrap_or("en");
                 let raw = raw.trim().to_owned();
+                // The language guessed: the fillers of the person's own
+                // languages, English's and the keyboard's, both left out.
+                let cleaned = |text: &str| match language.as_deref() {
+                    Some(code) => words::cleaned(text, code, &own),
+                    None => words::cleaned(&words::without_fillers(text, "en"), &keyboard, &own),
+                };
                 match tidying {
                     Some(Tidying::Off) => Words { raw: words::spelled(&raw, &own), tidied: None, untidy: None },
                     Some(Tidying::Model(name, tidy)) if !raw.is_empty() => match tidy(&raw) {
                         Ok(text) => Words { raw: raw.clone(), tidied: Some((name, words::spelled(&text, &own))), untidy: None },
-                        Err(why) => Words { raw: words::cleaned(&raw, base, &own), tidied: None, untidy: Some(why) },
+                        Err(why) => Words { raw: cleaned(&raw), tidied: None, untidy: Some(why) },
                     },
-                    _ => Words { raw: words::cleaned(&raw, base, &own), tidied: None, untidy: None },
+                    _ => Words { raw: cleaned(&raw), tidied: None, untidy: None },
                 }
             });
             if tx.send(heard).is_ok() {

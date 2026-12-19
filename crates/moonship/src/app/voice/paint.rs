@@ -32,7 +32,7 @@ pub fn room() -> f64 {
 /// Who hears, as the field names it beside its microphone; and its width,
 /// in points, with its chevron and the gap after it.
 fn who_wide(look: &Look) -> f64 {
-    if look.who.is_empty() { 0. } else { Style::Message.wide(&look.who) + 4. + 10. + 4. }
+    if look.who.is_empty() { 0. } else { Style::Message.wide(&look.who) + 2. + 4. + 14. + 4. }
 }
 
 /// Whether talking's strip covers a field's line of controls: while it

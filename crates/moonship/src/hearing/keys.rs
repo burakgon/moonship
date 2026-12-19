@@ -19,7 +19,6 @@ fn file() -> Option<PathBuf> {
 }
 
 /// Whether the keys are in the login keychain here.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn in_keychain() -> bool {
     cfg!(target_os = "macos") && !cfg!(test) && std::env::var_os("MOONSHIP_SETTINGS").is_none()
 }
@@ -54,6 +53,11 @@ fn write_file(keys: &[(String, String)]) -> Result<(), String> {
 fn clean(key: &str) -> Option<&str> {
     let key = key.trim();
     (!key.is_empty() && key.len() <= 4096 && !key.chars().any(|c| c.is_whitespace() || c.is_control() || c == '=')).then_some(key)
+}
+
+/// Where keys are kept here, as Settings says it.
+pub fn kept_where() -> &'static str {
+    if in_keychain() { "kept in this Mac's keychain" } else { "kept in a file only you can read" }
 }
 
 /// The key kept for a service, if one is.

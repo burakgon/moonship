@@ -483,7 +483,11 @@ impl Viewer {
             self.voice_land(view, landing, now);
         }
         for page in self.voice.take_opening() {
-            if page == talking::SETTINGS {
+            if page == talking::RAW {
+                self.voice_raw(view);
+            } else if page == talking::SETTINGS {
+                self.settings_section(view, "voice");
+            } else if page == talking::LANGUAGE {
                 if self.screen.is_none() {
                     self.toggle_settings(view);
                 }
@@ -499,6 +503,28 @@ impl Viewer {
         }
         self.voice.schedule(&view.waker(), now);
         self.voice_sync(view);
+    }
+
+    /// The words a model tidied, put back as they were heard: where they
+    /// still stand as tidied, just before the cursor.
+    fn voice_raw(&mut self, view: View) {
+        let Some((target, tidied, raw)) = self.voice.tidied.take() else { return };
+        let Some(editor) = self.voice_editor(&target) else { return };
+        let cursor = editor.field.cursor;
+        let value = editor.field.value.clone();
+        let Some(start) = value.get(..cursor).and_then(|before| before.rfind(tidied.as_str())).filter(|at| at + tidied.len() == cursor) else { return };
+        editor.field.anchor = start;
+        editor.insert(&raw);
+        match &target {
+            talking::Target::Chat(route, id) => {
+                if let Some(composer) = self.talks.composer(route, *id) {
+                    composer.keep();
+                }
+            }
+            talking::Target::NewWork => self.starting.keep(),
+            _ => {}
+        }
+        view.request_frame();
     }
 
     /// The field words go in, if it is still there.

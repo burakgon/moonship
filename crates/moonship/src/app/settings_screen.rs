@@ -779,12 +779,12 @@ fn hears_line(row: Row, settings: &Settings) -> Option<String> {
                     Some(name) => format!("{now}{name} hears with its own keys and models. Words come when you stop.{check}"),
                     None => "One of your computers hears with its own keys and models. Words come when you stop.".into(),
                 },
-                "server" if providers::root(&voice.server).is_none() => format!("{} Words come when you stop.", providers::CUSTOM.line),
+                "server" if providers::root(&voice.server).is_none() => format!("{}. Words come when you stop.", providers::CUSTOM.line),
                 "server" => format!("{now}Sent to {} alone. Words come when you stop.{check}", voice.server),
                 id => {
                     let p = providers::of(id)?;
                     if known.ready.contains(&p.id) {
-                        let keeper = if cfg!(target_os = "macos") { "kept in this Mac's keychain" } else { "kept in a file only you can read" };
+                        let keeper = crate::hearing::keys::kept_where();
                         format!("{now}{}. Your key, {keeper}; sent to {} alone. Words come when you stop.{check}", p.line, p.name)
                     } else {
                         format!("{}. Add your key to hear with it.{check}", p.line)
@@ -868,6 +868,10 @@ fn voice_line(row: Row, settings: &Settings) -> String {
     }
     match row {
         Row::Voice => format!("Hold {KEY_SHOWN} or click the microphone in a field, and what you say is written where you type, heard by whoever you choose below."),
+        Row::Language if voice.hears != crate::app::voice::APPLE => match voice.language.as_str() {
+            KEYBOARD | crate::app::voice::AUTO => "Left to the model: it hears which language you speak, Turkish and English alike.".into(),
+            _ => "Told to the model: a little faster and surer on short sentences in that language.".into(),
+        },
         Row::Language => match known().keyboard.filter(|_| voice.language == KEYBOARD) {
             Some(name) => format!("{name} now, from the keyboard. Add languages in System Settings, Keyboard, Dictation."),
             None if voice.language == KEYBOARD => "This Mac recognizes no language of the keyboard by itself. Add one in System Settings, Keyboard, Dictation.".into(),
@@ -1420,7 +1424,8 @@ impl SettingsScreen {
                 let apple = settings.voice.hears == crate::app::voice::APPLE;
                 let mut all = vec![(keyboard, held == KEYBOARD, "voice-language", KEYBOARD.to_owned())];
                 if !apple {
-                    all.insert(0, ("The model's own guess".to_owned(), held == AUTO, "voice-language", AUTO.to_owned()));
+                    // A model elsewhere does not follow the keyboard: it guesses.
+                    all = vec![("The model's own guess".to_owned(), held == AUTO || held == KEYBOARD, "voice-language", AUTO.to_owned())];
                     all.extend(crate::app::voice::LANGUAGES.iter().map(|(code, name)| ((*name).to_owned(), held == code, "voice-language", (*code).to_owned())));
                     if !all.iter().any(|(_, holds, ..)| *holds) {
                         all.push((language_label(held), true, "voice-language", held.clone()));
@@ -1502,6 +1507,7 @@ impl SettingsScreen {
             Part::Quiet => quiet_words(settings.rings.quiet),
             Part::Quieter | Part::Louder => format!("{}%", settings.rings.volume),
             Part::After => after_words(settings.rings.done_after),
+            Part::Language if settings.voice.hears != crate::app::voice::APPLE && settings.voice.language == crate::app::voice::KEYBOARD => "The model's own guess".into(),
             Part::Language => language_label(&settings.voice.language),
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
