@@ -526,22 +526,25 @@ impl Core {
         if !self.live(id) {
             return Reply::Failed { reason: format!("no terminal {id}") };
         }
-        // One in the background goes on there: no other can take it up.
+        // One in the background goes on there: no other can take it up. A
+        // Pi's file is its alone.
         let own = self.layout.teller(id).is_some_and(|(_, own)| own);
-        let Some(Conversation { pid, session, folder, .. }) = self.layout.conversation(id).filter(|_| own) else {
+        let shown = self.layout.conversation(id).filter(|shown| own || shown.agent == "pi");
+        let Some(Conversation { agent: whose, pid, session, folder }) = shown else {
             return Reply::Failed { reason: "This Terminal tells of no Claude Code conversation to go on with.".into() };
         };
+        let name = if whose == "pi" { "Pi" } else { "Claude Code" };
         // Its program ends for this: never in the middle of its work, nor
         // over what it asks.
         let status = self.terminals.get(&id).and_then(|t| agent(id, t, &self.layout)).map(|agent| agent.status).unwrap_or_default();
         match status.as_str() {
-            "working" => return Reply::Failed { reason: "Claude Code is working: stop it first.".into() },
-            "blocked" => return Reply::Failed { reason: "Claude Code asks something: answer it first.".into() },
+            "working" => return Reply::Failed { reason: format!("{name} is working: stop it first.") },
+            "blocked" => return Reply::Failed { reason: format!("{name} asks something: answer it first.") },
             _ => {}
         }
         let Some(exe) = self.exe.to_str().map(str::to_owned) else { return Reply::Failed { reason: "Moonship's path is not UTF-8".into() } };
         let folder = folder.or_else(|| self.layout.folder(id).map(str::to_owned)).unwrap_or_default();
-        let argv: Vec<String> = [exe.as_str(), "chat", "--agent", "claude", "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
+        let argv: Vec<String> = [exe.as_str(), "chat", "--agent", whose, "--resume", &session, "--after", &pid.to_string()].map(str::to_owned).to_vec();
         let workspace = self.layout.workspaces.get(&id).cloned();
         let place = self.layout.place(id);
         // The same agent in the same home: its conversation is there.
@@ -2284,7 +2287,7 @@ impl Core {
         let mut start = Vec::new();
         if let Some(first) = argv.first()
             && (first.starts_with('/') || profile && !first.contains('/'))
-            && Path::new(first).file_name().and_then(|n| n.to_str()).is_some_and(crate::agents::interactive)
+            && Path::new(first).file_name().and_then(|n| n.to_str()).is_some_and(crate::agents::launched)
         {
             let exe = self.exe.to_str().ok_or_else(|| io::Error::other("Use a UTF-8 executable path"))?;
             start.extend([exe.to_owned(), "exec-agent".into()]);

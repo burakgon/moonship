@@ -535,6 +535,16 @@ impl Talks {
         out
     }
 
+    /// As `shows`, where the conversation has both forms to choose: a chat
+    /// of an agent that cannot go on in a Terminal has only its own.
+    pub fn forms(&self, route: &Connection, bar: &Bar, id: u32) -> Option<bool> {
+        let shows = self.shows(route, bar, id)?;
+        let talks = self.talks.borrow();
+        let agent = talks.iter().find(|t| t.terminal == id && t.route.same(route)).and_then(|t| t.conv.hello.str("agent")).filter(|a| !a.is_empty());
+        let only = bar.chat_of(id).is_some() && agent.is_some_and(|a| !crate::chat::goes_on_in_terminal(a));
+        (!only).then_some(shows)
+    }
+
     /// Whether the chat of `id` can do `what` now, as its program says.
     pub fn can(&self, route: &Connection, id: u32, what: &str) -> bool {
         self.talks.borrow().iter().find(|t| t.terminal == id && t.route.same(route)).is_some_and(|t| t.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what)))

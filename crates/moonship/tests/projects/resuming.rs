@@ -182,7 +182,9 @@ fn a_conversation_that_cannot_be_resumed_says_why_in_plain_words() {
     assert_eq!(refused(&["claude", "00000000-0000-4000-8000-000000000000"]), "That conversation is no longer there.");
     assert_eq!(refused(&["claude", "--dangerously-skip-permissions"]), "That conversation is no longer there.");
     assert_eq!(refused(&["claude", GONE]), format!("Its folder is gone: {}", host.0.join("Gone").display()));
-    assert_eq!(refused(&["pi", ONE]), "Name claude, codex or antigravity, and the id of one of its conversations.");
+    // Pi's and OpenCode's conversations are resumed since 0.29: an agent
+    // that keeps none Moonship reads is refused as one before was.
+    assert_eq!(refused(&["gemini", ONE]), "Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.");
     assert_eq!(refused(&["codex", &codex]), "Codex is not installed on this computer.");
     // Asked only of its own Core, by this program.
     for internal in [&["projects", "holding"][..], &["projects", "resumed", "claude", ONE, orbit.as_str()]] {

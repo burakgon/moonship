@@ -64,7 +64,7 @@ fn custom() -> Option<PathBuf> {
 }
 
 pub fn program(name: &str) -> Option<PathBuf> {
-    if name == ANTIGRAVITY {
+    if name == ANTIGRAVITY || Agent::offered(name).is_some_and(Agent::extra) {
         return agents::Paths::default().find(name);
     }
     if let Some(agent) = Agent::named(name) {
@@ -93,11 +93,17 @@ pub fn programs() -> Vec<(String, &'static str)> {
     if paths.find(ANTIGRAVITY).is_some() {
         entries.push((ANTIGRAVITY.into(), "available"));
     }
+    // Those that speak ACP alone, where they are installed.
+    for agent in agents::OFFERED.into_iter().filter(|agent| agent.extra()) {
+        if paths.find(agent.name()).is_some() {
+            entries.push((agent.name().to_owned(), "available"));
+        }
+    }
     if let Some(files) = custom().and_then(|p| p.read_dir().ok()) {
         let mut names: Vec<_> = files
             .flatten()
             .filter_map(|file| file.file_name().into_string().ok())
-            .filter(|name| name != ANTIGRAVITY && Agent::named(name).is_none() && program(name).is_some())
+            .filter(|name| name != ANTIGRAVITY && Agent::offered(name).is_none() && program(name).is_some())
             .collect();
         names.sort_unstable();
         entries.extend(names.into_iter().map(|name| (name, "available")));

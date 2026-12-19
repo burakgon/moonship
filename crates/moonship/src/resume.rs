@@ -255,7 +255,7 @@ pub fn uuid(id: &str) -> bool {
 
 /// A conversation as OpenCode names one: `ses_`, twelve hexadecimal digits
 /// in lower case that tell its time, and fourteen letters and digits.
-fn opencode_session(id: &str) -> bool {
+pub fn opencode_session(id: &str) -> bool {
     id.strip_prefix("ses_").is_some_and(|rest| {
         let rest = rest.as_bytes();
         rest.len() == 26 && rest[..12].iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) && rest[12..].iter().all(u8::is_ascii_alphanumeric)

@@ -99,7 +99,7 @@ impl Icon {
             Some(agents::Agent::OpenCode) => Icon::OpenCode,
             Some(agents::Agent::Pi) => Icon::Pi,
             Some(agents::Agent::Antigravity) => Icon::Antigravity,
-            None => Icon::Agent,
+            Some(agents::Agent::Acp(_)) | None => Icon::Agent,
         }
     }
 }

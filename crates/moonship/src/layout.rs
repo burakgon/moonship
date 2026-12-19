@@ -769,11 +769,14 @@ impl Layout {
         self.resumes_by(id)
             .filter(|(_, r)| r.uid == crate::sys::uid())
             .filter_map(|(pid, r)| {
-                let argv = crate::resume::trusted(&r.argv)?;
+                // A Pi started with words of its own is read all the same.
+                let argv = crate::resume::trusted(&r.argv).or_else(|| crate::chat::pi_session(&r.argv).map(|id| vec!["pi".into(), "--session".into(), id.into()]))?;
                 let (agent, session) = match argv.as_slice() {
                     [agent, how, session] if agent == "claude" && how == "--resume" => ("claude", session),
                     [agent, how, session] if agent == "codex" && how == "resume" && self.served.contains(&pid) => ("codex", session),
                     [agent, how, session] if agent == "agy" && how == "--conversation" && self.served.contains(&pid) => ("antigravity", session),
+                    // Its file is read as it grows.
+                    [agent, how, session] if agent == "pi" && how == "--session" => ("pi", session),
                     _ => return None,
                 };
                 let folder = [&r.cwd, &r.folder].into_iter().find(|f| !f.is_empty()).cloned();
@@ -871,11 +874,12 @@ impl Layout {
         for id in ids {
             let shown = self.conversation(id).map(|shown| (shown.agent, shown.session));
             let told = self.resumes_by(id).filter(|(_, r)| r.uid == crate::sys::uid()).filter_map(|(_, r)| {
-                let argv = crate::resume::trusted(&r.argv)?;
+                let argv = crate::resume::trusted(&r.argv).or_else(|| crate::chat::pi_session(&r.argv).map(|id| vec!["pi".into(), "--session".into(), id.into()]))?;
                 match argv.as_slice() {
                     [agent, how, session] if agent == "claude" && how == "--resume" => Some(("claude", session.clone())),
                     [agent, how, session, ..] if agent == "codex" && how == "resume" => Some(("codex", session.clone())),
                     [agent, how, session] if agent == "agy" && how == "--conversation" => Some(("antigravity", session.clone())),
+                    [agent, how, session] if agent == "pi" && how == "--session" => Some(("pi", session.clone())),
                     _ => None,
                 }
             });

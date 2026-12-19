@@ -470,7 +470,7 @@ impl Viewer {
         }
         // A conversation that has two forms shows in the other.
         let shows = self.talks.shows(&self.connection, bar, id);
-        match shows {
+        match self.talks.forms(&self.connection, bar, id) {
             Some(true) => menu.add("Show Terminal", Offer::Show(id, false)),
             Some(false) => menu.add("Show as Chat", Offer::Show(id, true)),
             None => {}

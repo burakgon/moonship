@@ -323,7 +323,8 @@ moonship projects resume AGENT ID [chat]
   `list` says `"uploads":true` where the computer takes them.
 - `conversations` lists the conversations of the agents on that computer,
   newest first, at most 400: `{"agent","id","title","folder","used"}`, where
-  `agent` is `claude`, `codex` or `antigravity` and `used` is in milliseconds
+  `agent` is `claude`, `codex`, `antigravity`, `pi` or `opencode` (the last
+  two from 0.29) and `used` is in milliseconds
   since 1970. `"chat":true` is on one that can go on as a chat there,
   `"running":true` on one that a program has open, and
   `"terminal"` on one open in a Terminal there. `resume` opens it in its own
