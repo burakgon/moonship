@@ -41,6 +41,8 @@ pub(super) struct Bounds {
     pub step: i32,
     pub cols: usize,
     pub narrow: bool,
+    /// Markdown as it is meant, beside its source.
+    pub aside: Option<Rect>,
 }
 impl Bounds {
     pub fn new(f: &Files, area: Rect, scale: f64) -> Self {
@@ -50,13 +52,21 @@ impl Bounds {
         let searching = f.current().is_some_and(|e| e.find.is_some());
         let height = if f.outside.is_some() { p(44.) } else if searching { p(43.) } else { 0 };
         let bar = rect(area.x, bottom(head), area.width, height);
-        let body = rect(area.x, bottom(bar) + p(2.), area.width, bottom(area) - bottom(bar) - p(2.));
+        let mut body = rect(area.x, bottom(bar) + p(2.), area.width, bottom(area) - bottom(bar) - p(2.));
+        // Side by side, the source at the left and what it means at the
+        // right; where there is no room for both, the source alone.
+        let aside = (f.both() && area.width >= p(620.)).then(|| {
+            let half = area.width / 2;
+            let aside = rect(body.x + half + p(1.).max(1), body.y, body.width - half - p(1.).max(1), body.height);
+            body.width = half;
+            aside
+        });
         let n = f.current().map_or(1, |e| e.lines.len());
         let gutter = p(if narrow { 19. } else { 26. }) + measure(&"0".repeat((n.ilog10() as usize + 1).max(2)), scale);
         let code = rect(body.x + gutter, body.y, body.width - gutter - p(if narrow { 9. } else { 18. }), body.height);
         let advance = measure("01234567890123456789", scale) as f64 / 20.;
         let cols = ((code.width - p(5.)).max(1) as f64 / advance.max(1.)).floor().max(1.) as usize;
-        let mut bounds = Self { scale, panel: area, body, head, bar, code, step: p(21.).max(1), cols, narrow };
+        let mut bounds = Self { scale, panel: area, body, head, bar, code, step: p(21.).max(1), cols, narrow, aside };
         // A file on its way: a small card at the foot of where it will be,
         // with what is typed before it is there.
         if let Some(o) = f.visible_opening() {
@@ -70,6 +80,13 @@ impl Bounds {
             bounds.body = rect(x + p(8.), y + p(36.), width - p(16.), draft - p(6.));
         }
         bounds
+    }
+    /// The bounds of what is beside the source, for its Markdown.
+    pub fn reading(self) -> Self {
+        match self.aside {
+            Some(aside) => Self { body: aside, code: aside, narrow: aside.width < px(self.scale, 460.), aside: None, ..self },
+            None => self,
+        }
     }
     pub fn page(self) -> f64 {
         (self.body.height as f64 / self.step as f64).max(1.)
@@ -145,6 +162,32 @@ impl Canvas<'_> {
         self.p.text(r, title, style, Align::Center, ink);
         self.hit(a, r)
     }
+    /// Choices of which one is chosen, side by side up to `end`: where
+    /// they begin.
+    pub(super) fn segments(&mut self, end: i32, y: i32, height: i32, items: &[(Action, &str, bool)]) -> i32 {
+        let pad = self.px(10.);
+        let inset = self.px(2.);
+        let widths: Vec<i32> = items.iter().map(|(_, word, _)| (Style::Message.wide(word) * self.p.scale).ceil() as i32 + 2 * pad).collect();
+        let total = widths.iter().sum::<i32>() + 2 * inset;
+        let group = rect(end - total, y, total, height);
+        let ch = &self.theme.chrome;
+        self.p.fill(group, 8., tint(ch.label, 0x0e));
+        let mut x = group.x + inset;
+        for (&(a, word, chosen), width) in items.iter().zip(widths) {
+            let r = rect(x, y + inset, width, height - 2 * inset);
+            if chosen {
+                self.p.fill(r, 6., tint(ch.label, if self.theme.is_dark() { 0x26 } else { 0x1c }));
+            } else if self.hover == Some(a) {
+                self.p.fill(r, 6., tint(ch.label, 0x10));
+            }
+            self.p.text(r, word, Style::Message, Align::Center, if chosen { ch.label } else { ch.secondary });
+            if !chosen {
+                self.hit(a, r);
+            }
+            x += width;
+        }
+        group.x
+    }
     pub(super) fn icon(&mut self, a: Action, r: Rect, ico: Icon, side: f64) {
         if self.hover == Some(a) {
             self.p.fill(r, 8., tint(self.theme.chrome.label, 0x12))
@@ -178,10 +221,18 @@ impl Files {
         if self.opening.is_some() {
             return;
         }
-        if let (Some(preview), Some(e)) = (&mut self.preview, &self.editor) {
-            preview.fit(&e.field.value, b);
-        } else if let Some(e) = self.current_mut() {
+        let alone = self.preview.as_ref().is_some_and(|p| !p.both);
+        if !alone && let Some(e) = self.current_mut() {
             e.fit(b.cols, b.page())
+        }
+        if let (Some(preview), Some(e)) = (&mut self.preview, &self.editor) {
+            if alone {
+                preview.fit(&e.field.value, b);
+            } else if b.aside.is_some() {
+                let r = b.reading();
+                preview.fit(&e.field.value, r);
+                preview.follow(e.rows.get(e.top.max(0.) as usize).map_or(1, |row| row.line + 1), r);
+            }
         }
     }
     /// Where the files are: the computer if it is another one, and the
@@ -262,6 +313,12 @@ impl Files {
             let find = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
             c.icon(Find, find, Icon::Search, 15.);
             end = find.x - p(8.);
+        }
+        // Markdown as its source, as it is meant, or both side by side.
+        if self.markdown() && self.outside.is_none() && head.width >= p(640.) {
+            let alone = self.preview.as_ref().is_some_and(|p| !p.both);
+            let modes = [(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, "Preview", alone)];
+            end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
         }
         let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
         if self.outside.is_none() && e.doc.editable && (e.dirty() || saving) {
@@ -407,7 +464,7 @@ impl Files {
         let height = p(32.);
         let x = right(b.panel) - p(14.) - width;
         let (first, last) = e.line_span();
-        let span = if self.preview.is_some() {
+        let span = if self.previewing() {
             None
         } else {
             let start = e.rows.partition_point(|row| row.line < first);
@@ -464,7 +521,14 @@ impl Files {
         let (field, mut cursor) = self.editor_chrome(&mut c, b);
         if let Some(editor) = self.current() {
             c.hit(Action::Code, b.body);
-            if let Some(preview) = &self.preview {
+            if let (Some(preview), Some(aside)) = (self.preview.as_ref().filter(|p| p.both), b.aside) {
+                c.hit(Action::Rendered, aside);
+                if paint {
+                    c.p.fill(rect(aside.x - c.px(1.).max(1), aside.y, c.px(1.).max(1), aside.height), 0., tint(c.theme.chrome.label, 0x16));
+                    preview.draw(&mut c, b.reading(), None);
+                }
+            }
+            if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
                 if paint {
                     preview.draw(&mut c, b, editor.field.selection().map(|_| editor.line_span()));
                 }
@@ -516,7 +580,19 @@ impl Files {
         } else if let Some(e) = self.current() {
             let (a, z) = e.line_span();
             let _ = writeln!(out, "files-lines {} {} {} {}", a + 1, z + 1, e.lines.len(), e.dirty());
-            if let Some(preview) = &self.preview {
+            if self.markdown() {
+                let shown = match &self.preview {
+                    None => "source",
+                    Some(p) if p.both => "both",
+                    Some(_) => "preview",
+                };
+                let _ = writeln!(out, "files-markdown {shown}");
+            }
+            if let (Some(preview), Some(aside)) = (self.preview.as_ref().filter(|p| p.both), b.aside) {
+                let _ = writeln!(out, "files-aside {aside}");
+                preview.describe(b.reading(), &mut out, None);
+            }
+            if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
                 preview.describe(b, &mut out, self.current().and_then(|e| e.field.selection().map(|_| e.line_span())));
             } else {
                 for (i, row) in e.rows.iter().enumerate().skip(e.top as usize).take(b.page().ceil() as usize + 1) {

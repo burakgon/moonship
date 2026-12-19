@@ -68,6 +68,11 @@ enum Action {
     Following,
     CopyPath,
     Reveal,
+    /// Markdown beside its source; the Markdown there; a link in it.
+    Both,
+    Rendered,
+    Follow,
+    CopyCode,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -76,6 +81,7 @@ pub enum Item {
     Reload,
     Preview,
     Source,
+    Both,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
@@ -109,6 +115,10 @@ pub enum Outcome {
     Menu(Rect),
     /// The file shown in Finder, by its path on this computer.
     Reveal(String),
+    /// A link of its Markdown to the web or to mail.
+    Link(String),
+    /// A file of the project a link of its Markdown leads to, at a line.
+    File(String, usize),
 }
 
 pub struct Files {
@@ -138,6 +148,8 @@ pub struct Files {
     /// A file that is no text to edit, shown for what it is; and one on its
     /// way, which takes its place when it is the picture beside it.
     seen: Option<Box<seen::Seen>>,
+    /// The link of its Markdown just pressed.
+    following: Option<String>,
     seeing: Option<(seen::Loading, bool)>,
     on_disk: bool,
     dialog: Dialog,
@@ -200,6 +212,7 @@ impl Files {
             preview: None,
             outside: None,
             seen: None,
+            following: None,
             seeing: None,
             on_disk: false,
             dialog: Dialog::None,
@@ -320,6 +333,32 @@ impl Files {
         } else {
             self.say("This file is no longer in the project.")
         }
+    }
+
+    /// Where a link of its Markdown leads: the web, a heading or a line of
+    /// it, another file of the project.
+    fn follow(&mut self, link: &str) -> Outcome {
+        let Some(path) = self.path().map(str::to_owned) else { return Outcome::Stay };
+        let line = match preview::lead(&path, link) {
+            Some(preview::Lead::Web(url)) => return Outcome::Link(url),
+            Some(preview::Lead::File(target, line)) if target != path => return Outcome::File(target, line),
+            Some(preview::Lead::File(_, line)) => Some(line),
+            Some(preview::Lead::Heading(anchor)) => self.editor.as_ref().and_then(|e| preview::heading(&e.field.value, &anchor)),
+            None => {
+                self.say("This link leads out of the project.");
+                return Outcome::Stay;
+            }
+        };
+        match (line, &mut self.preview) {
+            (None, _) => self.say("No heading of that name in this file."),
+            (Some(line), Some(p)) if !p.both => p.reach(line),
+            (Some(line), _) => {
+                if let Some(e) = &mut self.editor {
+                    e.goto(line);
+                }
+            }
+        }
+        Outcome::Stay
     }
 
     /// Shows the picture beside it in its folder, in its place.
@@ -743,7 +782,16 @@ impl Files {
     pub fn items(&self) -> Vec<(&'static str, Item)> {
         let mut items = vec![("Reload from Disk", Item::Reload)];
         if self.markdown() {
-            items.push(if self.preview.is_some() { ("Source", Item::Source) } else { ("Preview", Item::Preview) });
+            let alone = self.preview.as_ref().is_some_and(|p| !p.both);
+            if self.preview.is_some() {
+                items.push(("Source", Item::Source));
+            }
+            if !self.both() {
+                items.push(("Side by Side", Item::Both));
+            }
+            if !alone {
+                items.push(("Preview", Item::Preview));
+            }
         }
         items
     }
@@ -752,6 +800,7 @@ impl Files {
             Item::Reload => Action::Check,
             Item::Preview => Action::Preview,
             Item::Source => Action::Source,
+            Item::Both => Action::Both,
         };
         self.activate(view, action)
     }
@@ -787,8 +836,22 @@ impl Files {
             Refresh => self.request(view, Job::Catalog),
             // What the opening card copies, and what opens a menu.
             Code | Copy | More => {}
-            Preview => self.show_preview(),
+            Preview => self.show_preview(false),
+            Both => self.show_preview(true),
             Source => self.show_source(None),
+            Follow => {
+                if let Some(link) = self.following.take() {
+                    return self.follow(&link);
+                }
+            }
+            CopyCode => {
+                if let Some(code) = self.following.take()
+                    && view.set_pasteboard_text(&code).is_ok()
+                {
+                    self.say("Copied");
+                }
+            }
+            Rendered => {}
             Save => self.request(view, Job::Save(None)),
             Check => self.request(view, Job::Check),
             Find if self.outside.is_some() => {}

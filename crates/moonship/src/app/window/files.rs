@@ -128,17 +128,16 @@ impl Viewer {
                 return handled;
             }
             Outcome::Reveal(full) => {
-                if !self.control {
-                    let _ = std::thread::Builder::new().name("reveal-file".into()).spawn(move || {
-                        #[cfg(target_os = "macos")]
-                        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(full).status();
-                        #[cfg(target_os = "linux")]
-                        if let Some(dir) = std::path::Path::new(&full).parent() {
-                            let _ = std::process::Command::new("xdg-open").arg(dir).status();
-                        }
-                    });
-                }
+                self.show_file(&full);
                 return handled;
+            }
+            Outcome::Link(url) => {
+                self.open(&url);
+                return handled;
+            }
+            Outcome::File(path, line) => {
+                let id = f.id;
+                self.open_file(view, id, path, line);
             }
         }
         native::set_pointer(Pointer::Arrow);

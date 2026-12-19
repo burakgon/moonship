@@ -236,6 +236,26 @@ impl Files {
         }
         None
     }
+    /// The link of its Markdown under the pointer.
+    fn link_at(&self, x: f64, y: f64, b: Bounds) -> Option<String> {
+        let preview = self.preview.as_ref().filter(|_| self.dialog == Dialog::None && self.outside.is_none())?;
+        let b = match b.aside {
+            Some(aside) if preview.both && aside.contains(x, y) => b.reading(),
+            _ if !preview.both && b.body.contains(x, y) => b,
+            _ => return None,
+        };
+        preview.link_at(x, y, b).map(str::to_owned)
+    }
+    /// The code of its Markdown whose Copy is under the pointer.
+    fn code_at(&self, x: f64, y: f64, b: Bounds) -> Option<String> {
+        let preview = self.preview.as_ref().filter(|_| self.dialog == Dialog::None && self.outside.is_none())?;
+        let b = match b.aside {
+            Some(aside) if preview.both && aside.contains(x, y) => b.reading(),
+            _ if !preview.both && b.body.contains(x, y) => b,
+            _ => return None,
+        };
+        preview.copy_at(x, y, b).map(str::to_owned)
+    }
     fn point(&mut self, m: &window::Mouse, b: Bounds, t: &Theme) -> Option<Action> {
         use Action::*;
         let scene = self.scene(b, t, false);
@@ -243,8 +263,12 @@ impl Files {
         let shift = m.modifiers & SHIFT != 0;
         match m.kind {
             MouseKind::Moved => {
+                let link = self.link_at(m.x, m.y, b).or_else(|| self.code_at(m.x, m.y, b)).is_some();
                 window::set_pointer(match at {
+                    Some(Code | Rendered) if link => Pointer::Link,
+                    Some(Rendered) => Pointer::Arrow,
                     Some(Find) if scene.field.is_some() => Pointer::Text,
+                    Some(Code) if self.previewing() => Pointer::Arrow,
                     Some(Code) => Pointer::Text,
                     Some(_) => Pointer::Link,
                     None => Pointer::Arrow,
@@ -261,7 +285,24 @@ impl Files {
                     self.pressed = None;
                     return Some(More);
                 }
-                if at == Some(Code) && let Some(preview) = &mut self.preview {
+                if matches!(at, Some(Code | Rendered)) && let Some(code) = self.code_at(m.x, m.y, b) {
+                    self.following = Some(code);
+                    self.pressed = None;
+                    return Some(CopyCode);
+                }
+                if matches!(at, Some(Code | Rendered)) && let Some(link) = self.link_at(m.x, m.y, b) {
+                    self.following = Some(link);
+                    self.pressed = None;
+                    return Some(Follow);
+                }
+                if at == Some(Rendered) {
+                    if m.clicks >= 2
+                        && let Some(line) = self.preview.as_ref().and_then(|p| p.at_y(m.y, b.reading()))
+                        && let Some(e) = &mut self.editor
+                    {
+                        e.goto(line);
+                    }
+                } else if at == Some(Code) && let Some(preview) = self.preview.as_mut().filter(|p| !p.both) {
                     let line=preview.at_y(m.y,b);
                     if m.clicks>=2 {
                         self.show_source(line);
@@ -288,7 +329,7 @@ impl Files {
                 }
             }
             MouseKind::Dragged if m.button == 0 && self.dialog == Dialog::None => {
-                if self.pressed==Some(Code) && let Some(p)=&mut self.preview
+                if self.pressed==Some(Code) && let Some(p)=self.preview.as_mut().filter(|p| !p.both)
                     && let Some(anchor)=p.selection_anchor && let Some(e)=&mut self.editor {
                     if m.y < b.body.y as f64 {p.scroll(-22.*b.scale,b);}
                     if m.y > (b.body.y+b.body.height) as f64 {p.scroll(22.*b.scale,b);}
@@ -375,8 +416,9 @@ impl Files {
                 self.hover = None;
                 self.pressed = None;
                 if self.dialog == Dialog::None && b.body.contains(s.x, s.y) {
-                    if let Some(preview)=&mut self.preview{
-                        preview.scroll(if s.precise{-s.dy*scale}else{-s.dy*22.*scale},b);
+                    let beside = b.aside.is_some_and(|r| r.contains(s.x, s.y));
+                    if let Some(preview) = self.preview.as_mut().filter(|p| !p.both || beside) {
+                        preview.scroll(if s.precise{-s.dy*scale}else{-s.dy*22.*scale}, if beside { b.reading() } else { b });
                     } else if let Some(e) = self.current_mut() {
                         e.scroll(d, b.page())
                     }
