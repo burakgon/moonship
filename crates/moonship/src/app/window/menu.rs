@@ -113,6 +113,14 @@ pub(super) enum Offer {
     /// What a menu of the browser's profiles, elements or a project's
     /// pages chose.
     Browser(super::browser_more::Do),
+    /// The Projects page on the project of a workspace; its cleanup; and
+    /// Add Project on a computer.
+    ProjectPage(String),
+    CleanUp(String),
+    AddProjectOn(String),
+    /// The branch new work of a project starts from, chosen on the
+    /// Projects page of a computer there.
+    ProjectStart(usize, String, String),
 }
 
 /// What a chat's menu does.
@@ -693,6 +701,14 @@ impl Viewer {
                     self.editor_items(&mut menu, Self::folder_target(&ws.folder));
                 }
                 self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
+                // Its project's own page, and what of it can go.
+                if bar.projects.ready {
+                    menu.rule();
+                    menu.add("Project Settings…", Offer::ProjectPage(workspace.clone()));
+                    if ws.git {
+                        menu.add("Clean Up Workspaces…", Offer::CleanUp(workspace.clone()));
+                    }
+                }
                 if bar.projects.ready {
                     menu.rule();
                     menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
@@ -730,6 +746,7 @@ impl Viewer {
                 if connected != Some(false) {
                     menu.add("New Workspace…", Offer::List(Action::Start(name.clone())));
                     menu.add("Open Folder…", Offer::List(Action::Folder(name.clone())));
+                    menu.add("Add Project…", Offer::AddProjectOn(name.clone()));
                     menu.rule();
                 }
                 if let Some(connected) = connected {
@@ -795,6 +812,10 @@ impl Viewer {
                 let connection = self.connection.clone();
                 self.set_always_place(view, &connection, &root, place);
             }
+            Offer::ProjectPage(workspace) => self.open_project_of(view, &workspace),
+            Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
+            Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
+            Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),

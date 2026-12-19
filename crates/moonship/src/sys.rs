@@ -150,6 +150,8 @@ unsafe extern "C" {
     fn getpgrp() -> Pid;
     fn getpid() -> Pid;
     fn getsid(pid: Pid) -> Pid;
+    #[link_name = "getpgid"]
+    fn group_id(pid: Pid) -> Pid;
     fn tcsetattr(fd: c_int, action: c_int, termios: *const Termios) -> c_int;
     fn cfmakeraw(termios: *mut Termios);
     fn getentropy(buffer: *mut c_void, size: usize) -> c_int;
@@ -175,6 +177,20 @@ pub struct Process {
     pub started: u64,
     /// Its controlling terminal's device, if it has one.
     pub tty: Option<u64>,
+    /// Its own process group.
+    pub group: Pid,
+}
+
+/// The process group in front of the terminal of `program`, a Terminal's
+/// own program, as `tcgetpgrp` on its pty tells it: the kernel's own
+/// record of that terminal, read now. None where it has no terminal.
+pub fn front_group(program: Pid) -> Option<Pid> {
+    process(program).filter(|program| program.tty.is_some() && program.foreground > 0).map(|program| program.foreground)
+}
+
+/// Whether process `pid` is in group `group`.
+pub fn in_group(pid: Pid, group: Pid) -> bool {
+    process(pid).is_some_and(|process| process.group > 0 && process.group == group)
 }
 
 /// The session process `pid` is in: the pid of the one that began it.
@@ -182,6 +198,13 @@ pub fn session(pid: Pid) -> Option<Pid> {
     // SAFETY: getsid takes no pointer.
     let sid = unsafe { getsid(pid) };
     (sid > 0).then_some(sid)
+}
+
+/// The process group process `pid` is in.
+pub fn group_of(pid: Pid) -> Option<Pid> {
+    // SAFETY: getpgid takes no pointer.
+    let group = unsafe { group_id(pid) };
+    (pid > 0 && group > 0).then_some(group)
 }
 
 /// Fills `bytes` from the kernel's random source, at most 256 of them.
@@ -384,6 +407,16 @@ pub fn writable(path: &Path) -> bool {
     let Ok(name) = CString::new(path.as_os_str().as_bytes()) else { return false };
     // SAFETY: name is NUL-terminated and lives through the call.
     unsafe { access(name.as_ptr(), 2) == 0 }
+}
+
+/// File `path` opened to read where it is a regular file: a pipe, a socket
+/// or a device in its place is never waited on, and is an error.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let file = File::options().read(true).custom_flags(O_NONBLOCK | O_NOCTTY).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    Ok(file)
 }
 
 /// A short configuration file on a lookup path. A FIFO in its place
@@ -866,6 +899,27 @@ pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_s_parent_is_told_as_ps_tells_it_for_root_s_processes_too() {
+        let own = std::process::id() as Pid;
+        assert_eq!(parent(own), process(own).map(|process| process.parent));
+        let listed = std::process::Command::new("ps").args(["-axo", "pid=,ppid=,user="]).output().unwrap().stdout;
+        let rows: Vec<(Pid, Pid, String)> = String::from_utf8_lossy(&listed)
+            .lines()
+            .filter_map(|row| {
+                let mut words = row.split_whitespace();
+                Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?, words.next()?.to_owned()))
+            })
+            .collect();
+        // Root's first, where this computer shows them: a Mac always does.
+        let mut asked: Vec<_> = rows.iter().filter(|(pid, _, user)| user == "root" && *pid > 1).take(20).collect();
+        assert!(cfg!(not(target_os = "macos")) || !asked.is_empty());
+        asked.extend(rows.iter().filter(|(pid, _, user)| user != "root" && *pid > 1).take(20));
+        // A process may end between the two looks: most are still there.
+        let same = asked.iter().filter(|(pid, ppid, _)| parent(*pid) == Some(*ppid)).count();
+        assert!(asked.is_empty() || same * 2 > asked.len(), "{same} of {}", asked.len());
+    }
 
     #[test]
     fn a_process_tells_the_files_it_holds_open_and_no_more_once_it_closed_them() {

@@ -29,6 +29,12 @@ pub struct Action {
     /// person allowed, the setup that is ticked.
     pub on: bool,
     pub from: String,
+    /// What the sheet shows of a repository's action, as its computer
+    /// tells it: a press on it says so.
+    pub hash: String,
+    /// A repository's key the person has not yet seen on the sheet, by what
+    /// its computer is told once they have: it runs nothing until then.
+    pub unseen: String,
 }
 
 impl Action {
@@ -52,6 +58,8 @@ impl Action {
             source: text(value, "source").unwrap_or_default(),
             on: flag("on"),
             from: text(value, "from").unwrap_or_default(),
+            hash: text(value, "hash").filter(|h| hash(h)).unwrap_or_default(),
+            unseen: text(value, "unseen").filter(|h| hash(h)).unwrap_or_default(),
         })
     }
 
@@ -63,6 +71,10 @@ impl Action {
         self.source == "repository"
     }
 
+    pub fn own(&self) -> bool {
+        self.source == "own"
+    }
+
     /// The icon it is drawn with.
     pub fn glyph(&self) -> Icon {
         glyph(&self.icon)
@@ -72,6 +84,11 @@ impl Action {
     pub fn word(&self) -> String {
         format!("{}{}", crate::projects::actions::WORD, self.id)
     }
+}
+
+/// Whether a word is a SHA-256 as its computer writes it.
+fn hash(word: &str) -> bool {
+    word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The icon of an action's word for it.
@@ -136,9 +153,22 @@ impl Actions {
         self.list.iter().find(|a| a.id == id)
     }
 
+    /// The key that runs `action`: its own, but never a key the person's
+    /// own action has, nor a repository's they have not yet seen on the
+    /// sheet. None for the setup.
+    pub fn key_of(&self, action: &Action) -> u8 {
+        if action.setup() || !action.unseen.is_empty() || self.held(action) { 0 } else { action.key }
+    }
+
+    /// Whether `action` is a repository's whose key the person's own
+    /// action has.
+    pub fn held(&self, action: &Action) -> bool {
+        action.shared() && action.key > 0 && self.list.iter().any(|a| a.own() && a.key == action.key)
+    }
+
     /// The one that key `n` runs.
     pub fn keyed(&self, n: u8) -> Option<&Action> {
-        self.list.iter().find(|a| a.key == n && !a.setup())
+        self.list.iter().find(|a| n > 0 && self.key_of(a) == n)
     }
 }
 
@@ -263,6 +293,24 @@ mod tests {
         assert!(clip(&"line\n".repeat(5000), 100).len() <= 100);
         assert_eq!(clip("ab\ncd", 3), "cd");
         assert!(clip("ünïcödé", 3).len() <= 3);
+    }
+
+    #[test]
+    fn a_key_runs_the_persons_own_action_and_never_one_a_repository_gave_it() {
+        // The repository's comes first in the list, with the key the
+        // person's own Dev has.
+        let body = r#"{"list":[{"id":"deploy","name":"Deploy","command":"./deploy","key":1,"source":"repository","on":true},{"id":"dev","name":"Dev","command":"pnpm dev","key":1,"source":"own","on":true}]}"#;
+        let actions = Actions::read(body, &json::parse(body).unwrap()).unwrap();
+        assert_eq!(actions.keyed(1).map(|a| a.id.as_str()), Some("dev"));
+        // A repository's key the person has not seen on the sheet runs
+        // nothing until they have.
+        let mark = "d".repeat(64);
+        let unseen = format!(r#"{{"list":[{{"id":"lint","name":"Lint","command":"pnpm lint","key":2,"source":"repository","on":true,"unseen":"{mark}"}}]}}"#);
+        let actions = Actions::read(&unseen, &json::parse(&unseen).unwrap()).unwrap();
+        assert_eq!(actions.keyed(2), None);
+        let seen = unseen.replace(&format!(r#","unseen":"{mark}""#), "");
+        let actions = Actions::read(&seen, &json::parse(&seen).unwrap()).unwrap();
+        assert_eq!(actions.keyed(2).map(|a| a.id.as_str()), Some("lint"));
     }
 
     #[test]

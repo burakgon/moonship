@@ -364,12 +364,14 @@ fn the_calls_of_0_29_cross_the_wire_whole_and_list_what_the_tree_shows() {
     assert_eq!(lazy(&plain), [("empty".into(), true, false), ("run.log".into(), false, true), ("target".into(), true, true)]);
     let Ok(Answer::List(all)) = act(&repo, Act::List { hidden: true, known: None }) else { panic!() };
     assert_eq!(all.paths, [".env", ".gitignore", "src/main.rs"]);
-    // Asked again with its stamp: nothing more, until the index changes.
+    // Asked again with its stamp: nothing more while the tree would show
+    // the same; a file made below the top folder, where Git does not look,
+    // is listed.
     assert_eq!(act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }), Ok(Answer::Unchanged));
     assert_ne!(all.stamp, plain.stamp);
-    repo.git(&["add", "src/main.rs"]);
+    repo.save("src/new.rs", "");
     let Ok(Answer::List(added)) = act(&repo, Act::List { hidden: false, known: Some(plain.stamp) }) else { panic!() };
-    assert_eq!(added.paths, plain.paths);
+    assert!(added.stamp != plain.stamp && added.paths.iter().any(|p| p == "src/new.rs"), "{:?}", added.paths);
     let Ok(Answer::Entries(inside)) = act(&repo, Act::Folder { path: "target".into(), hidden: false }) else { panic!() };
     assert_eq!(inside, [("debug".into(), Kind::Folder)]);
     let Ok(Answer::Piece(piece)) = act(&repo, Act::Read { path: "target/debug/app".into(), from: 2, most: 3 }) else { panic!() };
@@ -418,7 +420,7 @@ fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
     let read = |from: u64| act(&repo, Act::Read { path: "big.log".into(), from, most: 4096 });
     let Ok(Answer::Piece(first)) = read(0) else { panic!() };
     assert_eq!((first.data.len(), first.info.size), (4096, 18_000));
-    let Ok(Answer::Lines(lines)) = act(&repo, Act::Lines { path: "big.log".into() }) else { panic!() };
+    let Ok(Answer::Lines(lines)) = act(&repo, Act::Lines { path: "big.log".into(), from: Mark { at: 0, line: 0, start: true } }) else { panic!() };
     assert_eq!((lines.count, lines.info.stamp), (1001, first.info.stamp));
     // Shorter now: a piece past its end is empty, and its stamp is new.
     repo.save("big.log", "short\n");
@@ -429,13 +431,13 @@ fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
     // Gone: every call says so, and nothing else.
     fs::remove_file(repo.0.join("big.log")).unwrap();
     assert_eq!(read(0), Err(Issue::Gone));
-    assert_eq!(act(&repo, Act::Lines { path: "big.log".into() }), Err(Issue::Gone));
+    assert_eq!(act(&repo, Act::Lines { path: "big.log".into(), from: Mark { at: 0, line: 0, start: true } }), Err(Issue::Gone));
     assert_eq!(act(&repo, Act::Find { path: "big.log".into(), query: "a".into(), from: 0, most: 10 }), Err(Issue::Gone));
 }
 
 mod labs_trash {
     use super::super::manage::bin::{Bin, bin};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     fn folder() -> (PathBuf, impl Drop) {
         struct Gone(PathBuf);
@@ -448,7 +450,6 @@ mod labs_trash {
         std::fs::create_dir_all(&path).unwrap();
         (path.clone(), Gone(path))
     }
-    const ITEM: &str = "/Users/someone/Developer/orbit/notes.md";
     fn me() -> u32 {
         crate::sys::uid()
     }
@@ -457,9 +458,9 @@ mod labs_trash {
     fn a_release_build_without_control_never_reads_the_labs_trash() {
         let (lab, _gone) = folder();
         let set = || Some(lab.clone().into_os_string());
-        assert_eq!(bin(set(), false, false, Path::new(ITEM), me(), &[]), Bin::Real);
-        assert_eq!(bin(set(), true, false, Path::new(ITEM), me(), &[]), Bin::Lab(lab.clone()));
-        assert_eq!(bin(set(), false, true, Path::new(ITEM), me(), &[]), Bin::Lab(lab.clone()));
+        assert_eq!(bin(set(), false, false, me()), Bin::Real);
+        assert_eq!(bin(set(), true, false, me()), Bin::Lab(lab.clone()));
+        assert_eq!(bin(set(), false, true, me()), Bin::Lab(lab.clone()));
     }
 
     #[test]
@@ -469,21 +470,18 @@ mod labs_trash {
         std::os::unix::fs::symlink(&lab, lab.join("a link")).unwrap();
         let wrong = [PathBuf::from("trash"), lab.join("not made"), lab.join("a file"), lab.join("a link"), PathBuf::new()];
         for place in wrong {
-            assert_eq!(bin(Some(place.clone().into_os_string()), true, true, Path::new(ITEM), me(), &[]), Bin::None, "{place:?}");
+            assert_eq!(bin(Some(place.clone().into_os_string()), true, true, me()), Bin::None, "{place:?}");
         }
         // Another user's folder.
-        assert_eq!(bin(Some(lab.clone().into_os_string()), true, true, Path::new(ITEM), me() + 1, &[]), Bin::None);
+        assert_eq!(bin(Some(lab.clone().into_os_string()), true, true, me() + 1), Bin::None);
     }
 
     #[test]
-    fn under_control_or_in_a_temporary_folder_of_a_development_build_the_real_trash_is_refused() {
-        let temporary = [PathBuf::from("/private/tmp"), PathBuf::from("/var/folders")];
-        assert_eq!(bin(None, true, false, Path::new(ITEM), me(), &temporary), Bin::None);
-        assert_eq!(bin(None, true, true, Path::new(ITEM), me(), &temporary), Bin::None);
-        assert_eq!(bin(None, false, true, Path::new("/private/tmp/lab/orbit/notes.md"), me(), &temporary), Bin::None);
-        assert_eq!(bin(None, false, true, Path::new("/var/folders/x/T/orbit/notes.md"), me(), &temporary), Bin::None);
-        // Elsewhere, and in a release build, the person's own Trash.
-        assert_eq!(bin(None, false, true, Path::new(ITEM), me(), &temporary), Bin::Real);
-        assert_eq!(bin(None, false, false, Path::new("/private/tmp/orbit/notes.md"), me(), &temporary), Bin::Real);
+    fn a_development_build_or_one_under_control_without_a_labs_trash_has_no_trash_at_all() {
+        assert_eq!(bin(None, true, false, me()), Bin::None);
+        assert_eq!(bin(None, true, true, me()), Bin::None);
+        assert_eq!(bin(None, false, true, me()), Bin::None);
+        // A release build, as the person runs it: their own Trash.
+        assert_eq!(bin(None, false, false, me()), Bin::Real);
     }
 }

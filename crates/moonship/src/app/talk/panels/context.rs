@@ -79,8 +79,9 @@ impl Kind for Context {
             for file in files {
                 let Some(path) = file.str("path") else { continue };
                 let shown = file.str("shown").or_else(|| path.strip_prefix(&format!("{}/", self.place.folder))).unwrap_or(path).to_owned();
-                let opens = self.place.opens(path);
-                lines.push(Line::Row(Row { title: shown, code: true, value: tokens(file.num("tokens").unwrap_or(0.)), press: opens.then(|| format!("open:{path}")), ..Row::default() }));
+                let link = super::link_words(file);
+                let opens = link.is_none() && self.place.opens(path);
+                lines.push(Line::Row(Row { title: shown, code: true, note: link.unwrap_or_default(), value: tokens(file.num("tokens").unwrap_or(0.)), press: opens.then(|| format!("open:{path}")), ..Row::default() }));
             }
         }
         if self.compacts {

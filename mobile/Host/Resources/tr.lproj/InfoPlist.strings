@@ -1,3 +1,7 @@
 "NSLocalNetworkUsageDescription" = "Seçtiğiniz adreslerde eşleşmiş aygıtlardan şifreli bağlantı kabul edin.";
 "NSScreenCaptureUsageDescription" = "Eşleşmiş aygıtta seçtiğiniz ekranı veya pencereyi gösterin.";
 "NSAccessibilityUsageDescription" = "Ekranı veya pencereyi paylaşırken eşleşmiş aygıttan klavye ve imleç girişini kullanın.";
+"NSMicrophoneUsageDescription" = "Moonship, konuşma tuşunu ya da mikrofonu basılı tuttuğunuzda veya ona bastığınızda söylediklerinizi yazmak için ve tarayıcısında izin verdiğiniz siteler için dinler.";
+"NSSpeechRecognitionUsageDescription" = "Moonship söylediklerinizi bu Mac'te yazıya çevirir. Hiçbir şey başka bir yere gönderilmez.";
+"NSCameraUsageDescription" = "Moonship'te izin verdiğiniz sitelerin kamerayı kullanmasına izin verir.";
+"NSLocationUsageDescription" = "Konumunuzu Moonship'te izin verdiğiniz sitelerle paylaşır.";

@@ -68,6 +68,10 @@ impl Viewer {
                 self.words_given(origin);
             }
             self.talks.paste(&self.connection, id, words.text);
+            // In its field: the notes on files went with it.
+            if let Some(place) = words.files {
+                self.file_notes_sent(view, place);
+            }
             return;
         }
         self.go_to_opened(view, "the agent".into(), id);

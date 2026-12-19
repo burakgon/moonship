@@ -12,7 +12,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 mod back;
-pub use back::{Back, CARRY, CHECKPOINT, Copied, Mark, up_to};
+pub use back::{Back, CARRY, CHECKPOINT, Copied, Files, Mark, up_to};
 mod going_on;
 
 /// How long growth is gathered before it goes out.
@@ -39,6 +39,9 @@ const KEYS: usize = 1024;
 pub const FILE_MAX: u64 = 50 << 20;
 const UPLOADS: usize = 64;
 
+/// The most a draft says as it is told to every client (0.29).
+const DRAFT_LINE: usize = 3 << 20;
+
 /// Why the queue is held after a person stopped the turn.
 pub const PAUSED: &str = "Paused since you stopped it.";
 
@@ -50,6 +53,23 @@ pub struct Who {
     /// How an answer names them: "Ada's iPhone".
     pub by: String,
 }
+
+impl Who {
+    /// The chat itself at its plan's reset, going on as it was asked to:
+    /// no person's new message.
+    pub fn reset() -> Who {
+        Who { inside: false, by: RESET.to_owned() }
+    }
+
+    /// Whether it is the chat itself at its plan's reset.
+    pub fn at_reset(&self) -> bool {
+        !self.inside && self.by == RESET
+    }
+}
+
+/// How the chat itself is named at its plan's reset: no client is ever
+/// named so, as a client's name holds no control character.
+const RESET: &str = "\u{1}reset";
 
 #[derive(Debug)]
 struct Entry {
@@ -143,9 +163,18 @@ pub struct Talk {
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
-/// files sent in it, which go with it.
+/// files sent in it, which go with it. A test keeps none but in its own
+/// folder.
 fn draft_path(chat: &str) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    std::env::var_os("MOONSHIP_RESTORE")?;
     journal::valid(chat).then(|| journal::folder().map(|folder| folder.join(chat).join("draft.json")))?
+}
+
+/// Whether a person's message says what a kept draft says: the words
+/// either went or wait their turn to go.
+fn says(message: &J, words: &str) -> bool {
+    matches!(message.str("state"), Some("sent" | "sending" | "waiting" | "unsure")) && message.str("text").map(str::trim) == Some(words)
 }
 
 fn io(e: std::io::Error) -> String {
@@ -273,10 +302,22 @@ impl Talk {
         // Memory holds the last turn; what waits, sends or asks is read
         // whole, as the rules need it.
         let last_turn = talk.entries.iter().rposition(|e| e.kind == "turn").unwrap_or(0);
+        let kept = talk.draft_words();
+        let mut spent = None;
         for index in 0..talk.entries.len() {
             let entry = &talk.entries[index];
             if index >= last_turn.saturating_sub(1) || matches!(entry.kind.as_str(), "user" | "ask") {
                 let item = entry.place.and_then(|place| talk.journal.read(place));
+                // A message of the person's that this chat sent after the
+                // draft was kept, saying its words: the draft went, from a
+                // program that keeps none (0.28).
+                if let (Some((after, words)), Some(message)) = (&kept, &item)
+                    && entry.kind == "user"
+                    && talk.sent_after(message, *after)
+                    && says(message, words)
+                {
+                    spent = Some(message.str("by").unwrap_or("someone").to_owned());
+                }
                 if let Some(item) = &item
                     && let (Some(key), "user") = (item.str("key"), entry.kind.as_str())
                 {
@@ -290,7 +331,59 @@ impl Talk {
             }
         }
         talk.going_kept();
+        if let Some(by) = spent {
+            let _ = talk.spend_draft(&by, false);
+        }
         talk
+    }
+
+    /// The kept draft's words, trimmed, and the number of the first
+    /// message this chat sent after it: where it has both, and nothing else
+    /// that a message of the same words may not have taken along (quotes,
+    /// files).
+    fn draft_words(&self) -> Option<(f64, String)> {
+        let draft = self.draft.as_ref()?;
+        let words = draft.str("text")?.trim();
+        let alone = !words.is_empty() && draft.arr("quotes").is_empty() && draft.arr("files").is_empty();
+        alone.then(|| Some((draft.num("after")?, words.to_owned())))?
+    }
+
+    /// Whether this chat sent `message` itself, at a client's word (it has
+    /// the request's key), after a draft kept when its next message was to
+    /// be number `after`. History a follower reads back has no key, and a
+    /// message moved behind the draft keeps its number: neither went after
+    /// it. Where this cannot be told, it did not.
+    fn sent_after(&self, message: &J, after: f64) -> bool {
+        let ours = message.str("id").and_then(|id| id.strip_prefix(self.own.as_str())).and_then(|n| n.parse::<u64>().ok());
+        message.str("key").is_some_and(|key| !key.is_empty()) && ours.is_some_and(|n| n as f64 >= after)
+    }
+
+    /// The kept draft went as a message: an empty one stands in its place,
+    /// told to every client where `tell`. Words that did not go are never
+    /// let go of here.
+    fn spend_draft(&mut self, by: &str, tell: bool) -> Result<(), String> {
+        let draft = J::obj().with("text", "").with("at", js::now_ms()).with("by", by).with("after", self.next_id as f64);
+        self.keep_draft(&draft)?;
+        self.draft = Some(draft.clone());
+        if tell {
+            self.line(J::obj().with("draft", draft));
+        }
+        Ok(())
+    }
+
+    /// Keeps a draft beside the conversation, whole or not at all. Only a
+    /// conversation kept on the disk keeps its draft there.
+    fn keep_draft(&self, draft: &J) -> Result<(), String> {
+        let (None, Some(path)) = (&self.files, draft_path(&self.chat)) else { return Ok(()) };
+        let Some(folder) = path.parent() else { return Ok(()) };
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(io)?;
+        let partial = path.with_extension("partial");
+        let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(draft.text().as_bytes())
+        });
+        written.and_then(|()| std::fs::rename(&partial, &path)).map_err(io)
     }
 
     fn settle_after_open(&mut self) {
@@ -596,6 +689,15 @@ impl Talk {
     /// What follows an item: a turn that begins, or ends. A new turn lets
     /// memory go of what came before it.
     fn after_put(&mut self, item: &J, new: bool) {
+        // A message of the person's that this chat sent after the draft
+        // was kept, saying its words, took the draft along.
+        if item.str("kind") == Some("user")
+            && let Some((after, words)) = self.draft_words()
+            && self.sent_after(item, after)
+            && says(item, &words)
+        {
+            let _ = self.spend_draft(item.str("by").unwrap_or("someone"), true);
+        }
         if item.str("kind") != Some("turn") {
             return;
         }
@@ -702,6 +804,7 @@ impl Talk {
         if end == "failed" {
             self.held = Some("The last turn failed.".into());
         }
+        self.going_ended(&turn, end);
     }
 
     /// Whether a step goes on in the background, or is inside one that
@@ -802,8 +905,23 @@ impl Talk {
         let text = item.str("text").unwrap_or_default().to_owned();
         let text = self.carried(&key, &text);
         let files = item.arr("files").to_vec();
+        // A file gone or closed to it since it waited: the message does not
+        // go, and says why.
+        if let Err(why) = super::drive::readable(&files) {
+            item.set("state", "failed");
+            item.set("why", why);
+            self.put(item);
+            return;
+        }
         let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
-        match driver.send(&message) {
+        let sent = driver.send(&message);
+        // A picture larger than an agent is given whole goes by its path:
+        // the person reads so where the agent does (`drive::given`).
+        let said: Vec<String> = files.iter().filter_map(super::drive::by_its_path).collect();
+        if sent.is_ok() && !said.is_empty() {
+            self.put(J::obj().with("id", format!("bypath-{id}")).with("kind", "note").with("tone", "plain").with("text", said.join(" ")));
+        }
+        match sent {
             Ok(true) => {
                 let turn = self.new_id();
                 let began = js::now_ms();
@@ -833,6 +951,7 @@ impl Talk {
             Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::NotStarted => {
+                self.going_stopped();
                 for id in self.queue() {
                     self.user_state(&id, "failed", Some("It was not sent."));
                 }
@@ -1170,29 +1289,22 @@ impl Talk {
         if text.len() > TEXT_MAX || quotes.iter().map(|q| q.str("text").map_or(0, str::len)).sum::<usize>() > TEXT_MAX || files.len() > crate::uploads::MOST {
             return Err("A draft says at most 1 MB.".into());
         }
-        let mut draft = J::obj().with("text", text).with("at", js::now_ms()).with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() });
+        // With the number of the next message this chat sends: one sent
+        // after it that says it took it along (`after_put`).
+        let mut draft = J::obj().with("text", text).with("at", js::now_ms()).with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() }).with("after", self.next_id as f64);
         if !quotes.is_empty() {
             draft.set("quotes", J::Arr(quotes.to_vec()));
         }
         if !files.is_empty() {
             draft.set("files", J::Arr(files.to_vec()));
         }
-        // Only a conversation kept on the disk keeps its draft there. One
-        // emptied is kept too, with when: a window that comes back with
-        // older words does not bring them back.
-        if self.files.is_none()
-            && let Some(path) = draft_path(&self.chat)
-            && let Some(folder) = path.parent()
-        {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(io)?;
-            let partial = path.with_extension("partial");
-            let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
-                use std::io::Write;
-                f.write_all(draft.text().as_bytes())
-            });
-            written.and_then(|()| std::fs::rename(&partial, &path)).map_err(io)?;
+        // As it is told, escaped: a phone of 0.28 drops a line of 4 MB.
+        if draft.text().len() > DRAFT_LINE {
+            return Err(format!("A draft says at most {} MB as it is shared.", DRAFT_LINE >> 20));
         }
+        // One emptied is kept too, with when: a window that comes back with
+        // older words does not bring them back.
+        self.keep_draft(&draft)?;
         self.draft = Some(draft.clone());
         self.line(J::obj().with("draft", draft));
         Ok(J::obj())
@@ -1315,12 +1427,16 @@ impl Talk {
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if who.inside {
             item.set("by", who.by.as_str());
+        } else if who.at_reset() {
+            // The phones say whose a message is: this one nobody wrote.
+            item.set("by", "Moonship at the reset");
         }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside {
+        // The chat's own "continue" at its plan's reset is no person's.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() {
             self.held = None;
             if self.running.is_none() && waiting && !self.holds(driver) {
                 item.set("state", "waiting");
@@ -1351,6 +1467,7 @@ impl Talk {
     }
 
     fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
+        self.going_stopped();
         if self.running.is_none() {
             // A new workspace's setup under way, or a Terminal's program at
             // work with no turn written down: Stop ends it.
@@ -1464,6 +1581,44 @@ impl Talk {
         Ok(J::obj())
     }
 
+    /// What a chat that followed a Terminal ends with of the person's that
+    /// did not reach the agent, kept by `session` for the next chat of that
+    /// conversation on this computer: each message it took that failed, or
+    /// still waited, as not sent with its words. One on its way (`sending`)
+    /// the driver ends first; one that may have gone (`unsure`) is in the
+    /// agent's own record if it did.
+    pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
+        let items: Vec<J> = self
+            .entries
+            .iter()
+            .filter(|e| e.kind == "user" && e.id.starts_with(&self.own))
+            .filter_map(|e| self.item(&e.id))
+            .filter_map(|item| {
+                let mut item = match item.str("state") {
+                    Some("failed") => item,
+                    Some("waiting") => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
+                    _ => return None,
+                };
+                item.remove("at");
+                item.remove("turn");
+                Some(item)
+            })
+            .collect();
+        super::unsent::keep(self.head.str("agent").unwrap_or_default(), session, items)
+    }
+
+    /// Takes in what a chat that followed this conversation in a Terminal
+    /// could not type there before it ended: shown after what is here, not
+    /// sent, with its words, and kept here from now on.
+    pub fn take_unsent(&mut self) {
+        let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
+        for item in super::unsent::take(&agent, &session) {
+            if item.str("id").is_some_and(|id| !self.ids.contains_key(id)) {
+                self.put(item);
+            }
+        }
+    }
+
     /// The program ends: files uploaded for a message that never went are
     /// let go.
     pub fn forget_unsent(&mut self) {
@@ -1509,6 +1664,9 @@ impl Talk {
                     return Err("A program in a Terminal sends files it uploads.".into());
                 }
                 let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or_else(|| format!("{} is no longer there.", id.str("name").unwrap_or(path)))?;
+                if meta.len() > FILE_MAX {
+                    return Err(format!("{} is larger than {} MB.", id.str("name").unwrap_or(path), FILE_MAX >> 20));
+                }
                 let name = crate::uploads::clean_name(id.str("name").unwrap_or_default()).or_else(|| std::path::Path::new(path).file_name().and_then(|n| crate::uploads::clean_name(&n.to_string_lossy()))).unwrap_or_else(|| "file".into());
                 let kind: String = id.str("type").unwrap_or("application/octet-stream").chars().take(100).collect();
                 let mut file = J::obj().with("name", name).with("type", kind).with("bytes", meta.len()).with("path", path);
@@ -1517,6 +1675,8 @@ impl Talk {
                     file.set("w", u64::from(facts.width));
                     file.set("h", u64::from(facts.height));
                 }
+                // One its agent could not read is refused before it is sent.
+                super::drive::readable(std::slice::from_ref(&file))?;
                 files.push(file);
                 continue;
             }
@@ -1897,6 +2057,43 @@ mod tests {
         assert!(left.contains(r#""id":"r1""#) && ["u2", "t2", "a2"].iter().all(|id| !left.contains(&format!(r#""id":"{id}""#))), "{left}");
     }
 
+    /// A kept draft whose words a message this chat sent after it says
+    /// went with it: it is let go and clients are told. History read back
+    /// (a `/resume` in the Terminal reads another conversation from its
+    /// start), a message moved back behind it, and one with other words
+    /// never spend it.
+    #[test]
+    fn a_kept_draft_goes_only_with_a_message_this_chat_sent_after_it() {
+        let mut t = talk("spent");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        let text = |t: &Talk| t.draft.as_ref().and_then(|d| d.str("text")).map(str::to_owned);
+        let answer = t.request(&person(), &request(r#"{"key":"k1","do":"send","text":"deploy it"}"#), &mut d);
+        let sent = J::parse(&answer).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_else(|| panic!("{answer}"));
+        t.request(&person(), &request(r#"{"key":"d1","do":"draft","text":"continue"}"#), &mut d);
+        // A follower reads an older conversation from its start: its
+        // "continue" was said long before, and the draft stays.
+        for item in [
+            r#"{"id":"h1","kind":"user","text":"continue","state":"sent"}"#,
+            r#"{"id":"h2","kind":"turn","began":1,"end":"done","ms":5}"#,
+            r#"{"id":"h3","kind":"text","text":"Went on.","turn":"h2"}"#,
+        ] {
+            t.apply(Event::Set(request(item)), &mut d);
+        }
+        assert_eq!(text(&t).as_deref(), Some("continue"));
+        // The draft says what an earlier message said, which then comes
+        // back to wait: it was not sent after the draft.
+        t.request(&person(), &request(r#"{"key":"d2","do":"draft","text":"deploy it"}"#), &mut d);
+        t.apply(Event::Unread(sent), &mut d);
+        assert_eq!(text(&t).as_deref(), Some("deploy it"));
+        t.request(&person(), &request(r#"{"key":"k2","do":"send","text":"deploy it to staging"}"#), &mut d);
+        assert_eq!(text(&t).as_deref(), Some("deploy it"));
+        // Sent from here after it, the same words take it along.
+        t.take_out();
+        t.request(&person(), &request(r#"{"key":"k3","do":"send","text":"deploy it\n"}"#), &mut d);
+        assert_eq!(text(&t).as_deref(), Some(""));
+        assert!(t.take_out().concat().contains(r#""draft":{"text":"","#));
+    }
+
     #[test]
     fn the_same_key_sends_once_and_gets_the_same_answer() {
         let mut t = talk("key");
@@ -1911,6 +2108,35 @@ mod tests {
         assert_eq!(first, later);
         assert_eq!(d.sent, ["hello"]);
         assert!(first.contains(r#""ok":true"#), "{first}");
+    }
+
+    /// A picture past what an agent is given whole goes by its path, and
+    /// the conversation says so; a file its agent cannot read is refused
+    /// before the message is sent.
+    #[test]
+    fn a_large_picture_is_said_to_go_by_its_path_and_a_file_that_cannot_be_read_is_refused() {
+        let mut t = talk("bypath");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        let orbit = t.1.join("orbit.png");
+        std::fs::File::create(&orbit).unwrap().set_len(12 << 20).unwrap();
+        let send = |path: &std::path::Path, key: &str| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            request(&J::obj().with("key", key).with("do", "send").with("text", "Look").with("files", J::Arr(vec![J::obj().with("path", path.display().to_string()).with("name", name).with("type", "image/png")])).text())
+        };
+        let answer = t.request(&person(), &send(&orbit, "k1"), &mut d);
+        assert!(answer.contains(r#""ok":true"#), "{answer}");
+        let id = J::parse(answer.trim()).and_then(|a| a.str("id").map(str::to_owned)).unwrap_or_default();
+        let note = t.item(&format!("bypath-{id}"));
+        assert_eq!(note.as_ref().and_then(|n| n.str("text")), Some("orbit.png, 12 MB, is given by its path."), "{note:?}");
+        // Closed to the agent: refused, and nothing more is sent.
+        let closed = t.1.join("closed.png");
+        std::fs::write(&closed, b"png").unwrap();
+        std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&closed).is_err() {
+            let answer = t.request(&person(), &send(&closed, "k2"), &mut d);
+            assert!(answer.contains("closed.png cannot be read where the agent runs: it may not be read."), "{answer}");
+            assert_eq!(d.sent.len(), 1);
+        }
     }
 
     #[test]

@@ -22,12 +22,12 @@ use std::path::PathBuf;
 mod trash {
     use super::bin::{Bin, bin};
     use std::path::{Path, PathBuf};
-    fn here(item: &Path) -> Bin {
+    fn here() -> Bin {
         let control = std::env::args_os().any(|arg| arg == "--control");
-        bin(std::env::var_os("MOONSHIP_TRASH"), control, cfg!(debug_assertions), item, crate::sys::uid(), &super::bin::temporary())
+        bin(std::env::var_os("MOONSHIP_TRASH"), control, cfg!(debug_assertions), crate::sys::uid())
     }
     pub fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
-        let place = match here(path) {
+        let place = match here() {
             Bin::Real => return desktop::trash::trash(path),
             Bin::None => return Err("no trash for this item here".into()),
             Bin::Lab(place) => place,
@@ -46,14 +46,14 @@ mod trash {
         Err("full".into())
     }
     pub fn trashed(item: &Path) -> bool {
-        match here(item) {
+        match here() {
             Bin::Lab(place) => item.parent() == Some(place.as_path()),
             Bin::Real => desktop::trash::trashed(item),
             Bin::None => false,
         }
     }
     pub fn forget(item: &Path) {
-        if here(item) == Bin::Real {
+        if here() == Bin::Real {
             desktop::trash::forget(item);
         }
     }
@@ -61,14 +61,13 @@ mod trash {
 
 /// Which trash an item goes to in this process. `MOONSHIP_TRASH`, a lab's
 /// folder, is read only by a development build or under `--control`, and
-/// where it is read and set, it is that folder or no trash at all. Under
-/// `--control` without it, and in a development build for an item in a
-/// temporary folder, where labs and tests work, there is no trash either:
-/// nothing a lab forgets sends its files to the person's Trash.
+/// there it is that folder or no trash at all: a development build, or one
+/// under `--control`, started without it (a Bridge over ssh, say) has no
+/// trash, so that nothing a lab forgets sends its files to the person's.
 pub(super) mod bin {
     use std::ffi::OsString;
     use std::os::unix::fs::MetadataExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     #[derive(Debug, PartialEq, Eq)]
     pub enum Bin {
         /// The person's own.
@@ -77,27 +76,14 @@ pub(super) mod bin {
         /// None: nothing moves.
         None,
     }
-    pub fn bin(variable: Option<OsString>, control: bool, development: bool, item: &Path, uid: u32, temporary: &[PathBuf]) -> Bin {
-        if control || development {
-            if let Some(place) = variable.map(PathBuf::from) {
-                let own = place.is_absolute() && std::fs::symlink_metadata(&place).is_ok_and(|m| m.is_dir() && m.uid() == uid);
-                return if own { Bin::Lab(place) } else { Bin::None };
-            }
-            if control || temporary.iter().any(|t| item.starts_with(t)) {
-                return Bin::None;
-            }
+    pub fn bin(variable: Option<OsString>, control: bool, development: bool, uid: u32) -> Bin {
+        if !control && !development {
+            return Bin::Real;
         }
-        Bin::Real
-    }
-    /// The temporary folders of this computer.
-    #[cfg_attr(test, allow(dead_code))]
-    pub fn temporary() -> Vec<PathBuf> {
-        let mut all: Vec<PathBuf> = ["/private/tmp", "/tmp", "/var/folders", "/private/var/folders", "/var/tmp"].map(PathBuf::from).into();
-        if let Some(own) = std::env::var_os("TMPDIR").map(PathBuf::from).filter(|p| p.is_absolute() && p.components().count() > 1) {
-            all.extend(std::fs::canonicalize(&own).ok());
-            all.push(own);
+        match variable.map(PathBuf::from) {
+            Some(place) if place.is_absolute() && std::fs::symlink_metadata(&place).is_ok_and(|m| m.is_dir() && m.uid() == uid) => Bin::Lab(place),
+            _ => Bin::None,
         }
-        all
     }
 }
 
@@ -151,8 +137,9 @@ pub enum Act {
     Base { path: String },
     /// Who wrote line `line` (from 1); of `text` where it is not saved.
     Blame { path: String, line: u32, text: Option<String> },
-    /// Where the lines of a file too large to edit are.
-    Lines { path: String },
+    /// Where the lines of a file too large to edit are, counted from a
+    /// mark told before: its start, or the last mark of a file that grew.
+    Lines { path: String, from: super::Mark },
     /// Where `query` is in such a file from byte `from`, `most` at most.
     Find { path: String, query: String, from: u64, most: u32 },
 }
@@ -197,6 +184,9 @@ pub struct Info {
     pub size: u64,
     pub modified: u64,
     pub stamp: Key,
+    /// Which file it is, whatever its size and time: its device and inode
+    /// (0: not told), so that a file that only grew is told from another.
+    pub file: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,8 +277,11 @@ impl Act {
             Act::Folder { path, hidden } => {
                 w.str(path).u32(u32::from(*hidden));
             }
-            Act::Open { path } | Act::Look { path } | Act::Duplicate { path } | Act::Trash { path } | Act::Base { path } | Act::Lines { path } => {
+            Act::Open { path } | Act::Look { path } | Act::Duplicate { path } | Act::Trash { path } | Act::Base { path } => {
                 w.str(path);
+            }
+            Act::Lines { path, from } => {
+                w.str(path).u64(from.at).u64(from.line).u32(u32::from(from.start));
             }
             Act::Find { path, query, from, most } => {
                 w.str(path).str(query).u64(*from).u32(*most);
@@ -344,7 +337,7 @@ impl Act {
                 let text = r.str().filter(|t| valid_text(t))?;
                 Act::Blame { path, line, text: some.then_some(text) }
             }
-            13 => Act::Lines { path: path(r)? },
+            13 => Act::Lines { path: path(r)?, from: super::Mark { at: r.u64()?, line: r.u64()?, start: flag(r)? } },
             14 => Act::Find {
                 path: path(r)?,
                 query: r.str().filter(|q| !q.is_empty() && q.len() <= super::FIND_LONGEST)?,
@@ -358,17 +351,19 @@ impl Act {
 
 impl Info {
     fn write(&self, w: &mut Writer) {
-        w.u32(self.kind.number()).u64(self.size).u64(self.modified).bytes(&self.stamp);
+        w.u32(self.kind.number()).u64(self.size).u64(self.modified).bytes(&self.stamp).u64(self.file);
     }
     fn read(r: &mut Reader<'_>) -> Option<Info> {
-        Some(Info { kind: Kind::from(r.u32()?)?, size: r.u64()?, modified: r.u64()?, stamp: r.bytes()?.try_into().ok()? })
+        Some(Info { kind: Kind::from(r.u32()?)?, size: r.u64()?, modified: r.u64()?, stamp: r.bytes()?.try_into().ok()?, file: r.u64()? })
     }
     pub(super) fn of(meta: &fs::Metadata) -> Info {
         let mut bytes = Vec::with_capacity(64);
         for v in [meta.dev(), meta.ino(), meta.len(), meta.mtime() as u64, meta.mtime_nsec() as u64, u64::from(meta.mode()), meta.nlink()] {
             bytes.extend_from_slice(&v.to_le_bytes());
         }
-        Info { kind: Kind::of(meta.file_type()), size: meta.len(), modified: meta.mtime().max(0) as u64, stamp: sys::sha256(&bytes) }
+        let which = sys::sha256(&[meta.dev().to_le_bytes(), meta.ino().to_le_bytes()].concat());
+        let file = u64::from_le_bytes(which[..8].try_into().unwrap_or_default()) | 1;
+        Info { kind: Kind::of(meta.file_type()), size: meta.len(), modified: meta.mtime().max(0) as u64, stamp: sys::sha256(&bytes), file }
     }
 }
 
@@ -493,9 +488,9 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
             let text = r.str().filter(|t| valid_text(t))?;
             Answer::Base(some.then_some(text))
         }
-        (11, Act::Lines { .. }) => {
+        (11, Act::Lines { from, .. }) => {
             let info = Info::read(r)?;
-            Answer::Lines(Lines::read(r, info)?)
+            Answer::Lines(Lines::read(r, info, *from)?)
         }
         (12, Act::Find { from, most, .. }) => {
             let info = Info::read(r)?;
@@ -514,32 +509,21 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
 }
 
 /// The project whole, as the tree shows it.
-/// What a list of the project depends on, as cheaply as it is known: the
-/// project, its Git index and HEAD, its top folder, and whether what starts
-/// with a dot is listed. A file made where Git does not look is listed when
-/// the agent writes, when the window comes to the front, or by a press.
-fn listing_stamp(root: &Path, project: &Key, git: bool, hidden: bool) -> Key {
-    let mut bytes = project.to_vec();
-    bytes.push(u8::from(hidden));
-    let mut stat = |path: &Path| {
-        if let Ok(m) = fs::metadata(path) {
-            for v in [m.dev(), m.ino(), m.len(), m.mtime() as u64, m.mtime_nsec() as u64] {
-                bytes.extend_from_slice(&v.to_le_bytes());
-            }
-        } else {
-            bytes.push(0);
-        }
-    };
-    stat(root);
-    if git {
-        // A worktree's .git names where its own index is.
-        let dot = root.join(".git");
-        let git_dir = match fs::read_to_string(&dot) {
-            Ok(said) => said.strip_prefix("gitdir:").map(|d| root.join(d.trim())).unwrap_or(dot),
-            Err(_) => dot,
-        };
-        stat(&git_dir.join("index"));
-        stat(&git_dir.join("HEAD"));
+/// What the tree shows of a listing, and nothing else: a listing whose
+/// stamp is the one a window has shows the same rows, so that it is told
+/// it is as it was only where it is.
+fn listing_stamp(catalog: &Catalog) -> Key {
+    let mut bytes = catalog.project.to_vec();
+    bytes.extend_from_slice(catalog.root.as_bytes());
+    bytes.extend_from_slice(&[0, u8::from(catalog.git), u8::from(catalog.hidden)]);
+    for path in &catalog.paths {
+        bytes.extend_from_slice(path.as_bytes());
+        bytes.push(0);
+    }
+    bytes.push(1);
+    for lazy in &catalog.lazy {
+        bytes.extend_from_slice(lazy.path.as_bytes());
+        bytes.extend_from_slice(&[0, u8::from(lazy.folder), u8::from(lazy.ignored)]);
     }
     sys::sha256(&bytes)
 }
@@ -672,23 +656,73 @@ fn remove_partial(path: &Path) -> io::Result<()> {
     }
 }
 
+/// What the name of a copy being made starts with: then its process and
+/// a number.
+const COPYING: &str = ".moonship-copy-";
+
+/// Whether `name` is of a copy a process that is gone was making.
+fn left_by_the_dead(name: &str, own: u32, alive: impl Fn(u32) -> bool) -> bool {
+    let Some((pid, n)) = name.strip_prefix(COPYING).and_then(|rest| rest.split_once('-')) else { return false };
+    let number = |s: &str| !s.is_empty() && s.len() <= 10 && s.bytes().all(|b| b.is_ascii_digit());
+    if !number(pid) || !number(n) {
+        return false;
+    }
+    pid.parse::<u32>().is_ok_and(|pid| pid > 1 && pid != own && !alive(pid))
+}
+
+/// Takes away what copies left in `folder` by processes that are gone.
+fn sweep_copies(folder: &Path) {
+    let alive = |pid: u32| {
+        i32::try_from(pid).is_ok_and(|pid| match sys::signal_process(pid, 0) {
+            Ok(()) => true,
+            Err(e) => e.raw_os_error() != Some(sys::ESRCH),
+        })
+    };
+    let Ok(entries) = fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        if entry.file_name().to_str().is_some_and(|name| left_by_the_dead(name, std::process::id(), alive)) {
+            let _ = remove_partial(&entry.path());
+        }
+    }
+}
+
 /// A copy of `from` at `to`, where nothing is: folders and files with their
 /// modes, a folder's set once what it holds is in; links are left out.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     let meta = fs::symlink_metadata(from)?;
+    if meta.is_dir() || meta.is_file() {
+        make(&meta, to)?;
+        fill(from, to, &meta)?;
+    }
+    Ok(())
+}
+
+/// Makes `to` where nothing is, for a copy of what `meta` is of: a folder,
+/// or a file; only its owner can do anything with it until it is filled.
+fn make(meta: &fs::Metadata, to: &Path) -> io::Result<()> {
     if meta.is_dir() {
-        fs::DirBuilder::new().mode(0o700).create(to)?;
+        fs::DirBuilder::new().mode(0o700).create(to)
+    } else {
+        fs::OpenOptions::new().write(true).create_new(true).custom_flags(nofollow()).mode(0o600).open(to).map(drop)
+    }
+}
+
+/// Fills `to`, as made by `make`, with what `from` holds, and gives it the
+/// mode of `from`.
+fn fill(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
+    let mode = fs::Permissions::from_mode(meta.mode() & 0o7777);
+    if meta.is_dir() {
         for entry in fs::read_dir(from)? {
             let entry = entry?;
             copy(&entry.path(), &to.join(entry.file_name()))?;
         }
-        fs::set_permissions(to, fs::Permissions::from_mode(meta.mode() & 0o7777))?;
-    } else if meta.is_file() {
+        fs::set_permissions(to, mode)
+    } else {
         let mut source = fs::OpenOptions::new().read(true).custom_flags(nofollow()).open(from)?;
-        let mut target = fs::OpenOptions::new().write(true).create_new(true).mode(meta.mode() & 0o7777).open(to)?;
+        let mut target = fs::OpenOptions::new().write(true).custom_flags(nofollow()).open(to)?;
         io::copy(&mut source, &mut target)?;
+        target.set_permissions(mode)
     }
-    Ok(())
 }
 
 /// O_NOFOLLOW.
@@ -700,11 +734,12 @@ fn nofollow() -> i32 {
 pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
     if let Act::List { hidden, known } = act {
         let (root, project, git) = project(folder)?;
-        let stamp = listing_stamp(Path::new(&root), &project, git, *hidden);
+        let catalog = whole(root, project, git, *hidden)?;
+        let stamp = listing_stamp(&catalog);
         if known.is_some_and(|k| k == stamp) {
             return Ok(Answer::Unchanged);
         }
-        return whole(root, project, git, *hidden).map(|catalog| Answer::List(Catalog { stamp, ..catalog }));
+        return Ok(Answer::List(Catalog { stamp, ..catalog }));
     }
     let (root, project, git) = project(folder)?;
     if project != key {
@@ -770,7 +805,7 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
             data.truncate(got);
             Ok(Answer::Piece(Piece { info: Info::of(&meta), from: *from, data }))
         }
-        Act::Lines { path } | Act::Find { path, .. } => {
+        Act::Lines { path, .. } | Act::Find { path, .. } => {
             let (dir, base) = parent(root, path, false)?;
             let file = document::read(&dir, base).map_err(|e| missing(&e))?;
             let meta = file.metadata()?;
@@ -780,7 +815,8 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
             let info = Info::of(&meta);
             match act {
                 Act::Find { query, from, most, .. } => super::large::find(&file, info, query, *from, *most).map(Answer::Found),
-                _ => super::large::lines(&file, info).map(Answer::Lines),
+                Act::Lines { from, .. } => super::large::lines(&file, info, *from).map(Answer::Lines),
+                _ => Err(Issue::Unknown),
             }
         }
         Act::Make { path, folder } => {
@@ -815,12 +851,30 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
             let (mut items, mut bytes) = (0, 0);
             measure(&root.join(path), &mut items, &mut bytes)?;
             let place = folder_of(path);
+            let folder = dir_path(root, place);
+            // What a copy that never ended left here goes first.
+            sweep_copies(&folder);
             // The copy is made whole under a hidden name of its own beside
-            // it, then moved to the first free name, never over anything;
-            // whatever goes wrong, what was made of it goes.
-            let partial = (0..100).map(|n| format!(".moonship-copy-{}-{n}", std::process::id())).find(|p| fs::symlink_metadata(dir_path(root, place).join(p)).is_err()).ok_or(Issue::Exists)?;
-            let partial_path = dir_path(root, place).join(&partial);
-            let made = copy(&root.join(path), &partial_path).and_then(|()| {
+            // it, taken by making it, then moved to the first free name,
+            // never over anything; whatever goes wrong, what was made of it
+            // goes.
+            let from = root.join(path);
+            let meta = fs::symlink_metadata(&from)?;
+            let mut partial = None;
+            for n in 0..100 {
+                let name = format!("{COPYING}{}-{n}", std::process::id());
+                match make(&meta, &folder.join(&name)) {
+                    Ok(()) => {
+                        partial = Some(name);
+                        break;
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(missing(&e)),
+                }
+            }
+            let partial = partial.ok_or(Issue::Exists)?;
+            let partial_path = folder.join(&partial);
+            let made = fill(&from, &partial_path, &meta).and_then(|()| {
                 for n in 1..1000 {
                     let name = copy_name(base, n);
                     match document::rename_new(&dir, &partial, &dir, &name) {
@@ -925,6 +979,17 @@ mod tests {
         assert_eq!(copy_name(".env", 1), ".env copy");
         assert_eq!(copy_name("Makefile", 3), "Makefile copy 3");
         assert_eq!(copy_name("a.tar.gz", 1), "a.tar copy.gz");
+    }
+
+    #[test]
+    fn only_what_a_gone_process_was_copying_is_taken_away() {
+        let alive = |pid: u32| pid == 4242;
+        assert!(left_by_the_dead(".moonship-copy-77-0", 1000, alive));
+        assert!(left_by_the_dead(".moonship-copy-77-99", 1000, alive));
+        // A living process's, this one's, and every other name stay.
+        for name in [".moonship-copy-4242-0", ".moonship-copy-1000-3", ".moonship-copy-1-0", ".moonship-copy-0-0", ".moonship-copy-77", ".moonship-copy-77-", ".moonship-copy--0", ".moonship-copy-77-0 copy", ".moonship-copy-7a-0", ".moonship-copy-99999999999-0", "moonship-copy-77-0", ".moonship-copy-77-0-1", "notes.md"] {
+            assert!(!left_by_the_dead(name, 1000, alive), "{name}");
+        }
     }
 
     #[test]

@@ -198,15 +198,7 @@ impl Moonship {
     fn run(&self, args: &[&str]) -> Output {
         // A concurrent fork can briefly inherit the write descriptor of a
         // just-copied fixture until exec closes it. Linux reports ETXTBSY.
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let child = loop {
-            match self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
-                Err(e) if cfg!(target_os = "linux") && e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                other => break other.unwrap(),
-            }
-        };
+        let child = started::started(|| self.command(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()).unwrap();
         let pid = child.id().to_string();
         let (send, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || send.send(child.wait_with_output()));
@@ -564,6 +556,12 @@ impl Drop for Moonship {
         for pid in pids.iter().filter(|pid| ours(pid)) {
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
+        // A follower of a Terminal's conversation runs on its own, outside
+        // the Keeper: ended too, by its pid, if it runs from this test's
+        // directory.
+        for pid in followers(&self.dir) {
+            let _ = Command::new("kill").args(["-9", &pid]).status();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
         sealed::end(&self.dir);
     }
@@ -577,6 +575,35 @@ fn a_moonship_started_without_its_variables_finds_the_tests_runtime_folder() {
     let ms = Moonship::new();
     let found = sealed::runtime_without_ours(&mut ms.command(&["settings"]));
     assert!(sealed::is_own(&found, &ms.dir), "{}", found.display());
+}
+
+/// The followers (`moonship chat follow`) that run from directory `dir`:
+/// their pids.
+fn followers(dir: &std::path::Path) -> Vec<String> {
+    let Ok(out) = Command::new("ps").args(["-eo", "pid=,command="]).output() else { return Vec::new() };
+    // The directory whole: `ms-1-1` is not `ms-1-10`, a test's that runs
+    // beside it.
+    let dir = format!("{}/", dir.to_string_lossy());
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim_start().split_once(' '))
+        .filter(|(_, command)| command.contains(&dir) && command.contains(" chat follow "))
+        .map(|(pid, _)| pid.to_owned())
+        .collect()
+}
+
+/// The processor time process `pid` has used, in seconds.
+fn processor_time(pid: &str) -> f64 {
+    // Linux tells it in clock ticks, a hundredth of a second each.
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let fields: Vec<&str> = stat.rsplit_once(") ").map_or(Vec::new(), |(_, rest)| rest.split_whitespace().collect());
+        let ticks = |at: usize| fields.get(at).and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.);
+        return (ticks(11) + ticks(12)) / 100.;
+    }
+    // Elsewhere ps tells it as minutes and seconds.
+    let out = Command::new("ps").args(["-o", "time=", "-p", pid]).output().unwrap();
+    let time = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    time.split(':').fold(0., |total, part| total * 60. + part.parse::<f64>().unwrap_or(0.))
 }
 
 #[test]
@@ -7663,7 +7690,7 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
     // only told. With what is wrong said at its end, the card is higher
     // than the window: its link is scrolled to.
     let (x, y) = shown.center("setting", "card");
-    assert_eq!(app.ask(&format!("wheel {x} {y} -20")), "ok");
+    assert_eq!(app.ask(&format!("wheel {x} {y} -40")), "ok");
     let scrolled = app.describe_until(|d| d.find("setting", "open-file").is_some());
     app.click_at(scrolled.center("setting", "open-file"));
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -7672,7 +7699,7 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
         std::thread::sleep(Duration::from_millis(10));
     }
     // Put away and shown again, the card still knows Dark was chosen.
-    assert_eq!(app.ask(&format!("wheel {x} {y} 20")), "ok");
+    assert_eq!(app.ask(&format!("wheel {x} {y} 40")), "ok");
     app.describe_until(|d| d.find("setting", "theme-light") == shown.find("setting", "theme-light"));
     app.click_at(shown.center("setting", "theme-light"));
     file_until(&path, |text| text.contains("\ntheme = light   # black"));
@@ -7709,8 +7736,9 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert!(!path.parent().unwrap().exists());
     let mut app = AppWindow::open_app(&ms);
     // High enough for the whole card, the line under each row with it:
-    // its link at the end, its themes at the top.
-    assert_eq!(app.ask("resize 1280 1500"), "ok");
+    // its link at the end, its themes at the top. Since 0.29 its Projects
+    // group makes it longer.
+    assert_eq!(app.ask("resize 1280 1640"), "ok");
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
@@ -16321,6 +16349,8 @@ mod consultations;
 #[path = "harness/sealed.rs"]
 #[allow(dead_code)]
 mod sealed;
+#[path = "harness/started.rs"]
+mod started;
 mod usage;
 mod versions;
 
@@ -16349,4 +16379,131 @@ fn arguments_and_environment(pid: &str) -> Vec<u8> {
     let mut bytes = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
     bytes.extend(std::fs::read(format!("/proc/{pid}/environ")).unwrap());
     bytes
+}
+
+#[test]
+fn a_question_snoozed_rings_again_when_its_time_comes() {
+    let ms = Moonship::new();
+    let asks = ms.open(&["sh", "-c", r"printf '\033]7501;state=blocked:kind=question:app=test-agent\033\\'; read x"]);
+    let other = ms.open(&["cat"]);
+    ms.ok(&["focus", &other]);
+    wait_for_status(&ms, &asks, "blocked");
+    let mut app = AppWindow::open_app(&ms);
+    app.describe_until(|d| d.find("tab", &asks).is_some());
+    assert_eq!(app.ask("focus in"), "ok");
+    // Asked before the window opened: nothing sounded. Snoozed for two
+    // seconds, it comes back, still asking, and rings as a question does.
+    assert_eq!(ms.ok(&["list", "snooze", &asks, "+2"]).trim_end(), r#"{"done":true}"#);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(alerts(&mut app), Vec::<String>::new());
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while alerts(&mut app).is_empty() {
+        assert!(Instant::now() < deadline, "the question never rang again: {}", ms.ok(&["list", "rows"]).trim_end());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(alerts(&mut app), [format!("blocked {asks}")]);
+    assert_eq!(ms.ok(&["list", "rows"]).trim_end(), r#"{"version":1,"rows":[],"muted":[]}"#);
+}
+
+#[test]
+fn a_press_on_a_notification_with_a_web_page_opens_it_and_no_other_kind_of_link_is_kept() {
+    let ms = Moonship::new();
+    // A Terminal in front, beside which Moonship's browser opens a page.
+    let shell = ms.open(&["cat"]);
+    for (key, link) in [("file", "file:///etc/hosts"), ("script", "javascript:alert(1)"), ("bell", "https://example.com/a\u{7}b"), ("upper", "HTTP://example.com/c")] {
+        ms.ok(&["list", "notify", "checks", "Not a page", "", "", "0", link, key]);
+    }
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert_eq!(told.matches(r#""link":"","#).count(), 4, "{told}");
+    ms.ok(&["list", "notify", "checks", "Merged", "", "", "0", "https://example.com/team/orbit/pull/7", "pr-7"]);
+    let mut app = AppWindow::open_app(&ms);
+    let shown = app.describe_until(|d| d.find("button", "bell").is_some() && d.find("pane", &shell).is_some());
+    app.click_at(shown.center("button", "bell"));
+    // Newest first: the pull request's. Without a browser, the system's
+    // opens it.
+    let shown = app.describe_until(|d| d.find("bell-row", "0").is_some());
+    app.click_at(shown.center("bell-row", "0"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.ask("links") != "ok https://example.com/team/orbit/pull/7" {
+        assert!(Instant::now() < deadline, "the page never opened: {}", app.ask("links"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // With Moonship's browser, beside the Terminal in front.
+    assert!(app.ask("page on").starts_with("ok"));
+    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", "0", "https://example.com/team/orbit/pull/8", "pr-8"]);
+    // The bell open, its newest row the new one.
+    let newest = |app: &mut AppWindow| app.ask("describe").replace("\\n", "\n").lines().any(|line| line.starts_with("bell-row 0 ") && line.contains("| Checks failed |"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !newest(&mut app) {
+        let shown = app.describe();
+        if shown.find("bell-row", "0").is_none() {
+            app.click_at(shown.center("button", "bell"));
+        }
+        assert!(Instant::now() < deadline, "the bell never showed it: {}", app.ask("describe"));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let shown = app.describe();
+    app.click_at(shown.center("bell-row", "0"));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app.ask("page done").contains("https://example.com/team/orbit/pull/8") {
+        assert!(Instant::now() < deadline, "the page never opened beside it: {}", app.ask("page done"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Not in the system's.
+    assert_eq!(app.ask("links"), "ok https://example.com/team/orbit/pull/7");
+}
+
+#[test]
+fn a_row_put_away_comes_back_into_the_list_once_its_agent_asks() {
+    let ms = Moonship::new();
+    let works = r"printf '\033]7501;state=working:app=test-agent\033\\'; read x; printf '\033]7501;state=blocked:kind=question\033\\'; exec cat";
+    let agent = open_in(&ms, "orbit", &["sh", "-c", works]);
+    let shell = open_in(&ms, "shell", &["sh", "-c", "exec cat"]);
+    ms.ok(&["focus", &shell]);
+    wait_for_status(&ms, &agent, "working");
+    let mut app = AppWindow::open_app(&ms);
+    let row = format!("local.{agent}");
+    app.describe_until(|d| d.find("agent", &row).is_some());
+    // Done while it works: out of sight.
+    assert_eq!(ms.ok(&["list", "done", &agent]).trim_end(), r#"{"done":true}"#);
+    app.describe_until(|d| d.find("agent", &row).is_none());
+    // It asks: back in the list, its mark gone.
+    ms.ok(&["write", &agent, "\r"]);
+    app.describe_until(|d| d.find("agent", &row).is_some());
+    assert_eq!(ms.ok(&["list", "rows"]).trim_end(), r#"{"version":1,"rows":[],"muted":[]}"#);
+}
+
+/// A window whose banners are recorded and never shown: on Linux, one that
+/// is told of a notification service and in control mode.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_programs_post_says_where_it_came_from_on_its_banner_and_a_press_goes_to_it() {
+    let ms = Moonship::new();
+    let other = ms.open(&["cat"]);
+    ms.ok(&["list", "notify", "tasks", "Nightly tests ran"]);
+    let mut app = AppWindow::attend(ms.command(&["app", "--control"]).env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent"));
+    let shown = app.describe_until(|d| d.find("button", "bell").is_some());
+    // Its first answer, which rings nothing, has come.
+    app.click_at(shown.center("button", "bell"));
+    app.describe_until(|d| d.find("bell-row", "0").is_some());
+    assert_eq!(app.ask("notify-auth granted"), "ok");
+    assert_eq!(app.ask("focus out"), "ok");
+    // A program in a Terminal names another Terminal for the press.
+    let d = ms.dir.display();
+    let post = format!(
+        "HOME='{d}/home' TMPDIR='{d}' MOONSHIP_RUNTIME_DIR='{d}/run' MOONSHIP_RESTORE='{d}/state/restore' MOONSHIP_SETTINGS='{d}/config/settings' '{d}/moonship' list notify checks 'Sign in to GitHub again' 'Your token expired' '' {other}; exec cat"
+    );
+    let program = ms.open(&["sh", "-c", &post]);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while notifications(&mut app).is_empty() {
+        assert!(Instant::now() < deadline, "no banner: {}", ms.ok(&["list", "notifications", "--json"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let posted = notifications(&mut app);
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    let (_, terminal, _, title, body) = &posted[0];
+    assert_eq!((terminal.as_str(), title.as_str(), body.as_str()), (program.as_str(), format!("From Terminal {program}: Sign in to GitHub again").as_str(), "Your token expired"));
+    // A press on it goes to the program's Terminal.
+    assert_eq!(app.ask(&format!("notify-click {program}")), "ok");
+    wait_for_layout(&ms, |layout| layout.contains(&format!("focus {program}\n")));
 }

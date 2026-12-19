@@ -15,6 +15,7 @@ mod outline;
 mod table;
 pub mod notes;
 mod wrap;
+mod svg_safe;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
@@ -34,6 +35,13 @@ use std::time::{Duration, Instant};
 
 /// How long a word of what was just done stays in the top line.
 const NOTICE: Duration = Duration::from_secs(4);
+
+/// Once, as a window opens: kept edits and notes nobody came back to for
+/// ninety days go where their file is gone; while it is there they stay.
+pub fn tidy_kept() {
+    unsaved::tidy();
+    notes::tidy();
+}
 
 /// Files and reviews share a window's tab order, independently of Core IDs.
 pub(super) fn next_tab() -> u64 {
@@ -76,6 +84,9 @@ enum Action {
     Following,
     CopyPath,
     Reveal,
+    /// Opened in the editor used last, or the menu of the others.
+    OpenIn,
+    OpenInMenu,
     /// Markdown beside its source; the Markdown there; a link in it.
     Both,
     Rendered,
@@ -111,6 +122,10 @@ enum Action {
     WordWrap,
     Note(u16),
     RemoveNote(u16),
+    /// The note just deleted comes back.
+    UndoNote,
+    /// The lines of a large file are counted again.
+    CountAgain,
     SaveNote,
     CancelNote,
     NoteBody,
@@ -168,6 +183,9 @@ pub enum Outcome {
     File(String, usize),
     /// The notes, on lines of files and on the diff, for an agent.
     Notes,
+    /// Opened in the editor used last; with a place, the menu of the
+    /// editors under it.
+    OpenIn(Option<Rect>),
 }
 
 pub struct Files {
@@ -182,6 +200,9 @@ pub struct Files {
     pub id: u32,
     pub attached: bool,
     pub saved: bool,
+    /// The editor a file opens in on this computer, and whether there are
+    /// others: told by the window as it draws.
+    pub open_in: Option<(&'static str, bool)>,
     call: Call,
     catalog: Option<Arc<Catalog>>,
     pending: Option<Pending>,
@@ -214,6 +235,12 @@ pub struct Files {
     /// It is there while the view is: whether a view holds kept edits.
     holder: Arc<()>,
     watch: unsaved::Watch,
+    /// What is said of kept edits of the file just read that did not come
+    /// back, or of others that wait.
+    kept_words: Option<&'static str>,
+    /// An SVG's drawing while its source is shown: the same one comes
+    /// back with its picture, so that a switch never starts another.
+    drawn: Option<seen::Drawing>,
     seeing: Option<(seen::Loading, bool)>,
     on_disk: bool,
     dialog: Dialog,
@@ -272,6 +299,7 @@ impl Files {
             id,
             attached: true,
             saved: false,
+            open_in: None,
             call,
             catalog: None,
             pending: None,
@@ -293,6 +321,8 @@ impl Files {
             unsaved: None,
             holder: Arc::new(()),
             watch: unsaved::Watch::default(),
+            kept_words: None,
+            drawn: None,
             seeing: None,
             on_disk: false,
             dialog: Dialog::None,
@@ -350,6 +380,7 @@ impl Files {
         previous.catalog=self.catalog.clone();
         previous.editor=editor;
         previous.preview=self.preview.take();
+        previous.drawn = self.drawn.take();
         previous.table = self.table.take();
         previous.outside=self.outside.take();
         previous.on_disk=self.on_disk;
@@ -713,18 +744,26 @@ impl Files {
                 if came {
                     self.show_table();
                     if line <= 1 && self.svg() {
-                        self.show_preview(false);
+                        // One AppKit is never given opens as its source,
+                        // with why.
+                        match self.editor.as_ref().and_then(|e| svg_safe::refused(&e.field.value)) {
+                            Some(refusal) => self.say(refusal.notice),
+                            None => self.show_preview(false),
+                        }
                     }
                 }
                 if rejected {
                     self.say("Input too large while opening. Paste again.");
                 } else if let Some((kept, changed)) = kept {
                     self.take_edits(kept);
-                    self.say("Your edits are back.");
+                    let said = self.kept_words.take().unwrap_or("Your edits are back.");
+                    self.say(said);
                     if let Some(disk) = changed {
                         self.notice = None;
                         self.outside = Some(disk);
                     }
+                } else if let Some(words) = self.kept_words.take() {
+                    self.say(words);
                 }
                 return Outcome::Opened(previous,line);
             }
@@ -1123,6 +1162,9 @@ impl Files {
             }
             Note(at) => self.edit_note(usize::from(at)),
             RemoveNote(at) => self.remove_note(usize::from(at)),
+            UndoNote => self.undelete_note(),
+            // Of a large file's head: taken there.
+            CountAgain => {}
             SaveNote => self.save_note(),
             CancelNote => self.leave_note(),
             NoteBody => {}
@@ -1221,6 +1263,9 @@ impl Files {
                     return Outcome::Reveal(full);
                 }
             }
+            OpenIn => return Outcome::OpenIn(None),
+            // Of the card of a file that is not text: taken there.
+            OpenInMenu => {}
             Draft => self.on_disk = false,
             Disk => self.on_disk = true,
             Keep | UseDisk => {

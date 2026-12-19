@@ -8,6 +8,7 @@ mod conversations;
 mod line_editor;
 mod projects;
 mod list;
+mod held;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::claude;
@@ -313,6 +314,9 @@ struct Core {
     /// its agent tells which one it has: a second resume in that moment
     /// would start it twice.
     resuming: BTreeMap<u32, (&'static str, String, Instant)>,
+    /// parity (0.29): what the agent a chat runs in its Terminal form told,
+    /// by Terminal, kept for the chat and taken for nothing else.
+    held: BTreeMap<u32, held::Kept>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
@@ -488,6 +492,10 @@ impl Core {
             return;
         }
         let top = t.pid;
+        // The agent a chat runs in its Terminal form: the chat's (parity).
+        if self.held_report(id, &heard, body) {
+            return;
+        }
         let (chats, talks) = (self.layout.chats(), self.layout.talks());
         let changed = match heard.report {
             // A report that is no good takes back whatever its program
@@ -921,6 +929,7 @@ impl Core {
             antigravities: BTreeMap::new(),
             finds: Vec::new(),
             resuming: BTreeMap::new(),
+            held: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
             list: list::List::default(),
@@ -1016,7 +1025,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
-            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => {}
+            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -1151,6 +1160,22 @@ impl Core {
                 Some(t) => Reply::Screen { rows: t.screen.rows() },
                 None => Reply::Failed { reason: format!("no terminal {id}") },
             },
+            // Words for an agent go in only while it has its Terminal in
+            // front: the pty's foreground group is read here, in the turn
+            // that hands the bytes on.
+            Request::WriteFor { id, pid, bytes } => {
+                let Some(t) = self.terminals.get(&id).filter(|t| t.exit_status.is_none()) else {
+                    return Reply::Failed { reason: format!("no terminal {id}") };
+                };
+                let Some(conversation) = self.layout.conversation(id).filter(|conversation| conversation.pid == pid) else {
+                    return Reply::Failed { reason: wire::ELSEWHERE.into() };
+                };
+                let title = crate::conversations::title(conversation.agent);
+                if !agent_in_front(t.pid, pid, title) {
+                    return Reply::Failed { reason: wire::behind(if title.is_empty() { "The agent" } else { title }, id) };
+                }
+                self.respond(client, Request::Write { id, bytes })
+            }
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {
                 if self.layout.consultations.latest(id).is_some()
                     && sys::peer_pid(client).and_then(|pid| self.owner_of(pid as Pid)).is_some() {
@@ -1345,6 +1370,7 @@ impl Core {
             Request::Usage { .. } => Reply::Failed { reason: "Ask what a plan has left with `moonship usage`.".into() },
             // A version is asked of the agent's program and the network:
             // the same.
+            Request::Held { id, pid, mark } => self.held_told(client, id, pid, mark),
             Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
@@ -1503,7 +1529,7 @@ impl Core {
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
-            Request::List(words) => self.list_request(&words),
+            Request::List(words) => self.list_request(client, &words),
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }
@@ -2256,6 +2282,7 @@ impl Core {
         self.layout.remove(id);
         self.codexes.remove(&id);
         self.antigravities.remove(&id);
+        self.held.remove(&id);
         // Followers forget it.
         self.changed.insert(id);
         self.send_keeper(&ToKeeper::Close { id });
@@ -2356,6 +2383,12 @@ impl Core {
         // when Moonship runs as root, where the protocol hears no report.
         let token = (sys::uid() != 0).then(resume::token).flatten();
         let mut env = program_env(&self.runtime, &self.exe, id, env, token.as_deref());
+        // The variables of the project the folder is in, before the
+        // profile's: what an agent was set up with wins.
+        for (name, value) in crate::projects::settings::variables_for(cwd) {
+            env.retain(|(known, _)| *known != name);
+            env.push((name, value));
+        }
         for (name, value) in profile.iter().flat_map(|start| &start.env) {
             env.retain(|(known, _)| known != name);
             env.push((name.clone(), value.clone()));
@@ -3062,6 +3095,19 @@ pub const SETTLE_OWED: u64 = 64 << 10;
 /// The shells, as the kernel names them: one in a Terminal's foreground
 /// waits at its prompt, or runs what it was given itself.
 pub const SHELLS: [&str; 13] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+
+/// Whether what is typed in the Terminal whose own program is `program`
+/// reaches the agent whose conversation goes on in process `pid`, titled
+/// `title`: the group its pty has in front is that process's, or the one
+/// the agent's own program there leads, which shows a conversation that
+/// goes on in another process (Claude Code's background sessions). Not so
+/// while the agent is stopped, as Ctrl-Z stops it and gives its shell the
+/// Terminal, nor while another program has it: words then land on a
+/// shell's command line, or in that program.
+fn agent_in_front(program: Pid, pid: Pid, title: &str) -> bool {
+    let Some(front) = sys::front_group(program) else { return false };
+    sys::in_group(pid, front) || sys::in_group(front, front) && Agent::started_with(&sys::arguments(front)).is_some_and(|agent| agent.title() == title)
+}
 
 /// The program in the foreground of a Terminal whose program is `pid`, and
 /// whether closing the Terminal would end work: whatever runs there but the

@@ -85,6 +85,8 @@ pub enum Part {
     Words,
     /// The Browser Profiles page.
     Browser,
+    /// The Projects page: where projects and workspaces go, and cleanup.
+    Projects,
 }
 
 /// What the window is to do after an event.
@@ -107,6 +109,8 @@ pub enum Outcome {
     Notifications,
     /// The Browser Profiles page.
     Browser,
+    /// The Projects page.
+    Projects,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -163,16 +167,18 @@ enum Row {
     Words,
     /// The browser's profiles and the cookies brought into them.
     Browser,
+    Projects,
 }
 
 /// The group of talking's rows: only where this Mac can hear.
 const VOICE: &str = "Voice";
 
-const GROUPS: [(&str, &[Row]); 5] = [
+const GROUPS: [(&str, &[Row]); 6] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
     ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::GoOn, Row::Shortcuts, Row::Notifications]),
     ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
+    ("Projects", &[Row::Projects]),
     (VOICE, &[Row::Voice, Row::Language, Row::TalkKey, Row::Sends, Row::Silence, Row::Words]),
 ];
 
@@ -212,6 +218,7 @@ impl Row {
             Row::Silence => "Stop after silence",
             Row::Words => "Your words",
             Row::Browser => "Profiles and cookies",
+            Row::Projects => "Projects",
         }
     }
 
@@ -244,6 +251,7 @@ impl Row {
             Row::Notifications => "What rings for each kind, your own sound, quiet hours.".into(),
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
+            Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
         })
     }
 
@@ -308,6 +316,7 @@ impl Row {
             Part::Silence => Row::Silence,
             Part::Words => Row::Words,
             Part::Browser => Row::Browser,
+            Part::Projects => Row::Projects,
             Part::Close | Part::File => return None,
         })
     }
@@ -797,6 +806,7 @@ impl SettingsScreen {
             Part::Shortcuts => "Open Shortcuts".into(),
             Part::Notifications => "Choose…".into(),
             Part::Browser => "Open Profiles".into(),
+            Part::Projects => "Open Projects".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -899,6 +909,7 @@ impl SettingsScreen {
                     Row::Notifications => controls.push((Part::Notifications, at(right, wide(Style::Tab, "Choose…") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Browser => controls.push((Part::Browser, at(right, wide(Style::Tab, "Open Profiles") + px(24.), CONTROL))),
+                    Row::Projects => controls.push((Part::Projects, at(right, wide(Style::Tab, "Open Projects") + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
                     Row::Font => controls.push(pop(Part::Font)),
@@ -1012,6 +1023,7 @@ impl SettingsScreen {
             Part::Writer,
             Part::PullWatch,
             Part::Agents,
+            Part::Projects,
             Part::Voice,
             Part::Language,
             Part::TalkKey,
@@ -1131,6 +1143,7 @@ impl SettingsScreen {
             Part::Shortcuts => Outcome::Shortcuts.into(),
             Part::Notifications => Outcome::Notifications.into(),
             Part::Browser => Outcome::Browser.into(),
+            Part::Projects => Outcome::Projects.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1463,7 +1476,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles | Part::Shortcuts | Part::Notifications | Part::Browser => {
+            Part::Agents | Part::Profiles | Part::Shortcuts | Part::Notifications | Part::Browser | Part::Projects => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1512,6 +1525,7 @@ impl SettingsScreen {
                 Part::Shortcuts => "shortcuts",
                 Part::Notifications => "notifications",
                 Part::Browser => "browser-profiles",
+                Part::Projects => "projects",
                 Part::File => "open-file",
                 Part::Close => "close",
                 Part::Voice => "voice",
@@ -1616,7 +1630,8 @@ mod tests {
         assert_eq!((form.title.x, form.title.y), (352, 8 + 18));
         let first = &form.rows[0];
         assert_eq!((first.label.x, first.label.y, first.label.height), (352, 8 + 78, 40));
-        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship", "Agents"]));
+        // Since 0.29 a fifth, Projects, opens the Projects page.
+        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship", "Agents", "Projects"]));
         // Five bare rows of the look, then the bar's with its line: 9 over
         // the title, 18 for it, 16 for the line, 9 under.
         let bar = form.rect(Part::Bar).unwrap();
@@ -1700,7 +1715,7 @@ mod tests {
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
         let browser: &[Part] = if BROWSER.is_empty() { &[] } else { &[Part::Browser] };
-        for _ in 0..24 + browser.len() {
+        for _ in 0..25 + browser.len() {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1710,7 +1725,7 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        let tail = [&[Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Notifications, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents][..], browser, &[Part::File]].concat();
+        let tail = [&[Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Notifications, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::Projects][..], browser, &[Part::File]].concat();
         assert_eq!(seen[12..12 + tail.len()], tail[..]);
         assert_eq!(seen[12 + tail.len()], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));

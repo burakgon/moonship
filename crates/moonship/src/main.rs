@@ -53,6 +53,9 @@ mod update;
 #[path = "update/linux.rs"]
 mod update;
 mod wire;
+#[cfg(test)]
+#[path = "../tests/harness/started.rs"]
+mod started;
 
 use std::process::ExitCode;
 use wire::{Reply, Request};

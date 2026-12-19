@@ -266,6 +266,18 @@ impl Driver for Setup {
         self.inner.reader(after)
     }
 
+    fn tells(&self) -> Option<&'static str> {
+        self.inner.tells()
+    }
+
+    fn says(&self, pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::Said> {
+        self.inner.says(pid, begun)
+    }
+
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        self.inner.take_up(session)
+    }
+
     /// A message waits for the setup as for the agent, and for its step
     /// to be told as it ended.
     fn blocked(&self) -> bool {

@@ -221,9 +221,11 @@ struct ChangesPill: View {
 struct WorkspaceMenu: View {
     let host: Computer
     let terminal: Terminal
+    @State private var work = WorkspaceWork()
 
     var body: some View {
         Menu {
+            WorkMenuItems(host: host, terminal: terminal, work: work)
             Section {
                 TerminalMenu(host: host, id: terminal.id)
             } header: {
@@ -234,7 +236,18 @@ struct WorkspaceMenu: View {
             Label("Workspace", systemImage: "ellipsis")
         }
         .tint(.primary).accessibilityIdentifier("workspace-menu")
+        // A project's actions, read as its workspace comes in front and
+        // again once the computer is reached anew.
+        .task(id: WorkReading(folder: terminal.workspaceFolder, online: host.canInteract)) {
+            await work.read(host, folder: terminal.workspaceFolder)
+        }
+        .modifier(ActionQuestion(host: host, folder: terminal.workspaceFolder, work: work))
     }
+}
+
+private struct WorkReading: Equatable {
+    let folder: String
+    let online: Bool
 }
 
 /// Changes on a short screen: a button of the bar, with the count of

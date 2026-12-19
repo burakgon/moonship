@@ -413,7 +413,7 @@ final class ChatListView: UIView, UICollectionViewDelegate {
 
     private func make() -> Made {
         let items = ChatFeed.whole(feed.items, more: feed.more)
-        let rows = ChatFeed.rows(Array(items), state: feed.state, opened: feed.opened)
+        let rows = ChatFeed.rows(Array(items), state: feed.state, opened: feed.opened, over: feed.over)
         let running = items.last { $0.kind == "turn" && $0["end"] == nil }
         var cut = rows.count
         if let running, let at = rows.firstIndex(where: { $0.id == "turn-" + running.id }) { cut = at }

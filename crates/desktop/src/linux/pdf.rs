@@ -16,7 +16,7 @@ impl Document {
     pub fn pages(&self) -> Result<usize, String> {
         Err(NONE.into())
     }
-    pub fn page(&self, _index: usize, _scale: f64, _side: usize) -> Result<(usize, usize, Vec<u8>), String> {
+    pub fn page(&self, _index: usize, _fit: impl FnOnce(f64, f64) -> Result<Fit, String>) -> Result<(usize, usize, Vec<u8>), String> {
         Err(NONE.into())
     }
 }
@@ -25,6 +25,10 @@ pub fn pages(_bytes: &[u8]) -> Result<usize, String> {
     Err(NONE.into())
 }
 
-pub fn page(_bytes: &[u8], _index: usize, _scale: f64, _side: usize) -> Result<(usize, usize, Vec<u8>), String> {
+/// How a page is drawn: its width and height in pixels, and the pixels for
+/// a point of it.
+pub type Fit = (usize, usize, f64);
+
+pub fn page(_bytes: &[u8], _index: usize, _fit: impl FnOnce(f64, f64) -> Result<Fit, String>) -> Result<(usize, usize, Vec<u8>), String> {
     Err(NONE.into())
 }
