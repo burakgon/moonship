@@ -30,14 +30,6 @@
     <string name="ship_hooks">Runs this repository’s hooks</string>
     <string name="ship_upstream">Sets the branch’s upstream.</string>
     <string name="ship_push">Push</string>
-    <plurals name="ship_commits">
-        <item quantity="one">%1$d commit since %2$s</item>
-        <item quantity="other">%1$d commits since %2$s</item>
-    </plurals>
-    <plurals name="ship_commits_alone">
-        <item quantity="one">%1$d commit</item>
-        <item quantity="other">%1$d commits</item>
-    </plurals>
     <string name="ship_message">Commit message</string>
     <plurals name="ship_chosen">
         <item quantity="one">%1$d of %2$d file</item>

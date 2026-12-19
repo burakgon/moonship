@@ -17,7 +17,6 @@
     <string name="pair_camera_missing">Couldn’t start the camera. Paste a code or import a file instead.</string>
     <string name="pair_camera_action">Allow camera access</string>
     <string name="pair_direct">Connect your computer</string>
-    <string name="pair_direct_hint">Quick, encrypted access without an SSH password</string>
     <string name="pair_verify_ssh">Check that the SSH key matches your computer. A pairing code from Moonship includes the key.</string>
     <string name="pair_trust">Trust and continue</string>
     <string name="manage_computers">Manage computers</string>

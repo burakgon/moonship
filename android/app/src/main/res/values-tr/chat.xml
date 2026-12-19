@@ -85,7 +85,6 @@
     <string name="chat_locked">Çalışırken değişemez.</string>
     <string name="chat_remove_file">Kaldır</string>
     <string name="chat_send_waiting">Gönder</string>
-    <string name="chat_drop">Gönderme</string>
     <string name="chat_try_again">Yeniden Dene</string>
     <string name="chat_let_go">Vazgeç</string>
     <string name="chat_waits">Bağlantıyı bekliyor</string>

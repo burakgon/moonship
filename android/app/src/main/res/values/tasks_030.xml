@@ -3,7 +3,6 @@
     <!-- A scheduled task made and changed from the phone (0.30), in the window's words; road-0300/phones/rows.tsv. -->
     <string name="task_new">New Task</string>
     <string name="task_edit_title">Edit Task</string>
-    <string name="task_make">Make Task</string>
     <string name="task_making">Making…</string>
     <string name="task_saving">Saving…</string>
     <string name="task_name_about">How the list and its notifications call it.</string>

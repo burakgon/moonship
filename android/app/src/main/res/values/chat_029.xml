@@ -53,8 +53,6 @@
     <string name="queue_clear_title">Clear all that waits?</string>
     <string name="queue_resume">Resume</string>
     <string name="queue_changing">Changing it in the field</string>
-    <string name="queue_more_actions">More for this message</string>
-    <string name="queue_change">Change</string>
     <string name="queue_up">Move Up</string>
     <string name="queue_down">Move Down</string>
     <string name="queue_remove">Remove</string>
@@ -120,7 +118,6 @@
     <string name="going_anew_named">%1$s\'s plan started anew at %2$s.</string>
     <string name="going_anew">Its plan started anew at %1$s.</string>
     <string name="going_goes_on">Goes on at %1$s unless you write first.</string>
-    <string name="going_at">Go On at %1$s</string>
     <string name="going_now">Go on now</string>
     <string name="going_dont">Don\'t go on</string>
     <string name="going_continue_with">Continue with %1$s…</string>

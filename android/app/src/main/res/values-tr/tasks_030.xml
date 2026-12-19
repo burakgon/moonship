@@ -3,7 +3,6 @@
     <!-- A scheduled task made and changed from the phone (0.30), in the window's words; road-0300/phones/rows.tsv. -->
     <string name="task_new">Yeni Görev</string>
     <string name="task_edit_title">Görevi Düzenle</string>
-    <string name="task_make">Görevi Oluştur</string>
     <string name="task_making">Oluşturuluyor…</string>
     <string name="task_saving">Kaydediliyor…</string>
     <string name="task_name_about">Listenin ve bildirimlerinin ona verdiği ad.</string>

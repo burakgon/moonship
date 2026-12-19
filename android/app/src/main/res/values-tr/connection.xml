@@ -17,7 +17,6 @@
     <string name="pair_camera_missing">Kamera başlatılamadı. Kod yapıştırın veya dosya seçin.</string>
     <string name="pair_camera_action">Kameraya izin ver</string>
     <string name="pair_direct">Bilgisayarınıza bağlanın</string>
-    <string name="pair_direct_hint">SSH parolası olmadan hızlı ve şifreli erişim</string>
     <string name="pair_verify_ssh">SSH anahtarının bilgisayarınızla eşleştiğini kontrol edin. Moonship eşleştirme kodu bu anahtarı içerir.</string>
     <string name="pair_trust">Güven ve devam et</string>
     <string name="manage_computers">Bilgisayarları yönet</string>
