@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -261,6 +262,16 @@ private fun Said(room: ChatRoom, item: ChatItem) {
             }
             "failed" -> Text(said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }, Modifier.padding(top = 6.dp),
                 color = ink.danger, fontSize = 14.sp)
+            // Refused while the agent is not in front in its Terminal (0.29): it waits with the computer's words, tried again
+            // once a second, and goes once the agent is in front; the Terminal is where to bring it there.
+            "sending" -> item.json.optString("why").takeIf { it.isNotBlank() }?.let { why ->
+                Column(Modifier.padding(top = 6.dp).fillMaxWidth(.84f), horizontalAlignment = Alignment.End) {
+                    Text(said(why), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp, textAlign = TextAlign.End,
+                        modifier = Modifier.testTag("waits-${item.id}"))
+                    if (room.follows) Text(t(R.string.chat_show_terminal), Modifier.padding(top = 4.dp).clickable(role = Role.Button) { room.showTerminal() }
+                        .testTag("waits-terminal-${item.id}"), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }
