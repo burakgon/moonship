@@ -1251,7 +1251,7 @@ impl Shipping {
             Step::Abort => {
                 let Some(paused) = &state.paused else { return Outcome::Stay };
                 let verb = paused.operation.word();
-                let lines = vec![(false, format!("The branch and its files go back to how they were before the {verb} began."))];
+                let lines = vec![(false, format!("The branch and its files go back to how they were before the {verb} began, and so do changes made since it stopped to the files it brought."))];
                 let lost = paused.unresolved.len() < paused.conflicts.len() || paused.conflicts.is_empty() || !paused.settled.is_empty();
                 let asking = asking(Asked::Abort, format!("Abort the {verb}?"), lines, &format!("Abort {}", capital(verb)));
                 // What an agent resolved since the panel was read is lost too:
