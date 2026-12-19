@@ -26,9 +26,6 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const WIDE: f64 = 1100.;
-const HIGH: f64 = 760.;
-const MARGIN: f64 = 24.;
 const HEAD: f64 = 56.;
 const BAR: f64 = 52.;
 const ROW: f64 = 56.;
@@ -879,12 +876,10 @@ impl IssuesPage {
         }
     }
 
-    fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
+    fn lay_out(&self, room: Rect, scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let sheet_w = (w - 2 * p(MARGIN)).min(p(WIDE)).max(p(320.));
-        let sheet_h = (h - 2 * p(MARGIN)).min(p(HIGH)).max(p(300.));
-        let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
+        // The page stands in the window's middle, in its room (0.31).
+        let sheet = room;
         let title = Rect { x: sheet.x + p(PAD), y: sheet.y, width: p(400.), height: p(HEAD) };
         // Esc in a cap, as Settings has it.
         let close_w = the::close_wide(scale);
@@ -1223,10 +1218,10 @@ impl IssuesPage {
         all
     }
 
-    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+    pub fn input(&mut self, view: View, event: &Event, room: Rect, scale: f64) -> Outcome {
         view.request_frame();
         let waker = view.waker();
-        let l = self.lay_out(size, scale);
+        let l = self.lay_out(room, scale);
         match event {
             Event::Mouse(m) => {
                 let spot = self.at(&l, m.x, m.y);
@@ -1539,11 +1534,11 @@ impl IssuesPage {
 }
 
 impl IssuesPage {
-    pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>, waker: &Waker) -> Option<Rect> {
-        let l = self.lay_out(size, scale);
+    pub fn draw(&self, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>, waker: &Waker) -> Option<Rect> {
+        let l = self.lay_out(room, scale);
         let c = &theme.chrome;
         // A page as Settings is.
-        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, l.sheet, theme);
+        crate::app::look::middle(&mut Paint { marks: &mut *marks, scale }, l.sheet, theme);
         self.pictures.borrow_mut().begin();
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
@@ -1756,9 +1751,9 @@ impl IssuesPage {
     }
 
     /// The page in lines for the window's seam.
-    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+    pub fn describe(&self, room: Rect, scale: f64) -> String {
         use std::fmt::Write as _;
-        let l = self.lay_out(size, scale);
+        let l = self.lay_out(room, scale);
         let mut out = String::new();
         let _ = writeln!(out, "issues page {} {}", l.sheet, self.repo);
         let _ = writeln!(out, "issues button New Issue {}", l.new);

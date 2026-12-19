@@ -86,6 +86,8 @@ impl Viewer {
         {
             page.found(&view.waker(), projects, workspaces, front.as_deref());
         }
+        // A press beside the page, on the sidebar or the bar, is theirs.
+        let (mine, room) = (self.for_middle(event), self.middle_room());
         let Some(page) = &mut self.issues_page else { return false };
         match event {
             Event::Frame => return false,
@@ -123,7 +125,10 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        match page.input(view, event, self.size, self.glyphs.scale) {
+        if !mine {
+            return false;
+        }
+        match page.input(view, event, room, self.glyphs.scale) {
             Outcome::Stay => {}
             Outcome::Close => self.close_issues_page(view),
             Outcome::Menu(which, under) => {
@@ -160,7 +165,7 @@ impl Viewer {
 
     pub(super) fn draw_issues_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.issues_page {
-            if let Some(at) = page.draw(self.size, self.glyphs.scale, &self.theme, over, &view.waker()) {
+            if let Some(at) = page.draw(self.middle_room(), self.glyphs.scale, &self.theme, over, &view.waker()) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if page.turns() {
@@ -170,6 +175,6 @@ impl Viewer {
     }
 
     pub(super) fn describe_issues_page(&self) -> String {
-        self.issues_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+        self.issues_page.as_ref().map(|page| page.describe(self.middle_room(), self.glyphs.scale)).unwrap_or_default()
     }
 }

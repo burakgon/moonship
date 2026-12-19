@@ -917,6 +917,11 @@ impl Viewer {
     pub(super) fn list_action(&mut self, view: View, action: Action) {
         // What tidies the list is its own.
         let Some(action) = self.tidy_action(view, action) else { return };
+        // Any other row, or what opens another surface, leaves the page in
+        // the middle; folding a heading or a look at a plan does not (0.31).
+        if !matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::Usage(_) | Action::Awake) {
+            self.close_middle(view);
+        }
         self.fleet.after = None;
         let stays = matches!(action, Action::Computer(_) | Action::Fold { .. });
         // Over a narrow window, the list goes once something is chosen.

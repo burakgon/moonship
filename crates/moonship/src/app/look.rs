@@ -99,6 +99,15 @@ pub fn page(p: &mut Paint<'_, '_>, size: (usize, usize), r: Rect, theme: &Theme)
     surface(p, r, scale::GROUP, theme.plane(0), true, theme);
 }
 
+/// A page in the window's middle (0.31): the work card's ground and edge
+/// in its place, with no scrim and no shadow; the sidebar stays as it is.
+pub fn middle(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
+    let edge = p.px(0.5).max(1);
+    let ring = Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge };
+    p.fill(ring, 12.5, theme.chrome.edge);
+    p.fill(r, 12., tint(theme.background, 0xff));
+}
+
 /// How wide the close of a page is: its Esc key in a cap.
 pub fn close_wide(scale_: f64) -> i32 {
     caps_wide(&["Esc"], Cap::Small, scale_) + (8. * scale_).round() as i32

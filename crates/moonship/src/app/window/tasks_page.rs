@@ -76,6 +76,8 @@ impl Viewer {
                 }
             }
         }
+        // A press beside the page, on the sidebar or the bar, is theirs.
+        let (mine, room) = (self.for_middle(event), self.middle_room());
         let Some(page) = &mut self.tasks_page else { return false };
         match event {
             Event::Frame => return false,
@@ -122,7 +124,10 @@ impl Viewer {
             }
             _ => return false,
         }
-        match page.input(view, event, self.size, self.glyphs.scale) {
+        if !mine {
+            return false;
+        }
+        match page.input(view, event, room, self.glyphs.scale) {
             Outcome::Stay => {}
             Outcome::Close => self.close_tasks_page(view),
             Outcome::Menu(which, under) => {
@@ -192,7 +197,7 @@ impl Viewer {
 
     pub(super) fn draw_tasks_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.tasks_page {
-            if let Some(at) = page.draw(self.size, self.glyphs.scale, &self.theme, over) {
+            if let Some(at) = page.draw(self.middle_room(), self.glyphs.scale, &self.theme, over) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if page.turns() {
@@ -202,7 +207,7 @@ impl Viewer {
     }
 
     pub(super) fn describe_tasks_page(&self) -> String {
-        self.tasks_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+        self.tasks_page.as_ref().map(|page| page.describe(self.middle_room(), self.glyphs.scale)).unwrap_or_default()
     }
 }
 

@@ -26,6 +26,7 @@ mod agent_picker;
 mod agent_chosen;
 mod agents_card;
 mod tasks_page;
+mod middle;
 mod issues_page;
 mod pulls_page;
 mod of_message;
@@ -1434,7 +1435,7 @@ impl Handler for Viewer {
         if claim_after && !navigating {
             self.claim_size();
         }
-        let covered = self.tool_in_front() || self.files.is_some() || self.changes.is_some();
+        let covered = self.tool_in_front() || self.middle_open() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
             let behind = bar.peeking() || bar.panel_over().is_some();
             bar.browsers.sync(view, covered || behind, self.glyphs.scale, bar.dragging());
@@ -3605,6 +3606,12 @@ impl Viewer {
     fn draw(&mut self, view: View) {
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
+        // The card under a chat's name goes once another surface takes the
+        // front: a page, a card, Settings, a file or a review (0.31).
+        if self.has_dialog() {
+            self.close_chat_cards(view);
+        }
+
         self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();

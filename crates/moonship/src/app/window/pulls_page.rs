@@ -110,6 +110,8 @@ impl Viewer {
     }
 
     pub(super) fn pulls_input(&mut self, view: View, event: &Event) -> bool {
+        // A press beside the page, on the sidebar or the bar, is theirs.
+        let (mine, room) = (self.for_middle(event), self.middle_room());
         let Some(page) = &mut self.pulls_page else { return false };
         match event {
             Event::Command(number) => match Command::numbered(*number) {
@@ -133,7 +135,10 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        match page.input(view, &mut self.pulls, event, self.size, self.glyphs.scale) {
+        if !mine {
+            return false;
+        }
+        match page.input(view, &mut self.pulls, event, room, self.glyphs.scale) {
             Outcome::Stay => {}
             Outcome::Close => self.close_pulls_page(view),
             Outcome::Open(row) => self.open_pull_of(view, *row),
@@ -143,7 +148,7 @@ impl Viewer {
 
     pub(super) fn draw_pulls_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.pulls_page {
-            if let Some(at) = page.draw(&self.pulls, self.size, self.glyphs.scale, &self.theme, over) {
+            if let Some(at) = page.draw(&self.pulls, self.middle_room(), self.glyphs.scale, &self.theme, over) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if PullsPage::turns(&self.pulls) {
@@ -153,6 +158,6 @@ impl Viewer {
     }
 
     pub(super) fn describe_pulls_page(&self) -> String {
-        self.pulls_page.as_ref().map(|page| page.describe(&self.pulls, self.size, self.glyphs.scale)).unwrap_or_default()
+        self.pulls_page.as_ref().map(|page| page.describe(&self.pulls, self.middle_room(), self.glyphs.scale)).unwrap_or_default()
     }
 }

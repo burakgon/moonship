@@ -788,6 +788,16 @@ impl Bar {
         Rect { x, y: edge, width: (end - x).max(1), height: (self.above() - 2 * edge).max(1) }
     }
 
+    /// Where a page stands in the window's middle (0.31): the work card's
+    /// place with the right panel put away, as a page and the panel never
+    /// stand together.
+    pub fn middle(&self) -> Rect {
+        let edge = self.px(size::EDGE);
+        let x = if self.beside() { self.side() } else { edge };
+        let end = self.size.0 as i32 - edge;
+        Rect { x, y: edge, width: (end - x).max(1), height: (self.above() - 2 * edge).max(1) }
+    }
+
     /// Where what stands above the bar at the window's bottom ends, in
     /// pixels from its top: the window's height where it has no bar.
     pub(super) fn above(&self) -> i32 {
