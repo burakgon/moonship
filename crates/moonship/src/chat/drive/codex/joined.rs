@@ -719,7 +719,10 @@ impl Joined {
             self.call("thread/name/set", self.thread().with("name", name), For::Rest);
         }
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
-        if !opens && self.turn.as_ref().is_some_and(|now| now.id == turn) {
+        // Another than the one that opened the turn, read into it as it
+        // runs: what Codex left unfinished for it goes when it goes on.
+        let said = item.str("clientId").and_then(|uuid| self.out.id(uuid)).unwrap_or_else(|| items::id(item.str("id").unwrap_or_default()));
+        if !opens && self.turn.as_ref().is_some_and(|now| now.id == turn) && self.opened.get(turn) != Some(&said) {
             self.steered = Some(turn.to_owned());
         }
         if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
