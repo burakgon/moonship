@@ -1,0 +1,2102 @@
+//! The Projects page as it is laid out, drawn, said and pressed: a sheet
+//! over the dimmed window, its head with a tab for each computer, the
+//! projects of the chosen one on the left and what the chosen one is on the
+//! right, as the Agents page has it.
+use super::super::{
+    card::{self, Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    text_field::{TextField, visible},
+    theme::{Rgb, Theme},
+};
+use super::{About, All, Control, Ink, Listed, Pick, ProjectsPage, Section, Told, Var, IGNORES, size};
+use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const WIDE: f64 = 900.;
+const HIGH: f64 = 660.;
+const MARGIN: f64 = 24.;
+const LEAST: f64 = 560.;
+const HEAD: f64 = 56.;
+const LIST: f64 = 248.;
+const LIST_LEAST: f64 = 200.;
+const ROW: f64 = 44.;
+const ROW_GAP: f64 = 2.;
+const TILE: f64 = 28.;
+const CONTROL: f64 = 28.;
+const LABEL: f64 = 172.;
+const FIELD: f64 = 340.;
+/// A colour of the tile, as the Sidebar has them.
+const COLORS: [&str; 8] = ["Blue", "Orange", "Purple", "Teal", "Red", "Green", "Pink", "Yellow"];
+
+/// What can be pressed, or hold the keys, on the page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Tab(usize),
+    Row(Pick),
+    /// Add Project at the list's foot.
+    AddRow,
+    Field(Control),
+    /// A colour of the tile: none for the Sidebar's own choice.
+    Color(Option<usize>),
+    /// How a folder comes along: off, copy or link.
+    Share(String, &'static str),
+    Switch(&'static str),
+    /// A project's own setting given back to all projects'.
+    Follow(&'static str),
+    /// The branch new work starts from.
+    Start,
+    Eye(usize),
+    Unset(usize),
+    Tick(String),
+    Repo(String),
+    /// Add Project: from an address, or new.
+    Mode(bool),
+    Ignore(&'static str),
+    Private(bool),
+    PublishAs(bool),
+    Act(Act),
+}
+
+/// What a button does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    Publish,
+    PublishNow,
+    Cancel,
+    Remove,
+    RemoveNow,
+    UseFound,
+    Relocate,
+    CleanUp,
+    CleanUpAll,
+    LookAgain,
+    Delete,
+    Clone,
+    Stop(String),
+    Dismiss(String),
+    TryAgain(String),
+    Show(String),
+    Make,
+    OpenFolder,
+    Paste,
+}
+
+impl Act {
+    fn word(&self) -> String {
+        match self {
+            Act::Publish => "publish".into(),
+            Act::PublishNow => "publish-now".into(),
+            Act::Cancel => "cancel".into(),
+            Act::Remove => "remove".into(),
+            Act::RemoveNow => "remove-now".into(),
+            Act::UseFound => "use-found".into(),
+            Act::Relocate => "relocate".into(),
+            Act::CleanUp => "clean-up".into(),
+            Act::CleanUpAll => "clean-up-all".into(),
+            Act::LookAgain => "look-again".into(),
+            Act::Delete => "delete".into(),
+            Act::Clone => "clone".into(),
+            Act::Stop(_) => "stop".into(),
+            Act::Dismiss(_) => "dismiss".into(),
+            Act::TryAgain(_) => "try-again".into(),
+            Act::Show(_) => "show-project".into(),
+            Act::Make => "make".into(),
+            Act::OpenFolder => "open-folder".into(),
+            Act::Paste => "paste".into(),
+        }
+    }
+}
+
+impl Spot {
+    fn pressable(&self) -> bool {
+        !matches!(self, Spot::Field(_))
+    }
+}
+
+/// What the window is to do after an event.
+#[derive(Debug, PartialEq)]
+pub enum Outcome {
+    Stay,
+    Close,
+    /// The branches new work can start from, in a menu under it.
+    Start(Rect),
+    /// Open Folder… on the computer of the tab in front.
+    OpenFolder,
+}
+
+/// How a button looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Look {
+    Plain,
+    Primary,
+    Quiet,
+    Danger,
+}
+
+/// A part of the detail, or of its foot.
+#[derive(Clone, Debug, PartialEq)]
+enum Part {
+    /// A project's tile: its colour, its letters; none of either for All.
+    Tile(Option<usize>, String),
+    Title(String),
+    Words(String, Ink, Style),
+    Caption(String),
+    Label(String),
+    Field(Control, String),
+    Switch(Spot, bool),
+    Swatch(Option<usize>, bool),
+    /// The ground of a row of choices, and each choice on it.
+    Ground,
+    Segment(Spot, String, bool),
+    Select(Spot, String),
+    Button(Spot, String, Look),
+    Eye(usize, bool),
+    Cross(usize),
+    Column(String),
+    Saved,
+    Spinner,
+    /// A workspace's tick, whether it is ticked, and whether it can be.
+    Tick(String, bool, bool),
+    /// How far a clone is, in hundredths: below 0 where it is not told.
+    Meter(i64),
+    Rule,
+    Repo(String, bool, String),
+}
+
+impl Part {
+    fn spot(&self) -> Option<Spot> {
+        match self {
+            Part::Field(control, _) => Some(Spot::Field(*control)),
+            Part::Switch(spot, _) | Part::Segment(spot, ..) | Part::Select(spot, _) | Part::Button(spot, ..) => Some(spot.clone()),
+            Part::Swatch(hue, _) => Some(Spot::Color(*hue)),
+            Part::Eye(at, _) => Some(Spot::Eye(*at)),
+            Part::Cross(at) => Some(Spot::Unset(*at)),
+            Part::Tick(id, _, true) => Some(Spot::Tick(id.clone())),
+            Part::Repo(name, ..) => Some(Spot::Repo(name.clone())),
+            _ => None,
+        }
+    }
+}
+
+/// Where the parts of the page lie, in pixels.
+pub struct Layout {
+    pub sheet: Rect,
+    head: Rect,
+    title: Rect,
+    tabs_box: Option<Rect>,
+    tabs: Vec<(usize, Rect)>,
+    esc: Option<Rect>,
+    body: Rect,
+    list: Rect,
+    rows_view: Rect,
+    rows: Vec<(Pick, Rect)>,
+    rows_full: i32,
+    add: Rect,
+    detail: Rect,
+    detail_view: Rect,
+    parts: Vec<(Part, Rect)>,
+    detail_full: i32,
+    foot: Vec<(Part, Rect)>,
+    /// For a computer of before 0.29: its sentence, in the body.
+    earlier: Option<Rect>,
+}
+
+impl Layout {
+    /// What can be pressed, in the order Tab goes through them.
+    fn spots(&self) -> Vec<(Spot, Rect)> {
+        let mut spots: Vec<(Spot, Rect)> = self.tabs.iter().map(|&(at, r)| (Spot::Tab(at), r)).collect();
+        spots.extend(self.rows.iter().map(|(pick, r)| (Spot::Row(pick.clone()), *r)));
+        if self.add.width > 0 {
+            spots.push((Spot::AddRow, self.add));
+        }
+        for (part, r) in self.parts.iter().chain(&self.foot) {
+            if let Some(spot) = part.spot() {
+                spots.push((spot, *r));
+            }
+        }
+        spots
+    }
+
+    /// The spot at a pixel: in a column only where its part is in view.
+    fn at(&self, x: f64, y: f64) -> Option<Spot> {
+        let in_view = |spot: &Spot, r: &Rect| {
+            let view = match spot {
+                Spot::Row(_) => self.rows_view,
+                _ if self.parts.iter().any(|(part, at)| at == r && part.spot().as_ref() == Some(spot)) => self.detail_view,
+                _ => self.sheet,
+            };
+            r.contains(x, y) && view.contains(x, y)
+        };
+        // An eye before the value it is in.
+        let behind = |spot: &Spot| matches!(spot, Spot::Field(Control::EnvValue(_)));
+        let spots = self.spots();
+        spots.iter().find(|(spot, r)| !behind(spot) && in_view(spot, r)).or_else(|| spots.iter().find(|(spot, r)| in_view(spot, r))).map(|(spot, _)| spot.clone())
+    }
+
+    fn rect(&self, spot: &Spot) -> Option<Rect> {
+        self.spots().into_iter().find(|(s, _)| s == spot).map(|(_, r)| r)
+    }
+}
+
+fn wide(style: Style, text: &str, scale: f64) -> i32 {
+    (style.wide(text) * scale).ceil() as i32
+}
+
+/// `words` in lines of `room`, at most `most`, broken between words.
+fn lines_of(words: &str, style: Style, room: i32, most: usize, scale: f64) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in words.split(' ') {
+        let full = lines.len() >= most.max(1);
+        match lines.last_mut() {
+            Some(line) if full || wide(style, &format!("{line} {word}"), scale) <= room => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+/// A path as it fits in `room`: whole, or its last parts after "…/".
+fn fit_path(path: &str, style: Style, room: i32, scale: f64) -> String {
+    if wide(style, path, scale) <= room {
+        return path.to_owned();
+    }
+    let parts: Vec<&str> = path.split('/').collect();
+    (1..parts.len()).map(|from| format!("…/{}", parts[from..].join("/"))).find(|short| wide(style, short, scale) <= room).unwrap_or_else(|| format!("…/{}", parts.last().copied().unwrap_or_default()))
+}
+
+/// The detail as rows of a form: a label at the left, a control and what
+/// it does at the right; in a narrow detail the label stands above.
+struct Form {
+    parts: Vec<(Part, Rect)>,
+    x: i32,
+    w: i32,
+    y: i32,
+    scale: f64,
+}
+
+impl Form {
+    fn px(&self, n: f64) -> i32 {
+        (n * self.scale).round() as i32
+    }
+
+    fn stacked(&self) -> bool {
+        self.w < self.px(470.)
+    }
+
+    fn push(&mut self, part: Part, r: Rect) {
+        self.parts.push((part, r));
+    }
+
+    fn caption(&mut self, words: &str) {
+        self.y += self.px(22.);
+        let r = Rect { x: self.x, y: self.y, width: self.w, height: self.px(16.) };
+        self.push(Part::Caption(words.into()), r);
+        self.y += self.px(16.);
+        let rule = Rect { x: self.x, y: self.y + self.px(4.), width: self.w, height: self.px(1.).max(1) };
+        self.push(Part::Rule, rule);
+        self.y += self.px(12.);
+    }
+
+    /// Words over the whole width, in up to `most` lines.
+    fn words(&mut self, words: &str, ink: Ink, style: Style, most: usize) {
+        let high = self.px(if matches!(style, Style::Note) { 16. } else { 19. });
+        for line in lines_of(words, style, self.w, most, self.scale) {
+            let r = Rect { x: self.x, y: self.y, width: self.w, height: high };
+            self.push(Part::Words(line, ink, style), r);
+            self.y += high;
+        }
+        self.y += self.px(6.);
+    }
+
+    /// A row: its label, the place of its control `width` wide and `high`
+    /// tall, and under the control what it does, or why it was refused.
+    fn row(&mut self, label: &str, width: f64, high: f64, said: Option<(String, Ink)>) -> Rect {
+        let (cx, cw) = if self.stacked() {
+            let r = Rect { x: self.x, y: self.y, width: self.w, height: self.px(18.) };
+            self.push(Part::Label(label.into()), r);
+            self.y += self.px(22.);
+            (self.x, self.w)
+        } else {
+            let r = Rect { x: self.x, y: self.y + (self.px(high) - self.px(18.)) / 2, width: self.px(LABEL) - self.px(12.), height: self.px(18.) };
+            self.push(Part::Label(label.into()), r);
+            (self.x + self.px(LABEL), self.w - self.px(LABEL))
+        };
+        let control = Rect { x: cx, y: self.y, width: self.px(width).min(cw), height: self.px(high) };
+        self.y += control.height + self.px(5.);
+        if let Some((said, ink)) = said {
+            for line in lines_of(&said, Style::Note, cw, 3, self.scale) {
+                let r = Rect { x: cx, y: self.y, width: cw, height: self.px(16.) };
+                self.push(Part::Words(line, ink, Style::Note), r);
+                self.y += self.px(16.);
+            }
+        }
+        self.y += self.px(12.);
+        control
+    }
+
+    /// Where the control column begins, and how wide it is.
+    fn column(&self) -> (i32, i32) {
+        if self.stacked() { (self.x, self.w) } else { (self.x + self.px(LABEL), self.w - self.px(LABEL)) }
+    }
+
+    fn button(&mut self, spot: Spot, words: &str, look: Look, x: i32, y: i32) -> Rect {
+        let r = Rect { x, y, width: wide(Style::Entry, words, self.scale) + self.px(24.), height: self.px(CONTROL) };
+        self.push(Part::Button(spot, words.into(), look), r);
+        r
+    }
+}
+
+/// What a project goes by, for the seam: its folder's name.
+fn seam_name(root: &str) -> &str {
+    root.rsplit('/').find(|part| !part.is_empty()).unwrap_or(root)
+}
+
+impl ProjectsPage {
+    /// What is said under a field, a switch or a choice: why it was
+    /// refused, else what it does.
+    fn says(&self, key: &str, line: String) -> Option<(String, Ink)> {
+        match &self.refused {
+            Some((refused, why)) if refused == key => Some((why.clone(), Ink::Blocked)),
+            _ => Some((line, Ink::Secondary)),
+        }
+    }
+
+    /// Saved, or a spinner, at the end of what `key` names.
+    fn state_of(&self, key: &str) -> Option<Part> {
+        if self.on_way.contains(key) {
+            return Some(Part::Spinner);
+        }
+        self.saved.as_ref().filter(|(saved, _)| saved == key).map(|_| Part::Saved)
+    }
+
+    pub fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
+        let px = |n: f64| (n * scale).round() as i32;
+        let (w, h) = (size.0 as i32, size.1 as i32);
+        let room = w - 2 * px(MARGIN);
+        let width = if room >= px(LEAST) { room.min(px(WIDE)) } else { (w - 2 * px(8.)).max(0) };
+        let room = h - 2 * px(MARGIN);
+        let height = if room >= px(360.) { room.min(px(HIGH)) } else { (h - 2 * px(8.)).max(0) };
+        let x = (w - width) / 2;
+        let mut y = ((h - height) / 2 - px(28.)).max(((h - height) / 2).min(px(MARGIN)));
+        // Clear of the window's own buttons.
+        if cfg!(target_os = "macos") && x < px(84.) {
+            y = y.max(px(44.)).min((h - height).max(0));
+        }
+        let sheet = Rect { x, y, width, height };
+        let mut head = Rect { height: px(HEAD), ..sheet };
+        let mid = |head: Rect, high: f64| head.y + (px(HEAD) - px(high)) / 2;
+        let mut end = sheet.x + sheet.width - px(18.);
+        let esc_w = wide(Style::Age, "esc", scale) + px(10.);
+        let esc = (sheet.width >= px(420.)).then(|| {
+            let r = Rect { x: end - esc_w, y: mid(head, 18.), width: esc_w, height: px(18.) };
+            end = r.x - px(12.);
+            r
+        });
+        let title_w = wide(Style::Dialog, "Projects", scale);
+        let title = Rect { x: sheet.x + px(20.), y: head.y + px(12.), width: title_w, height: px(HEAD - 24.) };
+        let count = self.sections.len();
+        let (mut tabs_box, mut tabs) = (None, Vec::new());
+        if count > 1 {
+            let tabs_x = title.x + title_w + px(18.);
+            let natural: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
+            let need: i32 = natural.iter().sum::<i32>() + px(4.);
+            let (line_x, line_y, room) = if end - tabs_x >= need.min(px(44.) * count as i32 + px(4.)) {
+                (tabs_x, mid(head, 28.), end - tabs_x)
+            } else {
+                head.height += px(36.);
+                (sheet.x + px(20.), head.y + px(HEAD) - px(4.), sheet.width - px(40.))
+            };
+            let share = (need > room).then(|| (room - px(4.)) / count as i32);
+            let mut tx = line_x + px(2.);
+            for (at, natural) in natural.iter().enumerate() {
+                let width = share.map_or(*natural, |share| share.min(*natural));
+                tabs.push((at, Rect { x: tx, y: line_y + px(2.), width, height: px(24.) }));
+                tx += width;
+            }
+            tabs_box = Some(Rect { x: line_x, y: line_y, width: tx - line_x + px(2.), height: px(28.) });
+        }
+        let body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: (sheet.y + sheet.height - head.y - head.height).max(0) };
+        let mut layout = Layout {
+            sheet,
+            head,
+            title,
+            tabs_box,
+            tabs,
+            esc,
+            body,
+            list: Rect::default(),
+            rows_view: Rect::default(),
+            rows: Vec::new(),
+            rows_full: 0,
+            add: Rect::default(),
+            detail: Rect::default(),
+            detail_view: Rect::default(),
+            parts: Vec::new(),
+            detail_full: 0,
+            foot: Vec::new(),
+            earlier: None,
+        };
+        let Some(section) = self.section() else { return layout };
+        if section.earlier {
+            layout.earlier = Some(Rect { x: body.x + px(24.), y: body.y + px(24.), width: body.width - px(48.), height: px(40.) });
+            return layout;
+        }
+        // The list: All Projects, each project, and Add Project at its foot.
+        let list_w = if body.width >= px(LEAST) { px(LIST).min(body.width * 2 / 5).max(px(LIST_LEAST)) } else { px(LIST_LEAST).min(body.width / 2) };
+        let list = Rect { x: body.x, y: body.y, width: list_w, height: body.height };
+        let add = Rect { x: list.x + px(10.), y: list.y + list.height - px(10. + 36.), width: list.width - px(20.), height: px(36.) };
+        let rows_view = Rect { x: list.x + px(10.), y: list.y + px(10.), width: list.width - px(20.), height: (add.y - px(8.) - list.y - px(10.)).max(0) };
+        let mut picks = vec![Pick::All];
+        picks.extend(section.projects.iter().map(|p| Pick::Project(p.root.clone())));
+        let mut ry = rows_view.y - px(self.list_top);
+        for pick in picks {
+            layout.rows.push((pick, Rect { x: rows_view.x, y: ry, width: rows_view.width, height: px(ROW) }));
+            ry += px(ROW + ROW_GAP);
+        }
+        layout.rows_full = ry + px(self.list_top) - rows_view.y;
+        layout.list = list;
+        layout.rows_view = rows_view;
+        layout.add = add;
+        // The detail.
+        let detail = Rect { x: list.x + list.width + px(1.), y: body.y, width: body.width - list.width - px(1.), height: body.height };
+        let inner = Rect { x: detail.x + px(28.), y: detail.y, width: (detail.width - px(56.)).max(0), height: detail.height };
+        let mut foot = Vec::new();
+        let mut view = Rect { x: detail.x, y: detail.y, width: detail.width, height: detail.height };
+        if matches!(self.chosen, Pick::Cleanup(_)) {
+            foot = self.cleanup_foot(section, Rect { x: inner.x, y: detail.y + detail.height - px(60.), width: inner.width, height: px(60.) }, scale);
+            if !foot.is_empty() {
+                view.height -= px(60.);
+            }
+        }
+        let mut form = Form { parts: Vec::new(), x: inner.x, w: inner.width, y: inner.y + px(22.) - px(self.detail_top), scale };
+        match &self.chosen {
+            Pick::All => self.all_parts(section, &mut form),
+            Pick::Project(root) => self.project_parts(section, root, &mut form),
+            Pick::Add => self.add_parts(section, &mut form),
+            Pick::Cleanup(of) => self.cleanup_parts(section, of.as_deref(), &mut form),
+        }
+        layout.detail_full = form.y + px(self.detail_top) - inner.y + px(24.);
+        layout.parts = form.parts;
+        layout.foot = foot;
+        layout.detail = detail;
+        layout.detail_view = view;
+        layout
+    }
+
+    /// The head of a detail: its tile, its title, and a line under it.
+    fn head(&self, form: &mut Form, tile: Part, title: &str, line: &str, end: Option<(Spot, &str, Look)>) {
+        let side = form.px(44.);
+        let y = form.y;
+        form.push(tile, Rect { x: form.x, y, width: side, height: side });
+        let x = form.x + side + form.px(14.);
+        let mut room = form.x + form.w - x;
+        if let Some((spot, words, look)) = end {
+            let bw = wide(Style::Entry, words, form.scale) + form.px(24.);
+            let r = Rect { x: form.x + form.w - bw, y: y + form.px(8.), width: bw, height: form.px(CONTROL) };
+            form.push(Part::Button(spot, words.into(), look), r);
+            room = r.x - form.px(12.) - x;
+        }
+        form.push(Part::Title(title.into()), Rect { x, y, width: room.max(0), height: form.px(24.) });
+        form.push(Part::Words(fit_path(line, Style::Message, room.max(0), form.scale), Ink::Secondary, Style::Message), Rect { x, y: y + form.px(25.), width: room.max(0), height: form.px(18.) });
+        form.y += side + form.px(14.);
+        if let Some((note, ink)) = &self.note {
+            form.words(note, *ink, Style::Message, 3);
+        }
+    }
+
+    fn all_parts(&self, section: &Section, form: &mut Form) {
+        let all = section.all.clone().unwrap_or_default();
+        self.head(form, Part::Tile(None, String::new()), "All Projects", &format!("What every project on {} follows unless it says otherwise.", section.title), None);
+        if section.all.is_none() {
+            form.words("Reading the settings…", Ink::Tertiary, Style::Message, 1);
+            return;
+        }
+        form.caption("Adding projects");
+        let r = form.row("Projects go to", FIELD, CONTROL, self.says(&super::key_of(Control::Projects), "Where Add Project clones and makes a project.".into()));
+        self.field(form, Control::Projects, &all.default_projects, r);
+        let place = all.place().trim_end_matches('/').to_owned();
+        let line = if all.by_owner { format!("Clones go to {place}/github.com/owner/name, as ghq lays them out.") } else { format!("Clones go to {place}/name. On, they go to {place}/github.com/owner/name.") };
+        let r = form.row("Folder per host and owner", 34., 20., self.says("all:by-owner", line));
+        self.switch(form, "all:by-owner", all.by_owner, r);
+        form.caption("New workspaces");
+        let r = form.row("Folder", FIELD, CONTROL, self.says(&super::key_of(Control::AllWorkspaces), "Each project’s workspaces go in a folder of its own in here.".into()));
+        self.field(form, Control::AllWorkspaces, &all.default_workspaces, r);
+        let pattern = self.fields.get(&Control::AllBranch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
+        let r = form.row("Branch name", FIELD, CONTROL, self.says(&super::key_of(Control::AllBranch), branch_line(&pattern, "")));
+        self.field(form, Control::AllBranch, &all.default_branch, r);
+        form.caption("Cleanup");
+        self.rule_rows(form, &all, None);
+        let (x, _) = form.column();
+        let y = form.y;
+        form.button(Spot::Act(Act::CleanUpAll), "Clean Up Workspaces…", Look::Plain, x, y);
+        form.y += form.px(CONTROL + 8.);
+    }
+
+    /// The rows of a cleanup rule: of a project where it has `told`, else
+    /// of all projects.
+    fn rule_rows(&self, form: &mut Form, all: &All, told: Option<&Told>) {
+        let follows = " As All Projects have it.";
+        let merged = told.and_then(|told| told.merged);
+        let on = merged.unwrap_or(all.merged());
+        let key = if told.is_some() { "cleanup-merged" } else { "all:cleanup-merged" };
+        let line = format!("Proposed once their branch is merged, here or on GitHub.{}", if told.is_some() && merged.is_none() { follows } else { "" });
+        let r = form.row("Merged workspaces", 34., 20., self.says(key, line));
+        self.switch(form, key, on, r);
+        if told.is_some() && merged.is_some() {
+            self.follow_button(form, "cleanup-merged", r);
+        }
+        let control = if told.is_some() { Control::Days } else { Control::AllDays };
+        let days = told.and_then(|told| told.days);
+        let line = match (told.is_some(), days) {
+            (true, None) => format!("Proposed once nothing changed in them that long. 0 is never. Empty follows All Projects: {}.", all.days()),
+            _ => "Proposed once nothing changed in them that long. 0 is never.".into(),
+        };
+        let r = form.row("Untouched for", 80., CONTROL, self.says(&super::key_of(control), line));
+        self.field(form, control, &all.days().to_string(), r);
+        form.push(Part::Words("days".into(), Ink::Secondary, Style::Quiet), Rect { x: r.x + r.width + form.px(10.), width: form.px(60.), ..r });
+        let auto = told.and_then(|told| told.auto);
+        let on = auto.unwrap_or(all.auto());
+        let key = if told.is_some() { "cleanup-auto" } else { "all:cleanup-auto" };
+        let line = format!("Merged ones that hold no work and have no Terminal open go without asking. Off unless you turn it on.{}", if told.is_some() && auto.is_none() { follows } else { "" });
+        let r = form.row("Delete by themselves", 34., 20., self.says(key, line));
+        self.switch(form, key, on, r);
+        if told.is_some() && auto.is_some() {
+            self.follow_button(form, "cleanup-auto", r);
+        }
+    }
+
+    fn follow_button(&self, form: &mut Form, key: &'static str, beside: Rect) {
+        let words = "Follow All Projects";
+        let x = beside.x + beside.width + form.px(if self.state_of(key).is_some() { 84. } else { 14. });
+        let r = Rect { x, y: beside.y + (beside.height - form.px(24.)) / 2, width: wide(Style::Entry, words, form.scale) + form.px(16.), height: form.px(24.) };
+        form.push(Part::Button(Spot::Follow(key), words.into(), Look::Quiet), r);
+    }
+
+    fn field(&self, form: &mut Form, control: Control, hint: &str, r: Rect) {
+        form.push(Part::Field(control, hint.into()), r);
+        if let Some(state) = self.state_of(&super::key_of(control)) {
+            let w = card::saved_wide(form.scale);
+            form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: w, height: r.height });
+        }
+    }
+
+    fn switch(&self, form: &mut Form, key: &'static str, on: bool, r: Rect) {
+        form.push(Part::Switch(Spot::Switch(key), on), r);
+        if let Some(state) = self.state_of(key) {
+            let w = card::saved_wide(form.scale);
+            form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: w, height: r.height });
+        }
+    }
+
+    fn project_parts(&self, section: &Section, root: &str, form: &mut Form) {
+        let listed = section.listed(root).cloned().unwrap_or_else(|| Listed { root: root.into(), name: seam_name(root).into(), ..Listed::default() });
+        let about = section.about.get(root);
+        let told = section.told.get(root).cloned();
+        let all = section.all.clone().unwrap_or_default();
+        let shown = match about {
+            Some(Ok(about)) if !about.shown.is_empty() => about.shown.clone(),
+            _ => root.to_owned(),
+        };
+        let known = matches!(about, Some(Ok(about)) if !about.missing);
+        let remote = match about {
+            Some(Ok(about)) => about.remote.clone(),
+            _ => String::new(),
+        };
+        let gh = matches!(about, Some(Ok(about)) if about.gh);
+        let publish = (known && remote.is_empty() && gh && listed.git && self.publishing.is_none()).then_some((Spot::Act(Act::Publish), "Publish to GitHub…", Look::Plain));
+        let line = if remote.is_empty() { shown.clone() } else { format!("{shown}  ·  {}", remote.trim_start_matches("https://").trim_start_matches("git@").replacen(':', "/", 1).trim_end_matches(".git")) };
+        self.head(form, Part::Tile(Some(listed.hue), listed.letters.clone()), &listed.name, &line, publish);
+        match about {
+            None => {
+                form.words("Reading the project…", Ink::Tertiary, Style::Message, 1);
+            }
+            Some(Err(why)) => form.words(why, Ink::Blocked, Style::Message, 3),
+            Some(Ok(about)) if about.missing => self.missing_parts(form, root, about),
+            Some(Ok(_)) => {}
+        }
+        if let Some(private) = self.publishing {
+            let user = match about {
+                Some(Ok(about)) if !about.user.is_empty() => about.user.clone(),
+                _ => "your account".into(),
+            };
+            form.words(&format!("Makes {} on GitHub under {user} and pushes this project’s branch to it.", crate::review::workspaces::slug(&listed.name)), Ink::Label, Style::Message, 2);
+            let (x, _) = form.column();
+            let r = form.row("Visible to", 200., CONTROL, self.says("publish", "Private unless you choose Public.".into()));
+            self.choices(form, r, &[(Spot::PublishAs(true), "Private", private), (Spot::PublishAs(false), "Public", !private)]);
+            let y = form.y;
+            let cancel = form.button(Spot::Act(Act::Cancel), "Cancel", Look::Plain, x, y);
+            let publish = form.button(Spot::Act(Act::PublishNow), "Publish", Look::Primary, cancel.x + cancel.width + form.px(8.), y);
+            if self.on_way.contains("publish") {
+                form.push(Part::Spinner, Rect { x: publish.x + publish.width + form.px(8.), width: form.px(16.), ..publish });
+            }
+            form.y += form.px(CONTROL + 8.);
+        }
+        let Some(told) = told else {
+            if known {
+                form.words("Reading its settings…", Ink::Tertiary, Style::Message, 1);
+            }
+            return;
+        };
+        let about = match about {
+            Some(Ok(about)) => about.clone(),
+            _ => About::default(),
+        };
+        // Its name and its mark.
+        form.caption("Name and mark");
+        let folder_name = seam_name(root).to_owned();
+        let r = form.row("Name", FIELD, CONTROL, self.says(&super::key_of(Control::Name), format!("What the list and Search call it. Empty goes by its folder’s name, {folder_name}.")));
+        self.field(form, Control::Name, &folder_name, r);
+        let r = form.row("Colour", 9. * 28., 22., self.says("color", "Its tile and its name in the list. Automatic gives each project its own.".into()));
+        let chosen = crate::projects::settings::COLORS.iter().position(|color| *color == told.color);
+        let mut x = r.x;
+        for hue in std::iter::once(None).chain((0..COLORS.len()).map(Some)) {
+            let side = form.px(22.);
+            form.push(Part::Swatch(hue, chosen == hue), Rect { x, y: r.y, width: side, height: side });
+            x += side + form.px(6.);
+        }
+        if let Some(state) = self.state_of("color") {
+            form.push(state, Rect { x: x + form.px(4.), y: r.y, width: card::saved_wide(form.scale), height: r.height });
+        }
+        let r = form.row("Mark", 96., CONTROL, self.says(&super::key_of(Control::Mark), "The letters on its tile: up to two, or an emoji.".into()));
+        self.field(form, Control::Mark, &listed.letters, r);
+        // Its workspaces.
+        form.caption("New workspaces");
+        let line = if told.workspaces.is_empty() {
+            format!("Follows All Projects: {}.", all.workspaces_place())
+        } else {
+            format!("This project’s own. Empty follows All Projects: {}.", all.workspaces_place())
+        };
+        let r = form.row("Folder", FIELD, CONTROL, self.says(&super::key_of(Control::Workspaces), line));
+        self.field(form, Control::Workspaces, all.workspaces_place(), r);
+        let pattern = self.fields.get(&Control::Branch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
+        let follows = if told.branch.is_none() { "Follows All Projects. " } else { "" };
+        let r = form.row("Branch name", FIELD, CONTROL, self.says(&super::key_of(Control::Branch), format!("{follows}{}", branch_line(&pattern, &about.user))));
+        self.field(form, Control::Branch, all.branch_pattern(), r);
+        let default = if about.default.is_empty() { "its default branch".to_owned() } else { about.default.clone() };
+        let start = if told.start.is_empty() { format!("{default} (its default)") } else { told.start.clone() };
+        let r = form.row("Starts from", 240., CONTROL, self.says("start", "The branch new work begins from, as it is on its remote where it has one.".into()));
+        form.push(Part::Select(Spot::Start, start), r);
+        if let Some(state) = self.state_of("start") {
+            form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: card::saved_wide(form.scale), height: r.height });
+        }
+        // What comes along.
+        form.caption("Brought along");
+        self.along_parts(form, &told, &about);
+        // Its variables.
+        form.caption("Variables");
+        self.env_parts(form);
+        // Cleanup.
+        form.caption("Cleanup");
+        self.rule_rows(form, &all, Some(&told));
+        let (x, _) = form.column();
+        let y = form.y;
+        form.button(Spot::Act(Act::CleanUp), "Clean Up Workspaces…", Look::Plain, x, y);
+        form.y += form.px(CONTROL + 8.);
+        // Remove from Moonship.
+        form.caption("Remove");
+        form.words("Remove from Moonship forgets this project, its rows in the list and its settings here. Nothing on disk is deleted: its folder and its workspaces stay where they are.", Ink::Secondary, Style::Message, 3);
+        let y = form.y;
+        if self.removing {
+            form.words(&format!("Remove {} from Moonship?", listed.name), Ink::Label, Style::Quiet, 1);
+            let y = form.y;
+            let cancel = form.button(Spot::Act(Act::Cancel), "Cancel", Look::Plain, form.x, y);
+            let remove = form.button(Spot::Act(Act::RemoveNow), "Remove", Look::Danger, cancel.x + cancel.width + form.px(8.), y);
+            if self.on_way.contains("remove") {
+                form.push(Part::Spinner, Rect { x: remove.x + remove.width + form.px(8.), width: form.px(16.), ..remove });
+            }
+        } else {
+            form.button(Spot::Act(Act::Remove), "Remove from Moonship…", Look::Plain, form.x, y);
+        }
+        form.y += form.px(CONTROL + 8.);
+        if let Some((key, why)) = &self.refused
+            && key == "remove"
+        {
+            form.words(why, Ink::Blocked, Style::Message, 3);
+        }
+    }
+
+    /// A project whose folder is not there: where it was found, or a field
+    /// for where it is now.
+    fn missing_parts(&self, form: &mut Form, root: &str, about: &About) {
+        form.words(&format!("Its folder is not there any more: {root}."), Ink::Blocked, Style::Quiet, 2);
+        match &about.found {
+            Some(found) => {
+                form.words(&format!("A copy of the same repository is at {found}. Use that folder, and Moonship joins its workspaces to it again where Git can."), Ink::Secondary, Style::Message, 3);
+                let y = form.y;
+                let r = form.button(Spot::Act(Act::UseFound), "Use That Folder", Look::Primary, form.x, y);
+                if self.on_way.contains("relocate") {
+                    form.push(Part::Spinner, Rect { x: r.x + r.width + form.px(8.), width: form.px(16.), ..r });
+                }
+                form.y += form.px(CONTROL + 10.);
+            }
+            None => {
+                let r = form.row("Where it is now", FIELD, CONTROL, self.says("relocate", "Type the folder it moved to. Moonship joins its workspaces to it again where Git can.".into()));
+                form.push(Part::Field(Control::Moved, "~/Developer/name".into()), r);
+                let b = Rect { x: r.x + r.width + form.px(8.), y: r.y, width: wide(Style::Entry, "Use This Folder", form.scale) + form.px(24.), height: r.height };
+                form.push(Part::Button(Spot::Act(Act::Relocate), "Use This Folder".into(), Look::Plain), b);
+            }
+        }
+        if let Some((key, why)) = &self.refused
+            && key == "relocate"
+            && about.found.is_some()
+        {
+            form.words(why, Ink::Blocked, Style::Message, 3);
+        }
+    }
+
+    /// The folders a new workspace can bring along, and how.
+    fn along_parts(&self, form: &mut Form, told: &Told, about: &About) {
+        form.words("Folders Git ignores, as node_modules, are not in a new workspace. Bring along what it needs to start, so that nothing is installed or built again.", Ink::Secondary, Style::Message, 3);
+        let mut rows: Vec<(String, Option<(u64, bool)>)> = about.candidates.iter().map(|(path, bytes, more)| (path.clone(), Some((*bytes, *more)))).collect();
+        for (path, _) in &told.shared {
+            if !rows.iter().any(|(known, _)| known == path) {
+                rows.push((path.clone(), None));
+            }
+        }
+        if rows.is_empty() {
+            form.words("Nothing Git ignores is in this project now.", Ink::Tertiary, Style::Message, 1);
+        }
+        let mut copied = 0u64;
+        for (path, sized) in &rows {
+            let how = told.shared.iter().find(|(known, _)| known == path).map_or("off", |(_, how)| if how == "link" { "link" } else { "copy" });
+            if how == "copy" {
+                copied += sized.map_or(0, |(bytes, _)| bytes);
+            }
+            let y = form.y;
+            let (cx, cw) = form.column();
+            let label_w = if form.stacked() { cw - form.px(3. * 60. + 8.) } else { form.px(LABEL) - form.px(12.) };
+            let label_x = if form.stacked() { cx } else { form.x };
+            form.push(Part::Words(fit_path(path, Style::Mono, label_w, form.scale), Ink::Label, Style::Mono), Rect { x: label_x, y, width: label_w, height: form.px(18.) });
+            let said = sized.map_or_else(|| "Not here now".to_owned(), |(bytes, more)| size(bytes, more));
+            form.push(Part::Words(said, Ink::Tertiary, Style::Note), Rect { x: label_x, y: y + form.px(18.), width: label_w, height: form.px(14.) });
+            let seg_x = if form.stacked() { cx + cw - form.px(3. * 60.) } else { cx };
+            let ground = Rect { x: seg_x, y: y + form.px(2.), width: form.px(3. * 60.), height: form.px(CONTROL) };
+            let choices = [("off", "Off"), ("copy", "Copy"), ("link", "Link")];
+            let parts: Vec<(Spot, &str, bool)> = choices.iter().map(|(word, words)| (Spot::Share(path.clone(), word), *words, how == *word)).collect();
+            self.choices(form, ground, &parts);
+            let key = format!("share:{path}");
+            if let Some(state) = self.state_of(&key) {
+                form.push(state, Rect { x: ground.x + ground.width + form.px(10.), y: ground.y, width: card::saved_wide(form.scale), height: ground.height });
+            }
+            form.y = y + form.px(40.);
+            if let Some((refused, why)) = &self.refused
+                && *refused == key
+            {
+                form.words(why, Ink::Blocked, Style::Note, 2);
+            }
+        }
+        form.y += form.px(4.);
+        let copy = if about.cheap {
+            "Copy gives each workspace a folder of its own at almost no cost in room: the copy shares the disk’s blocks until one of the two changes.".to_owned()
+        } else if copied > 0 {
+            format!("Copy gives each workspace a folder of its own. This disk cannot share blocks, so each copy takes its full size: {} for each new workspace now.", size(copied, false))
+        } else {
+            "Copy gives each workspace a folder of its own. This disk cannot share blocks, so each copy takes its full size.".to_owned()
+        };
+        form.words(&copy, Ink::Secondary, Style::Note, 3);
+        form.words("Link puts a link to this project’s folder in the workspace: nothing is copied, but every workspace then changes that one folder, and a build in one is seen in all of them.", Ink::Secondary, Style::Note, 3);
+        form.words("Files that .worktreeinclude names are copied as well, as before.", Ink::Tertiary, Style::Note, 1);
+    }
+
+    /// A row of choices on one ground, each as wide as its share.
+    fn choices(&self, form: &mut Form, r: Rect, choices: &[(Spot, &str, bool)]) {
+        form.push(Part::Ground, r);
+        let count = choices.len().max(1) as i32;
+        let each = (r.width - form.px(4.)) / count;
+        for (at, (spot, words, chosen)) in choices.iter().enumerate() {
+            let s = Rect { x: r.x + form.px(2.) + each * at as i32, y: r.y + form.px(2.), width: each, height: r.height - form.px(4.) };
+            form.push(Part::Segment(spot.clone(), (*words).into(), *chosen), s);
+        }
+    }
+
+    /// The rows of the variables, an empty one last, and what they are.
+    fn env_parts(&self, form: &mut Form) {
+        let (x, w) = (form.x, form.w);
+        let name_w = (w * 2 / 5).min(form.px(220.));
+        let value_x = x + name_w + form.px(8.);
+        let value_w = w - name_w - form.px(8.) - form.px(32.);
+        form.push(Part::Column("Name".into()), Rect { x, y: form.y, width: name_w, height: form.px(14.) });
+        form.push(Part::Column("Value".into()), Rect { x: value_x, y: form.y, width: value_w, height: form.px(14.) });
+        form.y += form.px(20.);
+        for (at, row) in self.env.iter().enumerate() {
+            let field = super::field_at(at);
+            let y = form.y;
+            form.push(Part::Field(Control::EnvName(field), "NAME".into()), Rect { x, y, width: name_w, height: form.px(CONTROL) });
+            form.push(Part::Field(Control::EnvValue(field), if row.held.is_some() && row.hidden && !row.shown { String::new() } else { "value".into() }), Rect { x: value_x, y, width: value_w, height: form.px(CONTROL) });
+            if row.held.is_some() && row.hidden {
+                let eye = Rect { x: value_x + value_w - form.px(30.), y: y + form.px(2.), width: form.px(26.), height: form.px(24.) };
+                form.push(Part::Eye(at, row.shown), eye);
+            }
+            if row.held.is_some() || !row.name.value.is_empty() || !row.value.value.is_empty() {
+                form.push(Part::Cross(at), Rect { x: value_x + value_w + form.px(4.), y, width: form.px(28.), height: form.px(CONTROL) });
+            }
+            let key = format!("var:{at}");
+            if let Some(Part::Saved) = self.state_of(&key) {
+                let sw = card::saved_wide(form.scale);
+                form.push(Part::Saved, Rect { x: value_x + value_w - sw - form.px(if row.hidden { 36. } else { 8. }), y, width: sw, height: form.px(CONTROL) });
+            }
+            form.y += form.px(CONTROL + 6.);
+            if self.env_removing == Some(at) {
+                form.push(Part::Words("Remove this key? Press × again.".into(), Ink::Secondary, Style::Note), Rect { x: value_x, y: form.y, width: value_w, height: form.px(16.) });
+                form.y += form.px(18.);
+            }
+            if let Some((refused, why)) = &self.refused
+                && *refused == key
+            {
+                form.push(Part::Words(why.clone(), Ink::Blocked, Style::Note), Rect { x, y: form.y, width: w, height: form.px(16.) });
+                form.y += form.px(18.);
+            }
+        }
+        if let Some((refused, why)) = &self.refused
+            && refused == "var:paste"
+        {
+            form.words(why, Ink::Blocked, Style::Note, 2);
+        }
+        if self.on_way.contains("var:paste") {
+            form.words("Keeping what was pasted…", Ink::Tertiary, Style::Note, 1);
+        }
+        form.y += form.px(4.);
+        form.words("Every Terminal, agent, action and setup in this project’s workspaces is given these. Where a profile sets the same name, the profile’s value wins. Paste NAME=value lines or a whole .env file into a name.", Ink::Secondary, Style::Note, 3);
+    }
+
+    fn add_parts(&self, section: &Section, form: &mut Form) {
+        let all = section.all.clone().unwrap_or_default();
+        let place = all.place().to_owned();
+        self.head(form, Part::Tile(None, "+".into()), "Add Project", &format!("From an address, or new, on {}.", section.title), Some((Spot::Act(Act::OpenFolder), "Open Folder…", Look::Plain)));
+        let ground = Rect { x: form.x, y: form.y, width: form.px(300.).min(form.w), height: form.px(CONTROL) };
+        self.choices(form, ground, &[(Spot::Mode(true), "From an Address", self.adding.address), (Spot::Mode(false), "New Project", !self.adding.address)]);
+        form.y += form.px(CONTROL + 18.);
+        if self.adding.address {
+            let typed = self.fields.get(&Control::Address).is_some_and(|field| !field.value.trim().is_empty());
+            let line = match (self.clone_target(), &self.refused) {
+                (_, Some((key, why))) if key == "clone" => (why.clone(), Ink::Blocked),
+                (Some(Ok(target)), _) => (format!("It goes to {target}."), Ink::Secondary),
+                (Some(Err(why)), _) => (why, Ink::Blocked),
+                (None, _) => ("HTTPS or SSH, as git clone takes it. A GitHub repository can go by owner/name.".into(), Ink::Secondary),
+            };
+            let r = form.row("Address", FIELD + 80., CONTROL, Some(line));
+            form.push(Part::Field(Control::Address, "owner/name, or the address git clone takes".into()), r);
+            if let Some(paste) = self.adding.paste.as_ref().filter(|_| !typed) {
+                let (cx, _) = form.column();
+                let words = format!("Paste {paste}");
+                let y = form.y - form.px(6.);
+                form.button(Spot::Act(Act::Paste), &words, Look::Quiet, cx - form.px(8.), y);
+                form.y += form.px(CONTROL + 6.);
+            }
+            match &section.repositories {
+                Some(Ok(repositories)) if !repositories.is_empty() => {
+                    let typed = self.fields.get(&Control::Address).map(|field| field.value.trim().to_lowercase()).unwrap_or_default();
+                    let found: Vec<_> = repositories.iter().filter(|repo| typed.is_empty() || repo.name.to_lowercase().contains(&typed)).take(5).collect();
+                    let (cx, cw) = form.column();
+                    if !found.is_empty() && !repositories.iter().any(|repo| repo.name.eq_ignore_ascii_case(&typed)) {
+                        form.push(Part::Column(if typed.is_empty() { "Pushed to last".into() } else { "Your repositories".into() }), Rect { x: cx, y: form.y - form.px(4.), width: cw, height: form.px(14.) });
+                        form.y += form.px(14.);
+                        for repo in found {
+                            form.push(Part::Repo(repo.name.clone(), repo.private, repo.about.clone()), Rect { x: cx - form.px(8.), y: form.y, width: cw.min(form.px(FIELD + 96.)), height: form.px(34.) });
+                            form.y += form.px(34.);
+                        }
+                        form.y += form.px(12.);
+                    }
+                }
+                Some(Err(_)) => {
+                    let (cx, cw) = form.column();
+                    form.push(Part::Words("Sign in with gh auth login to find your GitHub repositories as you type.".into(), Ink::Tertiary, Style::Note), Rect { x: cx, y: form.y - form.px(6.), width: cw, height: form.px(16.) });
+                    form.y += form.px(16.);
+                }
+                _ => {}
+            }
+            let r = form.row("Clone into", FIELD, CONTROL, Some(("Where projects go, as All Projects say.".into(), Ink::Secondary)));
+            form.push(Part::Field(Control::CloneInto, place.clone()), r);
+            let by_owner = self.adding.by_owner.unwrap_or(all.by_owner);
+            let r = form.row("Folder per host and owner", 34., 20., Some(("As ghq lays them out: host/owner/name.".into(), Ink::Secondary)));
+            form.push(Part::Switch(Spot::Switch("add:by-owner"), by_owner), r);
+            let (cx, _) = form.column();
+            let y = form.y;
+            let b = form.button(Spot::Act(Act::Clone), "Clone", Look::Primary, cx, y);
+            if self.on_way.contains("clone") {
+                form.push(Part::Spinner, Rect { x: b.x + b.width + form.px(8.), width: form.px(16.), ..b });
+            }
+            form.y += form.px(CONTROL + 8.);
+            if !section.clones.is_empty() {
+                form.caption("Clones");
+                for clone in &section.clones {
+                    self.clone_parts(form, clone);
+                }
+            }
+        } else {
+            let line = match self.new_target() {
+                Some(target) => format!("It is made at {target}, with a README and a first commit."),
+                None => "Its folder is named after it.".into(),
+            };
+            let r = form.row("Name", FIELD, CONTROL, self.says("make", line));
+            form.push(Part::Field(Control::NewName, "lantern".into()), r);
+            let r = form.row("In", FIELD, CONTROL, Some(("Where projects go, as All Projects say.".into(), Ink::Secondary)));
+            form.push(Part::Field(Control::NewIn, place), r);
+            let (_, cw) = form.column();
+            let r = form.row(".gitignore", (7.0_f64 * 70.).min(f64::from(cw) / form.scale), CONTROL, Some(("What Git leaves out of commits. General is what every project has, as .DS_Store and .env.".into(), Ink::Secondary)));
+            let ignores: Vec<(Spot, &str, bool)> = IGNORES.iter().map(|(word, words)| (Spot::Ignore(word), *words, self.adding.ignore == *word)).collect();
+            self.choices(form, r, &ignores);
+            let gh = matches!(section.repositories, Some(Ok(_)));
+            let line = if gh { "Makes its repository on GitHub with gh, and pushes the first commit." } else { "Sign in with gh auth login to make its repository on GitHub too." };
+            let r = form.row("Make on GitHub", 34., 20., Some((line.into(), Ink::Secondary)));
+            form.push(Part::Switch(Spot::Switch("add:github"), self.adding.github && gh), r);
+            if self.adding.github && gh {
+                let r = form.row("Visible to", 200., CONTROL, Some(("Private unless you choose Public.".into(), Ink::Secondary)));
+                self.choices(form, r, &[(Spot::Private(true), "Private", self.adding.private), (Spot::Private(false), "Public", !self.adding.private)]);
+            }
+            let (cx, _) = form.column();
+            let y = form.y;
+            let b = form.button(Spot::Act(Act::Make), "Make Project", Look::Primary, cx, y);
+            if self.on_way.contains("make") {
+                form.push(Part::Spinner, Rect { x: b.x + b.width + form.px(8.), width: form.px(16.), ..b });
+            }
+            form.y += form.px(CONTROL + 12.);
+            if let Some((folder, said)) = &self.adding.made {
+                form.words(said, Ink::Done, Style::Message, 4);
+                let y = form.y;
+                form.button(Spot::Act(Act::Show(folder.clone())), "Show Project", Look::Plain, form.x, y);
+                form.y += form.px(CONTROL + 8.);
+            }
+        }
+    }
+
+    /// A clone: how far it is, or how it ended, and what can be done.
+    fn clone_parts(&self, form: &mut Form, clone: &super::Cloning) {
+        form.words(&clone.address, Ink::Label, Style::Quiet, 1);
+        form.y -= form.px(4.);
+        let y = form.y;
+        match clone.state.as_str() {
+            "running" => {
+                let stop_w = wide(Style::Entry, "Stop", form.scale) + form.px(24.);
+                let meter = Rect { x: form.x, y: y + form.px(11.), width: (form.w - stop_w - form.px(16.)).max(0), height: form.px(6.) };
+                form.push(Part::Meter(clone.percent), meter);
+                form.push(Part::Button(Spot::Act(Act::Stop(clone.id.clone())), "Stop".into(), Look::Plain), Rect { x: form.x + form.w - stop_w, y, width: stop_w, height: form.px(CONTROL) });
+                form.y += form.px(CONTROL + 2.);
+                let stage = match clone.stage.as_str() {
+                    "connecting" => "Reaching the repository…".to_owned(),
+                    "receiving" => "Receiving objects".to_owned(),
+                    "resolving" => "Resolving deltas".to_owned(),
+                    "counting" => "Counting objects".to_owned(),
+                    "compressing" => "Compressing objects".to_owned(),
+                    "checkout" | "updating" => "Writing the files".to_owned(),
+                    other => other.to_owned(),
+                };
+                let percent = if clone.percent >= 0 { format!("  {}%", clone.percent) } else { String::new() };
+                let detail = if clone.detail.is_empty() { String::new() } else { format!("  ·  {}", clone.detail) };
+                form.words(&format!("{stage}{percent}{detail}  ·  into {}", clone.shown), Ink::Secondary, Style::Note, 2);
+            }
+            "done" => {
+                form.words(&format!("Cloned into {}.", clone.shown), Ink::Done, Style::Message, 2);
+                let y = form.y;
+                let show = form.button(Spot::Act(Act::Show(clone.folder.clone())), "Show Project", Look::Plain, form.x, y);
+                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, show.x + show.width + form.px(8.), y);
+                form.y += form.px(CONTROL + 6.);
+            }
+            "failed" => {
+                let said = if clone.said.is_empty() { "The clone did not end.".to_owned() } else { clone.said.clone() };
+                form.words(&said, Ink::Blocked, Style::Message, 5);
+                let y = form.y;
+                let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain, form.x, y);
+                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, again.x + again.width + form.px(8.), y);
+                form.y += form.px(CONTROL + 6.);
+            }
+            _ => {
+                form.words("Stopped. Nothing of it was kept.", Ink::Tertiary, Style::Message, 1);
+                let y = form.y;
+                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, form.x, y);
+                form.y += form.px(CONTROL + 6.);
+            }
+        }
+        form.y += form.px(10.);
+    }
+
+    fn cleanup_parts(&self, section: &Section, of: Option<&str>, form: &mut Form) {
+        let name = of.map(|root| section.listed(root).map_or_else(|| seam_name(root).to_owned(), |p| p.name.clone()));
+        let line = match &name {
+            Some(name) => format!("The workspaces of {name}."),
+            None => format!("The workspaces of every project on {}.", section.title),
+        };
+        let tile = match of.and_then(|root| section.listed(root)) {
+            Some(listed) => Part::Tile(Some(listed.hue), listed.letters.clone()),
+            None => Part::Tile(None, String::new()),
+        };
+        self.head(form, tile, "Clean Up Workspaces", &line, Some((Spot::Act(Act::LookAgain), "Look Again", Look::Plain)));
+        let Some(cleanup) = &section.cleanup else {
+            form.words("Looking at each workspace: what it holds, when it last changed, and whether its branch is merged…", Ink::Tertiary, Style::Message, 2);
+            return;
+        };
+        let cleanup = match cleanup {
+            Ok(cleanup) => cleanup,
+            Err(why) => {
+                form.words(why, Ink::Blocked, Style::Message, 3);
+                return;
+            }
+        };
+        let proposed: Vec<&super::Gone> = cleanup.items.iter().filter(|gone| !gone.why.is_empty()).collect();
+        let others: Vec<&super::Gone> = cleanup.items.iter().filter(|gone| gone.why.is_empty()).collect();
+        let count = match proposed.len() {
+            0 => "No workspace can go now.".to_owned(),
+            1 => "1 workspace can go.".to_owned(),
+            n => format!("{n} workspaces can go."),
+        };
+        form.words(&count, Ink::Label, Style::Task, 1);
+        form.words("Merged ones and those untouched for long are proposed. One that holds work found nowhere else is not ticked: tick it, and that work goes with it.", Ink::Secondary, Style::Message, 3);
+        for gone in &proposed {
+            self.gone_parts(form, gone, of.is_none(), section, cleanup.now);
+        }
+        if !others.is_empty() {
+            form.caption("The others");
+            for gone in &others {
+                self.gone_parts(form, gone, of.is_none(), section, cleanup.now);
+            }
+        }
+        if let Some((at, names)) = &cleanup.last
+            && !names.is_empty()
+        {
+            form.y += form.px(8.);
+            form.words(&format!("Deleted by themselves {}: {}.", when(*at, cleanup.now), names.join(", ")), Ink::Tertiary, Style::Note, 3);
+        }
+    }
+
+    /// A workspace of the cleanup: its tick, name, why, size, and what it
+    /// holds.
+    fn gone_parts(&self, form: &mut Form, gone: &super::Gone, all: bool, section: &Section, now: u64) {
+        let y = form.y;
+        let can = !gone.key.is_empty() && self.deleting.is_none();
+        let on = self.ticks.contains(&gone.id);
+        let tick = form.px(20.);
+        let row_x = form.x + tick + form.px(12.);
+        let size_w = form.px(90.);
+        let room = (form.x + form.w - size_w - row_x).max(0);
+        form.push(Part::Tick(gone.id.clone(), on, can), Rect { x: form.x, y: y + form.px(1.), width: tick, height: tick });
+        let project = if all { section.listed(&gone.root).map_or_else(|| seam_name(&gone.root).to_owned(), |p| p.name.clone()) } else { String::new() };
+        let title = if project.is_empty() { gone.name.clone() } else { format!("{}  ·  {project}", gone.name) };
+        form.push(Part::Words(title, Ink::Label, Style::Quiet), Rect { x: row_x, y, width: room, height: form.px(22.) });
+        form.push(Part::Words(if gone.bytes == 0 && !gone.more { String::new() } else { size(gone.bytes, gone.more) }, Ink::Secondary, Style::Figure), Rect { x: form.x + form.w - size_w, y, width: size_w, height: form.px(22.) });
+        let mut lines: Vec<(String, Ink)> = Vec::new();
+        let changed = if gone.touched == 0 { String::new() } else { format!("changed {}", when(gone.touched, now)) };
+        let why = if gone.why.is_empty() { changed.clone() } else if gone.why.starts_with("Merged") && !changed.is_empty() { format!("{}, {changed}", gone.why) } else { gone.why.clone() };
+        let branch = if gone.branch.is_empty() { String::new() } else { format!("  ·  {}", gone.branch) };
+        let mut first = format!("{why}{branch}");
+        if let Some(first_char) = first.get(..1) {
+            first = first_char.to_uppercase() + &first[1..];
+        }
+        lines.push((first, Ink::Secondary));
+        if !gone.problem.is_empty() {
+            lines.push((gone.problem.clone(), Ink::Blocked));
+        }
+        if !gone.holds.is_empty() {
+            let line = if on { format!("Holds {}: it goes with it.", gone.holds) } else { format!("Holds {}.", gone.holds) };
+            lines.push((line, Ink::Blocked));
+        }
+        if gone.terminals > 0 {
+            lines.push((if gone.terminals == 1 { "1 Terminal open in it: Delete closes it.".into() } else { format!("{} Terminals open in it: Delete closes them.", gone.terminals) }, Ink::Secondary));
+        }
+        if gone.fate == "kept" {
+            lines.push(("Its folder stays: Moonship did not make it. Only its row goes.".into(), Ink::Secondary));
+        }
+        if let Some(Err(why)) = self.deleted.get(&gone.id) {
+            lines.push((why.clone(), Ink::Blocked));
+        }
+        let mut ly = y + form.px(22.);
+        for (line, ink) in lines {
+            for part in lines_of(&line, Style::Note, room + size_w, 2, form.scale) {
+                form.push(Part::Words(part, ink, Style::Note), Rect { x: row_x, y: ly, width: room + size_w, height: form.px(16.) });
+                ly += form.px(16.);
+            }
+        }
+        form.y = ly + form.px(12.);
+    }
+
+    /// The foot of the cleanup: what is ticked, and Delete.
+    fn cleanup_foot(&self, section: &Section, r: Rect, scale: f64) -> Vec<(Part, Rect)> {
+        let px = |n: f64| (n * scale).round() as i32;
+        let Some(Ok(cleanup)) = &section.cleanup else { return Vec::new() };
+        let ticked: Vec<&super::Gone> = cleanup.items.iter().filter(|gone| self.ticks.contains(&gone.id) && !gone.key.is_empty()).collect();
+        let mut foot = vec![(Part::Rule, Rect { x: r.x - px(28.), y: r.y, width: r.width + px(56.), height: px(1.).max(1) })];
+        let mid = r.y + (r.height - px(CONTROL)) / 2;
+        let (words, look) = match self.deleting {
+            Some((done, all)) => (format!("Deleting {} of {all}…", (done + 1).min(all)), Look::Quiet),
+            None if ticked.is_empty() => ("Delete".to_owned(), Look::Plain),
+            None if ticked.len() == 1 => ("Delete 1 Workspace".to_owned(), Look::Danger),
+            None => (format!("Delete {} Workspaces", ticked.len()), Look::Danger),
+        };
+        let bw = wide(Style::Tab, &words, scale) + px(28.);
+        let b = Rect { x: r.x + r.width - bw, y: mid, width: bw, height: px(CONTROL) };
+        let bytes: u64 = ticked.iter().map(|gone| gone.bytes).sum();
+        let more = ticked.iter().any(|gone| gone.more);
+        let said = match ticked.len() {
+            0 => "Tick what is to go.".to_owned(),
+            n => format!("{n} ticked: {} on disk.", size(bytes, more)),
+        };
+        foot.push((Part::Words(said, Ink::Secondary, Style::Message), Rect { x: r.x, y: mid, width: (b.x - r.x - px(12.)).max(0), height: px(CONTROL) }));
+        foot.push((Part::Button(Spot::Act(Act::Delete), words, look), b));
+        foot
+    }
+
+    /// The controls Tab goes through, in order.
+    fn controls(&self, layout: &Layout) -> Vec<Spot> {
+        layout.spots().into_iter().map(|(spot, _)| spot).filter(|spot| !matches!(spot, Spot::Row(_) | Spot::Tab(_))).collect()
+    }
+
+    /// Keeps what the field with the keys says, unless the keys go to `to`
+    /// in the same row being typed.
+    fn leave(&mut self, to: Option<&Spot>, waker: &Waker) {
+        let Some(Spot::Field(control)) = self.focus.clone() else { return };
+        if let (Control::EnvName(a), Some(Spot::Field(Control::EnvValue(b)))) = (control, to)
+            && a == *b
+            && self.env.get(usize::from(a)).is_some_and(|row| row.held.is_none())
+        {
+            return;
+        }
+        // A field of a form is the form's: nothing is kept by leaving it.
+        self.keep(control, waker);
+    }
+
+    /// The field with the keys put back to what its computer holds.
+    fn restore(&mut self, control: Control) {
+        match control {
+            Control::EnvName(at) | Control::EnvValue(at) => {
+                if let Some(row) = self.env.get_mut(usize::from(at)) {
+                    match &row.held {
+                        Some(held) if matches!(control, Control::EnvName(_)) => row.name = TextField::new(held.clone(), false),
+                        Some(_) => {}
+                        None => *row = Var::default(),
+                    }
+                }
+            }
+            _ => {
+                if let Some(filled) = self.filled.get(&control).cloned() {
+                    self.fields.insert(control, TextField::new(filled, false));
+                }
+            }
+        }
+        if self.refused.as_ref().is_some_and(|(key, _)| key.starts_with("field:") || key.starts_with("var:")) {
+            self.refused = None;
+        }
+    }
+
+    fn field_of(&mut self, control: Control) -> Option<&mut TextField> {
+        match control {
+            Control::EnvName(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.name),
+            Control::EnvValue(at) => self.env.get_mut(usize::from(at)).map(|row| &mut row.value),
+            _ => Some(self.fields.entry(control).or_default()),
+        }
+    }
+
+    fn field_ref(&self, control: Control) -> Option<&TextField> {
+        match control {
+            Control::EnvName(at) => self.env.get(usize::from(at)).map(|row| &row.name),
+            Control::EnvValue(at) => self.env.get(usize::from(at)).map(|row| &row.value),
+            _ => self.fields.get(&control),
+        }
+    }
+
+    /// What was typed in a field: a refusal of it goes, and the empty row
+    /// of the variables, typed in, gets another after it.
+    fn typed(&mut self, control: Control) {
+        if self.refused.as_ref().is_some_and(|(key, _)| *key == super::key_of(control) || key.starts_with("var:") || key == "clone" || key == "make") {
+            self.refused = None;
+        }
+        if let Control::EnvName(at) | Control::EnvValue(at) = control
+            && usize::from(at) + 1 == self.env.len()
+            && self.env.last().is_some_and(|row| row.held.is_none() && (!row.name.value.is_empty() || !row.value.value.is_empty()))
+        {
+            self.env.push(Var::default());
+        }
+        if control == Control::Address {
+            self.adding.paste = None;
+        }
+    }
+
+    fn press(&mut self, spot: Spot, layout: &Layout, waker: &Waker) -> Outcome {
+        match spot {
+            Spot::Tab(at) => self.go_to_tab(at, waker),
+            Spot::Row(pick) => self.choose(pick, waker),
+            Spot::AddRow => self.choose(Pick::Add, waker),
+            Spot::Field(control) => self.focus = Some(Spot::Field(control)),
+            Spot::Color(hue) => {
+                if let Some(root) = self.root().map(str::to_owned) {
+                    let color = hue.and_then(|hue| crate::projects::settings::COLORS.get(hue)).copied().unwrap_or_default();
+                    self.change(Some(root), "color", vec![color.into()], "color".into(), waker);
+                }
+            }
+            Spot::Share(path, how) => {
+                if let Some(root) = self.root().map(str::to_owned) {
+                    let key = format!("share:{path}");
+                    self.change(Some(root), "share", vec![path, how.into()], key, waker);
+                }
+            }
+            Spot::Switch(key) => {
+                // Without gh signed in, no repository can be made.
+                if key == "add:github" && !matches!(self.section().and_then(|section| section.repositories.as_ref()), Some(Ok(_))) {
+                    return Outcome::Stay;
+                }
+                self.flip(key, waker);
+            }
+            Spot::Follow(key) => self.follow(key, waker),
+            Spot::Start => return Outcome::Start(layout.rect(&Spot::Start).unwrap_or_default()),
+            Spot::Eye(at) => self.press_eye(at, waker),
+            Spot::Unset(at) => self.unset(at, waker),
+            Spot::Tick(id) => {
+                if self.deleting.is_none() && !self.ticks.remove(&id) {
+                    self.ticks.insert(id);
+                }
+            }
+            Spot::Repo(name) => {
+                self.fields.insert(Control::Address, TextField::new(name, false));
+                self.adding.paste = None;
+                self.refused = None;
+                self.focus = Some(Spot::Act(Act::Clone));
+            }
+            Spot::Mode(address) => {
+                self.adding.address = address;
+                self.refused = None;
+            }
+            Spot::Ignore(kind) => self.adding.ignore = kind,
+            Spot::Private(private) => self.adding.private = private,
+            Spot::PublishAs(private) => self.publishing = Some(private),
+            Spot::Act(act) => return self.act(act, waker),
+        }
+        Outcome::Stay
+    }
+
+    fn act(&mut self, act: Act, waker: &Waker) -> Outcome {
+        let root = self.root().map(str::to_owned);
+        match act {
+            Act::Publish => {
+                self.publishing = Some(true);
+                self.removing = false;
+            }
+            Act::PublishNow => {
+                if let (Some(root), Some(private)) = (root, self.publishing) {
+                    self.on_way.insert("publish".into());
+                    self.refused = None;
+                    let visibility = if private { "private" } else { "public" };
+                    self.ask(self.tab, super::Asked::Publish(root.clone()), super::words(&["publish", &root, visibility]), waker);
+                }
+            }
+            Act::Cancel => {
+                self.publishing = None;
+                self.removing = false;
+                self.refused = None;
+            }
+            Act::Remove => {
+                self.removing = true;
+                self.publishing = None;
+            }
+            Act::RemoveNow => {
+                if let Some(root) = root {
+                    self.on_way.insert("remove".into());
+                    self.refused = None;
+                    self.ask(self.tab, super::Asked::Remove(root.clone()), super::words(&["remove", &root]), waker);
+                }
+            }
+            Act::UseFound => {
+                let found = root.as_ref().and_then(|root| self.section().and_then(|section| section.about.get(root))).and_then(|about| about.as_ref().ok()).and_then(|about| about.found.clone());
+                if let (Some(root), Some(found)) = (root, found) {
+                    self.relocate(root, found, waker);
+                }
+            }
+            Act::Relocate => {
+                let typed = self.fields.get(&Control::Moved).map(|field| field.value.trim().to_owned()).unwrap_or_default();
+                if let Some(root) = root {
+                    match crate::projects::tools::expand(&typed) {
+                        Some(to) if self.section().is_some_and(|section| section.here) => self.relocate(root, to.display().to_string(), waker),
+                        _ if typed.starts_with('/') => self.relocate(root, typed, waker),
+                        _ => self.refused = Some(("relocate".into(), "Type the folder from / or from ~, as ~/Developer/name.".into())),
+                    }
+                }
+            }
+            Act::CleanUp => self.choose(Pick::Cleanup(root), waker),
+            Act::CleanUpAll => self.choose(Pick::Cleanup(None), waker),
+            Act::LookAgain => {
+                if matches!(self.chosen, Pick::Cleanup(_)) {
+                    self.note = None;
+                    self.look_again(waker);
+                } else {
+                    self.look(waker, true);
+                }
+            }
+            Act::Delete => self.delete_ticked(waker),
+            Act::Clone => self.clone_now(waker),
+            Act::Stop(id) => self.ask(self.tab, super::Asked::CloneDone, super::words(&["clone-stop", &id]), waker),
+            Act::Dismiss(id) => {
+                if let Some(section) = self.section_mut() {
+                    section.clones.retain(|clone| clone.id != id);
+                }
+                self.ask(self.tab, super::Asked::CloneDone, super::words(&["clone-dismiss", &id]), waker);
+            }
+            Act::TryAgain(id) => self.clone_again(&id, waker),
+            Act::Show(folder) => {
+                // As the list has it: the folder made, where it is listed.
+                let root = self.section().and_then(|section| section.projects.iter().find(|p| p.root == folder || std::path::Path::new(&folder).ends_with(seam_name(&p.root)) && p.root.ends_with(seam_name(&folder)))).map(|p| p.root.clone());
+                self.choose(Pick::Project(root.unwrap_or(folder)), waker);
+            }
+            Act::Make => self.make_now(waker),
+            Act::OpenFolder => return Outcome::OpenFolder,
+            Act::Paste => {
+                if let Some(paste) = self.adding.paste.take() {
+                    self.fields.insert(Control::Address, TextField::new(paste, false));
+                    self.focus = Some(Spot::Act(Act::Clone));
+                }
+            }
+        }
+        Outcome::Stay
+    }
+
+    fn relocate(&mut self, root: String, to: String, waker: &Waker) {
+        self.on_way.insert("relocate".into());
+        self.refused = None;
+        self.ask(self.tab, super::Asked::Relocate(root.clone(), to.clone()), super::words(&["relocate", &root, &to]), waker);
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+        let outcome = self.take_event(view, event, size, scale);
+        if matches!(event, Event::Key(_)) || matches!(event, Event::Mouse(mouse) if mouse.kind == MouseKind::Down) {
+            self.show_focus(size, scale);
+        }
+        outcome
+    }
+
+    /// Scrolls the detail so that what has the keys is in its view.
+    fn show_focus(&mut self, size: (usize, usize), scale: f64) {
+        let Some(spot) = self.focus.clone() else { return };
+        let layout = self.lay_out(size, scale);
+        let Some(r) = layout.parts.iter().find(|(part, _)| part.spot().as_ref() == Some(&spot)).map(|(_, r)| *r) else { return };
+        let view = layout.detail_view;
+        let pad = (24. * scale).round() as i32;
+        let by = if r.y + r.height + pad > view.y + view.height {
+            f64::from(r.y + r.height + pad - (view.y + view.height)) / scale
+        } else if r.y - pad < view.y {
+            -f64::from(view.y - (r.y - pad)) / scale
+        } else {
+            return;
+        };
+        let room = f64::from((layout.detail_full - layout.detail_view.height).max(0)) / scale;
+        self.detail_top = (self.detail_top + by).clamp(0., room);
+    }
+
+    fn take_event(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+        view.request_frame();
+        let waker = view.waker();
+        let layout = self.lay_out(size, scale);
+        let field = match self.focus {
+            Some(Spot::Field(control)) => Some(control),
+            _ => None,
+        };
+        match event {
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing => {
+                let held = key.modifiers & (modifiers::SHIFT | modifiers::CONTROL | modifiers::OPTION | modifiers::COMMAND);
+                match (key.code, held) {
+                    // Esc: a field first, then a question, then the page.
+                    (0x35, _) => match field {
+                        Some(control) => {
+                            self.restore(control);
+                            self.focus = None;
+                        }
+                        None if self.removing || self.publishing.is_some() => {
+                            self.removing = false;
+                            self.publishing = None;
+                        }
+                        None if self.env_removing.is_some() => self.env_removing = None,
+                        None => return Outcome::Close,
+                    },
+                    (0x30, 0 | modifiers::SHIFT) => {
+                        let controls = self.controls(&layout);
+                        if !controls.is_empty() {
+                            let at = self.focus.as_ref().and_then(|focus| controls.iter().position(|spot| spot == focus));
+                            let next = match (at, held == modifiers::SHIFT) {
+                                (None, false) => 0,
+                                (None, true) => controls.len() - 1,
+                                (Some(at), false) => (at + 1) % controls.len(),
+                                (Some(at), true) => (at + controls.len() - 1) % controls.len(),
+                            };
+                            let to = controls[next].clone();
+                            self.leave(Some(&to), &waker);
+                            self.focus = Some(to);
+                            if let Some(Spot::Field(control)) = self.focus
+                                && let Some(field) = self.field_of(control)
+                            {
+                                field.select_all();
+                            }
+                        }
+                    }
+                    (0x24 | 0x4c, 0) => match field {
+                        Some(Control::Address | Control::CloneInto) => self.clone_now(&waker),
+                        Some(Control::NewName | Control::NewIn) => self.make_now(&waker),
+                        Some(Control::Moved) => return self.act(Act::Relocate, &waker),
+                        Some(Control::EnvName(at)) => {
+                            let to = Spot::Field(Control::EnvValue(at));
+                            self.leave(Some(&to), &waker);
+                            self.focus = Some(to);
+                        }
+                        Some(control @ Control::EnvValue(at)) => {
+                            if self.keep(control, &waker) {
+                                let next = (usize::from(at) + 1).min(self.env.len().saturating_sub(1));
+                                let next = if self.env.get(usize::from(at)).is_some_and(|row| row.held.is_none()) { usize::from(at) + 1 } else { next };
+                                if next >= self.env.len() {
+                                    self.env.push(Var::default());
+                                }
+                                self.focus = Some(Spot::Field(Control::EnvName(super::field_at(next))));
+                            }
+                        }
+                        Some(control) => {
+                            self.keep(control, &waker);
+                            self.focus = None;
+                        }
+                        None => {
+                            if let Some(spot) = self.focus.clone() {
+                                return self.press(spot, &layout, &waker);
+                            }
+                        }
+                    },
+                    (0x31, 0) if field.is_none() => {
+                        if let Some(spot) = self.focus.clone() {
+                            return self.press(spot, &layout, &waker);
+                        }
+                    }
+                    (0x7e | 0x7d, 0) if field.is_none() => {
+                        let rows: Vec<Pick> = layout.rows.iter().map(|(pick, _)| pick.clone()).collect();
+                        if !rows.is_empty() {
+                            let at = rows.iter().position(|pick| *pick == self.chosen || matches!((&self.chosen, pick), (Pick::Cleanup(Some(root)), Pick::Project(other)) if root == other));
+                            let to = match (at, key.code == 0x7d) {
+                                (None, _) => 0,
+                                (Some(at), true) => (at + 1).min(rows.len() - 1),
+                                (Some(at), false) => at.saturating_sub(1),
+                            };
+                            self.choose(rows[to].clone(), &waker);
+                            self.reveal(&layout, scale);
+                        }
+                    }
+                    _ => {
+                        if let Some(control) = field
+                            && self.field_of(control).is_some_and(|text| text.edit_key(view, key))
+                        {
+                            self.typed(control);
+                        }
+                    }
+                }
+            }
+            Event::Paste(words) if matches!(field, Some(Control::EnvName(_))) && self.paste_env(words, &waker) => {}
+            Event::Text(words) | Event::Paste(words) if field.is_some() => {
+                let control = field.unwrap_or(Control::Name);
+                if let Some(text) = self.field_of(control) {
+                    text.clear_composing();
+                    if text.insert(words, matches!(event, Event::Paste(_))) {
+                        self.typed(control);
+                    }
+                }
+            }
+            Event::Marked { text, selected } if field.is_some() => {
+                if let Some(field) = field.and_then(|control| self.field_of(control)) {
+                    field.composing.clone_from(text);
+                    field.composing_cursor = *selected;
+                }
+            }
+            Event::Copy => {
+                if let Some(field) = field.and_then(|control| self.field_ref(control))
+                    && let Some(words) = field.selected_text()
+                {
+                    let _ = view.set_pasteboard_text(words);
+                }
+            }
+            Event::Scroll(scroll) => {
+                let (x, y) = (scroll.x, scroll.y);
+                let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
+                if layout.rows_view.contains(x, y) {
+                    let room = f64::from((layout.rows_full - layout.rows_view.height).max(0)) / scale;
+                    self.list_top = (self.list_top - by).clamp(0., room);
+                } else if layout.detail_view.contains(x, y) {
+                    let room = f64::from((layout.detail_full - layout.detail_view.height).max(0)) / scale;
+                    self.detail_top = (self.detail_top - by).clamp(0., room);
+                }
+                self.hover = None;
+            }
+            Event::Left => self.hover = None,
+            Event::Mouse(mouse) => {
+                let spot = layout.at(mouse.x, mouse.y);
+                match mouse.kind {
+                    MouseKind::Moved => {
+                        window::set_pointer(match &spot {
+                            Some(Spot::Field(_)) => Pointer::Text,
+                            Some(spot) if spot.pressable() => Pointer::Link,
+                            _ => Pointer::Arrow,
+                        });
+                        self.hover = spot;
+                    }
+                    MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {
+                        self.leave(None, &waker);
+                        return Outcome::Close;
+                    }
+                    MouseKind::Down => match spot {
+                        Some(Spot::Field(control)) => {
+                            if field != Some(control) {
+                                self.leave(Some(&Spot::Field(control)), &waker);
+                            }
+                            self.focus = Some(Spot::Field(control));
+                            let r = layout.rect(&Spot::Field(control)).unwrap_or_default();
+                            let pad = (10. * scale).round() as i32;
+                            let inner = Rect { x: r.x + pad, width: r.width - 2 * pad, ..r };
+                            if let Some(text) = self.field_of(control) {
+                                text.locate_in(face(control), mouse.x, inner, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
+                            }
+                        }
+                        Some(spot) => {
+                            self.leave(Some(&spot), &waker);
+                            self.focus = None;
+                            return self.press(spot, &layout, &waker);
+                        }
+                        None => {
+                            self.leave(None, &waker);
+                            self.focus = None;
+                        }
+                    },
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        Outcome::Stay
+    }
+
+    /// Scrolls the list so that the chosen row is in view.
+    fn reveal(&mut self, layout: &Layout, scale: f64) {
+        let Some(at) = layout.rows.iter().position(|(pick, _)| *pick == self.chosen) else { return };
+        let top = at as f64 * (ROW + ROW_GAP);
+        let room = f64::from(layout.rows_view.height) / scale;
+        if top < self.list_top {
+            self.list_top = top;
+        } else if top + ROW > self.list_top + room {
+            self.list_top = top + ROW - room;
+        }
+    }
+
+    pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Rect {
+        let layout = self.lay_out(size, scale);
+        let c = &theme.chrome;
+        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim(theme)));
+        card::frame(layout.sheet, scale, theme, marks);
+        let mut p = Paint { marks, scale };
+        let mut caret = Rect::default();
+        let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
+        let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
+        p.text(layout.title, "Projects", Style::Dialog, Align::Start, c.label);
+        if let Some(r) = layout.tabs_box {
+            p.fill(r, 8., c.tile);
+            for &(at, t) in &layout.tabs {
+                let chosen = at == self.tab;
+                if chosen {
+                    p.fill(Rect { y: t.y + p.px(1.), ..t }, 6., [0, 0, 0, if theme.is_dark() { 0x40 } else { 0x14 }]);
+                    p.fill(t, 6., tint(c.chosen, 0xff));
+                } else if lit(&Spot::Tab(at)) {
+                    p.fill(t, 6., c.hover);
+                }
+                let ink = if chosen || lit(&Spot::Tab(at)) { c.label } else { c.secondary };
+                p.text(Rect { x: t.x + p.px(8.), width: t.width - p.px(16.), ..t }, &visible(&self.sections[at].title), Style::Message, Align::Center, ink);
+            }
+        }
+        if let Some(r) = layout.esc {
+            p.fill(r, 5., c.rule);
+            p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 4., tint(c.card, 0xff));
+            p.text(r, "esc", Style::Age, Align::Center, c.tertiary);
+        }
+        let hair = p.px(1.).max(1);
+        p.fill(Rect { x: layout.sheet.x, y: layout.head.y + layout.head.height, width: layout.sheet.width, height: hair }, 0., c.rule);
+        let Some(section) = self.section() else { return caret };
+        if let Some(r) = layout.earlier {
+            let words = format!("{} keeps no settings of a project. {}", section.title, super::super::projects::older(&section.connection));
+            p.text(r, &words, Style::Quiet, Align::Start, c.secondary);
+            return caret;
+        }
+        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., c.rule);
+        // The list.
+        let view = layout.rows_view;
+        let edge = p.px(2.);
+        p.marks.push(Mark::Clip(Some(Rect { x: view.x, y: view.y - edge, width: view.width, height: view.height + 2 * edge })));
+        for (pick, r) in &layout.rows {
+            let spot = Spot::Row(pick.clone());
+            let chosen = *pick == self.chosen || matches!((&self.chosen, pick), (Pick::Cleanup(Some(root)), Pick::Project(other)) if root == other) || matches!((&self.chosen, pick), (Pick::Cleanup(None), Pick::All));
+            if chosen {
+                p.fill(*r, 10., c.tab);
+            } else if lit(&spot) {
+                p.fill(*r, 10., c.hover);
+            }
+            let tile = Rect { x: r.x + p.px(8.), y: r.y + (r.height - p.px(TILE)) / 2, width: p.px(TILE), height: p.px(TILE) };
+            let x = tile.x + tile.width + p.px(10.);
+            let text = Rect { x, width: (r.x + r.width - p.px(10.) - x).max(0), ..*r };
+            match pick {
+                Pick::Project(root) => {
+                    let Some(listed) = section.listed(root) else { continue };
+                    draw_tile(&mut p, tile, Some(listed.hue), &listed.letters, theme);
+                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &visible(&listed.name), Style::Quiet, Align::Start, c.label);
+                    let (line, ink) = if listed.missing { ("Its folder is missing".to_owned(), theme.status_label("blocked")) } else { (fit_path(root, Style::Message, text.width, scale), c.tertiary) };
+                    p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, ink);
+                }
+                _ => {
+                    draw_tile(&mut p, tile, None, "", theme);
+                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, "All Projects", Style::Quiet, Align::Start, c.label);
+                    let count = section.projects.len();
+                    let line = match count {
+                        1 => "1 project".to_owned(),
+                        n => format!("{n} projects"),
+                    };
+                    p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
+                }
+            }
+        }
+        p.marks.push(Mark::Clip(None));
+        {
+            let r = layout.add;
+            let on = self.chosen == Pick::Add;
+            if on {
+                p.fill(r, 10., c.tab);
+            } else if lit(&Spot::AddRow) || focused(&Spot::AddRow) {
+                p.fill(r, 10., c.hover);
+            }
+            let ink = if lit(&Spot::AddRow) || on { c.label } else { c.secondary };
+            p.sized(Rect { x: r.x + p.px(14.), width: p.px(16.), ..r }, Icon::Plus, 15., ink);
+            p.text(Rect { x: r.x + p.px(46.), width: r.width - p.px(54.), ..r }, "Add Project", Style::Quiet, Align::Start, ink);
+        }
+        // The detail.
+        let view = layout.detail_view;
+        p.marks.push(Mark::Clip(Some(view)));
+        for (part, r) in layout.parts.iter().chain(&layout.foot) {
+            if layout.foot.iter().any(|(_, at)| at == r) && !matches!(p.marks.last(), Some(Mark::Clip(None))) {
+                p.marks.push(Mark::Clip(None));
+            }
+            if let Some(at) = self.draw_part(&mut p, part, *r, &layout, theme) {
+                caret = at;
+            }
+            if matches!(part, Part::Field(..)) && !layout.foot.iter().any(|(_, at)| at == r) {
+                p.marks.push(Mark::Clip(Some(view)));
+            }
+        }
+        if !matches!(p.marks.last(), Some(Mark::Clip(None))) {
+            p.marks.push(Mark::Clip(None));
+        }
+        caret
+    }
+
+    fn draw_part(&self, p: &mut Paint<'_, '_>, part: &Part, r: Rect, layout: &Layout, theme: &Theme) -> Option<Rect> {
+        let c = &theme.chrome;
+        let scale = p.scale;
+        let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
+        let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
+        match part {
+            Part::Tile(hue, letters) => draw_tile(p, r, *hue, letters, theme),
+            Part::Title(words) => p.text(r, &visible(words), Style::Dialog, Align::Start, c.label),
+            Part::Words(words, ink, style) => p.text(r, &visible(words), *style, Align::Start, ink_of(*ink, theme)),
+            Part::Caption(words) => p.text(r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+            Part::Column(words) => p.text(r, &words.to_uppercase(), Style::Caption, Align::Start, c.tertiary),
+            Part::Label(words) => p.text(r, words, Style::Quiet, Align::Start, c.secondary),
+            Part::Rule => p.fill(r, 0., c.rule),
+            Part::Saved => p.saved(Rect { x: r.x, width: r.width, ..r }, theme),
+            Part::Spinner => p.sized(Rect { width: p.px(16.), ..r }, Icon::Spinner(0), 12., c.tertiary),
+            Part::Ground => p.fill(r, 8., c.tile),
+            Part::Segment(spot, words, chosen) => {
+                if focused(spot) {
+                    card::ring(p, r, 6., theme);
+                }
+                if *chosen {
+                    p.fill(Rect { y: r.y + p.px(1.), ..r }, 6., [0, 0, 0, if theme.is_dark() { 0x40 } else { 0x14 }]);
+                    p.fill(r, 6., tint(c.chosen, 0xff));
+                } else if lit(spot) {
+                    p.fill(r, 6., c.hover);
+                }
+                p.text(r, words, Style::Tab, Align::Center, if *chosen || lit(spot) { c.label } else { c.secondary });
+            }
+            Part::Switch(spot, on) => {
+                if focused(spot) {
+                    card::ring(p, r, 10., theme);
+                }
+                let off_face = if lit(spot) { tint(c.label, 0x38) } else { tint(c.label, 0x26) };
+                p.fill(r, 10., if *on { tint(theme.accent(), 0xff) } else { off_face });
+                let side = p.px(16.);
+                let x = if *on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
+                p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
+            }
+            Part::Swatch(hue, chosen) => {
+                let spot = Spot::Color(*hue);
+                if *chosen || focused(&spot) {
+                    let edge = p.px(2.);
+                    p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 13., tint(if *chosen { c.label } else { theme.accent() }, 0xff));
+                    p.fill(Rect { x: r.x - p.px(1.), y: r.y - p.px(1.), width: r.width + p.px(2.), height: r.height + p.px(2.) }, 12., tint(c.card, 0xff));
+                }
+                match hue {
+                    Some(hue) => {
+                        let (ink, _) = theme.hue(*hue);
+                        p.fill(r, 11., tint(ink, if lit(&spot) { 0xd0 } else { 0xff }));
+                    }
+                    None => {
+                        p.fill(r, 11., c.tile);
+                        p.text(r, "A", Style::Chip, Align::Center, c.secondary);
+                    }
+                }
+            }
+            Part::Select(spot, words) => {
+                if focused(spot) {
+                    card::ring(p, r, 8., theme);
+                }
+                p.fill(r, 8., if lit(spot) { c.tab } else { c.tile });
+                let x = r.x + p.px(10.);
+                p.text(Rect { x, width: r.x + r.width - p.px(27.) - x, ..r }, &visible(words), Style::Quiet, Align::Start, c.label);
+                p.sized(Rect { x: r.x + r.width - p.px(21.), width: p.px(12.), ..r }, Icon::Down, 12., c.secondary);
+            }
+            Part::Button(spot, words, look) => draw_button(p, r, words, *look, lit(spot), focused(spot), theme),
+            Part::Eye(at, open) => {
+                let spot = Spot::Eye(*at);
+                if lit(&spot) || focused(&spot) {
+                    p.fill(r, 6., c.hover);
+                }
+                let ink = if *open { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
+                p.sized(Rect { x: r.x + (r.width - p.px(15.)) / 2, width: p.px(15.), ..r }, Icon::Eye, 15., ink);
+            }
+            Part::Cross(at) => {
+                let spot = Spot::Unset(*at);
+                let asks = self.env_removing == Some(*at);
+                if lit(&spot) || focused(&spot) {
+                    p.fill(Rect { x: r.x + p.px(2.), y: r.y + (r.height - p.px(24.)) / 2, width: p.px(24.), height: p.px(24.) }, 6., c.hover);
+                }
+                let ink = if asks { theme.status_label("blocked") } else if lit(&spot) || focused(&spot) { c.label } else { c.tertiary };
+                p.sized(Rect { x: r.x + (r.width - p.px(12.)) / 2, width: p.px(12.), ..r }, Icon::Close, 11., ink);
+            }
+            Part::Tick(id, on, can) => {
+                let spot = Spot::Tick(id.clone());
+                if focused(&spot) {
+                    card::ring(p, r, 5., theme);
+                }
+                let ink = if !can { c.tertiary } else if *on { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
+                p.sized(r, if *on { Icon::Check } else { Icon::Unchecked }, 17., ink);
+            }
+            Part::Meter(percent) => {
+                p.fill(r, 3., c.tile);
+                if *percent >= 0 {
+                    let w = (r.width as f64 * (*percent).clamp(0, 100) as f64 / 100.).round() as i32;
+                    p.fill(Rect { width: w.max(p.px(6.)), ..r }, 3., tint(theme.accent(), 0xff));
+                } else {
+                    p.fill(Rect { width: r.width / 5, ..r }, 3., tint(theme.accent(), 0x99));
+                }
+            }
+            Part::Repo(name, private, about) => {
+                let spot = Spot::Repo(name.clone());
+                if lit(&spot) || focused(&spot) {
+                    p.fill(r, 8., c.hover);
+                }
+                let x = r.x + p.px(8.);
+                let name_w = wide(Style::Quiet, name, scale);
+                p.text(Rect { x, width: r.width - p.px(16.), ..r }, &visible(name), Style::Quiet, Align::Start, c.label);
+                let mut after = x + name_w + p.px(8.);
+                if *private {
+                    let w = wide(Style::Note, "Private", scale) + p.px(10.);
+                    let chip = Rect { x: after, y: r.y + (r.height - p.px(16.)) / 2, width: w, height: p.px(16.) };
+                    p.fill(chip, 5., c.tile);
+                    p.text(chip, "Private", Style::Note, Align::Center, c.secondary);
+                    after += w + p.px(8.);
+                }
+                if !about.is_empty() && after < r.x + r.width - p.px(40.) {
+                    p.text(Rect { x: after, width: r.x + r.width - p.px(8.) - after, ..r }, &visible(about), Style::Message, Align::Start, c.tertiary);
+                }
+            }
+            Part::Field(control, hint) => {
+                let spot = Spot::Field(*control);
+                let has = focused(&spot);
+                let refused = self.refused.as_ref().is_some_and(|(key, _)| *key == super::key_of(*control) || matches!(control, Control::EnvName(at) | Control::EnvValue(at) if *key == format!("var:{at}")));
+                if has {
+                    card::ring(p, r, 8., theme);
+                } else if refused {
+                    let edge = p.px(1.5);
+                    p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 9.5, tint(theme.status_label("blocked"), 0xff));
+                    p.fill(r, 8., tint(c.card, 0xff));
+                }
+                p.fill(r, 8., c.tile);
+                let mut inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r };
+                let row = match control {
+                    Control::EnvValue(at) => self.env.get(usize::from(*at)),
+                    _ => None,
+                };
+                if let Some(row) = row
+                    && row.held.is_some()
+                    && row.hidden
+                {
+                    inner.width -= p.px(26.);
+                    if !row.shown && row.value.value.is_empty() && !has {
+                        p.text(inner, super::DOTS, Style::Mono, Align::Start, c.tertiary);
+                        return None;
+                    }
+                }
+                // Saved, where it stands in the field, ends what it holds.
+                if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved) && at.x > r.x && at.x < r.x + r.width && at.y == r.y).then_some(at.x)) {
+                    inner.width = inner.width.min(saved - p.px(8.) - inner.x).max(0);
+                }
+                if let Some(field) = self.field_ref(*control) {
+                    if let Some(at) = field.paint_in(face(*control), p, theme, inner, has, hint) {
+                        return Some(at);
+                    }
+                } else {
+                    p.text(inner, hint, face(*control), Align::Start, c.secondary);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+        use std::fmt::Write as _;
+        let layout = self.lay_out(size, scale);
+        let mut out = String::new();
+        let shown = match &self.chosen {
+            Pick::All => "all".to_owned(),
+            Pick::Project(root) => format!("project {}", seam_name(root)),
+            Pick::Add => if self.adding.address { "add address".into() } else { "add new".into() },
+            Pick::Cleanup(of) => format!("cleanup {}", of.as_deref().map_or("all", seam_name)),
+        };
+        let _ = writeln!(out, "projects page {} | {shown}", layout.sheet);
+        let Some(section) = self.section() else { return out };
+        for &(at, r) in &layout.tabs {
+            let _ = writeln!(out, "projects-tab {} {r}{} | {}", self.sections[at].computer, if at == self.tab { " chosen" } else { "" }, self.sections[at].title);
+        }
+        if section.earlier {
+            let _ = writeln!(out, "projects-earlier {} | {}", section.computer, super::super::projects::older(&section.connection));
+            return out;
+        }
+        let focused = |spot: &Spot| if self.focus.as_ref() == Some(spot) { " focused" } else { "" };
+        for (pick, r) in &layout.rows {
+            let chosen = if *pick == self.chosen { " chosen" } else { "" };
+            match pick {
+                Pick::Project(root) => {
+                    let Some(listed) = section.listed(root) else { continue };
+                    let missing = if listed.missing { " missing" } else { "" };
+                    let _ = writeln!(out, "projects-row {} {r}{chosen}{missing} | {} | {} | {}", seam_name(root), listed.name, listed.letters, crate::projects::settings::COLORS.get(listed.hue).copied().unwrap_or_default());
+                }
+                _ => {
+                    let _ = writeln!(out, "projects-row all {r}{chosen} | All Projects");
+                }
+            }
+        }
+        let _ = writeln!(out, "button projects-add {}{}", layout.add, focused(&Spot::AddRow));
+        for (part, r) in layout.parts.iter().chain(&layout.foot) {
+            let visible_now = layout.foot.iter().any(|(_, at)| at == r) || (r.y + r.height > layout.detail_view.y && r.y < layout.detail_view.y + layout.detail_view.height);
+            let hidden = if visible_now { "" } else { " hidden" };
+            match part {
+                Part::Title(words) => {
+                    let _ = writeln!(out, "projects-title {r} | {words}");
+                }
+                Part::Words(words, ink, _) => {
+                    let ink = match ink {
+                        Ink::Blocked => " warning",
+                        Ink::Done => " done",
+                        _ => "",
+                    };
+                    let _ = writeln!(out, "projects-says {r}{ink}{hidden} | {words}");
+                }
+                Part::Caption(words) => {
+                    let _ = writeln!(out, "projects-caption {r}{hidden} | {words}");
+                }
+                Part::Label(words) => {
+                    let _ = writeln!(out, "projects-label {r}{hidden} | {words}");
+                }
+                Part::Field(control, hint) => {
+                    let spot = Spot::Field(*control);
+                    let value = match control {
+                        Control::EnvValue(at) if self.env.get(usize::from(*at)).is_some_and(|row| row.hidden && !row.shown && row.value.value.is_empty()) => "dotted".to_owned(),
+                        _ => self.field_ref(*control).map(|field| field.value.clone()).unwrap_or_default(),
+                    };
+                    let _ = writeln!(out, "projects-field {} {r}{}{hidden} | {value} | {hint}", control.word(), focused(&spot));
+                }
+                Part::Switch(spot, on) => {
+                    let Spot::Switch(key) = spot else { continue };
+                    let _ = writeln!(out, "projects-switch {} {r}{}{hidden} | {}", key.replace(':', "-"), focused(spot), if *on { "on" } else { "off" });
+                }
+                Part::Swatch(hue, chosen) => {
+                    let name = hue.and_then(|hue| COLORS.get(hue)).copied().unwrap_or("Automatic").to_lowercase();
+                    let _ = writeln!(out, "projects-color {name} {r}{}{hidden}", if *chosen { " chosen" } else { "" });
+                }
+                Part::Segment(spot, words, chosen) => {
+                    let what = match spot {
+                        Spot::Share(path, how) => format!("share-{}-{how}", path.replace('/', "-")),
+                        Spot::Mode(address) => format!("mode-{}", if *address { "address" } else { "new" }),
+                        Spot::Ignore(kind) => format!("ignore-{kind}"),
+                        Spot::Private(private) => format!("visibility-{}", if *private { "private" } else { "public" }),
+                        Spot::PublishAs(private) => format!("publish-{}", if *private { "private" } else { "public" }),
+                        _ => continue,
+                    };
+                    let _ = writeln!(out, "projects-choice {what} {r}{}{}{hidden} | {words}", if *chosen { " chosen" } else { "" }, focused(spot));
+                }
+                Part::Select(spot, words) => {
+                    let _ = writeln!(out, "projects-select start {r}{}{hidden} | {words}", focused(spot));
+                }
+                Part::Button(spot, words, _) => {
+                    let what = match spot {
+                        Spot::Act(act) => act.word(),
+                        Spot::Follow(key) => format!("follow-{key}"),
+                        _ => continue,
+                    };
+                    let _ = writeln!(out, "button projects-{what} {r}{}{hidden} | {words}", focused(spot));
+                }
+                Part::Eye(at, open) => {
+                    let _ = writeln!(out, "button projects-eye-{at} {r}{}{hidden}", if *open { " open" } else { "" });
+                }
+                Part::Cross(at) => {
+                    let _ = writeln!(out, "button projects-unset-{at} {r}{hidden}");
+                }
+                Part::Tick(id, on, can) => {
+                    let name = section.cleanup.as_ref().and_then(|c| c.as_ref().ok()).and_then(|c| c.items.iter().find(|gone| gone.id == *id)).map(|gone| gone.name.replace(' ', "-")).unwrap_or_default();
+                    let _ = writeln!(out, "projects-tick {name} {r} {}{}{hidden}", if *on { "on" } else { "off" }, if *can { "" } else { " held" });
+                }
+                Part::Repo(name, private, _) => {
+                    let _ = writeln!(out, "projects-repo {name} {r}{}{hidden}", if *private { " private" } else { "" });
+                }
+                Part::Saved => {
+                    let _ = writeln!(out, "projects-saved {r}");
+                }
+                Part::Spinner => {
+                    let _ = writeln!(out, "projects-waiting {r}");
+                }
+                Part::Meter(percent) => {
+                    let _ = writeln!(out, "projects-meter {r} {percent}");
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+}
+
+/// What a branch pattern makes of a workspace called "fix login".
+fn branch_line(pattern: &str, user: &str) -> String {
+    let user = if user.is_empty() { "you" } else { user };
+    let example = pattern.replace("{name}", "fix-login").replace("{user}", user);
+    format!("A workspace called fix login gets the branch {example}. {{name}} is its name, {{user}} your GitHub name.")
+}
+
+/// When a time was, from `now`, as a person says it.
+fn when(at: u64, now: u64) -> String {
+    let now = if now == 0 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) } else { now };
+    let days = now.saturating_sub(at) / 86_400;
+    match days {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        n => format!("{n} days ago"),
+    }
+}
+
+fn face(control: Control) -> Style {
+    if matches!(control, Control::EnvName(_) | Control::EnvValue(_) | Control::Branch | Control::AllBranch) { Style::Mono } else { Style::Quiet }
+}
+
+fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
+    let c = &theme.chrome;
+    match ink {
+        Ink::Label => c.label,
+        Ink::Secondary => c.secondary,
+        Ink::Tertiary => c.tertiary,
+        Ink::Done => theme.status_label("done"),
+        Ink::Blocked => theme.status_label("blocked"),
+    }
+}
+
+/// What dims the window under the page, as under the Agents page.
+fn scrim(theme: &Theme) -> [u8; 4] {
+    match (theme.is_dark(), theme.background == [0, 0, 0]) {
+        (true, true) => [0, 0, 0, 0x9e],
+        (true, false) => [10, 11, 14, 0x8c],
+        (false, _) => [40, 46, 60, 0x47],
+    }
+}
+
+/// A project's tile as the Sidebar draws it: its colour faint under its
+/// letters; All Projects' and Add Project's plain.
+fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, hue: Option<usize>, letters: &str, theme: &Theme) {
+    let c = &theme.chrome;
+    let radius = f64::from(at.width) / p.scale * 0.28;
+    match hue {
+        Some(hue) => {
+            let (ink, under) = theme.hue(hue);
+            p.fill(at, radius, under);
+            let style = if at.width > p.px(36.) { Style::Task } else { Style::Chip };
+            p.text(at, letters, style, Align::Center, ink);
+        }
+        None => {
+            p.fill(at, radius, c.tile);
+            match letters {
+                "+" => p.sized(at, Icon::Plus, f64::from(at.width) / p.scale * 0.5, c.secondary),
+                _ => p.sized(at, Icon::Folder, f64::from(at.width) / p.scale * 0.55, c.secondary),
+            }
+        }
+    }
+}
+
+/// A button: plain on the tile's ground, the accent's, quiet, or red, as
+/// the Agents page draws its own.
+fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
+    let c = &theme.chrome;
+    if focused {
+        card::ring(p, r, 8., theme);
+    }
+    let white = [0xff, 0xff, 0xff];
+    let (ground, ink, style) = match look {
+        Look::Plain => (Some(if lit { c.tab } else { c.tile }), c.label, Style::Entry),
+        Look::Primary => (Some(tint(theme.accent(), if lit { 0xe0 } else { 0xff })), white, Style::Tab),
+        Look::Danger => (Some(tint(c.status[4], if lit { 0xe0 } else { 0xff })), white, Style::Tab),
+        Look::Quiet => (lit.then_some(c.hover), if lit { c.label } else { c.secondary }, Style::Entry),
+    };
+    if let Some(ground) = ground {
+        p.fill(r, 8., ground);
+    }
+    p.text(r, words, style, Align::Center, ink);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Section;
+    use super::*;
+    use crate::app::connection::Connection;
+
+    fn page(chosen: Pick) -> ProjectsPage {
+        let mut section = Section::new("local".into(), "This Mac".into(), Connection::default(), true);
+        section.projects = vec![Listed { root: "/code/orbit".into(), name: "orbit".into(), letters: "OR".into(), git: true, ..Listed::default() }];
+        let body = r#"{"version":1,"root":"/code/orbit","name":"","color":"","mark":"","workspaces":"","branch":null,"start":"","shared":[],"variables":[{"name":"API_URL","value":"x"},{"name":"STRIPE_SECRET_KEY","hidden":true}],"cleanup":{},"all":{"projects":"","byOwner":false,"workspaces":"","branch":null,"cleanup":{}},"defaults":{"projects":"~/Developer","workspaces":"~/Moonship Workspaces","branch":"ms/{name}","merged":true,"days":30,"auto":false}}"#;
+        let (told, all) = super::super::read_told(body).unwrap();
+        section.told.insert("/code/orbit".into(), told);
+        section.all = Some(all);
+        section.about.insert("/code/orbit".into(), Ok(About { shown: "~/code/orbit".into(), default: "main".into(), candidates: vec![("node_modules".into(), 412_000_000, false)], cheap: true, user: "tester".into(), ..About::default() }));
+        let mut page = ProjectsPage::new(vec![section], chosen);
+        page.fill(true);
+        page
+    }
+
+    fn apart(one: &Rect, other: &Rect) -> bool {
+        one.x + one.width <= other.x || other.x + other.width <= one.x || one.y + one.height <= other.y || other.y + other.height <= one.y
+    }
+
+    #[test]
+    fn no_two_things_to_press_on_the_page_overlap_and_all_stay_on_the_sheet_in_any_window() {
+        for pick in [Pick::All, Pick::Project("/code/orbit".into()), Pick::Add, Pick::Cleanup(None)] {
+            let page = page(pick.clone());
+            for (size, scale) in [((1360, 850), 1.), ((2720, 1700), 2.), ((700, 850), 1.), ((560, 420), 1.)] {
+                let layout = page.lay_out(size, scale);
+                let spots: Vec<(Spot, Rect)> = layout.spots().into_iter().filter(|(spot, _)| !matches!(spot, Spot::Row(_))).collect();
+                for (at, (one, a)) in spots.iter().enumerate() {
+                    assert!(a.x >= layout.sheet.x && a.x + a.width <= layout.sheet.x + layout.sheet.width, "{pick:?} {size:?}: {one:?} {a:?} leaves the sheet");
+                    for (other, b) in &spots[at + 1..] {
+                        // An eye stands inside its value, which it is pressed before.
+                        if matches!((one, other), (Spot::Field(Control::EnvValue(_)), Spot::Eye(_))) {
+                            continue;
+                        }
+                        assert!(apart(a, b), "{pick:?} {size:?}: {one:?} {a:?} and {other:?} {b:?}");
+                    }
+                }
+            }
+        }
+    }
+}

@@ -76,11 +76,12 @@ impl Workspace {
         Path::new(&self.folder).file_name().and_then(|p| p.to_str()).unwrap_or("/")
     }
 
-    fn json(&self, terminals: &[u32], flags: &str, checkout: Option<&(String, String)>) -> String {
+    fn json(&self, terminals: &[u32], flags: &str, checkout: Option<&(String, String)>, named: Option<&str>) -> String {
         let git = checkout.is_some();
         let (root, branch) = checkout.map(|(path, name)| (path.as_str(), name.as_str()))
             .unwrap_or((&self.folder, ""));
-        let project = quoted(Path::new(root).file_name().and_then(|p| p.to_str()).unwrap_or("/"));
+        // Since 0.29 a project goes by the name its settings give it.
+        let project = quoted(named.filter(|name| !name.is_empty()).unwrap_or_else(|| Path::new(root).file_name().and_then(|p| p.to_str()).unwrap_or("/")));
         let name = if !self.title.is_empty() {
             quoted(&self.title)
         } else if branch.is_empty() {
@@ -206,6 +207,8 @@ impl Snapshot {
         let saved = super::setup::load();
         // What each project was last started with, and the computer.
         let started = super::started::load();
+        // What each project is called and marked with, where it says.
+        let marks = super::settings::marks();
         let list = |of: &Self| {
             let rows: Vec<_> = of.rows.iter().map(|(w, ids)| {
                 let (checkout, sharing) = &folders[w.folder.as_str()];
@@ -232,7 +235,18 @@ impl Snapshot {
                 if of.titles && checkout.is_none() && !Path::new(&w.folder).exists() {
                     flags += r#","missing":true"#;
                 }
-                w.json(ids, &flags, checkout.as_ref())
+                // Since 0.29: the colour and the mark its project chose.
+                let root = checkout.as_ref().map_or(w.folder.as_str(), |(root, _)| root.as_str());
+                let marked = marks.get(root);
+                if let Some((_, color, mark)) = marked {
+                    if !color.is_empty() {
+                        flags += &format!(r#","color":{}"#, quoted(color));
+                    }
+                    if !mark.is_empty() {
+                        flags += &format!(r#","mark":{}"#, quoted(mark));
+                    }
+                }
+                w.json(ids, &flags, checkout.as_ref(), marked.map(|(name, ..)| name.as_str()))
             }).collect();
             format!(r#"{{"version":1,"workspaces":[{}],"bots":[],"agents":[{agents}]"#, rows.join(","))
         };

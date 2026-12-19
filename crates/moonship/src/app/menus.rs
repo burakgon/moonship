@@ -117,10 +117,16 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// A project from an address, or a new one, on the Projects page.
+    AddProject = 340,
+    /// The Projects page: each project's settings, and all projects'.
+    Projects = 341,
+    /// The workspaces that can go, of every project.
+    CleanUpWorkspaces = 342,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 72] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +196,9 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::AddProject,
+        Command::Projects,
+        Command::CleanUpWorkspaces,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -232,7 +241,8 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | AddProject | Projects
+            | CleanUpWorkspaces => Reach::Front,
         }
     }
 }
@@ -361,6 +371,9 @@ pub const APP: [Menu; 7] = [
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
+            Do("Add Project…", Command::AddProject as isize, "", 0),
+            Do("Projects…", Command::Projects as isize, "", 0),
+            Do("Clean Up Workspaces…", Command::CleanUpWorkspaces as isize, "", 0),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),

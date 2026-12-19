@@ -8,8 +8,9 @@ use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// The colours a project's mark can be, by the names the file keeps.
-pub const COLORS: [&str; 10] = ["red", "orange", "yellow", "green", "teal", "blue", "indigo", "purple", "pink", "gray"];
+/// The colours a project's mark can be, by the names the file keeps: the
+/// Sidebar's own, in its order.
+pub const COLORS: [&str; 8] = ["blue", "orange", "purple", "teal", "red", "green", "pink", "yellow"];
 /// What a new workspace's branch is called where nothing says otherwise:
 /// `{name}` is the workspace's name, `{user}` the person's on GitHub.
 pub const BRANCH: &str = "ms/{name}";
@@ -598,6 +599,17 @@ pub fn note_identity(root: &str, first: &str, remote: &str) {
     first.clone_into(&mut project.first);
     remote.clone_into(&mut project.remote);
     let _ = self::store(&store);
+}
+
+/// What the list tells of each project that has a name, a colour or a
+/// mark of its own: by its folder.
+pub fn marks() -> BTreeMap<String, (String, String, String)> {
+    load()
+        .projects
+        .into_iter()
+        .filter(|(_, p)| !p.name.is_empty() || !p.color.is_empty() || !p.mark.is_empty())
+        .map(|(root, p)| (root, (p.name, p.color, p.mark)))
+        .collect()
 }
 
 /// The folder a project's new workspaces go into, on this computer.

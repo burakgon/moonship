@@ -22,6 +22,7 @@ mod agents;
 mod new_workspace;
 mod starts;
 mod projects;
+mod projects_page;
 mod pull_request;
 mod files;
 mod first_message;

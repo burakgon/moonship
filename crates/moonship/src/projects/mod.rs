@@ -10,7 +10,7 @@ mod resuming;
 pub(crate) mod setup;
 pub(crate) mod started;
 mod shipping;
-mod address;
+pub(crate) mod address;
 mod asked;
 pub(crate) mod bring;
 mod cleanup;

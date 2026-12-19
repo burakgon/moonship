@@ -60,6 +60,8 @@ pub enum Part {
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
+    /// The Projects page: where projects and workspaces go, and cleanup.
+    Projects,
 }
 
 /// What the window is to do after an event.
@@ -76,6 +78,8 @@ pub enum Outcome {
     Profiles,
     /// The settings file, in the editor the system has for it.
     File,
+    /// The Projects page.
+    Projects,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -117,13 +121,15 @@ enum Row {
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
+    Projects,
 }
 
-const GROUPS: [(&str, &[Row]); 4] = [
+const GROUPS: [(&str, &[Row]); 5] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
     ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
     ("Agents", &[Row::Profiles, Row::Skill]),
+    ("Projects", &[Row::Projects]),
 ];
 
 impl Row {
@@ -145,6 +151,7 @@ impl Row {
             Row::OpenAs => "Agents open as",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
+            Row::Projects => "Projects",
         }
     }
 
@@ -168,6 +175,7 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
         })
     }
 
@@ -206,6 +214,7 @@ impl Row {
             Part::OpenAs => Row::OpenAs,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
+            Part::Projects => Row::Projects,
             Part::Close | Part::File => return None,
         })
     }
@@ -568,6 +577,7 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
+            Part::Projects => "Open Projects".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -651,6 +661,7 @@ impl SettingsScreen {
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
+                    Row::Projects => controls.push((Part::Projects, at(right, wide(Style::Tab, "Open Projects") + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
                     Row::Font => controls.push(pop(Part::Font)),
@@ -754,6 +765,7 @@ impl SettingsScreen {
             Part::OpenAs,
             Part::Profiles,
             Part::Agents,
+            Part::Projects,
             Part::File,
         ];
         order.into_iter().filter(|part| Self::usable(*part, now)).collect()
@@ -846,6 +858,7 @@ impl SettingsScreen {
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
+            Part::Projects => Outcome::Projects.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1169,7 +1182,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles => {
+            Part::Agents | Part::Profiles | Part::Projects => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1210,6 +1223,7 @@ impl SettingsScreen {
                 Part::OpenAs => "agents-open-as",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
+                Part::Projects => "projects",
                 Part::File => "open-file",
                 Part::Close => "close",
             };
@@ -1295,7 +1309,8 @@ mod tests {
         assert_eq!((form.title.x, form.title.y), (352, 8 + 18));
         let first = &form.rows[0];
         assert_eq!((first.label.x, first.label.y, first.label.height), (352, 8 + 78, 40));
-        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship", "Agents"]));
+        // Since 0.29 a fifth, Projects, opens the Projects page.
+        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Look", "Terminal", "Moonship", "Agents", "Projects"]));
         // Five bare rows of the look, then the bar's with its line: 9 over
         // the title, 18 for it, 16 for the line, 9 under.
         let bar = form.rect(Part::Bar).unwrap();
@@ -1378,7 +1393,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..17 {
+        for _ in 0..18 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1388,8 +1403,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..16], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[16], Part::Look(Look::Dark));
+        assert_eq!(seen[12..17], [Part::OpenAs, Part::Profiles, Part::Agents, Part::Projects, Part::File]);
+        assert_eq!(seen[17], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
