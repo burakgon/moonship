@@ -15,5 +15,5 @@
     <string name="direct_ports">Close active SSH port forwards and local SSH previews before switching to Direct only.</string>
     <string name="direct_changed">The computer or its active session changed. Check your current terminal and try again.</string>
     <string name="direct_forget_note">Remove the Direct pairing for %1$s from this device. This closes Direct connections. Your SSH login stays saved if you chose to remember it. The grant on the computer remains valid until revoked or expired.</string>
-    <string name="direct_unconfirmed">The computer did not confirm revocation. This device kept the pairing. Check Direct on your Mac before trying again.</string>
+    <string name="direct_unconfirmed">The computer did not confirm that the access was taken away. This phone kept the pairing. Look in Moonship on your computer before trying again.</string>
 </resources>

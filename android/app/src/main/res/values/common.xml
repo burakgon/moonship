@@ -72,7 +72,7 @@
     <string name="failure_overflow">This operation exceeded the transfer limit.</string>
     <string name="failure_denied">The computer declined this request. Check access settings on that computer.</string>
     <string name="failure_identity">The computer’s identity changed. Verify it on the computer before pairing again.</string>
-    <string name="failure_expired">Direct access expired. Pair again from Computers on your Mac.</string>
+    <string name="failure_expired">This phone\'s pairing expired. Pair again in Moonship on your computer: Computers ▸ Connect a Phone…</string>
     <string name="failure_auth">SSH sign-in failed. Check the account and login method.</string>
     <string name="failure_host_key">Verify this computer’s SSH fingerprint before signing in.</string>
     <string name="failure_keeper">Moonship restarted. Review the new terminals before reconnecting.</string>

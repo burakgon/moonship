@@ -72,7 +72,7 @@
     <string name="failure_overflow">Bu işlem aktarım sınırını aştı.</string>
     <string name="failure_denied">Bilgisayar bu isteği reddetti. Bilgisayarın erişim ayarlarını kontrol edin.</string>
     <string name="failure_identity">Bilgisayarın kimliği değişti. Yeniden eşleştirmeden önce bilgisayardan doğrulayın.</string>
-    <string name="failure_expired">Direct erişiminin süresi doldu. Mac’inizde Bilgisayarlar bölümünden yeniden eşleştirin.</string>
+    <string name="failure_expired">Bu telefonun eşleşmesinin süresi doldu. Bilgisayarınızdaki Moonship’te yeniden eşleştirin: Bilgisayarlar ▸ Telefon Bağla…</string>
     <string name="failure_auth">SSH bağlantısı kurulamadı. Hesap ve giriş yöntemini kontrol edin.</string>
     <string name="failure_host_key">Giriş yapmadan önce bilgisayarın SSH parmak izini doğrulayın.</string>
     <string name="failure_keeper">Moonship yeniden başlatıldı. Bağlanmadan önce yeni terminalleri inceleyin.</string>
