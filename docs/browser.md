@@ -50,7 +50,7 @@ line while it stands beside a Terminal:
 | Item | What it does |
 | --- | --- |
 | Open in Default Browser | The address, in your own browser. |
-| Point at an Element | Click a part of the page; agents read it with `browser picked`. |
+| Point at Elements | On macOS: press parts of the page one after another and write a note on each. Done Pointing opens the card that sends them, to a chat with their pictures or to a Terminal as words. On Linux it is Point at an Element: click one part, and agents read it with `browser picked`. |
 | Mark Up Screenshot… ⇧⌘M | Draw on a picture of the page and share it with agents. |
 | Record Page | Up to 60 seconds of the page, silent. The tab shows a red dot. |
 | Full Size, Phone Size, Tablet Size | The page at its own size, 390 × 844 or 768 × 1024. |

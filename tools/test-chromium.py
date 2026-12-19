@@ -253,7 +253,14 @@ def exercise(home, cli, httpd, listener, window_input=False):
         return raw[3:].replace("\\\\", "\\")
 
     def state(action="state"):
-        return json.loads(ask("browser " + action))
+        # "state" with a page in front is that page's own state, what its
+        # tab shows (page_state below). The window's and Chromium's comes
+        # with every click asked for here: this one names no control of
+        # Chromium's, and so presses nothing.
+        return json.loads(ask("browser " + ("click-chrome-nothing" if action == "state" and not LINUX else action)))
+
+    def page_state():
+        return json.loads(ask("browser state"))
 
     def wait_for_draft():
         # Keep the capture error and the pane state on a timeout. Retrying
@@ -870,16 +877,39 @@ def exercise(home, cli, httpd, listener, window_input=False):
         run("select", tab, "#language", "unknown", deny=True)
         run("click", tab, "#locked", deny=True)
         run("picked", tab, deny=True)
-        choose(int(tab), "Point at an Element")
-        assert state()["picking"]
         pos = run("eval", tab, "(()=>{const r=document.querySelector('#send').getBoundingClientRect();return {x:r.x+9,y:r.y+9}})()")
-        for kind in ["mouseMoved", "mousePressed", "mouseReleased"]:
-            event = dict(pos, type=kind, button="left", clickCount=1)
-            run("cdp", tab, "Input.dispatchMouseEvent", json.dumps(event))
-        retry(lambda: not state()["picking"])
-        element = run("picked", tab)
-        assert element["html-id"] == "send" and element["id"].startswith("@"), element
-        assert element["rect"]["width"] > 0 and element["styles"]["fontSize"] and element["viewport"]["width"]
+
+        def press_send():
+            for kind in ["mouseMoved", "mousePressed", "mouseReleased"]:
+                event = dict(pos, type=kind, button="left", clickCount=1)
+                run("cdp", tab, "Input.dispatchMouseEvent", json.dumps(event))
+
+        if LINUX:
+            choose(int(tab), "Point at an Element")
+            assert state()["picking"]
+            press_send()
+            retry(lambda: not state()["picking"])
+            element = run("picked", tab)
+            assert element["html-id"] == "send" and element["id"].startswith("@"), element
+            assert element["rect"]["width"] > 0 and element["styles"]["fontSize"] and element["viewport"]["width"]
+        else:
+            # On a Mac elements are pointed at one after another, until Done:
+            # that took the place of pointing at one in the page's menu.
+            choose(int(tab), "Point at Elements")
+            retry(lambda: state()["picking"] and page_state()["pointing"])
+            press_send()
+            retry(lambda: page_state()["elements"] == 1)
+            assert state()["picking"]
+            element = run("elements", tab)[0]
+            assert element["selector"] == "#send" and element["tag"] == "button" and element["number"] == 1, element
+            assert element["rect"]["width"] > 0 and element["styles"]["font-size"] and element["viewport"]["width"]
+            assert Path(element["picture"]).read_bytes().startswith(b"\x89PNG")
+            choose(int(tab), "Done Pointing")
+            retry(lambda: not state()["picking"] and not page_state()["pointing"])
+            # The card that sends them opens: Escape puts it away.
+            retry(lambda: "browser-elements " in scene())
+            ask("key down 35 0 1b 1b 1b")
+            retry(lambda: "browser-elements " not in scene())
         assert not httpd.received
         bg = str(run("open", "--background", url + "next"))
         run("wait", bg, "#send")
