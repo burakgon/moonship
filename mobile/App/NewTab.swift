@@ -158,7 +158,7 @@ struct NewTabSheet: View {
             Text(verbatim: out).font(.subheadline).foregroundStyle(Ink.failed).lineLimit(2)
                 .multilineTextAlignment(.trailing)
         } else {
-            PlanShare(left: left, ring: 18 * size.signs)
+            PlanShare(left: left, window: host.plans[profile.id]?.shown?.kind, ring: 18 * size.signs)
         }
     }
 

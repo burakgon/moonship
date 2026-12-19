@@ -44,6 +44,9 @@ enum Panel: Identifiable {
 
     enum Presentation { case sheet, fullScreen }
 
+    /// New Workspace stands in a wide screen's third column (0.31).
+    var inColumn: Bool { if case .newWorkspace = self { true } else { false } }
+
     var presentation: Presentation {
         switch self {
         case .browser, .live: .fullScreen

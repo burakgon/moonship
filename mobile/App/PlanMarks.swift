@@ -20,7 +20,7 @@ enum PlanLeft: Equatable {
         case .signedOut?: return .words(String(localized: "Sign in", bundle: bundle))
         // Pi and OpenCode run on a key of their own, which tells no limits.
         case .unsupported? where ["pi", "opencode"].contains(agent):
-            return .words(String(localized: "Its own key", bundle: bundle))
+            return .words(String(localized: "Pays per use (API key)", bundle: bundle))
         case .some: return .nothing
         case nil:
             guard let window = reading.shown else { return .nothing }
@@ -222,6 +222,8 @@ struct PlanRing: View {
 /// The ring and the percentage beside it, or the words for a problem.
 struct PlanShare: View {
     let left: PlanLeft
+    /// The window it is of (0.31): "24% of the week left" where known.
+    var window: PlanWindow.Kind? = nil
     var ring: CGFloat = 18
     /// The percentage's room, so that a column of them stays straight.
     var column: CGFloat = 36
@@ -232,8 +234,16 @@ struct PlanShare: View {
             HStack(spacing: 7) {
                 PlanRing(left: left, size: ring)
                 // "%24" in Turkish.
-                Text("\(percent)%").monospacedDigit().foregroundStyle(ink.color)
-                    .frame(minWidth: column, alignment: .trailing)
+                Group {
+                    switch window {
+                    case .week?: Text("\(percent)% of the week left")
+                    case .fiveHours?: Text("\(percent)% of 5 hours left")
+                    case .month?: Text("\(percent)% of the month left")
+                    default: Text("\(percent)%")
+                    }
+                }
+                .monospacedDigit().foregroundStyle(ink.color)
+                .frame(minWidth: column, alignment: .trailing)
             }
             .font(.subheadline).lineLimit(1).fixedSize()
         case .words(let words):

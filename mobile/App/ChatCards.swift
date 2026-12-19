@@ -352,7 +352,12 @@ struct ChatApprovalCard: View {
     @ViewBuilder private var titleRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "questionmark.circle.fill").foregroundStyle(Ink.waiting)
-            let title = ChatVisible.text(ChatWords.local(asked["title"]?.string ?? ""))
+            // A folder's trust (0.31), as drawn: who asks, and where.
+            let folder = (asked["what"]?.string ?? "").split(separator: "/").last.map(String.init) ?? ""
+            let title =
+                asked["trust"]?.bool == true && !folder.isEmpty
+                ? String(localized: "\(feed.agentName) asks whether it may work in \(folder).")
+                : ChatVisible.text(ChatWords.local(asked["title"]?.string ?? ""))
             Text(verbatim: title)
                 .chatFont(size: 16, weight: .semibold).fixedSize(horizontal: false, vertical: true)
                 // Who asks, to VoiceOver: "Claude Code asks: Run this command?"

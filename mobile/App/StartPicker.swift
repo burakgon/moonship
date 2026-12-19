@@ -217,7 +217,7 @@ struct StartPicker: View {
             Text(verbatim: out).font(.subheadline).foregroundStyle(Ink.failed).lineLimit(2)
                 .multilineTextAlignment(.trailing)
         } else {
-            PlanShare(left: left)
+            PlanShare(left: left, window: computer.plans[profile.id]?.shown?.kind)
         }
     }
 

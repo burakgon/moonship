@@ -191,7 +191,12 @@ struct MorePage: View {
                 .accessibilityIdentifier("more-projects")
             }
             Section("Computers") {
-                ForEach(fleet.computers) { computer($0) }
+                ForEach(fleet.computers) { host in
+                    computer(host)
+                    if !host.online && host.state != .dialing {
+                        NavigationLink("Why can't I connect?") { WhyNotConnected(host: host) }
+                    }
+                }
                 AddComputer()
             }
             let usage = hosts.flatMap { host in

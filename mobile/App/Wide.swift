@@ -21,14 +21,30 @@ struct WideWorkspace: View {
     private var room: Bool { !book && width - 336 >= min(380, 60 * preferences.type.cellAdvance + 32) }
 
     var body: some View {
-        HStack(spacing: 8) {
+        // The form has the work's whole width on an inner screen: the work
+        // waits under it, kept as it was.
+        let formWhole = fleet.taskDraft.open && !book && width < 1000
+        HStack(spacing: formWhole ? 0 : 8) {
             MainArea(host: host, titleAtLeadingEdge: false, wide: room, panel: $panel)
                 .clipShape(.rect(cornerRadius: 12))
                 .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(Ink.edge.opacity(0.6)) }
+                .frame(maxWidth: formWhole ? 0 : .infinity).opacity(formWhole ? 0 : 1)
+                .accessibilityHidden(formWhole)
             if fleet.taskDraft.open && !book {
                 // A task's form in the third column, as drawn (0.31).
+                // The inner screen of a folding phone gives the form the work's
+                // whole width, in two columns; a larger screen keeps the work beside it.
                 TaskFormSheet()
+                    .frame(width: width < 1000 ? max(320, width - 16) : min(420, max(320, width * 0.4)))
+                    .clipShape(.rect(cornerRadius: 12))
+                    .transition(.move(edge: .trailing))
+            } else if !book, case .newWorkspace(let id, let item)? = fleet.panel,
+                let computer = fleet.computers.first(where: { $0.id == id })
+            {
+                // New Workspace beside the work, as drawn (0.31).
+                NavigationStack { NewWorkspaceSheet(host: computer, workspace: item) }
                     .frame(width: min(420, max(320, width * 0.4)))
+                    .background(theme.raisedSheet, in: .rect(cornerRadius: 12))
                     .clipShape(.rect(cornerRadius: 12))
                     .transition(.move(edge: .trailing))
             } else if panel && room, let terminal = host.selectedTerminal, host.profile.mode == .moonship {

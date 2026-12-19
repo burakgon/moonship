@@ -168,6 +168,7 @@ struct TaskFormSheet: View {
     /// What the chosen conversation has now, for the line under it.
     @State private var talkNow: TaskConversationNow?
     @State private var askedTalk = false
+    @State private var formWidth: CGFloat = 0
 
     enum Told: Equatable {
         case idle
@@ -196,20 +197,46 @@ struct TaskFormSheet: View {
     var body: some View {
         NavigationStack {
             ScrollViewReader { scroll in
-                Form {
-                    top
-                    name
-                    words
-                    computer
-                    place
-                    if !draft.form.inConversation { agent }
-                    when
-                    if !draft.form.inConversation { may }
-                    check
-                    limits
-                    overlap
-                    catchUp
+                Group {
+                    if formWidth >= 620 {
+                        // Two columns where it is wide (0.31, the inner screen):
+                        // what and where at the left, when and its limits at the right.
+                        HStack(alignment: .top, spacing: 0) {
+                            Form {
+                                top
+                                name
+                                words
+                                computer
+                                place
+                                if !draft.form.inConversation { agent }
+                            }
+                            Form {
+                                when
+                                if !draft.form.inConversation { may }
+                                check
+                                limits
+                                overlap
+                                catchUp
+                            }
+                        }
+                    } else {
+                        Form {
+                            top
+                            name
+                            words
+                            computer
+                            place
+                            if !draft.form.inConversation { agent }
+                            when
+                            if !draft.form.inConversation { may }
+                            check
+                            limits
+                            overlap
+                            catchUp
+                        }
+                    }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { formWidth = $0 }
                 .onChange(of: draft.refused) { _, refused in
                     if refused != nil { withAnimation { scroll.scrollTo("refused", anchor: .top) } }
                 }

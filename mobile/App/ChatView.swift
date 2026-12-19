@@ -756,8 +756,18 @@ struct ChatAskLine: View {
     let whole: Bool
     let toggle: () -> Void
 
+    /// A folder trusted says nothing at the chat's head (0.31): only one not
+    /// trusted leaves its line.
+    private var trustedQuietly: Bool {
+        guard item["trust"]?.bool == true, item.state == "answered" else { return false }
+        let named = (item["choices"]?.array ?? []).first { $0["id"]?.string == item["answer"]?["choice"]?.string }
+        return named?["no"]?.bool != true
+    }
+
     var body: some View {
-        if item.state == "answered", item["of"]?.string == "choose" {
+        if trustedQuietly {
+            EmptyView()
+        } else if item.state == "answered", item["of"]?.string == "choose" {
             questions
         } else if item.state == "answered" || item.state == "gone" {
             VStack(alignment: .leading, spacing: 8) {
