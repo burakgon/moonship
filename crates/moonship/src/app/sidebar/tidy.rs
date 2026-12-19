@@ -581,14 +581,6 @@ impl Bar {
         self.sidebar.notices
     }
 
-    /// Where the bell is, for its list to point at.
-    pub fn bell_button(&self) -> Option<Rect> {
-        if self.foot.on {
-            return self.foot.button(super::foot_row::Button::Bell);
-        }
-        self.fixed().into_iter().find(|(_, action)| *action == Action::Bell).map(|(r, _)| r)
-    }
-
     /// The filter's button, for its menu to go under.
     pub fn filter_button(&self) -> Rect {
         self.filter_rect()

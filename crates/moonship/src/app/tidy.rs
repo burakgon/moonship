@@ -247,7 +247,14 @@ impl Floating {
         let width = px(if self.anchor.is_some() { WIDE } else { 540. }).min(w - px(24.)).max(0);
         let full = px(ROW) * lines.len().max(if lines.is_empty() { 2 } else { 1 }) as i32;
         let card = match self.anchor {
-            // Over the button it opened from.
+            // Under the button it opened from, in the list's head (0.30);
+            // over one low in the window.
+            Some(anchor) if anchor.y < above / 2 => {
+                let x = (anchor.x - px(8.)).clamp(px(12.), (w - px(12.) - width).max(px(12.)));
+                let y = anchor.y + anchor.height + px(6.);
+                let height = (px(HEAD) + px(1.) + full).min((above - px(12.) - y).max(px(HEAD + ROW)));
+                Rect { x, y, width, height }
+            }
             Some(anchor) => {
                 let (x, bottom) = ((anchor.x - px(8.)).clamp(px(12.), (w - px(12.) - width).max(px(12.))), above - px(10.));
                 let height = (px(HEAD) + px(1.) + full).min((bottom - px(52.)).max(px(HEAD + ROW)));

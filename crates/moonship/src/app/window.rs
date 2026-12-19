@@ -437,6 +437,7 @@ fn open(
     super::talk::set_widest(settings.chat_width);
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar;
+        bar.named.shown = settings.sidebar_rows;
         bar
     });
     for kind in ["notes", "forms"] {
@@ -1534,7 +1535,14 @@ impl Viewer {
         let here = !self.connection.remote();
         let Some(bar) = &mut self.bar else { return };
         let awake = bar.kept_awake().then_some(here);
-        if bar.tell_foot_end(found, awake) {
+        let mut changed = bar.tell_foot_end(found.clone(), awake);
+        // The Scheduled tasks row's words, as often as the servers are
+        // looked for: this computer's tasks alone are read here (0.30).
+        if found.is_some() || became_key {
+            let words = if here { super::sidebar::named::tasks_words() } else { String::new() };
+            changed |= bar.named.tell(super::sidebar::named::Page::Tasks, words, false);
+        }
+        if changed {
             view.request_frame();
         }
     }
@@ -2552,6 +2560,7 @@ impl Viewer {
         }
         if let Some(bar) = &mut self.bar {
             bar.foot.on = settings.bar;
+            bar.named.shown = settings.sidebar_rows;
         }
         super::talk::set_widest(settings.chat_width);
         let updates = settings.agent_updates != self.settings.agent_updates;
@@ -3655,6 +3664,7 @@ impl Viewer {
             bar.measure(&mut self.glyphs);
             bar.covered.set(self.starting.in_front());
             bar.lit.set(lit);
+            bar.named.open = super::sidebar::named::open_page(self.issues_page.is_some(), self.tasks_page.is_some());
         }
         let page = self.review_area();
         let reads = !self.writing_message();

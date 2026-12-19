@@ -1,0 +1,316 @@
+//! What stands under the list, fixed (0.30): a one-point rule, then the
+//! named rows, Pull requests, Issues and Scheduled tasks, each an icon and
+//! its name with what its number means in words at its right; then the
+//! foot's line, Settings with its gear at the left and the computer in
+//! front at the right. The bell stands in the head. Nothing of the list
+//! is ever drawn under any of them: the list has its box, and ends above
+//! them.
+use super::list::Action;
+use super::*;
+use crate::app::menus::Command;
+
+/// The height of a named row, of the foot's line, and the air between the
+/// rule and what stands above and under it, in points.
+const ROW: f64 = 28.;
+const FOOT: f64 = 36.;
+const AIR: f64 = 6.;
+/// A window lower than this, in points, keeps the list's room: its named
+/// rows give way, as the menu bar and Search still reach their pages.
+const LOWEST: f64 = 480.;
+
+/// A page a named row opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    PullRequests,
+    Issues,
+    Tasks,
+}
+
+impl Page {
+    pub const ALL: [Page; 3] = [Page::PullRequests, Page::Issues, Page::Tasks];
+
+    /// Its word in the settings and in the window's scene.
+    pub fn word(self) -> &'static str {
+        crate::settings::SIDEBAR_ROWS[self as usize]
+    }
+
+    /// What its row says.
+    pub fn name(self) -> &'static str {
+        match self {
+            Page::PullRequests => "Pull requests",
+            Page::Issues => "Issues",
+            Page::Tasks => "Scheduled tasks",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Page::PullRequests => Icon::PullRequest,
+            Page::Issues => Icon::Issue,
+            Page::Tasks => Icon::Clock,
+        }
+    }
+
+    /// The command its row runs: what the menu bar's item of it does.
+    pub fn command(self) -> Command {
+        match self {
+            Page::PullRequests => Command::PullRequests,
+            Page::Issues => Command::Issues,
+            Page::Tasks => Command::ScheduledTasks,
+        }
+    }
+
+    pub(super) fn action(self) -> Action {
+        match self {
+            Page::PullRequests => Action::PullRequests,
+            Page::Issues => Action::Issues,
+            Page::Tasks => Action::Tasks,
+        }
+    }
+
+    pub(crate) fn of(action: &Action) -> Option<Page> {
+        match action {
+            Action::PullRequests => Some(Page::PullRequests),
+            Action::Issues => Some(Page::Issues),
+            Action::Tasks => Some(Page::Tasks),
+            _ => None,
+        }
+    }
+
+    /// Its tooltip: its name, with the key a person gave it.
+    pub fn tip(self) -> String {
+        crate::app::shortcuts::hint(self.name(), self.command())
+    }
+}
+
+/// What the named rows show, as the window tells it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rows {
+    /// Which stand, as the settings say: in `Page::ALL`'s order.
+    pub shown: [bool; 3],
+    /// The page open now: its row is lit.
+    pub open: Option<Page>,
+    /// What each says at its right, in `Page::ALL`'s order, and whether in
+    /// the waiting colour: "1 needs you", "12", "next 18:00". Empty where
+    /// nothing is known.
+    pub words: [(String, bool); 3],
+}
+
+impl Default for Rows {
+    fn default() -> Self {
+        Rows { shown: [true; 3], open: None, words: Default::default() }
+    }
+}
+
+impl Rows {
+    /// Tells what a row says at its right: whether that changes it.
+    pub fn tell(&mut self, page: Page, words: String, waits: bool) -> bool {
+        let said = &mut self.words[page as usize];
+        if *said == (words.clone(), waits) {
+            return false;
+        }
+        *said = (words, waits);
+        true
+    }
+}
+
+/// The page a named row opens that is open now, of those the window
+/// shows: the Issues page, the Scheduled Tasks page.
+pub fn open_page(issues: bool, tasks: bool) -> Option<Page> {
+    if issues {
+        Some(Page::Issues)
+    } else if tasks {
+        Some(Page::Tasks)
+    } else {
+        None
+    }
+}
+
+/// What the Scheduled tasks row says of this computer's tasks: how many
+/// run now, else when the next one runs; nothing where none is on.
+pub fn tasks_words() -> String {
+    let book = crate::tasks::store::read();
+    let running = book.tasks.iter().filter(|task| crate::tasks::run::running(&task.id)).count();
+    if running > 0 {
+        return format!("{running} running");
+    }
+    let Some(next) = book.tasks.iter().filter_map(|task| task.next(&crate::tasks::schedule::Local)).min() else { return String::new() };
+    let now = crate::core::seconds();
+    format!("next {}", crate::plan_stop::clock(now)(u64::try_from(next).unwrap_or(0)))
+}
+
+impl Bar {
+    /// The named rows that stand, in their order.
+    pub(super) fn named_pages(&self) -> Vec<Page> {
+        if (self.size.1 as f64) < LOWEST * self.scale {
+            return Vec::new();
+        }
+        Page::ALL.into_iter().filter(|page| self.named.shown[*page as usize]).collect()
+    }
+
+    /// The foot's line, right over the bar or the window's bottom.
+    pub(super) fn foot_line(&self) -> Rect {
+        let height = self.px(FOOT);
+        Rect { x: self.px(10.), y: self.above() - height, width: self.side() - self.px(20.), height }
+    }
+
+    /// The named rows, each with its page.
+    pub(super) fn named_rows(&self) -> Vec<(Rect, Page)> {
+        let pages = self.named_pages();
+        let foot = self.foot_line();
+        let height = self.px(ROW);
+        let mut y = foot.y - self.px(2.) - height * pages.len() as i32;
+        pages
+            .into_iter()
+            .map(|page| {
+                let r = Rect { y, height, ..foot };
+                y += height;
+                (r, page)
+            })
+            .collect()
+    }
+
+    /// Where the rule stands, a point high, under all that is over it.
+    pub(super) fn rule(&self) -> Rect {
+        let below = self.named_rows().first().map_or(self.foot_line().y, |(r, _)| r.y);
+        let y = below - self.px(AIR / 2.);
+        Rect { x: self.px(10.), y, width: self.side() - self.px(20.), height: self.px(1.).max(1) }
+    }
+
+    /// What stays fixed under the list starts here: the rule with its air.
+    pub(super) fn fixed_top(&self) -> i32 {
+        self.rule().y - self.px(AIR / 2.)
+    }
+
+    /// Settings, with its gear and its word, at the foot's start; the
+    /// computer in front, with a chevron, at its end. The computer's name
+    /// gives way first where the list is narrow.
+    pub(super) fn foot_buttons(&self) -> [Rect; 2] {
+        let foot = self.foot_line();
+        let height = self.px(30.);
+        let y = foot.y + (foot.height - height) / 2;
+        let settings = Rect { x: foot.x, y, width: self.px(36.) + self.wide(Style::Title, "Settings") + self.px(10.), height };
+        let name = self.computer_words();
+        let wanted = self.px(10. + 16. + 8.) + self.wide(Style::Message, &name) + self.px(6. + 12. + 8.);
+        let room = (foot.x + foot.width - (settings.x + settings.width) - self.px(8.)).max(self.px(48.));
+        let width = wanted.min(room);
+        [settings, Rect { x: foot.x + foot.width - width, y, width, height }]
+    }
+
+    /// The name of the computer in front, as its heading says it.
+    pub(super) fn computer_words(&self) -> String {
+        self.list.groups.iter().find(|group| group.name == self.list.active).map_or_else(|| Group::local().title().to_owned(), |group| group.title().to_owned())
+    }
+
+    /// The bell, in the head, before the filter.
+    pub(super) fn bell_rect(&self) -> Rect {
+        let filter = self.filter_rect();
+        let side = self.toggle().width;
+        Rect { x: filter.x - self.px(4.) - side, width: side, ..filter }
+    }
+
+    /// What stays fixed of these, where each is pressed.
+    pub(super) fn named_fixed(&self) -> Vec<(Rect, Action)> {
+        let mut fixed: Vec<(Rect, Action)> = self.named_rows().into_iter().map(|(r, page)| (r, page.action())).collect();
+        let [settings, computer] = self.foot_buttons();
+        fixed.push((settings, Action::Settings));
+        fixed.push((computer, Action::Computers));
+        fixed
+    }
+
+    /// Draws a named row, Settings or the computer in front: whether it
+    /// was one.
+    pub(super) fn named_marks(&self, r: Rect, action: &Action, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) -> bool {
+        let c = &theme.chrome;
+        let lead = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
+        if let Some(page) = Page::of(action) {
+            if self.named.open == Some(page) {
+                p.fill(r, 8., c.focus);
+            } else if over {
+                p.fill(r, 8., c.hover);
+            }
+            let lit = over || self.named.open == Some(page);
+            p.icon(lead, page.icon(), if lit { c.label } else { c.secondary });
+            let x = r.x + p.px(36.);
+            let end = r.x + r.width - p.px(10.);
+            let name = self.wide(Style::Title, page.name());
+            p.text(Rect { x, width: (end - x).min(name + 1), ..r }, page.name(), Style::Title, Align::Start, c.label);
+            // What its number means, where the row has room for it: the
+            // name never gives way to it.
+            let (words, waits) = &self.named.words[page as usize];
+            let from = x + name + p.px(10.);
+            if !words.is_empty() && self.wide(Style::Message, words) <= end - from {
+                let ink = if *waits { theme.status_label("blocked") } else { c.tertiary };
+                p.text(Rect { x: from, width: end - from, ..r }, words, Style::Message, Align::End, ink);
+            }
+            return true;
+        }
+        match action {
+            Action::Settings => {
+                if over {
+                    p.fill(r, 8., c.hover);
+                }
+                p.icon(lead, Icon::Gear, if over { c.label } else { c.secondary });
+                p.text(Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r }, "Settings", Style::Title, Align::Start, c.label);
+                true
+            }
+            Action::Computers => {
+                if over {
+                    p.fill(r, 8., c.hover);
+                }
+                let ink = if over { c.label } else { c.secondary };
+                let chevron = Rect { x: r.x + r.width - p.px(8. + 12.), width: p.px(12.), ..r };
+                p.icon(chevron, Icon::Down, ink);
+                let mark = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
+                let words = Rect { x: mark.x + p.px(24.), width: chevron.x - p.px(6.) - (mark.x + p.px(24.)), ..r };
+                // Narrow, the name goes before the mark does.
+                if words.width >= p.px(24.) {
+                    p.text(words, &self.computer_words(), Style::Message, Align::Start, ink);
+                }
+                p.icon(mark, Icon::Monitor, ink);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The rule over what is fixed, and the line and fade at an end of the
+    /// list where it goes on past its box.
+    pub(super) fn box_marks(&self, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+        let c = &theme.chrome;
+        let (top, bottom) = (self.list_top(), self.list_bottom());
+        let (x, width) = (0, self.side() - self.px(1.));
+        let line = self.px(1.).max(1);
+        let fade = self.px(16.);
+        let [r, g, b] = c.window;
+        // A short fade of the window's colour from the end inward: the
+        // rows go on behind it.
+        let steps = 8;
+        let mut fading = |from: i32, down: bool| {
+            for step in 0..steps {
+                let alpha = (255 * (steps - step) / (steps + 1)) as u8;
+                let y = if down { from + fade * step / steps } else { from - fade * (step + 1) / steps };
+                marks.push(filled(Rect { x, y, width, height: (fade / steps).max(1) }, 0., self.scale, [r, g, b, alpha]));
+            }
+        };
+        let (above, below) = self.list.goes_on();
+        if above {
+            fading(top + line, true);
+        }
+        if below {
+            fading(bottom - line, false);
+        }
+        if above {
+            marks.push(filled(Rect { x: self.px(10.), y: top, width: self.side() - self.px(20.), height: line }, 0., self.scale, c.edge));
+        }
+        if below {
+            marks.push(filled(Rect { x: self.px(10.), y: bottom - line, width: self.side() - self.px(20.), height: line }, 0., self.scale, c.edge));
+        }
+        marks.push(filled(self.rule(), 0., self.scale, c.edge));
+    }
+
+    /// Where the bell stands, for its popover to go under.
+    pub fn bell_button(&self) -> Option<Rect> {
+        self.listed().then(|| self.bell_rect())
+    }
+}

@@ -125,15 +125,8 @@ impl Viewer {
                     bar.let_go();
                 }
             }
-            Action::Issues => {
-                if let Some(command) = crate::app::sidebar::foot_row::issues_command() {
-                    self.handle(view, Event::Command(command as isize));
-                }
-            }
-            Action::Tasks => {
-                if let Some(command) = crate::app::sidebar::foot_row::tasks_command() {
-                    self.handle(view, Event::Command(command as isize));
-                }
+            ref named if let Some(page) = crate::app::sidebar::named::Page::of(named) => {
+                self.handle(view, Event::Command(page.command() as isize));
             }
             Action::Put { rows, how } => self.put_rows(view, rows, how),
             Action::Read { computer, number, read } => {
