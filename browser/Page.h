@@ -75,6 +75,8 @@ typedef NS_ENUM(unsigned, PageNews) {
 // and the most bytes each answer may have where it has a limit.
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, Completion> *calls;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *callLimits;
+// The page closed: what it was asked of is answered, and nothing more is.
+@property(nonatomic) BOOL gone;
 - (void)ensureObserver;
 - (void)perform:(NSString *)action;
 - (void)focus;
@@ -101,6 +103,8 @@ typedef NS_ENUM(unsigned, PageNews) {
 - (void)pickElements;
 - (void)answered:(int)serial result:(NSDictionary *)result error:(NSString *)error;
 - (NSUInteger)limitOf:(int)serial;
+// Answers each call still waiting with `why`, as when the page closes.
+- (void)answerAll:(NSString *)why;
 - (void)forgetElement:(int)number;
 - (void)forgetPictures;
 - (void)loadStarted;

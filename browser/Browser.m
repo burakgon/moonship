@@ -600,6 +600,9 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
   [page.capture revoke];
   detach(page);
   [page cancel:@"The page closed"];
+  // What the window asked of it is answered, and nothing more is asked.
+  page.gone = YES;
+  [page answerAll:@"closed"];
   [pages removeObject:page];
   pageGone(page);
   [page forgetPictures];

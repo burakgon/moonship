@@ -29,6 +29,21 @@ static NSCharacterSet *breaks(void) {
   return set;
 }
 
+// What cannot be seen in a page's text, Unicode's Cc and Cf, but for line
+// breaks and tabs: tag characters, bidi overrides, zero-width ones.
+static NSString *withoutUnseen(NSString *s) {
+  static NSCharacterSet *set;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NSMutableCharacterSet *unseen = NSCharacterSet.controlCharacterSet.mutableCopy;
+    [unseen removeCharactersInString:@"\n\t\r"];
+    set = unseen.copy;
+  });
+  if (!s || [s rangeOfCharacterFromSet:set].location == NSNotFound)
+    return s;
+  return [[s componentsSeparatedByCharactersInSet:set] componentsJoinedByString:@""];
+}
+
 NSString *pageLine(id value, NSUInteger limit) {
   // Cut before it is walked: a page may send megabytes.
   NSString *s = pageText(value, limit * 8 + 64);
@@ -108,7 +123,7 @@ NSMutableDictionary *elementEntry(id value) {
   };
   for (NSString *name in lines)
     entry[name] = pageLine(given[name], [lines[name] unsignedIntegerValue]) ?: @"";
-  entry[@"html"] = pageText(given[@"html"], ElementHTML + 1) ?: @"";
+  entry[@"html"] = withoutUnseen(pageText(given[@"html"], ElementHTML + 1)) ?: @"";
   entry[@"attributes"] = pairs(given[@"attributes"], 24);
   entry[@"styles"] = pairs(given[@"styles"], 32);
   entry[@"rect"] = numbers(given[@"rect"], @[ @"x", @"y", @"width", @"height" ]);

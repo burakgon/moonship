@@ -79,6 +79,14 @@ int main(void) {
           pageNumber(@2.5) == 2.5);
     CHECK([pageLine(@"  a\r\n\tb\u2029c\x01" @"d ", 100) isEqual:@"a b c d"]);
     CHECK([pageText(@"\U0001F44D\U0001F44D", 3) isEqual:@"\U0001F44D"] && !pageText(@{}, 9));
+    // What cannot be seen goes from the HTML: tag characters, bidi
+    // overrides, zero-width ones; its line breaks and tabs stay.
+    NSDictionary *hidden = elementEntry(@{
+      @"html" : @"<p>a\u200Bb\u202Ec\u2066d\U000E0041e\u00ADf\x07" @"\n\tg\r\n</p>",
+      @"role" : @"x\U000E0041y"
+    });
+    CHECK([hidden[@"html"] isEqual:@"<p>abcdef\n\tg\r\n</p>"]);
+    CHECK([hidden[@"role"] isEqual:@"x y"]);
   }
   if (failures)
     fprintf(stderr, "%d failed\n", failures);

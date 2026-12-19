@@ -156,24 +156,27 @@ static NSString *const soundScript =
 // selector, text, HTML and the attributes that are safe to share, its
 // accessible role and name, the styles that matter and are not the
 // defaults, where it lies and the elements around it. It runs in a world of
-// Moonship's own, which the page's own scripts do not reach. Left out:
+// Moonship's own, which the page's own scripts do not reach, and reads the
+// document and window the element is of: a frame's, for one in a frame. Left out:
 // values of fields and text areas, scripts and handlers, every data-
 // attribute of the copy, srcset, poster and formaction, and what looks like
 // a secret: a key of a known shape, a JSON web token, an Authorization
 // line; addresses lose their query, those in styles too.
 static NSString *const elementScript =
-    @"function () { const el = this; const cs = getComputedStyle(el); const r = el.getBoundingClientRect();"
+    @"function () { const el = this; const doc = el.ownerDocument || document, win = doc.defaultView || window;"
+    @"const cs = win.getComputedStyle(el); const r = el.getBoundingClientRect();"
     @"const clip = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };"
     @"const hide = s => String(s || '').replace(/\\b(Authorization\\s*:\\s*)(?:(?:Bearer|Basic|Token)\\s+)?\\S+/gi, '$1[hidden]')"
     @"  .replace(/\\b(eyJ[\\w-]{8,}\\.[\\w-]{8,}\\.[\\w-]{8,}|sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[0-9A-Za-z_-]{20,}|npm_[A-Za-z0-9]{36}|xox[abpr]-[A-Za-z0-9-]{10,})\\b/g, '[hidden]');"
     @"const secret = /(token|secret|passw|api[_-]?key|auth|session|cookie|bearer|csrf)/i;"
-    @"const plain = u => { try { const a = new URL(u, location.href); a.search = ''; a.hash = ''; a.username = ''; a.password = ''; return a.href; } catch (e) { return ''; } };"
+    @"const plain = u => { try { const a = new URL(u, doc.baseURI); a.search = ''; a.hash = ''; a.username = ''; a.password = ''; return a.href; } catch (e) { return ''; } };"
     @"const unquery = s => String(s || '').replace(/url\\(\\s*(['\"]?)([^'\")]*)\\1\\s*\\)/gi, (m, q, u) => 'url(' + q + plain(u) + q + ')');"
     @"const esc = s => CSS.escape(s);"
-    @"const selector = (() => { if (el.id && document.querySelectorAll('#' + esc(el.id)).length === 1) return '#' + esc(el.id);"
+    @"const scope = el.getRootNode && el.getRootNode().querySelectorAll ? el.getRootNode() : doc;"
+    @"const selector = (() => { if (el.id && scope.querySelectorAll('#' + esc(el.id)).length === 1) return '#' + esc(el.id);"
     @"  const parts = []; let n = el;"
-    @"  while (n && n.nodeType === 1 && n !== document.documentElement && parts.length < 7) {"
-    @"    if (n.id && document.querySelectorAll('#' + esc(n.id)).length === 1) { parts.unshift('#' + esc(n.id)); break; }"
+    @"  while (n && n.nodeType === 1 && n !== doc.documentElement && parts.length < 7) {"
+    @"    if (n.id && scope.querySelectorAll('#' + esc(n.id)).length === 1) { parts.unshift('#' + esc(n.id)); break; }"
     @"    let p = n.localName; const cls = [...n.classList].filter(c => c.length < 40 && !/^(is-|has-|active|hover|focus|selected)/.test(c)).slice(0, 2);"
     @"    if (cls.length) p += '.' + cls.map(esc).join('.');"
     @"    const kin = n.parentElement ? [...n.parentElement.children].filter(c => c.localName === n.localName) : [];"
@@ -200,10 +203,18 @@ static NSString *const elementScript =
     @"const role = clip(el.getAttribute('role') || (el.localName === 'input' && ['checkbox', 'radio', 'button', 'submit'].includes(el.type) ? (el.type === 'submit' ? 'button' : el.type) : roles[el.localName] || ''), 60);"
     @"const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';"
     @"const name = clip(hide(el.getAttribute('aria-label') || el.getAttribute('alt') || label || el.getAttribute('title') || el.getAttribute('placeholder') || text), 120);"
-    @"const around = []; for (let n = el.parentElement; n && around.length < 8 && n !== document.documentElement; n = n.parentElement) around.unshift(n.localName + (n.id ? '#' + clip(n.id, 40) : ''));"
+    @"const around = []; for (let n = el.parentElement; n && around.length < 8 && n !== doc.documentElement; n = n.parentElement) around.unshift(n.localName + (n.id ? '#' + clip(n.id, 40) : ''));"
+    // Where it lies in the view of the page on top: the place of each frame
+    // it is in is added, as long as the frame above lets it be read; where
+    // one does not, it has no picture rather than a wrong one.
+    @"let top = win, ox = 0, oy = 0, placed = true;"
+    @"try { for (let w = win; w.parent && w.parent !== w; w = w.parent) { const f = w.frameElement; if (!f) { placed = false; break; }"
+    @"  const fr = f.getBoundingClientRect(), fs = w.parent.getComputedStyle(f);"
+    @"  ox += fr.x + f.clientLeft + (parseFloat(fs.paddingLeft) || 0); oy += fr.y + f.clientTop + (parseFloat(fs.paddingTop) || 0); top = w.parent; } } catch (e) { placed = false; }"
     @"return { tag: el.localName, selector, text, html: clip(hide(copy.outerHTML), 4096), attributes, role, name, styles, path: around.join(' > '),"
-    @"  rect: { x: r.x, y: r.y, width: r.width, height: r.height }, scroll: { x: scrollX, y: scrollY }, viewport: { width: innerWidth, height: innerHeight },"
-    @"  url: plain(location.href), title: clip(hide(document.title), 200) }; }";
+    @"  rect: { x: r.x + ox, y: r.y + oy, width: r.width, height: r.height }, scroll: { x: top.scrollX, y: top.scrollY },"
+    @"  viewport: placed ? { width: top.innerWidth, height: top.innerHeight } : { width: 0, height: 0 },"
+    @"  url: clip(plain(doc.URL), 2048), title: clip(hide(doc.title), 200) }; }";
 
 // Where the pictures of elements go: a folder of this run's own, in this
 // user's temporary folder.
@@ -329,12 +340,23 @@ void forgetDeadElementFolders(void) {
     self.calls = [NSMutableDictionary dictionary];
   if (!self.callLimits)
     self.callLimits = [NSMutableDictionary dictionary];
-  if (!host || !message || !host->send_dev_tools_message(host, message.bytes, message.length)) {
-    done(nil, @"Chromium rejected the command");
+  if (self.gone || !host || !message || !host->send_dev_tools_message(host, message.bytes, message.length)) {
+    done(nil, self.gone ? @"closed" : @"Chromium rejected the command");
     return;
   }
   self.calls[@(serial)] = done;
   self.callLimits[@(serial)] = @(limit);
+  // A renderer that hangs or dies answers nothing: in 15 seconds the call
+  // ends as unanswered, and an answer after that finds no one waiting.
+  __weak Page *weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    [weak answered:serial result:nil error:@"no answer"];
+  });
+}
+- (void)answerAll:(NSString *)why {
+  NSArray<NSNumber *> *waiting = self.calls.allKeys;
+  for (NSNumber *serial in waiting)
+    [self answered:serial.intValue result:nil error:why];
 }
 - (NSUInteger)limitOf:(int)serial {
   NSNumber *limit = self.callLimits[@(serial)];
@@ -357,6 +379,8 @@ void forgetDeadElementFolders(void) {
 // not reach: the frames are tried in turn, the main one first, until one
 // holds the element.
 - (void)keepElement:(NSNumber *)node {
+  if (self.gone)
+    return;
   if (self.elements.count >= 32) {
     browserNotice(self, @"32 elements are pointed at: send them before pointing at more.");
     return;
@@ -379,18 +403,26 @@ void forgetDeadElementFolders(void) {
              if ([children isKindOfClass:NSArray.class] && walk.count < 64)
                [walk addObjectsFromArray:children];
            }
-           [self keepElement:node frames:frames at:0];
+           // A group of its own for each press: one released does not
+           // take the object of another press under way.
+           static unsigned presses;
+           NSString *group = [NSString stringWithFormat:@"moonship-element-%u", ++presses];
+           [self keepElement:node frames:frames at:0 group:group];
          }];
 }
-- (void)keepElement:(NSNumber *)node frames:(NSArray<NSString *> *)frames at:(NSUInteger)at {
+- (void)keepElement:(NSNumber *)node
+             frames:(NSArray<NSString *> *)frames
+                 at:(NSUInteger)at
+              group:(NSString *)group {
+  if (self.gone)
+    return;
   if (at >= frames.count) {
     [self dropElement];
     return;
   }
   void (^next)(void) = ^{
-    [self keepElement:node frames:frames at:at + 1];
+    [self keepElement:node frames:frames at:at + 1 group:group];
   };
-  NSString *group = @"moonship-elements";
   [self ask:@"Page.createIsolatedWorld"
        params:@{@"frameId" : frames[at], @"worldName" : @"Moonship elements"}
         limit:16 * 1024
@@ -426,6 +458,8 @@ void forgetDeadElementFolders(void) {
 // An element pressed but left out: its answer was over its limit, or could
 // not be read. The card says how many.
 - (void)dropElement {
+  if (self.gone)
+    return;
   self.elementsDropped++;
   tellState(self);
   notifyWindow(self.number, PageElements);
@@ -449,6 +483,8 @@ void forgetDeadElementFolders(void) {
        params:@{@"format" : @"png", @"clip" : clip}
         limit:8 * 1024 * 1024
          done:^(NSDictionary *shot, NSString *error) {
+           if (self.gone)
+             return;
            NSString *data = pageText(shot[@"data"], NSUIntegerMax);
            NSData *png = data ? [[NSData alloc] initWithBase64EncodedString:data options:0] : nil;
            if (png.length && png.length <= 4 * 1024 * 1024) {
