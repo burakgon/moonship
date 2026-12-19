@@ -247,10 +247,12 @@ fn a_file_says_in_its_top_line_what_there_is_to_know_and_asks_beside_the_lines_c
     let [_, top, _, _] = rect_of(&scene, &format!("files {id} "));
     let [_, find, _, _] = rect_of(&scene, "file find ");
     assert!(find < top + 64, "Find is in the top line: {scene}");
-    // "…" offers the path, a read again, the folder, as a menu at once.
+    // "…" offers the path, a read again, the folder, as a menu at once;
+    // then the editors this computer has, and what the file does itself.
     app.click("file more");
     let reveal = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
-    assert_eq!(app.menu(), ["Copy Path", "Reload from Disk", reveal]);
+    let menu: Vec<String> = app.menu().into_iter().filter(|t| !t.starts_with("Open in ") && t != "Open In…").collect();
+    assert_eq!(menu, ["Copy Path", "Reload from Disk", reveal, "Who Changed This Line", "Add Note…"]);
     app.choose("Copy Path");
     assert!(app.ask("pasteboard").trim_end().ends_with("/Orbit/Sources/Navigation.swift"));
     // What it did is said in the top line for a few seconds.
