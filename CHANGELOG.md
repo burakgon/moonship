@@ -197,7 +197,7 @@
 ### Your phone
 
 - The iPhone, iPad and Android apps lay themselves out by the width they have: two columns from 700 points wide and 500 high, on a folding phone, a tablet or a large phone on its side.
-- A short screen gives its height to the work. On an iPhone Duo’s cover a terminal shows 17 rows with the keyboard up, where it showed 12.
+- A short screen gives its height to the work. On a folding iPhone’s cover a terminal shows 17 rows with the keyboard up, where it showed 12.
 - There one line holds the tabs, with back and the menu at its two ends. Changes and the switch between chat and terminal stand at the thumb’s end of the side bar.
 - A chat’s field on a short screen is one row, and grows to five lines as you write.
 - The list has no large title, and its rows are denser. Sheets are as tall as what they hold, and in OLED every sheet has one ground with a thin edge.
@@ -241,7 +241,7 @@
 - Rows of the list are not dragged into another order, and a workspace does not nest under the one it was made from.
 - A project’s actions and its profile are not on its page yet. Its variables come from no secret store such as the keychain.
 - A PDF opens page by page on a Mac alone.
-- The phone apps have no browser profiles, Files editor tools, Projects page, Welcome page, shortcuts of your own, Find in Project, dictation of Moonship’s own, ! lines, marking up a picture or the new Settings page.
+- The phone apps have no browser profiles, Files editor tools, Projects page, Welcome page, shortcuts of your own, Find in Project, talking instead of typing through Moonship, ! lines, marking up a picture or the new Settings page.
 
 ## 0.28.0 · 2026-12-19
 
