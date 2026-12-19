@@ -418,11 +418,14 @@ impl ShortcutsPage {
     /// it does or when, or in its keys, as the commands' keys are found.
     fn key_found_by(place: &place_keys::Place, row: &place_keys::Row, words: &[String]) -> bool {
         let text = search::fold(&format!("{} {} {} {}", place.name, place.word.replace('-', " "), row.does, row.when));
-        let keys: Vec<String> = row.keys().iter().map(Chord::words_as_held).collect();
-        words.iter().all(|word| {
-            text.split_whitespace().any(|part| part.starts_with(word.as_str()))
-                || keys.iter().any(|tokens| tokens.split_whitespace().any(|token| token == word) || !word.chars().all(char::is_alphanumeric) && tokens.contains(word.as_str()))
-        })
+        let by_text = words.iter().all(|word| text.split_whitespace().any(|part| part.starts_with(word.as_str())));
+        by_text
+            || row.keys().iter().any(|key| {
+                let (tokens, label) = (key.words_as_held(), key.label_as_held().to_lowercase());
+                let tokens: Vec<&str> = tokens.split_whitespace().collect();
+                let signs = |word: &str| !word.chars().all(char::is_alphanumeric) && label.contains(word);
+                words.iter().flat_map(|word| word.split('+')).filter(|word| !word.is_empty()).all(|word| tokens.contains(&word) || signs(word))
+            })
     }
 
     /// The page's own keys, as the table of each place's keys has them.

@@ -251,7 +251,9 @@ impl Chord {
         } else {
             [(CONTROL, "⌃"), (OPTION, "⌥"), (SHIFT, "⇧"), (COMMAND, "⌘")]
         };
-        held.into_iter().filter(|(flag, _)| self.held & flag != 0).map(|(_, word)| word.to_owned()).chain([self.caps_key()]).collect()
+        // Escape as its key says it: a menu's ⎋ reads as no key there.
+        let key = if self.key == "\u{1b}" { "Esc".to_owned() } else { self.caps_key() };
+        held.into_iter().filter(|(flag, _)| self.held & flag != 0).map(|(_, word)| word.to_owned()).chain([key]).collect()
     }
 
     /// Those as one word: ⌥⌘C, Ctrl+Alt+C.

@@ -233,7 +233,7 @@ pub static PLACES: [Place; 34] = [
             row(&[k("s", COMMAND)], "Puts the draft aside in the project's list").ctrl(),
             row(&[k("v", COMMAND | SHIFT)], "Pastes words as they are, a long paste too").linux(&[k("v", CONTROL | OPTION)]),
             row(&[k("t", OPTION)], "Turns thinking on or off").when("where the agent thinks"),
-            row(&[k("b", CONTROL)], "Puts the command that runs into the background").when("while Claude Code runs one"),
+            row(&[k("b", CONTROL)], "Puts the command that runs into the background").when("while one runs, where the agent can"),
             row(&[k("t", CONTROL)], "Shows the to-dos, or puts them away").when("where the agent keeps them"),
         ],
     },
@@ -446,7 +446,7 @@ pub static PLACES: [Place; 34] = [
         source: Source::Copied("app/pull_request.rs:548"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Opens the pull request").ctrl(),
-            row(&TABS, "Title, description, Draft, Open, and round"),
+            row(&TABS, "From field to field: the title, the description, Draft and Open"),
             row(&[RET], "Goes on to the description").when("in the title"),
             row(&[RET, k(SPACE, 0)], "Presses the chip or the button in focus"),
             row(&[ESC], "Stops the agent writing it, then closes the card"),

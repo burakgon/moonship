@@ -80,8 +80,7 @@ fn find_in_project_and_welcome_do_on_a_key_what_their_rows_on_the_shortcuts_page
     app.ask("commit welcome");
     see(&mut app, "\nkeys-key welcome:0 ");
     assert!(line(&mut app, "keys-key welcome:0 ").contains(&format!(" The step before, or after | {steps} |")), "{}", app.scene());
-    let escape = if linux { "Esc" } else { "⎋" };
-    assert!(line(&mut app, "keys-key welcome:5 ").contains(&format!(" Closes Welcome | {escape} |")), "{}", app.scene());
+    assert!(line(&mut app, "keys-key welcome:5 ").contains(" Closes Welcome | Esc |"), "{}", app.scene());
     key(&mut app, 0x35, 0, "\u{1b}");
     key(&mut app, 0x35, 0, "\u{1b}");
     until(|| !app.scene().contains("\nkeys page "));
