@@ -283,7 +283,6 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Setting {
     Fallback(String),
-    Always { root: String, project: String },
     Carry { from: String, words: String },
 }
 
@@ -682,27 +681,6 @@ impl AgentPicker {
     pub fn fallback_of(&self) -> Option<&str> {
         match &self.setting {
             Some(Setting::Fallback(of)) => Some(of),
-            _ => None,
-        }
-    }
-
-    /// Opens in *choose* for what the project at `root` always starts
-    /// with, under `under`, on the one it has now: its profiles, then "The
-    /// One Used Last".
-    pub fn choose_always(view: View, connection: Connection, offers: Offers, under: Rect, root: &str, project: &str, now: Option<&str>) -> Self {
-        let mut this = Self::new(connection, offers, Use::Choose, under);
-        this.setting = Some(Setting::Always { root: root.to_owned(), project: project.to_owned() });
-        this.at = now.and_then(|id| this.row_of(id)).unwrap_or(Row::Shell);
-        this.opened_on = now.map(str::to_owned);
-        this.ask_profiles(view);
-        this.ask(view);
-        this
-    }
-
-    /// The root of the project whose profile it chooses, where it does.
-    pub fn always_of(&self) -> Option<&str> {
-        match &self.setting {
-            Some(Setting::Always { root, .. }) => Some(root),
             _ => None,
         }
     }
@@ -1234,7 +1212,6 @@ impl AgentPicker {
             Row::Account(at) => self.profile(at).map(|profile| [profile.agent.title(), profile.name.as_str()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ")).unwrap_or_default(),
             Row::Agent(agent) => agent.title().to_owned(),
             Row::Shell if self.fallback_of().is_some() => "None".to_owned(),
-            Row::Shell if self.always_of().is_some() => "The One Used Last".to_owned(),
             Row::Shell if self.opens() => "Terminal".to_owned(),
             Row::Shell => "Terminal only".to_owned(),
             Row::Resume => "Resume a conversation…".to_owned(),
@@ -2377,7 +2354,6 @@ impl AgentPicker {
             // A fallback's none starts nothing; a project's own, the one
             // started last.
             (Row::Shell, _) if self.fallback_of().is_some() => Icon::Close,
-            (Row::Shell, _) if self.always_of().is_some() => Icon::Refresh,
             _ => Icon::Prompt,
         };
         marks::tile_of(p, tile, glyph_of, (fade(face), fade(glyph)));
@@ -2546,11 +2522,7 @@ impl AgentPicker {
             draw_meters(p, theme, Rect { x, width: stop - x, ..foot }, self.connection.reading(&profile.id).as_ref());
         } else if self.at == Row::Shell {
             // A setting's choice of no profile says there what it does.
-            let says = match (self.fallback_of(), self.always_of()) {
-                (Some(_), _) => "No other profile starts in its place.",
-                (_, Some(_)) => "New work starts with the one started last.",
-                _ => "",
-            };
+            let says = if self.fallback_of().is_some() { "No other profile starts in its place." } else { "" };
             p.text(Rect { x, width: stop - x, ..foot }, says, Style::Message, Align::Start, c.secondary);
         }
         if let Some(r) = layout.agents {
@@ -2584,7 +2556,6 @@ impl AgentPicker {
         let mut out = format!("agent-picker {use_} {} {}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" });
         match &self.setting {
             Some(Setting::Fallback(of)) => out += &format!("profiles picker-fallback-of {of}\n"),
-            Some(Setting::Always { root, .. }) => out += &format!("profiles picker-always {root}\n"),
             Some(Setting::Carry { from, .. }) => out += &format!("profiles picker-carry {from}\n"),
             None => {}
         }

@@ -1722,12 +1722,6 @@ impl Bar {
         self.name_in(|kind, entry| matches!(kind, Kind::Entry(..)) && entry.workspace == id)
     }
 
-    /// That of the row a workspace is named on: its own, or, for a
-    /// project's first, the project's heading.
-    pub(super) fn row_or_heading(&self, id: &str) -> Option<Rect> {
-        self.name_in(|kind, entry| matches!(kind, Kind::Entry(..) | Kind::Project(..)) && entry.workspace == id)
-    }
-
     /// And that of an agent's row.
     pub(super) fn agent_name(&self, id: u32) -> Option<Rect> {
         self.name_in(|kind, entry| matches!(kind, Kind::Agent(_, _, at) if entry.agents[at].terminal == id))

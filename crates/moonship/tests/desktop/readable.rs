@@ -94,8 +94,7 @@ fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
     }
     let mut app = App::start(&host, &["app", "--control"]);
     let open = |app: &mut App| {
-        app.ask("settings");
-        app.settings_to_agents();
+        app.ask("settings general");
         see(app, "\nsetting-skill state ");
         app.scene()
     };
@@ -120,9 +119,8 @@ fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
     let scene = open(&mut app);
     assert_eq!(says(&scene, "setting-skill state ").as_deref(), Some("✓ Set up"));
     assert!(scene.lines().any(|line| line.starts_with("setting agents ") && line.ends_with(" Set Up Again…")), "{scene}");
-    // The other row opens the Agents page, as Profiles… did.
-    assert!(scene.lines().any(|line| line.starts_with("setting agent-profiles ") && line.ends_with(" Open Agents")), "{scene}");
-    app.click("setting agent-profiles");
+    // The Agents page is Settings' Agents section (0.30).
+    app.ask("settings agents");
     see(&mut app, "\nagents page ");
 }
 

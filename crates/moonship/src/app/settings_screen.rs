@@ -65,6 +65,13 @@ pub enum Part {
     OpenAs,
     /// Whether this computer looks for newer agents.
     AgentUpdates,
+    /// New Work (0.30): for which projects the rows below are set; what
+    /// new work starts with and where it goes; a project's own taken off.
+    Scope,
+    NewAgent,
+    NewPlace,
+    ResetAgent,
+    ResetPlace,
     /// How wide a chat's column may be.
     ChatWidth,
     /// How much of an agent's work a chat shows.
@@ -182,6 +189,9 @@ enum Row {
     Updates,
     OpenAs,
     AgentUpdates,
+    Scope,
+    NewAgent,
+    NewPlace,
     ChatWidth,
     Steps,
     Return,
@@ -236,6 +246,7 @@ pub enum Section {
     Shortcuts,
     Voice,
     Profiles,
+    NewWork,
     Notifications,
     Projects,
     Git,
@@ -246,13 +257,14 @@ pub enum Section {
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 13] = [
+const SECTIONS: [(Section, Option<&str>); 14] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Notifications, None),
     (Section::Shortcuts, None),
     (Section::Voice, None),
     (Section::Profiles, Some("Agents")),
+    (Section::NewWork, Some("Agents")),
     (Section::Chat, Some("Agents")),
     (Section::Terminal, Some("Agents")),
     (Section::Projects, Some("Code")),
@@ -289,6 +301,7 @@ impl Section {
             Section::Browser => "Browser",
             Section::Git => "Git and Pull Requests",
             Section::Profiles => "Agents",
+            Section::NewWork => "New Work",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
             Section::About => "About",
@@ -307,6 +320,7 @@ impl Section {
             Section::Browser => Icon::Browser,
             Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
+            Section::NewWork => Icon::Plus,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
             Section::About => Icon::Info,
@@ -321,7 +335,7 @@ impl Section {
     /// Its groups, each a title and its rows.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AgentUpdates])],
+            Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
@@ -330,7 +344,8 @@ impl Section {
             Section::Git => &[("Writing", &[Row::Writer]), ("Pull Requests", &[Row::PullWatch])],
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
-            Section::Profiles => &[("Agents", &[Row::Profiles, Row::Skill])],
+            Section::Profiles => &[("Agents", &[Row::Profiles])],
+            Section::NewWork => &[("Settings For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
             Section::Notifications => &[
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2), Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
                 ("Sound", &[Row::Sounds, Row::SoundFile, Row::Volume]),
@@ -407,6 +422,9 @@ impl Row {
             Row::Sounds => "Sounds",
             Row::Awake => "Keep awake while agents work",
             Row::AgentUpdates => "Look for agent updates",
+            Row::Scope => "Settings for",
+            Row::NewAgent => "Starts with",
+            Row::NewPlace => "Goes in",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::ChatWidth => "Chat width",
@@ -455,6 +473,9 @@ impl Row {
             Row::Sounds => "sound sounds bell chime tone notification alert",
             Row::Awake => "awake sleep caffeinate energy battery idle",
             Row::AgentUpdates => "agent updates versions newer claude codex check upgrade",
+            Row::Scope => "project projects all scope default defaults per project",
+            Row::NewAgent => "new work agent profile default start starts with model effort",
+            Row::NewPlace => "new work place folder branch worktree workspace default where goes",
             Row::Updates => "updates update version upgrade download install",
             Row::OpenAs => "chat terminal open as conversation agent",
             Row::ChatWidth => "chat width wide narrow column messages reading line length",
@@ -511,6 +532,9 @@ impl Row {
             Row::Sounds => "A tone for each kind ticked under Sound. Off, nothing sounds.".into(),
             Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
             Row::AgentUpdates => "Asks each agent's own source for a newer version, at most once an hour, and says so in Agents and in the bar.".into(),
+            Row::Scope => "All Projects, or one project: what a project sets comes before what All Projects does.".into(),
+            Row::NewAgent => "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts.".into(),
+            Row::NewPlace => "Where new work happens. Another place can still be chosen as it starts.".into(),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
@@ -585,6 +609,8 @@ impl Row {
             "sounds" => Row::Sounds,
             "awake" => Row::Awake,
             "agent-updates" => Row::AgentUpdates,
+            "new-work-agent" => Row::NewAgent,
+            "new-work-place" => Row::NewPlace,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
             "chat-width" => Row::ChatWidth,
@@ -624,6 +650,9 @@ impl Row {
             Part::Sounds => Row::Sounds,
             Part::Awake => Row::Awake,
             Part::AgentUpdates => Row::AgentUpdates,
+            Part::Scope => Row::Scope,
+            Part::NewAgent | Part::ResetAgent => Row::NewAgent,
+            Part::NewPlace | Part::ResetPlace => Row::NewPlace,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::ChatWidth => Row::ChatWidth,
@@ -842,7 +871,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace
         )
     }
 
@@ -1231,6 +1260,7 @@ impl SettingsScreen {
     pub fn menu(&mut self, part: Part, now: &Now) -> Vec<(String, bool, &'static str, String)> {
         let (settings, chosen) = (now.settings, now.chosen);
         match part {
+            Part::Scope | Part::NewAgent | Part::NewPlace => work().menu(part, settings),
             Part::Light | Part::Dark => {
                 let dark = part == Part::Dark;
                 let held = if dark { chosen.1 } else { chosen.0 };
@@ -1323,6 +1353,10 @@ impl SettingsScreen {
             Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Steps => settings.steps.name().into(),
             Part::Writer => writer_label(&settings.writer),
+            Part::Scope => work().scope_name(),
+            Part::NewAgent => work().agent_words(settings),
+            Part::NewPlace => work().place_words(settings),
+            Part::ResetAgent | Part::ResetPlace => "Reset".into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Show".into(),
             Part::Computers => "Show".into(),
@@ -1547,6 +1581,18 @@ impl SettingsScreen {
                     Row::ChatWidth => controls.push(pop(Part::ChatWidth)),
                     Row::Steps => controls.push(pop(Part::Steps)),
                     Row::Writer => controls.push(pop(Part::Writer)),
+                    Row::Scope => controls.push(pop(Part::Scope)),
+                    // A project's own has its Reset beside it.
+                    Row::NewAgent | Row::NewPlace => {
+                        let (part, reset, own) = if row == Row::NewAgent { (Part::NewAgent, Part::ResetAgent, work().own_agent().is_some()) } else { (Part::NewPlace, Part::ResetPlace, work().own_place().is_some()) };
+                        let chosen = pop(part);
+                        if own {
+                            let w = the::button_wide("Reset", false, scale);
+                            let r = Rect { x: chosen.1.x - px(8.) - w, ..chosen.1 };
+                            controls.push((reset, Rect { width: w, ..r }));
+                        }
+                        controls.push(chosen);
+                    }
                     Row::Command | Row::Folder => {
                         let part = if row == Row::Command { Part::Command } else { Part::Folder };
                         controls.push((part, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL)));
@@ -1689,6 +1735,9 @@ impl SettingsScreen {
                     Row::Browser => vec![Part::Browser],
                     Row::Projects => vec![Part::Projects],
                     Row::Writer => vec![Part::Writer],
+                    Row::Scope => vec![Part::Scope],
+                    Row::NewAgent => vec![Part::ResetAgent, Part::NewAgent],
+                    Row::NewPlace => vec![Part::ResetPlace, Part::NewPlace],
                     Row::PullWatch => vec![Part::PullWatch],
                     Row::Profiles => vec![Part::Profiles],
                     Row::Skill => vec![Part::Agents],
@@ -1825,6 +1874,8 @@ impl SettingsScreen {
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::AgentUpdates => write("agent-updates", if settings.agent_updates { "off" } else { "check" }.into()),
+            Part::ResetAgent => write("project-new-work-agent", "none".into()),
+            Part::ResetPlace => write("project-new-work-place", "none".into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             Part::GoOn => write("go-on-at-reset", if settings.go_on { "off" } else { "on" }.into()),
             Part::Ghostty => write("ghostty-keys", if settings.ghostty_keys { "off" } else { "on" }.into()),
@@ -2376,6 +2427,11 @@ impl SettingsScreen {
                 Part::ChatWidth => "chat-width".to_owned(),
                 Part::Steps => "chat-steps".to_owned(),
                 Part::Writer => "writer".to_owned(),
+                Part::Scope => "new-work-scope".to_owned(),
+                Part::NewAgent => "new-work-agent".to_owned(),
+                Part::NewPlace => "new-work-place".to_owned(),
+                Part::ResetAgent => "reset-agent".to_owned(),
+                Part::ResetPlace => "reset-place".to_owned(),
                 Part::PullWatch => "pull-watch".to_owned(),
                 Part::Agents => "agents".to_owned(),
                 Part::Profiles => "agent-profiles".to_owned(),
@@ -2475,6 +2531,147 @@ impl SettingsScreen {
             let _ = writeln!(out, "field {} {r} {state} {}", part.field_name(), field.value);
         }
         out
+    }
+}
+
+/// What New Work shows and offers (0.30): the projects of the computer in
+/// front, each with what it sets of its own, its profiles, and the project
+/// its rows are set for (none for All Projects). The window tells it as it
+/// draws; the rows read it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Work {
+    /// Each project by its root: its name, the profile it starts with of
+    /// its own (empty for a Terminal only), and whether its work goes to
+    /// its own folder.
+    pub projects: Vec<(String, String, Option<String>, Option<bool>)>,
+    /// Each profile by its id, with its title.
+    pub profiles: Vec<(String, String)>,
+    /// The root of the project the rows are set for.
+    pub scope: Option<String>,
+}
+
+static WORK: std::sync::RwLock<Option<Work>> = std::sync::RwLock::new(None);
+
+/// New Work as the window last told it.
+pub fn work() -> Work {
+    WORK.read().ok().and_then(|work| work.clone()).unwrap_or_default()
+}
+
+/// The window tells what New Work shows; the project chosen stays where
+/// it is still there.
+pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>) {
+    if let Ok(mut held) = WORK.write() {
+        let scope = held.as_ref().and_then(|work| work.scope.clone()).filter(|root| projects.iter().any(|(at, ..)| at == root));
+        *held = Some(Work { projects, profiles, scope });
+    }
+}
+
+/// The rows are set for the project at `root`, or for All Projects.
+pub fn set_scope(root: Option<String>) {
+    if let Ok(mut held) = WORK.write() {
+        held.get_or_insert_with(Work::default).scope = root;
+    }
+}
+
+const FOLLOWS: &str = "Follows All Projects";
+
+impl Work {
+    fn project(&self) -> Option<&(String, String, Option<String>, Option<bool>)> {
+        let root = self.scope.as_ref()?;
+        self.projects.iter().find(|(at, ..)| at == root)
+    }
+
+    pub fn scope_name(&self) -> String {
+        self.project().map_or_else(|| "All Projects".to_owned(), |(_, name, ..)| visible(name))
+    }
+
+    /// The profile the project chosen starts with of its own.
+    pub fn own_agent(&self) -> Option<&str> {
+        self.project().and_then(|(_, _, agent, _)| agent.as_deref())
+    }
+
+    pub fn own_place(&self) -> Option<bool> {
+        self.project().and_then(|(.., place)| *place)
+    }
+
+    fn title(&self, id: &str) -> String {
+        if id.is_empty() || id == "terminal" {
+            return "Terminal Only".into();
+        }
+        self.profiles.iter().find(|(at, _)| at == id).map_or_else(|| visible(id), |(_, title)| visible(title))
+    }
+
+    /// What All Projects start with: the profile set, else the first.
+    fn all_agent(&self, settings: &Settings) -> String {
+        match settings.new_work_agent.as_str() {
+            "" => self.profiles.first().map_or_else(|| "Terminal Only".to_owned(), |(_, title)| format!("{} (the first)", visible(title))),
+            id => self.title(id),
+        }
+    }
+
+    fn all_place(settings: &Settings) -> &'static str {
+        if settings.new_work_place == "folder" { "The Project’s Own Folder" } else { "A Folder of Its Own" }
+    }
+
+    pub fn agent_words(&self, settings: &Settings) -> String {
+        match (&self.scope, self.own_agent()) {
+            (None, _) => self.all_agent(settings),
+            (Some(_), Some(own)) => self.title(own),
+            (Some(_), None) => format!("{FOLLOWS}: {}", self.all_agent(settings)),
+        }
+    }
+
+    pub fn place_words(&self, settings: &Settings) -> String {
+        match (&self.scope, self.own_place()) {
+            (None, _) => Self::all_place(settings).into(),
+            (Some(_), Some(true)) => "The Project’s Own Folder".into(),
+            (Some(_), Some(false)) => "A Folder of Its Own".into(),
+            (Some(_), None) => format!("{FOLLOWS}: {}", Self::all_place(settings)),
+        }
+    }
+
+    /// The choices of a row's menu, each with whether it holds, the name
+    /// it is written under, and its value. A project's are written to its
+    /// computer, under names the window takes.
+    pub fn menu(&self, part: Part, settings: &Settings) -> Vec<(String, bool, &'static str, String)> {
+        match part {
+            Part::Scope => {
+                let mut all = vec![("All Projects".to_owned(), self.scope.is_none(), "new-work-scope", String::new())];
+                all.extend(self.projects.iter().map(|(root, name, ..)| (visible(name), self.scope.as_deref() == Some(root), "new-work-scope", root.clone())));
+                all
+            }
+            Part::NewAgent => {
+                let mut all = Vec::new();
+                let project = self.scope.is_some();
+                let (name, held) = if project { ("project-new-work-agent", self.own_agent().map(str::to_owned)) } else { ("new-work-agent", Some(settings.new_work_agent.clone()).filter(|id| !id.is_empty())) };
+                if project {
+                    all.push((format!("{FOLLOWS}: {}", self.all_agent(settings)), held.is_none(), name, "none".to_owned()));
+                } else if let Some((_, title)) = self.profiles.first() {
+                    all.push((format!("{} (the first)", visible(title)), held.is_none(), name, String::new()));
+                }
+                all.extend(self.profiles.iter().map(|(id, title)| (visible(title), held.as_deref() == Some(id), name, id.clone())));
+                // A Terminal only is All Projects' alone: a project's own is
+                // a profile its computer keeps.
+                if !project {
+                    let terminal = held.as_deref().is_some_and(|id| id.is_empty() || id == "terminal");
+                    all.push(("Terminal Only".to_owned(), terminal, name, "terminal".to_owned()));
+                }
+                all
+            }
+            Part::NewPlace => {
+                let project = self.scope.is_some();
+                let name = if project { "project-new-work-place" } else { "new-work-place" };
+                let held = if project { self.own_place() } else { match settings.new_work_place.as_str() { "folder" => Some(true), "branch" => Some(false), _ => None } };
+                let mut all = Vec::new();
+                if project {
+                    all.push((format!("{FOLLOWS}: {}", Self::all_place(settings)), held.is_none(), name, "none".to_owned()));
+                }
+                all.push(("A Folder of Its Own".to_owned(), held == Some(false) || (!project && held.is_none()), name, "branch".to_owned()));
+                all.push(("The Project’s Own Folder".to_owned(), held == Some(true), name, "folder".to_owned()));
+                all
+            }
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -2695,9 +2892,8 @@ mod tests {
         assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[Agent::Pi]))).0.unwrap().0, "Set up for Claude Code and Codex");
         // Read, it stands left of the button, which says what it does then.
         let settings = Settings::default();
-        // Agents is a page: the row is Search's.
-        let mut card = on(Section::Profiles);
-        card.query = TextField::new("skill".to_owned(), false);
+        // In General › Agents.
+        let mut card = on(Section::General);
         let form = card.form(&now(&settings), (1280, 800), 1.);
         assert!(form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap().state.is_none());
         card.skill = Some(state(&[Agent::Claude], &[]));

@@ -522,8 +522,6 @@ fn a_computer_of_before_profiles_starts_its_agents_as_it_always_did() {
     // The Agents page names it and says why it shows nothing more.
     app.ask("settings");
     app.settings_to_agents();
-    until(|| app.scene().contains("setting agent-profiles "));
-    app.click("setting agent-profiles");
     see(&mut app, "\nagents page ");
     reads(&mut app, "agents-earlier studio ", " | An earlier Moonship: update it to set up agents there");
     assert!(!app.scene().contains("agents-account studio.") && !app.scene().contains("button agents-add studio"), "{}", app.scene());
@@ -631,8 +629,6 @@ fn the_agents_page_lists_each_account_with_its_plan_and_changes_them_on_their_co
     until(|| !app.scene().contains("\nagents page "));
     app.ask("settings");
     app.settings_to_agents();
-    until(|| app.scene().contains("setting agent-profiles "));
-    app.click("setting agent-profiles");
     see(&mut app, "\nagents page ");
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(asked(&host), before);

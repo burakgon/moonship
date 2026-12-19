@@ -15,12 +15,12 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 37] = [
+pub const NAMES: [&str; 39] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
-    "ring-limit", "chat-width",
+    "ring-limit", "chat-width", "new-work-agent", "new-work-place",
 ];
 
 /// How wide a chat's column may be, by the names the settings give it, in
@@ -91,6 +91,12 @@ pub struct Settings {
     /// The profile that writes commit messages and pull requests; none
     /// for the workspace's own agent.
     pub writer: String,
+    /// What new work starts with in a project that says nothing of its
+    /// own (0.30): a profile, `terminal` for a Terminal only, or empty
+    /// for the first agent; and where it goes, `branch` or `folder`, empty
+    /// for a folder of its own.
+    pub new_work_agent: String,
+    pub new_work_place: String,
     /// How wide a chat's column may be, in points, from `CHAT_WIDTHS`.
     pub chat_width: f64,
     /// Whether Return in a chat whose agent works makes the message wait
@@ -129,6 +135,8 @@ impl Default for Settings {
             steps: Steps::Everything,
             pull_watch: true,
             writer: String::new(),
+            new_work_agent: String::new(),
+            new_work_place: String::new(),
             chat_width: 720.,
             return_waits: false,
             keybinds: Vec::new(),
@@ -272,6 +280,19 @@ impl Settings {
                     _ => return Err(format!("pull-watch is on or off, not {value:?}")),
                 };
             }
+            "new-work-agent" => {
+                let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_@".contains(&b));
+                if !fine {
+                    return Err(format!("new-work-agent is the name of a profile, such as claude or codex@work, terminal, or nothing for the first agent; not {value:?}"));
+                }
+                self.new_work_agent = value.into();
+            }
+            "new-work-place" => {
+                if !matches!(value, "" | "branch" | "folder") {
+                    return Err(format!("new-work-place is branch, folder or nothing; not {value:?}"));
+                }
+                self.new_work_place = value.into();
+            }
             "writer" => {
                 let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_@".contains(&b));
                 if !fine {
@@ -341,6 +362,8 @@ impl Settings {
             "chat-steps" => self.steps = now.steps,
             "pull-watch" => self.pull_watch = now.pull_watch,
             "writer" => self.writer.clone_from(&now.writer),
+            "new-work-agent" => self.new_work_agent.clone_from(&now.new_work_agent),
+            "new-work-place" => self.new_work_place.clone_from(&now.new_work_place),
             "chat-width" => self.chat_width = now.chat_width,
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
@@ -378,6 +401,8 @@ impl fmt::Display for Settings {
         writeln!(f, "chat-steps = {}", self.steps.word())?;
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
         if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
+        writeln!(f, "new-work-agent = {}", self.new_work_agent)?;
+        writeln!(f, "new-work-place = {}", self.new_work_place)?;
         writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))?;
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;

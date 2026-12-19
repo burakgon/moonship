@@ -524,7 +524,7 @@ impl Viewer {
         // Settings.
         if let Some(card) = self.computers.as_mut().filter(|card| card.inside.is_some()) {
             if !card.listing() {
-                card.to_list();
+                card.show_list();
                 view.request_frame();
                 return;
             }

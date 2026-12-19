@@ -1817,7 +1817,7 @@ impl App {
     fn scene(&mut self) -> String {
         self.ask("describe").replace("\\n", "\n")
     }
-    /// Shows the section of Settings where the rows of the agents are.
+    /// Shows Settings' Agents section: the Agents page (0.30).
     #[track_caller]
     fn settings_to_agents(&mut self) {
         see(self, "\nsetting card ");

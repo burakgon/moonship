@@ -29,9 +29,6 @@ pub(super) struct Carry {
     refused: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
-/// What the project's menu offers of where its work always goes: the
-/// place used last, a folder of its own, or the project's own folder.
-pub(super) const PLACES: [(&str, &str); 3] = [("none", "Where It Went Last"), ("branch", "A Folder of Its Own"), ("folder", "The Project's Own Folder")];
 
 impl Viewer {
     /// The start of `start.profile` on `connection`, or, where that one's
@@ -187,15 +184,6 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// What the picker of a project's own profile took.
-    pub(super) fn always_chosen(&mut self, view: View, chosen: &crate::app::agent_picker::Chosen) {
-        let root = self.agent_picker.as_ref().and_then(|picker| picker.always_of()).map(str::to_owned);
-        self.close_agent_picker(view);
-        if let Some(root) = root {
-            let connection = self.connection.clone();
-            self.set_always(view, &connection, &root, chosen.profile.as_deref());
-        }
-    }
 
     /// Where it is drawn: as the notice of a Terminal on its way is, over
     /// the bottom of the main area, as wide as its words.

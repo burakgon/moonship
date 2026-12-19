@@ -510,7 +510,7 @@ impl Computers {
 
     /// Back from a form or a phone's code to the list, keeping what was
     /// written for a new computer.
-    pub fn to_list(&mut self) {
+    pub fn show_list(&mut self) {
         if let Face::Form(form) = std::mem::replace(&mut self.face, Face::List)
             && form.written()
         {

@@ -23,7 +23,7 @@ impl Viewer {
         let writes = |profile: &&Profile| crate::projects::writer::writes(profile.agent);
         let named = |name: &str| profiles.iter().filter(writes).find(|profile| profile.id == name);
         let ws = projects.workspaces.iter().find(|ws| ws.id == id)?;
-        let last = projects.last_start.as_ref().and_then(|last| last.profile(&ws.root, profiles)).and_then(named);
+        let last = projects.last_start.as_ref().and_then(|last| last.profile(&ws.root, profiles)).and_then(|id| named(&id));
         let running = ws.terminals.iter().find_map(|&terminal| bar.terminal_facts(terminal).and_then(|facts| Agent::named(facts.app())));
         let own = running.and_then(|agent| last.filter(|profile| profile.agent == agent).or_else(|| profiles.iter().filter(writes).find(|profile| profile.agent == agent)));
         let chosen = Some(self.settings.writer.as_str()).filter(|name| !name.is_empty()).and_then(named);

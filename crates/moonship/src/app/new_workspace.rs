@@ -72,7 +72,7 @@ impl Source {
             folder: ws.folder.clone(),
             branch: ws.branch.clone(),
             git: ws.git,
-            started: last.and_then(|last| last.of_project(&ws.root)).map(str::to_owned),
+            started: last.and_then(|last| last.of_project(&ws.root)),
             in_folder: last.and_then(|last| last.in_folder(&ws.root)),
         }
     }
@@ -368,7 +368,9 @@ impl NewWorkspace {
                     // The one the project was last started with, else the
                     // one the computer was, where they are there still;
                     // else the first.
-                    Some(computer) => source.as_ref().and_then(|source| source.profile(profiles)).or_else(|| computer.computer.clone().filter(known)).or_else(first),
+                    // The project's default, else All Projects' (Settings ›
+                    // New Work), else the first: never the one used last.
+                    Some(_) => source.as_ref().and_then(|source| source.profile(profiles)).or_else(|| crate::app::new_tab::defaults().0.filter(known)).or_else(first),
                     // A computer that tells none of it: the one chosen on
                     // this page last, else the first.
                     None => connection.last_program().filter(known).or_else(first),

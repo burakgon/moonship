@@ -154,6 +154,32 @@ impl Viewer {
     /// Writes a setting to the file, its own line and no other, and applies
     /// what the file says then. Why it could not is said on the card.
     pub(super) fn write_setting(&mut self, view: View, name: &'static str, value: &str) -> Result<(), ()> {
+        // New Work's: which projects its rows are for, and a project's own,
+        // which its computer keeps.
+        match name {
+            "new-work-scope" => {
+                crate::app::settings_screen::set_scope(Some(value.to_owned()).filter(|root| !root.is_empty()));
+                view.request_frame();
+                return Ok(());
+            }
+            "project-new-work-agent" | "project-new-work-place" => {
+                let Some(root) = crate::app::settings_screen::work().scope else { return Ok(()) };
+                let connection = self.connection.clone();
+                if name == "project-new-work-agent" {
+                    let profile = match value {
+                        "none" => None,
+                        "terminal" => Some(""),
+                        id => Some(id),
+                    };
+                    self.set_always(view, &connection, &root, profile);
+                } else {
+                    self.set_always_place(view, &connection, &root, value);
+                }
+                view.request_frame();
+                return Ok(());
+            }
+            _ => {}
+        }
         let written = match settings::path() {
             Some(path) => settings::write_setting(&path, name, value).map_err(|problem| problem.briefly()),
             None => Err("there is no home folder to keep a settings file in".into()),
@@ -287,6 +313,37 @@ impl Viewer {
     /// Opens the page of the section Settings shows in its place, and puts
     /// away one it no longer shows: called before each frame.
     pub(super) fn tend_settings_pages(&mut self, view: View) {
+        // New work's defaults, as Settings holds them, for every start.
+        let agent = self.settings.new_work_agent.clone();
+        let agent = match agent.as_str() {
+            "" => None,
+            "terminal" => Some(String::new()),
+            _ => Some(agent),
+        };
+        let folder = match self.settings.new_work_place.as_str() {
+            "folder" => Some(true),
+            "branch" => Some(false),
+            _ => None,
+        };
+        crate::app::new_tab::set_defaults(agent, folder);
+        // What Settings › New Work shows: this computer's projects, what
+        // each sets of its own, and its profiles.
+        if self.screen.is_some()
+            && let Some(bar) = &self.bar
+        {
+            let last = bar.projects.last_start.as_ref();
+            let mut projects: Vec<(String, String, Option<String>, Option<bool>)> = Vec::new();
+            for ws in bar.projects.mains() {
+                if projects.iter().any(|(root, ..)| *root == ws.root) {
+                    continue;
+                }
+                let own = last.and_then(|last| last.always(&ws.root)).map(str::to_owned);
+                let place = last.and_then(|last| last.always_in_folder(&ws.root));
+                projects.push((ws.root.clone(), bar.called(&ws.root, &ws.project), own, place));
+            }
+            let profiles = bar.projects.profiles.as_deref().unwrap_or_default().iter().filter(|profile| !profile.hidden).map(|profile| (profile.id.clone(), profile.title.clone())).collect();
+            crate::app::settings_screen::tell_work(projects, profiles);
+        }
         let shown = self.settings_page().map(|(section, _)| section);
         let place = self.settings_page().map(|(_, place)| place);
         // Agents: made in its place, kept as its place moves, and put away

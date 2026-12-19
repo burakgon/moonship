@@ -152,28 +152,13 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            Outcome::Always(under, key) => {
-                let Some(root) = page.root().map(str::to_owned) else { return true };
-                let Some(section) = page.sections.get(page.tab) else { return true };
-                let Some(listed) = section.listed(&root) else { return true };
-                let (tab, mut menu) = (page.tab, Menu::new());
-                if key == "profile" {
-                    menu.choose("The One Used Last", listed.always.is_none(), Offer::ProjectAlways(tab, root.clone(), "profile", "none".to_owned()));
-                    menu.rule();
-                    for (id, title) in section.starts.iter().flatten() {
-                        menu.choose(title.clone(), listed.always.as_deref() == Some(id.as_str()), Offer::ProjectAlways(tab, root.clone(), "profile", id.clone()));
-                    }
-                } else {
-                    let holds = match listed.goes {
-                        Some(true) => "folder",
-                        Some(false) => "branch",
-                        None => "none",
-                    };
-                    for (word, title) in super::carry_on::PLACES {
-                        menu.choose(title, holds == word, Offer::ProjectAlways(tab, root.clone(), "place", word.to_owned()));
-                    }
+            // Settings › New Work for this project, in the same Settings.
+            Outcome::NewWork(root) => {
+                crate::app::settings_screen::set_scope(Some(root));
+                if let Some(card) = &mut self.screen {
+                    card.open_section(crate::app::settings_screen::Section::NewWork);
                 }
-                self.offer_at(view, menu, Some(under));
+                view.request_frame();
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::OpenFolder => {
@@ -187,16 +172,6 @@ impl Viewer {
             }
         }
         true
-    }
-
-    /// What a project's new work always starts with, or where it always
-    /// goes, as its page's menu chose it: its computer keeps it.
-    pub(super) fn project_always(&mut self, view: View, section: usize, root: &str, key: &str, value: &str) {
-        let Some(connection) = self.projects_page.as_ref().and_then(|page| page.sections.get(section)).map(|section| section.connection.clone()) else { return };
-        match key {
-            "profile" => self.set_always(view, &connection, root, (value != "none").then_some(value)),
-            _ => self.set_always_place(view, &connection, root, value),
-        }
     }
 
     /// The branch a project's new work starts from, as its menu chose it.

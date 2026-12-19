@@ -49,9 +49,9 @@ pub enum Spot {
     Follow(&'static str),
     /// The branch new work starts from.
     Start,
-    /// Since 0.29: what its new work always starts with, `profile`, or
-    /// where it always goes, `place`, each a menu under it.
-    Always(&'static str),
+    /// Settings › New Work for this project (0.30): what its new work
+    /// starts with and where it goes are set there.
+    NewWork,
     Eye(usize),
     Unset(usize),
     Tick(String),
@@ -136,9 +136,8 @@ pub enum Outcome {
     Close,
     /// The branches new work can start from, in a menu under it.
     Start(Rect),
-    /// What its new work always starts with, or where it always goes, in
-    /// a menu under it: `profile` or `place`.
-    Always(Rect, &'static str),
+    /// Settings › New Work for the project at that root.
+    NewWork(String),
     /// Open Folder… on the computer of the tab in front.
     OpenFolder,
     /// A folder of this computer in Finder, or in the file manager.
@@ -703,19 +702,17 @@ impl ProjectsPage {
         // Its workspaces: first what new work starts with and where it
         // goes, as a start asks them first, where its computer keeps them.
         form.caption("New workspaces");
-        if let Some(starts) = &section.starts {
-            let agent = listed.always.as_deref().and_then(|id| starts.iter().find(|(at, _)| at == id)).map_or("The One Used Last", |(_, title)| title.as_str());
-            let r = form.row("Agent", 240., CONTROL, Some(("The profile new work begins with. Another can still be chosen as it starts.".into(), Ink::Secondary)));
-            form.push(Part::Select(Spot::Always("profile"), agent.to_owned()), r);
-            if listed.git {
-                let goes = match listed.goes {
-                    Some(true) => "The Project's Own Folder",
-                    Some(false) => "A Folder of Its Own",
-                    None => "Where It Went Last",
-                };
-                let r = form.row("Goes in", 240., CONTROL, Some(("Where new work happens. Another place can still be chosen as it starts.".into(), Ink::Secondary)));
-                form.push(Part::Select(Spot::Always("place"), goes.to_owned()), r);
-            }
+        // What new work starts with and where it goes: one place for them,
+        // Settings › New Work, here for this project.
+        if section.starts.is_some() {
+            let own = match (listed.always.is_some(), listed.goes.is_some()) {
+                (false, false) => "It follows All Projects for its agent and where its work goes.",
+                _ => "It has a default of its own for its agent or where its work goes.",
+            };
+            let words = "New Work Defaults…";
+            let w = wide(Style::Entry, words, form.scale) + form.px(24.);
+            let r = form.row("Starts with", f64::from(w) / form.scale, CONTROL, Some((own.into(), Ink::Secondary)));
+            form.push(Part::Button(Spot::NewWork, words.into(), Look::Plain), r);
         }
         let line = if told.workspaces.is_empty() {
             format!("Follows All Projects: {}.", all.workspaces_place())
@@ -1363,7 +1360,7 @@ impl ProjectsPage {
             }
             Spot::Follow(key) => self.follow(key, waker),
             Spot::Start => return Outcome::Start(layout.rect(&Spot::Start).unwrap_or_default()),
-            Spot::Always(key) => return Outcome::Always(layout.rect(&Spot::Always(key)).unwrap_or_default(), key),
+            Spot::NewWork => return self.root().map_or(Outcome::Stay, |root| Outcome::NewWork(root.to_owned())),
             Spot::Eye(at) => self.press_eye(at, waker),
             Spot::Unset(at) => self.unset(at, waker),
             Spot::Tick(id) => {
@@ -2056,7 +2053,7 @@ impl ProjectsPage {
                 }
                 Part::Select(spot, words) => {
                     let what = match spot {
-                        Spot::Always(key) => format!("always-{key}"),
+                        Spot::NewWork => "new-work".to_owned(),
                         _ => "start".to_owned(),
                     };
                     let _ = writeln!(out, "projects-select {what} {r}{}{hidden} | {words}", focused(spot));
