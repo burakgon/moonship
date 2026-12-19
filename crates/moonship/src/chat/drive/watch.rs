@@ -157,7 +157,18 @@ impl Watch {
         self.alone.is_some_and(|since| now >= since + ALONE)
     }
 
-    pub fn wake(&self) -> Instant {
-        self.alone.map_or(self.next, |since| since + ALONE)
+    /// When the follower is to be woken for the Core next: when it is to be
+    /// asked, or once the follower has been alone long enough to end. One
+    /// alone that `waits` with something under way does not end then: it
+    /// is woken as the Core is asked if it `hears` meanwhile, else not for
+    /// the Core at all. A time gone by that nothing takes would wake it at
+    /// once, again and again.
+    pub fn wake(&self, waits: bool, hears: bool) -> Option<Instant> {
+        match self.alone {
+            None => Some(self.next),
+            Some(_) if waits && hears => Some(self.next),
+            Some(_) if waits => None,
+            Some(since) => Some(since + ALONE),
+        }
     }
 }

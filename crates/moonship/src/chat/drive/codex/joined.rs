@@ -1321,7 +1321,7 @@ impl Driver for Joined {
 
     fn wake(&self) -> Option<Instant> {
         let watched = match &self.holder {
-            Holder::Terminal { watch, .. } => Some(watch.wake()),
+            Holder::Terminal { watch, .. } => watch.wake(self.out.under_way(), false),
             // While the server is looked for.
             Holder::Chat(own) => own.finding().then(|| Instant::now() + Duration::from_millis(20)),
         };

@@ -437,6 +437,79 @@ fn words_for_claude_code_stopped_in_its_shell_wait_for_it_and_never_reach_the_sh
     assert_eq!(log(&ms).matches("pasted").count(), pastes + 1);
 }
 
+/// Process `pid` uses less than a tenth of a second of processor time in
+/// the next five seconds.
+fn rests(pid: &str, what: &str) {
+    let before = processor_time(pid);
+    std::thread::sleep(Duration::from_secs(5));
+    let spent = processor_time(pid) - before;
+    assert!(spent < 0.1, "{what}: {spent} s of processor time in 5 s");
+}
+
+/// A message held while Claude Code asks something waits in its follower:
+/// a minute after the follower's client went, it rests still, as 0.28's
+/// did not. Answered, Claude Code gets it.
+#[test]
+fn a_follower_whose_words_wait_for_an_answer_rests_a_minute_after_its_client_went() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    // Its follower hears it asks.
+    std::thread::sleep(Duration::from_secs(1));
+    let pastes = log(&ms).matches("pasted").count();
+    let sent = client.ask(r#"{"do":"send","text":"after your question"}"#);
+    assert!(sent.contains(r#""ok":true"#), "{sent}");
+    std::thread::sleep(Duration::from_secs(1));
+    let follower = followers(&ms.dir).pop().expect("a follower runs");
+    drop(client);
+    std::thread::sleep(Duration::from_secs(61));
+    rests(&follower, "a minute after its client went");
+    assert_eq!(log(&ms).matches("pasted").count(), pastes);
+    say(&ms, &id, "status idle", "told", 2);
+    let end = Instant::now() + Duration::from_secs(10);
+    while log(&ms).matches("pasted").count() == pastes {
+        assert!(Instant::now() < end, "the words never went: {}", log(&ms));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A follower whose words wait for Claude Code, stopped in its shell, rests
+/// meanwhile: with its client there, and a minute after its client went,
+/// when it no longer waits for one. Brought back, Claude Code gets them.
+#[test]
+fn a_follower_whose_words_wait_for_claude_code_rests_with_or_without_its_client() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["bash", "--noprofile", "--norc", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "claude\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "\x1a"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")));
+    let pastes = log(&ms).matches("pasted").count();
+    client.ask(r#"{"do":"send","text":"when you are back"}"#);
+    client.until(|l| l.contains(r#""text":"when you are back""#) && l.contains("is stopped or behind another program"));
+    let follower = followers(&ms.dir).pop().expect("a follower runs");
+    rests(&follower, "with its client");
+    // Its client gone, it waits for no client after a minute, and still
+    // for Claude Code.
+    drop(client);
+    std::thread::sleep(Duration::from_secs(61));
+    rests(&follower, "a minute after its client went");
+    assert_eq!(log(&ms).matches("pasted").count(), pastes);
+    ms.ok(&["write", &id, "fg\r"]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while log(&ms).matches("pasted").count() == pastes {
+        assert!(Instant::now() < end, "the words never went: {}", log(&ms));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 #[test]
 fn pictures_go_with_a_message_into_the_terminal_where_claude_code_marks_each_before_the_words() {
     let ms = agents();

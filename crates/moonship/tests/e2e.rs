@@ -550,8 +550,43 @@ impl Drop for Moonship {
         for pid in pids.iter().filter(|pid| ours(pid)) {
             let _ = Command::new("kill").args(["-9", pid]).status();
         }
+        // A follower of a Terminal's conversation runs on its own, outside
+        // the Keeper: ended too, by its pid, if it runs from this test's
+        // directory.
+        for pid in followers(&self.dir) {
+            let _ = Command::new("kill").args(["-9", &pid]).status();
+        }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
+}
+
+/// The followers (`moonship chat follow`) that run from directory `dir`:
+/// their pids.
+fn followers(dir: &std::path::Path) -> Vec<String> {
+    let Ok(out) = Command::new("ps").args(["-eo", "pid=,command="]).output() else { return Vec::new() };
+    // The directory whole: `ms-1-1` is not `ms-1-10`, a test's that runs
+    // beside it.
+    let dir = format!("{}/", dir.to_string_lossy());
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim_start().split_once(' '))
+        .filter(|(_, command)| command.contains(&dir) && command.contains(" chat follow "))
+        .map(|(pid, _)| pid.to_owned())
+        .collect()
+}
+
+/// The processor time process `pid` has used, in seconds.
+fn processor_time(pid: &str) -> f64 {
+    // Linux tells it in clock ticks, a hundredth of a second each.
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        let fields: Vec<&str> = stat.rsplit_once(") ").map_or(Vec::new(), |(_, rest)| rest.split_whitespace().collect());
+        let ticks = |at: usize| fields.get(at).and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.);
+        return (ticks(11) + ticks(12)) / 100.;
+    }
+    // Elsewhere ps tells it as minutes and seconds.
+    let out = Command::new("ps").args(["-o", "time=", "-p", pid]).output().unwrap();
+    let time = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    time.split(':').fold(0., |total, part| total * 60. + part.parse::<f64>().unwrap_or(0.))
 }
 
 #[test]

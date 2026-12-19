@@ -812,7 +812,7 @@ impl Driver for Follow {
             return Some(Instant::now());
         }
         let typing = self.out.front().map(|o| o.at).or(self.drawn);
-        [Some(self.watch.wake()), typing].into_iter().flatten().min()
+        [self.watch.wake(!self.out.is_empty(), true), typing].into_iter().flatten().min()
     }
 
     fn tick(&mut self, now: Instant) {
