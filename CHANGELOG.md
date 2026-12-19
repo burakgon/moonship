@@ -106,7 +106,7 @@
 
 ### A new look
 
-- Settings is a page, ⌘, or the gear at the list’s foot, with its sections at the left under Agents, Code and Devices, and opens at the section you left. Search settings finds a setting by its name, by what it does or by the words you would use: “sleep” finds Keep awake while agents work.
+- Settings is a page, ⌘, or its button at the list’s foot, with its sections at the left under Agents, Code and Devices, and opens at the section you left. Search settings finds a setting by its name, by what it does or by the words you would use: “sleep” finds Keep awake while agents work.
 - Every page stands in one frame, with Esc to close it: Agents, Projects, Welcome, Keyboard Shortcuts, Find in Project, Search, a pull request, Scheduled Tasks, Issues and What’s New, with the window’s own fields, buttons, switches and menus. A page with nothing to show says so in one sentence, with at most one button, and only a failure is red.
 - Every menu in the window is Moonship’s own, alike on a Mac and on Linux, with icons on every row or on none. A right click on a link in a Terminal offers Open Link and Copy Link. Undo, Copied and their kin come in one toast at the bottom right, which stays while the pointer is on it.
 - Dark is a neutral grey. The blue-grey dark of before is Slate, in When dark, and OLED stays true black; theme = dark in your settings file takes the new Dark. Chat width, in Chat, makes a chat Narrow, Medium, Wide or Full width, and a chat in a narrow pane folds its model and access into +, as on the phones.
