@@ -5,26 +5,34 @@
 use super::{Route, address::Protocol, cleanup, cloning, making, settings};
 use std::os::unix::net::UnixStream;
 
-/// The words this part answers, as the first of a request.
-const WORDS: [&str; 15] = [
-    "settings", "value", "about", "cleanup", "cleanup-auto", "clone", "clones", "clone-stop", "clone-dismiss", "repositories", "new", "publish", "find", "relocate", "remove",
-];
-
-/// Whether `args` are of this part, so that a Bridge waits as long as each takes.
+/// Whether `args` are of this part: each word in the very shapes this part
+/// answers, and no other, so that a word of another part, or a shape of one
+/// of these it adds later, is never taken for this part's.
 pub(super) fn ours(args: &[&str]) -> bool {
-    args.first().is_some_and(|word| WORDS.contains(word))
+    matches!(
+        args,
+        ["settings", _, ..]
+            | ["value", _, _]
+            | ["about" | "cleanup" | "clone-stop" | "clone-dismiss" | "locate" | "remove", _]
+            | ["cleanup-auto" | "clones" | "repositories"]
+            | ["clone" | "new", _, _, ..]
+            | ["publish", _, _] | ["publish", _, _, _]
+            | ["relocate", _, _] | ["relocate", _, _, "--anyway"]
+    )
 }
 
 /// The time another computer has to answer: cloning only begins there,
 /// but the cleanup reads every workspace, and GitHub can be slow.
 pub(super) fn seconds(args: &[&str]) -> Option<u64> {
-    match args.first().copied()? {
-        "cleanup" | "cleanup-auto" => Some(150),
-        "about" | "new" | "publish" | "repositories" | "relocate" | "find" => Some(75),
-        "clone" | "clone-stop" => Some(30),
-        word if WORDS.contains(&word) => Some(15),
-        _ => None,
+    if !ours(args) {
+        return None;
     }
+    Some(match args[0] {
+        "cleanup" | "cleanup-auto" => 150,
+        "about" | "new" | "publish" | "repositories" | "relocate" | "locate" => 75,
+        "clone" | "clone-stop" => 30,
+        _ => 15,
+    })
 }
 
 /// Only a person changes a project's settings, variables or place: never a
@@ -80,7 +88,7 @@ pub(super) fn answer(stream: &mut UnixStream, route: Route, args: &[&str]) -> Op
         ["repositories"] => cloning::repositories(),
         ["new", name, parent, options @ ..] => new(stream, name, parent, options),
         ["publish", folder, visibility, name @ ..] if name.len() <= 1 => root(folder).and_then(|root| making::publish(&root, visibility, name.first().copied())),
-        ["find", folder] => root(folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
+        ["locate", folder] => root(folder).and_then(|root| Ok(format!(r#"{{"version":1,{}}}"#, making::find(stream, &root, &settings::load())?.json()))),
         ["relocate", folder, to, anyway @ ..] if matches!(anyway, [] | ["--anyway"]) => making::relocate(stream, folder.trim_end_matches('/'), to.trim_end_matches('/'), !anyway.is_empty()),
         ["remove", folder] => root(folder).and_then(|root| making::remove(stream, &root)),
         _ => Err(USAGE.into()),
@@ -114,4 +122,4 @@ fn new(stream: &mut UnixStream, name: &str, parent: &str, options: &[&str]) -> R
     making::new(stream, name, parent, ignore, github)
 }
 
-const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, find, relocate or remove as projects help says.";
+const USAGE: &str = "Use projects settings, value, about, cleanup, clone, clones, clone-stop, clone-dismiss, repositories, new, publish, locate, relocate or remove as projects help says.";

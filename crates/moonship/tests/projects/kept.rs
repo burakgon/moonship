@@ -75,7 +75,7 @@ fn a_project_found_again_never_takes_the_place_of_another() {
     // repository it was cloned from has another origin.
     std::fs::create_dir_all(host.0.join("a/b/c/d")).unwrap();
     std::fs::rename(&app, host.0.join("a/b/c/d/app")).unwrap();
-    let found = host.ok(&["projects", "find", root]);
+    let found = host.ok(&["projects", "locate", root]);
     assert!(found.contains(r#""found":null"#), "{found}");
     let said = host.fails(&["projects", "relocate", root, other.to_str().unwrap()]);
     assert!(said.contains("another project") || said.contains("a project in Moonship already"), "{said}");
@@ -85,7 +85,7 @@ fn a_project_found_again_never_takes_the_place_of_another() {
     // Moved within reach: that folder, and only it.
     std::fs::create_dir(host.0.join("Developer")).unwrap();
     std::fs::rename(host.0.join("a/b/c/d/app"), host.0.join("Developer/app")).unwrap();
-    let found = host.ok(&["projects", "find", root]);
+    let found = host.ok(&["projects", "locate", root]);
     assert!(found.contains(&format!(r#""found":"{}""#, host.0.join("Developer/app").display())), "{found}");
 }
 

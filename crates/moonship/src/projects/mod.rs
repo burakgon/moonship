@@ -114,9 +114,10 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   cleanup-auto                          delete the merged ones that hold nothing, have
                                         no Terminal open and were left alone a day,
                                         where a rule says so
-  find FOLDER | relocate FOLDER NEW [--anyway]
-                                        find a project's moved folder, or use NEW;
-                                        one that may be another repository asks first
+  locate FOLDER | relocate FOLDER NEW [--anyway]
+                                        where a project's folder moved to, or use
+                                        NEW; one that may be another repository
+                                        asks first
   remove FOLDER                         take a project out of Moonship; its files stay
 
 Commands return JSON. Use workspace IDs from list on the same computer.
@@ -155,7 +156,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let absolute;
     let args = match args {
         // A folder named from here, as `add` takes it.
-        [word @ ("setup" | "settings" | "value" | "about" | "cleanup" | "publish" | "find" | "remove" | "relocate"), folder, rest @ ..]
+        [word @ ("setup" | "settings" | "value" | "about" | "cleanup" | "publish" | "locate" | "remove" | "relocate"), folder, rest @ ..]
             if !remote && !folder.starts_with('/') && *folder != "all" =>
         {
             let cwd = std::env::current_dir().map_err(|_| "Cannot find the current folder.")?;
@@ -335,7 +336,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         }.into());
     }
     let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _])
-        || matches!(args, ["settings" | "about" | "cleanup" | "find", _] | ["clones" | "repositories"] | ["value", _, _]);
+        || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,

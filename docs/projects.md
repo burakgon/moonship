@@ -248,7 +248,7 @@ moonship projects repositories
 moonship projects new "Weather Station" '~/Developer' --ignore node --github private
 moonship projects publish FOLDER private|public [NAME]
 moonship projects cleanup FOLDER|all
-moonship projects find FOLDER
+moonship projects locate FOLDER
 moonship projects relocate FOLDER NEW [--anyway]
 moonship projects remove FOLDER
 ```
@@ -386,7 +386,7 @@ moonship projects remove FOLDER
   projects whose rule says so, and nothing else. A workspace counts as
   merged only by commits of its own, after where Moonship noted its branch
   began: one made before 0.29 never does.
-- `find` looks for a moved project's folder around where it was, in the
+- `locate` looks for a moved project's folder around where it was, in the
   folder for projects and in the home folder: only one with the same first
   commit and the same origin (without an origin, the same branch tips, or
   Git's own folder that moved with it), never one that is a project or
