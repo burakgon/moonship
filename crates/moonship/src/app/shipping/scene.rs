@@ -600,7 +600,8 @@ fn undone(d: &mut Draft<'_>, area: Rect, y: i32, undo: &super::Undo) -> i32 {
 /// What was kept in Git's stash when the person switched away from this
 /// branch, as GitHub Desktop shows its stashed changes on coming back.
 fn restorable(d: &mut Draft<'_>, area: Rect, y: i32, branch: &str, to: &str) -> i32 {
-    let said = format!("Changes were kept when you switched to {}.", visible(to));
+    // The line under it says where they went: this one stays short.
+    let said = "Your changes were kept when you left.".to_owned();
     let kept = format!("They are in Git’s stash as “Kept on {} when switching to {}”.", visible(branch), visible(to));
     offer(d, area, y, (&said, "kept-changes"), (Action::Restore, "Restore", "restore"), &kept)
 }
