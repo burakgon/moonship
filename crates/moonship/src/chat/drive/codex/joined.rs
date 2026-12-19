@@ -631,7 +631,10 @@ impl Joined {
     }
 
     fn note(&mut self, id: &str, tone: &str, text: &str) {
-        self.set(J::obj().with("id", format!("note-{id}")).with("kind", "note").with("tone", tone).with("text", text));
+        let note = J::obj().with("id", format!("note-{id}")).with("kind", "note").with("tone", tone).with("text", text);
+        // One in the secondary ink, as a plan used up, stands in sight after
+        // its turn rather than in its fold, which keeps only what failed.
+        self.set(if tone == "plain" { note.with("turn", J::Null) } else { note });
     }
 
     fn set(&mut self, item: J) {
