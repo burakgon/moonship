@@ -42,6 +42,18 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// Opens the page on an issue: of the project in front, or of the one
+    /// on the repository named.
+    pub(super) fn open_issue(&mut self, view: View, repo: String, number: u64) {
+        if self.issues_page.is_none() {
+            self.open_issues_page(view, None);
+        }
+        if let Some(page) = &mut self.issues_page {
+            page.show(&view.waker(), repo, number);
+        }
+        view.request_frame();
+    }
+
     /// "Make an Issue of This…" of a message or a note: the form of a new
     /// issue with its words. For the parts that own those to call.
     #[allow(dead_code)]

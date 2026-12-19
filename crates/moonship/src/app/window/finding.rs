@@ -147,6 +147,7 @@ impl Viewer {
                 }
             }
             Goal::Resume(route, conversation, chat) => self.resume_conversation(view, route, conversation, chat),
+            Goal::Issue(repo, number) => self.open_issue(view, repo, number),
             Goal::Command(command) => {
                 self.return_to_document(view);
                 self.handle(view, Event::Command(command as isize));

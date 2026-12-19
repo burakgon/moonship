@@ -151,6 +151,10 @@ pub struct IssuesPage {
     asked_at: Option<Instant>,
     searched: String,
     chosen: Option<u64>,
+    /// An issue asked for by its repository's address, while the projects
+    /// are looked through for it, and how many were.
+    want: Option<(String, u64)>,
+    tried: usize,
     /// The issue read, as its computer told it, or why it could not be.
     shown: Option<(u64, Result<J, String>)>,
     comment: Editor,
@@ -300,6 +304,8 @@ impl IssuesPage {
             asked_at: None,
             searched: String::new(),
             chosen: None,
+            want: None,
+            tried: 0,
             shown: None,
             comment: Editor::chat(String::new()),
             new: None,
@@ -398,7 +404,17 @@ impl IssuesPage {
                         self.labels = told.arr("labels").to_vec();
                         self.milestones = told.arr("milestones").iter().filter_map(J::as_str).map(str::to_owned).collect();
                         self.listing = Listing::Ready;
-                        if self.new.is_none() && self.chosen.is_none_or(|n| !self.issues.iter().any(|i| i.num("number") == Some(n as f64))) {
+                        if let Some((repo, n)) = self.want.clone() {
+                            if repo.is_empty() || repo.eq_ignore_ascii_case(&self.repo) {
+                                self.want = None;
+                                self.chosen = Some(n);
+                                self.read(&waker, n);
+                            } else {
+                                self.next_project(&waker);
+                            }
+                            continue;
+                        }
+                        if self.new.is_none() && self.chosen.is_none() {
                             self.chosen = self.issues.first().and_then(|i| i.num("number")).map(|n| n as u64);
                             if let Some(n) = self.chosen {
                                 self.read(&waker, n);
@@ -407,7 +423,10 @@ impl IssuesPage {
                     }
                     None => self.listing = Listing::Failed("Its answer could not be read.".into()),
                 },
-                Answer::Listed(_, Err(why)) => self.listing = Listing::Failed(why),
+                Answer::Listed(_, Err(why)) => match self.want.clone() {
+                    Some((repo, _)) if !repo.is_empty() => self.next_project(&waker),
+                    _ => self.listing = Listing::Failed(why),
+                },
                 Answer::Viewed(n, result) if Some(n) == self.chosen => {
                     let read = result.and_then(|text| J::parse(&text).ok_or_else(|| "Its answer could not be read.".to_owned()));
                     if let Ok(told) = &read {
@@ -475,6 +494,42 @@ impl IssuesPage {
         if self.asked_at.is_some_and(|at| at.elapsed() >= AGAIN) && self.focus != Some(Spot::Search) {
             self.ask(&waker);
         }
+    }
+
+    /// Shows an issue asked for from elsewhere: of the project in front, or
+    /// of the project on the repository its address named.
+    pub fn show(&mut self, waker: &Waker, repo: String, number: u64) {
+        self.new = None;
+        self.tried = 0;
+        if repo.is_empty() || repo.eq_ignore_ascii_case(&self.repo) {
+            self.want = None;
+            self.chosen = Some(number);
+            self.read(waker, number);
+        } else {
+            self.want = Some((repo, number));
+            // The project in front was looked at already.
+            if self.listing != Listing::Asking {
+                self.next_project(waker);
+            }
+        }
+    }
+
+    /// Asks the next project's list while an issue's repository is looked
+    /// for, the one asked last counted; says so where none is on it.
+    fn next_project(&mut self, waker: &Waker) {
+        let Some((wanted, _)) = self.want.clone() else { return };
+        self.tried += 1;
+        self.chosen = None;
+        self.shown = None;
+        self.issues.clear();
+        if self.tried >= self.projects.len() {
+            self.want = None;
+            self.listing = Listing::Failed(format!("No project open on {} is on {wanted}: open a folder of it first.", self.computer));
+            return;
+        }
+        self.project = (self.project + 1) % self.projects.len();
+        self.listing = Listing::Asking;
+        self.ask(waker);
     }
 
     fn want(&mut self, waker: &Waker, url: String) {
