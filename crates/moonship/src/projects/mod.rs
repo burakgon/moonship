@@ -53,7 +53,7 @@ fn shipping_verb(verb: &str) -> bool {
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
 /// Since 0.29: what a repository's own Git programs may run is allowed, and
 /// stopped, in the Moonship window alone.
-pub(crate) const WINDOW_ONLY: &str = "Only the Moonship window allows a repository’s own Git programs, or stops allowing them: Allow for This Repository, or Stop Allowing, in the Changes panel of its project.";
+pub(crate) const WINDOW_ONLY: &str = "Only the Moonship window allows a repository’s own Git hooks, or asks again before running them: Allow for This Repository, or Ask Again Before Running Them, in the Changes panel of its project.";
 /// The last word of an Allow, or of its Stop, that another computer's
 /// window sends through its Bridge once its own Core knew it as the App.
 const FROM_THE_WINDOW: &str = "from-the-window";

@@ -767,8 +767,8 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
     // What the repository's own settings run, a person allowed: they can
     // take it back here.
     if state.programs_allowed {
-        let kept = "Moonship runs this repository’s own Git programs as Git does.";
-        y = offer(d, area, y, ("Allowed for this repository.", "programs-allowed"), (Action::Disallow, "Stop Allowing", "stop-allowing"), kept);
+        let kept = "Moonship runs this repository’s own Git hooks as Git does.";
+        y = offer(d, area, y, ("Allowed for this repository.", "programs-allowed"), (Action::Disallow, "Ask Again Before Running Them", "stop-allowing"), kept);
     }
     y
 }

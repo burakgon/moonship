@@ -291,7 +291,7 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         }
         ("forget-programs", []) => {
             ship::disallow(folder)?;
-            Ok(message("Stopped allowing: Moonship runs none of this repository’s own Git programs until you allow them again.".into()))
+            Ok(message("Moonship asks again before it runs this repository’s own Git hooks: allow them again to run them.".into()))
         }
         ("refused", []) => {
             let said = ship::refused(folder);

@@ -252,7 +252,7 @@ impl Viewer {
                 Ok(()) => self.forget_documents(&route, &folder),
                 Err(reason) if self.connection.same(&route) && !self.tool_in_front() => {
                     let words = Words { card: "delete card", cancel: "cancel", accept: "confirm" };
-                    let question = Question::new(words, format!("“{name}” is still there"), vec![(Tone::Busy, reason)], "Look Again");
+                    let question = Question::new(words, format!("“{name}” is still there"), vec![(Tone::Busy, reason)], "Refresh");
                     let deletion = Deletion { connection: route, id, name, folder, key: None, older: false, looking: None };
                     self.ask(view, Matter::Delete(deletion), question);
                 }

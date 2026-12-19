@@ -240,8 +240,8 @@ Only the Moonship window allows them and stops allowing them, through
 `allow-programs WORKSPACE HASH` and `forget-programs WORKSPACE`, which the
 Core takes from the App's own connection alone; from the command line, or
 a program, they answer "Only the Moonship window allows a repository’s own
-Git programs, or stops allowing them: Allow for This Repository, or Stop
-Allowing, in the Changes panel of its project." A window that shows
+Git hooks, or asks again before running them: Allow for This Repository, or
+Ask Again Before Running Them, in the Changes panel of its project." A window that shows
 another computer's project sends them through that computer's Bridge once
 its own Core knew it as the App. Reads of the panel run meanwhile with each
 such setting turned off and hooks off, through Git's environment. While a

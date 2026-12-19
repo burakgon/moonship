@@ -1281,7 +1281,7 @@ impl TasksPage {
         } else {
             pair("Agent", profile_words(section, task), Ink::Label, &mut y, &mut l.parts);
             let may = task.str("may").and_then(May::named).unwrap_or(May::Ask);
-            pair("Unattended", format!("{}: {}", may.title(), may.about()), Ink::Label, &mut y, &mut l.parts);
+            pair("Permission", format!("{}: {}", may.title(), may.about()), Ink::Label, &mut y, &mut l.parts);
             if let Some(why) = task.str("barred") {
                 pair("", format!("{why} Its runs fail until then."), Ink::Blocked, &mut y, &mut l.parts);
             }
@@ -1293,14 +1293,14 @@ impl TasksPage {
             pair("", SETTINGS_APPLY.into(), Ink::Secondary, &mut y, &mut l.parts);
         }
         if let Some(check) = task.str("check").filter(|c| !c.is_empty()) {
-            pair("Check First", format!("Runs only where this ends with 0: {check}"), Ink::Label, &mut y, &mut l.parts);
+            pair("Runs Only If This Command Succeeds", check.to_owned(), Ink::Label, &mut y, &mut l.parts);
         }
         let limit = limit_words(task.num("limit").map_or(30, |n| n as u32));
         let overlap = task.str("overlap").and_then(Overlap::named).unwrap_or(Overlap::Skip);
         let limit = if limit == "No Limit" { "No time limit".to_owned() } else { format!("Stopped after {}", limit.to_lowercase()) };
         pair("Limits", format!("{limit}; if the last run still goes: {}", overlap.title().to_lowercase()), Ink::Label, &mut y, &mut l.parts);
         let sleep = if task.flag("catchUp") { "A time missed while asleep runs once at wake" } else { "A time missed while asleep is noted, not run" };
-        pair("After Sleep", sleep.to_owned(), Ink::Label, &mut y, &mut l.parts);
+        pair("Missed While Asleep", sleep.to_owned(), Ink::Label, &mut y, &mut l.parts);
         if let Some(by) = task.str("by").filter(|b| !b.is_empty() && task.flag("on")) {
             pair("Made By", format!("{}: its agent asks first at most", capital(&crate::tasks::made_by(by))), Ink::Secondary, &mut y, &mut l.parts);
         }
@@ -1534,7 +1534,7 @@ impl TasksPage {
         y += p(14.);
         // In a conversation it runs with what that conversation has.
         if form.new_workspace {
-            caption("What the Agent May Do Unattended", "Its agent starts in it before it reads a word. Where its agent offers less, it runs with less, never more.", &mut y, &mut l.parts);
+            caption("Permission", "Its agent starts in it before it reads a word. Where its agent offers less, it runs with less, never more.", &mut y, &mut l.parts);
             // From the least it may do to the most.
             for may in [May::Plan, May::Ask, May::Edits, May::Auto, May::Full] {
                 let h = p(48.);
@@ -1558,7 +1558,7 @@ impl TasksPage {
             }
             y += p(14.);
         }
-        caption("Check First", "A command run in the project's folder before each scheduled run, for at most a minute. The run goes only where it ends with 0; Run Now skips it.", &mut y, &mut l.parts);
+        caption("Runs Only If This Command Succeeds", "A command run in the project's folder before each scheduled run, for at most a minute: the run goes only if it succeeds. Run Now skips it.", &mut y, &mut l.parts);
         l.parts.push((Part::Field(F::Check, "None: every run goes"), Rect { x, y, width: room, height: control }));
         y += control + p(18.);
         caption("Time Limit", "Its turn is stopped once it worked this long; time it waits for your answer does not count.", &mut y, &mut l.parts);
@@ -1567,7 +1567,7 @@ impl TasksPage {
         caption("If the Last Run Still Goes", form.overlap.about(), &mut y, &mut l.parts);
         l.parts.push((Part::Select(S::Overlap, form.overlap.title().into()), Rect { x, y, width: room.min(p(260.)), height: control }));
         y += control + p(14.);
-        l.parts.push((Part::Check(Spot::CatchUp, form.catch_up, "Catch Up After Sleep".into()), Rect { x, y, width: room, height: p(44.) }));
+        l.parts.push((Part::Check(Spot::CatchUp, form.catch_up, "Run a Time Missed While Asleep Once at Wake".into()), Rect { x, y, width: room, height: p(44.) }));
         y += p(52.);
         if let Some(why) = form.refused.as_ref().filter(|_| form.editing.is_none()) {
             for said in lines_of(why, Style::Message, room, 3, scale) {

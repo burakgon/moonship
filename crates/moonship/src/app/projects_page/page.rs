@@ -733,7 +733,7 @@ impl ProjectsPage {
             form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: card::saved_wide(form.scale), height: r.height });
         }
         // What comes along.
-        form.caption("Brought along");
+        form.caption("Copied into new workspaces");
         self.along_parts(form, &told, &about);
         // Its variables.
         form.caption("Variables");
@@ -741,14 +741,14 @@ impl ProjectsPage {
         // What its repository's own Git settings run, where a person
         // allowed it: each setting whole, and the way to stop.
         if let Some(allowed) = section.programs.get(root).filter(|allowed| !allowed.is_empty()) {
-            form.caption("Git programs");
+            form.caption("Git hooks");
             form.words("Allowed for this repository: Moonship runs what its own Git settings and hooks name, as Git does.", Ink::Secondary, Style::Message, 3);
             for (key, value) in allowed {
                 let shown = format!("{} = {}", crate::review::ship::shown(key), crate::review::ship::shown(value));
                 form.words(&shown, Ink::Label, Style::Code, 64);
             }
             let y = form.y;
-            let stop = form.button(Spot::Act(Act::StopAllowing), "Stop Allowing", Look::Plain, form.x, y);
+            let stop = form.button(Spot::Act(Act::StopAllowing), "Ask Again Before Running Them", Look::Plain, form.x, y);
             if self.on_way.contains("stop-allowing") {
                 form.push(Part::Spinner, Rect { x: stop.x + stop.width + form.px(8.), width: form.px(16.), ..stop });
             }
@@ -1139,7 +1139,7 @@ impl ProjectsPage {
             Some(listed) => Part::Tile(Some(listed.hue), listed.letters.clone()),
             None => Part::Tile(None, "branches".into()),
         };
-        self.head(form, tile, "Clean Up Workspaces", &line, Some((Spot::Act(Act::LookAgain), "Look Again", Look::Plain)));
+        self.head(form, tile, "Clean Up Workspaces", &line, Some((Spot::Act(Act::LookAgain), "Refresh", Look::Plain)));
         let Some(cleanup) = &section.cleanup else {
             form.words("Looking at each workspace: what it holds, when it last changed, and whether its branch is merged…", Ink::Tertiary, Style::Message, 2);
             return;
