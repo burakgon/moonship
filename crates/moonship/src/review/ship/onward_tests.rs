@@ -780,10 +780,11 @@ fn a_setting_that_is_not_text_turns_no_filter_on_and_a_name_that_is_not_text_sto
         config.extend(b"[user]\n\tnickname = Jos\xe9\n");
         fs::write(repo.0.join(".git/config"), &config).unwrap();
         repo.save("a", "changed\n");
-        // The filter is asked for, and the panel's row and diff run it not.
-        assert_eq!(keys(&programs(root).unwrap()), ["filter.x.clean"]);
-        panel_reads(root, "a").unwrap();
+        // The panel's row and diff run the filter not, and it is asked for.
+        let _ = panel_reads(root, "a");
         assert!(!filtered.exists());
+        panel_reads(root, "a").unwrap();
+        assert_eq!(keys(&programs(root).unwrap()), ["filter.x.clean"]);
         // A filter whose name is not text cannot be named to Git: no Git
         // runs, and so no filter.
         let (named, other) = marking(repo, "named", "cat");
