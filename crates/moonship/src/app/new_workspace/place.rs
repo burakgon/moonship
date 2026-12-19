@@ -251,18 +251,19 @@ impl NewWorkspace {
     pub(super) fn draw_places(&self, p: &mut Paint<'_, '_>, theme: &Theme, laid: &Laid) {
         let c = &theme.chrome;
         let ways = self.places();
-        card::small(laid.card, 10., p.scale, theme, p.marks);
+        // The window's one menu, its two-line rows as the menu draws them.
+        crate::app::look::float(p, laid.card, crate::app::look::Float::Menu, theme);
         for rule in &laid.rules {
-            p.fill(*rule, 0., c.rule);
+            p.fill(*rule, 0., theme.edge());
         }
         for (n, row, title, lines) in &laid.rows {
             let Some(way) = &ways[*n] else { continue };
             if self.place_menu == Some(*n) {
-                p.fill(*row, 7., c.focus_on_card());
+                p.fill(*row, crate::app::theme::scale::HIGHLIGHT, theme.over());
             }
             if way.holds {
                 let tick = Rect { x: row.x + p.px(INSET), width: p.px(TICK - 6.), ..*title };
-                p.sized(tick, Icon::Check, 12., theme.accent());
+                p.sized(tick, Icon::Check, 12., c.label);
             }
             p.text(*title, &way.title, Style::Title, Align::Start, c.label);
             for (line, r) in lines {
