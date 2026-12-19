@@ -395,7 +395,15 @@ moonship projects remove FOLDER
   restart that follows it, this computer's Moonship cannot tell yet, and
   says "This computer's Moonship has not restarted since it was updated.
   Quit and reopen Moonship, then try again."; it is asked again each
-  time. Two kinds of program still pass: one that leaves its session on
+  time. Reopening brings the Core forward: as the App starts it asks the
+  Core its version (`CoreVersion`, tag 69, answered `Text`, or by a Core
+  of before 0.29 `Failed "malformed request"`), and where the Core is
+  older and would run the App's own file, asks it the Handoff once
+  (ADR-0005). In those seconds a chat's program cannot ask its Core who
+  its client is and judges it itself, as 0.28 did: the window, a phone
+  and a shell outside Moonship answer its questions, a program in a
+  Terminal is refused, and a program that leaves its Terminal's session
+  on purpose passes for a person until the Core is this version. Two kinds of program still pass: one that leaves its session on
   purpose (started with `setsid` and its own terminal taken away, a job
   of launchd or systemd, or a second ssh login is a person here), and one
   that points Moonship at another runtime folder, where no Moonship runs
