@@ -46,18 +46,18 @@ impl Core {
             // A project's setup runs in every new workspace: only a person
             // sets or ticks it, never a program in one of the Terminals.
             ["setup-access"] => match sys::peer_pid(client) {
-                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
+                Some(pid) if self.person(pid as Pid) => Ok(Reply::Text { text: String::new() }),
                 _ => Err("A program in a Terminal cannot change a project's setup. Change it in the App.".into()),
             },
             // Files go to another computer from a person, as setups change.
             ["upload-access"] => match sys::peer_pid(client) {
-                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
+                Some(pid) if self.person(pid as Pid) => Ok(Reply::Text { text: String::new() }),
                 _ => Err("A program in a Terminal cannot send files to another computer. Drop them in the App.".into()),
             },
             // Since 0.29 a project's settings and variables go to every
             // Terminal of it: only a person changes them, as its setup.
             ["settings-access"] => match sys::peer_pid(client) {
-                Some(pid) if self.owner_of(pid as Pid).is_none() => Ok(Reply::Text { text: String::new() }),
+                Some(pid) if self.person(pid as Pid) => Ok(Reply::Text { text: String::new() }),
                 _ => Err("A program in a Terminal cannot change a project's settings or read its variables. Use the App.".into()),
             },
             ["folder", id] => self.projects.folder(id).map(|text| Reply::Text { text }),

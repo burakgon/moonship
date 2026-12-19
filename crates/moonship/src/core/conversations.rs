@@ -25,10 +25,55 @@ impl Core {
             }
             at = sys::process(at)?.parent;
         }
+        // Gone to the background from a Terminal, as `( command & )` goes:
+        // its parent is launchd, but it is in the Terminal's session still,
+        // or on its terminal.
+        if let Some(id) = self.terminal_of_session(pid) {
+            return Some(id);
+        }
         let thread = codex::runs(pid)?;
         let shows = |id: &u32| self.layout.conversation(*id).is_some_and(|shown| shown.agent == "codex" && shown.session == thread);
         let chats = || self.layout.chats().into_iter().map(|(id, _)| id).find(|&id| self.live(id) && crate::chat::session_of(id).as_deref() == Some(&thread));
         self.terminals.keys().copied().find(|id| self.live(*id) && shows(id)).or_else(chats)
+    }
+
+    /// The live Terminal whose session process `pid` is in, or whose
+    /// terminal is its controlling one.
+    fn terminal_of_session(&self, pid: Pid) -> Option<u32> {
+        let session = sys::session(pid);
+        let tty = sys::process(pid).and_then(|process| process.tty);
+        let live = self.terminals.iter().filter(|(id, _)| self.live(**id));
+        live.into_iter()
+            .find(|(_, t)| session == Some(t.pid) || tty.is_some() && sys::process(t.pid).and_then(|process| process.tty) == tty)
+            .map(|(&id, _)| id)
+    }
+
+    /// Whether process `pid` is a person's, as the App's is: one that can be
+    /// placed, and is in none of the Terminals, by its parents, its session
+    /// or its controlling terminal, nor run for a conversation of one. What
+    /// cannot be placed counts as a program's. A guard against an agent's
+    /// own commands, not a wall: a program of the person's own account can
+    /// write the files they guard itself.
+    pub(super) fn person(&self, pid: Pid) -> bool {
+        let mut at = pid;
+        for _ in 0..64 {
+            if at <= 1 {
+                break;
+            }
+            let Some(process) = sys::process(at) else { return false };
+            at = process.parent;
+        }
+        if at > 1 {
+            return false;
+        }
+        // A session outlives its leader: one a Terminal began whose program
+        // ended is still that Terminal's, where no process took its number.
+        let Some(session) = sys::session(pid) else { return false };
+        let ended = |t: &Terminal| t.pid == session && sys::process(session).is_none();
+        if self.terminals.values().any(ended) {
+            return false;
+        }
+        self.owner_of(pid).is_none()
     }
 
     /// Unlike the CLI an MCP child can never stand in for a user, name

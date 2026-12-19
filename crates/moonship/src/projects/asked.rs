@@ -29,13 +29,14 @@ pub(super) fn seconds(args: &[&str]) -> Option<u64> {
 
 /// Only a person changes a project's settings, variables or place: never a
 /// program in one of its Terminals, which every one of them would then be
-/// given.
+/// given. Asked of this computer's Core, which knows its Terminals, also
+/// for another computer's project: where there is none to ask, refused.
 fn person(stream: &UnixStream, remote: bool) -> Result<(), String> {
-    let mut local = if remote { crate::cli::local_connection(false).map_err(|_| UPDATE)? } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
-    if let Some(local) = &mut local {
-        exchange(local, false, &["settings-access"])?;
-    }
-    Ok(())
+    let local = if remote { crate::cli::local_connection(false).ok().flatten() } else { Some(stream.try_clone().map_err(|_| UPDATE)?) };
+    let Some(mut local) = local else {
+        return Err("Moonship is not running on this computer, so it cannot tell that a person asks. Open Moonship, and change it there.".into());
+    };
+    exchange(&mut local, false, &["settings-access"]).map(drop)
 }
 
 /// The project a folder named in a request is: its main checkout, or the
