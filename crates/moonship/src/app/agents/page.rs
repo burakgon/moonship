@@ -2335,7 +2335,11 @@ impl Agents {
                         p.text(inner, &visible(&field.value), Style::Mono, Align::Start, c.label);
                         continue;
                     }
-                    let field = self.field_of(*control);
+                    // A field clips its words to itself: one the detail
+                    // scrolled partly out of its view shows none.
+                    let foot = layout.foot.iter().any(|(_, at)| at == r);
+                    let whole = foot || r.y >= view.y && r.y + r.height <= view.y + view.height;
+                    let field = self.field_of(*control).filter(|_| whole);
                     if let Some(field) = field
                         && let Some(at) = field.paint_in(face(*control), &mut p, theme, inner, has, hint)
                     {
