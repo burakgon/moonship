@@ -79,7 +79,7 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   push ID [KEY]                         preview a push or confirm with its key
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
-  pull ID [NUMBER]                      the pull request of the branch: its checks,
+  pull-page ID [NUMBER]                 the pull request of the branch: its checks,
                                         review threads and comments
   pull-log ID JOB                       the end of the log of a failed check's job,
                                         the step it failed at and its notes on lines
@@ -318,13 +318,13 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
+    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         // An agent writes for two and a half minutes at most.
         (true, ["write", ..]) => 180,
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
-        (true, ["pull" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
+        (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
         _ => 10,

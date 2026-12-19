@@ -439,7 +439,7 @@ impl PullPage {
         let number = (self.number > 0).then(|| self.number.to_string());
         let asked = self.asked + 1;
         if self.work(view, move |connection, id| {
-            let mut args = vec!["pull", id];
+            let mut args = vec!["pull-page", id];
             args.extend(number.as_deref());
             Done::Read(asked, request(connection, &args).map_err(failed).and_then(|body| parse_read(&body).ok_or_else(|| UPDATE.into())))
         }) {

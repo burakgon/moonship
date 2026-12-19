@@ -115,8 +115,8 @@ Moonship before 0.29 says that it does not know the command.
 ## Follow a pull request
 
 ```sh
-moonship projects pull WORKSPACE
-moonship projects pull WORKSPACE 128
+moonship projects pull-page WORKSPACE
+moonship projects pull-page WORKSPACE 128
 moonship projects pull-log WORKSPACE 4711
 moonship projects pull-ask WORKSPACE 128 checks
 moonship projects pull-do WORKSPACE 128 reply PRRT_1 - < answer.md
@@ -125,7 +125,7 @@ moonship projects pull-watch WORKSPACE on
 moonship projects pulls
 ```
 
-`pull` reads the branch's pull request, or the one with that number: its
+`pull-page` reads the branch's pull request, or the one with that number: its
 state, branches, reviewers, checks, review threads and comments, and what
 merging takes. `checks_state` is `failing`, `running`, `passing` or
 `none`. `pull-log` gives the end of a failed job's log, with `step`, the
@@ -156,7 +156,7 @@ What it tells by itself goes only through `moonship chat send` to a
 Terminal that holds a chat, or an agent whose conversation Moonship
 follows, at that moment. Nothing is typed into a Terminal. Where there is
 no such agent, or the send is refused, nothing is sent: `untold` in the
-`pull` answer says why, the page shows it with **Tell the Agent**, and
+`pull-page` answer says why, the page shows it with **Tell the Agent**, and
 `pull-ask WORKSPACE NUMBER news` gives the text for you to send. A send
 that runs out of time is not repeated, and `untold` says so.
 
