@@ -1010,3 +1010,50 @@ fn a_folder_reached_through_a_link_gets_the_same_settings_as_its_real_spelling()
         assert_eq!(through, settings(&real));
     });
 }
+
+/// A Continue that Git was stopped in at its time limit, after the rebase
+/// took its next commit off its list and before it wrote that commit's
+/// files: a second Continue would go on without it. It is refused, the
+/// commit stays where Terminal and Abort find it.
+#[test]
+fn a_second_continue_after_one_cut_at_its_time_limit_leaves_no_commit_out() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "b"]);
+        repo.save("slow", "late\n");
+        repo.git(&["add", "slow"]);
+        repo.git(&["commit", "-qm", "c"]);
+        let c = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        // Writing out the file of the last commit takes longer than Git is
+        // given, as a large file of Git LFS can.
+        fs::write(repo.0.join(".git/info/attributes"), "slow filter=slow\n").unwrap();
+        repo.git(&["config", "filter.slow.smudge", "sleep 6; cat"]);
+        allow(root, &programs(root).unwrap().hex()).unwrap();
+        let stop = typed(repo, &["rebase", "main"]);
+        assert!(!stop.status.success());
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        repo.save("a", "both\n");
+        paused::GOING_ON.set(2).unwrap();
+
+        let first = resume_preview(root).and_then(proceed);
+        assert!(first.as_ref().is_ok_and(|said| said.contains("stopped")), "{first:?}");
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+
+        let second = resume_preview(root).and_then(proceed);
+        assert_eq!(second, Err(paused::CUT));
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        assert_eq!(repo.git(&["rev-parse", "topic"]), c);
+        // Abort is still there, and brings the branch back whole.
+        assert_eq!(resume_preview(root).and_then(abort), Ok("Aborted the rebase.".into()));
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), c);
+    });
+}

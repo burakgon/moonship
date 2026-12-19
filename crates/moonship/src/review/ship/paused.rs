@@ -135,6 +135,10 @@ pub(crate) const UNSTAGED: &str = "Git will not go on while files have changes t
 /// Aborting sets back what was staged, and a rebase every file: what was
 /// written since it stopped, or a file that is in the way, would go.
 pub(crate) const IN_THE_WAY: &str = "Aborting would throw away files that are not saved anywhere. Look at the panel again: it names them.";
+/// Git was stopped at its time limit as it went on, and may have taken a
+/// commit off its list and not applied it: another Continue here would go
+/// on without it.
+pub(crate) const CUT: &str = "Git was stopped at its time limit as it went on, and the commit it was on may not be applied: a Continue here could leave it out. Go on in Terminal (git status, git log), or Abort.";
 /// An abort that failed, or was stopped at its time limit in the middle of
 /// setting files back, which only Terminal can finish.
 const BACK_FAILED: &str = "Git did not abort, or was stopped in the middle of it, so some files may be set back and others not. Look at the folder in Terminal: git status says where it is.";
@@ -548,6 +552,27 @@ fn forget(root: &str) {
     if let Some(place) = note(root) {
         let _ = fs::remove_file(place);
     }
+    super::refusal::uncut(root);
+}
+
+/// What this pause is: the operation's files of Git's own as they are, so
+/// that a pause Git or a person went on from is another.
+fn pause(root: &str) -> Option<String> {
+    let git = dir(root)?;
+    let mut files = Vec::new();
+    for name in ["HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD", "rebase-merge/done", "rebase-merge/git-rebase-todo", "sequencer/todo"] {
+        files.extend(name.bytes().chain([0]));
+        files.extend(fs::read(git.join(name)).unwrap_or_default());
+        files.push(0);
+    }
+    Some(crate::sys::sha256(&files).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Keeps that Git was stopped at its time limit in this pause.
+fn cut(root: &str) {
+    if let Some(pause) = pause(root) {
+        super::refusal::cut(root, &pause);
+    }
 }
 
 /// Whether a file still holds Git's markers, or cannot be read as text.
@@ -941,6 +966,9 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
     if resume_preview(&root).map_err(|_| STALE)? != preview {
         return Err(STALE);
     }
+    if pause(&root).is_some_and(|pause| super::refusal::was_cut(&root, &pause)) {
+        return Err(CUT);
+    }
     if !preview.unresolved.is_empty() {
         return Err(STILL);
     }
@@ -976,8 +1004,9 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
     if went == Err(super::super::BUSY) {
         let at = (preview.operation == Operation::Rebase).then(|| stopped_at(&root)).flatten().map(|(word, rest)| shown(if rest.is_empty() { word } else { format!("{word} {rest}") }.as_str()));
         let at = at.map(|line| format!(", at “{line}”")).unwrap_or_default();
+        cut(&root);
         return Ok(format!(
-            "Git was stopped after two minutes in the middle of the {verb}{at}. The commit it was on may not be applied: look at the folder in Terminal (git status, git log) before you go on."
+            "Git was stopped after two minutes in the middle of the {verb}{at}. The commit it was on may not be applied: look at the folder in Terminal (git status, git log) and go on there."
         ));
     }
     if went.is_err() {
@@ -995,7 +1024,7 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         if skips && !super::hidden(&root)?.is_empty() {
             return Err(super::HIDDEN);
         } else if skips {
-            update(onward(&root)?.args([verb, "--skip"]), None, going_on(), ON_FAILED)?;
+            update(onward(&root)?.args([verb, "--skip"]), None, going_on(), ON_FAILED).inspect_err(|&reason| if reason == super::super::BUSY { cut(&root) })?;
         } else if let Some((_, command)) = command {
             return Ok(if uncommitted(&root) {
                 format!("The rebase stopped where its command “{}” failed. What it changed is kept: commit it (git commit, or git commit --amend to add it to the last commit) or stash it, then Continue.", shown(&command))
