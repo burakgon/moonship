@@ -6649,9 +6649,8 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
-    // Under Settings… and what stands with it, whatever that is.
-    let group: Vec<&str> = app_menu[..at - 1].iter().rev().take_while(|line| **line != "separator").copied().collect();
-    assert!(group.iter().any(|line| line.starts_with("item Settings…\t")) && group.iter().any(|line| line.starts_with("item Set Up Agents…\t")), "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Install Moonship’s Skill and Hook…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 3].starts_with("item Agents…\t"), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -7255,6 +7254,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "chat-steps = everything",
             "pull-watch = on",
             "writer =",
+            "new-work-agent =",
+            "new-work-place =",
             "chat-width = medium",
             "return-while-working = adds",
             "go-on-at-reset = off",
@@ -7301,6 +7302,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "chat-steps = everything",
             "pull-watch = on",
             "writer =",
+            "new-work-agent =",
+            "new-work-place =",
             "chat-width = medium",
             "return-while-working = adds",
             "go-on-at-reset = off",
@@ -7351,6 +7354,8 @@ fn settings_are_read_from_a_text_file_and_its_problems_told_by_line() {
             "chat-steps = everything",
             "pull-watch = on",
             "writer =",
+            "new-work-agent =",
+            "new-work-place =",
             "chat-width = medium",
             "return-while-working = adds",
             "go-on-at-reset = off",
@@ -7775,7 +7780,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nchat-width = medium\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-limit = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
+            "{SETTINGS_HEADER}theme = light/dark\n{SYSTEM_FONT_SETTING}\nfont-size = 13\nbar = on\nsounds = on\nawake = agents\nupdates = download\noption = automatic\ncommand =\nfolder = ~\nagents-open-as = terminal\nagent-updates = check\nchat-steps = everything\npull-watch = on\nwriter =\nnew-work-agent =\nnew-work-place =\nchat-width = medium\nreturn-while-working = adds\ngo-on-at-reset = off\nring-done = sound system dock\nring-asks = sound system dock\nring-failed = sound system dock\nring-limit = sound system dock\nring-checks = system\nring-tasks = system\nsound-file =\nsound-volume = 100\nquiet-hours = off\ndone-when-merged = on\ndone-after = off\n{}",
             VOICE_SETTINGS.iter().map(|line| format!("{line}\n")).collect::<String>()
         )
     );
@@ -11956,15 +11961,16 @@ fn agents_card(app: &mut AppWindow) -> Vec<String> {
     said
 }
 
-/// The number of the App's Set Up Agents… command, as its menu gives it.
+/// The number of the App's Install Moonship's Skill and Hook… command, as
+/// its menu gives it.
 fn set_up_agents(app: &mut AppWindow) -> String {
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     // Under Settings, with it: what the App itself is set up by, its
     // keys, and what it sets up.
-    let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 2].starts_with("item Settings…\t") && app_menu[at - 1].starts_with("item Keyboard Shortcuts…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    let at = app_menu.iter().position(|line| line.starts_with("item Install Moonship’s Skill and Hook…\tcommand:\t\t0\t")).expect("Install Moonship’s Skill and Hook…");
+    assert!(app_menu[at - 3].starts_with("item Settings…\t") && app_menu[at - 2].starts_with("item Keyboard Shortcuts…\t") && app_menu[at - 1].starts_with("item Agents…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 

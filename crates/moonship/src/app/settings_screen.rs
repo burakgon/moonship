@@ -63,6 +63,15 @@ pub enum Part {
     Awake,
     Updates,
     OpenAs,
+    /// Whether this computer looks for newer agents.
+    AgentUpdates,
+    /// New Work (0.30): for which projects the rows below are set; what
+    /// new work starts with and where it goes; a project's own taken off.
+    Scope,
+    NewAgent,
+    NewPlace,
+    ResetAgent,
+    ResetPlace,
     /// How wide a chat's column may be.
     ChatWidth,
     /// How much of an agent's work a chat shows.
@@ -133,22 +142,12 @@ pub enum Outcome {
     Menu(Part, Rect),
     /// The question about setting up the agents, over the card.
     Agents,
-    /// The Agents card.
-    Profiles,
     /// The settings file, in the editor the system has for it.
     File,
-    /// The Computers card.
-    Computers,
     /// Check for Updates, as the menu bar's.
     CheckUpdates,
     /// The licences, in the browser.
     Licences,
-    /// The Shortcuts page, in place of the rows.
-    Shortcuts,
-    /// The Browser Profiles page.
-    Browser,
-    /// The Projects page.
-    Projects,
     /// The sound of a notification, as it is set, to hear it.
     Play,
 }
@@ -189,6 +188,10 @@ enum Row {
     Awake,
     Updates,
     OpenAs,
+    AgentUpdates,
+    Scope,
+    NewAgent,
+    NewPlace,
     ChatWidth,
     Steps,
     Return,
@@ -222,6 +225,17 @@ enum Row {
     Licences,
 }
 
+/// Where Settings draws a page of its own: right of the list, from the
+/// crumb's top to the foot; the crumb's row, `head` high, is the page's head
+/// between `from` (after the crumb's words) and `to` (before Esc).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Place {
+    pub area: Rect,
+    pub head: i32,
+    pub from: i32,
+    pub to: i32,
+}
+
 /// A section of the page, in the list at the left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -232,6 +246,7 @@ pub enum Section {
     Shortcuts,
     Voice,
     Profiles,
+    NewWork,
     Notifications,
     Projects,
     Git,
@@ -242,20 +257,21 @@ pub enum Section {
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 13] = [
+const SECTIONS: [(Section, Option<&str>); 14] = [
     (Section::General, None),
     (Section::Appearance, None),
-    (Section::Terminal, None),
-    (Section::Chat, None),
+    (Section::Notifications, None),
     (Section::Shortcuts, None),
     (Section::Voice, None),
     (Section::Profiles, Some("Agents")),
-    (Section::Notifications, Some("Agents")),
+    (Section::NewWork, Some("Agents")),
+    (Section::Chat, Some("Agents")),
+    (Section::Terminal, Some("Agents")),
     (Section::Projects, Some("Code")),
     (Section::Git, Some("Code")),
     (Section::Browser, Some("Code")),
     (Section::Computers, Some("Devices")),
-    (Section::About, Some("Devices")),
+    (Section::About, None),
 ];
 
 /// The sections this computer has: talking only where this Mac can hear,
@@ -264,6 +280,10 @@ const SECTIONS: [(Section, Option<&str>); 13] = [
 fn listed() -> Vec<(Section, Option<&'static str>)> {
     SECTIONS.into_iter().filter(|(section, _)| section.here()).collect()
 }
+
+/// Whether this copy of Moonship has its browser: the window says so as
+/// Settings opens. Without it the Browser section is absent, not empty.
+pub static BROWSER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// The section shown last, for Settings to open on again.
 static LAST: AtomicU8 = AtomicU8::new(0);
@@ -275,12 +295,13 @@ impl Section {
             Section::Appearance => "Appearance",
             Section::Terminal => "Terminal",
             Section::Chat => "Chat",
-            Section::Shortcuts => "Shortcuts",
+            Section::Shortcuts => "Keyboard Shortcuts",
             Section::Voice => "Voice",
             Section::Projects => "Projects",
             Section::Browser => "Browser",
             Section::Git => "Git and Pull Requests",
-            Section::Profiles => "Profiles",
+            Section::Profiles => "Agents",
+            Section::NewWork => "New Work",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
             Section::About => "About",
@@ -289,7 +310,7 @@ impl Section {
 
     fn icon(self) -> Icon {
         match self {
-            Section::General => Icon::Gear,
+            Section::General => Icon::Settings,
             Section::Appearance => Icon::Palette,
             Section::Terminal => Icon::Prompt,
             Section::Chat => Icon::Chat,
@@ -299,6 +320,7 @@ impl Section {
             Section::Browser => Icon::Browser,
             Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
+            Section::NewWork => Icon::Plus,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
             Section::About => Icon::Info,
@@ -313,14 +335,17 @@ impl Section {
     /// Its groups, each a title and its rows.
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
-            Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake])],
+            Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake, Row::AgentUpdates, Row::Skill])],
             Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
-            Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth])],
+            Section::Chat => &[("Conversation", &[Row::Steps, Row::Return]), ("Reading", &[Row::ChatWidth]), ("When a Plan Stops", &[Row::GoOn])],
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[("Talking", &[Row::Voice, Row::Language, Row::TalkKey]), ("Sending", &[Row::Sends, Row::Silence]), ("Words", &[Row::Words])],
             Section::Git => &[("Writing", &[Row::Writer]), ("Pull Requests", &[Row::PullWatch])],
-            Section::Profiles => &[("Agents", &[Row::Profiles, Row::Skill]), ("When a Plan Stops", &[Row::GoOn])],
+            // A page in Settings: its rows are found by Search, and shown
+            // in the page itself.
+            Section::Profiles => &[("Agents", &[Row::Profiles])],
+            Section::NewWork => &[("Defaults For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
             Section::Notifications => &[
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2), Row::Ring(3), Row::Ring(4), Row::Ring(5)]),
                 ("Sound", &[Row::Sounds, Row::SoundFile, Row::Volume]),
@@ -334,11 +359,17 @@ impl Section {
         }
     }
 
+    /// Whether it is a page of its own drawn in Settings' place for rows:
+    /// Agents, Keyboard Shortcuts, Projects, Browser, Computers and Phones.
+    pub fn page(self) -> bool {
+        matches!(self, Section::Profiles | Section::Shortcuts | Section::Projects | Section::Browser | Section::Computers)
+    }
+
     /// Whether this computer has it.
     fn here(self) -> bool {
         match self {
             Section::Voice => cfg!(target_os = "macos") && crate::app::voice::known().possible,
-            Section::Browser => cfg!(target_os = "macos"),
+            Section::Browser => cfg!(target_os = "macos") && BROWSER.load(Ordering::Relaxed),
             _ => true,
         }
     }
@@ -390,6 +421,10 @@ impl Row {
             Row::Option => "Option key",
             Row::Sounds => "Sounds",
             Row::Awake => "Keep awake while agents work",
+            Row::AgentUpdates => "Look for agent updates",
+            Row::Scope => "Project",
+            Row::NewAgent => "Starts with",
+            Row::NewPlace => "Goes in",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::ChatWidth => "Chat width",
@@ -398,7 +433,7 @@ impl Row {
             Row::GoOn => "Chats go on at a reset",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
-            Row::Profiles => "Profiles",
+            Row::Profiles => "Agents",
             Row::Skill => "Moonship's skill and hook",
             Row::Shortcuts => "Keyboard shortcuts",
             Row::Ghostty => "Ghostty's keys",
@@ -437,6 +472,10 @@ impl Row {
             Row::Option => "option alt meta key keyboard layout",
             Row::Sounds => "sound sounds bell chime tone notification alert",
             Row::Awake => "awake sleep caffeinate energy battery idle",
+            Row::AgentUpdates => "agent updates versions newer claude codex check upgrade",
+            Row::Scope => "project projects all scope default defaults per project",
+            Row::NewAgent => "new work agent profile default start starts with model effort",
+            Row::NewPlace => "new work place folder branch worktree workspace default where goes",
             Row::Updates => "updates update version upgrade download install",
             Row::OpenAs => "chat terminal open as conversation agent",
             Row::ChatWidth => "chat width wide narrow column messages reading line length",
@@ -492,6 +531,10 @@ impl Row {
             Row::Option => option_line(settings.option),
             Row::Sounds => "A tone for each kind ticked under Sound. Off, nothing sounds.".into(),
             Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
+            Row::AgentUpdates => "Asks each agent's own source for a newer version, at most once an hour, and says so in Agents and in the bar.".into(),
+            Row::Scope => "All Projects, or one project: what a project sets comes before what All Projects does.".into(),
+            Row::NewAgent => "The agent a new workspace starts with, at the model and effort its profile sets in Agents. Another can still be chosen as it starts.".into(),
+            Row::NewPlace => "Where new work happens. Another place can still be chosen as it starts.".into(),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
@@ -565,6 +608,9 @@ impl Row {
             "option" => Row::Option,
             "sounds" => Row::Sounds,
             "awake" => Row::Awake,
+            "agent-updates" => Row::AgentUpdates,
+            "new-work-agent" => Row::NewAgent,
+            "new-work-place" => Row::NewPlace,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
             "chat-width" => Row::ChatWidth,
@@ -603,6 +649,10 @@ impl Row {
             Part::Option => Row::Option,
             Part::Sounds => Row::Sounds,
             Part::Awake => Row::Awake,
+            Part::AgentUpdates => Row::AgentUpdates,
+            Part::Scope => Row::Scope,
+            Part::NewAgent | Part::ResetAgent => Row::NewAgent,
+            Part::NewPlace | Part::ResetPlace => Row::NewPlace,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::ChatWidth => Row::ChatWidth,
@@ -821,7 +871,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace
         )
     }
 
@@ -1078,7 +1128,8 @@ impl SettingsScreen {
         self.keys.as_ref().map_or(self.typing.is_some() || self.searching(), super::shortcuts_page::ShortcutsPage::typing)
     }
 
-    fn searching(&self) -> bool {
+    /// Whether its search field has the keys.
+    pub fn searching(&self) -> bool {
         self.focus == Some(Part::Search)
     }
 
@@ -1109,6 +1160,38 @@ impl SettingsScreen {
     }
 
     /// The section shown, while nothing is searched for.
+    /// The section shown, where it is a page of its own, and where that is
+    /// drawn: right of the list and under the crumb.
+    pub fn page(&self, now: &Now, size: (usize, usize), scale: f64) -> Option<(Section, Place)> {
+        if self.query().is_some() || !self.section.page() {
+            return None;
+        }
+        let form = self.form(now, size, scale);
+        // The crumb's row is the page's head: its controls between the
+        // crumb's words (or the search, in a narrow window) and Esc.
+        if form.narrow {
+            // Under the crumb, as wide as the card: its own head first.
+            let top = form.crumb.y + form.crumb.height + 1;
+            let area = Rect { x: form.card.x + 1, y: top, width: form.card.width - 2, height: (form.card.y + form.card.height - top).max(0) };
+            return Some((self.section, Place { area, head: (56. * scale).round() as i32, from: area.x, to: area.x + area.width - (6. * scale).round() as i32 }));
+        }
+        let area = Rect { x: form.crumb.x, y: form.crumb.y, width: form.crumb.width, height: (form.card.y + form.card.height - form.crumb.y).max(0) };
+        let from = if form.narrow {
+            form.search.x + form.search.width
+        } else {
+            let first = (Style::Quiet.wide("Settings") * scale).ceil() as i32;
+            form.crumb.x + (22. * scale).round() as i32 + first + (22. * scale).round() as i32 + (Style::Heading.wide(self.section.title()) * scale).ceil() as i32
+        };
+        Some((self.section, Place { area, head: form.crumb.height, from, to: form.close.x }))
+    }
+
+    /// Shows a section, as a press on it in the list does.
+    pub fn open_section(&mut self, section: Section) {
+        self.show_section(section);
+        self.query = TextField::new(String::new(), false);
+        (self.found, self.focus) = (None, None);
+    }
+
     fn show_section(&mut self, section: Section) {
         if self.section != section {
             self.top = 0.;
@@ -1120,6 +1203,12 @@ impl SettingsScreen {
     /// Shows the section of a word, as the control seam names it: whether
     /// there is one.
     pub fn show_word(&mut self, word: &str) -> bool {
+        // The words of before: Profiles is Agents, Shortcuts Keyboard Shortcuts.
+        let word = match word {
+            "profiles" => "agents",
+            "shortcuts" => "keyboard-shortcuts",
+            word => word,
+        };
         let Some(section) = listed().into_iter().map(|(section, _)| section).find(|section| section.word() == word) else { return false };
         self.show_section(section);
         self.query = TextField::new(String::new(), false);
@@ -1177,6 +1266,7 @@ impl SettingsScreen {
     pub fn menu(&mut self, part: Part, now: &Now) -> Vec<(String, bool, &'static str, String)> {
         let (settings, chosen) = (now.settings, now.chosen);
         match part {
+            Part::Scope | Part::NewAgent | Part::NewPlace => work().menu(part, settings),
             Part::Light | Part::Dark => {
                 let dark = part == Part::Dark;
                 let held = if dark { chosen.1 } else { chosen.0 };
@@ -1269,9 +1359,13 @@ impl SettingsScreen {
             Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Steps => settings.steps.name().into(),
             Part::Writer => writer_label(&settings.writer),
+            Part::Scope => work().scope_name(),
+            Part::NewAgent => work().agent_words(settings),
+            Part::NewPlace => work().place_words(settings),
+            Part::ResetAgent | Part::ResetPlace => "Reset".into(),
             Part::Agents => "Set Up…".into(),
-            Part::Profiles => "Open Agents".into(),
-            Part::Computers => "Open Computers".into(),
+            Part::Profiles => "Show".into(),
+            Part::Computers => "Show".into(),
             Part::CheckUpdates => "Check for Updates".into(),
             Part::File => "Open".into(),
             Part::Licences => "Show".into(),
@@ -1280,9 +1374,9 @@ impl SettingsScreen {
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
             Part::Section(section) => section.title().into(),
             Part::Return => return_label(settings.return_waits).into(),
-            Part::Shortcuts => "Open Shortcuts".into(),
-            Part::Browser => "Open Profiles".into(),
-            Part::Projects => "Open Projects".into(),
+            Part::Shortcuts => "Show".into(),
+            Part::Browser => "Show".into(),
+            Part::Projects => "Show".into(),
             Part::Play => "Play".into(),
             Part::SoundFile => visible(&settings.rings.sound_file),
             Part::Quiet => quiet_words(settings.rings.quiet),
@@ -1292,7 +1386,7 @@ impl SettingsScreen {
             Part::TalkKey => settings.voice.key.label().into(),
             Part::Silence => silence_label(settings.voice.silence),
             Part::Words => visible(&settings.voice.words),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Way(..) | Part::Merged | Part::Voice | Part::Sends | Part::Close | Part::Search => String::new(),
         }
     }
 
@@ -1326,6 +1420,10 @@ impl SettingsScreen {
     /// the titles of their sections.
     fn shown(&self, settings: &Settings) -> Vec<(&'static str, Vec<Row>)> {
         if self.query().is_none() {
+            // A page's rows are its own, drawn by it.
+            if self.section.page() {
+                return Vec::new();
+            }
             return self.section.groups().iter().map(|(title, rows)| (*title, rows.to_vec())).collect();
         }
         let mut groups: Vec<(&'static str, Vec<Row>)> = Vec::new();
@@ -1344,11 +1442,17 @@ impl SettingsScreen {
         let wide = |style: Style, text: &str| (style.wide(text) * scale).ceil() as i32;
         let (w, h) = (size.0 as i32, size.1 as i32);
         let margin = px(if w < px(700.) || h < px(500.) { 8. } else { 24. });
-        let width = (w - 2 * margin).min(px(1000.)).max(0);
+        // A page of its own has the width it had as a card of its own
+        // beside the list.
+        let widest = if self.section.page() && self.query().is_none() { NAV + 908. } else { 1000. };
+        let width = (w - 2 * margin).min(px(widest)).max(0);
         let height = (h - 2 * margin).min(px(720.)).max(0);
         let card = Rect { x: (w - width) / 2, y: (h - height) / 2, width, height };
         let narrow = width < px(660.);
-        let nav = Rect { width: px(if narrow { NAV_NARROW } else { NAV }), ..card };
+        // In a narrow window a page has the card's whole width: the icons
+        // give way to it, and Search and Esc stay.
+        let bare = narrow && self.section.page() && self.query().is_none();
+        let nav = Rect { width: if bare { 0 } else { px(if narrow { NAV_NARROW } else { NAV }) }, ..card };
         let line = px(1.).max(1);
         let crumb = Rect { x: nav.x + nav.width + line, y: card.y, width: card.width - nav.width - line, height: px(CRUMB) };
         let esc = the::caps_wide(&["Esc"], Cap::Small, scale);
@@ -1378,7 +1482,7 @@ impl SettingsScreen {
         let step = if narrow { ((room - groups * px(8.)) / rows).min(room / rows).clamp(px(12.), px(28.)) } else { px(28.) };
         let gap = if groups > 0 { ((room - step * rows) / groups).clamp(0, px(8.)) } else { 0 };
         let mut under = None;
-        for (section, caption) in listed {
+        for (section, caption) in listed.into_iter().filter(|_| !bare) {
             if caption != under {
                 if let Some(caption) = caption {
                     if narrow {
@@ -1420,7 +1524,7 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends);
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
                 // Laid out on a middle at 0 first: the row's height follows
@@ -1450,6 +1554,7 @@ impl SettingsScreen {
                     Row::Bar => controls.push((Part::Bar, the::switch_at(right, 0, scale))),
                     Row::Sounds => controls.push((Part::Sounds, the::switch_at(right, 0, scale))),
                     Row::Awake => controls.push((Part::Awake, the::switch_at(right, 0, scale))),
+                    Row::AgentUpdates => controls.push((Part::AgentUpdates, the::switch_at(right, 0, scale))),
                     Row::PullWatch => controls.push((Part::PullWatch, the::switch_at(right, 0, scale))),
                     Row::GoOn => controls.push((Part::GoOn, the::switch_at(right, 0, scale))),
                     Row::Ghostty => controls.push((Part::Ghostty, the::switch_at(right, 0, scale))),
@@ -1488,6 +1593,18 @@ impl SettingsScreen {
                     Row::ChatWidth => controls.push(pop(Part::ChatWidth)),
                     Row::Steps => controls.push(pop(Part::Steps)),
                     Row::Writer => controls.push(pop(Part::Writer)),
+                    Row::Scope => controls.push(pop(Part::Scope)),
+                    // A project's own has its Reset beside it.
+                    Row::NewAgent | Row::NewPlace => {
+                        let (part, reset, own) = if row == Row::NewAgent { (Part::NewAgent, Part::ResetAgent, work().own_agent().is_some()) } else { (Part::NewPlace, Part::ResetPlace, work().own_place().is_some()) };
+                        let chosen = pop(part);
+                        if own {
+                            let w = the::button_wide("Reset", false, scale);
+                            let r = Rect { x: chosen.1.x - px(8.) - w, ..chosen.1 };
+                            controls.push((reset, Rect { width: w, ..r }));
+                        }
+                        controls.push(chosen);
+                    }
                     Row::Command | Row::Folder => {
                         let part = if row == Row::Command { Part::Command } else { Part::Folder };
                         controls.push((part, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL)));
@@ -1606,6 +1723,7 @@ impl SettingsScreen {
                     Row::Option => vec![Part::Option],
                     Row::Sounds => vec![Part::Sounds],
                     Row::Awake => vec![Part::Awake],
+                    Row::AgentUpdates => vec![Part::AgentUpdates],
                     Row::Updates => vec![Part::Updates],
                     Row::OpenAs => vec![Part::OpenAs],
                     Row::ChatWidth => vec![Part::ChatWidth],
@@ -1629,6 +1747,9 @@ impl SettingsScreen {
                     Row::Browser => vec![Part::Browser],
                     Row::Projects => vec![Part::Projects],
                     Row::Writer => vec![Part::Writer],
+                    Row::Scope => vec![Part::Scope],
+                    Row::NewAgent => vec![Part::ResetAgent, Part::NewAgent],
+                    Row::NewPlace => vec![Part::ResetPlace, Part::NewPlace],
                     Row::PullWatch => vec![Part::PullWatch],
                     Row::Profiles => vec![Part::Profiles],
                     Row::Skill => vec![Part::Agents],
@@ -1764,6 +1885,9 @@ impl SettingsScreen {
             Part::Bar => write("bar", if settings.bar { "off" } else { "on" }.into()),
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
+            Part::AgentUpdates => write("agent-updates", if settings.agent_updates { "off" } else { "check" }.into()),
+            Part::ResetAgent => write("project-new-work-agent", "none".into()),
+            Part::ResetPlace => write("project-new-work-place", "none".into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             Part::GoOn => write("go-on-at-reset", if settings.go_on { "off" } else { "on" }.into()),
             Part::Ghostty => write("ghostty-keys", if settings.ghostty_keys { "off" } else { "on" }.into()),
@@ -1775,14 +1899,17 @@ impl SettingsScreen {
                 let ways = settings.rings.ways(*kind);
                 write(ring_name(*kind), ways.with(*way, !ways.has(*way)).words())
             }
-            Part::Shortcuts => Outcome::Shortcuts.into(),
-            Part::Browser => Outcome::Browser.into(),
-            Part::Projects => Outcome::Projects.into(),
+            // A page of Settings: Search's row shows its section.
+            Part::Shortcuts | Part::Browser | Part::Projects | Part::Profiles | Part::Computers => {
+                let section = Section::of(Row::of(part).unwrap_or(Row::Profiles));
+                self.show_section(section);
+                self.query = TextField::new(String::new(), false);
+                (self.found, self.focus) = (None, None);
+                Answer::default()
+            }
             Part::Play => Outcome::Play.into(),
             Part::Agents => Outcome::Agents.into(),
-            Part::Profiles => Outcome::Profiles.into(),
             Part::File => Outcome::File.into(),
-            Part::Computers => Outcome::Computers.into(),
             Part::CheckUpdates => Outcome::CheckUpdates.into(),
             Part::Licences => Outcome::Licences.into(),
             // Every menu and field is told above.
@@ -2246,11 +2373,12 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Quiet, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Bar => settings.bar,
                     Part::Awake => settings.awake,
+                    Part::AgentUpdates => settings.agent_updates,
                     Part::PullWatch => settings.pull_watch,
                     Part::GoOn => settings.go_on,
                     Part::Ghostty => settings.ghostty_keys,
@@ -2266,7 +2394,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play => {
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             menu if menu.menu() => the::select(p, r, &Self::shows(part, now), state, theme),
@@ -2305,11 +2433,17 @@ impl SettingsScreen {
                 Part::Bar => "bar".to_owned(),
                 Part::Sounds => "sounds".to_owned(),
                 Part::Awake => "awake".to_owned(),
+                Part::AgentUpdates => "agent-updates".to_owned(),
                 Part::Updates => "updates".to_owned(),
                 Part::OpenAs => "agents-open-as".to_owned(),
                 Part::ChatWidth => "chat-width".to_owned(),
                 Part::Steps => "chat-steps".to_owned(),
                 Part::Writer => "writer".to_owned(),
+                Part::Scope => "new-work-scope".to_owned(),
+                Part::NewAgent => "new-work-agent".to_owned(),
+                Part::NewPlace => "new-work-place".to_owned(),
+                Part::ResetAgent => "reset-agent".to_owned(),
+                Part::ResetPlace => "reset-place".to_owned(),
                 Part::PullWatch => "pull-watch".to_owned(),
                 Part::Agents => "agents".to_owned(),
                 Part::Profiles => "agent-profiles".to_owned(),
@@ -2351,6 +2485,7 @@ impl SettingsScreen {
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
+                Part::AgentUpdates => (if now.settings.agent_updates { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),
                 Part::Ghostty => (if now.settings.ghostty_keys { "on" } else { "off" }).into(),
@@ -2408,6 +2543,147 @@ impl SettingsScreen {
             let _ = writeln!(out, "field {} {r} {state} {}", part.field_name(), field.value);
         }
         out
+    }
+}
+
+/// What New Work shows and offers (0.30): the projects of the computer in
+/// front, each with what it sets of its own, its profiles, and the project
+/// its rows are set for (none for All Projects). The window tells it as it
+/// draws; the rows read it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Work {
+    /// Each project by its root: its name, the profile it starts with of
+    /// its own (empty for a Terminal only), and whether its work goes to
+    /// its own folder.
+    pub projects: Vec<(String, String, Option<String>, Option<bool>)>,
+    /// Each profile by its id, with its title.
+    pub profiles: Vec<(String, String)>,
+    /// The root of the project the rows are set for.
+    pub scope: Option<String>,
+}
+
+static WORK: std::sync::RwLock<Option<Work>> = std::sync::RwLock::new(None);
+
+/// New Work as the window last told it.
+pub fn work() -> Work {
+    WORK.read().ok().and_then(|work| work.clone()).unwrap_or_default()
+}
+
+/// The window tells what New Work shows; the project chosen stays where
+/// it is still there.
+pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>) {
+    if let Ok(mut held) = WORK.write() {
+        let scope = held.as_ref().and_then(|work| work.scope.clone()).filter(|root| projects.iter().any(|(at, ..)| at == root));
+        *held = Some(Work { projects, profiles, scope });
+    }
+}
+
+/// The rows are set for the project at `root`, or for All Projects.
+pub fn set_scope(root: Option<String>) {
+    if let Ok(mut held) = WORK.write() {
+        held.get_or_insert_with(Work::default).scope = root;
+    }
+}
+
+const FOLLOWS: &str = "Follows All Projects";
+
+impl Work {
+    fn project(&self) -> Option<&(String, String, Option<String>, Option<bool>)> {
+        let root = self.scope.as_ref()?;
+        self.projects.iter().find(|(at, ..)| at == root)
+    }
+
+    pub fn scope_name(&self) -> String {
+        self.project().map_or_else(|| "All Projects".to_owned(), |(_, name, ..)| visible(name))
+    }
+
+    /// The profile the project chosen starts with of its own.
+    pub fn own_agent(&self) -> Option<&str> {
+        self.project().and_then(|(_, _, agent, _)| agent.as_deref())
+    }
+
+    pub fn own_place(&self) -> Option<bool> {
+        self.project().and_then(|(.., place)| *place)
+    }
+
+    fn title(&self, id: &str) -> String {
+        if id.is_empty() || id == "terminal" {
+            return "Terminal Only".into();
+        }
+        self.profiles.iter().find(|(at, _)| at == id).map_or_else(|| visible(id), |(_, title)| visible(title))
+    }
+
+    /// What All Projects start with: the profile set, else the first.
+    fn all_agent(&self, settings: &Settings) -> String {
+        match settings.new_work_agent.as_str() {
+            "" => self.profiles.first().map_or_else(|| "Terminal Only".to_owned(), |(_, title)| format!("{} (the first)", visible(title))),
+            id => self.title(id),
+        }
+    }
+
+    fn all_place(settings: &Settings) -> &'static str {
+        if settings.new_work_place == "folder" { "The Project’s Own Folder" } else { "A Folder of Its Own" }
+    }
+
+    pub fn agent_words(&self, settings: &Settings) -> String {
+        match (&self.scope, self.own_agent()) {
+            (None, _) => self.all_agent(settings),
+            (Some(_), Some(own)) => self.title(own),
+            (Some(_), None) => format!("{FOLLOWS}: {}", self.all_agent(settings)),
+        }
+    }
+
+    pub fn place_words(&self, settings: &Settings) -> String {
+        match (&self.scope, self.own_place()) {
+            (None, _) => Self::all_place(settings).into(),
+            (Some(_), Some(true)) => "The Project’s Own Folder".into(),
+            (Some(_), Some(false)) => "A Folder of Its Own".into(),
+            (Some(_), None) => format!("{FOLLOWS}: {}", Self::all_place(settings)),
+        }
+    }
+
+    /// The choices of a row's menu, each with whether it holds, the name
+    /// it is written under, and its value. A project's are written to its
+    /// computer, under names the window takes.
+    pub fn menu(&self, part: Part, settings: &Settings) -> Vec<(String, bool, &'static str, String)> {
+        match part {
+            Part::Scope => {
+                let mut all = vec![("All Projects".to_owned(), self.scope.is_none(), "new-work-scope", String::new())];
+                all.extend(self.projects.iter().map(|(root, name, ..)| (visible(name), self.scope.as_deref() == Some(root), "new-work-scope", root.clone())));
+                all
+            }
+            Part::NewAgent => {
+                let mut all = Vec::new();
+                let project = self.scope.is_some();
+                let (name, held) = if project { ("project-new-work-agent", self.own_agent().map(str::to_owned)) } else { ("new-work-agent", Some(settings.new_work_agent.clone()).filter(|id| !id.is_empty())) };
+                if project {
+                    all.push((format!("{FOLLOWS}: {}", self.all_agent(settings)), held.is_none(), name, "none".to_owned()));
+                } else if let Some((_, title)) = self.profiles.first() {
+                    all.push((format!("{} (the first)", visible(title)), held.is_none(), name, String::new()));
+                }
+                all.extend(self.profiles.iter().map(|(id, title)| (visible(title), held.as_deref() == Some(id), name, id.clone())));
+                // A Terminal only is All Projects' alone: a project's own is
+                // a profile its computer keeps.
+                if !project {
+                    let terminal = held.as_deref().is_some_and(|id| id.is_empty() || id == "terminal");
+                    all.push(("Terminal Only".to_owned(), terminal, name, "terminal".to_owned()));
+                }
+                all
+            }
+            Part::NewPlace => {
+                let project = self.scope.is_some();
+                let name = if project { "project-new-work-place" } else { "new-work-place" };
+                let held = if project { self.own_place() } else { match settings.new_work_place.as_str() { "folder" => Some(true), "branch" => Some(false), _ => None } };
+                let mut all = Vec::new();
+                if project {
+                    all.push((format!("{FOLLOWS}: {}", Self::all_place(settings)), held.is_none(), name, "none".to_owned()));
+                }
+                all.push(("A Folder of Its Own".to_owned(), held == Some(false) || (!project && held.is_none()), name, "branch".to_owned()));
+                all.push(("The Project’s Own Folder".to_owned(), held == Some(true), name, "folder".to_owned()));
+                all
+            }
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -2628,7 +2904,8 @@ mod tests {
         assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[Agent::Pi]))).0.unwrap().0, "Set up for Claude Code and Codex");
         // Read, it stands left of the button, which says what it does then.
         let settings = Settings::default();
-        let mut card = on(Section::Profiles);
+        // In General › Agents.
+        let mut card = on(Section::General);
         let form = card.form(&now(&settings), (1280, 800), 1.);
         assert!(form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap().state.is_none());
         card.skill = Some(state(&[Agent::Claude], &[]));

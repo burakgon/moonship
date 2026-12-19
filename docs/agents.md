@@ -72,7 +72,7 @@ The same picker opens from the chip in the field of the **New workspace** page, 
 
 ### Profiles
 
-**Edit profile…** or **New profile…** in the picker, **Agents…** where the bar at the bottom shows your plans, or **Open Agents** in Settings, opens the Agents page: the profiles of each computer at the left with what their plans have left, and the one chosen at the right, with its limits, its sign-in, the program it runs, what it starts with and its variables. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Choose…** beside the program finds one in the system's panel.
+**Edit profile…** or **New profile…** in the picker, **Agents…** where the bar at the bottom shows your plans, **Agents…** in the Moonship menu (⇧⌘A) or Settings › Agents opens the Agents page, a section of Settings: the profiles of each computer at the left with what their plans have left, and the one chosen at the right, with its limits, its sign-in, the program it runs, what it starts with and its variables. Each field is kept when you press Return or leave it, and says **Saved** a moment; Esc gives back what it held. **Choose…** beside the program finds one in the system's panel.
 
 Each variable is a row of its name and its value, changed where it stands, and the empty row at the end takes the next: Tab goes from a name to its value, Return sets it. Pasting `NAME=value` into a name fills both, and a whole `.env` file makes a row of each line. A value that may be a key shows as dots until you press its eye, and its × asks before it takes it away: one whose name has a part with KEY, TOKEN, SECRET, PASSW, PWD or CREDENTIAL in it or a part that is AUTH or PAT, such as `ANTHROPIC_API_KEY` or `GH_PAT`, and one that begins as issued keys do, such as `sk-` or `ghp_`. A value is asked of the profile's computer only for the profile shown, and never sent to a phone.
 
@@ -140,7 +140,7 @@ While an agent works, in a terminal or as a chat, and for a minute after, the co
 
 ## Set your agents up
 
-**Set Up Agents…** in the Moonship menu, **Set Up…** beside **Moonship's skill and hook** in Settings, which says for which agents it is set up, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
+**Install Moonship’s Skill and Hook…** in the Moonship menu, **Set Up…** beside **Moonship's skill and hook** in Settings › Agents, which says for which agents it is set up, or `moonship skill setup`, gives Claude Code, Codex, OpenCode and Pi a skill. It teaches them everything below. Claude Code and Codex also learn at the start of each conversation that they run in Moonship, and Claude Code takes up its conversation after the computer restarts. You see each file before it is changed, and `moonship skill remove` takes it all away. A profile with a login of its own is set up like the agent’s usual one from its first start.
 
 Moonship refreshes its skill when the app is updated. It leaves a skill alone that you changed or took away. An agent that keeps skills in memory may need a new conversation.
 

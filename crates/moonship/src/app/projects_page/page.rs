@@ -49,9 +49,9 @@ pub enum Spot {
     Follow(&'static str),
     /// The branch new work starts from.
     Start,
-    /// Since 0.29: what its new work always starts with, `profile`, or
-    /// where it always goes, `place`, each a menu under it.
-    Always(&'static str),
+    /// Settings › New Work for this project (0.30): what its new work
+    /// starts with and where it goes are set there.
+    NewWork,
     Eye(usize),
     Unset(usize),
     Tick(String),
@@ -136,9 +136,8 @@ pub enum Outcome {
     Close,
     /// The branches new work can start from, in a menu under it.
     Start(Rect),
-    /// What its new work always starts with, or where it always goes, in
-    /// a menu under it: `profile` or `place`.
-    Always(Rect, &'static str),
+    /// Settings › New Work for the project at that root.
+    NewWork(String),
     /// Open Folder… on the computer of the tab in front.
     OpenFolder,
     /// A folder of this computer in Finder, or in the file manager.
@@ -409,13 +408,15 @@ impl ProjectsPage {
         if cfg!(target_os = "macos") && x < px(84.) {
             y = y.max(px(44.)).min((h - height).max(0));
         }
-        let sheet = Rect { x, y, width, height };
-        let mut head = Rect { height: px(HEAD), ..sheet };
-        let mid = |head: Rect, high: f64| head.y + (px(HEAD) - px(high)) / 2;
-        let mut end = sheet.x + sheet.width - px(18.);
+        // In Settings, its place there; the crumb's row its head.
+        let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
+        let head_high = self.inside.map_or(px(HEAD), |place| place.head);
+        let mut head = Rect { height: head_high, ..sheet };
+        let mid = |head: Rect, high: f64| head.y + (head_high - px(high)) / 2;
+        let mut end = self.inside.map_or(sheet.x + sheet.width - px(18.), |place| place.to - px(12.));
         // Its close, as Settings has it: Esc in a cap.
         let esc_w = crate::app::look::close_wide(scale);
-        let esc = (sheet.width >= px(420.)).then(|| {
+        let esc = (self.inside.is_none() && sheet.width >= px(420.)).then(|| {
             let r = Rect { x: end - esc_w + px(4.), y: mid(head, 24.), width: esc_w, height: px(24.) };
             end = r.x - px(12.);
             r
@@ -425,14 +426,14 @@ impl ProjectsPage {
         let count = self.sections.len();
         let (mut tabs_box, mut tabs) = (None, Vec::new());
         if count > 1 {
-            let tabs_x = title.x + title_w + px(18.);
+            let tabs_x = self.inside.map_or(title.x + title_w + px(18.), |place| place.from + px(18.));
             let natural: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
             let need: i32 = natural.iter().sum::<i32>() + px(4.);
             let (line_x, line_y, room) = if end - tabs_x >= need.min(px(44.) * count as i32 + px(4.)) {
                 (tabs_x, mid(head, 28.), end - tabs_x)
             } else {
                 head.height += px(36.);
-                (sheet.x + px(20.), head.y + px(HEAD) - px(4.), sheet.width - px(40.))
+                (sheet.x + px(20.), head.y + head_high - px(4.), sheet.width - px(40.))
             };
             let share = (need > room).then(|| (room - px(4.)) / count as i32);
             let mut tx = line_x + px(2.);
@@ -701,19 +702,17 @@ impl ProjectsPage {
         // Its workspaces: first what new work starts with and where it
         // goes, as a start asks them first, where its computer keeps them.
         form.caption("New workspaces");
-        if let Some(starts) = &section.starts {
-            let agent = listed.always.as_deref().and_then(|id| starts.iter().find(|(at, _)| at == id)).map_or("The One Used Last", |(_, title)| title.as_str());
-            let r = form.row("Agent", 240., CONTROL, Some(("The profile new work begins with. Another can still be chosen as it starts.".into(), Ink::Secondary)));
-            form.push(Part::Select(Spot::Always("profile"), agent.to_owned()), r);
-            if listed.git {
-                let goes = match listed.goes {
-                    Some(true) => "The Project's Own Folder",
-                    Some(false) => "A Folder of Its Own",
-                    None => "Where It Went Last",
-                };
-                let r = form.row("Goes in", 240., CONTROL, Some(("Where new work happens. Another place can still be chosen as it starts.".into(), Ink::Secondary)));
-                form.push(Part::Select(Spot::Always("place"), goes.to_owned()), r);
-            }
+        // What new work starts with and where it goes: one place for them,
+        // Settings › New Work, here for this project.
+        if section.starts.is_some() {
+            let own = match (listed.always.is_some(), listed.goes.is_some()) {
+                (false, false) => "It follows All Projects for its agent and where its work goes.",
+                _ => "It has a default of its own for its agent or where its work goes.",
+            };
+            let words = "New Work Defaults…";
+            let w = wide(Style::Entry, words, form.scale) + form.px(24.);
+            let r = form.row("Starts with", f64::from(w) / form.scale, CONTROL, Some((own.into(), Ink::Secondary)));
+            form.push(Part::Button(Spot::NewWork, words.into(), Look::Plain), r);
         }
         let line = if told.workspaces.is_empty() {
             format!("Follows All Projects: {}.", all.workspaces_place())
@@ -1368,7 +1367,7 @@ impl ProjectsPage {
             }
             Spot::Follow(key) => self.follow(key, waker),
             Spot::Start => return Outcome::Start(layout.rect(&Spot::Start).unwrap_or_default()),
-            Spot::Always(key) => return Outcome::Always(layout.rect(&Spot::Always(key)).unwrap_or_default(), key),
+            Spot::NewWork => return self.root().map_or(Outcome::Stay, |root| Outcome::NewWork(root.to_owned())),
             Spot::Eye(at) => self.press_eye(at, waker),
             Spot::Unset(at) => self.unset(at, waker),
             Spot::Tick(id) => {
@@ -1675,6 +1674,7 @@ impl ProjectsPage {
                         });
                         self.hover = spot;
                     }
+                    MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) && self.inside.is_some() => return Outcome::Stay,
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {
                         self.leave(None, &waker);
                         return Outcome::Close;
@@ -1727,11 +1727,15 @@ impl ProjectsPage {
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
         // A page as Settings is.
-        the::page(&mut p, size, layout.sheet, theme);
+        if self.inside.is_none() {
+            the::page(&mut p, size, layout.sheet, theme);
+        }
         let mut caret = Rect::default();
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
-        p.text(layout.title, "Projects", Style::Dialog, Align::Start, c.label);
+        if self.inside.is_none() {
+            p.text(layout.title, "Projects", Style::Dialog, Align::Start, c.label);
+        }
         // Its computers: the window's segmented control.
         if let Some(r) = layout.tabs_box {
             let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();
@@ -2064,7 +2068,7 @@ impl ProjectsPage {
                 }
                 Part::Select(spot, words) => {
                     let what = match spot {
-                        Spot::Always(key) => format!("always-{key}"),
+                        Spot::NewWork => "new-work".to_owned(),
                         _ => "start".to_owned(),
                     };
                     let _ = writeln!(out, "projects-select {what} {r}{}{hidden} | {words}", focused(spot));

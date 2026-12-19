@@ -1490,7 +1490,7 @@ impl Bar {
                 if over {
                     p.fill(r, 8., c.hover);
                 }
-                p.sized(r, Icon::Gear, 14., if over { c.label } else { c.secondary });
+                p.sized(r, Icon::Settings, 14., if over { c.label } else { c.secondary });
             }
             Kind::Gear(..) => {}
             Kind::Entry(..) => {
@@ -1759,12 +1759,6 @@ impl Bar {
     /// Where the name of a workspace of the computer in front stands.
     pub(super) fn row_name(&self, id: &str) -> Option<Rect> {
         self.name_in(|kind, entry| matches!(kind, Kind::Entry(..)) && entry.workspace == id)
-    }
-
-    /// That of the row a workspace is named on: its own, or, for a
-    /// project's first, the project's heading.
-    pub(super) fn row_or_heading(&self, id: &str) -> Option<Rect> {
-        self.name_in(|kind, entry| matches!(kind, Kind::Entry(..) | Kind::Project(..)) && entry.workspace == id)
     }
 
     /// And that of an agent's row.

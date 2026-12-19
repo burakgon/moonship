@@ -790,7 +790,8 @@ mod tests {
         let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], ..LastStart::default() });
         let last = |projects: &Projects| {
             let last = projects.last_start.as_ref().unwrap();
-            (last.of_project("/code/orbit").unwrap().to_owned(), last.computer.clone().unwrap())
+            // What was started, as recorded: no default (0.30) is made of it.
+            (last.projects.iter().find(|(at, _)| at == "/code/orbit").map(|(_, id)| id.clone()).unwrap(), last.computer.clone().unwrap())
         };
         let both = |profile: &str| (profile.to_owned(), profile.to_owned());
         let mut projects = Projects::default();
@@ -820,10 +821,11 @@ mod tests {
         // A project the computer said nothing of yet has its row; a start
         // outside a project is the computer's alone.
         projects.started("/code/moon", "codex");
-        assert_eq!(projects.last_start.as_ref().unwrap().of_project("/code/moon"), Some("codex"));
+        let recorded = |root: &str| projects.last_start.as_ref().unwrap().projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.clone());
+        assert_eq!(recorded("/code/moon").as_deref(), Some("codex"));
         projects.started("", "pi");
         assert_eq!(projects.last_start.as_ref().unwrap().computer.as_deref(), Some("pi"));
-        assert_eq!(projects.last_start.as_ref().unwrap().of_project(""), None);
+        assert_eq!(projects.last_start.as_ref().unwrap().projects.iter().find(|(at, _)| at.is_empty()), None);
         // A computer of before 0.27 says none of it, and none is made up.
         let mut earlier = Projects::default();
         earlier.started("/code/orbit", "codex");

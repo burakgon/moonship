@@ -134,6 +134,7 @@ impl Viewer {
                         | Command::OpenFolder
                         | Command::AddProject
                         | Command::Projects
+                        | Command::Agents
                         | Command::CleanUpWorkspaces
                         | Command::Settings
                         | Command::Review

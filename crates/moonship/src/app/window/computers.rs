@@ -506,15 +506,46 @@ fn address(host: &Computer) -> String {
 impl Viewer {
     /// The card of the computers, with one computer's row marked.
     pub(super) fn open_computers(&mut self, view: View, marked: Option<&str>) {
+        // Since 0.30 a section of Settings.
+        if self.settings_page().is_none_or(|(section, _)| section != crate::app::settings_screen::Section::Computers) {
+            self.settings_section(view, "computers-and-phones");
+        }
         let draft = self.computers.take().and_then(Computers::into_draft).or_else(|| self.computer_draft.take());
         self.computers = Some(Computers::open(marked.map(str::to_owned), draft));
         self.pressed = None;
+        view.request_frame();
+        self.tend_settings_pages(view);
+    }
+
+    /// Leaves the computers for one of them: Settings goes where the card
+    /// is its section, and the card with it.
+    fn leave_computers(&mut self, view: View) {
+        if self.computers.as_ref().is_some_and(|card| card.inside.is_some()) {
+            self.close_settings(view, false);
+        }
+        if let Some(card) = self.computers.take() {
+            self.computer_draft = card.into_draft();
+        }
+        native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
 
     /// Puts the card away. What was written for a new computer is there
     /// again the next time.
     pub(super) fn put_computers_away(&mut self, view: View) {
+        // In Settings a form goes back to the list, and the list goes with
+        // Settings, what was written kept.
+        if let Some(card) = self.computers.as_mut().filter(|card| card.inside.is_some()) {
+            if !card.listing() {
+                card.show_list();
+                view.request_frame();
+                return;
+            }
+            if let Some(card) = self.computers.take() {
+                self.computer_draft = card.into_draft();
+            }
+            self.close_settings(view, false);
+        }
         if let Some(card) = self.computers.take() {
             self.computer_draft = card.into_draft();
         }
@@ -525,7 +556,18 @@ impl Viewer {
 
     /// The card gets every event that is for what is in front.
     pub(super) fn computers_input(&mut self, view: View, event: &Event) -> bool {
+        self.computers_event(view, event, false)
+    }
+
+    /// An event for the card: in Settings, Settings gives its list what is
+    /// pressed in its place and the keys (`given`); its form and a phone's
+    /// code are a card over Settings, and take every event.
+    pub(super) fn computers_event(&mut self, view: View, event: &Event, given: bool) -> bool {
         let Some(card) = &mut self.computers else { return false };
+        let inside = card.inside.is_some() && card.listing();
+        if inside && !given && matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left | Event::Command(_) | Event::Drop { .. }) {
+            return false;
+        }
         match event {
             Event::Wake => {
                 if card.wake() {
@@ -540,6 +582,7 @@ impl Viewer {
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                    Some(_) if inside => return false,
                     Some(_) => {
                         self.put_computers_away(view);
                         return false;
@@ -556,7 +599,16 @@ impl Viewer {
             _ => return false,
         }
         let machines = self.fleet.machines(&self.connection);
+        let listing = card.inside.is_some() && card.listing();
         let outcome = card.input(view, event, &machines, self.size, self.glyphs.scale);
+        // Add a Computer… and a phone's code are a card of their own, as
+        // they were: Settings goes, the card stays in front.
+        if listing && self.computers.as_ref().is_some_and(|card| !card.listing()) {
+            if let Some(card) = &mut self.computers {
+                card.inside = None;
+            }
+            self.close_settings(view, false);
+        }
         if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
             reply_text(&view.pasteboard_text().unwrap_or_default());
         }
@@ -580,10 +632,12 @@ impl Viewer {
         if desktop::direct::pair() {
             return self.put_computers_away(view);
         }
-        // Opened for it alone, one step back leaves it.
+        // Opened for it alone, one step back leaves it: a card over what
+        // is in front, not Settings.
         let alone = self.computers.is_none();
         if alone {
-            self.open_computers(view, None);
+            self.computers = Some(Computers::open(None, self.computer_draft.take()));
+            self.pressed = None;
         }
         if let Some(card) = &mut self.computers {
             card.phone(view, !alone);
@@ -596,7 +650,7 @@ impl Viewer {
         let Some(machine) = machines.iter().find(|m| m.name == name) else { return };
         match choice {
             Choice::Show => {
-                self.put_computers_away(view);
+                self.leave_computers(view);
                 self.go_to_computer(view, name, Then::Show);
             }
             Choice::Edit => {
@@ -626,8 +680,7 @@ impl Viewer {
     fn computer_done(&mut self, view: View, name: String, doing: Doing, result: Result<(), Trouble>) {
         match (doing, result) {
             (Doing::Add(..), Ok(())) if self.computers.as_ref().is_some_and(|card| card.waits_for(&name)) => {
-                self.computers = None;
-                self.put_computers_away(view);
+                self.leave_computers(view);
                 self.go_to_computer(view, name, Then::Show);
             }
             (Doing::Add(..), Ok(())) => {

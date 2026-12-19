@@ -1950,6 +1950,7 @@ impl Viewer {
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
                         Command::AddProject => self.open_projects(view, super::projects_page::Pick::Add, None),
                         Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
+                        Command::Agents => self.open_agents(view, super::agents::Show::First),
                         Command::CleanUpWorkspaces => self.open_projects(view, super::projects_page::Pick::Cleanup(None), None),
                         Command::Review => self.toggle_changes(view),
                         Command::SwitchForm => self.other_form(view),
@@ -3599,6 +3600,8 @@ impl Viewer {
     }
 
     fn draw(&mut self, view: View) {
+        // The page Settings shows in its place, opened or put away.
+        self.tend_settings_pages(view);
         self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();

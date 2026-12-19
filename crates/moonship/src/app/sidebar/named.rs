@@ -253,7 +253,7 @@ impl Bar {
                 if over {
                     p.fill(r, 8., c.hover);
                 }
-                p.icon(lead, Icon::Gear, if over { c.label } else { c.secondary });
+                p.icon(lead, Icon::Settings, if over { c.label } else { c.secondary });
                 p.text(Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r }, "Settings", Style::Title, Align::Start, c.label);
                 true
             }

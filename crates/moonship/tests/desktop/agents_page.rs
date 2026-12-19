@@ -167,8 +167,6 @@ fn profiles_file(home: &Path) -> String {
 fn open_page(app: &mut App) {
     app.ask("settings");
     app.settings_to_agents();
-    until(|| app.scene().contains("setting agent-profiles "));
-    app.click("setting agent-profiles");
     see(app, "\nagents page ");
 }
 

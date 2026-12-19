@@ -181,6 +181,9 @@ pub struct ShortcutsPage {
     sure: bool,
     /// Opened from the rows of Settings: Escape goes back there.
     pub from_settings: bool,
+    /// Drawn in Settings' place for rows (0.30): Settings has the title and
+    /// Esc, the page its find field and rows.
+    pub embedded: bool,
     /// The lines of keys in the file not understood: their numbers, and why.
     problems: Vec<(usize, String)>,
     /// How many of Ghostty's lines give keys to commands of Moonship's.
@@ -221,6 +224,7 @@ impl ShortcutsPage {
             saved: None,
             sure: false,
             from_settings,
+            embedded: false,
             problems: Vec::new(),
             ghostty: None,
             base: Keymap::default(),
@@ -512,10 +516,16 @@ impl ShortcutsPage {
         self.above(scale) + rows.max(px(ROW) * 2) + px(8.) + px(FOOT)
     }
 
+    /// Where the find field stands under the page's top: under its title,
+    /// or at once where Settings has the title.
+    fn top_of(&self) -> f64 {
+        if self.embedded { 18. } else { TOP }
+    }
+
     fn above(&self, scale: f64) -> i32 {
         let px = |n: f64| (n * scale).round() as i32;
         let problem = !self.problems.is_empty() || self.refused.is_some();
-        px(TOP) + px(FIELD) + px(8.) + px(CHIPS) + px(10.) + if problem { px(LINE) + px(8.) } else { 0 }
+        px(self.top_of()) + px(FIELD) + px(8.) + px(CHIPS) + px(10.) + if problem { px(LINE) + px(8.) } else { 0 }
     }
 
     /// How tall a line is: with `inner`, the room the rows have, a place's
@@ -605,7 +615,9 @@ impl ShortcutsPage {
         let title = Rect { x: card.x + pad, y: card.y + px(18.), width: inner - px(48.), height: px(24.) };
         let close_w = the::close_wide(scale);
         let close = Rect { x: right + px(4.) - close_w, y: card.y + px(18.), width: close_w, height: px(24.) };
-        let find = Rect { x: card.x + pad, y: card.y + px(TOP), width: inner, height: px(FIELD) };
+        let find = Rect { x: card.x + pad, y: card.y + px(self.top_of()), width: inner, height: px(FIELD) };
+        // Embedded, Settings' crumb and Esc are its title and close.
+        let (title, close) = if self.embedded { (Rect::default(), Rect::default()) } else { (title, close) };
         let keys_w = wide(Style::Note, "Record Keys") + px(16.);
         let find_keys = Rect { x: find.x + find.width - px(4.) - keys_w, y: find.y + px(4.), width: keys_w, height: find.height - px(8.) };
         let chips_y = find.y + find.height + px(8.);
@@ -1121,8 +1133,10 @@ impl ShortcutsPage {
         let c = &theme.chrome;
         let form = self.form(map, card, scale);
         let mut p = Paint { marks, scale };
-        p.text(form.title, "Keyboard Shortcuts", Style::Dialog, Align::Start, c.label);
-        the::close(&mut p, form.close, self.hover == Some(Part::Close), theme);
+        if !self.embedded {
+            p.text(form.title, "Keyboard Shortcuts", Style::Dialog, Align::Start, c.label);
+            the::close(&mut p, form.close, self.hover == Some(Part::Close), theme);
+        }
         // The find field, and its switch that finds by keys.
         the::search(&mut p, form.find, "", true, "", State::REST.focused(self.recording.is_none()), theme);
         let text = Self::text_rect(form.find, form.find_keys, scale);

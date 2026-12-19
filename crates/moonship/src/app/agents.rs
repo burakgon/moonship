@@ -710,6 +710,9 @@ pub fn sign_ins(profiles: &[Profile], agent: Agent) -> Vec<(String, String)> {
 }
 
 pub struct Agents {
+    /// Where Settings shows it, in its place for rows (0.30): no sheet,
+    /// title or Esc of its own there.
+    pub inside: Option<crate::app::settings_screen::Place>,
     pub sections: Vec<Section>,
     /// The computer whose tab is chosen.
     pub tab: usize,
@@ -792,6 +795,7 @@ impl Agents {
     /// The page on what `show` says; the window asks its computers next.
     pub fn new(sections: Vec<Section>, show: Show) -> Self {
         let mut page = Agents {
+            inside: None,
             sections,
             tab: 0,
             chosen: None,

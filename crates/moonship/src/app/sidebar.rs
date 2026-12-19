@@ -2087,11 +2087,6 @@ impl Bar {
         self.profile_of(id)?.colour
     }
 
-    /// Where the name of a workspace's row of the computer in front stands.
-    pub fn workspace_row(&self, id: &str) -> Option<Rect> {
-        self.row_or_heading(id)
-    }
-
     /// The agent a Terminal runs, where it says which.
     pub fn agent_in(&self, id: u32) -> Option<crate::agents::Agent> {
         crate::agents::Agent::offered(self.facts.get(&id)?.agent())

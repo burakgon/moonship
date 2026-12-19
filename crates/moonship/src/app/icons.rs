@@ -96,8 +96,7 @@ pub enum Icon {
     /// For a toast's or a menu's Undo.
     #[allow(dead_code)]
     Undo,
-    /// A gear, a person and a pin.
-    Gear,
+    /// A person and a pin.
     User,
     Pin,
     /// A project's actions: run, test, lint, build, configure, debug; and
@@ -307,6 +306,23 @@ fn frame((x, y): Point, (width, height): Point, corner: f64) -> Part {
     round([(x, y), (x + width, y), (x + width, y + height), (x, y + height), (x, y)], corner)
 }
 
+/// A gear: eight teeth round a wheel, a hole in its middle.
+fn gear() -> Vec<Part> {
+    let mut rim = Vec::new();
+    for i in 0..8 {
+        let at = TAU * f64::from(i) / 8.0;
+        // Each tooth a flat top between two flanks, the root between teeth.
+        for (offset, radius) in [(-0.30, 5.0), (-0.17, 6.5), (0.17, 6.5), (0.30, 5.0)] {
+            let a = at + offset;
+            rim.push((8.0 + radius * a.cos(), 8.0 + radius * a.sin()));
+        }
+    }
+    let first = rim[0];
+    rim.push(first);
+    let rim: [Point; 33] = rim.try_into().unwrap_or([(8.0, 8.0); 33]);
+    vec![round(rim, 0.6), ring((8.0, 8.0), 2.2)]
+}
+
 /// An icon's parts, in points of its box.
 fn shape(icon: Icon) -> Vec<Part> {
     let window = || frame((2.2, 3.0), (11.6, 10.0), 2.4);
@@ -318,7 +334,8 @@ fn shape(icon: Icon) -> Vec<Part> {
         Icon::Search => vec![ring((7.1, 7.1), 4.1), line([(10.2, 10.2), (13.2, 13.2)])],
         Icon::Sidebar => vec![window(), line([(6.4, 3.0), (6.4, 13.0)])],
         Icon::Panel => vec![window(), line([(9.6, 3.0), (9.6, 13.0)])],
-        Icon::PaneRight => vec![window(), line([(8.0, 3.0), (8.0, 13.0)])],
+        // Two panes apart, not a window with a line: the right panel is that.
+        Icon::PaneRight => vec![frame((2.2, 3.0), (4.4, 10.0), 1.8), frame((9.4, 3.0), (4.4, 10.0), 1.8)],
         Icon::Columns => [3.0, 9.4].into_iter().flat_map(|x| [4.2, 8.0, 11.8].map(|y| line([(x, y), (x + 3.6, y)]))).collect(),
         Icon::Prompt => vec![line([(3.4, 4.4), (7.0, 8.0), (3.4, 11.6)]), line([(8.6, 11.8), (12.6, 11.8)])],
         Icon::Agent => {
@@ -388,14 +405,8 @@ fn shape(icon: Icon) -> Vec<Part> {
             let side = |x| stroke(curve((8.0, 2.4), (x, 6.0), (x, 10.0), (8.0, 13.6)));
             vec![ring((8.0, 8.0), 5.6), line([(2.4, 8.0), (13.6, 8.0)]), side(11.6), side(4.4)]
         }
-        Icon::Settings => vec![
-            line([(3.0, 5.0), (8.5, 5.0)]),
-            line([(11.5, 5.0), (13.0, 5.0)]),
-            line([(3.0, 11.0), (4.5, 11.0)]),
-            line([(7.5, 11.0), (13.0, 11.0)]),
-            ring((10.0, 5.0), 1.5),
-            ring((6.0, 11.0), 1.5),
-        ],
+        // Settings is the gear every program has (0.30), not sliders.
+        Icon::Settings => gear(),
         // The computer's screen stops short of the phone before it.
         Icon::Computers => vec![
             round([(10.8, 4.6), (10.8, 3.2), (1.8, 3.2), (1.8, 10.0), (8.6, 10.0)], 1.5),
@@ -483,15 +494,6 @@ fn shape(icon: Icon) -> Vec<Part> {
             back.extend(arc((9.6, 9.4), 3.2, -0.25, 0.25));
             back.push((6.4, 12.6));
             vec![line([(5.6, 3.4), (2.8, 6.2), (5.6, 9.0)]), stroke(back)]
-        }
-        Icon::Gear => {
-            let mut parts = vec![ring((8.0, 8.0), 2.0)];
-            for i in 0..8 {
-                let angle = TAU * f64::from(i) / 8.0;
-                let (c, s) = (angle.cos(), angle.sin());
-                parts.push(line([(8.0 + 4.6 * c, 8.0 + 4.6 * s), (8.0 + 6.4 * c, 8.0 + 6.4 * s)]));
-            }
-            parts
         }
         Icon::User => {
             let mut shoulders = curve((2.7, 14.0), (3.7, 11.3), (5.7, 10.0), (8.0, 10.0));
@@ -611,7 +613,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 80] = [
+    const ALL: [Icon; 79] = [
         Icon::Lock,
         Icon::LockOpen,
         Icon::Plus,
@@ -689,7 +691,6 @@ mod tests {
         Icon::Info,
         Icon::PaneDown,
         Icon::Undo,
-        Icon::Gear,
         Icon::User,
         Icon::Pin,
     ];
@@ -779,7 +780,7 @@ mod tests {
 
     #[test]
     fn a_frames_corners_are_round_and_it_is_divided_where_it_says() {
-        for icon in [Icon::Sidebar, Icon::Panel, Icon::PaneRight] {
+        for icon in [Icon::Sidebar, Icon::Panel] {
             for edge in [(5.0, 3.0), (5.0, 13.0), (2.2, 5.5), (13.8, 5.5)] {
                 assert!(at(icon, edge) > 200, "{icon:?} {edge:?}");
             }
@@ -787,7 +788,9 @@ mod tests {
         }
         assert!(at(Icon::Sidebar, (6.4, 6.0)) > 200 && at(Icon::Sidebar, (9.6, 6.0)) == 0);
         assert!(at(Icon::Panel, (9.6, 6.0)) > 200 && at(Icon::Panel, (6.4, 6.0)) == 0);
-        assert!(at(Icon::PaneRight, (8.0, 6.0)) > 200 && at(Icon::PaneRight, (5.0, 8.0)) == 0);
+        // A split is two panes apart (0.30), unlike the panel's window.
+        assert!(at(Icon::PaneRight, (2.2, 8.0)) > 200 && at(Icon::PaneRight, (13.8, 8.0)) > 200, "edges");
+        assert!(at(Icon::PaneRight, (8.0, 8.0)) == 0 && at(Icon::PaneRight, (4.6, 8.0)) == 0, "gap {} {}", at(Icon::PaneRight, (8.0, 8.0)), at(Icon::PaneRight, (4.6, 8.0)));
     }
 
     #[test]

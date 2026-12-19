@@ -3,6 +3,7 @@
 use super::*;
 use super::menu::{Menu, Offer};
 use crate::app::agents::{Agents, Change, Outcome, Section, Show};
+use crate::app::settings_screen::{Now, Section as SettingsSection};
 
 /// The picker's doors to the Agents page.
 pub(super) enum Door {
@@ -17,17 +18,6 @@ pub(super) enum Door {
 }
 
 impl Viewer {
-    /// Opens the page on the first account, a tab for each computer that
-    /// answers: the one in front first. Asked again, it goes.
-    pub(super) fn open_agents_card(&mut self, view: View) {
-        if self.agents_card.take().is_some() {
-            native::set_pointer(Pointer::Arrow);
-            view.request_frame();
-            return;
-        }
-        self.open_agents(view, Show::First);
-    }
-
     /// What a door of the picker opens, on the account chosen there.
     pub(super) fn agents_from_picker(&mut self, view: View, door: Door) {
         let chosen = self.agent_picker.as_ref().and_then(|picker| picker.chosen().profile);
@@ -43,14 +33,27 @@ impl Viewer {
         );
     }
 
-    /// Opens the page on what `show` says; open, it goes there.
+    /// Opens the page on what `show` says; open, it goes there. Since 0.30
+    /// it is Settings' Agents section.
     pub(super) fn open_agents(&mut self, view: View, show: Show) {
         view.request_frame();
         self.usage_popover = None;
+        self.agent_picker = None;
+        self.finding = None;
+        if !self.screen.as_ref().is_some_and(|card| card.page(&Now { settings: &self.settings, chosen: self.remembered }, self.size, self.glyphs.scale).is_some_and(|(section, _)| section == SettingsSection::Profiles)) {
+            self.settings_section(view, "agents");
+        }
         if let Some(page) = &mut self.agents_card {
             page.show(show);
             return;
         }
+        self.make_agents(view, show);
+        self.tend_settings_pages(view);
+    }
+
+    /// The page, made anew for the computers that answer: the one in front
+    /// first.
+    pub(super) fn make_agents(&mut self, view: View, show: Show) {
         let mut sections = Vec::new();
         match &self.bar {
             Some(bar) => sections.push(section(&self.connection, bar)),
@@ -70,9 +73,6 @@ impl Viewer {
         // This computer first among the others, as the Sidebar has it.
         others.sort_by_key(|section| section.computer != "local");
         sections.extend(others);
-        self.agent_picker = None;
-        self.finding = None;
-        self.screen = None;
         let mut page = Agents::new(sections, show);
         page.ask(&view.waker(), false);
         self.agents_card = Some(page);
@@ -81,17 +81,31 @@ impl Viewer {
     }
 
     pub(super) fn close_agents_card(&mut self, view: View) {
+        // In Settings it goes with Settings.
+        if self.agents_card.as_ref().is_some_and(|card| card.inside.is_some()) {
+            self.close_settings(view, false);
+        }
         self.agents_card = None;
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
 
     pub(super) fn agents_input(&mut self, view: View, event: &Event) -> bool {
+        self.agents_event(view, event, false)
+    }
+
+    /// An event for the page: in Settings, Settings gives it what is
+    /// pressed in its place and the keys (`given`).
+    pub(super) fn agents_event(&mut self, view: View, event: &Event, given: bool) -> bool {
         if matches!(event, Event::Frame) {
             self.tend_updates(view);
             return false;
         }
         let Some(card) = &mut self.agents_card else { return false };
+        let inside = card.inside.is_some();
+        if inside && !given && matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left | Event::Command(_)) {
+            return false;
+        }
         match event {
             // The panel's answer, where the page asked for it.
             Event::Folder(path) if card.asked_folder => {
@@ -132,6 +146,7 @@ impl Viewer {
                 }
                 Some(Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                Some(_) if inside => return false,
                 Some(_) => {
                     self.close_agents_card(view);
                     return false;
@@ -154,6 +169,9 @@ impl Viewer {
             Outcome::More(under) => {
                 let mut menu = Menu::new();
                 menu.add("Open Profiles File", Offer::AgentChange(card.tab, String::new(), Change::File));
+                // What the menu's Install Moonship's Skill and Hook… does:
+                // a part of setting up agents, so here too.
+                menu.add("Install Moonship’s Skill and Hook…", Offer::Command(Command::SetUpAgents));
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::Models(under) | Outcome::Efforts(under) => {

@@ -18,6 +18,10 @@ impl Viewer {
     /// first. Open, it goes there.
     pub(super) fn open_projects(&mut self, view: View, pick: Pick, computer: Option<String>) {
         view.request_frame();
+        // Since 0.30 a section of Settings.
+        if self.settings_page().is_none_or(|(section, _)| section != crate::app::settings_screen::Section::Projects) {
+            self.settings_section(view, "projects");
+        }
         let waker = view.waker();
         let paste = matches!(pick, Pick::Add).then(|| pasted_address(view)).flatten();
         if let Some(page) = &mut self.projects_page {
@@ -44,9 +48,7 @@ impl Viewer {
         others.sort_by_key(|section| section.computer != "local");
         sections.extend(others);
         self.agent_picker = None;
-        self.agents_card = None;
         self.finding = None;
-        self.screen = None;
         let mut page = ProjectsPage::new(sections, Pick::All);
         if let Some(at) = computer.as_ref().and_then(|name| page.sections.iter().position(|section| section.computer == *name)) {
             page.tab = at;
@@ -56,6 +58,7 @@ impl Viewer {
         self.projects_page = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
+        self.tend_settings_pages(view);
     }
 
     /// Opens the page on the project of a workspace of the list.
@@ -74,17 +77,31 @@ impl Viewer {
     }
 
     pub(super) fn close_projects_page(&mut self, view: View) {
+        // In Settings it goes with Settings.
+        if self.projects_page.as_ref().is_some_and(|page| page.inside.is_some()) {
+            self.close_settings(view, false);
+        }
         self.projects_page = None;
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
 
     pub(super) fn projects_input(&mut self, view: View, event: &Event) -> bool {
+        self.projects_event(view, event, false)
+    }
+
+    /// An event for the page: in Settings, Settings gives it what is
+    /// pressed in its place and the keys (`given`).
+    pub(super) fn projects_event(&mut self, view: View, event: &Event, given: bool) -> bool {
         if matches!(event, Event::Frame) {
             self.tend_projects(view);
             return false;
         }
         let Some(page) = &mut self.projects_page else { return false };
+        let inside = page.inside.is_some();
+        if inside && !given && matches!(event, Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left | Event::Command(_)) {
+            return false;
+        }
         match event {
             Event::Wake => {
                 if page.poll(&view.waker()) {
@@ -104,6 +121,7 @@ impl Viewer {
                 }
                 Some(Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::AddProject | Command::Projects | Command::CleanUpWorkspaces) | None => return false,
+                Some(_) if inside => return false,
                 Some(_) => {
                     self.close_projects_page(view);
                     return false;
@@ -134,28 +152,13 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
-            Outcome::Always(under, key) => {
-                let Some(root) = page.root().map(str::to_owned) else { return true };
-                let Some(section) = page.sections.get(page.tab) else { return true };
-                let Some(listed) = section.listed(&root) else { return true };
-                let (tab, mut menu) = (page.tab, Menu::new());
-                if key == "profile" {
-                    menu.choose("The One Used Last", listed.always.is_none(), Offer::ProjectAlways(tab, root.clone(), "profile", "none".to_owned()));
-                    menu.rule();
-                    for (id, title) in section.starts.iter().flatten() {
-                        menu.choose(title.clone(), listed.always.as_deref() == Some(id.as_str()), Offer::ProjectAlways(tab, root.clone(), "profile", id.clone()));
-                    }
-                } else {
-                    let holds = match listed.goes {
-                        Some(true) => "folder",
-                        Some(false) => "branch",
-                        None => "none",
-                    };
-                    for (word, title) in super::carry_on::PLACES {
-                        menu.choose(title, holds == word, Offer::ProjectAlways(tab, root.clone(), "place", word.to_owned()));
-                    }
+            // Settings › New Work for this project, in the same Settings.
+            Outcome::NewWork(root) => {
+                crate::app::settings_screen::set_scope(Some(root));
+                if let Some(card) = &mut self.screen {
+                    card.open_section(crate::app::settings_screen::Section::NewWork);
                 }
-                self.offer_at(view, menu, Some(under));
+                view.request_frame();
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::OpenFolder => {
@@ -169,16 +172,6 @@ impl Viewer {
             }
         }
         true
-    }
-
-    /// What a project's new work always starts with, or where it always
-    /// goes, as its page's menu chose it: its computer keeps it.
-    pub(super) fn project_always(&mut self, view: View, section: usize, root: &str, key: &str, value: &str) {
-        let Some(connection) = self.projects_page.as_ref().and_then(|page| page.sections.get(section)).map(|section| section.connection.clone()) else { return };
-        match key {
-            "profile" => self.set_always(view, &connection, root, (value != "none").then_some(value)),
-            _ => self.set_always_place(view, &connection, root, value),
-        }
     }
 
     /// The branch a project's new work starts from, as its menu chose it.

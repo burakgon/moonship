@@ -406,6 +406,9 @@ enum Face {
 }
 
 pub struct Computers {
+    /// Where Settings shows its list (0.30); its form and a phone's code
+    /// stay a card over Settings.
+    pub inside: Option<crate::app::settings_screen::Place>,
     face: Face,
     /// The rows' names as they stand: they keep their places while the
     /// pointer is over the card.
@@ -502,7 +505,23 @@ fn wrap(text: &str, style: Style, room: f64) -> Vec<String> {
 
 impl Computers {
     pub fn open(marked: Option<String>, draft: Option<Form>) -> Self {
-        Self { face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0. }
+        Self { inside: None, face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0. }
+    }
+
+    /// Back from a form or a phone's code to the list, keeping what was
+    /// written for a new computer.
+    pub fn show_list(&mut self) {
+        if let Face::Form(form) = std::mem::replace(&mut self.face, Face::List)
+            && form.written()
+        {
+            self.draft = Some(form);
+        }
+        self.hover = None;
+    }
+
+    /// Whether it shows its list, not a form or a phone's code.
+    pub fn listing(&self) -> bool {
+        matches!(self.face, Face::List)
     }
 
     /// What was written in it for a new computer, as it goes away.
@@ -674,8 +693,12 @@ impl Computers {
         let fixed = px(54.) + px(12. + 44. + 4. + 14.);
         let height = (fixed + full).min(most);
         let place = picker::place(size, scale, height);
-        // As high in the window as the drawing has it.
-        let card = Rect { y: px(84.).min((size.1 as i32 - height) / 3).max(px(8.)), ..place };
+        // As high in the window as the drawing has it; in Settings, its
+        // rows under the crumb, with no title of their own.
+        let card = match self.inside {
+            Some(inside) => Rect { x: inside.area.x + px(10.), y: inside.area.y + inside.head - px(42.), width: inside.area.width - px(20.), height: height.min(inside.area.height - inside.head + px(30.)) },
+            None => Rect { y: px(84.).min((size.1 as i32 - height) / 3).max(px(8.)), ..place },
+        };
         let (x, inner) = (card.x + px(PAD), card.width - 2 * px(PAD));
         let title = Rect { x, y: card.y + px(18.), width: inner, height: px(24.) };
         let list = Rect { x: card.x + px(12.), y: card.y + px(54.), width: card.width - 2 * px(12.), height: (height - fixed).max(0) };
@@ -1205,6 +1228,10 @@ impl Computers {
             }
             MouseKind::Down if mouse.button == 0 => {
                 if !layout.card.contains(mouse.x, mouse.y) {
+                    // In Settings the rest is Settings'.
+                    if self.inside.is_some() && matches!(self.face, Face::List) {
+                        return Outcome::Stay;
+                    }
                     return Outcome::Close;
                 }
                 match spot {
@@ -1273,8 +1300,11 @@ impl Computers {
     pub fn draw(&self, machines: &[Machine], size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let rows = self.rows(machines);
         let layout = self.lay_out(&rows, size, scale);
-        picker::behind(size, theme, marks);
-        card::frame(layout.card, scale, theme, marks);
+        let listed = self.inside.is_some() && matches!(self.face, Face::List);
+        if !listed {
+            picker::behind(size, theme, marks);
+            card::frame(layout.card, scale, theme, marks);
+        }
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
         let title = match &self.face {
@@ -1283,7 +1313,7 @@ impl Computers {
             Face::Form(_) => "Add a computer".to_owned(),
             Face::Phone(phone) => self.phone_words(phone, true).0.to_owned(),
         };
-        if let Some(r) = layout.title {
+        if let Some(r) = layout.title.filter(|_| !listed) {
             p.text(r, &title, Style::Dialog, Align::Start, c.label);
             if matches!(self.face, Face::List) {
                 super::look::caps(&mut p, r.x + r.width, r.y + r.height / 2, &["Esc"], theme);

@@ -184,6 +184,8 @@ impl Facts<'_> {
 }
 
 pub struct BrowserPage {
+    /// Where Settings shows it (0.30): its crumb's row is the head.
+    pub inside: Option<super::settings_screen::Place>,
     pub chosen: String,
     name: TextField,
     focus: Option<Spot>,
@@ -244,7 +246,7 @@ fn wide(style: Style, text: &str, scale: f64) -> i32 {
 impl BrowserPage {
     pub fn new(profiles: &Profiles, chosen: Option<&str>) -> Self {
         let chosen = chosen.filter(|id| profiles.known(id)).unwrap_or(DEFAULT).to_owned();
-        let mut page = BrowserPage { chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0 };
+        let mut page = BrowserPage { inside: None, chosen: String::new(), name: TextField::default(), focus: None, hover: None, held: None, import: None, refused: None, saved: None, list_top: 0, detail_top: 0 };
         page.choose(profiles, &chosen);
         page
     }
@@ -311,15 +313,22 @@ impl BrowserPage {
         if cfg!(target_os = "macos") && x < px(84.) {
             y = y.max(px(44.)).min((h - height).max(0));
         }
-        let sheet = Rect { x, y, width, height };
+        // In Settings, its place there: the crumb's row its head, with
+        // Settings' Esc, and of an import its title after the crumb.
+        let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
         let mut spots = Vec::new();
         let mut words = Vec::new();
-        let head = Rect { height: px(HEAD), ..sheet };
-        // Its close, as Settings has it: Esc in a cap.
-        let esc = super::look::close_wide(scale);
-        let close = Rect { x: sheet.x + sheet.width - px(14.) - esc, y: head.y + (head.height - px(24.)) / 2, width: esc, height: px(24.) };
-        spots.push((Spot::Close, close));
-        let title = Rect { x: sheet.x + px(24.), y: head.y, width: close.x - sheet.x - px(36.), height: head.height };
+        let head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
+        let title = match self.inside {
+            Some(place) => Rect { x: place.from + px(18.), y: head.y, width: (place.to - place.from - px(30.)).max(0), height: head.height },
+            None => {
+                // Its close, as Settings has it: Esc in a cap.
+                let esc = super::look::close_wide(scale);
+                let close = Rect { x: sheet.x + sheet.width - px(14.) - esc, y: head.y + (head.height - px(24.)) / 2, width: esc, height: px(24.) };
+                spots.push((Spot::Close, close));
+                Rect { x: sheet.x + px(24.), y: head.y, width: close.x - sheet.x - px(36.), height: head.height }
+            }
+        };
         let body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: sheet.height - head.height };
         // A narrow sheet gives the list less room, never none.
         let list_w = if sheet.width < px(640.) { px(190.) } else { px(LIST) };
@@ -660,6 +669,10 @@ impl BrowserPage {
                     MouseKind::Down if mouse.button == 0 => {
                         if !layout.sheet.contains(mouse.x, mouse.y) {
                             let changed = self.keep_name(profiles);
+                            // In Settings the rest is Settings'.
+                            if self.inside.is_some() {
+                                return if changed { Outcome::Changed } else { Outcome::Stay };
+                            }
                             return if changed { Outcome::Changed } else { Outcome::Close };
                         }
                         // Leaving the name keeps it.
@@ -969,16 +982,20 @@ impl BrowserPage {
         let layout = self.lay_out(facts, size, scale);
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
-        // A page as Settings is.
-        super::look::page(&mut p, size, layout.sheet, theme);
+        // A page as Settings is; in Settings, on its ground.
+        if self.inside.is_none() {
+            super::look::page(&mut p, size, layout.sheet, theme);
+        }
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         let profiles = facts.profiles;
         let title = match &self.import {
             Some(import) => format!("Import Cookies into {}", profiles.name(&import.profile)),
+            None if self.inside.is_some() => String::new(),
             None => "Browser Profiles".into(),
         };
-        p.text(layout.title, &title, Style::Dialog, Align::Start, c.label);
+        let style = if self.inside.is_some() { Style::Quiet } else { Style::Dialog };
+        p.text(layout.title, &title, style, Align::Start, if self.inside.is_some() { c.secondary } else { c.label });
         let hair = p.px(1.).max(1);
         p.fill(Rect { x: layout.sheet.x, y: layout.body.y, width: layout.sheet.width, height: hair }, 0., theme.edge());
         p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., theme.edge());

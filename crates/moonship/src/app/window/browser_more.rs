@@ -295,7 +295,10 @@ impl Viewer {
             return;
         }
         self.sync_browser_profiles(view);
-        self.screen = None;
+        // Since 0.30 a section of Settings.
+        if self.settings_page().is_none_or(|(section, _)| section != crate::app::settings_screen::Section::Browser) {
+            self.settings_section(view, "browser");
+        }
         self.agent_picker = None;
         self.finding = None;
         self.browser_more.elements = None;
@@ -307,6 +310,22 @@ impl Viewer {
         self.forget_pointer(view);
         self.page_outcome(view, outcome);
         view.request_frame();
+        self.tend_settings_pages(view);
+    }
+
+    /// The page in Settings' Browser section: made where it shows, kept in
+    /// its place, put away where Settings shows another.
+    pub(super) fn tend_browser_in_settings(&mut self, view: View, wanted: bool, place: Option<crate::app::settings_screen::Place>) {
+        match (self.browser_more.page.as_ref().map(|page| page.inside.is_some()), wanted) {
+            (None, true) => self.open_browser_page(view, None, false),
+            (Some(_), true) => {
+                if let Some(page) = &mut self.browser_more.page {
+                    page.inside = place;
+                }
+            }
+            (Some(true), false) => self.browser_more.page = None,
+            _ => {}
+        }
     }
 
     /// Whether a card of this part is over the window: pages hide under it.
@@ -346,7 +365,8 @@ impl Viewer {
             self.tend_browser_more(view);
             return false;
         }
-        if self.browser_more.page.is_some() {
+        // In Settings, Settings gives the page what is pressed in its place.
+        if self.browser_more.page.as_ref().is_some_and(|page| page.inside.is_none()) {
             return self.browser_page_input(view, event);
         }
         if self.browser_more.elements.is_some() {
@@ -389,7 +409,8 @@ impl Viewer {
         self.deliver(view);
     }
 
-    fn browser_page_input(&mut self, view: View, event: &Event) -> bool {
+    pub(super) fn browser_page_input(&mut self, view: View, event: &Event) -> bool {
+        let inside = self.browser_more.page.as_ref().is_some_and(|page| page.inside.is_some());
         match event {
             Event::Command(number) => match Command::numbered(*number) {
                 Some(Command::CloseTerminal) => {
@@ -398,6 +419,7 @@ impl Viewer {
                 }
                 Some(Command::SelectAll | Command::ClearScrollback) => return true,
                 Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
+                Some(_) if inside => return false,
                 Some(_) => {
                     self.close_browser_page(view);
                     return false;
@@ -449,6 +471,10 @@ impl Viewer {
     }
 
     fn close_browser_page(&mut self, view: View) {
+        // In Settings it goes with Settings.
+        if self.browser_more.page.as_ref().is_some_and(|page| page.inside.is_some()) {
+            self.close_settings(view, false);
+        }
         // A step that waits on the browser goes on: what it brings is kept.
         // Another browser's store read for the sheet is no longer wanted.
         self.browser_more.page = None;
