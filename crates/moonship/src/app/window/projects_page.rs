@@ -134,6 +134,7 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
+            Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::OpenFolder => {
                 let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
                 self.close_projects_page(view);

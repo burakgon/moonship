@@ -11,16 +11,39 @@ use std::path::PathBuf;
 const MOST: usize = 32 << 10;
 
 fn place(root: &str) -> PathBuf {
+    named("refused", root)
+}
+
+fn named(kind: &str, root: &str) -> PathBuf {
     let digest: String = crate::sys::sha256(root.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
-    Runtime::locate().dir.join(format!("refused-{digest}"))
+    Runtime::locate().dir.join(format!("{kind}-{digest}"))
 }
 
 pub(super) fn keep(root: &str, said: &str) {
+    write(place(root), said);
+}
+
+/// A pause of this checkout where Git was stopped at its time limit as it
+/// went on, by what its files were then: kept as a refused commit's words
+/// are, and asked whether the pause is still that one.
+pub(super) fn cut(root: &str, pause: &str) {
+    write(named("cut", root), pause);
+}
+
+pub(super) fn was_cut(root: &str, pause: &str) -> bool {
+    let mut text = String::new();
+    fs::File::open(named("cut", root)).and_then(|file| file.take(256).read_to_string(&mut text)).is_ok() && text == pause
+}
+
+pub(super) fn uncut(root: &str) {
+    let _ = fs::remove_file(named("cut", root));
+}
+
+fn write(path: PathBuf, said: &str) {
     let runtime = Runtime::locate();
     if runtime.ensure_private().is_err() {
         return;
     }
-    let path = place(root);
     let _ = fs::remove_file(&path);
     if let Ok(mut file) = fs::File::options().write(true).create_new(true).mode(0o600).open(&path) {
         let _ = file.write_all(said.as_bytes());

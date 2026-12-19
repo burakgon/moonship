@@ -464,7 +464,7 @@ impl Claude {
         self.commands = answer.arr("commands").to_vec();
         self.told_of_itself(&answer);
         if let Some(mode) = answer.str("current_permission_mode") {
-            self.current_mode = mode.to_owned();
+            self.current_mode = told_mode(mode);
         }
         self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", Self::can())));
         let held = std::mem::take(&mut self.held);
@@ -535,8 +535,8 @@ impl Claude {
         // Claude Code (0.29).
         use super::{access_choice, plan_choice};
         let mut choices = vec![
-            access_choice("default", "ask", "Asks before it edits a file or runs a command"),
-            access_choice("acceptEdits", "edits", "Edits files without asking, asks before commands"),
+            access_choice("default", "ask", "Asks before it edits a file or runs a command, except commands Claude Code itself counts as safe"),
+            access_choice("acceptEdits", "edits", "Edits files without asking; asks before commands, except those Claude Code itself counts as safe"),
         ];
         if found.is_none_or(|m| m.flag("supportsAutoMode")) {
             choices.push(access_choice("auto", "auto", "Decides what is safe to do unasked, asks about the rest"));
@@ -573,7 +573,7 @@ impl Claude {
                     self.events.push(Event::Session(self.session.clone()));
                 }
                 if let Some(mode) = frame.str("permissionMode") {
-                    self.current_mode = mode.to_owned();
+                    self.current_mode = told_mode(mode);
                 }
                 if let Some(model) = frame.str("model").filter(|m| Some(*m) != self.answering.as_deref()) {
                     self.answering = Some(model.to_owned());
@@ -1162,10 +1162,16 @@ impl Claude {
             return;
         }
         let ok = frame.str("subtype") == Some("success") && !frame.flag("is_error");
-        // A message sent into the turn cuts what streams and goes on in the
-        // same turn: the cut part's result ends nothing.
+        let aborted = frame.str("terminal_reason") == Some("aborted_streaming");
+        // A message sent into the turn that this result does not answer is
+        // taken up as a turn of its own: the part before it ends here.
+        if !self.stopping && (ok || aborted) && self.anew(frame, &uuids, ok && !aborted) {
+            return;
+        }
+        // One whose messages are not told: the cut part's result ends
+        // nothing, and the turn goes on with what was sent into it.
         let more = self.ours.iter().any(|o| !uuids.contains(&o.as_str()));
-        if !ok && !self.stopping && frame.str("terminal_reason") == Some("aborted_streaming") && more {
+        if !ok && !self.stopping && aborted && more {
             return;
         }
         self.result = true;
@@ -1192,6 +1198,45 @@ impl Claude {
             }
         }
         self.end("failed");
+    }
+
+    /// Messages sent into the turn that a result of its does not answer:
+    /// Claude Code takes them up next as a turn of their own, a message of
+    /// the person's in its record as one sent while nothing ran (2.1.353:
+    /// `priority:"now"` cuts the answer that streams, and the result of what
+    /// was cut tells no reason to stop). The part before them ends with the
+    /// result, cut short by them where it did not end by itself. False where
+    /// none is left, or the result tells no messages it answers.
+    fn anew(&mut self, frame: &J, uuids: &[&str], ok: bool) -> bool {
+        if uuids.is_empty() {
+            return false;
+        }
+        // The message that began the turn, where one of ours did.
+        let first = if self.own { None } else { self.ours.first().cloned() };
+        if first.as_deref().is_some_and(|first| !uuids.contains(&first)) {
+            return false;
+        }
+        let left: Vec<String> = self.ours.iter().filter(|o| Some(o.as_str()) != first.as_deref() && !uuids.contains(&o.as_str())).cloned().collect();
+        let sent: Vec<String> = left.iter().filter_map(|uuid| self.sent.get(uuid).map(|(id, _)| id.clone())).collect();
+        if sent.is_empty() {
+            return false;
+        }
+        let cut = !ok || matches!(frame.get("stop_reason"), Some(J::Null));
+        // What the cut part left open stops with it, but for what goes on
+        // in the background.
+        let open: Vec<String> = self.tools.iter().filter(|(_, t)| !self.inside_behind(t.inside.as_deref())).map(|(id, _)| id.clone()).collect();
+        for id in open {
+            let Some(tool) = self.tools.remove(&id) else { continue };
+            self.events.push(Event::Set(tool.item.with("state", "stopped")));
+        }
+        self.blocks.clear();
+        self.streamed.clear();
+        self.ours = left;
+        self.own = false;
+        self.result = false;
+        self.events.push(Event::State(J::obj().with("doing", J::Null)));
+        self.events.push(Event::Anew { cut, sent });
+        true
     }
 
     fn failure(&mut self, error: &str, text: &str) {
@@ -1776,6 +1821,10 @@ impl Driver for Claude {
         }
     }
 
+    fn steers_anew(&self) -> bool {
+        true
+    }
+
     fn can_go_back(&self) -> bool {
         true
     }
@@ -2339,7 +2388,7 @@ pub fn as_it_was(session: &str) -> [Option<String>; 3] {
     }
     for entry in String::from_utf8_lossy(&bytes).lines().rev().filter_map(J::parse_agent).filter(|e| !e.flag("isSidechain")) {
         let told = |key: &str| entry.str(key).filter(|v| !v.is_empty()).map(str::to_owned);
-        mode = mode.or_else(|| told("permissionMode"));
+        mode = mode.or_else(|| told("permissionMode").map(|mode| told_mode(&mode)));
         if entry.str("type") == Some("assistant") {
             effort = effort.or_else(|| told("effort"));
             model = model.or_else(|| told("requestedModel"));
@@ -2437,6 +2486,13 @@ pub fn transcript(session: &str) -> Option<PathBuf> {
 /// elsewhere; as for all once the process is gone.
 pub fn transcript_of(pid: i32, session: &str) -> Option<PathBuf> {
     crate::claude::home_of(pid).and_then(|home| kept_in(&home, session)).or_else(|| transcript(session))
+}
+
+/// A mode as Claude Code tells it, in the names it is given by: 2.1.353
+/// names its asking mode `manual` and still takes `default`, which Moonship
+/// passes and shows as Ask First.
+fn told_mode(mode: &str) -> String {
+    if mode == "manual" { "default".to_owned() } else { mode.to_owned() }
 }
 
 fn kept_in(home: &std::path::Path, session: &str) -> Option<PathBuf> {
@@ -2568,6 +2624,58 @@ mod review_tests {
         // Bash: what it is let do beside itself, in words.
         let bash = card(r#"{"type":"control_request","request_id":"r3","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"make","dangerouslyDisableSandbox":true,"run_in_background":true},"tool_use_id":"toolu_3"}}"#);
         assert_eq!(bash.str("why"), Some("Runs outside the sandbox.\nGoes on in the background."));
+    }
+
+    /// The real lab of 0.29 (F): Claude Code 2.1.353 cut the answer that
+    /// streamed for a message sent into its turn, ended the part it cut with
+    /// a success that tells no reason to stop, and took the message up as a
+    /// turn of its own, with a result of its own.
+    #[test]
+    fn a_message_sent_into_a_turn_is_taken_up_as_a_turn_of_its_own_and_what_it_cut_short_says_so() {
+        let session = "6d9b5079-d021-4612-86e5-6ea0cd1f1b32";
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", session, None, None, None);
+        let (first, steer) = (uuid_of("k1"), uuid_of("k2"));
+        let into = |claude: &mut Claude| {
+            claude.working = true;
+            claude.running = true;
+            claude.ours = vec![first.clone(), steer.clone()];
+            claude.sent.insert(first.clone(), ("i1".into(), true));
+            claude.sent.insert(steer.clone(), ("i3".into(), false));
+        };
+        let result = |uuid: &str, stop: &str| format!(r#"{{"type":"result","subtype":"success","is_error":false,"stop_reason":{stop},"result":"counting 1 2","user_message_uuids":["{uuid}"],"session_id":"{session}"}}"#);
+        into(&mut claude);
+        claude.frame(&result(&first, "null"));
+        let told = format!("{:?}", claude.events());
+        assert!(told.contains(r#"Anew { cut: true, sent: ["i3"] }"#) && !told.contains("Ended"), "{told}");
+        // Its own result ends the turn it began.
+        claude.frame(&result(&steer, r#""end_turn""#));
+        assert!(claude.events().contains(&Event::Ended("done")));
+        // One that ended by itself as the message came is not cut short.
+        into(&mut claude);
+        claude.frame(&result(&first, r#""end_turn""#));
+        let told = format!("{:?}", claude.events());
+        assert!(told.contains(r#"Anew { cut: false, sent: ["i3"] }"#), "{told}");
+        // Nor taken for another's: a cut as Claude Code told it before.
+        into(&mut claude);
+        claude.frame(&format!(r#"{{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","user_message_uuid":"{first}","session_id":"{session}"}}"#));
+        let told = format!("{:?}", claude.events());
+        assert!(told.contains(r#"Anew { cut: true, sent: ["i3"] }"#) && !told.contains("Ended"), "{told}");
+    }
+
+    /// The real lab of 0.29: Claude Code 2.1.353 names its asking mode
+    /// `manual`, and still takes `default`.
+    #[test]
+    fn the_mode_claude_code_calls_manual_is_ask_first() {
+        let session = "6d9b5079-d021-4612-86e5-6ea0cd1f1b32";
+        let mut claude = Claude::new("0123456789abcdef0123456789abcdef", "/w", session, None, None, None);
+        claude.frame(r#"{"type":"control_response","response":{"subtype":"success","request_id":"initialize","response":{"models":[],"commands":[],"current_permission_mode":"manual"}}}"#);
+        claude.frame(&format!(r#"{{"type":"system","subtype":"init","session_id":"{session}","permissionMode":"manual","model":"claude-opus-5-5"}}"#));
+        let J::Arr(options) = claude.options() else { panic!("no options") };
+        let mode = options.iter().find(|o| o.str("id") == Some("mode")).unwrap();
+        assert_eq!((mode.str("value"), mode.str("shown")), (Some("default"), Some("Ask First")));
+        assert!(!mode.text().contains("manual"), "{}", mode.text());
+        // What a Terminal of it would be started in.
+        assert_eq!(claude.current_mode, "default");
     }
 
     /// Review F12: a request nested deep, or with a string cut inside a

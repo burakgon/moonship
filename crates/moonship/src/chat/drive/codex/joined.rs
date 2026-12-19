@@ -1772,8 +1772,8 @@ impl Driver for Joined {
 /// for Codex (0.29).
 const ACCESS: [(&str, &str, &str); 4] = [
     ("ask", "Ask First", "Reads and runs what changes nothing; asks before anything else"),
-    ("edits", "Accept Edits", "Edits and runs commands in the workspace; asks before going outside it"),
-    ("auto", "Auto", "Works in the workspace; its reviewer allows what is routine and asks you the rest"),
+    ("edits", "Accept Edits", "Edits and runs commands in the workspace and the temporary folders; asks before going beyond them"),
+    ("auto", "Auto", "Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you"),
     ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),
 ];
 

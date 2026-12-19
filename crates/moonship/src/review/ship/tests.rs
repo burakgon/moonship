@@ -198,6 +198,9 @@ fn hooks_and_signing_are_reported_but_never_run_until_confirmation() {
         staged(repo);
         repo.git(&["config", "core.hooksPath", ".hooks"]);
         repo.git(&["config", "commit.gpgSign", "true"]);
+        // A hooks folder of the repository's own runs only once allowed.
+        assert_eq!(commit_preview(root).err(), Some(UNALLOWED));
+        allow(root, &programs(root).unwrap().hex()).unwrap();
         let before = commit_preview(root).unwrap();
         assert!(before.signed && !before.hooks);
         fs::create_dir(repo.0.join(".hooks")).unwrap();
@@ -347,8 +350,8 @@ fn previews_refuse_embedded_credentials_unsafe_helpers_and_multiple_destinations
             "filter.local.clean",
         ] {
             repo.git(&["config", cmd, "!touch marker"]);
-            assert_eq!(commit_preview(root), Err(UNTRUSTED));
-            assert_eq!(push_preview(root), Err(UNTRUSTED));
+            assert_eq!(commit_preview(root), Err(UNALLOWED));
+            assert_eq!(push_preview(root), Err(UNALLOWED));
             repo.git(&["config", "--unset", cmd]);
         }
         assert!(!repo.0.join("marker").exists());

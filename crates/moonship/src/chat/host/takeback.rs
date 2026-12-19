@@ -51,6 +51,10 @@ pub(super) struct Taking {
     /// Whether the files of the turn the last message begins were kept
     /// before it went: `false` once it went without waiting for them.
     kept_first: Option<bool>,
+    /// The turn a message was sent into whose files were kept for the turn
+    /// it begins in the agent's record (0.29): they count for that turn
+    /// alone, which begins as this one ends.
+    steered: Option<String>,
 }
 
 /// After two slow checkpoints in a row, messages go without waiting for
@@ -58,9 +62,12 @@ pub(super) struct Taking {
 const SLOW_REST: Duration = Duration::from_secs(5 * 60);
 
 impl Taking {
-    pub(super) fn new(talk: &Talk, driver: &dyn Driver) -> Taking {
+    pub(super) fn new(talk: &mut Talk, driver: &dyn Driver) -> Taking {
         let keeps = !driver.follows() && !talk.head.flag("play") && std::env::var_os("MOONSHIP_NO_CHECKPOINTS").is_none();
-        let folder = talk.head.str("folder").unwrap_or_default();
+        let folder = talk.head.str("folder").unwrap_or_default().to_owned();
+        // As the checkpoints' thread tells a folder in Git, without Git.
+        talk.outside_git = !folder.is_empty() && !std::path::Path::new(&folder).ancestors().any(|f| f.join(".git").symlink_metadata().is_ok());
+        let folder = folder.as_str();
         // The files as they are first, to tell whether they changed before
         // a turn whose files are kept only once it began.
         let mut turns = (keeps && !folder.is_empty()).then(|| Turns::new(&talk.chat, folder));
@@ -85,14 +92,36 @@ impl Taking {
         self.later.is_some()
     }
 
+    /// Whether the files of its turns are kept here.
+    pub(super) fn keeps(&self) -> bool {
+        self.turns.is_some()
+    }
+
     /// Before a message goes that begins a turn: the files are kept first,
     /// and the message waits for them, `AHEAD_MOST` at most.
     fn ahead(&mut self, talk: &mut Talk) {
-        if self.turns.is_none() || talk.gate || talk.working() {
+        if talk.working() {
             return;
         }
+        self.keep_ahead(talk);
+    }
+
+    /// Before a message goes into the turn that runs where the agent takes
+    /// it up as a turn of its own (0.29): its files are kept first, as for
+    /// one sent while nothing runs.
+    fn ahead_of_steer(&mut self, talk: &mut Talk) {
+        let Some(turn) = talk.running_turn().map(str::to_owned) else { return };
+        if self.keep_ahead(talk) {
+            self.steered = Some(turn);
+        }
+    }
+
+    fn keep_ahead(&mut self, talk: &mut Talk) -> bool {
+        if self.turns.is_none() || talk.gate {
+            return false;
+        }
         let resting = self.resting();
-        let Some(turns) = self.turns.as_mut() else { return };
+        let Some(turns) = self.turns.as_mut() else { return false };
         turns.ahead();
         self.aheads += 1;
         self.kept_first = Some(false);
@@ -100,6 +129,7 @@ impl Taking {
             talk.gate = true;
             self.gate = Some(Instant::now() + crate::chat::turns::AHEAD_MOST);
         }
+        true
     }
 }
 
@@ -116,13 +146,29 @@ impl Host {
     /// when it comes once the files are taken back.
     pub(super) fn takeback(&mut self, fd: RawFd, value: &J, who: &Who) -> Option<Option<String>> {
         let what = value.str("do")?;
-        if what == "send" && !self.taking.busy() {
-            self.taking.ahead(&mut self.talk);
+        if matches!(what, "send" | "now") && !self.taking.busy() {
+            if self.talk.steers(who, value) {
+                if self.driver.steers_anew() {
+                    self.taking.ahead_of_steer(&mut self.talk);
+                }
+            } else {
+                self.taking.ahead(&mut self.talk);
+            }
         }
         // Another chat says it continues this one (0.29).
         if what == "continued" {
             let key = value.str("key").unwrap_or_default();
             let line = match self.talk.continued(value.str("chat").unwrap_or_default()) {
+                Ok(()) => J::obj().with("re", key).with("ok", true),
+                Err(why) => J::obj().with("re", key).with("error", why),
+            };
+            return Some(Some(line.text()));
+        }
+        // Whether a copy can begin after an answer, asked before its tab
+        // opens (0.29): as the copy's own program will find it.
+        if what == "fork-check" {
+            let key = value.str("key").unwrap_or_default();
+            let line = match crate::chat::copy::check(&self.talk.chat, value.str("at").unwrap_or_default(), value.str("as")) {
                 Ok(()) => J::obj().with("re", key).with("ok", true),
                 Err(why) => J::obj().with("re", key).with("error", why),
             };
@@ -145,7 +191,7 @@ impl Host {
             return error("A moment: the files are being taken back.");
         }
         if who.inside {
-            return error("Only a person takes a conversation back, in a window or on a phone.");
+            return error("Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back. Take it back in a window or on a phone.");
         }
         let result = if what == "rewind" { self.rewind(fd, &key, value) } else { self.undo(fd, &key) };
         match result {
@@ -234,7 +280,8 @@ impl Host {
             self.taking.off_told = true;
             self.talk.checkpoints_off(why);
         }
-        for mark in marks {
+        let mut marks = marks.into_iter().peekable();
+        while let Some(mark) = marks.next() {
             match mark {
                 Mark::Began { turn } => {
                     let start = match self.taking.kept_first.take() {
@@ -244,7 +291,15 @@ impl Host {
                     };
                     turns.began(&turn, start);
                 }
-                Mark::Ended { turn, checkpoint, began } => turns.ended(&turn, checkpoint, began),
+                Mark::Ended { turn, checkpoint, began } => {
+                    // Files kept for a message sent into this turn are the
+                    // files before the turn it begins right as this one
+                    // ends, and before no other.
+                    if self.taking.steered.take_if(|steered| *steered == turn).is_some() && !matches!(marks.peek(), Some(Mark::Began { .. })) {
+                        self.taking.kept_first = None;
+                    }
+                    turns.ended(&turn, checkpoint, began);
+                }
             }
         }
         for done in turns.take() {
@@ -280,6 +335,26 @@ impl Host {
             self.taking.gate = None;
             self.talk.open_gate(self.driver.as_mut());
         }
+    }
+
+    /// Turns read back from the Terminal form, which came in whole: begun
+    /// and ended in the agent's own program there, where no checkpoint of
+    /// their files was kept as they began. Each that has none says why
+    /// under it; the files are kept as they are now, for a turn begun later
+    /// to tell whether they changed since.
+    pub(super) fn typed(&mut self, turns: &[String]) {
+        // Where none is kept at all, that is the reason, said as such.
+        let Some(kept) = self.taking.turns.as_mut().filter(|kept| kept.off().is_none()) else { return };
+        if turns.is_empty() || self.talk.outside_git {
+            return;
+        }
+        for turn in turns {
+            let before = self.talk.item(turn).is_some_and(|item| item.get(crate::chat::talk::CHECKPOINT).and_then(|c| c.str("before")).is_some());
+            if !before {
+                self.talk.unrecorded(turn, crate::chat::turns::TYPED, false);
+            }
+        }
+        kept.quiet();
     }
 
     /// Files were taken back for a request that waited: the conversation

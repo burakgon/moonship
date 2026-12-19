@@ -44,7 +44,17 @@ pub enum Issue {
     // 17 was a GitHub task of another repository, up to 0.16.
     Save = 18,
     Capacity,
+    /// Since 0.29: the repository's Git settings cannot be read, or put its
+    /// files in another folder, so no Git runs there. A window before it
+    /// takes the number for Old.
+    Settings,
 }
+/// Why a folder has no repository Moonship can work in: none there, or one
+/// whose settings it cannot read, which runs no Git at all.
+pub(crate) fn not_repo(reason: &'static str) -> Issue {
+    if crate::review::ship::programs::unread(reason) { Issue::Settings } else { Issue::NotRepo }
+}
+
 impl Issue {
     pub fn message(self) -> &'static str {
         match self {
@@ -73,6 +83,7 @@ impl Issue {
             }
             Self::Save => "The worktree was created but could not be saved. Check the folder before trying again.",
             Self::Capacity => "Projects is full. Forget a closed workspace first.",
+            Self::Settings => "Moonship runs no Git in this repository: its Git settings cannot be read, or put its files in another folder. Its Changes panel says why.",
         }
     }
 }
@@ -519,7 +530,7 @@ fn checked<'a>(root: &str, project: &'a Project, key: Key) -> Result<&'a Checkou
 /// workspace from it starts, here and without fetching: of the project
 /// whose folder is `folder`.
 pub(crate) fn commit_of(folder: &str, base: Key) -> Result<String> {
-    let root = repository(Path::new(folder)).map_err(|_| Issue::NotRepo)?;
+    let root = repository(Path::new(folder)).map_err(not_repo)?;
     let (_, checkouts) = checkouts(&root)?;
     let current = checkouts.iter().find(|c| c.current).ok_or(Issue::Changed)?;
     if current.head.is_empty() {

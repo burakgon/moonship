@@ -11,6 +11,9 @@ const PUBLISHED: &str = "This branch is on its remote already. Update by merging
 const TOUCHING: &str = "Commit or discard the changed files that the incoming commits change too, then try again.";
 const FAILED: &str = "Git did not bring the commits in. Look at the folder in Terminal.";
 pub(crate) const UNREACHABLE: &str = "The remote did not answer without a password or a prompt.";
+/// A look that did not reach the remote, for a reason that can pass: no
+/// network, a name that did not resolve, a server that is down. Since 0.29.
+pub(crate) const OFFLINE: &str = "The remote could not be reached.";
 /// A look at the remote that took longer than it was given: the next one is
 /// given more.
 pub(crate) const SLOW: &str = "The remote took longer to answer than it was given.";
@@ -136,7 +139,7 @@ fn touching(root: &str, head: &str, tip: &str) -> Result<Vec<String>> {
     if changed.files.is_empty() {
         return Ok(Vec::new());
     }
-    let theirs = read(root, &["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", &format!("{head}...{tip}"), "--"])?;
+    let theirs = read(root, &["diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", &format!("{head}...{tip}"), "--"])?;
     let theirs: Vec<&str> = theirs.split_terminator('\0').collect();
     let mut both: Vec<String> = changed.files.iter().map(|change| change.file.path.clone()).filter(|path| theirs.contains(&path.as_str())).collect();
     both.truncate(200);
@@ -158,7 +161,7 @@ pub(crate) fn bring(preview: Bring, rebase: bool) -> Result<String> {
     if !rebase && !preview.touching.is_empty() {
         return Err(TOUCHING);
     }
-    let mut git = command(&root);
+    let mut git = command(&root)?;
     git.env("GIT_EDITOR", "true").env("GIT_SEQUENCE_EDITOR", "true").args(["-c", "user.useConfigOnly=true"]);
     let remote = preview.from.contains('/') && preview.from != preview.base;
     let message = format!("Merge {}branch '{}' into {}", if remote { "remote-tracking " } else { "" }, preview.from, preview.branch);
@@ -202,8 +205,12 @@ pub(crate) fn bring(preview: Bring, rebase: bool) -> Result<String> {
 /// passphrase or a host's fingerprint is given up at once. It has `seconds`
 /// to answer, from 30 to 180.
 pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
-    let raw = read(root, &["config", "--null", "--show-scope", "--list"])?;
-    let config = Config::parse(&raw)?;
+    // A proxy program of the repository's own for every remote is never
+    // left out by Git: nothing reaches the remote until it is allowed.
+    if super::programs::proxied(root) {
+        return Err(super::programs::PROXY);
+    }
+    let (_, config) = super::listing(root)?;
     let branch = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
     let branch = branch.trim();
     let remote = config.get(&format!("branch.{branch}.remote")).filter(|_| !branch.is_empty()).unwrap_or("origin").to_owned();
@@ -211,14 +218,15 @@ pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
         return Ok(String::new());
     }
     let valid = remote.starts_with(|c: char| c.is_ascii_alphanumeric()) && remote.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
-    // A program of the remote's own runs on this computer: never unasked.
-    if !valid || config.get(&format!("remote.{remote}.uploadpack")).is_some() || config.get(&format!("remote.{remote}.proxy")).is_some() {
+    // A program the repository names for the remote's other end runs only
+    // once a person allowed it: until then the look runs Git's own.
+    if !valid {
         return Err(UNREACHABLE);
     }
     let url = read(root, &["remote", "get-url", "--", &remote]).map_err(|_| UNREACHABLE)?;
     let url = url.strip_suffix('\n').ok_or(UNREACHABLE)?;
     let local = publish::destination(url).map_err(|_| UNREACHABLE)?.is_some();
-    let mut git = command(root);
+    let mut git = command(root)?;
     if !local {
         crate::agents::publishing_env(&mut git, false);
     }
@@ -233,9 +241,35 @@ pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
             "-c", "fetch.recurseSubmodules=false",
             "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", &remote,
         ]);
-    match capture(&mut git, None, Duration::from_secs(seconds.clamp(30, 180)), LIMIT, false, UNREACHABLE) {
-        Ok(_) => Ok(format!("Looked at {remote}.")),
+    let (looked, said) = told(&mut git, None, Duration::from_secs(seconds.clamp(30, 180)));
+    match looked {
+        Ok(()) => Ok(format!("Looked at {remote}.")),
         Err(reason) if reason == super::super::BUSY => Err(SLOW),
-        Err(_) => Err(UNREACHABLE),
+        Err(_) if sign_in(&said) => Err(UNREACHABLE),
+        Err(_) => Err(OFFLINE),
     }
+}
+
+/// Whether what Git said of a look is that the remote wants a sign-in, or
+/// a key, that it did not have: asked again by itself, it would say the
+/// same. Anything else, such as no network, can pass.
+pub(crate) fn sign_in(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    [
+        "permission denied",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "authentication failed",
+        "invalid username or password",
+        "host key verification failed",
+        "returned error: 401",
+        "returned error: 403",
+        "repository not found",
+        "access denied",
+        "no such identity",
+        "too many authentication failures",
+    ]
+    .iter()
+    .any(|sign| said.contains(sign))
 }

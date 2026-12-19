@@ -692,8 +692,12 @@ impl<'a> Builder<'a> {
             let ms = turn.j.num("ms");
             // One its plan stopped did not fail: it waits for its plan.
             let warn = end == "failed" && turn.j.str("by") == Some("plan");
+            // One a message sent into it cut short (0.29).
+            let cut = end == "stopped" && turn.j.str("by") == Some("message");
             let label = match (end, ms) {
                 _ if warn => crate::plan_stop::fold(ms.filter(|ms| *ms >= 1000.).map(took)),
+                (_, Some(ms)) if cut && ms >= 1000. => format!("Cut short after {}", took(ms)),
+                _ if cut => "Cut short".into(),
                 ("done", Some(ms)) if ms >= 1000. => format!("Worked for {}", took(ms)),
                 ("stopped", Some(ms)) if ms >= 1000. => format!("Stopped after {}", took(ms)),
                 ("failed", Some(ms)) if ms >= 1000. => format!("Failed after {}", took(ms)),
@@ -731,7 +735,7 @@ impl<'a> Builder<'a> {
                         "user" => true,
                         "ask" => decided(item),
                         "text" => Some(k) == last,
-                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || item.str("of") == "compact",
+                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut"),
                         "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
                     };
@@ -766,7 +770,7 @@ impl<'a> Builder<'a> {
                 if matches!(row.body, Body::Summary { .. }) {
                     let (y, x) = (row.y, row.width + 6.);
                     self.rows.push(Row { id: last.id.clone(), part: 6, y, height: 30., x, width: wide, body: Body::Foot { actions }, act: None, lay: None });
-                } else if row.id == last.id {
+                } else if row.id == last.id || cut && row.id == format!("cut-{}", turn.id) {
                     self.push(last, 6, Kind::Foot, 24., -6., wide, Body::Foot { actions }, None);
                 }
             }
@@ -1658,6 +1662,10 @@ mod tests {
         assert_eq!(ends("failed", r#","ms":312000,"by":"plan""#), ["fold Plan ran out after 5 m 12 s warn", "text", "foot"]);
         assert_eq!(ends("failed", r#","by":"plan""#), ["fold Plan ran out warn", "text", "foot"]);
         assert_eq!(ends("failed", ""), ["fold Failed", "text", "foot"]);
+        // One a message sent into it cut short says so under what it said
+        // (0.29); a reader of before sees it stopped.
+        let cut = r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":18000,"end":"stopped","by":"message"},{"id":"x","kind":"text","turn":"t","at":2,"text":"counting 1 2"},{"id":"cut-t","kind":"note","turn":"t","at":3,"tone":"plain","of":"cut","text":"Cut short by the message you sent."}]}"#;
+        assert_eq!(kinds(&build(&conversation(&[cut]), &mut Cache::default(), &Opened::default(), 600., 0.)), ["fold Cut short after 18 s", "text", "Note", "foot"]);
     }
 
     #[test]

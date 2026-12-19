@@ -74,31 +74,23 @@ fn git(
     git_with_limit(folder, args, input, failure, Duration::from_secs(8))
 }
 
-fn git_command(folder: &Path) -> Command {
-    let mut cmd = Command::new("/usr/bin/git");
-    cmd.current_dir(folder)
-        .args([
-            "--no-pager",
-            "--no-optional-locks",
-            "--literal-pathspecs",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "color.ui=false",
-            "-c",
-            "core.quotePath=true",
-        ])
-        .env("LC_ALL", "C");
-    for (k, _) in std::env::vars_os() {
-        if k.as_encoded_bytes().starts_with(b"GIT_") {
-            cmd.env_remove(k);
-        }
-    }
-    cmd.env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1");
-    cmd
+/// No program of the repository's own settings runs before a person
+/// allowed it, nor the fsmonitor unless its hook was, nor any hook: where
+/// its settings cannot be read, no Git runs.
+fn git_command(folder: &Path) -> Result<Command> {
+    let mut cmd = ship::programs::git(folder)?;
+    cmd.args([
+        "--no-pager",
+        "--no-optional-locks",
+        "--literal-pathspecs",
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "color.ui=false",
+        "-c",
+        "core.quotePath=true",
+    ]);
+    Ok(cmd)
 }
 
 fn git_with_limit(
@@ -108,7 +100,7 @@ fn git_with_limit(
     failure: &'static str,
     timeout: Duration,
 ) -> Result<Vec<u8>> {
-    let mut cmd = git_command(folder);
+    let mut cmd = git_command(folder)?;
     cmd.args(args);
     let cap = if args.first() == Some(&"ls-files") { files::NAMES } else { LIMIT };
     // check-ignore exits 1 when no supplied path is ignored.

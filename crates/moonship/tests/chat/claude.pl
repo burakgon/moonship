@@ -463,6 +463,7 @@ unless (grep { $_ eq '-p' } @ARGV) {
             $gone = 1;
             system('stty', 'icanon', 'echo') if -t STDIN;
             print "\e[?2004l\e[r\e[2J\e[H", "Claude Code is suspended. Run `fg` to bring it back\n";
+            logged('stopping');
             kill 'TSTP', -getpgrp();
             next;
         }
@@ -830,6 +831,30 @@ sub turn {
             out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'cancelled', idle => JSON::PP::true, common() });
             state('idle');
             return;
+        }
+        exit 0;
+    }
+    if ($word eq 'count') {
+        # As Claude Code 2.1.353 did in the real lab of 0.29: a message sent
+        # into the turn with priority now cuts the answer that streams; the
+        # part cut ends with a success that tells no reason to stop, and the
+        # message is taken up as a turn of its own, with a result of its own.
+        begin_message($msg);
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_start', index => 0, content_block => { type => 'text', text => '' } }, common() });
+        out({ type => 'stream_event', parent_tool_use_id => undef, event => { type => 'content_block_delta', index => 0, delta => { type => 'text_delta', text => 'counting 1 2' } }, common() });
+        while (defined(my $next = take())) {
+            next unless ($next->{type} // '') eq 'user';
+            logged('steer', $next->{priority} // 'none', $next->{message}{content}[-1]{text});
+            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'queued', common() });
+            out({ type => 'assistant', parent_tool_use_id => undef, message => { id => $msg, role => 'assistant', content => [{ type => 'text', text => 'counting 1 2' }] }, common() });
+            out({ type => 'result', subtype => 'success', is_error => JSON::PP::false, stop_reason => undef, result => 'counting 1 2', user_message_uuids => [$uuid], common() });
+            out({ type => 'command_lifecycle', command_uuid => $uuid, state => 'completed', common() });
+            out({ type => 'command_lifecycle', command_uuid => $next->{uuid}, state => 'started', common() });
+            out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
+            open my $t, '>>', $file; print $t $json->encode({ type => 'user', uuid => $next->{uuid}, message => $next->{message} }), "\n"; close $t;
+            begin_message("${msg}s");
+            stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
+            return finish($next->{uuid}, user_message_uuids => [$next->{uuid}]);
         }
         exit 0;
     }

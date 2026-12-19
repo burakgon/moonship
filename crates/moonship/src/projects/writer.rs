@@ -96,21 +96,16 @@ pub(crate) fn run(id: &str, folder: &str, profile: &str, ask: Ask<'_>) -> Result
 }
 
 /// Git as the projects' workers run it: no prompt, no hook, no pager, no
-/// colour, nothing of the environment's own Git settings.
+/// colour, nothing of the environment's own Git settings, no program of the
+/// repository's own that a person did not allow, and a diff Git makes
+/// itself, never one of the repository's choosing.
 fn git(folder: &str, args: &[&str], cap: usize) -> Result<String, String> {
-    let mut command = Command::new("/usr/bin/git");
-    command
-        .current_dir(folder)
-        .args(["--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", "-c", "core.quotePath=false"])
-        .args(args)
-        .env("LC_ALL", "C")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_NO_LAZY_FETCH", "1");
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"GIT_") && key != "GIT_TERMINAL_PROMPT" && key != "GIT_NO_LAZY_FETCH" {
-            command.env_remove(key);
-        }
-    }
+    let mut command = crate::review::ship::programs::git(std::path::Path::new(folder))?;
+    command.args(["--no-pager", "--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "color.ui=false", "-c", "core.quotePath=false"]);
+    match args.split_first() {
+        Some((&"diff", rest)) => command.args(["diff", "--no-ext-diff", "--no-textconv"]).args(rest),
+        _ => command.args(args),
+    };
     // A diff larger than asked for is cut: the agent reads its beginning.
     let bytes = crate::review::capture(&mut command, None, Duration::from_secs(10), 16 << 20, true, "Git could not read this workspace.")
         .map_err(|_| "Git could not read this workspace.".to_owned())?;

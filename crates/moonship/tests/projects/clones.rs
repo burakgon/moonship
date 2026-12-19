@@ -116,7 +116,7 @@ fn a_clone_git_finished_stays_when_its_process_ended_before_it_was_added() {
     let listed = host.ok(&["projects", "clones"]);
     assert_eq!(std::fs::read_to_string(folder.join("work.txt")).ok().as_deref(), Some("a day's work"), "the finished clone was taken away: {listed}");
     assert!(folder.join(".git/HEAD").exists(), "{listed}");
-    assert!(listed.contains(r#""state":"done""#) && listed.contains("but Moonship could not add it as a project: Add Project… takes it."), "{listed}");
+    assert!(listed.contains(r#""state":"done""#) && listed.contains("The clone ended before Moonship noted it as a project. Its folder is at "), "{listed}");
 }
 
 /// Where a folder is, by its disk, number and birth, as a clone notes it.
@@ -162,7 +162,7 @@ fn a_clone_whose_end_could_not_be_written_is_never_added_and_its_folder_stays() 
     let listed = host.ok(&["projects", "clones"]);
     assert_eq!(std::fs::read_to_string(folder.join("work.txt")).ok().as_deref(), Some("a day's work"), "{listed}");
     assert!(folder.join(".git/HEAD").exists(), "{listed}");
-    assert!(listed.contains(r#""state":"failed""#) && listed.contains("but Moonship could not record it: Add Project… takes it."), "{listed}");
+    assert!(listed.contains(r#""state":"failed""#) && listed.contains("so the project was not added. Its folder is at ") && listed.contains("add it with Add Project…, or remove it and clone again."), "{listed}");
     let projects = host.ok(&["projects", "list"]);
     assert!(!projects.contains(folder.to_str().unwrap()), "it was added: {projects}");
 }

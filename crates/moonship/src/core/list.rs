@@ -108,16 +108,6 @@ impl Drop for List {
     }
 }
 
-/// Who asks for something of the list: a person, from a window, a phone,
-/// another computer or the command line outside the Terminals, or the
-/// Core's own helpers; or a program in a Terminal, by its number (0 where
-/// the Core cannot tell which).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Asker {
-    Person,
-    Terminal(u32),
-}
-
 /// What a Terminal's program told of its plan's stop, while its Status is
 /// the error it was told with and its program runs.
 pub(super) fn plan_stop(t: &Terminal) -> Option<PlanStop> {
@@ -472,14 +462,6 @@ impl Core {
         }
     }
 
-    /// Who asks on `client`: a program in a Terminal, or a person.
-    pub(super) fn asker(&self, client: RawFd) -> Asker {
-        match sys::peer_pid(client) {
-            Some(pid) => self.owner_of(pid as Pid).map_or(Asker::Person, Asker::Terminal),
-            None => Asker::Terminal(0),
-        }
-    }
-
     /// Answers `Request::List`: what a person does to the rows and to the
     /// notifications, in the words `moonship list` takes. A program in a
     /// Terminal reads them, posts checks and tasks in its own name, and puts
@@ -488,20 +470,19 @@ impl Core {
         if words.iter().map(|word| word.len() + 4).sum::<usize>() > crate::notifications::LARGEST_REQUEST {
             return Reply::Failed { reason: format!("A request of the list is {} KiB at most.", crate::notifications::LARGEST_REQUEST >> 10) };
         }
-        let asker = self.asker(client);
+        // Who asks: a person, from a window, a phone, another computer or
+        // the command line outside the Terminals, or the Core's own
+        // helpers; or a program, in a Terminal where it is known. What
+        // only a person asks was refused to a program before this.
+        let asker = self.who_asks(client);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let now = seconds();
         let done = |text: &str| Reply::Text { text: format!("{{\"done\":{text}}}") };
         // A program puts away or brings back the row of its own Terminal
         // alone; the rest is a person's.
-        let own = |core: &Core, row: &Row| match asker {
-            Asker::Person => Ok(()),
-            Asker::Terminal(id) if id != 0 && *row == Row::Terminal(core.layout.tab_of(id)) => Ok(()),
-            Asker::Terminal(_) => Err("A program in a Terminal puts away only its own row. Do it in a Moonship window.".to_owned()),
-        };
-        let person = || match asker {
-            Asker::Person => Ok(()),
-            Asker::Terminal(_) => Err("Only a person archives, mutes and reads notifications. Do it in a Moonship window.".to_owned()),
+        let own = |core: &Core, row: &Row, cannot: &str| match asker.terminal() {
+            Some(id) if *row == Row::Terminal(core.layout.tab_of(id)) => Ok(()),
+            _ => asker.refuse(cannot),
         };
         let result: Result<Reply, String> = (|| {
             Ok(match words.as_slice() {
@@ -511,7 +492,7 @@ impl Core {
                 ["done", id, rest @ ..] => {
                     let why = rest.first().map_or(Some(Why::Person), |word| Why::named(word)).ok_or("why is person, merged, untouched or task")?;
                     let row = self.row_named(id)?;
-                    own(self, &row)?;
+                    own(self, &row, "put away another Terminal's row")?;
                     let marked = self.mark_done(row.clone(), why)?;
                     // What a person put away they have dealt with.
                     if marked && why == Why::Person {
@@ -521,12 +502,12 @@ impl Core {
                 }
                 ["snooze", id, until] => {
                     let row = self.row_named(id)?;
-                    own(self, &row)?;
+                    own(self, &row, "snooze another Terminal's row")?;
                     if !self.row_here(&row) {
                         return Err(format!("no row {id} on this computer"));
                     }
                     // Only the person puts a question off.
-                    if asker != Asker::Person && self.going(&row).iter().any(|(going, _)| *going == Going::Asks) {
+                    if !asker.person() && self.going(&row).iter().any(|(going, _)| *going == Going::Asks) {
                         return Err("It asks you. Only you snooze it, in a Moonship window.".into());
                     }
                     let until = match until.strip_prefix('+') {
@@ -543,7 +524,6 @@ impl Core {
                     done(&self.list.rows.put(row, Put::Snoozed(until), Why::Person, now).to_string())
                 }
                 ["archive", id] => {
-                    person()?;
                     let row = self.row_named(id)?;
                     if !matches!(row, Row::Workspace(_)) || !self.row_here(&row) {
                         return Err(format!("no workspace {id} on this computer"));
@@ -557,11 +537,10 @@ impl Core {
                 }
                 ["restore", id] => {
                     let row = self.row_named(id)?;
-                    own(self, &row)?;
+                    own(self, &row, "bring back another Terminal's row")?;
                     done(&self.list.rows.restore(&row).to_string())
                 }
                 ["mute", id, how @ ("on" | "off")] => {
-                    person()?;
                     // A workspace, or one agent of a project's own folder by
                     // its tab.
                     let row = match self.row_named(id)? {
@@ -575,13 +554,15 @@ impl Core {
                     let words: Vec<String> = rest.iter().map(|word| (*word).to_owned()).collect();
                     let mut new = New::from_words(&words).ok_or("notify KIND TITLE [BODY WORKSPACE TERMINAL LINK KEY]; kinds are done, asks, failed, checks and tasks")?;
                     match asker {
-                        Asker::Person => self.notify(new),
+                        crate::who::Who::Person => self.notify(new),
                         // A program speaks in its own name, of what is meant
                         // for programs, a few times a minute, never in place
                         // of another's, and a press goes to it alone.
-                        Asker::Terminal(id) => {
+                        // One whose Terminal is not known speaks for none.
+                        who => {
+                            let Some(id) = who.terminal() else { return Err(who.refusal("post a notification in another Terminal's name")) };
                             if !matches!(new.kind, Kind::Checks | Kind::Tasks) {
-                                return Err("A program in a Terminal posts only checks and tasks.".into());
+                                return Err("Moonship cannot tell a person from a program inside a Terminal, so one there posts only checks and tasks.".into());
                             }
                             let posts = self.list.posts.entry(id).or_default();
                             while posts.front().is_some_and(|at| at.elapsed() >= Duration::from_secs(60)) {
@@ -602,11 +583,9 @@ impl Core {
                     done("true")
                 }
                 ["read", "all"] => {
-                    person()?;
                     done(&self.list.notices.read_where(|_| true).to_string())
                 }
                 [how @ ("read" | "unread"), number] => {
-                    person()?;
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;
                     done(&self.list.notices.mark(number, *how == "read").to_string())
                 }
