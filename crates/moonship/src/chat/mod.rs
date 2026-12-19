@@ -140,7 +140,9 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         if let [flag, what, more @ ..] = rest
             && flag == "--as"
         {
-            if !(COPIES.contains(&what.as_str()) && (what != "continue" || agent_of(chat).is_some())) {
+            // Whether the chat is kept here, its program finds: the Core
+            // may keep its state elsewhere than the programs it starts.
+            if !COPIES.contains(&what.as_str()) {
                 return wrong();
             }
             program.extend([flag.clone(), what.clone()]);
@@ -185,15 +187,6 @@ fn copy_of(new: &New, chat: &str, folder: &mut String) -> Result<Option<copy::Co
 /// fork in a workspace of its own, another agent continuing it. A plain
 /// fork says none.
 const COPIES: [&str; 3] = ["side", "own", "continue"];
-
-/// The agent of chat `chat` of this computer, as its journal's head says.
-fn agent_of(chat: &str) -> Option<String> {
-    let path = journal::path(chat)?;
-    let file = std::fs::File::open(path).ok()?;
-    let mut first = String::new();
-    BufReader::new(file.take(64 << 10)).read_line(&mut first).ok()?;
-    J::parse(&first)?.str("agent").map(str::to_owned)
-}
 
 /// An item's id as a chat makes them: letters, digits, `.`, `_`, `-`.
 fn item_id(id: &str) -> bool {

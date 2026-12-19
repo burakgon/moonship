@@ -551,6 +551,9 @@ pub struct AgentPicker {
     wanted: Option<String>,
     /// Agents open as chats, where they can be.
     chat: bool,
+    /// Opened to choose the agent that continues a chat (0.29): agents
+    /// that have a chat alone, each as one.
+    continues: bool,
     hover: Option<Part>,
     /// The profiles as the computer tells them now: asked as it opens.
     asked: Option<mpsc::Receiver<Option<Vec<Profile>>>>,
@@ -605,6 +608,17 @@ impl AgentPicker {
         this
     }
 
+    /// The same, to choose the agent that continues a chat: what has a
+    /// chat alone, as a chat.
+    pub fn continuing(mut self) -> Self {
+        self.continues = true;
+        self.chat = true;
+        if !self.accounts().contains(&self.at) {
+            self.at = self.accounts().first().copied().unwrap_or(Row::Shell);
+        }
+        self
+    }
+
     /// Wide over `offers`, as tests of other parts draw it.
     #[cfg(test)]
     pub fn lab(connection: Connection, offers: Offers) -> Self {
@@ -629,6 +643,7 @@ impl AgentPicker {
             opened_on: None,
             wanted: None,
             chat: false,
+            continues: false,
             hover: None,
             asked: None,
             held: RefCell::new(None),
@@ -843,14 +858,18 @@ impl AgentPicker {
 
     /// The accounts, in the computer's order, which never changes by use.
     fn accounts(&self) -> Vec<Row> {
+        let chats = |agent: crate::agents::Agent| !self.continues || self.offers.chats.iter().any(|name| name == agent.chat_name());
         match &self.offers.profiles {
-            Some(profiles) => (0..profiles.len()).map(Row::Account).collect(),
-            None => self.offers.agents.iter().copied().map(Row::Agent).collect(),
+            Some(profiles) => (0..profiles.len()).filter(|&n| profiles.get(n).is_some_and(|profile| chats(profile.agent))).map(Row::Account).collect(),
+            None => self.offers.agents.iter().copied().filter(|&agent| chats(agent)).map(Row::Agent).collect(),
         }
     }
 
     /// What a new tab can be besides an agent, under "+".
     fn others(&self) -> Vec<Row> {
+        if self.continues {
+            return Vec::new();
+        }
         [(Row::Shell, true), (Row::Resume, self.offers.resume), (Row::Browser, self.offers.browser)].into_iter().filter(|(_, offered)| *offered).map(|(row, _)| row).collect()
     }
 
@@ -1313,7 +1332,7 @@ impl AgentPicker {
         let foot = Rect { y: card.y + card.height - px(FOOT), height: px(FOOT), ..card };
         layout.foot = foot;
         let button = |x: i32, width: i32| Rect { x, y: foot.y + (foot.height - px(26.)) / 2, width, height: px(26.) };
-        if opens && !self.offers.chats.is_empty() {
+        if opens && !self.continues && !self.offers.chats.is_empty() {
             let x = foot.x + px(14.) + px(Style::Message.wide("Open as")) + px(10.);
             let side = |words: &str| px(Style::Message.wide(words) + 20.);
             let (chat, terminal) = (side("Chat"), side("Terminal"));
@@ -1909,7 +1928,7 @@ impl AgentPicker {
         // The head: what is looked for.
         p.sized(Rect { x: layout.card.x + p.px(14.), width: p.px(16.), ..layout.head }, Icon::Search, 16., c.tertiary);
         if self.find.value.is_empty() && self.find.composing.is_empty() {
-            p.text(layout.field, "Search agents and models", Style::Cell, Align::Start, c.tertiary);
+            p.text(layout.field, if self.continues { "Continue with…" } else { "Search agents and models" }, Style::Cell, Align::Start, c.tertiary);
         }
         let caret = self.find.paint_in(Style::Cell, &mut p, theme, layout.field, true, "");
         p.fill(Rect { y: layout.head.y + layout.head.height - rule, height: rule, ..layout.head }, 0., c.rule);

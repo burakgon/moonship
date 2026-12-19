@@ -79,6 +79,9 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// A conversation that goes on from here in a chat of its own: two
+    /// ways that part (0.29), as a fork of a repository is drawn.
+    Fork,
 }
 
 impl Icon {
@@ -415,6 +418,13 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Fork => vec![
+            ring((4.2, 3.8), 1.6),
+            ring((11.8, 3.8), 1.6),
+            ring((8.0, 12.2), 1.6),
+            round([(4.2, 5.4), (4.2, 7.9), (11.8, 7.9), (11.8, 5.4)], 1.6),
+            line([(8.0, 7.9), (8.0, 10.6)]),
+        ],
     }
 }
 
@@ -422,7 +432,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 50] = [
+    const ALL: [Icon; 51] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -473,6 +483,7 @@ mod tests {
         Icon::Chat,
         Icon::Cup,
         Icon::Eye,
+        Icon::Fork,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

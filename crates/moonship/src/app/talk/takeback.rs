@@ -80,9 +80,23 @@ pub fn side_of(conv: &Conversation) -> Option<&str> {
     (from.str("as") == Some("side")).then(|| from.str("chat")).flatten()
 }
 
+/// Whether `item` came with a side question or a continuation from the
+/// chat it began as a copy of: its agent never had it as its own, so it
+/// is not gone back to nor forked from here.
+fn copied(conv: &Conversation, item: &Item) -> bool {
+    let Some(from) = conv.hello.get("from") else { return false };
+    if !matches!(from.str("as"), Some("side" | "continue")) {
+        return false;
+    }
+    conv.items.iter().any(|note| note.kind == "note" && note.id.starts_with("from-") && note.at > item.at)
+}
+
 /// The actions takeback adds to `item`'s row, after Copy.
 pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     let mut all = Vec::new();
+    if copied(conv, item) {
+        return all;
+    }
     match under {
         Under::Said if editable(conv, item) => {
             all.push(Action { id: EDIT.into(), icon: Icon::Pencil, words: None, tip: "Edit from Here".into() });
@@ -96,7 +110,7 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
                 all.push(Action { id: ADD.into(), icon: Icon::Chat, words: Some("Add to the Chat".into()), tip: "Quote this answer in the field of the chat it was asked beside".into() });
             }
             if can(conv, "fork") && side_of(conv).is_none() {
-                all.push(Action { id: FORK.into(), icon: Icon::Branch, words: None, tip: "Fork from Here".into() });
+                all.push(Action { id: FORK.into(), icon: Icon::Fork, words: None, tip: "Fork from Here".into() });
             }
         }
     }

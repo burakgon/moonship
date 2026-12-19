@@ -979,6 +979,11 @@ impl Talk {
         if self.in_terminal() {
             can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear" | "rewind")));
         }
+        // A fork goes on from the agent's own conversation: none before it
+        // has one (0.29).
+        if self.head.str("session").is_none_or(str::is_empty) {
+            can.retain(|c| !matches!(c.as_str(), Some("fork" | "side")));
+        }
         // A conversation followed in a Terminal is stopped with Esc alone.
         if stuck && self.running.is_some() && !self.told.flag("follows") {
             can.push(J::from("hard"));

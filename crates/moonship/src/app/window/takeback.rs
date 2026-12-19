@@ -105,14 +105,14 @@ impl Viewer {
     /// The question before going back to message `item`.
     fn ask_edit(&mut self, view: View, terminal: u32, item: String) {
         let Some(edit) = self.talks.edit_of(&self.connection, terminal, &item) else { return };
-        let mut lines = vec![(Tone::Plain, "The conversation goes back to before this message, and the message returns to the field to be changed and sent again. Undo brings it all back.".to_owned())];
+        let message = if edit.words.is_empty() { "The message".to_owned() } else { format!("“{}”", short(&edit.words, 60)) };
+        let mut lines = vec![(Tone::Plain, format!("{message} returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."))];
         lines.push(match &edit.files {
             Ok(()) => (Tone::Plain, "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are.".to_owned()),
             Err(why) => (Tone::Plain, why.clone()),
         });
         let words = Words { card: "takeback edit", cancel: "cancel", accept: "keep" };
-        let title = if edit.words.is_empty() { "Edit from Here?".to_owned() } else { format!("Edit from “{}”?", short(&edit.words, 48)) };
-        let mut question = Question::new(words, title, lines, "Keep the Files");
+        let mut question = Question::new(words, "Edit from Here?".to_owned(), lines, "Keep the Files");
         if edit.files.is_ok() {
             question = question.with_other("Take the Files Back Too", "files");
         }
@@ -149,7 +149,8 @@ impl Viewer {
             self.close_agent_picker(view);
         }
         self.open_agent_picker(view);
-        if self.agent_picker.is_some() {
+        if let Some(picker) = self.agent_picker.take() {
+            self.agent_picker = Some(picker.continuing());
             self.takeback.continuing = Some((self.connection.clone(), id));
         }
     }
