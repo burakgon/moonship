@@ -140,7 +140,7 @@ pub fn process(pid: Pid) -> Option<Process> {
     let started = info.start_tvsec.saturating_mul(1_000_000).saturating_add(info.start_tvusec);
     // NODEV, all ones, is no terminal.
     let tty = (info.tdev != u32::MAX && info.tdev != 0).then_some(u64::from(info.tdev));
-    Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started, tty })
+    Some(Process { name, parent: info.ppid as Pid, foreground: info.tpgid as Pid, started, tty, group: info.pgid as Pid })
 }
 
 /// Generation of one listening TCP socket. The offsets are from the 64-bit

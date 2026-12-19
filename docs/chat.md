@@ -199,7 +199,10 @@ has no `turn`; a message sent into a running turn has it.
             was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
             lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
-            else now." (a picker, a pager, a question) when it cannot go. Words that begin with `!` go with a
+            else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
+            or another program has the Terminal in front, nothing is typed there: the message stays `sending`
+            with `why` "Claude Code in Terminal 2 is stopped or behind another program: bring it to the front
+            and try again." and goes once Claude Code is in front again. Words that begin with `!` go with a
             space before them, so that they stay words. Files go as their paths in its words, and stay on
             that computer for 30 days; Claude Code takes a picture in from its path (0.19.2). When the Terminal
             shows something of its own in place of its prompt (after `/model`, or with such a failure), a note

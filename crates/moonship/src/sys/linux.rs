@@ -231,7 +231,8 @@ fn since_boot(pid: Pid) -> Option<Process> {
         return None;
     }
     let parent = fields.next()?.parse().ok()?; // field 4
-    let tty = fields.nth(2)?.parse::<u64>().ok().filter(|&t| t != 0); // 7
+    let group = fields.next()?.parse::<Pid>().ok()?; // 5
+    let tty = fields.nth(1)?.parse::<u64>().ok().filter(|&t| t != 0); // 7
     let foreground = fields.next()?.parse::<Pid>().ok()?.max(0); // 8
     let ticks = fields.nth(13)?.parse::<u64>().ok()?; // 22
     static HZ: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -246,6 +247,7 @@ fn since_boot(pid: Pid) -> Option<Process> {
         foreground,
         started: ticks * 1_000_000 / hz,
         tty,
+        group,
     })
 }
 

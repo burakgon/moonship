@@ -395,6 +395,48 @@ fn a_message_from_a_client_is_pasted_into_the_terminal_once_what_was_typed_there
     assert_eq!(log(&ms).matches("pasted").count(), pastes);
 }
 
+/// Claude Code stopped in its shell, as Ctrl-Z stops it, still lives and
+/// its conversation still shows: words for it wait, saying why, and nothing
+/// of them lands on the shell's command line, where a Return would run
+/// them. Brought back to the front, it takes them.
+#[test]
+fn words_for_claude_code_stopped_in_its_shell_wait_for_it_and_never_reach_the_shells_line() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["bash", "--noprofile", "--norc", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "claude\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    client.ask(r#"{"do":"send","text":"while in front"}"#);
+    client.until(|l| l.contains("Terminal answer to: while in front"));
+    // Ctrl-Z: the shell has the Terminal, below Claude Code's last frame.
+    let pastes = log(&ms).matches("pasted").count();
+    ms.ok(&["write", &id, "\x1a"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")));
+    client.ask(r#"{"do":"send","text":"echo landed"}"#);
+    let why = format!(r#""why":"Claude Code in Terminal {id} is stopped or behind another program: bring it to the front and try again.""#);
+    let waits = client.until(|l| l.contains(r#""text":"echo landed""#) && (l.contains(&why) || l.contains(r#""state":"failed""#))).pop().unwrap();
+    assert!(waits.contains(&why) && waits.contains(r#""state":"sending""#), "{waits}");
+    let screen = ms.ok(&["read", &id]);
+    assert!(!screen.contains("echo landed"), "{screen}");
+    // A Return given to the shell runs nothing of it: its prompt comes
+    // again, above Claude Code's frame.
+    ms.ok(&["write", &id, "\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().filter(|row| row.trim_end().ends_with('$')).count() >= 2);
+    std::thread::sleep(Duration::from_millis(1200));
+    let screen = ms.ok(&["read", &id]);
+    assert!(!screen.contains("echo landed") && !screen.lines().any(|row| row.trim() == "landed"), "{screen}");
+    assert_eq!(log(&ms).matches("pasted").count(), pastes);
+    // Back in front, it takes the words that waited.
+    ms.ok(&["write", &id, "fg\r"]);
+    let lines = client.until(|l| l.contains("Terminal answer to: echo landed") || l.contains(r#""state":"failed""#)).join("\n");
+    assert!(lines.contains("Terminal answer to: echo landed"), "{lines}");
+    assert_eq!(log(&ms).matches("pasted").count(), pastes + 1);
+}
+
 #[test]
 fn pictures_go_with_a_message_into_the_terminal_where_claude_code_marks_each_before_the_words() {
     let ms = agents();
