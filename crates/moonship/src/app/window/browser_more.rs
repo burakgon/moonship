@@ -956,15 +956,16 @@ impl Viewer {
 
     // For the other parts.
 
-    /// Opens `url` beside Terminal `terminal`, in its project's profile:
-    /// for an action's address once it is up. Its page's number.
+    /// The browser profile a project's pages open in, by its name and its
+    /// colour (none for Default and Private): for a project's row or page
+    /// to show. None on another computer, or where the browser has no
+    /// profiles (Linux).
     #[allow(dead_code)]
-    pub(super) fn open_work_page(&mut self, view: View, terminal: u32, url: &str) -> Result<u32, String> {
-        if !self.has_browser() {
-            return Err("There is no browser on this computer's window.".into());
-        }
-        self.sync_browser_profiles(view);
-        self.open_page(view, terminal, Some(url), Opening::Link(terminal))
+    pub(super) fn project_browser_profile(&self, computer: &str, root: &str) -> Option<(String, Option<[u8; 3]>)> {
+        let has = self.browser_more.features.as_deref().is_some_and(|f| f.split(' ').any(|w| w == "profiles"));
+        let profiles = self.browser_more.profiles.as_ref().filter(|_| has && computer == "local")?;
+        let id = profiles.of_project(computer, root).unwrap_or(&profiles.new_pages);
+        Some((profiles.name(id), profiles.colour(id)))
     }
 
     /// The item of a project's menu that leads to its browser profile: of
