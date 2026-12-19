@@ -108,6 +108,7 @@ impl Viewer {
             Event::Wake => {
                 // Versions and plans come with a wake too: drawn as they do.
                 card.poll(&view.waker());
+                card.take_typed(view);
                 card.look(&view.waker());
                 view.request_frame();
                 if let Some((section, ids)) = card.pressed() {

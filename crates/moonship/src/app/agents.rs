@@ -718,6 +718,9 @@ pub struct Agents {
     /// form pressed.
     env: Vec<environment::Row>,
     values: Option<environment::Values>,
+    /// Keys typed into a field while a change of its profile was on its
+    /// way: the field takes them once it is answered.
+    typed: Option<page::Typed>,
     env_removing: Option<usize>,
     /// How many lines the last paste into a row left out.
     env_left_out: usize,
@@ -786,6 +789,7 @@ impl Agents {
             changing: false,
             env: Vec::new(),
             values: None,
+            typed: None,
             env_removing: None,
             env_left_out: 0,
             form_shown: Vec::new(),
@@ -1020,7 +1024,9 @@ impl Agents {
     /// What a computer answered a change.
     fn answered(&mut self, job: Job, answer: Answer, waker: &Waker) {
         // A variable of the profile shown: its row says what came of it.
-        let shown_here = self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab;
+        // Not while the form is open: its rows are the form's then, not
+        // those of the profile behind it.
+        let shown_here = self.chosen_id() == Some(job.id.as_str()) && job.section == self.tab && self.adding.is_none();
         let env = matches!(job.control, Control::EnvName(_) | Control::EnvValue(_) | Control::Variable) && shown_here && job.control != Control::Add;
         let section = &mut self.sections[job.section];
         if let Some(body) = &answer.body {
@@ -1085,7 +1091,14 @@ impl Agents {
                 if job.control == Control::Add {
                     self.signing_after = false;
                 }
-                self.refused = Some((job.section, job.id.clone(), job.control, why));
+                // A variable's, of a profile no longer shown: its rows are
+                // gone, so it stands with its variables when it is chosen
+                // again, as that of a variable taken away.
+                let control = match job.control {
+                    Control::EnvName(_) | Control::EnvValue(_) => Control::Variable,
+                    control => control,
+                };
+                self.refused = Some((job.section, job.id.clone(), control, why));
                 // The form's field it is about takes the keys, or its
                 // select.
                 if job.control == Control::Add

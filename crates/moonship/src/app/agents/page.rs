@@ -148,6 +148,24 @@ pub enum Outcome {
     Fallback(Rect),
 }
 
+/// Keys typed into a field of a profile while a change of it was on its
+/// way, and the field they are for: a row's by the name it has then.
+#[derive(Debug)]
+pub struct Typed {
+    section: usize,
+    id: String,
+    control: Control,
+    row: Option<String>,
+    keys: Vec<Typing>,
+}
+
+/// A key kept, or words typed or pasted.
+#[derive(Debug)]
+enum Typing {
+    Key(window::Key),
+    Text(String, bool),
+}
+
 /// The ink of words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ink {
@@ -1485,6 +1503,69 @@ impl Agents {
         note(parts, y, says, self.refusal(Control::Fallback));
     }
 
+    /// Keeps a key typed into a field while a change of its profile is on
+    /// its way: the field takes it once that is answered.
+    fn keep_typed(&mut self, control: Control, key: Typing) {
+        let Some(id) = self.chosen_id().map(str::to_owned) else { return };
+        if self.adding.is_some() {
+            return;
+        }
+        let row = Self::env_field(control).and_then(|(at, _)| self.env.get(at)).map(|row| row.held.clone().unwrap_or_else(|| row.name.value.trim().to_owned()));
+        let same = self.typed.as_ref().is_some_and(|typed| typed.section == self.tab && typed.id == id && typed.control == control && typed.row == row);
+        if !same {
+            self.typed = Some(Typed { section: self.tab, id, control, row, keys: Vec::new() });
+        }
+        if let Some(typed) = &mut self.typed {
+            typed.keys.push(key);
+        }
+    }
+
+    /// The keys kept for a field, once no change of its profile is on its
+    /// way: in the field they were typed into, found by its row's name
+    /// where the rows moved; kept, as leaving it keeps it, where the
+    /// person went on to another.
+    pub fn take_typed(&mut self, view: View) {
+        let Some(typed) = &self.typed else { return };
+        if self.busy(&typed.id) {
+            return;
+        }
+        let Some(typed) = self.typed.take() else { return };
+        if typed.section != self.tab || self.chosen_id() != Some(typed.id.as_str()) || self.adding.is_some() {
+            return;
+        }
+        let control = match (Self::env_field(typed.control), &typed.row) {
+            (Some((_, half)), Some(name)) => {
+                let Some(at) = self.env.iter().position(|row| row.held.as_deref() == Some(name.as_str())).or_else(|| self.env.iter().position(|row| row.held.is_none() && row.name.value.trim() == name)) else { return };
+                let at = environment::field_at(at);
+                match half {
+                    Half::Name => Control::EnvName(at),
+                    Half::Value => Control::EnvValue(at),
+                }
+            }
+            _ => typed.control,
+        };
+        let focused = self.focus == Some(Spot::Field(typed.control));
+        let Some(field) = self.field(control) else { return };
+        for key in &typed.keys {
+            match key {
+                Typing::Key(key) => _ = field.edit_key(view, key),
+                Typing::Text(words, pasted) => _ = field.insert(words, *pasted),
+            }
+        }
+        self.forget_refusal(control);
+        self.grow_env(control);
+        if focused {
+            self.focus = Some(Spot::Field(control));
+        } else if self.focus != Some(Spot::Field(control)) {
+            self.keep(control, &view.waker());
+        }
+    }
+
+    /// Whether keys typed into `control` wait for its profile's change.
+    fn typed_for(&self, control: Control) -> bool {
+        self.typed.as_ref().is_some_and(|typed| typed.control == control && !typed.keys.is_empty())
+    }
+
     /// Whether the chosen profile shows in pickers, or will once its
     /// change is kept.
     fn shown_in_pickers(&self) -> bool {
@@ -1837,7 +1918,11 @@ impl Agents {
                             self.reveal(&layout, scale);
                         }
                     }
-                    _ if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
+                    _ if field.is_some_and(|control| self.held(&Spot::Field(control))) => {
+                        if let Some(control) = field {
+                            self.keep_typed(control, Typing::Key(key.clone()));
+                        }
+                    }
                     _ => {
                         if let Some(control) = field
                             && let Some(text) = self.field(control)
@@ -1849,7 +1934,12 @@ impl Agents {
                     }
                 }
             }
-            Event::Text(_) | Event::Paste(_) | Event::Marked { .. } if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
+            Event::Text(words) | Event::Paste(words) if field.is_some_and(|control| self.held(&Spot::Field(control))) => {
+                if let Some(control) = field {
+                    self.keep_typed(control, Typing::Text(words.clone(), matches!(event, Event::Paste(_))));
+                }
+            }
+            Event::Marked { .. } if field.is_some_and(|control| self.held(&Spot::Field(control))) => {}
             Event::Paste(words) if matches!(field, Some(Control::EnvName(_))) && {
                 let at = field.and_then(Self::env_field).map_or(0, |(at, _)| at);
                 self.paste_env(at, words, &waker)
@@ -2251,7 +2341,7 @@ impl Agents {
                     if !layout.foot.iter().any(|(_, at)| at == r) {
                         p.marks.push(Mark::Clip(Some(view)));
                     }
-                    if self.on_its_way(*control).is_some() || (*control == Control::Add && self.adding_sent()) {
+                    if self.on_its_way(*control).is_some() || (*control == Control::Add && self.adding_sent()) || self.typed_for(*control) {
                         p.sized(Rect { x: r.x + r.width - p.px(24.), width: p.px(16.), ..*r }, Icon::Spinner(0), 12., c.tertiary);
                     }
                 }
