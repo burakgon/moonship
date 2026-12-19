@@ -9,11 +9,14 @@
 //! "continue" goes only while that failed turn is still the last thing
 //! that happened: no turn since, no message of a person's since (by its
 //! id: one taken back and another written is written), nothing waiting,
-//! no Stop since, and the same profile. Anything else takes it off without
-//! a word, and the line over the field goes. Where that cannot be known, it
-//! does not go on: a reset already past when the turn stopped tells a time
-//! that is stale or wrong, and what was said in the Terminal meanwhile may
-//! not have been read back.
+//! no Stop since, the same profile, and the same conversation: the agent's
+//! own id of it, as it told it, so that `/clear`, `/new`, a resume of
+//! another, a copy in its place or the agent begun anew under another id
+//! each take it off. Anything else takes it off without a word, and the
+//! line over the field goes. Where that cannot be known, it does not go on:
+//! a reset already past when the turn stopped tells a time that is stale or
+//! wrong, what was said in the Terminal meanwhile may not have been read
+//! back, and a conversation whose id was never told cannot be told apart.
 //!
 //! As T3 Code's usage-limit recovery
 //! (`apps/server/src/orchestration-v2/usageLimitRecovery.ts`): once for
@@ -41,6 +44,9 @@ struct Stopped {
     turn: String,
     /// When it stopped, in ms since 1970.
     at: f64,
+    /// The agent's own id of the conversation then; empty where it told
+    /// none.
+    session: String,
     /// The last message of a person's then, by its id.
     user: Option<String>,
     /// When its plan starts anew, in ms since 1970, and how long its limit
@@ -51,10 +57,11 @@ struct Stopped {
     /// arms it no more.
     offered: bool,
     /// What was said in its Terminal since could not be read back: whether
-    /// it is still the last thing there is not known. And whether that took
-    /// off its going on.
+    /// it is still the last thing there is not known.
     unread: bool,
-    missed: bool,
+    /// What took off its going on where it could not be known: "terminal"
+    /// or "conversation".
+    missed: Option<String>,
 }
 
 /// It goes on at `at`, as armed at `since` (both ms since 1970) in the
@@ -85,7 +92,7 @@ fn profile() -> String {
 
 impl Stopped {
     fn kept(&self) -> J {
-        let mut kept = J::obj().with("turn", self.turn.as_str()).with("at", self.at);
+        let mut kept = J::obj().with("turn", self.turn.as_str()).with("at", self.at).with("session", self.session.as_str());
         if let Some(user) = &self.user {
             kept.set("user", user.as_str());
         }
@@ -95,10 +102,13 @@ impl Stopped {
         if let Some(span) = self.span {
             kept.set("span", span);
         }
-        for (key, on) in [("offered", self.offered), ("unread", self.unread), ("missed", self.missed)] {
+        for (key, on) in [("offered", self.offered), ("unread", self.unread)] {
             if on {
                 kept.set(key, true);
             }
+        }
+        if let Some(missed) = &self.missed {
+            kept.set("missed", missed.as_str());
         }
         kept
     }
@@ -107,12 +117,13 @@ impl Stopped {
         Some(Stopped {
             turn: kept.str("turn")?.to_owned(),
             at: kept.num("at")?,
+            session: kept.str("session").unwrap_or_default().to_owned(),
             user: kept.str("user").map(str::to_owned),
             until: kept.num("until"),
             span: kept.num("span"),
             offered: kept.flag("offered"),
             unread: kept.flag("unread"),
-            missed: kept.flag("missed"),
+            missed: kept.str("missed").map(str::to_owned),
         })
     }
 
@@ -137,10 +148,17 @@ impl Talk {
         self.entries.iter().rev().find(|e| e.kind == kind).map(|e| e.id.as_str())
     }
 
+    /// The agent's own id of the conversation it holds now, as read in the
+    /// journal's head, which each change of it writes first: empty where it
+    /// told none.
+    fn conversation(&self) -> &str {
+        self.head.str("session").unwrap_or_default()
+    }
+
     /// Whether the turn its plan stopped is still the last thing that
-    /// happened.
+    /// happened, in the same conversation.
     fn still(&self, stopped: &Stopped) -> bool {
-        self.running.is_none() && self.last_of("turn") == Some(stopped.turn.as_str()) && self.last_of("user") == stopped.user.as_deref()
+        self.running.is_none() && self.conversation() == stopped.session && self.last_of("turn") == Some(stopped.turn.as_str()) && self.last_of("user") == stopped.user.as_deref()
     }
 
     /// The turn its plan stopped, while that is the last thing that
@@ -190,6 +208,9 @@ impl Talk {
         }
         if stopped.unread {
             return Err("Moonship could not read what was said in the Terminal: send a message to go on.");
+        }
+        if stopped.session.is_empty() {
+            return Err("Moonship cannot tell which conversation this chat holds: send a message to go on.");
         }
         let until = stopped.until.ok_or("Its agent told no time its plan starts anew: send a message once it has.")?;
         if stopped.passed() {
@@ -261,12 +282,13 @@ impl Talk {
         let stopped = Stopped {
             turn: turn.to_owned(),
             at: js::now_ms(),
+            session: self.conversation().to_owned(),
             user: self.last_of("user").map(str::to_owned),
             until: limit.and_then(|l| l.num("until")),
             span: limit.and_then(|l| l.num("span")),
             offered: false,
             unread: false,
-            missed: false,
+            missed: None,
         };
         self.arm(None);
         self.keep_stopped(Some(stopped));
@@ -288,7 +310,9 @@ impl Talk {
     /// it does not go on for that turn, and says so where it was to.
     pub fn going_unread(&mut self) {
         let Some(mut stopped) = self.going.stopped.clone() else { return };
-        stopped.missed |= self.going.armed.is_some();
+        if self.going.armed.is_some() && stopped.missed.is_none() {
+            stopped.missed = Some("terminal".into());
+        }
         stopped.unread = true;
         stopped.offered = true;
         self.keep_stopped(Some(stopped));
@@ -333,6 +357,15 @@ impl Talk {
         let Some(armed) = self.going.armed.clone() else { return };
         let now = js::now_ms();
         let span = self.going.stopped.as_ref().and_then(|s| s.span);
+        // Which conversation it holds cannot be told: it does not go on,
+        // and says so.
+        if let Some(mut stopped) = self.going.stopped.clone().filter(|s| s.session.is_empty()) {
+            stopped.missed = Some("conversation".into());
+            stopped.offered = true;
+            self.keep_stopped(Some(stopped));
+            self.arm(None);
+            return;
+        }
         let unknown = self.going.stopped.as_ref().is_none_or(|s| s.unread || s.passed());
         if unknown || !self.queue().is_empty() || armed.profile != profile() || now > armed.late(span) {
             self.arm(None);
@@ -345,6 +378,13 @@ impl Talk {
             if !std::mem::replace(&mut self.going.asked, true) {
                 driver.waiting();
             }
+            return;
+        }
+        // Which conversation its agent has, as it says now: one a Terminal
+        // shows may have changed since it last told.
+        if !self.going.stopped.as_ref().is_some_and(|stopped| driver.serves(&stopped.session)) {
+            self.keep_stopped(None);
+            self.arm(None);
             return;
         }
         self.arm(None);
@@ -361,8 +401,8 @@ impl Talk {
         if stopped.passed() {
             used.set("passed", true);
         }
-        if stopped.missed {
-            used.set("unread", true);
+        if let Some(missed) = &stopped.missed {
+            used.set("missed", missed.as_str());
         }
         state.set("usedUp", used);
         if self.armable().is_ok() {
@@ -441,8 +481,10 @@ mod tests {
     fn kept(name: &str) -> (Talk, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("ms-going-on-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let journal = Journal::create(&dir.join("c.jsonl"), &J::obj().with("agent", "test")).unwrap();
-        (Talk::with("0123456789abcdef0123456789abcdef", J::obj().with("agent", "test"), journal, Vec::new()), dir)
+        // The agent's own id of the conversation, as it told it.
+        let head = J::obj().with("agent", "test").with("session", "session-1");
+        let journal = Journal::create(&dir.join("c.jsonl"), &head).unwrap();
+        (Talk::with("0123456789abcdef0123456789abcdef", head, journal, Vec::new()), dir)
     }
 
     /// A turn its plan stopped, as a driver tells it: the limit with its
@@ -527,8 +569,30 @@ mod tests {
         reset_came(&mut talk);
         talk.go_on_if_due(&mut driver);
         assert!(driver.0.is_empty(), "it went on without knowing what was said in the Terminal");
-        assert!(talk.state().get("usedUp").is_some_and(|used| used.flag("unread")));
+        assert_eq!(talk.state().get("usedUp").and_then(|used| used.str("missed")), Some("terminal"));
         assert!(talk.go_on(&J::obj().with("at", "reset")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // "/clear", "/new", a resume of another conversation or a copy in its
+    // place: "continue" would go into a conversation its plan never
+    // stopped, words nobody wrote there.
+    #[test]
+    fn a_conversation_begun_anew_takes_off_going_on() {
+        let (mut talk, dir) = kept("anew");
+        talk.going.fixed = Some(false);
+        let mut driver = Taker::default();
+        stopped(&mut talk, &mut driver, "t1", later());
+        talk.go_on(&J::obj().with("at", "reset")).unwrap();
+        assert!(talk.state().get("goOn").is_some());
+        // As `/clear` goes: asked of the agent, which tells another id.
+        talk.request(&person(), &J::obj().with("key", "c1").with("do", "clear"), &mut driver);
+        talk.apply(Event::Session("session-2".into()), &mut driver);
+        reset_came(&mut talk);
+        talk.go_on_if_due(&mut driver);
+        assert!(driver.0.is_empty(), "it went on into another conversation");
+        let state = talk.state();
+        assert!(state.get("goOn").is_none() && state.get("usedUp").is_none(), "{}", state.text());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

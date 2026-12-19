@@ -212,9 +212,14 @@ STATE:
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
      "limit":{"until":1797…,"name":"5-hour limit","span":18000000}?, "signin":true?,
-     "usedUp":{"until":1797…}?,           its plan stopped the last turn and nothing happened since: no turn, no
-                                          message (0.29); `until` where the agent told when the plan starts anew
-                                          (Claude Code and Codex). A limit told in a turn that ended well is none
+     "usedUp":{"until":1797…,"passed":true?,"missed":"terminal|conversation"?}?,
+                                          its plan stopped the last turn and nothing happened since: no turn, no
+                                          message, the same conversation (0.29); `until` where the agent told when
+                                          the plan starts anew (Claude Code and Codex). A limit told in a turn that
+                                          ended well is none. `passed`: that time was over when it stopped, so it
+                                          does not go on. `missed`: it was to go on, and did not, because what was
+                                          said in the Terminal could not be read back, or which conversation the
+                                          chat holds could not be told
      "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29); `can` has
                                           "go-on" while `usedUp` has an `until` and nothing waits in `queue`
      "background":3?,                     sub-agents still at work in the background; absent when none
@@ -424,10 +429,14 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      the plan of `usedUp` starts anew, only while that
                                                                      stopped turn is still the last thing: no turn, no
                                                                      message of anyone's, nothing waiting, no stop since,
-                                                                     the same profile; else it is taken off unsaid. Off
-                                                                     and any stop take it off. Refused without `usedUp`
-                                                                     and its `until`, while a message waits, or a day
-                                                                     after the reset (0.29). The note action
+                                                                     the same profile, the same conversation of its
+                                                                     agent's (its `session`, as the agent tells it, and
+                                                                     as it says at the time: `/clear`, `/new`, going back
+                                                                     or a copy in its place each take it off); else it is
+                                                                     taken off unsaid. Off and any stop take it off.
+                                                                     Refused without `usedUp` and its `until`, with
+                                                                     `passed`, while a message waits, or a day after the
+                                                                     reset (0.29). The note action
                                                                      continue-at-reset does the same. The “continue” it
                                                                      sends has "by":"Moonship at the reset"
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
