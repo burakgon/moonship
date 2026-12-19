@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="hand_copied">Bu çalışma alanında açık ajan yok: metin kopyalandı, istediğin yere yapıştırabilirsin.</string>
+    <string name="hand_copied">Bu çalışma alanında açık ajan yok: metin kopyalandı, istediğiniz yere yapıştırabilirsiniz.</string>
     <string name="actions_menu">Eylemler…</string>
     <string name="actions_title">Eylemler</string>
-    <string name="actions_none">Bu projenin henüz eylemi yok. Bilgisayardaki Moonship’te ekle: Dosya menüsünde Eylemleri Düzenle….</string>
+    <string name="actions_none">Bu projenin henüz eylemi yok. Bilgisayardaki Moonship’te ekleyin: Dosya menüsünde Eylemleri Düzenle….</string>
     <string name="actions_broken">.moonship/actions.json okunamıyor: düzeltilene kadar eylemleri dışarıda kalır.</string>
     <string name="action_running">Çalışıyor</string>
     <string name="action_ended">%1$d ile bitti</string>
     <string name="action_terminal">Terminalini Aç</string>
     <string name="action_stop">Durdur</string>
     <string name="action_run">Çalıştır</string>
-    <string name="action_waits">Depodan: ancak izin verdiğinde kendiliğinden çalışır.</string>
+    <string name="action_waits">Depodan: ancak siz izin verdiğinizde kendiliğinden çalışır.</string>
     <string name="action_allow">İzin Ver</string>
     <string name="action_runs_elsewhere">Eylem bu çalışma alanında kendi sekmesinde çalışıyor.</string>
     <string name="action_allow_title">%1$s için izin verilsin mi?</string>
-    <string name="action_allow_line">Bundan sonra %1$s kendiliğinden, kendi kabuğunda şu komutla çalışır:</string>
+    <string name="action_allow_line">Bundan sonra %1$s kendiliğinden, kendi kabuğunuzda şu komutla çalışır:</string>
     <string name="action_when_made">her yeni çalışma alanında</string>
     <string name="action_when_deleting">bir çalışma alanı silinmeden önce</string>
     <string name="action_changed">%1$s gösterildiğinden beri .moonship/actions.json içinde değişti. Şimdiki hâli bu.</string>
@@ -24,8 +24,8 @@
     <string name="pull_github">GitHub’da Aç</string>
     <string name="pull_none">Bu dalın henüz çekme isteği yok.</string>
     <plurals name="pull_outside">
-        <item quantity="one">1 yorum deponun dışından: ajanınızdan önce siz okuyun.</item>
-        <item quantity="other">%d yorum deponun dışından: ajanınızdan önce siz okuyun.</item>
+        <item quantity="one">1 yorum depo dışından: ajanınızdan önce siz okuyun.</item>
+        <item quantity="other">%d yorum depo dışından: ajanınızdan önce siz okuyun.</item>
     </plurals>
     <string name="pull_hand">Ajana Ver</string>
     <string name="pull_checks">Denetimler</string>
@@ -33,7 +33,7 @@
     <string name="pull_rerun_all">Tümünü Yeniden Çalıştır</string>
     <string name="pull_rerun_done">Denetimler yeniden çalışıyor.</string>
     <string name="pull_fix_checks">Başarısız Denetimleri Düzelt</string>
-    <string name="pull_threads">İnceleme konuşmaları · %1$d</string>
+    <string name="pull_threads">İnceleme yorumları · %1$d</string>
     <string name="pull_answer_review">İncelemeyi Yanıtla</string>
     <string name="pull_reviewers">İnceleyenler</string>
     <string name="pull_size">+%1$d −%2$d · %3$s</string>
@@ -46,10 +46,10 @@
     <string name="pull_stands_ready">Birleşmeye hazır.</string>
     <string name="pull_resolve">Çakışmaları Çöz</string>
     <string name="pull_merge">Birleştir</string>
-    <string name="pull_squash">Sıkıştır ve Birleştir</string>
-    <string name="pull_rebase">Yeniden Tabanla ve Birleştir</string>
+    <string name="pull_squash">Squash ile Birleştir</string>
+    <string name="pull_rebase">Rebase ile Birleştir</string>
     <string name="pull_merge_title">#%1$d, %2$s dalına birleştirilsin mi?</string>
-    <string name="pull_merge_line">GitHub onu şimdiki hâliyle birleştirir. Baktığından beri yeni commit geldiyse hiçbir şey birleştirilmez.</string>
+    <string name="pull_merge_line">GitHub onu şimdiki hâliyle birleştirir. Baktığınızdan beri yeni commit’ler geldiyse hiçbir şey birleştirilmez.</string>
     <string name="review_approved">Onayladı</string>
     <string name="review_changes">Değişiklik istiyor</string>
     <string name="review_commented">Yorum yaptı</string>
@@ -63,7 +63,7 @@
     <string name="check_skipped">Atlandı</string>
     <string name="check_cancelled">İptal edildi</string>
     <string name="check_neutral">Nötr</string>
-    <string name="check_required">Gerekli</string>
+    <string name="check_required">Zorunlu</string>
     <string name="check_step">Başarısız olduğu adım: %1$s</string>
     <string name="thread_outdated">O zamandan beri değişen satırlarda.</string>
 </resources>
