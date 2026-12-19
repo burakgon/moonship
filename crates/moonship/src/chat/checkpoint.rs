@@ -843,19 +843,24 @@ impl Repo {
     pub fn prune(&self, conversation: &str, most: usize) -> Result<(), String> {
         let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
         let tip = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[])?;
-        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", &format!("--max-count={most}"), "--format=%T%n%ct%n%B", &tip], &[], None)?;
+        // The commits first, then the messages of those kept: however long
+        // their records are, together.
+        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", &format!("--max-count={most}"), "--format=%H%n%T%n%ct", &tip], &[], None)?;
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let mut kept: Vec<(String, String)> = Vec::new();
+        let mut commits: Vec<String> = Vec::new();
+        let mut trees: Vec<String> = Vec::new();
         for record in listed.split(|&b| b == 0).filter(|r| !r.is_empty()) {
             let text = String::from_utf8_lossy(record);
-            let mut lines = text.splitn(3, '\n');
-            let (Some(tree), Some(time), message) = (lines.next(), lines.next(), lines.next().unwrap_or_default()) else { continue };
+            let mut lines = text.trim().lines();
+            let (Some(commit), Some(tree), Some(time)) = (lines.next(), lines.next(), lines.next()) else { continue };
             let old = time.parse::<u64>().is_ok_and(|t| now.saturating_sub(t) > AGE_MOST.as_secs());
-            if old || !object_id(tree) {
+            if old || !object_id(tree) || !object_id(commit) {
                 break;
             }
-            kept.push((tree.to_owned(), message.to_owned()));
+            commits.push(commit.to_owned());
+            trees.push(tree.to_owned());
         }
+        let kept: Vec<(String, String)> = trees.into_iter().zip(self.messages(&commits)?).collect();
         if kept.is_empty() {
             return self.forget(conversation);
         }
@@ -986,12 +991,56 @@ impl Repo {
         if !object_id(tree) {
             return None;
         }
-        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", "--format=%T%n%B", &name], &[], None).ok()?;
-        listed.split(|&b| b == 0).find_map(|record| {
-            let text = String::from_utf8_lossy(record);
-            let (found, message) = text.split_once('\n')?;
-            (found == tree).then(|| Record::read(message))
-        })
+        // Found by its tree alone, then only its message read: however
+        // long the chain's records are, together.
+        let listed = self.git(&["log", "--no-show-signature", "--first-parent", "-z", "--format=%H %T", &name], &[], None).ok()?;
+        let commit = listed.split(|&b| b == 0).find_map(|line| {
+            let text = std::str::from_utf8(line).ok()?;
+            let (commit, found) = text.trim().split_once(' ')?;
+            (found == tree && object_id(commit)).then(|| commit.to_owned())
+        })?;
+        let message = self.messages(&[commit]).ok()?.pop()?;
+        Some(Record::read(&message))
+    }
+
+    /// The message of each commit of `commits`, in order, read as many at a
+    /// time as one reading holds.
+    fn messages(&self, commits: &[String]) -> Result<Vec<String>, String> {
+        const GROUP: u64 = 32 << 20;
+        let asked: String = commits.iter().map(|c| format!("{c}\n")).collect();
+        let checked = String::from_utf8_lossy(&self.git(&["cat-file", "--batch-check"], &[], Some(asked.as_bytes()))?).into_owned();
+        let sizes: Vec<u64> = checked.lines().map(|line| line.rsplit(' ').next().and_then(|size| size.parse().ok()).unwrap_or(0)).collect();
+        if sizes.len() != commits.len() {
+            return Err("Git told less than it was asked.".into());
+        }
+        let mut all = Vec::with_capacity(commits.len());
+        let mut from = 0;
+        while from < commits.len() {
+            let (mut to, mut total) = (from, 0u64);
+            while let Some(&size) = sizes.get(to) {
+                if to > from && total + size > GROUP {
+                    break;
+                }
+                total += size;
+                to += 1;
+            }
+            let group = commits.get(from..to).unwrap_or_default();
+            let input: String = group.iter().map(|c| format!("{c}\n")).collect();
+            let out = run_capped(&self.top, &["cat-file", "--batch"], &[], Some(input.as_bytes()), LONG, (total as usize).saturating_add(256 * group.len() + 1))?;
+            let mut at = 0;
+            for _ in group {
+                const LESS: &str = "Git told less than it was asked.";
+                let line_end = out.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')).ok_or(LESS)? + at;
+                let head = String::from_utf8_lossy(out.get(at..line_end).ok_or(LESS)?).into_owned();
+                let size: usize = head.rsplit(' ').next().and_then(|s| s.parse().ok()).ok_or(LESS)?;
+                let body = out.get(line_end + 1..).and_then(|rest| rest.get(..size)).ok_or(LESS)?;
+                let text = String::from_utf8_lossy(body);
+                all.push(text.split_once("\n\n").map_or(String::new(), |(_, message)| message.to_owned()));
+                at = line_end + 1 + size + 1;
+            }
+            from = to;
+        }
+        Ok(all)
     }
 
     /// Takes the files of the work tree back to tree `to`, a checkpoint of
@@ -1513,13 +1562,15 @@ struct Entry {
 /// or a folder inside it, in the repository whose work tree `main` is: a
 /// workspace deleted takes them along.
 pub fn forget_folder(main: &Path, folder: &str) {
-    let Ok(listed) = run(main, &["for-each-ref", "--format=%(refname)%00%(contents)%00", REFS], &[], None, SHORT) else { return };
+    // Of each message its first four lines, the folder's the last: however
+    // long the records after them are.
+    let Ok(listed) = run(main, &["for-each-ref", "--format=%(refname)%00%(contents:lines=4)%00", REFS], &[], None, SHORT) else { return };
     let mut fields = listed.split(|&b| b == 0);
     let inside = |f: &str| f == folder || f.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
     while let (Some(name), Some(message)) = (fields.next(), fields.next()) {
         let name = String::from_utf8_lossy(name).trim().to_owned();
         let message = String::from_utf8_lossy(message);
-        if name.starts_with(REFS) && message.lines().filter_map(|l| l.strip_prefix("folder ")).any(inside) {
+        if name.starts_with(REFS) && message.lines().filter_map(|l| l.trim_start().strip_prefix("folder ")).any(inside) {
             let _ = run(main, &["update-ref", "-d", &name], &[], None, SHORT);
         }
     }
