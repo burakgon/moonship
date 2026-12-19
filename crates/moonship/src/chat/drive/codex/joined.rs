@@ -429,7 +429,8 @@ impl Joined {
         // back as the turn's end would have given it.
         let sandbox = joined.get("sandboxPolicy").or_else(|| joined.get("sandbox")).cloned().unwrap_or_default();
         let left = joined.str("approvalPolicy") == Some(PLANNING.0) && matches!(sandbox.str("type").or_else(|| sandbox.as_str()), Some("readOnly" | "read-only"));
-        if let Some(kept) = self.kept.clone().filter(|_| left && self.access.is_empty()) {
+        let kept = self.kept.clone().or_else(|| own::kept_access(&self.session).filter(|kept| policy_of(kept).is_some()));
+        if let Some(kept) = kept.filter(|_| left && self.access.is_empty() && self.own_ref().is_some()) {
             self.access = kept;
             self.planning = true;
             if !self.active {
@@ -570,6 +571,10 @@ impl Joined {
         self.session = thread.str("id").unwrap_or_default().to_owned();
         self.folder = thread.str("cwd").map_or_else(|| std::mem::take(&mut self.folder), str::to_owned);
         self.events.push(Event::Session(self.session.clone()));
+        // The access chosen before it began, for a chat that opens it again.
+        if let Some(access) = self.access_next.clone().or_else(|| self.kept.clone()).filter(|access| policy_of(access).is_some()) {
+            own::keep_access(&self.session, &access);
+        }
         if self.fork.take().is_some() {
             self.events.push(Event::Head(J::obj().with("fork", J::Null)));
         }
@@ -1960,6 +1965,8 @@ impl Driver for Joined {
             "mode" if policy_of(value).is_some() => {
                 self.access_next = (value != self.access).then(|| value.to_owned());
                 self.events.push(Event::Chosen("access", value.to_owned()));
+                // For a chat that opens this conversation again.
+                own::keep_access(&self.session, value);
                 if !self.planning_now() {
                     self.tell_state();
                     return Ok(());
