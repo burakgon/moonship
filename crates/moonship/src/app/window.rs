@@ -42,6 +42,7 @@ mod actions;
 mod pull_marks;
 mod pull_page;
 mod writer;
+mod slash;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -557,6 +558,7 @@ fn open(
         looking: Default::default(),
         look: None,
         updates: Default::default(),
+        writing: Default::default(),
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -1233,6 +1235,8 @@ struct Viewer {
     look: Option<super::servers::Servers>,
     /// The Terminals that update agents on the computer in front.
     updates: super::foot::Updates,
+    /// What a chat's field waits for from elsewhere (0.29).
+    writing: slash::Writing,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1323,6 +1327,8 @@ impl Handler for Viewer {
             self.place();
             view.request_frame();
         }
+        self.talks.return_waits = self.settings.return_waits;
+        self.take_page_quote(view);
         if let Some(bar) = &mut self.bar {
             let mut changed = self.talks.show_steps(self.settings.steps) | self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
@@ -1628,6 +1634,9 @@ impl Viewer {
                     super::talk::Want::Clipboard(_) => {}
                     super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
                     super::talk::Want::Reading(read) => self.reading_asks(view, read),
+                    super::talk::Want::Slash(id, name, words) => self.slash(view, id, &name, &words),
+                    super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
+                    super::talk::Want::Read(path) => self.read_kept(&path),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1823,6 +1832,7 @@ impl Viewer {
                         }
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::ToggleInspector => self.toggle_panel(view),
+                        Command::AddToChat => self.add_to_chat(view),
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),

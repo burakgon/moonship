@@ -88,6 +88,8 @@ pub enum Icon {
     Wrench,
     Bug,
     OpenOut,
+    /// A message quoted in a reply: an arrow back.
+    Reply,
 }
 
 impl Icon {
@@ -457,6 +459,12 @@ fn shape(icon: Icon) -> Vec<Part> {
             line([(9.4, 2.6), (13.4, 2.6), (13.4, 6.6)]),
             line([(13.2, 2.8), (7.6, 8.4)]),
         ],
+        Icon::Reply => {
+            let mut tail = vec![(2.8, 8.0), (10.2, 8.0)];
+            tail.extend(arc((10.2, 11.0), 3.0, -0.25, 0.0));
+            tail.push((13.2, 12.6));
+            vec![line([(6.4, 4.4), (2.8, 8.0), (6.4, 11.6)]), stroke(tail)]
+        }
     }
 }
 
@@ -464,7 +472,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 57] = [
+    const ALL: [Icon; 58] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -522,6 +530,7 @@ mod tests {
         Icon::Wrench,
         Icon::Bug,
         Icon::OpenOut,
+        Icon::Reply,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

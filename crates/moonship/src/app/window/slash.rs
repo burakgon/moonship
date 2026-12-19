@@ -1,0 +1,194 @@
+//! What a chat's field asks of the window (0.29): a command of Moonship's
+//! that the window does, a menu of the field's own, a file to read; and
+//! Add to Chat, which quotes what is selected anywhere in the field of the
+//! chat it is about.
+
+use super::menu::{Menu, Offer};
+use super::*;
+use crate::app::talk::{Fill, Quote};
+
+/// How long a browser page is given to tell what is selected on it.
+const PAGE_WAIT: Duration = Duration::from_secs(3);
+
+/// What a page answers: its bytes, or why there are none.
+type Answer = mpsc::Receiver<Result<Vec<u8>, String>>;
+
+/// A quote of a browser page on its way: the Terminal whose workspace the
+/// page is of, and the page's answer.
+#[derive(Default)]
+pub(super) struct Writing {
+    coming: Option<(u32, Answer)>,
+}
+
+impl Viewer {
+    /// A command typed in a chat that the window does. Another part
+    /// registers its own in `talk/slash.rs` and does it here, by its name.
+    pub(super) fn slash(&mut self, view: View, terminal: u32, name: &str, words: &str) {
+        let _ = words;
+        match name {
+            "/resume" => self.handle(view, Event::Command(Command::ResumeConversation as isize)),
+            // The takeback part does these. No chat offers them before its
+            // program says it can.
+            "/fork" | "/btw" | "/side" => self.talks.warn(&self.connection, terminal, "This chat can't do that yet."),
+            _ => self.talks.warn(&self.connection, terminal, &format!("{name} is not a command here.")),
+        }
+    }
+
+    /// A menu a chat asked for, under a place of its field: a line with no
+    /// title is a rule.
+    pub(super) fn pick_menu(&mut self, view: View, terminal: u32, lines: Vec<(String, bool, String)>, under: Rect) {
+        let mut menu = Menu::new();
+        for (title, holds, key) in lines {
+            match key.as_str() {
+                // What the Edit menu has, as it has it.
+                "@copy" => menu.copy(),
+                "@add-to-chat" => menu.command("Add to Chat", Offer::Command(Command::AddToChat), "l", super::menu::SHIFTED),
+                _ if title.is_empty() => menu.rule(),
+                _ => menu.choose(title, holds, Offer::Pick(terminal, key)),
+            }
+        }
+        self.offer_at(view, menu, Some(under));
+    }
+
+    /// A long paste of a field, read as the system opens a text file.
+    pub(super) fn read_kept(&mut self, path: &str) {
+        if self.control {
+            self.links_opened.push(path.to_owned());
+            return;
+        }
+        let encoded: String = path
+            .bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") })
+            .collect();
+        if let Err(reason) = native::open_url(&format!("file://{encoded}")) {
+            eprintln!("moonship: {reason}");
+        }
+    }
+
+    /// Add to Chat: what is selected in front, quoted in the field of the
+    /// chat it is about: the chat itself, or the chat of its workspace
+    /// looked at last.
+    pub(super) fn add_to_chat(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let focus = bar.focus();
+        let found: Result<(Quote, u32), &str> = if let Some(changes) = &self.changes {
+            let near = focus.unwrap_or(changes.home.terminal);
+            changes.chat_quote().map(|(from, text)| (Quote { from, text, code: Some("diff".into()) }, near)).ok_or("Select lines of the diff to add them to a chat.")
+        } else if let Some(f) = self.files.as_ref().filter(|f| !f.terminal_focus) {
+            f.chat_quote().map(|(from, text, code)| (Quote { from, text, code: Some(code) }, f.id)).ok_or("Select something in the file to add it to a chat.")
+        } else if let Some(key) = bar.browsers.selection() {
+            let (page, near) = (bar.browsers.page(key), bar.browsers.opener(key).or(focus));
+            match (page, near) {
+                (Some(page), Some(near)) => return self.quote_page(view, page, near),
+                _ => Err("Select words on the page to add them to a chat."),
+            }
+        } else if let Some(id) = focus.filter(|&id| self.talks.covers(&self.connection, bar, id)) {
+            let from = self.talks.state(&self.connection, id).and_then(|(agent, _)| agents::Agent::named(&agent)).map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned());
+            self.talks.selected(&self.connection, id).filter(|t| !t.trim().is_empty()).map(|text| (Quote { from, text, code: None }, id)).ok_or("Select words of the chat to quote them in its message.")
+        } else if let Some(id) = focus {
+            let text = self.panes.get(self.focused).filter(|pane| pane.id == id).and_then(Pane::selected).filter(|t| !t.trim().is_empty());
+            text.map(|text| (Quote { from: bar.name(id).into_owned(), text, code: Some(String::new()) }, id)).ok_or("Select text in the Terminal to add it to a chat.")
+        } else {
+            Err("Select something to add it to a chat.")
+        };
+        match found {
+            Ok((quote, near)) => self.quote_in_chat(view, near, quote),
+            Err(why) => self.tell_failure(view, why),
+        }
+    }
+
+    /// Puts a quote in the field of the chat beside Terminal `near`, and
+    /// brings that chat in front with the keys.
+    fn quote_in_chat(&mut self, view: View, near: u32, quote: Quote) {
+        let Some(target) = self.chat_beside(near) else {
+            return self.tell_failure(view, "No chat in this workspace to add it to. Open an agent as a chat first.");
+        };
+        if self.panes.get(self.focused).is_none_or(|pane| pane.id != target) {
+            self.set_aside();
+            self.leave_document();
+            self.look_at(view, target);
+        }
+        self.talks.fill(&self.connection, target, Fill::quote(quote));
+        view.request_frame();
+    }
+
+    /// The chat a quote of Terminal `id` goes to: its own, or that of its
+    /// workspace looked at last.
+    fn chat_beside(&self, id: u32) -> Option<u32> {
+        let bar = self.bar.as_ref()?;
+        if self.talks.shows(&self.connection, bar, id) == Some(true) {
+            return Some(id);
+        }
+        let mut here = bar.projects.workspace(id).map_or_else(|| vec![id], |ws| ws.terminals.clone());
+        bar.projects.latest_first(&mut here);
+        here.into_iter().find(|&t| self.talks.shows(&self.connection, bar, t) == Some(true))
+    }
+
+    /// Asks a browser page what is selected on it; the answer comes back
+    /// to `take_page_quote` without the window waiting for it.
+    fn quote_page(&mut self, view: View, page: u32, near: u32) {
+        if !desktop::browser::available() {
+            return self.tell_failure(view, "The browser is not open here.");
+        }
+        let script = "[String(getSelection()), location.href, document.title]";
+        let command = format!("eval\0{page}\0{script}");
+        let (mine, theirs) = match std::os::unix::net::UnixStream::pair() {
+            Ok(pair) => pair,
+            Err(e) => return eprintln!("moonship: cannot ask the page: {e}"),
+        };
+        if let Err(reason) = desktop::browser::submit(near, command.as_bytes(), theirs) {
+            return self.tell_failure(view, &format!("The page could not be read ({reason})."));
+        }
+        let (tx, rx) = mpsc::channel();
+        let waker = view.waker();
+        let _ = std::thread::Builder::new().name("page-quote".into()).spawn(move || {
+            let read = || -> Result<Vec<u8>, String> {
+                let mut s = mine;
+                s.set_read_timeout(Some(PAGE_WAIT)).map_err(|e| e.to_string())?;
+                let mut header = [0u8; 5];
+                std::io::Read::read_exact(&mut s, &mut header).map_err(|_| "The page did not answer.".to_owned())?;
+                let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
+                if len > 4 << 20 {
+                    return Err("That is too much to quote.".into());
+                }
+                let mut data = vec![0; len];
+                std::io::Read::read_exact(&mut s, &mut data).map_err(|_| "The page did not answer.".to_owned())?;
+                if header[0] != 0 {
+                    return Err("The page could not be read.".into());
+                }
+                Ok(data)
+            };
+            if tx.send(read()).is_ok() {
+                waker.wake();
+            }
+        });
+        self.writing.coming = Some((near, rx));
+    }
+
+    /// What a page said is selected on it, once it has: quoted, with its
+    /// address.
+    pub(super) fn take_page_quote(&mut self, view: View) {
+        let Some((near, rx)) = &self.writing.coming else { return };
+        let near = *near;
+        let answer = match rx.try_recv() {
+            Ok(answer) => answer,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("The page did not answer.".into()),
+        };
+        self.writing.coming = None;
+        let told = answer.and_then(|bytes| crate::chat::js::J::parse(&String::from_utf8_lossy(&bytes)).ok_or_else(|| "The page could not be read.".to_owned()));
+        match told {
+            Ok(j) => {
+                let parts = j.as_arr();
+                let part = |n: usize| parts.get(n).and_then(|p| p.as_str()).unwrap_or_default().to_owned();
+                let (text, address) = (part(0), part(1));
+                if text.trim().is_empty() {
+                    return self.tell_failure(view, "Select words on the page to add them to a chat.");
+                }
+                let from = if address.is_empty() { part(2) } else { address };
+                self.quote_in_chat(view, near, Quote { from, text, code: None });
+            }
+            Err(why) => self.tell_failure(view, &why),
+        }
+    }
+}

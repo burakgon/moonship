@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 15] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer"];
+pub const NAMES: [&str; 16] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -76,6 +76,9 @@ pub struct Settings {
     /// The profile that writes commit messages and pull requests; none
     /// for the workspace's own agent.
     pub writer: String,
+    /// Whether Return in a chat whose agent works makes the message wait
+    /// its turn, rather than adding it to the turn (0.29).
+    pub return_waits: bool,
 }
 
 impl Default for Settings {
@@ -96,6 +99,7 @@ impl Default for Settings {
             steps: Steps::Everything,
             pull_watch: true,
             writer: String::new(),
+            return_waits: false,
         }
     }
 }
@@ -246,6 +250,13 @@ impl Settings {
                 }
                 self.folder = value.into();
             }
+            "return-while-working" => {
+                self.return_waits = match value {
+                    "adds" => false,
+                    "waits" => true,
+                    _ => return Err(format!("return-while-working is adds or waits, not {value:?}")),
+                };
+            }
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -269,6 +280,7 @@ impl Settings {
             "chat-steps" => self.steps = now.steps,
             "pull-watch" => self.pull_watch = now.pull_watch,
             "writer" => self.writer.clone_from(&now.writer),
+            "return-while-working" => self.return_waits = now.return_waits,
             _ => {}
         }
     }
@@ -300,7 +312,8 @@ impl fmt::Display for Settings {
         writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
         writeln!(f, "chat-steps = {}", self.steps.word())?;
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
-        if self.writer.is_empty() { writeln!(f, "writer =") } else { writeln!(f, "writer = {}", self.writer) }
+        if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
+        writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })
     }
 }
 
@@ -737,6 +750,7 @@ mod tests {
         assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
         assert!(Settings::default().to_string().contains("\npull-watch = on\n"));
         assert!(Settings::default().to_string().contains("\nwriter =\n"));
+        assert!(Settings::default().to_string().contains("\nreturn-while-working = adds\n"));
     }
 
     /// The writer chosen in Settings is a profile as it is named, of the
@@ -750,6 +764,17 @@ mod tests {
         }
         let (settings, problems) = Settings::parse("writer = codex work\n", &Settings::default());
         assert!(problems.len() == 1 && settings.writer.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn return_adds_to_a_working_agents_turn_until_it_is_set_to_wait() {
+        assert!(!Settings::default().return_waits);
+        let (settings, problems) = Settings::parse("return-while-working = waits\n", &Settings::default());
+        assert!(problems.is_empty() && settings.return_waits, "{problems:?}");
+        assert!(settings.to_string().ends_with("return-while-working = waits\n"));
+        let (settings, problems) = Settings::parse("return-while-working = later\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1 == "return-while-working is adds or waits, not \"later\"" && settings.return_waits, "{problems:?}");
+        assert!(!Settings::parse("return-while-working = adds\n", &settings).0.return_waits);
     }
 
     #[test]

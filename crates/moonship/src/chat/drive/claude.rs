@@ -494,22 +494,31 @@ impl Claude {
             let choices: Vec<J> = levels.iter().filter_map(J::as_str).map(|l| J::obj().with("id", l).with("name", name(l))).collect();
             options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", value).with("shown", shown).with("choices", J::Arr(choices)));
         }
-        // Moonship's words, with Claude's own in `about`.
-        let mut modes = vec![("default", "Ask before edits", "Default"), ("acceptEdits", "Edit without asking", "Accept edits")];
+        // Moonship's words for every agent, each with what it means for
+        // Claude Code (0.29).
+        use super::{access_choice, plan_choice};
+        let mut choices = vec![
+            access_choice("default", "ask", "Asks before it edits a file or runs a command"),
+            access_choice("acceptEdits", "edits", "Edits files without asking, asks before commands"),
+        ];
         if found.is_none_or(|m| m.flag("supportsAutoMode")) {
-            modes.push(("auto", "Auto", "Auto mode"));
+            choices.push(access_choice("auto", "auto", "Decides what is safe to do unasked, asks about the rest"));
         }
-        modes.push(("plan", "Plan", "Plan mode"));
-        modes.push(("bypassPermissions", "Full access", "Bypass permissions"));
+        choices.push(plan_choice("plan", "Plans and changes nothing until you agree"));
+        choices.push(access_choice("bypassPermissions", "full", "Edits and runs anything without asking"));
         let mode = self.mode.clone().unwrap_or_else(|| if self.current_mode.is_empty() { "default".into() } else { self.current_mode.clone() });
         // The person's settings may start it in a mode Moonship offers no
         // way into: it is shown as what it is.
         if mode == "dontAsk" {
-            modes.push(("dontAsk", "Don’t ask", "Don’t ask"));
+            choices.push(J::obj().with("id", "dontAsk").with("name", "Don’t Ask").with("about", "Does only what your settings allow, and never asks"));
         }
-        let shown = modes.iter().find(|(id, _, _)| *id == mode).map_or(mode.as_str(), |(_, name, _)| name).to_owned();
-        let choices: Vec<J> = modes.iter().map(|(id, name, about)| J::obj().with("id", *id).with("name", *name).with("about", *about)).collect();
-        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
+        let shown = choices.iter().find(|c| c.str("id") == Some(mode.as_str())).and_then(|c| c.str("name")).unwrap_or(mode.as_str()).to_owned();
+        let mut option = J::obj().with("id", "mode").with("name", "Mode").with("value", mode.as_str()).with("shown", shown).with("choices", J::Arr(choices));
+        // While it plans, what it goes back to once the plan is agreed.
+        if mode == "plan" {
+            option.set("before", self.before_plan.clone().filter(|b| !b.is_empty() && b != "plan").unwrap_or_else(|| "default".into()));
+        }
+        options.push(option);
         J::Arr(options)
     }
 
@@ -1568,7 +1577,7 @@ impl Driver for Claude {
         )
     }
 
-    fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
+    fn control(&mut self, what: &str, request: &J) -> Result<(), String> {
         match what {
             "compact" => {
                 if self.working {
@@ -1581,7 +1590,9 @@ impl Driver for Claude {
                 let uuid = uuid_of(&crate::chat::journal_id());
                 let turn = format!("t-{uuid}");
                 self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", js::now_ms())));
-                let content = J::Arr(vec![J::obj().with("type", "text").with("text", "/compact")]);
+                // What it is to keep, where it was said (0.29).
+                let words = request.str("words").map(str::trim).filter(|w| !w.is_empty()).map_or_else(|| "/compact".to_owned(), |w| format!("/compact {w}"));
+                let content = J::Arr(vec![J::obj().with("type", "text").with("text", words)]);
                 self.running = false;
                 self.result = false;
                 self.own = false;

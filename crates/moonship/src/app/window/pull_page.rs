@@ -117,8 +117,8 @@ impl Viewer {
         if let &[(agent, _)] = agents.as_slice()
             && let Some(bar) = &self.bar
             && self.talks.shows(&self.connection, bar, agent) == Some(true)
-            && self.talks.put(&self.connection, agent, &text)
         {
+            self.talks.fill(&self.connection, agent, crate::app::talk::Fill { text, ..Default::default() });
             self.set_aside();
             self.look_at(view, agent);
             return;

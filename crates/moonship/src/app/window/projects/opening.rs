@@ -406,6 +406,13 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Says why something asked could not be done, where a failed opening
+    /// says it, leaving an opening under way as it is.
+    pub(in super::super) fn tell_failure(&mut self, view: View, message: &str) {
+        self.project_actions.failure = Some(message.chars().filter(|c| !c.is_control()).take(512).collect());
+        view.request_frame();
+    }
+
     pub(in super::super) fn opening_input(&mut self, view: View, event: &Event) -> bool {
         let press = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
         if press || matches!(event, Event::Focus(false) | Event::Close | Event::Command(_)) {

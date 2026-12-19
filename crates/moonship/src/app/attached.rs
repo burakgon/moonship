@@ -44,17 +44,47 @@ pub struct File {
     pub failed: Option<String>,
     /// The key of the request under way for it.
     pub asking: Option<String>,
+    /// It is on the chat's computer already, at `path` there: a file of a
+    /// message sent before or waiting (0.29).
+    pub there: bool,
+    /// A long paste kept as a file, and how many lines it has.
+    pub pasted: Option<usize>,
 }
 
 impl File {
     pub fn of(path: &str) -> Option<File> {
         let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
         let name = std::path::Path::new(path).file_name()?.to_string_lossy().into_owned();
-        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None })
+        Some(File { kind: kind_of(&name).into(), name, bytes: meta.len(), path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None })
+    }
+
+    /// A file on the chat's computer, as a message's `files` name it.
+    pub fn there_of(j: &crate::chat::js::J) -> Option<File> {
+        let path = j.str("path").filter(|p| !p.is_empty())?;
+        let name = j.str("name").map(str::to_owned).or_else(|| std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()))?;
+        let bytes = j.num("bytes").unwrap_or(0.).max(0.) as u64;
+        let kind = j.str("type").map_or_else(|| kind_of(&name).to_owned(), str::to_owned);
+        Some(File { kind, name, bytes, path: path.into(), id: None, sent: bytes, failed: None, asking: None, there: true, pasted: j.num("pasted").map(|n| n.max(0.) as usize) })
+    }
+
+    /// How a draft keeps it: one of this computer by `local`, one on the
+    /// chat's computer by `path`.
+    pub fn j(&self) -> crate::chat::js::J {
+        let path = self.path.display().to_string();
+        let mut j = crate::chat::js::J::obj().with(if self.there { "path" } else { "local" }, path).with("name", self.name.as_str()).with("type", self.kind.as_str()).with("bytes", self.bytes);
+        if let Some(lines) = self.pasted {
+            j.set("pasted", lines);
+        }
+        j
     }
 
     pub fn ready(&self) -> bool {
-        self.id.is_some() && self.sent >= self.bytes && self.failed.is_none()
+        self.there || self.id.is_some() && self.sent >= self.bytes && self.failed.is_none()
+    }
+
+    /// What its tile calls it.
+    pub fn shown(&self) -> &str {
+        if self.pasted.is_some() { crate::app::talk::chips::PASTED } else { &self.name }
     }
 
     pub fn picture(&self) -> bool {
@@ -76,6 +106,7 @@ impl File {
     pub fn says(&self) -> String {
         match &self.failed {
             Some(why) => why.clone(),
+            None if let Some(lines) = self.pasted.filter(|_| self.ready() || self.id.is_none() && self.asking.is_none()) => crate::app::talk::chips::pasted_lines(lines),
             None if self.ready() || self.id.is_none() && self.asking.is_none() => bytes(self.bytes),
             None => format!("{} %", (self.sent * 100).checked_div(self.bytes.max(1)).unwrap_or(0)),
         }
@@ -126,7 +157,7 @@ fn lead(file: &File) -> f64 {
 /// How wide a tile is that has all of its name and what it says, in points:
 /// at most 320.
 fn natural(file: &File) -> f64 {
-    (Style::Entry.wide(&file.name).max(Style::Note.wide(&file.says())) + lead(file) + 9.).min(WIDEST)
+    (Style::Entry.wide(file.shown()).max(Style::Note.wide(&file.says())) + lead(file) + 9.).min(WIDEST)
 }
 
 /// Which files share each row, in `room` points: a row takes the next
@@ -231,7 +262,7 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, files: &[File], thumbs: &[Option<
             None => p.sized(Rect { x: tile.x + px(11.), width: px(15.), ..tile }, Icon::File, 15., c.secondary),
         }
         let words = Rect { x: tile.x + px(lead), y: tile.y + px(9.), width: tile.width - px(lead + 8.), height: px(18.) };
-        p.text(words, &file.name, Style::Entry, Align::Start, c.label);
+        p.text(words, file.shown(), Style::Entry, Align::Start, c.label);
         p.text(Rect { y: words.y + px(18.), height: px(14.), ..words }, &says, Style::Note, Align::Start, if file.failed.is_some() { c.status[4] } else { c.tertiary });
         let x_box = unfile(tile, scale);
         p.fill(x_box, 8.5, tint(c.label, 0xff));
@@ -246,7 +277,7 @@ mod tests {
     use super::*;
 
     fn file(name: &str) -> File {
-        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None }
+        File { name: name.into(), kind: kind_of(name).into(), bytes: 412_000, path: name.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None }
     }
 
     #[test]

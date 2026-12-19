@@ -35,6 +35,9 @@ const KEYS: usize = 1024;
 pub const FILE_MAX: u64 = 50 << 20;
 const UPLOADS: usize = 64;
 
+/// Why the queue is held after a person stopped the turn.
+pub const PAUSED: &str = "Paused since you stopped it.";
+
 /// Who asks: a program in one of the person's Terminals, or the person
 /// from a window, a phone or a shell outside Moonship.
 #[derive(Debug, Clone, Default)]
@@ -118,6 +121,15 @@ pub struct Talk {
     /// Items as they became whole, for the transcript in the Terminal.
     shown: Vec<J>,
     pictures: Shelf,
+    /// What stands in the field of every client, unsent (0.29): its words,
+    /// quotes and files, who wrote it last and when.
+    draft: Option<J>,
+}
+
+/// Where a conversation's draft is kept: in its own folder, beside the
+/// files sent in it, which go with it.
+fn draft_path(chat: &str) -> Option<std::path::PathBuf> {
+    journal::valid(chat).then(|| journal::folder().map(|folder| folder.join(chat).join("draft.json")))?
 }
 
 fn io(e: std::io::Error) -> String {
@@ -227,6 +239,7 @@ impl Talk {
             files: None,
             shown: Vec::new(),
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
+            draft: draft_path(chat).and_then(|path| std::fs::read(path).ok()).and_then(|bytes| J::parse(&String::from_utf8_lossy(&bytes))).filter(|d| matches!(d, J::Obj(_))),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -939,6 +952,8 @@ impl Talk {
         if self.told.get("setup").is_some_and(|s| s.get("doing").is_some()) && !can.iter().any(|c| c.as_str() == Some("stop")) {
             can.push(J::from("stop"));
         }
+        // What this program does with the queue and the field (0.29).
+        can.extend([J::from("move"), J::from("draft")]);
         state.set("can", J::Arr(can));
         for key in ["context", "limit", "signin", "setup", "background", "follows", "usage"] {
             if let Some(value) = self.told.get(key) {
@@ -1024,9 +1039,50 @@ impl Talk {
         if !batch.is_empty() {
             lines.push(J::obj().with("n", n).with("set", J::Arr(batch)).text());
         }
+        if let Some(draft) = &self.draft {
+            lines.push(J::obj().with("n", n).with("draft", draft.clone()).text());
+        }
         lines.push(J::obj().with("n", n).with("state", self.state()).text());
         lines.push(J::obj().with("ready", true).with("n", n).text());
         lines
+    }
+
+    /// What stands in the field, as a client wrote it (0.29): kept beside
+    /// the conversation and told to every client. Nothing in it lets the
+    /// draft go.
+    fn draft(&mut self, who: &Who, request: &J) -> Result<J, String> {
+        let text = request.str("text").unwrap_or_default();
+        let quotes = request.arr("quotes");
+        let files = request.arr("files");
+        if text.len() > TEXT_MAX || quotes.iter().map(|q| q.str("text").map_or(0, str::len)).sum::<usize>() > TEXT_MAX || files.len() > crate::uploads::MOST {
+            return Err("A draft says at most 1 MB.".into());
+        }
+        let mut draft = J::obj().with("text", text).with("at", js::now_ms()).with("by", if who.by.is_empty() { "someone" } else { who.by.as_str() });
+        if !quotes.is_empty() {
+            draft.set("quotes", J::Arr(quotes.to_vec()));
+        }
+        if !files.is_empty() {
+            draft.set("files", J::Arr(files.to_vec()));
+        }
+        // Only a conversation kept on the disk keeps its draft there. One
+        // emptied is kept too, with when: a window that comes back with
+        // older words does not bring them back.
+        if self.files.is_none()
+            && let Some(path) = draft_path(&self.chat)
+            && let Some(folder) = path.parent()
+        {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(io)?;
+            let partial = path.with_extension("partial");
+            let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
+                use std::io::Write;
+                f.write_all(draft.text().as_bytes())
+            });
+            written.and_then(|()| std::fs::rename(&partial, &path)).map_err(io)?;
+        }
+        self.draft = Some(draft.clone());
+        self.line(J::obj().with("draft", draft));
+        Ok(J::obj())
     }
 
     /// A client's request, answered: the same key again gives the same
@@ -1051,8 +1107,11 @@ impl Talk {
                 "stop" => self.stop(request.flag("hard"), driver),
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
-                "edit" => self.edit(request),
+                "edit" => self.edit(who, request),
                 "drop" => self.drop_queued(request),
+                "move" => self.move_queued(request),
+                "now" => self.send_now(request, driver),
+                "draft" => self.draft(who, request),
                 "go" => {
                     self.held = None;
                     self.next(driver);
@@ -1110,26 +1169,7 @@ impl Talk {
         if text.len() > TEXT_MAX {
             return Err("A message says at most 1 MB.".into());
         }
-        let mut files = Vec::new();
-        for id in ids {
-            let upload = id.as_str().and_then(|id| self.uploads.iter_mut().find(|u| u.id == id)).ok_or("A file is not uploaded.")?;
-            if upload.got < upload.bytes {
-                return Err(format!("{} is not uploaded whole.", upload.name));
-            }
-            // The agent may read it long after this program has ended.
-            if self.files.is_some() && !upload.sent {
-                upload.path = crate::uploads::keep(&upload.path, &upload.name)?;
-            }
-            upload.sent = true;
-            let mut file = J::obj().with("name", upload.name.as_str()).with("type", upload.kind.as_str()).with("bytes", upload.bytes).with("path", upload.path.display().to_string());
-            // Of a picture, how large it is: a client may ask for it.
-            if let Some(facts) = pictures::of_file(&upload.path) {
-                file.set("type", facts.kind);
-                file.set("w", u64::from(facts.width));
-                file.set("h", u64::from(facts.height));
-            }
-            files.push(file);
-        }
+        let files = self.files_of(who, ids)?;
         let when = request.str("when").unwrap_or("now");
         if !matches!(when, "now" | "after") {
             return Err("Send now or after.".into());
@@ -1141,11 +1181,26 @@ impl Talk {
         }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
+        // A person's new message lifts the pause a stop began (0.29), as in
+        // T3 Code and Orca: what waited goes first, in its order, then it.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside {
+            self.held = None;
+            if self.running.is_none() && waiting && !self.holds(driver) {
+                item.set("state", "waiting");
+                self.put(item);
+                self.next(driver);
+                return Ok(J::obj().with("id", id));
+            }
+        }
         let steer = self.running.is_some() && when == "now" && self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
         if steer {
             self.dispatch(item, true, driver);
         } else if self.running.is_some() || self.holds(driver) || (when == "after" && (waiting || self.held.is_some())) {
             item.set("state", "waiting");
+            // A message changed out of the queue goes back to its place.
+            if let Some(at) = request.num("place").and_then(|place| self.place_at(place.max(0.0) as usize, None)) {
+                item.set("at", at);
+            }
             self.put(item);
         } else if driver.blocked() {
             // It waits for the agent, which may not start yet: it asks.
@@ -1170,6 +1225,11 @@ impl Talk {
         driver.stop(hard)?;
         if self.stopping.is_none() || hard {
             self.stopping = Some(Instant::now());
+        }
+        // What waits does not go on by itself once a person stopped the
+        // turn: Resume sends it.
+        if !self.queue().is_empty() && self.held.is_none() {
+            self.held = Some(PAUSED.into());
         }
         Ok(J::obj())
     }
@@ -1287,13 +1347,108 @@ impl Talk {
         }
     }
 
-    fn edit(&mut self, request: &J) -> Result<J, String> {
+    fn edit(&mut self, who: &Who, request: &J) -> Result<J, String> {
         let text = request.str("text").unwrap_or_default();
         if text.trim().is_empty() || text.len() > TEXT_MAX {
             return Err("Write something, at most 1 MB.".into());
         }
-        let item = self.waiting(request)?;
+        let mut item = self.waiting(request)?;
+        if request.get("files").is_some() {
+            let files = self.files_of(who, request.arr("files"))?;
+            item.set("files", J::Arr(files));
+        }
         self.put(item.with("text", text));
+        Ok(J::obj())
+    }
+
+    /// The files a message names, as its item keeps them: uploads by their
+    /// ids, and, from a person, files already on this computer by their
+    /// `path`, as an earlier message or a draft names them (0.29).
+    fn files_of(&mut self, who: &Who, ids: &[J]) -> Result<Vec<J>, String> {
+        let mut files = Vec::new();
+        for id in ids {
+            if let Some(path) = id.str("path") {
+                if who.inside {
+                    return Err("A program in a Terminal sends files it uploads.".into());
+                }
+                let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or_else(|| format!("{} is no longer there.", id.str("name").unwrap_or(path)))?;
+                let name = crate::uploads::clean_name(id.str("name").unwrap_or_default()).or_else(|| std::path::Path::new(path).file_name().and_then(|n| crate::uploads::clean_name(&n.to_string_lossy()))).unwrap_or_else(|| "file".into());
+                let kind: String = id.str("type").unwrap_or("application/octet-stream").chars().take(100).collect();
+                let mut file = J::obj().with("name", name).with("type", kind).with("bytes", meta.len()).with("path", path);
+                if let Some(facts) = pictures::of_file(std::path::Path::new(path)) {
+                    file.set("type", facts.kind);
+                    file.set("w", u64::from(facts.width));
+                    file.set("h", u64::from(facts.height));
+                }
+                files.push(file);
+                continue;
+            }
+            let upload = id.as_str().and_then(|id| self.uploads.iter_mut().find(|u| u.id == id)).ok_or("A file is not uploaded.")?;
+            if upload.got < upload.bytes {
+                return Err(format!("{} is not uploaded whole.", upload.name));
+            }
+            // The agent may read it long after this program has ended.
+            if self.files.is_some() && !upload.sent {
+                upload.path = crate::uploads::keep(&upload.path, &upload.name)?;
+            }
+            upload.sent = true;
+            let mut file = J::obj().with("name", upload.name.as_str()).with("type", upload.kind.as_str()).with("bytes", upload.bytes).with("path", upload.path.display().to_string());
+            // Of a picture, how large it is: a client may ask for it.
+            if let Some(facts) = pictures::of_file(&upload.path) {
+                file.set("type", facts.kind);
+                file.set("w", u64::from(facts.width));
+                file.set("h", u64::from(facts.height));
+            }
+            files.push(file);
+        }
+        if files.len() > crate::uploads::MOST {
+            return Err(format!("A message takes at most {} files.", crate::uploads::MOST));
+        }
+        Ok(files)
+    }
+
+    /// Where a waiting message goes to stand at `place` in the queue, from
+    /// 0, the message `except` left out: its `at`, between the one before
+    /// and the one there. None past the end: it goes last.
+    fn place_at(&self, place: usize, except: Option<&str>) -> Option<f64> {
+        let queue: Vec<String> = self.queue().into_iter().filter(|id| Some(id.as_str()) != except).collect();
+        let there = self.ids.get(queue.get(place)?).copied()?;
+        let at = self.entries.get(there)?.at;
+        let before = there.checked_sub(1).and_then(|i| self.entries.get(i)).map_or(at - 1.0, |e| e.at);
+        Some(if before < at { before + (at - before) / 2.0 } else { at })
+    }
+
+    /// A waiting message goes to another place in the queue (0.29).
+    fn move_queued(&mut self, request: &J) -> Result<J, String> {
+        let item = self.waiting(request)?;
+        let id = item.str("id").unwrap_or_default().to_owned();
+        let place = request.num("place").ok_or("Say where it goes.")?.max(0.0) as usize;
+        let at = match self.place_at(place, Some(&id)) {
+            Some(at) => at,
+            None => self.new_at(),
+        };
+        self.put(item.with("at", at));
+        Ok(J::obj())
+    }
+
+    /// A waiting message goes now (0.29): into the turn that runs where the
+    /// agent reads one meanwhile, else as the next turn, past a held queue.
+    fn send_now(&mut self, request: &J, driver: &mut dyn Driver) -> Result<J, String> {
+        let item = self.waiting(request)?;
+        let name = self.head.str("name").filter(|n| !n.is_empty()).unwrap_or("The agent").to_owned();
+        let steer = self.told.arr("can").iter().any(|c| c.as_str() == Some("steer"));
+        if self.running.is_some() && !steer {
+            return Err(format!("{name} reads no message while it works: this one goes next."));
+        }
+        if self.running.is_none() && (self.holds(driver) || driver.blocked()) {
+            return Err(format!("{name} can't take it yet."));
+        }
+        let at = self.new_at();
+        let running = self.running.is_some();
+        self.dispatch(item.with("at", at), running, driver);
+        if self.queue().is_empty() && self.held.as_deref() == Some(PAUSED) {
+            self.held = None;
+        }
         Ok(J::obj())
     }
 
@@ -1303,6 +1458,9 @@ impl Talk {
             self.sends.remove(key);
         }
         self.remove(&[item.str("id").unwrap_or_default().to_owned()]);
+        if self.queue().is_empty() && self.held.as_deref() == Some(PAUSED) {
+            self.held = None;
+        }
         Ok(J::obj())
     }
 
@@ -1786,6 +1944,39 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert!(t.state().get("held").is_none());
+    }
+
+    #[test]
+    fn a_stop_pauses_what_waits_which_moves_goes_now_and_goes_on_with_the_next_message() {
+        let mut t = talk("paused");
+        let mut d = Taker { turns: true, ..Taker::default() };
+        t.told.set("can", J::Arr(Vec::new()));
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        for (key, text) in [("b", "second"), ("c", "third")] {
+            t.request(&person(), &request(&format!(r#"{{"key":"{key}","do":"send","text":"{text}","when":"after"}}"#)), &mut d);
+        }
+        let queue: Vec<String> = t.state().arr("queue").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+        assert_eq!(queue.len(), 2);
+        // The third goes before the second.
+        t.request(&person(), &request(&format!(r#"{{"key":"d","do":"move","id":"{}","place":0}}"#, queue[1])), &mut d);
+        let moved: Vec<String> = t.state().arr("queue").iter().filter_map(|id| id.as_str().map(str::to_owned)).collect();
+        assert_eq!(moved, [queue[1].clone(), queue[0].clone()]);
+        // Stopped: what waits waits for Resume, and says why.
+        t.request(&person(), &request(r#"{"key":"e","do":"stop"}"#), &mut d);
+        t.apply(Event::Ended("stopped"), &mut d);
+        assert_eq!(t.state().str("held"), Some(PAUSED));
+        assert_eq!(d.sent, ["first"]);
+        // One sent now goes past the pause, which stays for the rest.
+        t.request(&person(), &request(&format!(r#"{{"key":"f","do":"now","id":"{}"}}"#, moved[0])), &mut d);
+        assert_eq!(d.sent, ["first", "third"]);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(t.state().str("held"), Some(PAUSED));
+        // A new message lifts it: what waited goes first, then it.
+        t.request(&person(), &request(r#"{"key":"g","do":"send","text":"fourth"}"#), &mut d);
+        assert!(t.state().get("held").is_none());
+        assert_eq!(d.sent, ["first", "third", "second"]);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first", "third", "second", "fourth"]);
     }
 
     #[test]

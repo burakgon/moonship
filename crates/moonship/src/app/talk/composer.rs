@@ -1,8 +1,10 @@
-//! Where a person writes to the agent: the field, the files that go with
-//! the message, the queue over it, the menus of files ("@") and of the
-//! agent's commands ("/"), and the draft, which stays with the chat also
-//! when the window closes.
+//! Where a person writes to the agent: the field, the quotes and files
+//! that go with the message, the queue over it, the menus of files ("@")
+//! and of commands ("/"), and the draft, which stays with the chat also
+//! when the window closes, is the same on every computer and phone that
+//! shows the chat, and can be put aside.
 
+use super::chips::{self, Quote};
 use super::text;
 use crate::app::{
     card::{Paint, tint},
@@ -23,12 +25,11 @@ use std::path::PathBuf;
 const ROW: f64 = 21.;
 const ROWS_LEAST: f64 = 2.;
 const ROWS_MOST: f64 = 8.;
-/// A queued message's row over the composer, and the menu's rows.
-const QUEUED: f64 = 34.;
+/// The menu's rows.
 const MENU_ROW: f64 = 30.;
 const MENU_WIDTH: f64 = 430.;
 
-/// A menu over the field: files to name, or the agent's commands.
+/// A menu over the field: files to name, or commands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Menu {
     pub files: bool,
@@ -38,51 +39,150 @@ pub struct Menu {
     /// What it offers: what is shown, beside it, and what goes in the field.
     pub items: Vec<(String, String, String)>,
     pub chosen: usize,
+    /// Of a command, what may follow it, shown after its name (0.29).
+    pub hints: Vec<String>,
+}
+
+/// A waiting message taken out of the queue to change in the field.
+#[derive(Debug, Clone)]
+pub struct Editing {
+    /// Its id where the chat's program changes it where it waits, as before
+    /// 0.29; none where it went back into the field and goes back to its
+    /// place in the queue once sent.
+    pub id: Option<String>,
+    pub place: usize,
+    /// What stood in the field before, given back after.
+    pub before: J,
+    /// The key of the request that took it out of the queue, until it is
+    /// answered; and the message as it was, which Esc puts back.
+    pub dropping: Option<String>,
+    pub was: Option<J>,
+}
+
+/// A waiting message's card being dragged to another place: its id, and
+/// where the pointer pressed and is now, in pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drag {
+    pub id: String,
+    pub from: f64,
+    pub y: f64,
+    pub moved: bool,
 }
 
 #[derive(Debug)]
 pub struct Composer {
     pub editor: Editor,
     pub files: Vec<File>,
-    /// The queued message being changed, by its id.
-    pub editing: Option<String>,
+    /// What was selected elsewhere and goes first, as quoted blocks.
+    pub quotes: Vec<Quote>,
+    pub editing: Option<Editing>,
     /// How far back ↑ went through what was said, and what was written
     /// before it did.
     pub recall: Option<(usize, String)>,
     pub menu: Option<Menu>,
-    /// The agent's commands, once asked.
-    pub commands: Option<Vec<(String, String)>>,
+    /// The agent's commands, once asked: name, what it does, what follows.
+    pub commands: Option<Vec<(String, String, String)>>,
     pub asked_commands: bool,
     /// The chat the draft belongs to, and the draft as last kept.
     chat: Option<String>,
     kept: String,
+    /// When the field last changed here, in milliseconds since 1970; and
+    /// the draft as the chat's program last had it, whoever wrote it.
+    pub at: f64,
+    pub synced: Option<String>,
+    /// Since when a change waits to be told to the chat's program.
+    pub unsaid: Option<std::time::Instant>,
+    /// Files of this computer a draft kept, to send on their way again.
+    pub restore: Vec<J>,
+    pub drag: Option<Drag>,
+    /// What the queue's cards can do, as the chat says, for the dock.
+    pub queue: QueueShown,
+    /// Whether the line over the queue has its room: a low window folds it
+    /// once every card is folded, unless it says why the queue is held.
+    pub queue_header: std::cell::Cell<bool>,
     /// Why the last send did not go.
     pub warning: Option<String>,
+    /// What was sent and not yet answered, by its request's key: it comes
+    /// back into the field if it did not go.
+    pub in_flight: Vec<(String, J)>,
+    /// The computer and project the chat is of, for ↑ and parked drafts.
+    pub project: Option<(String, String)>,
+    /// Return makes what is written wait its turn while the agent works,
+    /// as the settings say.
+    pub return_waits: bool,
+    /// How many drafts the project has parked; `usize::MAX` until read.
+    pub parked: usize,
+    pub parked_seen: u64,
+    /// Every waiting message shown, not the first few (Show All).
+    pub queue_open: bool,
+}
+
+/// What the cards over the field can do, as the chat says now.
+#[derive(Debug, Clone, Default)]
+pub struct QueueShown {
+    /// The program sends one now, moves one, and takes one back into the
+    /// field to go back to its place (0.29).
+    pub moves: bool,
+    /// One sent now goes into the turn that runs, or begins one.
+    pub now: bool,
+    /// What each waiting message has besides words: files, pictures.
+    pub files: Vec<(usize, usize)>,
+    /// Return adds to the running turn (else it waits its turn), and the
+    /// agent works.
+    pub adds: bool,
+    pub working: bool,
 }
 
 /// Where drafts are kept: beside the restore file, a file for each chat.
-fn draft_path(chat: &str) -> Option<PathBuf> {
+fn draft_path(chat: &str, extension: &str) -> Option<PathBuf> {
     if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
         return None;
     }
-    Some(crate::restore::path()?.parent()?.join("drafts").join(format!("{chat}.txt")))
+    #[cfg(test)]
+    std::env::var_os("MOONSHIP_RESTORE")?;
+    Some(crate::restore::path()?.parent()?.join("drafts").join(format!("{chat}.{extension}")))
 }
 
 impl Composer {
     pub fn new(chat: Option<&str>) -> Composer {
-        let text = chat.and_then(draft_path).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-        Composer {
-            editor: Editor::chat(text.clone()),
+        // What 0.28 kept was the words alone.
+        let kept = chat.and_then(|c| draft_path(c, "json")).and_then(|p| std::fs::read(p).ok()).and_then(|b| J::parse(&String::from_utf8_lossy(&b)));
+        let kept = kept.or_else(|| {
+            let text = chat.and_then(|c| draft_path(c, "txt")).and_then(|p| std::fs::read_to_string(p).ok())?;
+            Some(J::obj().with("text", text))
+        });
+        let mut composer = Composer {
+            editor: Editor::chat(String::new()),
             files: vec![],
+            quotes: vec![],
             editing: None,
             recall: None,
             menu: None,
             commands: None,
             asked_commands: false,
             chat: chat.map(str::to_owned),
-            kept: text,
+            kept: String::new(),
+            at: 0.,
+            synced: None,
+            unsaid: None,
+            restore: vec![],
+            drag: None,
+            queue: QueueShown::default(),
+            queue_header: std::cell::Cell::new(true),
             warning: None,
+            in_flight: vec![],
+            project: None,
+            return_waits: false,
+            parked: usize::MAX,
+            parked_seen: 0,
+            queue_open: false,
+        };
+        if let Some(kept) = kept {
+            composer.take(&kept);
+            composer.at = kept.num("at").unwrap_or(0.);
+            composer.kept = composer.whole().text();
         }
+        composer
     }
 
     pub fn text(&self) -> &str {
@@ -90,30 +190,93 @@ impl Composer {
     }
 
     pub fn empty(&self) -> bool {
-        self.text().trim().is_empty() && self.files.is_empty()
+        self.text().trim().is_empty() && self.files.is_empty() && self.quotes.is_empty()
+    }
+
+    /// What stands in the field, whole: its words, quotes and files, a
+    /// file of this computer by `local`, one on the chat's computer by
+    /// `path`, a long paste with its lines.
+    pub fn draft(&self) -> J {
+        let mut draft = J::obj().with("text", self.text());
+        if !self.quotes.is_empty() {
+            draft.set("quotes", J::Arr(self.quotes.iter().map(Quote::j).collect()));
+        }
+        if !self.files.is_empty() {
+            draft.set("files", J::Arr(self.files.iter().map(File::j).collect()));
+        }
+        draft
+    }
+
+    /// The draft and the one being changed out of the queue, as kept.
+    fn whole(&self) -> J {
+        let mut whole = self.draft();
+        if let Some(editing) = &self.editing {
+            let mut kept = J::obj().with("place", editing.place).with("before", editing.before.clone());
+            if let Some(was) = &editing.was {
+                kept.set("was", was.clone());
+            }
+            whole.set("editing", kept);
+        }
+        whole
+    }
+
+    /// The draft as the chat's other clients are told it: its words, its
+    /// quotes, and the files already on the chat's computer.
+    pub fn shared(&self) -> J {
+        let mut draft = J::obj().with("text", self.text());
+        if !self.quotes.is_empty() {
+            draft.set("quotes", J::Arr(self.quotes.iter().map(Quote::j).collect()));
+        }
+        let there: Vec<J> = self.files.iter().filter(|f| f.there).map(File::j).collect();
+        if !there.is_empty() {
+            draft.set("files", J::Arr(there));
+        }
+        draft
+    }
+
+    /// Puts a draft in the field in place of what stands there. Its files
+    /// of this computer wait in `restore` to be sent on their way; those
+    /// on the chat's computer are there.
+    pub fn take(&mut self, draft: &J) {
+        self.set(draft.str("text").unwrap_or_default());
+        self.quotes = draft.arr("quotes").iter().filter_map(Quote::of).collect();
+        self.files = draft.arr("files").iter().filter_map(File::there_of).collect();
+        self.restore = draft.arr("files").iter().filter(|f| f.get("local").is_some()).cloned().collect();
+        if let Some(e) = draft.get("editing") {
+            let before = e.get("before").cloned().unwrap_or_else(J::obj);
+            self.editing = Some(Editing { id: None, place: e.num("place").unwrap_or(0.).max(0.) as usize, before, dropping: None, was: e.get("was").cloned() });
+        }
     }
 
     /// Keeps the draft where it outlives the window.
     pub fn keep(&mut self) {
-        if self.text() == self.kept {
+        let whole = self.whole().text();
+        if whole == self.kept {
             return;
         }
-        let Some(path) = self.chat.as_deref().and_then(draft_path) else { return };
-        let text = self.text().to_owned();
-        if text.is_empty() {
+        self.at = crate::chat::js::now_ms();
+        self.unsaid.get_or_insert_with(std::time::Instant::now);
+        let Some(path) = self.chat.as_deref().and_then(|c| draft_path(c, "json")) else { return };
+        if self.empty() && self.editing.is_none() {
             let _ = std::fs::remove_file(&path);
         } else if let Some(folder) = path.parent() {
             use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
             let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
-            let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&path).and_then(|mut f| {
+            let partial = path.with_extension("partial");
+            let bytes = J::parse(&whole).unwrap_or_else(J::obj).with("at", self.at).text();
+            let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
                 use std::io::Write;
-                f.write_all(text.as_bytes())
+                f.write_all(bytes.as_bytes())
             });
-            if written.is_err() {
+            if written.and_then(|()| std::fs::rename(&partial, &path)).is_err() {
                 return;
             }
         }
-        self.kept = text;
+        // What 0.28 kept is this file's now.
+        if let Some(old) = self.chat.as_deref().and_then(|c| draft_path(c, "txt")) {
+            let _ = std::fs::remove_file(old);
+        }
+        self.kept = whole;
     }
 
     /// Puts other words in the field, the cursor at their end.
@@ -126,10 +289,37 @@ impl Composer {
     pub fn clear(&mut self) {
         self.set("");
         self.files.clear();
+        self.quotes.clear();
+        self.restore.clear();
         self.editing = None;
         self.recall = None;
         self.menu = None;
         self.warning = None;
+    }
+
+    /// The words the message goes with: its quotes as quoted blocks, then
+    /// what was written.
+    pub fn message(&self) -> String {
+        chips::message(&self.quotes, self.text())
+    }
+
+    /// What another part puts in the field: in place of what stands there,
+    /// or after it. Files of this computer are given back to be sent on
+    /// their way.
+    pub fn fill(&mut self, fill: &chips::Fill) -> Vec<String> {
+        if fill.replace {
+            self.clear();
+        }
+        if !fill.text.is_empty() {
+            let now = self.text().trim_end().to_owned();
+            let both = if now.is_empty() { fill.text.clone() } else { format!("{now}\n\n{}", fill.text) };
+            self.set(&both);
+        }
+        self.quotes.extend(fill.quotes.iter().cloned());
+        self.files.extend(fill.kept.iter().filter_map(File::there_of));
+        self.recall = None;
+        self.menu = None;
+        fill.local.clone()
     }
 
     /// The "@" or "/" being written at the cursor, if one is: a file's name
@@ -139,23 +329,28 @@ impl Composer {
         token_in(&self.editor.field)
     }
 
-    /// The menu for what is written now, from the files of the workspace and
-    /// the agent's commands.
-    pub fn follow(&mut self, files: Option<&[String]>) {
+    /// The menu for what is written now, from the files of the workspace,
+    /// Moonship's commands the chat has and the agent's own.
+    pub fn follow(&mut self, files: Option<&[String]>, facts: &super::slash::Facts<'_>) {
         let Some((is_files, at, query)) = self.token() else {
             self.menu = None;
             return;
         };
         let lower = query.to_lowercase();
+        let mut hints = Vec::new();
         let items: Vec<(String, String, String)> = if is_files {
             files_named(files.unwrap_or_default(), &lower)
         } else {
-            self.commands
-                .iter()
-                .flatten()
-                .filter(|(name, _)| name.trim_start_matches('/').to_lowercase().starts_with(&lower))
-                .take(8)
-                .map(|(name, about)| (name.clone(), about.clone(), format!("{name} ")))
+            let agents = self.commands.clone().unwrap_or_default();
+            super::slash::offered(&agents, facts, &lower)
+                .into_iter()
+                .take(10)
+                // One that takes nothing after it goes as it is chosen.
+                .map(|(name, about, hint)| {
+                    let insert = if hint.is_empty() { name.clone() } else { format!("{name} ") };
+                    hints.push(hint);
+                    (name, about, insert)
+                })
                 .collect()
         };
         // The same one stays chosen where the files were read anew.
@@ -163,7 +358,7 @@ impl Composer {
             let was = m.items.get(m.chosen).and_then(|was| items.iter().position(|item| item.2 == was.2));
             was.unwrap_or(m.chosen).min(items.len().saturating_sub(1))
         });
-        self.menu = Some(Menu { files: is_files, at, query, items, chosen });
+        self.menu = Some(Menu { files: is_files, at, query, items, chosen, hints });
     }
 
     /// Puts the chosen item of the menu in place of what was written for it.
@@ -179,10 +374,10 @@ impl Composer {
     }
 
     /// How high the dock is, in points: what stands over the composer, and
-    /// the composer.
-    /// `most` queued rows are shown, the rest told in a line.
+    /// the composer. `most` cards of the queue are shown, the rest told in
+    /// a line; `held` says the queue's line over them.
     pub fn height(&self, width: f64, queued: usize, most: usize, scale: f64) -> f64 {
-        self.card_height(width, scale) + queued.min(most) as f64 * (QUEUED + 6.) + if queued > most { 24. } else { 0. }
+        self.card_height(width, scale) + super::queue::height(queued + usize::from(self.editing.as_ref().is_some_and(|e| e.id.is_none())), most, self.queue_open)
     }
 
     fn field_rows(&self, width: f64, scale: f64) -> f64 {
@@ -192,7 +387,8 @@ impl Composer {
 
     /// The composer's card, in points.
     pub fn card_height(&self, width: f64, scale: f64) -> f64 {
-        13. + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
+        let quotes = super::queue::quotes_height(&self.quotes);
+        13. + if quotes > 0. { quotes + 9. } else { 0. } + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
     }
 }
 
@@ -253,8 +449,13 @@ pub struct Dock {
     pub field: Rect,
     pub model: Rect,
     pub mode: Rect,
+    /// The permissions' chip and the plan switch.
+    pub access: Rect,
     /// The top of what stands over the composer.
     pub top: i32,
+    /// Where the cards of the queue begin and how high each is, for a drag.
+    pub queue_top: i32,
+    pub queue_row: i32,
 }
 
 /// What a press in the dock does.
@@ -266,17 +467,36 @@ pub enum Press {
     Mode,
     Send,
     Stop,
-    /// A queued message: to change it, or to take it out.
+    /// A waiting message: its card, to change it, or to drag it; its
+    /// buttons.
     Queued(String),
     Unqueue(String),
-    /// A file over the field, taken off.
+    SendNow(String),
+    Edit(String),
+    /// Every waiting message into the turn that runs; every one taken back
+    /// while they are held; all of them shown, or the first few.
+    SendAll,
+    ClearAll,
+    MoreQueued,
+    /// A file over the field, taken off; pressed, for what it offers.
     Unfile(usize),
+    Filed(usize),
+    /// A picture of the field, to mark up (0.29).
+    MarkUp(usize),
+    /// A quote over the field, taken off; pressed, for what it offers.
+    Unquote(usize),
+    Quoted(usize),
     /// An item of the menu.
     Menu(usize),
     /// The held queue, sent.
     Go,
     /// How full the conversation is: it only says so.
     Room,
+    /// What the agent may do, and planning first.
+    Access,
+    Plan,
+    /// The drafts put aside in the project.
+    Parked,
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.
@@ -339,6 +559,12 @@ impl Composer {
     /// pressed. `foot` is the bottom of the dock, `column` the column.
     #[allow(clippy::too_many_arguments)]
     pub fn paint(&self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, foot: i32, shown: &Shown<'_>, hover: Option<&Press>, focused: bool) -> (Dock, Vec<(Press, Rect)>, Option<Rect>) {
+        self.paint_parked(p, t, column, foot, shown, hover, focused, 0)
+    }
+
+    /// The same, with `parked` drafts put aside in the project.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_parked(&self, p: &mut Paint<'_, '_>, t: &Theme, column: Rect, foot: i32, shown: &Shown<'_>, hover: Option<&Press>, focused: bool, parked: usize) -> (Dock, Vec<(Press, Rect)>, Option<Rect>) {
         let scale = p.scale;
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
@@ -349,47 +575,10 @@ impl Composer {
             card.y = foot - (foot - column.y) / 2 - card_h / 2 + px(20.);
         }
         let mut hits = vec![];
-        // The queue, over the composer, the oldest first.
-        let mut y = card.y - px(6.);
-        let most = shown.queue_most;
-        let rows: Vec<&(String, String)> = shown.queued.iter().take(most).collect();
-        if shown.queued.len() > most {
-            y -= px(24.);
-            let more = match (most, shown.queued.len() - most) {
-                (0, 1) => "A message waits".to_owned(),
-                (0, n) => format!("{n} messages wait"),
-                (_, n) => format!("{n} more wait"),
-            };
-            p.text(Rect { x: column.x + px(12.), y, width: column.width, height: px(20.) }, &more, Style::Message, Align::Start, c.tertiary);
-            y -= px(4.);
-        }
-        for (id, words) in rows.iter().rev() {
-            let r = Rect { x: column.x, y: y - px(QUEUED), width: column.width, height: px(QUEUED) };
-            let editing = self.editing.as_deref() == Some(id.as_str());
-            p.fill(r, 11., tint(c.label, if editing { 0x1a } else { 0x0d }));
-            let first = words.lines().next().unwrap_or_default();
-            let wait = if shown.held.is_some() { "Held" } else if editing { "Changing" } else { "Waits" };
-            let ww = px(text::wide(Style::Message, wait));
-            let x_box = Rect { x: r.x + r.width - px(12. + 13.), width: px(13.), ..r };
-            p.text(Rect { x: r.x + px(12.), width: r.width - px(24.) - ww - px(30.), ..r }, first, Style::Quiet, Align::Start, c.label);
-            p.text(Rect { x: x_box.x - px(10.) - ww, width: ww + 2, ..r }, wait, Style::Message, Align::Start, c.secondary);
-            let lit = hover == Some(&Press::Unqueue(id.clone()));
-            p.sized(x_box, Icon::Close, 13., if lit { c.label } else { c.secondary });
-            hits.push((Press::Unqueue(id.clone()), Rect { x: x_box.x - px(6.), width: px(25.), ..r }));
-            hits.push((Press::Queued(id.clone()), r));
-            y = r.y - px(6.);
-        }
-        if let Some(why) = &shown.held {
-            let r = Rect { x: column.x, y: y - px(28.), width: column.width, height: px(24.) };
-            let go = "Send Now";
-            let gw = px(text::wide(Style::Section, go));
-            p.text(Rect { x: r.x + px(12.), width: r.width - gw - px(30.), ..r }, why, Style::Message, Align::Start, c.status[2]);
-            let b = Rect { x: r.x + r.width - gw - px(12.), width: gw + 2, ..r };
-            p.text(b, go, Style::Section, Align::Start, if hover == Some(&Press::Go) { t.accent() } else { c.label });
-            hits.push((Press::Go, b));
-            y = r.y;
-        }
-        let top = y;
+        // The queue, over the composer, the next to go at its top.
+        let laid = super::queue::paint(p, t, self, column, card.y - px(6.), shown, hover);
+        hits.extend(laid.hits);
+        let top = laid.top;
         // The composer's card.
         let dark = t.is_dark();
         p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
@@ -397,10 +586,20 @@ impl Composer {
         p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18.5, if dark { c.edge } else { [0, 0, 0, 0x12] });
         p.fill(card, 18., tint(super::view::composer_face(t), 0xff));
         let mut inner_y = card.y + px(13.);
-        // Files over the field.
+        // Quotes over the files, the files over the field.
+        if !self.quotes.is_empty() {
+            let (boxes, h) = super::queue::paint_quotes(p, t, &self.quotes, card.x + px(12.), inner_y, card.width - px(24.), hover);
+            hits.extend(boxes);
+            inner_y += h + px(9.);
+        }
         if !self.files.is_empty() {
+            let tiles = attached::tiles(&self.files, card.x + px(12.), inner_y, card.width - px(24.), scale);
             let boxes = attached::paint(p, t, &self.files, &shown.thumbs, card.x + px(12.), inner_y, card.width - px(24.));
             hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
+            // A long paste opens, and turns back into words; a picture of
+            // this computer is marked up.
+            hits.extend(tiles.iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.pasted.is_some())).map(|(n, tile)| (Press::Filed(n), *tile)));
+            hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.picture() && !f.there && f.pasted.is_none())).map(|(n, tile)| (Press::MarkUp(n), tile)));
             inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
         let rows = self.field_rows(width, scale);
@@ -410,8 +609,8 @@ impl Composer {
             p.text(Rect { height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
         }
         hits.push((Press::Field, field));
-        // The line under the field: "+", the model with its effort, the
-        // mode, and Send or Stop.
+        // The line under the field: "+", the model with its effort, what
+        // the agent may do and planning first, and Send or Stop.
         let low = Rect { x: card.x + px(10.), y: card.y + card.height - px(10. + 32.), width: card.width - px(20.), height: px(32.) };
         let chip = Rect { height: px(28.), y: low.y + px(2.), ..low };
         let mut x = low.x - px(6.) + px(6.);
@@ -425,16 +624,21 @@ impl Composer {
         let option = |id: &str| shown.options.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned();
         let mut model = Rect::default();
         let mut mode = Rect::default();
+        let mut access_r = Rect::default();
         // In a narrow column the effort goes first, then the mode keeps only
         // its icon, then the model's name is cut.
         let model_o = option("model");
-        let mode_o = option("mode");
+        // The agent's modes in Moonship's words, where it tells them: what
+        // it may do, and planning first beside it.
+        let access = super::access::Access::of(shown.options);
+        let mode_o = option("mode").filter(|_| access.is_none());
         // An effort left as it is by default says nothing.
         let effort = option("effort").and_then(|e| e.str("shown").filter(|s| !s.is_empty()).map(str::to_owned));
         // How full the conversation is, where the agent tells it and there
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
-        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. }) - x) / scale;
+        let parked_w = if parked > 0 && width >= 420. { 8. + 15. + 5. + text::wide(Style::Quiet, &parked.to_string()) + 8. } else { 0. };
+        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. }) - x) / scale - parked_w;
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -461,8 +665,8 @@ impl Composer {
         let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
         let has_model = model_o.is_some();
         let has_mode = mode_o.is_some();
-        let mode_full = if has_mode { chip_w(&mode_name, None, mode_arrow) } else { 0. };
-        let mode_icon = if has_mode { 8. + 15. + mode_arrow + 8. } else { 0. };
+        let mode_full = if has_mode { chip_w(&mode_name, None, mode_arrow) } else { 0. } + access.as_ref().map_or(0., |a| a.width(false));
+        let mode_icon = if has_mode { 8. + 15. + mode_arrow + 8. } else { 0. } + access.as_ref().map_or(0., |a| a.width(true));
         let mut show_effort = effort.is_some();
         let mut show_held = held.is_some();
         let mut icon_mode = false;
@@ -486,6 +690,16 @@ impl Composer {
             model = r;
             x += r.width + px(4.);
         }
+        if let Some(access) = &access {
+            let (r, plan) = access.paint(p, t, Rect { x, ..chip }, icon_mode, hover);
+            hits.push((Press::Access, r));
+            access_r = r;
+            x = r.x + r.width + px(4.);
+            if let Some(plan) = plan {
+                hits.push((Press::Plan, plan));
+                x = plan.x + plan.width + px(4.);
+            }
+        }
         if let Some(o) = &mode_o {
             // In a narrow column the mode keeps only its icon.
             let nw = if icon_mode { 15. } else { text::wide(Style::Tab, &mode_name) };
@@ -507,12 +721,34 @@ impl Composer {
             mode = r;
         }
         let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
+        let mut right = send.x - px(6.);
         if let Some((used, of)) = full {
             let r = Rect { x: send.x - px(6. + 28.), y: send.y + px(2.), width: px(28.), height: px(28.) };
             let step = (used / of * f64::from(crate::app::icons::TURN)).round().clamp(1., f64::from(crate::app::icons::TURN)) as u8;
             let ink = if used >= of * 0.8 { c.status[2] } else if hover == Some(&Press::Room) { c.label } else { c.secondary };
             p.sized(r, Icon::Room(step), 16., ink);
             hits.push((Press::Room, r));
+            right = r.x - px(4.);
+        }
+        if parked_w > 0. {
+            let r = Rect { x: right - px(parked_w), width: px(parked_w), ..chip };
+            if hover == Some(&Press::Parked) {
+                p.fill(r, 8., tint(c.label, 0x10));
+            }
+            let ink = if hover == Some(&Press::Parked) { c.label } else { c.secondary };
+            p.sized(Rect { x: r.x + px(8.), width: px(15.), ..r }, Icon::File, 14., ink);
+            p.text(Rect { x: r.x + px(8. + 15. + 5.), width: r.width - px(8. + 15. + 5.), ..r }, &parked.to_string(), Style::Quiet, Align::Start, ink);
+            hits.push((Press::Parked, r));
+            right = r.x - px(4.);
+        }
+        // What Return does now, while the agent works and words wait to go,
+        // where there is room for it.
+        if self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh {
+            let says = if self.queue.adds { "↩ adds to this turn" } else { "↩ waits its turn" };
+            let w = px(text::wide(Style::Note, says));
+            if right - w - px(8.) > x {
+                p.text(Rect { x: right - w - px(4.), width: w + 2, ..chip }, says, Style::Note, Align::Start, c.tertiary);
+            }
         }
         if shown.stop {
             p.fill(send, 16., tint(c.label, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
@@ -537,7 +773,7 @@ impl Composer {
             let r = Rect { x: card.x, y: top - px(24.), width: card.width, height: px(20.) };
             p.text(r, why, Style::Message, Align::Center, c.status[2]);
         }
-        (Dock { card, field, model, mode, top }, hits, focused.then_some(caret))
+        (Dock { card, field, model, mode, access: access_r, top, queue_top: laid.cards_top, queue_row: laid.row }, hits, focused.then_some(caret))
     }
 
     /// The menu of files or commands floats over what stands there, so it
@@ -548,7 +784,7 @@ impl Composer {
         let px = |v: f64| (v * p.scale).round() as i32;
         let (w, h) = menu_size(menu, column.width, p.scale);
         let r = Rect { x: column.x, y: top - px(8.) - h, width: w, height: h };
-        let none = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "The agent has no such command." };
+        let none = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "Neither the agent nor Moonship has such a command here." };
         Some((r, paint_menu_in(p, t, menu, r, none)))
     }
 }
@@ -642,7 +878,14 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
             }
             let nw = px(text::wide(Style::Title, name));
             p.text(Rect { x: at, width: nw + 2, ..row }, name, Style::Title, Align::Start, c.label);
-            p.text(Rect { x: at + nw + px(10.), width: row.x + row.width - at - nw - px(18.), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
+            let mut at = at + nw + px(10.);
+            // What may follow a command, as its own field shows it.
+            if let Some(hint) = menu.hints.get(n).filter(|h| !h.is_empty()) {
+                let hw = px(text::wide(Style::Mono, hint)).min(row.x + row.width - at - px(60.)).max(0);
+                p.text(Rect { x: at, width: hw + 1, ..row }, hint, Style::Mono, Align::Start, c.tertiary);
+                at += hw + px(10.);
+            }
+            p.text(Rect { x: at, width: (row.x + row.width - at - px(8.)).max(0), ..row }, aside, Style::Message, Align::Start, if chosen { c.secondary } else { c.tertiary });
             hits.push((Press::Menu(n), row));
         }
         hits
@@ -655,10 +898,12 @@ mod tests {
 
     #[test]
     fn an_at_or_a_slash_opens_its_menu_and_a_choice_takes_its_place() {
+        let state = J::obj().with("can", J::Arr(vec![J::from("compact")]));
+        let facts = super::super::slash::Facts { agent: "claude", state: &state };
         let mut c = Composer::new(None);
         c.editor.insert("Look at @ren");
         let files = vec!["src/render.rs".to_owned(), "tests/render_test.rs".to_owned(), "README.md".to_owned()];
-        c.follow(Some(&files));
+        c.follow(Some(&files), &facts);
         let menu = c.menu.clone().unwrap();
         assert!(menu.files);
         assert_eq!(menu.items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["render.rs", "render_test.rs"]);
@@ -666,14 +911,44 @@ mod tests {
         assert_eq!(c.text(), "Look at @src/render.rs ");
         // A slash names a command only at the start.
         c.set("not /com");
-        c.follow(None);
+        c.follow(None, &facts);
         assert!(c.menu.is_none());
-        c.set("/com");
-        c.commands = Some(vec![("/compact".into(), "Keep a summary".into()), ("/review".into(), "Review".into())]);
-        c.follow(None);
-        assert_eq!(c.menu.as_ref().unwrap().items.len(), 1);
+        // Moonship's /compact, where the chat can, once: the agent's own of
+        // that name is not listed again. One that takes words after it is
+        // put with a space; one that takes none, as it is, to run.
+        c.set("/re");
+        c.commands = Some(vec![("/compact".into(), "Keep a summary".into(), String::new()), ("/review".into(), "Review".into(), "pull request".into())]);
+        c.follow(None, &facts);
+        assert_eq!(c.menu.as_ref().unwrap().items.iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["/resume", "/review"]);
+        assert_eq!(c.menu.as_ref().unwrap().hints, ["", "pull request"]);
+        c.set("/rev");
+        c.follow(None, &facts);
         assert!(c.accept());
-        assert_eq!(c.text(), "/compact ");
+        assert_eq!(c.text(), "/review ");
+        c.set("/com");
+        c.follow(None, &facts);
+        let items = c.menu.as_ref().unwrap().items.clone();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].1, "Sum the conversation up to free its room");
+        assert!(c.accept());
+        assert_eq!(c.text(), "/compact");
+    }
+
+    #[test]
+    fn a_draft_with_quotes_and_files_comes_back_whole_and_a_message_quotes_first() {
+        let mut c = Composer::new(None);
+        c.set("Why does this fail?");
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: Some(String::new()) });
+        let draft = c.draft();
+        let mut back = Composer::new(None);
+        back.take(&draft);
+        assert_eq!(back.text(), "Why does this fail?");
+        assert_eq!(back.quotes.len(), 1);
+        assert_eq!(back.message(), "> **Terminal 2**\n> ```\n> error: boom\n> ```\n\nWhy does this fail?");
+        // What is shared with other clients has no file of this computer.
+        assert!(back.shared().get("files").is_none());
+        back.clear();
+        assert!(back.empty() && back.quotes.is_empty());
     }
 
     #[test]
