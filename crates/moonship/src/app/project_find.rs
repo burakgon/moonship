@@ -667,7 +667,7 @@ impl ProjectFind {
             return Outcome::Stay;
         }
         // What the key means here, as the table of each place's keys says:
-        // ⌥⌘C, ⌥⌘W and ⌥⌘R as VS Code has them.
+        // ⌥⌘C and ⌥⌘W as VS Code has them.
         match place_keys::place("find-in-project").and_then(|here| here.act(key, |_| true)) {
             Some("close") => return Outcome::Close,
             // Tab goes from the words to what replaces them, to the files.
@@ -706,10 +706,6 @@ impl ProjectFind {
             }
             Some("word") => {
                 self.word = !self.word;
-                return Outcome::Stay;
-            }
-            Some("regex") => {
-                self.regex = !self.regex;
                 return Outcome::Stay;
             }
             _ => {}

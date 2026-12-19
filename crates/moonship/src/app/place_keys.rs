@@ -523,7 +523,6 @@ pub static PLACES: [Place; 36] = [
             row(&[k(TAB, 0), k(TAB, SHIFT)], "Go from the words to Replace, to the files, and back").act("files"),
             row(&[k("c", COMMAND | OPTION)], "Turn Match Case on or off").linux(&[k("c", CONTROL | OPTION)]).act("case"),
             row(&[k("w", COMMAND | OPTION)], "Turn Whole Word on or off").linux(&[k("w", CONTROL | OPTION)]).act("word"),
-            row(&[k("r", COMMAND | OPTION)], "Turn Regular Expression on or off").linux(&[k("r", CONTROL | OPTION)]).act("regex"),
             row(&[ESC], "Back to the files").act("close"),
         ],
     },
