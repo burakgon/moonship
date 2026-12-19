@@ -106,11 +106,12 @@
 - Merge from there: Squash and Merge and the repository’s other ways, Merge When Checks Pass, Add to Merge Queue, Update Branch, Mark Ready, Reopen and Delete Branch.
 - A failed check opens at the step it failed, with the notes it left on lines and the end of its log. Rerun Failed and Rerun All run them again.
 - Reply to a review thread and Resolve it, request a review, edit the description and comment, on the page.
-- Fix the Failing Checks, Answer the Review and Resolve the Conflicts put the task, with what failed or was asked, in your agent’s field, for you to read and send.
+- Fix the Failing Checks, Answer the Review and Resolve the Conflicts put the task, with what failed or was asked, before your agent, for you to read and send.
 - Each workspace’s row ends in its pull request’s mark: × #128 when checks fail, a dot while they run, a tick when they pass. An alert comes when checks fail, a review or a comment arrives, the branch comes to conflict or it is merged. Watch pull requests, in Settings, turns the looking off.
 - Tell the agent, the eye at the top of the page, has the computer tell the workspace’s agent of failed checks, new comments and a conflict by itself, once per change, and never while it works or asks you. It is off until you turn it on. It tells through the agent’s chat, never by typing into a Terminal, and where it could not, the page says so with Hand to the Agent.
 - Only comments of the repository’s owner, its members and its collaborators go to the agent by themselves. Others, a bot’s too, are counted on the page, “2 comments are from outside the repository: read them before your agent does.”, and go when you press Hand to the Agent. Each comment is quoted with who wrote it.
 - Search finds a pull request by #128 or its title, and Go ▸ Pull Requests… lists every one Moonship has seen on this computer.
+- From a shell: moonship projects pull-page, pull-log, pull-ask, pull-do, pull-watch and pulls. moonship projects pull stays Git’s pull.
 - The sparkle in the commit message field, and beside a pull request’s title, has your agent write the text from what you chose, in the style of the repository’s own commits, for you to correct. Writes commit messages and pull requests, in Settings, names the agent that writes.
 
 ### The list tells you who needs you
