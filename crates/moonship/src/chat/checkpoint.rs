@@ -990,7 +990,7 @@ impl Repo {
             let Some((_, _, entry)) = staged.get(n) else { break };
             let size = entry.size.unwrap_or(0);
             if size > BATCH {
-                let bytes = run_capped(&self.top, &["cat-file", "blob", &entry.oid], &[], None, LONG, size as usize + 1)?;
+                let bytes = run_capped(&self.top, &["cat-file", "blob", &entry.oid], &[], None, LONG, (size as usize).saturating_add(1))?;
                 if bytes.len() as u64 != size {
                     return Err("Git told a file of another size than it keeps.".into());
                 }
@@ -1009,12 +1009,15 @@ impl Repo {
                 total += size;
                 end += 1;
             }
-            let input: String = staged[n..end].iter().map(|(_, _, e)| format!("{}\n", e.oid)).collect();
-            let out = run_capped(&self.top, &["cat-file", "--batch"], &[], Some(input.as_bytes()), LONG, (total as usize) + 128 * (end - n) + 1)?;
+            let batch = staged.get(n..end).unwrap_or_default();
+            let input: String = batch.iter().map(|(_, _, e)| format!("{}\n", e.oid)).collect();
+            let out = run_capped(&self.top, &["cat-file", "--batch"], &[], Some(input.as_bytes()), LONG, (total as usize).saturating_add(128 * batch.len() + 1))?;
+            // What Git printed is read only within what it printed.
+            const LESS: &str = "Git told less than it was asked.";
             let mut at = 0;
-            for (k, (_, _, entry)) in staged[n..end].iter().enumerate() {
-                let line_end = out[at..].iter().position(|&b| b == b'\n').ok_or("Git told less than it was asked.")? + at;
-                let head = String::from_utf8_lossy(&out[at..line_end]).into_owned();
+            for (k, (_, _, entry)) in batch.iter().enumerate() {
+                let line_end = out.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')).ok_or(LESS)? + at;
+                let head = String::from_utf8_lossy(out.get(at..line_end).ok_or(LESS)?).into_owned();
                 let mut parts = head.split(' ');
                 let (Some(oid), Some(kind), Some(size)) = (parts.next(), parts.next(), parts.next().and_then(|s| s.parse::<usize>().ok())) else {
                     return Err("A file that was kept is no longer in Git's store.".into());
@@ -1022,9 +1025,11 @@ impl Repo {
                 if oid != entry.oid || kind != "blob" {
                     return Err("Git told another file than it was asked.".into());
                 }
-                let body = out.get(line_end + 1..line_end + 1 + size).ok_or("Git told less than it was asked.")?;
+                let from = line_end + 1;
+                let to = from.checked_add(size).ok_or(LESS)?;
+                let body = out.get(from..to).ok_or(LESS)?;
                 std::fs::write(aside.join((n + k).to_string()), body).map_err(|e| format!("A file could not be read out ({e})."))?;
-                at = line_end + 1 + size + 1;
+                at = to + 1;
             }
             n = end;
         }
@@ -1286,19 +1291,20 @@ fn listing(bytes: &[u8]) -> Vec<Tracked> {
     let mut all = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        let Some(end) = bytes[at..].iter().position(|&b| b == 0) else { break };
-        let head = &bytes[at..at + end];
+        let Some(rest) = bytes.get(at..) else { break };
+        let Some(end) = rest.iter().position(|&b| b == 0) else { break };
+        let head = rest.get(..end).unwrap_or_default();
         at += end + 1;
-        let mut stat = String::new();
+        // Its debug lines, as they stand.
+        let from = at;
         while bytes.get(at) == Some(&b' ') {
-            let Some(len) = bytes[at..].iter().position(|&b| b == b'\n') else {
+            let Some(len) = bytes.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')) else {
                 at = bytes.len();
                 break;
             };
-            stat.push_str(&String::from_utf8_lossy(&bytes[at..at + len]));
-            stat.push('\n');
             at += len + 1;
         }
+        let stat = bytes.get(from..at).and_then(|lines| std::str::from_utf8(lines).ok()).unwrap_or_default();
         let Ok(head) = std::str::from_utf8(head) else { continue };
         let Some((meta, path)) = head.split_once('\t') else { continue };
         let mut fields = meta.split(' ');
@@ -1306,7 +1312,7 @@ fn listing(bytes: &[u8]) -> Vec<Tracked> {
         if !object_id(oid) || !safe_path(path) {
             continue;
         }
-        all.push(Tracked { path: path.to_owned(), mode: mode.to_owned(), oid: oid.to_owned(), stage: stage.parse().unwrap_or(0), skip: tag.eq_ignore_ascii_case("S"), stat: index_stat(&stat) });
+        all.push(Tracked { path: path.to_owned(), mode: mode.to_owned(), oid: oid.to_owned(), stage: stage.parse().unwrap_or(0), skip: tag.eq_ignore_ascii_case("S"), stat: index_stat(stat) });
     }
     all
 }
@@ -1314,18 +1320,24 @@ fn listing(bytes: &[u8]) -> Vec<Tracked> {
 /// The ctime, mtime, inode and size Git keeps of a file, from its debug
 /// lines: `ctime: S:N`, `mtime: S:N`, `dev: D<TAB>ino: I`, `size: S<TAB>…`.
 fn index_stat(text: &str) -> Option<(u32, u32, u32, u32, u32, u32)> {
-    let mut fields = HashMap::new();
+    let (mut ctime, mut mtime, mut ino, mut size) = (None, None, None, None);
     for part in text.lines().flat_map(|line| line.split('\t')) {
-        if let Some((key, value)) = part.trim().split_once(": ") {
-            fields.insert(key, value.trim());
+        let Some((key, value)) = part.trim().split_once(": ") else { continue };
+        let value = value.trim();
+        let pair = || -> Option<(u32, u32)> {
+            let (s, n) = value.split_once(':')?;
+            Some((s.parse().ok()?, n.parse().ok()?))
+        };
+        match key {
+            "ctime" => ctime = pair(),
+            "mtime" => mtime = pair(),
+            "ino" => ino = value.parse().ok(),
+            "size" => size = value.parse().ok(),
+            _ => {}
         }
     }
-    let pair = |key: &str| -> Option<(u32, u32)> {
-        let (s, n) = fields.get(key)?.split_once(':')?;
-        Some((s.parse().ok()?, n.parse().ok()?))
-    };
-    let (ctime, mtime) = (pair("ctime")?, pair("mtime")?);
-    Some((ctime.0, ctime.1, mtime.0, mtime.1, fields.get("ino")?.parse().ok()?, fields.get("size")?.parse().ok()?))
+    let ((ctime_s, ctime_n), (mtime_s, mtime_n)) = (ctime?, mtime?);
+    Some((ctime_s, ctime_n, mtime_s, mtime_n, ino?, size?))
 }
 
 /// Which folders of the work tree are folders, not links nor files: a path
