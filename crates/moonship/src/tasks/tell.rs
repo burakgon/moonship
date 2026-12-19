@@ -8,12 +8,12 @@
 pub fn notify(title: &str, body: &str, terminal: u32, key: &str) {
     // Joined: let new = crate::notifications::New::new(crate::notifications::Kind::Tasks, title)
     //     .body(body).terminal(terminal).key(format!("task:{key}"));
-    // let _ = crate::cli::ask(&crate::notifications::request(&new));
+    // let _ = crate::cli::ask_running(&crate::notifications::request(&new));
     let _ = (title, body, terminal, key);
 }
 
 /// Marks the conversation in Terminal `terminal` Done, as a quiet run ends.
 pub fn done(terminal: u32) {
-    // Joined: let _ = crate::cli::ask(&crate::rows::done(&crate::rows::Row::Terminal(terminal), crate::rows::Why::Task));
+    // Joined: let _ = crate::cli::ask_running(&crate::rows::done(&crate::rows::Row::Terminal(terminal), crate::rows::Why::Task));
     let _ = terminal;
 }

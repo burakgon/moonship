@@ -168,7 +168,7 @@ impl Issues for GithubIssues {
         let id = repository.and_then(|r| r.get("issue")).and_then(|i| i.str("id")).ok_or_else(|| format!("{} has no issue #{number}.", self.gh.repo))?.to_owned();
         let (mutation, input) = match act {
             Act::Comment(words) => ("mutation($i:AddCommentInput!){addComment(input:$i){clientMutationId}}", J::obj().with("subjectId", id).with("body", words.as_str())),
-            Act::Close => ("mutation($i:CloseIssueInput!){closeIssue(input:$i){clientMutationId}}", J::obj().with("issueId", id)),
+            Act::Close(not_planned) => ("mutation($i:CloseIssueInput!){closeIssue(input:$i){clientMutationId}}", J::obj().with("issueId", id).with("stateReason", if *not_planned { "NOT_PLANNED" } else { "COMPLETED" })),
             Act::Reopen => ("mutation($i:ReopenIssueInput!){reopenIssue(input:$i){clientMutationId}}", J::obj().with("issueId", id)),
             Act::Assign(on) => {
                 let me = data.get("viewer").and_then(|v| v.str("id")).ok_or(UNREAD)?;

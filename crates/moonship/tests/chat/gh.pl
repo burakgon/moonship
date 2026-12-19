@@ -42,7 +42,8 @@ sub node {
   my @c = comments($n);
   my $base = sprintf('"number":%d,"title":"%s","state":"%s","url":"https://github.com/shop-co/shop/issues/%d","createdAt":"2026-12-1%dT10:00:00Z","updatedAt":"2026-12-18T10:00:00Z","author":{"login":"%s"},"labels":{"nodes":[%s]},"assignees":{"nodes":[%s]},"milestone":%s', $n, esc($title), state($n), $n, $n % 7, $author, $l, assignees($n), $n == 41 ? '{"title":"December release"}' : 'null');
   return "{$base,\"comments\":{\"totalCount\":" . scalar(@c) . "}}" unless $full;
-  return sprintf('{"id":"I_%d",%s,"stateReason":null,"body":"%s","bodyHTML":"%s","comments":{"totalCount":%d,"nodes":[%s]}}', $n, $base, esc($body), esc($html), scalar(@c), join(',', @c));
+  my $why = state($n) eq 'CLOSED' ? '"' . (slurp("closed-$n") || 'COMPLETED') . '"' : 'null';
+  return sprintf('{"id":"I_%d",%s,"stateReason":%s,"body":"%s","bodyHTML":"%s","comments":{"totalCount":%d,"nodes":[%s]}}', $n, $base, $why, esc($body), esc($html), scalar(@c), join(',', @c));
 }
 
 if ($in =~ /search\(type:ISSUE/) {
@@ -60,7 +61,7 @@ if ($in =~ /search\(type:ISSUE/) {
   my ($id) = $in =~ /"subjectId":"I_(\d+)"/; my ($body) = $in =~ /"body":"((?:[^"\\]|\\.)*)"/;
   add("comments-$id", "$body\n"); print '{"data":{"addComment":{"clientMutationId":null}}}';
 } elsif ($in =~ /closeIssue/) {
-  my ($id) = $in =~ /"issueId":"I_(\d+)"/; put("closed-$id", ''); print '{"data":{"closeIssue":{"clientMutationId":null}}}';
+  my ($id) = $in =~ /"issueId":"I_(\d+)"/; my ($why) = $in =~ /"stateReason":"(\w+)"/; put("closed-$id", $why // 'COMPLETED'); print '{"data":{"closeIssue":{"clientMutationId":null}}}';
 } elsif ($in =~ /reopenIssue/) {
   my ($id) = $in =~ /"issueId":"I_(\d+)"/; unlink "$dir/closed-$id"; print '{"data":{"reopenIssue":{"clientMutationId":null}}}';
 } elsif ($in =~ /addAssignees/) {

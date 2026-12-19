@@ -10,7 +10,8 @@ moonship issues: the GitHub issues of a project, through gh on its computer
   moonship issues view NUMBER
   moonship issues new TITLE --body TEXT|-
   moonship issues comment NUMBER --body TEXT|-
-  moonship issues close|reopen NUMBER
+  moonship issues close NUMBER [--not-planned]
+  moonship issues reopen NUMBER
   moonship issues assign|unassign NUMBER     to or from you, as gh is signed in
   moonship issues label NUMBER NAME on|off
 
@@ -63,7 +64,8 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let mut owned = vec!["issues".to_owned(), (*verb).to_owned(), folder];
     match *verb {
         "list" => owned.extend(plain),
-        "view" | "close" | "reopen" | "assign" | "unassign" | "label" => owned.extend(plain),
+        "view" | "reopen" | "assign" | "unassign" | "label" => owned.extend(plain),
+        "close" => owned.extend(plain.into_iter().map(|word| if word == "--not-planned" { "not-planned".to_owned() } else { word })),
         "comment" => {
             owned.extend(plain);
             owned.push(body.ok_or("A comment needs --body.")?);

@@ -63,6 +63,8 @@ pub enum Which {
     Milestone,
     /// The labels of the issue read: ticked where it has them.
     Labels,
+    /// How the issue read is closed.
+    Close,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -588,6 +590,7 @@ impl IssuesPage {
             Which::Milestone => std::iter::once(("Any Milestone".to_owned(), String::new(), self.milestone.is_none()))
                 .chain(self.milestones.iter().map(|m| (m.clone(), m.clone(), self.milestone.as_deref() == Some(m.as_str()))))
                 .collect(),
+            Which::Close => vec![("Close as Done".into(), String::new(), false), ("Close as Not Planned".into(), "not-planned".into(), false)],
             Which::Labels => {
                 let has: Vec<String> = self.issue().map(|i| i.arr("labels").iter().filter_map(|l| l.str("name")).map(str::to_owned).collect()).unwrap_or_default();
                 self.labels.iter().filter_map(|l| l.str("name")).map(|name| (name.to_owned(), name.to_owned(), has.iter().any(|h| h == name))).collect()
@@ -615,6 +618,11 @@ impl IssuesPage {
             Which::Who => self.who = ["all", "mine", "assigned"].into_iter().find(|s| *s == value).unwrap_or("all"),
             Which::Label => self.label = (!value.is_empty()).then(|| value.to_owned()),
             Which::Milestone => self.milestone = (!value.is_empty()).then(|| value.to_owned()),
+            Which::Close => {
+                let extra = if value.is_empty() { Vec::new() } else { vec![value.to_owned()] };
+                self.act(waker, "close", extra, "Closing…");
+                return;
+            }
             Which::Labels => {
                 let on = !self.issue().is_some_and(|i| i.arr("labels").iter().any(|l| l.str("name") == Some(value)));
                 self.act(waker, "label", vec![value.to_owned(), if on { "on".into() } else { "off".into() }], "Changing its labels…");
@@ -836,7 +844,7 @@ impl IssuesPage {
         } else {
             buttons.push((Spot::Start, "Start a Workspace", Look::Primary));
         }
-        buttons.push((Spot::Toggle, if open { "Close Issue" } else { "Reopen" }, Look::Plain));
+        buttons.push((Spot::Toggle, if open { "Close…" } else { "Reopen" }, Look::Plain));
         buttons.push((Spot::Take, if mine { "Unassign Me" } else { "Assign to Me" }, Look::Plain));
         buttons.push((Spot::Labels, "Labels…", Look::Plain));
         buttons.push((Spot::Web, "Open on GitHub", Look::Quiet));
@@ -1282,8 +1290,11 @@ impl IssuesPage {
                 }
             }
             Spot::Toggle => {
-                let open = self.issue().is_some_and(|i| i.str("state") == Some("open"));
-                self.act(&waker, if open { "close" } else { "reopen" }, Vec::new(), if open { "Closing…" } else { "Reopening…" });
+                if self.issue().is_some_and(|i| i.str("state") == Some("open")) {
+                    let r = l.parts.iter().find(|(part, _)| matches!(part, Part::Button(Spot::Toggle, ..))).map_or(Rect::default(), |(_, r)| *r);
+                    return Outcome::Menu(Which::Close, r);
+                }
+                self.act(&waker, "reopen", Vec::new(), "Reopening…");
             }
             Spot::Take => {
                 let mine = self.issue().is_some_and(|i| i.arr("assignees").iter().any(|a| a.as_str() == Some(self.viewer.as_str())));

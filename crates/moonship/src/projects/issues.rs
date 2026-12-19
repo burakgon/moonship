@@ -97,7 +97,8 @@ pub(crate) struct Viewed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Comment(String),
-    Close,
+    /// As not planned where true, else as done.
+    Close(bool),
     Reopen,
     /// Of the one signed in.
     Assign(bool),
@@ -132,7 +133,8 @@ pub(super) fn serve(args: &[&str]) -> Result<String, String> {
             }
             act(folder, number, Act::Comment((*body).to_owned()))
         }
-        ["close", folder, number] => act(folder, number, Act::Close),
+        ["close", folder, number] => act(folder, number, Act::Close(false)),
+        ["close", folder, number, "not-planned"] => act(folder, number, Act::Close(true)),
         ["reopen", folder, number] => act(folder, number, Act::Reopen),
         ["assign", folder, number] => act(folder, number, Act::Assign(true)),
         ["unassign", folder, number] => act(folder, number, Act::Assign(false)),
