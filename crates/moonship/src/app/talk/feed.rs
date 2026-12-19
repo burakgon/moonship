@@ -724,10 +724,11 @@ impl<'a> Builder<'a> {
             let steps = inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
             let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label };
             let messages = self.opened.shows == Steps::Messages;
-            // A turn that did nothing but answer folds to nothing; one that
-            // was stopped, failed or was lost says so, steps or not. Where
-            // only messages show, a turn that went well has no line.
-            let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i) || decided(i)));
+            // A turn that did nothing but answer folds to nothing, nor one
+            // that only compacted, whose note stays in sight; one that was
+            // stopped, failed or was lost says so, steps or not. Where only
+            // messages show, a turn that went well has no line.
+            let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || i.kind == "note" && i.str("of") == "compact" || brief(i) || decided(i)));
             if !hidden || opened {
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened, warn }, Some(Act::Turn(turn.id.clone())));
             }
