@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::notifications::{Kind, New, Notices};
+use crate::plan_stop::PlanStop;
 use crate::rows::{Going, Put, Row, Rows, Why};
 use std::collections::VecDeque;
 
@@ -51,6 +52,11 @@ pub(super) struct List {
     owner: restore::Owner,
     /// When each Terminal's program posted, in the last minute.
     posts: BTreeMap<u32, VecDeque<Instant>>,
+    /// Each Terminal whose conversation waits for its plan, as last heard,
+    /// and whether it needed the person then.
+    plans: BTreeMap<u32, (PlanStop, bool)>,
+    /// Whether those of all Terminals were heard once.
+    heard_plans: bool,
 }
 
 impl List {
@@ -110,6 +116,13 @@ impl Drop for List {
 pub(super) enum Asker {
     Person,
     Terminal(u32),
+}
+
+/// What a Terminal's program told of its plan's stop, while its Status is
+/// the error it was told with and its program runs.
+pub(super) fn plan_stop(t: &Terminal) -> Option<PlanStop> {
+    let record = speaking(t.screen.records()).filter(|record| record.status == vt::Status::Error && t.exit_status.is_none())?;
+    PlanStop::from_osc(record.plan.as_deref()?)
 }
 
 /// What goes on in an agent, as a row put away cares.
@@ -190,7 +203,19 @@ impl Core {
     /// What goes on in the agents of a row, each since when: of a
     /// workspace, every Terminal in it; of an agent, it and its Helpers.
     fn going(&self, row: &Row) -> Vec<(Going, u64)> {
-        let of = |id: u32| self.layout.since_of(id).map(|(phase, since)| (going(phase), since));
+        // One that waits for its plan rests until it needs the person, and
+        // fails from then.
+        let now = seconds();
+        let of = |id: u32| {
+            let (phase, since) = self.layout.since_of(id)?;
+            Some(match self.list.plans.get(&id) {
+                Some((stop, _)) if phase == Phase::Failed => match stop.needs_from(now) {
+                    Some(from) => (Going::Failed, since.max(from)),
+                    None => (Going::Rests, since),
+                },
+                _ => (going(phase), since),
+            })
+        };
         match row {
             Row::Terminal(tab) => self.terminals.keys().filter(|&&id| self.layout.tab_of(id) == *tab).filter_map(|&id| of(id)).collect(),
             Row::Workspace(ws) => self.layout.workspaces.iter().filter(|(_, w)| *w == ws).filter_map(|(&id, _)| of(id)).collect(),
@@ -227,7 +252,8 @@ impl Core {
     pub(super) fn with_list(&self, sidebar: layout::Sidebar) -> layout::Sidebar {
         let list = crate::rows::Told::of(&self.list.rows, sidebar.clock);
         let unread = u32::try_from(self.list.notices.unread()).unwrap_or(u32::MAX);
-        layout::Sidebar { list, notices: (self.list.notices.revision(), unread), ..sidebar }
+        let plans = self.terminals.iter().filter_map(|(&id, t)| Some((id, plan_stop(t)?))).collect();
+        layout::Sidebar { list, notices: (self.list.notices.revision(), unread), plans, ..sidebar }
     }
 
     /// Once a turn: notes what the agents came to, wakes the rows whose
@@ -243,6 +269,9 @@ impl Core {
             let terminals = &self.terminals;
             self.list.notices.forget_programs(|id| !terminals.contains_key(&id));
         }
+        let due = std::mem::take(&mut self.list.fired) || self.list.armed.is_some_and(|at| at <= now);
+        self.hear_plans(now, due || !self.list.heard_plans);
+        self.list.heard_plans = true;
         let changed: Vec<u32> = self.changed.iter().copied().collect();
         for &id in &changed {
             let marks = self.layout.marks(id);
@@ -271,13 +300,12 @@ impl Core {
             let (layout, terminals) = (&self.layout, &self.terminals);
             // An agent's is read once its Terminal is no longer unseen.
             self.list.notices.read_where(|n| {
-                matches!(n.kind, Kind::Done | Kind::Asks | Kind::Failed) && n.terminal != 0 && terminals.contains_key(&n.terminal) && !layout.unseen(n.terminal)
+                matches!(n.kind, Kind::Done | Kind::Asks | Kind::Failed | Kind::Limit) && n.terminal != 0 && terminals.contains_key(&n.terminal) && !layout.unseen(n.terminal)
             });
         }
         // Asked about: the rows of the Terminals that changed and those put
         // away this turn, each only where it is put away; the snoozed ones
         // when the timer says one's time came.
-        let due = std::mem::take(&mut self.list.fired) || self.list.armed.is_some_and(|at| at <= now);
         let mut looked = std::mem::take(&mut self.list.fresh);
         looked.extend(self.rows_of(&changed));
         looked.retain(|row| self.list.rows.mark(row).is_some());
@@ -295,10 +323,57 @@ impl Core {
         self.keep_list(now);
     }
 
+    /// Hears which conversations wait for their plan: of the Terminals
+    /// that changed, and of all when the timer went off. One that came to
+    /// need the person while its Status stayed the error it was, as one
+    /// that could not go on at its reset, needs them again: it rings as
+    /// what an agent came to does. One that goes on by itself rings
+    /// nothing more.
+    fn hear_plans(&mut self, now: u64, all: bool) {
+        let ids: Vec<u32> = if all { self.terminals.keys().chain(self.list.plans.keys()).copied().collect() } else { self.changed.iter().copied().collect() };
+        for id in ids {
+            let Some(stop) = self.terminals.get(&id).and_then(plan_stop) else {
+                self.layout_changed |= self.list.plans.remove(&id).is_some();
+                continue;
+            };
+            let needs = stop.needs_you(now);
+            let before = self.list.plans.get(&id).map(|(was, needed)| (was == &stop, *needed));
+            // Told anew in the Sidebar, with another time to wake at.
+            if before.is_none_or(|(same, _)| !same) {
+                self.list.armed = None;
+                self.layout_changed = true;
+            }
+            let line = stop.line(now, &crate::plan_stop::clock(now));
+            self.list.plans.insert(id, (stop, needs));
+            if before.is_some_and(|(_, needed)| !needed) && needs {
+                self.layout.needs_again(id);
+                self.changed.insert(id);
+                (self.layout_changed, self.memory_changed) = (true, true);
+            } else if before.is_none_or(|(same, _)| !same) {
+                // Its notification says what the row says, as it was; also
+                // the one a Core before posted.
+                self.list.notices.reword(&crate::notifications::program_key(id, "plan"), line);
+            }
+        }
+    }
+
     /// A notification of what an agent came to, as its Status says now.
     fn agent_notice(&mut self, id: u32) {
         let Some(t) = self.terminals.get(&id) else { return };
         let facts = facts(id, t, &self.layout);
+        let agent = crate::conversations::title(facts.agent());
+        let agent = if agent.is_empty() { "An agent" } else { agent };
+        let workspace = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
+        // A plan's stop is no error: one of its own, with the words of the
+        // way it waits, which takes the place of the one before of it.
+        if facts.attention_status() == "error"
+            && let Some(stop) = plan_stop(t)
+        {
+            let now = seconds();
+            let new = New::new(Kind::Limit, stop.title(agent)).body(stop.line(now, &crate::plan_stop::clock(now))).workspace(workspace).terminal(id);
+            self.notify(new.key(crate::notifications::program_key(id, "plan")));
+            return;
+        }
         let (kind, did) = match facts.attention_status() {
             "blocked" if facts.attention_kind() == "permission" => (Kind::Asks, "needs your approval"),
             "blocked" => (Kind::Asks, "asks you"),
@@ -306,9 +381,6 @@ impl Core {
             "error" => (Kind::Failed, "stopped with an error"),
             _ => return,
         };
-        let agent = crate::conversations::title(facts.agent());
-        let agent = if agent.is_empty() { "An agent" } else { agent };
-        let workspace = self.layout.workspaces.get(&id).cloned().unwrap_or_default();
         let body = facts.message.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or_default().to_owned();
         let new = New::new(kind, format!("{agent} {did}")).body(body).workspace(workspace).terminal(id);
         self.notify(new);
@@ -383,7 +455,9 @@ impl Core {
                 Put::Snoozed(until) => Some(until),
                 _ => None,
             });
-            let next = snoozed.chain([self.list.swept + SWEEP]).min().unwrap_or(now + SWEEP).max(now + 1);
+            // A plan used up until its reset needs the person from then.
+            let resets = self.list.plans.values().filter(|(stop, needs)| !needs && stop.case == crate::plan_stop::Case::UsedUp).filter_map(|(stop, _)| stop.until);
+            let next = snoozed.chain(resets).chain([self.list.swept + SWEEP]).min().unwrap_or(now + SWEEP).max(now + 1);
             if self.kq.after(TIMER, Duration::from_secs(next - now)).is_ok() {
                 self.list.armed = Some(next);
             }
