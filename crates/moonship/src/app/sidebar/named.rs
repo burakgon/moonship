@@ -77,9 +77,11 @@ impl Page {
         }
     }
 
-    /// Its tooltip: its name, with the key a person gave it.
-    pub fn tip(self) -> String {
-        crate::app::shortcuts::hint(self.name(), self.command())
+    /// Its tooltip: its name with the key a person gave it; none where it
+    /// has no key, as the row says its name already.
+    pub fn tip(self) -> Option<String> {
+        let key = crate::app::shortcuts::label(self.command());
+        (!key.is_empty()).then(|| format!("{} ({key})", self.name()))
     }
 }
 

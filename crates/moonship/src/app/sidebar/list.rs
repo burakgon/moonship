@@ -1385,7 +1385,8 @@ impl Bar {
             Action::Computers => keys("Computers and phones", Command::Computers),
             Action::Settings => keys("Settings", Command::Settings),
             Action::Filter => Cow::Borrowed("Choose what the list shows"),
-            ref named if let Some(page) = super::named::Page::of(named) => Cow::Owned(page.tip()),
+            // A row says its name already: its tip is there for its key.
+            ref named if let Some(page) = super::named::Page::of(named) => Cow::Owned(page.tip()?),
             Action::Notice => Cow::Borrowed(match self.notice()?.2 {
                 Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Update => "See what changed, and update",
