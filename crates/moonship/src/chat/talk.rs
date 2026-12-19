@@ -1207,6 +1207,10 @@ impl Talk {
         }
         // What this program does with the queue and the field (0.29).
         can.extend([J::from("move"), J::from("draft")]);
+        // It tells whether a copy can begin before its tab opens (0.29).
+        if can.iter().any(|c| matches!(c.as_str(), Some("fork" | "side"))) {
+            can.push(J::from("fork-check"));
+        }
         // What the chat's panels read from the agent's files, and what
         // every chat tells of itself (0.29, `asked`).
         can.push(J::from("status"));

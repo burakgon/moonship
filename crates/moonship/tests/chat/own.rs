@@ -103,7 +103,7 @@ fn a_chat_with_codex_begins_its_conversation_at_the_server_it_starts_with_the_fi
     assert!(said.contains(r#""text":"hello codex""#) && said.contains("You said: hello codex"), "{said}");
     assert!(!said.contains(r#""by":"Terminal""#), "the chat's own: {said}");
     let quiet = state(&mut client, &[], r#""compact""#);
-    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","rewind","fork","side","mcp","shell","review","clear","compact","move","draft","status","memory","rules"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
+    assert!(quiet.contains(r#""can":["images","queue","steer","terminal","rewind","fork","side","mcp","shell","review","clear","compact","move","draft","fork-check","status","memory","rules"]"#) && !(said + &quiet).contains(r#""follows""#), "{quiet}");
     // Started in the background, in the chat's folder, with nothing chosen
     // for it: Codex's own settings say how it may work.
     let folder = folder(&ms);

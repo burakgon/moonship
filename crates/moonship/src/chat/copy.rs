@@ -119,6 +119,17 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     Ok(Some(Copy { copied, from: record, fork, carry, branch, draft: None, title }))
 }
 
+/// Whether a chat can begin as a copy of chat `from` of this computer
+/// after item `at`, as `of` begins one with the same agent: asked before
+/// its tab opens, so that one that cannot is refused where it was asked
+/// (`{"do":"fork-check"}`, 0.29).
+pub fn check(from: &str, at: &str, kind: Option<&str>) -> Result<(), String> {
+    let copied = talk::up_to(from, at)?;
+    let agent = copied.head.str("agent").unwrap_or_default().to_owned();
+    let name = copied.head.str("name").unwrap_or(&agent).to_owned();
+    fork_of(&copied, kind.unwrap_or("fork"), &agent, &name).map(|_| ())
+}
+
 /// Where `agent` goes on from for a copy of `copied` of kind `kind`: none
 /// for another agent, which gets a brief.
 fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str) -> Result<Option<Fork>, String> {

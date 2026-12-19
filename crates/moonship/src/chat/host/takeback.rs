@@ -128,6 +128,16 @@ impl Host {
             };
             return Some(Some(line.text()));
         }
+        // Whether a copy can begin after an answer, asked before its tab
+        // opens (0.29): as the copy's own program will find it.
+        if what == "fork-check" {
+            let key = value.str("key").unwrap_or_default();
+            let line = match crate::chat::copy::check(&self.talk.chat, value.str("at").unwrap_or_default(), value.str("as")) {
+                Ok(()) => J::obj().with("re", key).with("ok", true),
+                Err(why) => J::obj().with("re", key).with("error", why),
+            };
+            return Some(Some(line.text()));
+        }
         let undo_note = what == "act" && value.str("action") == Some("undo") && value.str("id").is_some_and(|id| self.talk.is_back_note(id));
         let send = what == "send" && self.taking.busy();
         if !matches!(what, "rewind" | "undo") && !undo_note && !send {
