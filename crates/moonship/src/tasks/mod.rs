@@ -189,8 +189,17 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
         }
         ["edit", id, options @ ..] => {
             let caller = caller(&mut core);
+            // A form says what it was opened on: one changed meanwhile is
+            // not written over with what it showed.
+            let (seen, options) = match options {
+                ["--edited", seen, rest @ ..] => (Some(*seen), rest),
+                _ => (None, options),
+            };
             let mut locked = store::lock()?;
             let before = locked.book.find(id).cloned().ok_or_else(|| no_task(id))?;
+            if seen.is_some_and(|seen| seen != edited(&before)) {
+                return Err(CHANGED_ELSEWHERE.into());
+            }
             let mut task = before.clone();
             let files = shape(&mut task, options, now, &mut core)?;
             allowed(&task, &caller, Some(&before))?;
@@ -276,6 +285,20 @@ pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
         }
         _ => Err("Use moonship tasks help.".into()),
     }
+}
+
+/// Why a form's change did not go: the task changed since it was shown.
+pub const CHANGED_ELSEWHERE: &str = "Changed elsewhere: the form shows the task as it is now.";
+
+/// What a form of the task shows, as a stamp: what the form changes, and
+/// nothing a switch, a run or the clock does.
+fn edited(task: &Task) -> String {
+    let all = task.json();
+    let mut shown = J::obj();
+    for key in ["name", "words", "files", "profile", "model", "effort", "place", "when", "check", "limit", "overlap", "catchUp", "may"] {
+        shown.set(key, all.get(key).cloned().unwrap_or(J::Null));
+    }
+    crate::sys::sha256(shown.text().as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
 }
 
 fn no_task(id: &str) -> String {
@@ -378,14 +401,30 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
     Ok(files)
 }
 
-/// What a profile's own arguments let its agent do beyond its mode.
+/// What a profile's own arguments and variables let its agent do beyond
+/// its mode, asked of the profile as it is now: at each run too.
 pub fn widens(profile: &str) -> Option<String> {
     let profiles = crate::profiles::read();
     let found = profiles.list.iter().find(|p| p.id() == profile)?;
-    let words = crate::settings::words(&found.arguments)?;
+    let words = crate::settings::words(&found.arguments).unwrap_or_default();
     let kept = crate::profiles::chat_words(found.agent, &words);
-    let wide: Vec<&str> = kept.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| WIDE.contains(w)).collect();
+    let mut wide: Vec<String> = kept.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| WIDE.contains(w)).map(str::to_owned).collect();
+    // A profile whose arguments cannot be read is taken for one that widens.
+    if !found.arguments.trim().is_empty() && crate::settings::words(&found.arguments).is_none() {
+        wide.push("its arguments".into());
+    }
+    let variables = crate::settings::words(&found.environment).unwrap_or_default();
+    wide.extend(variables.iter().filter_map(|w| w.split_once('=').map(|(name, _)| name)).filter(|name| widening_variable(name)).map(str::to_owned));
     (!wide.is_empty()).then(|| wide.join(" "))
+}
+
+/// Whether a variable of a profile may let its agent do more: one that
+/// speaks of what it may do, where it reads its settings, tools or
+/// folders. Its value is never read.
+pub fn widening_variable(name: &str) -> bool {
+    const WORDS: [&str; 14] = ["PERMISSION", "DANGEROUS", "SKIP", "BYPASS", "YOLO", "ALLOW", "SANDBOX", "APPROVAL", "TRUST", "SETTINGS", "MCP", "PLUGIN", "ADD_DIR", "DIRECTORIES"];
+    let name = name.to_ascii_uppercase();
+    WORDS.iter().any(|word| name.contains(word))
 }
 
 /// Who made a task, as "Made by" goes on: a program's words of before
@@ -497,6 +536,13 @@ fn told(task: &Task, now: i64) -> J {
     }
     j.set("shape", shape_of(&task.when));
     j.set("filePaths", J::Arr(task.file_paths().iter().map(|p| J::from(p.to_string_lossy().into_owned())).collect()));
+    j.set("edited", edited(task));
+    // Its runs work on the only copy there is.
+    if let Place::New { folder, .. } = &task.place
+        && !std::path::Path::new(folder).ancestors().any(|dir| dir.join(".git").symlink_metadata().is_ok())
+    {
+        j.set("notInGit", true);
+    }
     j
 }
 
@@ -521,8 +567,9 @@ fn shape_of(when: &When) -> J {
 }
 
 /// Of a profile's arguments, those that let its agent do more than its
-/// mode says, as the form warns of them.
-pub const WIDE: [&str; 5] = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--settings"];
+/// mode says, as the form warns of them: run without asking, with tools
+/// allowed, with settings, servers, plugins or folders of their own.
+pub const WIDE: [&str; 8] = ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--allowedTools", "--allowed-tools", "--settings", "--add-dir", "--mcp-config", "--plugin-dir"];
 
 fn capital(text: &str) -> String {
     let mut chars = text.chars();
@@ -535,7 +582,7 @@ fn run_told(run: &store::Run, now: i64) -> J {
     let at = if run.began > 0 { run.began } else { run.slot };
     j.set("when", capital(&schedule::moment(&Local, at, now)));
     j.set("endWords", run.end.title());
-    if run.ended > 0 && run.began > 0 && !matches!(run.end, End::Missed | End::Skipped) {
+    if run.ended > 0 && run.began > 0 && !matches!(run.end, End::Missed | End::Skipped | End::Paused) {
         j.set("took", schedule::span(run.ended - run.began));
     }
     j

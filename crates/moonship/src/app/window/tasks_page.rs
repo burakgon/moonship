@@ -218,7 +218,7 @@ fn section(connection: &Connection, bar: Option<&Bar>) -> Section {
 
 /// What a computer's bar offers a task once it is in: its profiles that
 /// start as a chat, and its projects (main folder, name).
-type Offered = (Vec<crate::app::new_tab::Profile>, Vec<(String, String)>);
+type Offered = (Vec<crate::app::new_tab::Profile>, Vec<(String, String, bool)>);
 
 fn chosen_from(bar: &Bar) -> Option<Offered> {
     if !bar.projects.ready {
@@ -226,10 +226,10 @@ fn chosen_from(bar: &Bar) -> Option<Offered> {
     }
     let chats = &bar.projects.chat_agents;
     let profiles = bar.projects.profiles.clone().unwrap_or_default().into_iter().filter(|profile| chats.iter().any(|name| name == profile.agent.name())).collect();
-    let mut projects: Vec<(String, String)> = Vec::new();
+    let mut projects: Vec<(String, String, bool)> = Vec::new();
     for ws in &bar.projects.workspaces {
-        if !projects.iter().any(|(root, _)| *root == ws.root) {
-            projects.push((ws.root.clone(), ws.project.clone()));
+        if !projects.iter().any(|(root, ..)| *root == ws.root) {
+            projects.push((ws.root.clone(), ws.project.clone(), ws.git));
         }
     }
     Some((profiles, projects))

@@ -111,3 +111,58 @@ fn a_task_a_program_makes_waits_switched_off_until_a_person_switches_it_on() {
     std::thread::sleep(Duration::from_secs(2));
     assert!(!log(&ms).contains("turn "), "{}", log(&ms));
 }
+
+#[test]
+fn a_run_whose_profile_now_lets_its_agent_do_more_than_its_task_says_starts_no_agent() {
+    let ms = agents();
+    let task = persons_task(&ms);
+    // Since the task was made, its profile lets the agent write in a
+    // folder more, unasked.
+    ms.ok(&["profiles", "set", "claude", "arguments", "--add-dir /"]);
+    ms.ok(&["tasks", "run", &task]);
+    let run = ended(&ms, &task);
+    assert!(run.contains(r#""end":"failed""#) && run.contains("--add-dir"), "{run}");
+    assert!(!log(&ms).contains("turn "), "{}", log(&ms));
+}
+
+/// A conversation of Claude Code in `folder`, as it keeps one, where the
+/// stand-in finds it too.
+fn conversation(ms: &Moonship, folder: &str, id: &str) {
+    let turned: String = folder.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_string() } else { "-".repeat(c.len_utf16()) }).collect();
+    let lines = [
+        format!(r#"{{"type":"user","uuid":"u1","timestamp":"2026-12-17T10:00:00.000Z","cwd":{folder:?},"sessionId":"{id}","entrypoint":"cli","message":{{"role":"user","content":"Look at the bridge"}}}}"#),
+        format!(r#"{{"type":"assistant","uuid":"a1","timestamp":"2026-12-17T10:00:02.000Z","cwd":{folder:?},"sessionId":"{id}","message":{{"id":"m1","content":[{{"type":"text","text":"Done."}}],"stop_reason":"end_turn"}}}}"#),
+        format!(r#"{{"type":"ai-title","aiTitle":"Bridge","sessionId":"{id}"}}"#),
+    ];
+    for name in [turned, "stand-in".into()] {
+        let path = ms.dir.join("home/.claude/projects").join(name).join(format!("{id}.jsonl"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, lines.join("\n") + "\n").unwrap();
+    }
+}
+
+#[test]
+fn a_run_in_a_persons_conversation_sets_its_mode_back_once_its_turn_ended_and_says_so_there() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    let folder = folder.to_str().unwrap();
+    ms.ok(&["projects", "add", folder]);
+    let id = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
+    conversation(&ms, folder, id);
+    let made = ms.ok(&["tasks", "add", "Nightly review", "--when", "daily 03:00", "--words", "Fix it", "--conversation", "claude", id, "--may", "full"]);
+    let task = field(&made, "id").unwrap();
+    ms.ok(&["tasks", "run", &task]);
+    let run = ended(&ms, &task);
+    assert!(run.contains(r#""end":"done""#), "{run}\n{}", log(&ms));
+    // The run's mode before its words, the person's after its turn.
+    let said = log(&ms);
+    let words = said.find("turn Fix it").unwrap_or_else(|| panic!("{said}"));
+    assert!(said[..words].contains("--permission-mode bypassPermissions") || said[..words].contains(r#"set_permission_mode {"mode":"bypassPermissions""#), "{said}");
+    assert!(said[words..].contains(r#"set_permission_mode {"mode":"default""#), "{said}");
+    // The conversation says when the run began and that its mode is back.
+    let terminal = number(&run, "terminal").unwrap().to_string();
+    let read = ms.ok(&["chat", "read", &terminal, "--json"]);
+    assert!(read.contains("Scheduled task “Nightly review” runs here with"), "{read}");
+    assert!(read.contains("Scheduled task “Nightly review” has ended here, and the mode is"), "{read}");
+}

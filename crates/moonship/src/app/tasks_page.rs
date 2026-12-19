@@ -61,7 +61,7 @@ pub struct Section {
     /// Its profiles that start as a chat, its projects (main folder,
     /// name) and the conversations that can go on as a chat there.
     pub profiles: Vec<Profile>,
-    pub projects: Vec<(String, String)>,
+    pub projects: Vec<(String, String, bool)>,
     pub conversations: Vec<J>,
 }
 
@@ -74,7 +74,7 @@ pub enum State {
 }
 
 impl Section {
-    pub fn new(computer: String, title: String, connection: Connection, profiles: Vec<Profile>, projects: Vec<(String, String)>) -> Section {
+    pub fn new(computer: String, title: String, connection: Connection, profiles: Vec<Profile>, projects: Vec<(String, String, bool)>) -> Section {
         Section { computer, title, connection, state: State::Asking, tasks: Vec::new(), zone: 0, profiles, projects, conversations: Vec::new() }
     }
 
@@ -170,6 +170,10 @@ pub struct Form {
     pub section: usize,
     /// The task it changes; none for a new one.
     pub editing: Option<String>,
+    /// The stamp of the task as the form shows it, sent with each change.
+    edited: String,
+    /// It was changed elsewhere: it takes the task anew once listed.
+    stale: bool,
     name: TextField,
     words: Editor,
     /// Files kept with the task, by their paths on its computer, and
@@ -215,6 +219,8 @@ impl Form {
         Form {
             section,
             editing: None,
+            edited: String::new(),
+            stale: false,
             name: TextField::new(String::new(), false),
             words: Editor::chat(String::new()),
             kept: Vec::new(),
@@ -253,6 +259,7 @@ impl Form {
         let mut form = Form::new(section, today);
         let text = |key: &str| task.str(key).unwrap_or_default().to_owned();
         form.editing = Some(text("id"));
+        form.edited = text("edited");
         form.name = TextField::new(text("name"), false);
         form.words = Editor::chat(text("words"));
         form.kept = task.arr("filePaths").iter().filter_map(J::as_str).map(str::to_owned).collect();
@@ -344,6 +351,7 @@ impl Form {
     /// says, files given by `files`.
     fn args(&self, files: &[String]) -> Vec<String> {
         let mut args: Vec<String> = match &self.editing {
+            Some(id) if !self.edited.is_empty() => vec!["tasks".into(), "edit".into(), id.clone(), "--edited".into(), self.edited.clone(), "--name".into(), self.name.value.trim().into()],
             Some(id) => vec!["tasks".into(), "edit".into(), id.clone(), "--name".into(), self.name.value.trim().into()],
             None => vec!["tasks".into(), "add".into(), self.name.value.trim().into()],
         };
@@ -502,7 +510,7 @@ fn end_ink(end: &str) -> Ink {
     match end {
         "done" | "quiet" => Ink::Done,
         "failed" => Ink::Error,
-        "asking" | "stopped" | "missed" => Ink::Blocked,
+        "asking" | "stopped" | "missed" | "paused" => Ink::Blocked,
         _ => Ink::Secondary,
     }
 }
@@ -546,6 +554,30 @@ impl TasksPage {
         });
     }
 
+    /// A form of a task changed elsewhere takes it as it is now, and keeps
+    /// what is typed in the field that has the keys.
+    fn take_anew(&mut self, at: usize) {
+        let Some(form) = self.form.as_ref().filter(|form| form.stale && form.section == at) else { return };
+        let Some(task) = form.editing.as_ref().and_then(|id| self.sections.get(at)?.task(id)) else { return };
+        let mut fresh = Form::of(at, task, &today());
+        let Some(mut form) = self.form.take() else { return };
+        match self.focus {
+            Some(Spot::Words) => std::mem::swap(&mut fresh.words, &mut form.words),
+            Some(Spot::Field(F::Name)) => fresh.name = form.name,
+            Some(Spot::Field(F::Branch)) => fresh.branch = form.branch,
+            Some(Spot::Field(F::Date)) => fresh.date = form.date,
+            Some(Spot::Field(F::At)) => fresh.at = form.at,
+            Some(Spot::Field(F::Every)) => fresh.every = form.every,
+            Some(Spot::Field(F::Day)) => fresh.day = form.day,
+            Some(Spot::Field(F::Cron)) => fresh.cron = form.cron,
+            Some(Spot::Field(F::Check)) => fresh.check = form.check,
+            _ => {}
+        }
+        fresh.refused = form.refused;
+        fresh.scroll = form.scroll;
+        self.form = Some(fresh);
+    }
+
     /// Takes what came, and asks again now and then.
     pub fn wake(&mut self, view: View) {
         let waker = view.waker();
@@ -564,6 +596,7 @@ impl TasksPage {
                         Err(why) if why == crate::projects::UNKNOWN || why == crate::tasks::OLDER => section.state = State::Older,
                         Err(why) => section.state = State::Failed(why.clone()),
                     }
+                    self.take_anew(at);
                     if self.chosen.as_ref().is_none_or(|(s, id)| self.sections.get(*s).is_none_or(|section| section.task(id).is_none() && section.state == State::Ready)) {
                         self.chosen = self.sections.iter().enumerate().find_map(|(at, s)| s.tasks.first().and_then(|t| t.str("id")).map(|id| (at, id.to_owned())));
                         self.ask_history(&waker);
@@ -603,6 +636,7 @@ impl TasksPage {
                             let task = told.as_ref().and_then(|t| t.get("task"));
                             if let Some(task) = task {
                                 form.kept = task.arr("filePaths").iter().filter_map(J::as_str).map(str::to_owned).collect();
+                                form.edited = task.str("edited").unwrap_or_default().to_owned();
                             }
                             if form.editing.is_some() {
                                 form.saved = Some(Instant::now());
@@ -615,9 +649,15 @@ impl TasksPage {
                             self.ask(&waker);
                         }
                         Err(why) => {
+                            // Changed elsewhere: it takes the task as it is
+                            // once listed, with what is being typed.
+                            form.stale = why == crate::tasks::CHANGED_ELSEWHERE;
                             // Said under the title: brought into sight.
                             form.refused = Some(why);
                             form.scroll = 0;
+                            if form.stale {
+                                self.ask(&waker);
+                            }
                         }
                     }
                 }
@@ -667,7 +707,7 @@ impl TasksPage {
     /// A computer's profiles and projects as its window knows them now: its
     /// form offers them, each kept by its name and folder, never its place,
     /// and a new task's form without a project takes the first.
-    pub fn found(&mut self, computer: &str, profiles: Vec<Profile>, projects: Vec<(String, String)>) {
+    pub fn found(&mut self, computer: &str, profiles: Vec<Profile>, projects: Vec<(String, String, bool)>) {
         let Some(at) = self.sections.iter().position(|s| s.computer == computer) else { return };
         let Some(section) = self.sections.get_mut(at) else { return };
         section.profiles = profiles;
@@ -677,7 +717,7 @@ impl TasksPage {
             && form.editing.is_none()
             && form.project.is_empty()
         {
-            form.project = section.projects.first().map(|(root, _)| root.clone()).unwrap_or_default();
+            form.project = section.projects.first().map(|(root, ..)| root.clone()).unwrap_or_default();
         }
     }
 
@@ -687,7 +727,7 @@ impl TasksPage {
         let at = self.chosen.as_ref().map_or(0, |(at, _)| *at).min(self.sections.len().saturating_sub(1));
         let mut form = Form::new(at, &today());
         if let Some(section) = self.sections.get(at) {
-            form.project = section.projects.first().map(|(root, _)| root.clone()).unwrap_or_default();
+            form.project = section.projects.first().map(|(root, ..)| root.clone()).unwrap_or_default();
         }
         // From a conversation: its words, its place and its agent.
         if let Some((text, agent, session)) = words {
@@ -769,7 +809,7 @@ impl TasksPage {
                     && at < self.sections.len()
                 {
                     form.section = at;
-                    form.project = self.sections.get(at).and_then(|s| s.projects.first()).map(|(root, _)| root.clone()).unwrap_or_default();
+                    form.project = self.sections.get(at).and_then(|s| s.projects.first()).map(|(root, ..)| root.clone()).unwrap_or_default();
                     form.conversation = None;
                     form.preview = None;
                     form.asked_preview = 0;
@@ -830,10 +870,10 @@ impl TasksPage {
                 choices.into_iter().map(|c| (c.name, c.value, c.holds)).collect()
             }
             S::Where => vec![
-                ("A New Workspace Each Run".into(), "new".into(), form.new_workspace),
+                (if plain_folder(section, &form.project) { "In the Folder Itself, Each Run" } else { "A New Workspace Each Run" }.into(), "new".into(), form.new_workspace),
                 ("One Conversation, a New Message Each Run".into(), "conversation".into(), !form.new_workspace),
             ],
-            S::Project => section.map(|s| s.projects.iter().map(|(root, name)| (name.clone(), root.clone(), *root == form.project)).collect()).unwrap_or_default(),
+            S::Project => section.map(|s| s.projects.iter().map(|(root, name, _)| (name.clone(), root.clone(), *root == form.project)).collect()).unwrap_or_default(),
             S::Conversation => section
                 .map(|s| {
                     s.conversations
@@ -912,7 +952,10 @@ fn place_words(section: &Section, task: &J) -> String {
         }
         _ => {
             let folder = place.str("folder").unwrap_or_default();
-            let name = section.projects.iter().find(|(root, _)| root == folder).map_or_else(|| folder.rsplit('/').next().unwrap_or(folder).to_owned(), |(_, name)| name.clone());
+            let name = section.projects.iter().find(|(root, ..)| root == folder).map_or_else(|| folder.rsplit('/').next().unwrap_or(folder).to_owned(), |(_, name, _)| name.clone());
+            if task.flag("notInGit") {
+                return format!("In the folder of {name} itself, each run");
+            }
             match place.str("branch").filter(|b| !b.is_empty()) {
                 Some(branch) => format!("A new workspace of {name} each run, from {branch}"),
                 None => format!("A new workspace of {name} each run"),
@@ -1052,12 +1095,16 @@ impl TasksPage {
         pair("When", task.str("whenWords").unwrap_or_default().to_owned(), Ink::Label, &mut y, &mut l.parts);
         pair("Says", task.str("words").unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" "), Ink::Label, &mut y, &mut l.parts);
         pair("Where", place_words(section, task), Ink::Label, &mut y, &mut l.parts);
+        if task.flag("notInGit") {
+            pair("", NOT_IN_GIT.into(), Ink::Blocked, &mut y, &mut l.parts);
+        }
         pair("Agent", profile_words(section, task), Ink::Label, &mut y, &mut l.parts);
         let may = task.str("may").and_then(May::named).unwrap_or(May::Ask);
         pair("Unattended", format!("{}: {}", may.title(), may.about()), Ink::Label, &mut y, &mut l.parts);
         if let Some(wide) = task.str("widens") {
-            pair("", format!("Its profile's arguments let the agent do more without asking: {wide}."), Ink::Blocked, &mut y, &mut l.parts);
+            pair("", format!("Its profile lets the agent do more without asking ({wide}): its runs fail until it no longer does."), Ink::Blocked, &mut y, &mut l.parts);
         }
+        pair("", SETTINGS_APPLY.into(), Ink::Secondary, &mut y, &mut l.parts);
         if let Some(check) = task.str("check").filter(|c| !c.is_empty()) {
             pair("Check First", format!("Runs only where this ends with 0: {check}"), Ink::Label, &mut y, &mut l.parts);
         }
@@ -1170,15 +1217,32 @@ impl TasksPage {
             y += control + p(18.);
         }
         caption("Where", "A fresh workspace for each run, or one conversation that each run adds a message to.", &mut y, &mut l.parts);
-        let where_words = if form.new_workspace { "A New Workspace Each Run" } else { "One Conversation, a New Message Each Run" };
+        let plain = form.new_workspace && plain_folder(section, &form.project);
+        let where_words = if plain {
+            "In the Folder Itself, Each Run"
+        } else if form.new_workspace {
+            "A New Workspace Each Run"
+        } else {
+            "One Conversation, a New Message Each Run"
+        };
         l.parts.push((Part::Select(S::Where, where_words.into()), Rect { x, y, width: room.min(p(380.)), height: control }));
         y += control + p(10.);
         if form.new_workspace {
-            let project = section.and_then(|s| s.projects.iter().find(|(root, _)| *root == form.project)).map_or_else(|| if form.project.is_empty() { "Choose a Project".to_owned() } else { form.project.clone() }, |(_, name)| name.clone());
+            let project = section.and_then(|s| s.projects.iter().find(|(root, ..)| *root == form.project)).map_or_else(|| if form.project.is_empty() { "Choose a Project".to_owned() } else { form.project.clone() }, |(_, name, _)| name.clone());
             let half = (room - p(10.)) / 2;
             l.parts.push((Part::Select(S::Project, project), Rect { x, y, width: half.min(p(260.)), height: control }));
-            l.parts.push((Part::Field(F::Branch, "Branch, else the usual one"), Rect { x: x + half.min(p(260.)) + p(10.), y, width: half.min(p(260.)), height: control }));
-            y += control + p(18.);
+            // A folder not in Git has no branches, and no copy of its own.
+            if !plain {
+                l.parts.push((Part::Field(F::Branch, "Branch, else the usual one"), Rect { x: x + half.min(p(260.)) + p(10.), y, width: half.min(p(260.)), height: control }));
+            }
+            y += control + p(8.);
+            if plain {
+                for said in lines_of(NOT_IN_GIT, Style::Message, room, 2, scale) {
+                    l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+                    y += p(LINE);
+                }
+            }
+            y += p(10.);
             caption("Agent", "The profile that starts as a chat, with its model and effort.", &mut y, &mut l.parts);
             let agent = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile)).map_or_else(|| form.profile.clone(), |p| p.title.clone());
             l.parts.push((Part::Select(S::Agent, agent), Rect { x, y, width: room.min(p(260.)), height: control }));
@@ -1269,12 +1333,17 @@ impl TasksPage {
         }
         if form.new_workspace
             && let Some(profile) = section.and_then(|s| s.profiles.iter().find(|p| p.id == form.profile))
-            && let Some(wide) = widening(&profile.arguments)
+            && let Some(wide) = widening(profile)
+            && form.may != May::Full
         {
-            for said in lines_of(&format!("This profile's arguments let its agent do more without asking ({wide}): a run may too."), Style::Message, room, 2, scale) {
+            for said in lines_of(&format!("This profile lets its agent do more without asking ({wide}): its runs fail until it no longer does, or the task may do anything."), Style::Message, room, 2, scale) {
                 l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
                 y += p(LINE);
             }
+        }
+        for said in lines_of(SETTINGS_APPLY, Style::Message, room, 2, scale) {
+            l.parts.push((Part::Words(said, Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+            y += p(LINE);
         }
         y += p(14.);
         caption("Check First", "A command run in the project's folder before each scheduled run, for at most a minute. The run goes only where it ends with 0; Run Now skips it.", &mut y, &mut l.parts);
@@ -1732,15 +1801,28 @@ fn face(f: F) -> Style {
     if matches!(f, F::Check | F::Cron) { Style::Mono } else { Style::Quiet }
 }
 
+/// Said of a task whose runs work in a folder not in Git.
+const NOT_IN_GIT: &str = "This folder is not in Git: each run works on your only copy.";
+
+/// Whether a project's folder is known to be in no Git repository.
+fn plain_folder(section: Option<&Section>, root: &str) -> bool {
+    section.and_then(|s| s.projects.iter().find(|(r, ..)| r == root)).is_some_and(|(.., git)| !git)
+}
+
+/// What a mode leaves as it is, said beside what a task may do.
+const SETTINGS_APPLY: &str = "The agent's own settings and the repository's settings for it still apply: what they allow, it does without asking.";
+
 /// Where the words of the multi-line field go in its box.
 fn words_rect(r: Rect, scale: f64) -> Rect {
     Rect { x: r.x + px(10., scale), y: r.y + px(8., scale), width: r.width - px(20., scale), height: r.height - px(16., scale) }
 }
 
-/// Of a profile's arguments, those that widen what its agent may do.
-fn widening(arguments: &str) -> Option<String> {
-    let words = crate::settings::words(arguments)?;
-    let wide: Vec<&str> = words.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| crate::tasks::WIDE.contains(w)).collect();
+/// Of a profile's arguments and variables, those that widen what its
+/// agent may do, as its computer asks at each run.
+fn widening(profile: &Profile) -> Option<String> {
+    let words = crate::settings::words(&profile.arguments).unwrap_or_default();
+    let mut wide: Vec<&str> = words.iter().map(|w| w.split_once('=').map_or(w.as_str(), |(flag, _)| flag)).filter(|w| crate::tasks::WIDE.contains(w)).collect();
+    wide.extend(profile.environment.iter().map(String::as_str).filter(|name| crate::tasks::widening_variable(name)));
     (!wide.is_empty()).then(|| wide.join(" "))
 }
 
@@ -1805,6 +1887,7 @@ impl TasksPage {
                     // One a program made waits for a person's look.
                     let (second, tone) = match task.str("by").filter(|b| !b.is_empty() && !on) {
                         Some(by) => (waiting_words(by), ink(Ink::Blocked, theme)),
+                        None if task.flag("notInGit") => (format!("{next} · {} · In the folder itself", task.str("whenWords").unwrap_or_default()), c.tertiary),
                         None => (format!("{next} · {}", task.str("whenWords").unwrap_or_default()), c.tertiary),
                     };
                     p.text(Rect { x: tx, y: r.y + p.px(27.), width: room, height: p.px(18.) }, &fit(&second, Style::Message, room, scale), Style::Message, Align::Start, tone);
@@ -1851,6 +1934,9 @@ impl TasksPage {
                         _ => "",
                     };
                     first += how;
+                    if self.chosen_task().is_some_and(|(_, task)| task.flag("notInGit")) {
+                        first += " · In the folder itself";
+                    }
                     p.text(Rect { x: tx, y: r.y + p.px(3.), width: room, height: p.px(18.) }, &fit(&first, Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);
                     let why = run.str("why").filter(|w| !w.is_empty()).map(str::to_owned).unwrap_or_else(|| if opens { "Press to open its conversation.".into() } else { String::new() });
                     p.text(Rect { x: tx, y: r.y + p.px(22.), width: room, height: p.px(17.) }, &fit(&why, Style::Message, room, scale), Style::Message, Align::Start, c.tertiary);

@@ -444,10 +444,13 @@ pub enum End {
     Skipped,
     /// Its time came while the computer slept or was off.
     Missed,
+    /// The task switched itself off: its runs failed three times in a row,
+    /// or the workspaces they left wait for the person.
+    Paused,
 }
 
 impl End {
-    const ALL: [End; 8] = [End::Running, End::Asking, End::Done, End::Quiet, End::Failed, End::Stopped, End::Skipped, End::Missed];
+    const ALL: [End; 9] = [End::Running, End::Asking, End::Done, End::Quiet, End::Failed, End::Stopped, End::Skipped, End::Missed, End::Paused];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -459,6 +462,7 @@ impl End {
             End::Stopped => "stopped",
             End::Skipped => "skipped",
             End::Missed => "missed",
+            End::Paused => "paused",
         }
     }
 
@@ -476,6 +480,7 @@ impl End {
             End::Stopped => "Stopped",
             End::Skipped => "Skipped",
             End::Missed => "Missed",
+            End::Paused => "Paused",
         }
     }
 
