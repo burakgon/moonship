@@ -753,27 +753,26 @@ pub fn deleting(folder: &str) -> Vec<Action> {
 /// each for at most `most` and all for at most twice that: none that fails
 /// lets it go. Why not, in a person's words, with the end of what it said.
 pub fn before_deleting(root: &str, folder: &str, name: &str, most: std::time::Duration) -> Result<(), String> {
-    use std::io::Read;
+    use std::process::Stdio;
     use std::time::Instant;
     let started = Instant::now();
     for action in deleting(folder) {
         let mut run = super::setup::runner(&action.command, root, folder, name);
-        run.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        // What it says goes to a file of its own, never through a pipe: a
+        // program it leaves running holds a pipe open for as long as it
+        // runs, and one stream read to its end before the other stalls a
+        // command that fills the other first.
+        let said = said_file();
+        let (out, err) = match said.as_ref().map(|file| (file.try_clone(), file.try_clone())) {
+            Some((Ok(out), Ok(err))) => (Stdio::from(out), Stdio::from(err)),
+            _ => (Stdio::null(), Stdio::null()),
+        };
+        run.stdout(out).stderr(err);
         crate::sys::own_session(&mut run);
         let mut child = run.spawn().map_err(|e| format!("{} could not start, so nothing was deleted: {e}", action.name))?;
-        let mut said = Vec::new();
-        let out = child.stdout.take();
-        let err = child.stderr.take();
-        let reader = std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut out) = out {
-                let _ = out.read_to_end(&mut bytes);
-            }
-            if let Some(mut err) = err {
-                let _ = err.read_to_end(&mut bytes);
-            }
-            bytes
-        });
+        // The copies of the file the command held for it are closed: the
+        // child has its own.
+        drop(run);
         let until = Instant::now() + most;
         let status = loop {
             match child.try_wait() {
@@ -787,10 +786,8 @@ pub fn before_deleting(root: &str, folder: &str, name: &str, most: std::time::Du
                 }
             }
         };
-        if let Ok(bytes) = reader.join() {
-            said = bytes;
-        }
-        let end = last_line(&String::from_utf8_lossy(&said));
+        // Once it ended, what it left running is left alone.
+        let end = said.as_ref().map(end_of).unwrap_or_default();
         let end = if end.is_empty() { String::new() } else { format!(" It said: {end}") };
         match status {
             Some(status) if status.success() => {}
@@ -802,6 +799,38 @@ pub fn before_deleting(root: &str, folder: &str, name: &str, most: std::time::Du
         }
     }
     Ok(())
+}
+
+/// A file nobody else can open, for what an action says before a
+/// workspace is deleted: made in the store's own folder and taken away at
+/// once, it lives on only through its descriptors. None where it cannot be
+/// made; then what it says goes nowhere.
+fn said_file() -> Option<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let place = path()?;
+    let folder = place.parent()?;
+    let name = folder.join(format!(".actions-said-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_file(&name);
+    let file = std::fs::OpenOptions::new().read(true).append(true).create_new(true).mode(0o600).open(&name).ok()?;
+    std::fs::remove_file(&name).ok()?;
+    Some(file)
+}
+
+/// The last line of what was said into `file`, read from its end without
+/// moving where the rest of it is written; then the file is emptied, so
+/// that what a program left running says next holds no more than that.
+fn end_of(file: &std::fs::File) -> String {
+    use std::os::unix::fs::FileExt;
+    const TAIL: u64 = 8 << 10;
+    let length = file.metadata().map_or(0, |m| m.len());
+    let from = length.saturating_sub(TAIL);
+    let mut bytes = vec![0; usize::try_from(length - from).unwrap_or(0)];
+    let read = file.read_at(&mut bytes, from).unwrap_or(0);
+    bytes.truncate(read);
+    let _ = file.set_len(0);
+    last_line(&String::from_utf8_lossy(&bytes))
 }
 
 /// How a program ended, by its wait status: the code it exited with, or

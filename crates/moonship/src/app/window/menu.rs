@@ -131,6 +131,11 @@ impl Menu {
         self.offers.push(offer);
     }
 
+    /// One of several with a dim line under its title: what it runs.
+    pub(super) fn choose_with(&mut self, title: &str, detail: &str, holds: bool, offer: Offer) {
+        self.choose(format!("{title}{}{detail}", desktop::window::MENU_DETAIL), holds, offer);
+    }
+
     /// One the menu bar has too: with its shortcut.
     pub(super) fn command(&mut self, title: &'static str, offer: Offer, key: &'static str, held: usize) {
         self.items.push(MenuItem::Command(title, FIRST + self.offers.len() as isize, key, held));
