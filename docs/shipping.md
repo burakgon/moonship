@@ -53,9 +53,9 @@ each with `path`, `took` (`ours`, `theirs`, `deleted` or `edited`),
 `kind`, and `undo`: whether it can be put back without losing what
 someone wrote. `kept` is the stash a switch of branch left on this branch, with
 `stash` and `to`, or `null`. `recent` lists the newest commits of a branch
-with none of its own. `programs`, last, is there only while the
-repository's own Git settings run programs nobody allowed yet: the answer
-of `programs` below. A computer before 0.29 leaves all of these out.
+with none of its own. `programs`, last, is there only where the
+repository's own Git settings run programs: the answer of `programs`
+below, with `allowed` true where a person allowed them as they are. A computer before 0.29 leaves all of these out.
 
 ## Commit and push
 
@@ -192,6 +192,7 @@ with a folder of its own keeps its branch. No step goes into a submodule.
 ```sh
 moonship projects programs WORKSPACE
 moonship projects allow-programs WORKSPACE HASH
+moonship projects forget-programs WORKSPACE
 ```
 
 Every step refuses a repository whose own Git settings run programs that
@@ -207,8 +208,10 @@ that a pull changes it) and `was` (`null`, `""` where it is new since the
 last Allow, or the value it had then), and `gone`, the keys allowed then
 that are no longer set. `allow-programs` allows exactly the set of that
 `hash`, by a person in the Moonship window: a program in one of its
-Terminals is refused. Reads of the panel run meanwhile with each such
-setting turned off.
+Terminals is refused. `forget-programs` forgets every set allowed for the
+repository, so that each step refuses it again until a person allows it
+anew; it too is refused to a program in a Terminal. Reads of the panel
+run meanwhile with each such setting turned off.
 
 ## Open or view a pull request
 
