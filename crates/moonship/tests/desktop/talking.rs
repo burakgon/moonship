@@ -250,6 +250,9 @@ fn pressed(code: u16, held: usize, typed: [&str; 3]) -> [String; 2] {
 const COMMAND: usize = 1 << 20;
 const SHIFT: usize = 1 << 17;
 const OPTION: usize = 1 << 19;
+const CONTROL: usize = 1 << 18;
+/// ⌘ as the field takes it on this system: Ctrl on Linux.
+const PRIMARY: usize = if cfg!(target_os = "linux") { CONTROL } else { COMMAND };
 
 fn composer(app: &mut App) -> String {
     let scene = app.scene();
@@ -507,6 +510,28 @@ fn chat_of(host: &Client, terminal: &str) -> String {
     }
 }
 
+/// Where the program of `chat` keeps its draft: beside its journal.
+fn kept_by_chat(host: &Client, chat: &str) -> std::path::PathBuf {
+    let journal = format!("{chat}.jsonl");
+    let mut folders = vec![host.0.clone()];
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.file_name().is_some_and(|n| *n == *journal) {
+                return path.with_extension("").join("draft.json");
+            }
+        }
+    }
+    panic!("no {journal} in {}", host.0.display())
+}
+
+/// What the project's lists of drafts put aside hold, together.
+fn put_aside(host: &Client) -> String {
+    let lists = std::fs::read_dir(host.0.join("state/parked")).map(|d| d.filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect::<Vec<_>>());
+    lists.unwrap_or_default().concat()
+}
+
 /// A step back to 0.28 and on to this version again. 0.28 keeps the words
 /// alone, shows them, and takes them away once it sent them: they do not
 /// come back in the field, nor to phones. Words it wrote come up as it
@@ -547,19 +572,7 @@ fn a_draft_the_chat_would_not_keep_stays_in_the_field_over_a_phones_until_it_is_
     let chat = chat_of(&host, &id);
     // Where the program keeps the draft, beside its journal, stands a
     // folder: it cannot keep one.
-    let journal = format!("{chat}.jsonl");
-    let mut folders = vec![host.0.clone()];
-    let mut kept = None;
-    while let Some(folder) = folders.pop() {
-        for path in std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()) {
-            if path.is_dir() {
-                folders.push(path);
-            } else if path.file_name().is_some_and(|n| *n == *journal) {
-                kept = Some(path.with_extension("").join("draft.json"));
-            }
-        }
-    }
-    let kept = kept.unwrap_or_else(|| panic!("no {journal} in {}", host.0.display()));
+    let kept = kept_by_chat(&host, &chat);
     std::fs::create_dir_all(&kept).unwrap();
     let mut app = open(&host);
     app.ask("focus in");
@@ -578,6 +591,228 @@ fn a_draft_the_chat_would_not_keep_stays_in_the_field_over_a_phones_until_it_is_
         assert!(std::time::Instant::now() < deadline, "the field holds {:?}", composer(&mut app));
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// 0.28 changed the words beside a draft of this version, and a phone
+/// wrote one later: opened again, the newer, the phone's, stands in the
+/// field and what 0.28 left is put aside, as the field says. Where 0.28
+/// wrote after the phone, its words stand and the phone's are put aside.
+/// Neither is ever dropped.
+#[test]
+fn words_0_28_changed_beside_a_draft_and_a_phones_draft_stand_or_go_aside_by_when_each_was_written() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let chat = chat_of(&host, &id);
+    let words = host.0.join(format!("state/drafts/{chat}.txt"));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit first words");
+    phones_told(&host, &id, "first words");
+    drop(app);
+    assert!(host.0.join(format!("state/drafts/{chat}.json")).exists());
+    // A step back: 0.28 changes the words; then a phone writes.
+    std::fs::write(&words, "changed in 0.28").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let (_, answer) = phone(&host, &id, Some(("phone-1", "a phone's newer words")));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    let mut app = open(&host);
+    see(&mut app, "A newer draft came from another device; what stood here was put aside.");
+    assert_eq!(composer(&mut app), "a phone's newer words");
+    assert!(put_aside(&host).contains("changed in 0.28"), "{}", put_aside(&host));
+    phones_told(&host, &id, "a phone's newer words");
+    drop(app);
+    // The phone first, then 0.28.
+    let (_, answer) = phone(&host, &id, Some(("phone-2", "a phone's older words")));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    std::fs::write(&words, "written later in 0.28").unwrap();
+    let mut app = open(&host);
+    see(&mut app, "An older draft from another device was put aside; what stands here is newer.");
+    assert_eq!(composer(&mut app), "written later in 0.28");
+    assert!(put_aside(&host).contains("a phone's older words"), "{}", put_aside(&host));
+    phones_told(&host, &id, "written later in 0.28");
+}
+
+/// The words beside a draft were cut to nothing, by a loss of power after
+/// their rename or by 0.28 failing in the middle of its write: the draft
+/// comes up whole, and phones keep it.
+#[test]
+fn an_empty_file_of_words_beside_a_draft_takes_nothing_away() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let words = host.0.join(format!("state/drafts/{}.txt", chat_of(&host, &id)));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit a whole thought");
+    phones_told(&host, &id, "a whole thought");
+    drop(app);
+    std::fs::write(&words, "").unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    until(|| written(&app.scene()).as_deref() == Some("a whole thought"));
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    phones_told(&host, &id, "a whole thought");
+    assert_eq!(composer(&mut app), "a whole thought");
+}
+
+/// A field that holds a space alone keeps nothing: a phone's draft written
+/// while the window was closed comes up in it each time the chat opens,
+/// and phones keep it.
+#[test]
+fn a_field_of_a_space_alone_keeps_nothing_over_a_phones_later_draft() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    press(&mut app, 0x31, 0, [" "; 3]);
+    until(|| written(&app.scene()).as_deref() == Some(" "));
+    std::thread::sleep(std::time::Duration::from_millis(1000));
+    drop(app);
+    let (_, answer) = phone(&host, &id, Some(("phone-1", "check the logs")));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    for _ in 0..2 {
+        let mut app = open(&host);
+        see(&mut app, "\ntalk-composer ");
+        until(|| written(&app.scene()).as_deref() == Some("check the logs"));
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        phones_told(&host, &id, "check the logs");
+        drop(app);
+    }
+}
+
+/// A full disk: the draft's files cannot be written, though they can be
+/// taken away. The field says once that it could not keep the draft, and
+/// the last one kept comes up at the next open.
+#[test]
+fn a_draft_the_disk_cannot_take_leaves_the_last_one_kept_to_come_up_at_the_next_open() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let chat = chat_of(&host, &id);
+    // The chat's program keeps no draft (a folder stands where it would):
+    // what comes up is what this computer's disk kept.
+    std::fs::create_dir_all(kept_by_chat(&host, &chat)).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit kept before the disk filled");
+    see(&mut app, "This draft is kept on this computer only");
+    let drafts = host.0.join("state/drafts");
+    assert!(drafts.join(format!("{chat}.json")).exists() && drafts.join(format!("{chat}.txt")).exists());
+    // Each file is written beside it first: a folder there fails every
+    // write as a full disk does, and taking a file away still works.
+    let partial = drafts.join(format!("{chat}.partial"));
+    std::fs::create_dir(&partial).unwrap();
+    app.ask("commit , and more");
+    until(|| written(&app.scene()).as_deref() == Some("kept before the disk filled, and more"));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let scene = app.scene();
+    drop(app);
+    std::fs::remove_dir(&partial).unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    until(|| written(&app.scene()).as_deref() == Some("kept before the disk filled"));
+    assert!(scene.contains("This draft could not be kept on this computer's disk ("), "{scene}");
+}
+
+/// ⌘S, or taking up a draft put aside, while a waiting message is changed
+/// is refused: what stood in the field before is in no list, and comes
+/// back once the message is put back.
+#[test]
+fn putting_aside_or_taking_up_while_a_waiting_message_is_changed_is_refused_and_the_words_before_it_stay() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    app.ask("commit an older idea");
+    press(&mut app, 0x01, COMMAND, ["s", "s", "S"]);
+    until(|| written(&app.scene()).as_deref() == Some(""));
+    app.ask("commit Then the changelog");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    see(&mut app, "\ntalk-dock queued-");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""state":"waiting""#));
+    app.ask("commit notes for later");
+    let scene = app.scene();
+    let queued = scene.lines().find(|l| l.starts_with("talk-dock queued-")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    app.click(&format!("talk-dock {queued}"));
+    until(|| written(&app.scene()).as_deref() == Some("Then the changelog"));
+    press(&mut app, 0x01, COMMAND, ["s", "s", "S"]);
+    see(&mut app, " Send or put back the one being changed first.");
+    assert_eq!(composer(&mut app), "Then the changelog");
+    assert!(!put_aside(&host).contains("Then the changelog"), "{}", put_aside(&host));
+    // Nor is the one put aside taken up in its place.
+    app.click("talk-dock parked");
+    see(&mut app, "\nwrite-draft-0 ");
+    app.click("write-draft-0");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(composer(&mut app), "Then the changelog");
+    assert!(put_aside(&host).contains("an older idea") && !put_aside(&host).contains("notes for later"), "{}", put_aside(&host));
+    // Esc puts the list away, then the message back: the words before it
+    // are in the field again.
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\nwrite-drafts "));
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| written(&app.scene()).as_deref() == Some("notes for later"));
+}
+
+/// Puts two drafts aside with ⌘S, and shows the list.
+fn two_put_aside(app: &mut App) {
+    for words in ["first idea", "second idea"] {
+        app.ask(&format!("commit {words}"));
+        press(app, 0x01, COMMAND, ["s", "s", "S"]);
+        until(|| written(&app.scene()).as_deref() == Some(""));
+    }
+    press(app, 0x01, COMMAND, ["s", "s", "S"]);
+    see(app, "\nwrite-drafts 2 ");
+}
+
+/// With the drafts put aside shown, the keys that let one go change the
+/// field while it holds words, as everywhere: the word goes, the drafts
+/// stay.
+#[test]
+fn the_keys_that_let_a_draft_go_change_the_field_while_it_holds_words() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    two_put_aside(&mut app);
+    app.ask("commit helo");
+    until(|| written(&app.scene()).as_deref() == Some("helo"));
+    press(&mut app, 0x33, PRIMARY, ["\u{7f}"; 3]);
+    until(|| written(&app.scene()).as_deref() == Some(""));
+    let scene = app.scene();
+    assert!(scene.contains("\nwrite-drafts 2 ") && !scene.contains("Let go"), "{scene}");
+    assert!(put_aside(&host).contains("first idea") && put_aside(&host).contains("second idea"), "{}", put_aside(&host));
+}
+
+/// A draft let go from the list shows Undo in its place until the list
+/// closes, and Undo keeps it; once the list closes, one let go is gone.
+#[test]
+fn a_draft_let_go_from_the_list_can_be_undone_until_the_list_closes() {
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    two_put_aside(&mut app);
+    press(&mut app, 0x33, PRIMARY, ["\u{7f}"; 3]);
+    see(&mut app, "\nwrite-draft-undo-0 ");
+    assert!(app.scene().contains(" Let go · Undo"), "{}", app.scene());
+    assert!(put_aside(&host).contains("second idea"), "{}", put_aside(&host));
+    app.click("write-draft-undo-0");
+    until(|| !app.scene().contains("write-draft-undo-0"));
+    // Let go again, and the list closed: it is gone.
+    press(&mut app, 0x33, PRIMARY, ["\u{7f}"; 3]);
+    see(&mut app, "\nwrite-draft-undo-0 ");
+    press(&mut app, 0x35, 0, ["\u{1b}"; 3]);
+    until(|| !app.scene().contains("\nwrite-drafts "));
+    until(|| !put_aside(&host).contains("second idea"));
+    assert!(put_aside(&host).contains("first idea"), "{}", put_aside(&host));
+    until(|| app.scene().lines().any(|l| l.starts_with("talk-dock parked ") && l.ends_with(" 1")));
 }
 
 #[test]

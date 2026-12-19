@@ -1,7 +1,7 @@
 //! The drafts put aside in a project (⌘S), as a panel over the field: the
 //! newest first, each with when it was put aside and what goes with it;
 //! a press or Return takes one up in the field, × or ⌘⌫ lets it go (Ctrl+
-//! Backspace on Linux).
+//! Backspace on Linux), with Undo in its place until the list closes.
 
 use super::chips::{Parked, parked_changes};
 use super::panel::{Do, Panel, Reply};
@@ -40,7 +40,15 @@ const FORWARD_DELETE: u16 = 0x75;
 enum Spot {
     Row(usize),
     Remove(usize),
+    Undo(usize),
     Close,
+}
+
+/// Whether a key is one that lets the chosen draft go: ⌘⌫ or ⌘⌦, Ctrl
+/// for ⌘ on Linux.
+pub fn lets_go(key: &Key) -> bool {
+    let primary = key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
+    primary && !key.composing && matches!(key.code, BACKSPACE | FORWARD_DELETE)
 }
 
 pub struct Drafts {
@@ -58,11 +66,14 @@ pub struct Drafts {
     rows_shown: usize,
     hits: Vec<(Spot, Rect)>,
     pressed: Option<Spot>,
+    /// Those let go, each with Undo in its place: they leave the list on
+    /// the disk once it closes, and stay there where the window ends.
+    going: Vec<J>,
 }
 
 impl Drafts {
     pub fn new(computer: &str, project: &str) -> Drafts {
-        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None };
+        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None, going: vec![] };
         drafts.read();
         drafts
     }
@@ -92,20 +103,34 @@ impl Drafts {
         Reply::taken().and(Do::Then(Box::new(move |talk| talk.take_parked(at)))).and(Do::Close)
     }
 
+    /// Whether row `n` was let go.
+    fn going(&self, n: usize) -> bool {
+        self.drafts.get(n).is_some_and(|d| self.going.iter().any(|g| g.text() == d.text()))
+    }
+
+    /// Lets the draft of row `n` go: Undo stands in its place until the
+    /// list closes.
     fn remove(&mut self, n: usize) -> Reply {
         let Some(at) = self.kept_at(n) else { return Reply::taken() };
-        let mut parked = Parked::of(&self.computer, &self.project);
         // Only the one shown: the list may have changed in another window.
-        if parked.drafts.get(at).map(|d| d.num("parked")) != self.drafts.get(n).map(|d| d.num("parked")) {
+        let parked = Parked::of(&self.computer, &self.project);
+        if parked.drafts.get(at).map(J::text) != self.drafts.get(n).map(J::text) {
             self.seen = u64::MAX;
             self.read();
             return Reply::taken();
         }
-        let left = parked.take(at).is_some();
-        self.read();
-        let count = self.drafts.len();
-        let reply = Reply::taken().and(Do::Then(Box::new(move |talk| talk.composer.parked = count)));
-        if left { reply } else { reply.and(Do::Then(Box::new(|talk| talk.composer.warning = Some("It could not be let go.".into())))) }
+        if let Some(draft) = self.drafts.get(n).filter(|_| !self.going(n)) {
+            self.going.push(draft.clone());
+        }
+        Reply::taken()
+    }
+
+    fn undo(&mut self, n: usize) -> Reply {
+        if let Some(draft) = self.drafts.get(n) {
+            let text = draft.text();
+            self.going.retain(|g| g.text() != text);
+        }
+        Reply::taken()
     }
 
     fn rows_room(&self, room: f64) -> usize {
@@ -189,6 +214,21 @@ impl Panel for Drafts {
             if n == self.chosen || lit {
                 p.fill(row, 7., if n == self.chosen { c.focus_on_card() } else { tint(c.label, 0x0c) });
             }
+            // One let go: Undo in its place.
+            if self.going(n) {
+                let gone = "Let go";
+                let gw = px(text::wide(Style::Quiet, gone));
+                p.text(Rect { x: row.x + px(10.), width: gw + 2, ..row }, gone, Style::Quiet, Align::Start, c.secondary);
+                let uw = px(text::wide(Style::Quiet, "Undo") + 16.);
+                let undo = Rect { x: row.x + row.width - px(6.) - uw, y: row.y + (row.height - px(24.)) / 2, width: uw, height: px(24.) };
+                if over(undo) {
+                    p.fill(undo, 7., tint(c.label, 0x16));
+                }
+                p.text(Rect { x: undo.x + px(8.), width: uw - px(8.), ..undo }, "Undo", Style::Quiet, Align::Start, c.label);
+                self.hits.push((Spot::Undo(n), undo));
+                self.hits.push((Spot::Row(n), row));
+                continue;
+            }
             let remove = Rect { x: row.x + row.width - px(30.), y: row.y + (row.height - px(24.)) / 2, width: px(24.), height: px(24.) };
             if lit || n == self.chosen {
                 if over(remove) {
@@ -236,8 +276,10 @@ impl Panel for Drafts {
             MouseKind::Up if m.button == 0 => {
                 let pressed = self.pressed.take();
                 match spot.filter(|s| Some(*s) == pressed) {
+                    Some(Spot::Row(n)) if self.going(n) => Reply::taken(),
                     Some(Spot::Row(n)) => self.take(n),
                     Some(Spot::Remove(n)) => self.remove(n),
+                    Some(Spot::Undo(n)) => self.undo(n),
                     Some(Spot::Close) => Reply::taken().and(Do::Close),
                     None => Reply::taken(),
                 }
@@ -264,11 +306,13 @@ impl Panel for Drafts {
                 self.keep_chosen_in_sight();
                 Reply::taken()
             }
+            RETURN | ENTER if plain && self.going(self.chosen) => self.undo(self.chosen),
             RETURN | ENTER if plain && !self.drafts.is_empty() => self.take(self.chosen),
             // ⌘⌫ or ⌘⌦ lets the chosen one go, Ctrl+Backspace or Ctrl+Delete
-            // on Linux: never a key alone, which a person who meant the
-            // field would press, as nothing brings a draft back.
-            BACKSPACE | FORWARD_DELETE if primary && !self.drafts.is_empty() => {
+            // on Linux, while the field is empty (else the field has them):
+            // never a key alone, which a person who meant the field would
+            // press. Undo stands in its place until the list closes.
+            BACKSPACE | FORWARD_DELETE if primary && !self.drafts.is_empty() && !self.going(self.chosen) => {
                 let n = self.chosen;
                 self.remove(n)
             }
@@ -289,11 +333,25 @@ impl Panel for Drafts {
             let (name, n) = match spot {
                 Spot::Row(n) => ("write-draft", Some(*n)),
                 Spot::Remove(n) => ("write-draft-remove", Some(*n)),
+                Spot::Undo(n) => ("write-draft-undo", Some(*n)),
                 Spot::Close => ("write-drafts-close", None),
             };
-            let words = n.and_then(|n| self.drafts.get(n)).map_or(String::new(), Parked::title);
+            let words = match n {
+                Some(n) if self.going(n) => "Let go · Undo".to_owned(),
+                n => n.and_then(|n| self.drafts.get(n)).map_or(String::new(), Parked::title),
+            };
             let n = n.map_or(String::new(), |n| format!("-{n}"));
             let _ = writeln!(out, "{name}{n} {} {} {} {} {words}", b.x, b.y, b.width, b.height);
+        }
+    }
+}
+
+/// The list closes: those let go leave it on the disk, in one write. A
+/// window that ends first keeps them.
+impl Drop for Drafts {
+    fn drop(&mut self) {
+        if !self.going.is_empty() {
+            Parked::of(&self.computer, &self.project).let_go(&self.going);
         }
     }
 }
