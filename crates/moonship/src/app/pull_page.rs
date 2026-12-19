@@ -257,7 +257,7 @@ fn now() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs())
 }
 
-/// A computer's answer to `pull`.
+/// A computer's answer to `pull-page`.
 struct Seen {
     /// The pull request, if there is one.
     page: Option<Page>,
@@ -403,7 +403,7 @@ impl PullPage {
         // Of none yet, the one of its branch.
         let number = (self.number > 0).then(|| self.number.to_string());
         if self.work(view, move |connection, id| {
-            let mut args = vec!["pull", id];
+            let mut args = vec!["pull-page", id];
             args.extend(number.as_deref());
             Done::Read(request(connection, &args).map_err(failed).and_then(|body| parse_read(&body).ok_or_else(|| UPDATE.into())))
         }) {

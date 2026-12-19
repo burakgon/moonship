@@ -18,7 +18,7 @@ const NOTE: usize = 64 << 10;
 
 /// The commands of this file, as `projects` names them.
 pub(crate) fn ours(command: &str) -> bool {
-    matches!(command, "pull" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "write" | "write-stop")
+    matches!(command, "pull-page" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "write" | "write-stop")
 }
 
 /// The host of a workspace's branch, and the branch there.
@@ -72,7 +72,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let note = note.ok_or("Moonship has not seen a pull request of this workspace yet. Open its page first.")?;
             Ok(format!(r#"{{"version":1,"watch":{}}}"#, note.watch))
         }
-        ("pull", [] | [_]) => {
+        ("pull-page", [] | [_]) => {
             let number = match rest {
                 [number] => Some(number.parse::<u64>().map_err(|_| "Name a pull request by its number.")?),
                 _ => None,

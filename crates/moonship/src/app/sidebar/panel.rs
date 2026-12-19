@@ -201,8 +201,16 @@ impl Bar {
             }
             Some(Pill::Files(1)) => vec![("1 file".into(), None)],
             Some(Pill::Files(count)) => vec![(format!("{count} files"), None)],
+            Some(Pill::Held(1, _)) => vec![("1 conflict".into(), Some(4))],
+            Some(Pill::Held(0, doing)) => vec![(doing.into(), Some(2))],
+            Some(Pill::Held(count, _)) => vec![(format!("{count} conflicts"), Some(4))],
             None => vec![],
         }
+    }
+
+    /// A branch with files in conflict has a red mark before what it says.
+    fn pill_mark(&self) -> bool {
+        matches!(self.pill.filter(|_| self.panel().is_none()), Some(Pill::Held(1.., _)))
     }
 
     /// How wide the panel's button is, with what it says beside its icon.
@@ -212,7 +220,8 @@ impl Bar {
             return self.px(size::TAB);
         }
         let texts: i32 = parts.iter().map(|(text, _)| self.pill_text(text) + self.px(PILL_GAP)).sum();
-        self.px(10. + 16. + 10.) + texts
+        let mark = if self.pill_mark() { self.px(14. + 5.) } else { 0 };
+        self.px(10. + 16. + 10.) + texts + mark
     }
 
     fn pill_text(&self, text: &str) -> i32 {
@@ -227,6 +236,10 @@ impl Bar {
             p.fill(r, 8., c.hover);
         }
         let mut x = r.x + p.px(10.);
+        if self.pill_mark() {
+            p.sized(Rect { x, width: p.px(14.), ..r }, Icon::Warn, 14., c.status[4]);
+            x += p.px(14. + 5.);
+        }
         for (text, ink) in self.pill_parts() {
             let width = self.pill_text(&text);
             p.text(Rect { x, width, ..r }, &text, Style::Pill, Align::Start, ink.map_or(c.secondary, |ink| c.status[ink]));
