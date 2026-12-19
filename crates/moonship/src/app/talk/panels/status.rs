@@ -18,6 +18,9 @@ pub struct Status {
     /// hundredths, as the window knows them.
     profile: Option<String>,
     left: Option<f32>,
+    /// The same in the words every place says it in: `19% left · resets
+    /// 18:44` (0.30).
+    said: String,
     /// The other panels the chat has.
     others: Vec<(&'static str, &'static str)>,
 }
@@ -26,8 +29,12 @@ impl Status {
     pub fn new(agent: &str, talk: &Talk) -> Status {
         let held = talk.held_by.as_ref();
         let facts = talk.facts();
-        let others = super::ALL.iter().copied().filter(|of| *of != super::STATUS && super::offered(&facts, of)).map(|of| (of, super::line::name(of))).collect();
-        Status { agent: agent.to_owned(), told: None, state: talk.conv.state.clone(), profile: held.map(|h| h.account.clone()).filter(|a| !a.is_empty()), left: held.and_then(|h| h.left).map(|(n, _)| n), others }
+        // What the line over the field does not show now: Sub-agents and
+        // To-dos while nothing of them goes on; never a panel the line
+        // offers an inch away (0.30).
+        let on_line = |of: &str| super::line::ON_LINE.contains(&of) || (of == super::AGENTS && !talk.reading.works.is_empty()) || (of == super::TODOS && talk.reading.plan.is_some());
+        let others = super::ALL.iter().copied().filter(|of| *of != super::STATUS && !on_line(of) && super::offered(&facts, of)).map(|of| (of, super::line::name(of))).collect();
+        Status { agent: agent.to_owned(), told: None, state: talk.conv.state.clone(), profile: held.map(|h| h.account.clone()).filter(|a| !a.is_empty()), left: held.and_then(|h| h.left).map(|(n, _)| n), said: held.map(|h| h.said.clone()).unwrap_or_default(), others }
     }
 
     fn option(&self, id: &str) -> Option<String> {
@@ -121,7 +128,8 @@ impl Kind for Status {
             }
         }
         if let Some(left) = self.left {
-            lines.push(Line::Row(Row { title: "Plan left".into(), value: format!("{left:.0}%"), dot: Some(if left < 20. { Tone::Warn } else { Tone::Quiet }), ..Row::default() }));
+            let value = if self.said.is_empty() { format!("{left:.0}% left") } else { self.said.clone() };
+            lines.push(Line::Row(Row { title: "Plan".into(), value, dot: Some(if left < 20. { Tone::Warn } else { Tone::Quiet }), ..Row::default() }));
         }
         if !self.others.is_empty() {
             let buttons = self.others.iter().map(|(of, words)| button(*words, format!("panel:{of}"))).collect();
