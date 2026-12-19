@@ -343,7 +343,7 @@ moonship projects remove FOLDER
   answers its ID. `upload-part` adds its next part in base64, at most 600 KB
   at a time from where it got to, and answers `got BYTES` or, at the end,
   `done PATH`. A window of another computer sends a file so before it writes
-  the path there. Only a person sends one, never a program in a Terminal,
+  the path there. Only a person sends one, never anything in a Terminal,
   checked as a change of settings is.
   `list` says `"uploads":true` where the computer takes them.
 - `conversations` lists the conversations of the agents on that computer,

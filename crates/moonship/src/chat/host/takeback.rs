@@ -145,7 +145,7 @@ impl Host {
             return error("A moment: the files are being taken back.");
         }
         if who.inside {
-            return error("Only a person takes a conversation back, in a window or on a phone.");
+            return error("Moonship cannot tell a person from a program inside a Terminal, so nothing there can take a conversation back. Take it back in a window or on a phone.");
         }
         let result = if what == "rewind" { self.rewind(fd, &key, value) } else { self.undo(fd, &key) };
         match result {

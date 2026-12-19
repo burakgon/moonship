@@ -932,7 +932,7 @@ fn in_terminal() -> bool {
 
 /// Answers, a change of form: a person's, never a program's in a Terminal.
 fn person() -> Result<(), String> {
-    if in_terminal() { Err("Only a person answers this, in a window or on a phone.".into()) } else { Ok(()) }
+    if in_terminal() { Err("Moonship cannot tell a person from a program inside a Terminal, so nothing there can answer this. Answer in a window or on a phone.".into()) } else { Ok(()) }
 }
 
 /// `moonship chat connect ID`: the chat's lines on standard input and output,

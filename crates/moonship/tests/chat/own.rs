@@ -656,7 +656,7 @@ fn what_codex_runs_knows_the_terminal_that_shows_its_conversation_whoever_starte
     let asking = play(&ms, CARD);
     Client::hello(&ms, &asking, r#"{"hello":1,"app":"t","last":0}"#).0.until(|l| l.contains(r#""asks":["i4"]"#));
     let said = runs(&mut other, &format!("env -u MOONSHIP_TERMINAL moonship chat answer {asking} i4 allow"));
-    assert!(said.contains("Only a person answers this, in a window or on a phone."), "{said}");
+    assert!(said.contains("so nothing there can answer this. Answer in a window or on a phone."), "{said}");
     // The same conversation in Codex's own program, one more client of that
     // server; and in none, once that is closed.
     let session = thread(&ms);
