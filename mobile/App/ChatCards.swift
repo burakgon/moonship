@@ -597,6 +597,9 @@ struct ChatQuestionCard: View {
     let feed: ChatFeed
     let room: CGFloat
     let typing: Bool
+    /// The agent asks it now; else it is in sight a moment after it went,
+    /// and takes no answer (0.31).
+    var live = true
     @Environment(\.theme) private var theme
     @State private var ready = false
     @State private var chrome: CGFloat = 160
@@ -606,6 +609,7 @@ struct ChatQuestionCard: View {
     @State private var own: [String: String] = [:]
     @State private var rows = ScrollPosition(edge: .top)
     @State private var sending = false
+    @State private var taken = false
     @FocusState private var writing: Bool
 
     private var questions: [ChatValue] { item["questions"]?.array ?? [] }
@@ -635,6 +639,11 @@ struct ChatQuestionCard: View {
             rows.scrollTo(edge: .top)
             return
         }
+        guard live else {
+            feed.refused[item.id] = String(
+                localized: "The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.")
+            return
+        }
         sending = true
         feed.refused[item.id] = nil
         var answers = [String: [String]]()
@@ -648,13 +657,40 @@ struct ChatQuestionCard: View {
             defer { sending = false }
             do {
                 try await feed.session.request(["do": "answer", "ask": item.id, "answers": answers])
+                // Answered: nothing of it is carried nor kept.
+                feed.questions.answered(print: QuestionBook.print(item))
             } catch ChatFailure.refused(let words) {
                 feed.refuse(item.id, words)
             } catch {}
         }
     }
 
+    /// What was chosen and written for it, kept with the conversation.
+    private var kept: QuestionDraft { QuestionDraft(index: index, chosen: chosen, own: own) }
+
+    /// Its kept draft taken up once the book follows this card: before
+    /// that, nothing here is written over it.
+    private func takeUp(_ draft: QuestionDraft) {
+        guard feed.questions.ask == item.id else { return }
+        taken = true
+        guard draft != kept else { return }
+        index = min(max(draft.index, 0), max(questions.count - 1, 0))
+        chosen = draft.chosen
+        own = draft.own
+    }
+
     var body: some View {
+        card
+            .onAppear { takeUp(feed.questions.draft) }
+            .onChange(of: kept) { _, now in
+                if taken, feed.questions.ask == item.id, feed.questions.draft != now { feed.questions.draft = now }
+            }
+            // Taken up again by its question, from another id or a restart.
+            .onChange(of: feed.questions.draft) { _, draft in takeUp(draft) }
+            .onChange(of: feed.questions.ask) { _, _ in takeUp(feed.questions.draft) }
+    }
+
+    @ViewBuilder private var card: some View {
         let question = questions.indices.contains(index) ? questions[index] : ChatValue.object([:])
         let id = question["id"]?.string ?? ""
         let many = question["many"]?.bool ?? false

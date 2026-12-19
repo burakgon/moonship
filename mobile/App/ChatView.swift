@@ -21,6 +21,12 @@ struct ChatView: View {
     @State private var above: CGFloat = 0
     @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
+    /// The agent's question asked now, a choose card that is open.
+    private var askedQuestion: ChatItem? {
+        feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
+            .first { $0["of"]?.string == "choose" }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ChatList(host: host, terminal: terminal, feed: feed, control: list) { composing = false }
@@ -66,12 +72,16 @@ struct ChatView: View {
             }
             // The oldest open card: an approval over the composer, a question in its
             // place. The feed keeps 120 points while the card has what it needs.
-            let ask = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
+            let asked = feed.state?.asks.lazy.compactMap { id in feed.items.first { $0.id == id && $0.state == "open" } }
                 .first
+            // A question no longer told stays in sight a moment (0.31).
+            let ask = asked ?? feed.lingering
             if let ask, ask["of"]?.string == "choose" {
-                ChatQuestionCard(item: ask, feed: feed, room: feedHeight + cardHeight - 120, typing: typing)
-                    .frame(maxWidth: measure).id(ask.id).modifier(Measured(height: $cardHeight))
-                    .layoutPriority(1)
+                ChatQuestionCard(
+                    item: ask, feed: feed, room: feedHeight + cardHeight - 120, typing: typing, live: asked != nil
+                )
+                .frame(maxWidth: measure).id(ask.id).modifier(Measured(height: $cardHeight))
+                .layoutPriority(1)
             } else {
                 if let ask {
                     ChatApprovalCard(item: ask, feed: feed, room: feedHeight + cardHeight, typing: typing)
@@ -91,6 +101,10 @@ struct ChatView: View {
             }
         }
         .background(Color(rgb: theme.background))
+        .onChange(of: feed.hello?.chat ?? "", initial: true) { _, chat in feed.takeUpQuestions(chat: chat) }
+        .onChange(of: askedQuestion, initial: true) { was, now in
+            if let now { feed.asking(now) } else if let was { feed.notAsking(was) }
+        }
         .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
         .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
         .modifier(ChatRewindQuestion(feed: feed, host: host))

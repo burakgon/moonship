@@ -243,6 +243,13 @@ struct ChatComposer: View {
                 }
                 .padding(.horizontal, 12)
             }
+            if feed.fieldNote == QuestionBook.moved {
+                // Words of a question that went, put in the field (0.31).
+                Text("The question went before it was answered: what you wrote for it is in the field.")
+                    .font(.footnote).foregroundStyle(Ink.waitingText).padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("chat-field-note")
+            }
             if let words = feed.problemWithSend {
                 Text(verbatim: ChatWords.local(words)).font(.footnote).foregroundStyle(Ink.failed).padding(
                     .horizontal, 18
@@ -654,6 +661,8 @@ struct ChatComposer: View {
     }
 
     private func send(after asked: Bool) {
+        // Sent: the field's note of a question's words goes with them.
+        feed.fieldNote = nil
         let after = asked || trusting
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let files = attached

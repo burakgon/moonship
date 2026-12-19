@@ -1869,3 +1869,5 @@
 "Why can't I connect?" = "Neden bağlanamıyorum?";
 "Still reading from GitHub…" = "Hâlâ GitHub’dan okunuyor…";
 "Still working on the computer…" = "Bilgisayarda hâlâ çalışılıyor…";
+"The question went before it was answered: what you wrote for it is in the field." = "Soru yanıtlanmadan gitti: onun için yazdıklarınız alanda.";
+"The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays." = "Ajan şu an bunu sormuyor. Yeniden sorunca yanıtlayın; seçtikleriniz ve yazdıklarınız kalır.";
