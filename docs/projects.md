@@ -443,7 +443,8 @@ moonship projects remove FOLDER
   `"talking":true` where an agent's program has one open), for the
   projects whose rule says so, and nothing else. A workspace counts as
   merged only by commits of its own, after where Moonship noted its branch
-  began: one made before 0.29 never does.
+  began: one made before 0.29 never does. One a chat made at a turn of
+  before began at the commit that turn stood on.
 - `locate` looks for a moved project's folder around where it was, in the
   folder for projects and in the home folder: only one with the same first
   commit and the same origin (without an origin, the same branch tips, or
