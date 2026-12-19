@@ -1,5 +1,6 @@
 import MoonshipBridge
 import SwiftUI
+import UIKit
 
 extension Computer {
     /// What the list is made from: this computer's workspaces, Terminals and
@@ -223,9 +224,13 @@ struct ListMark: View {
         Group {
             if branch {
                 Image(systemName: "arrow.triangle.branch").font(.system(size: size * 0.8))
-            } else if let program {
+            } else if let program, UIImage(named: "agent-" + (program == "agy" ? "antigravity" : program)) != nil {
                 Image("agent-" + (program == "agy" ? "antigravity" : program)).renderingMode(.template).resizable()
                     .scaledToFit()
+            } else if let program, let first = program.first {
+                // An agent the app has no mark of: its first letter.
+                Text(verbatim: String(first).uppercased())
+                    .font(.system(size: size * 0.8, weight: .semibold, design: .rounded))
             } else {
                 Image(systemName: "sparkle").font(.system(size: size * 0.75))
             }
@@ -277,6 +282,13 @@ struct WorkspaceList: View {
     /// its folder there.
     @AppStorage("folded-projects") private var foldedLines = ""
     @State private var seen = false
+    /// What the list shows, kept; Done rows hidden or shown at each project's foot.
+    @AppStorage("list-filter") private var filterWord = ListShows.all.rawValue
+    @AppStorage("list-hide-done") private var hideDone = false
+    /// The Done and Snoozed lines opened on this phone.
+    @State private var openedAway: Set<String> = []
+    @State private var marking = ListMarking()
+    private var filter: ListShows { ListShows(rawValue: filterWord) ?? .all }
     /// Ages go on once a minute while the list is seen.
     @State private var minute = Date.now
     @State private var width: CGFloat = 0
@@ -310,7 +322,8 @@ struct WorkspaceList: View {
                     let name = fleet.computerName(host)
                     let page = ListPage(
                         host.listing.entries(now: host.clock()), folded: folded[host.id] ?? [], search: search,
-                        computer: name, found: { found(host, $0, search) })
+                        computer: name, found: { found(host, $0, search) }, put: { host.putAway($0) },
+                        opened: openedAway, filter: host.keepsList ? filter : .all, hideDone: hideDone)
                     let talks = conversations(on: host, search)
                     if !page.rows.isEmpty || !talks.isEmpty || search.isEmpty || search.score(name) != nil {
                         heading(host, name: name)
@@ -384,7 +397,14 @@ struct WorkspaceList: View {
             }
         }
 
-        .safeAreaInset(edge: .bottom) { searchBar }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 0) {
+                ListSaid(marking: marking)
+                if filter != .all, fleet.computers.contains(where: \.keepsList) { filterLine }
+                searchBar
+            }
+            .animation(.snappy, value: marking.said?.id)
+        }
         .tint(.primary)
         .onChange(of: fleet.searchRequested) { searching = true }
         // The conversations of each computer are read when the search is
@@ -501,8 +521,37 @@ struct WorkspaceList: View {
         .background(theme.backdrop)
     }
 
+    /// The filter's name while it holds, with the way back to All.
+    private var filterLine: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal.decrease.circle.fill").foregroundStyle(Ink.working)
+            Text(filter.title).font(.subheadline.weight(.semibold))
+            Spacer()
+            Button("Show All") { filterWord = ListShows.all.rawValue }.font(.subheadline)
+                .accessibilityIdentifier("list-filter-all")
+        }
+        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 36)
+    }
+
+    /// What the list shows: All, Needs You, Working, Archived, and Hide Done.
+    private var filterMenu: some View {
+        Menu {
+            Picker("Show", selection: $filterWord) {
+                ForEach(ListShows.allCases) { choice in Text(choice.title).tag(choice.rawValue) }
+            }
+            Toggle("Hide Done", isOn: $hideDone)
+        } label: {
+            Image(systemName: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                .font(.system(size: 17)).foregroundStyle(.primary).frame(width: 36, height: 34).contentShape(.rect)
+        }
+        .accessibilityLabel(Text("Filter"))
+        .accessibilityValue(Text(filter.title))
+        .accessibilityIdentifier("list-filter")
+    }
+
     /// Computers and Settings; beside the work, putting the list away too.
     @ViewBuilder private var listButtons: some View {
+        if fleet.computers.contains(where: \.keepsList) { filterMenu }
         Button("Computers", systemImage: "macbook.and.iphone") { fleet.panel = .connections }
             .tint(.primary)
             .accessibilityIdentifier("list-computers")
@@ -529,8 +578,10 @@ struct WorkspaceList: View {
             // The name first: the rings and the buttons have their own size.
             title(host, name: name).layoutPriority(1)
             HeadingRings(host: host, name: name)
+            if host.online { ListBell(host: host) }
             if buttons {
                 HStack(spacing: 0) {
+                    if fleet.computers.contains(where: \.keepsList) { filterMenu }
                     headButton("Computers", "macbook.and.iphone", "list-computers") { fleet.panel = .connections }
                     headButton("Settings", "slider.horizontal.3", "list-settings") { fleet.panel = .settings }
                     if beside {
@@ -590,7 +641,40 @@ struct WorkspaceList: View {
         case .task: task(entry, row, of: page, on: host)
         case .agent(let n): agent(entry.agents[n], row, of: page, on: host)
         case .helper(let n): helper(entry.helpers[n], row, of: page, on: host)
+        case .away(let kind, let count): awayLine(kind, count, row: row)
         }
+    }
+
+    /// A project's Done or Snoozed rows, folded into one line with a count.
+    private func awayLine(_ kind: PutAway, _ count: Int, row: ListRow) -> some View {
+        let open = openedAway.contains(row.id)
+        return Button {
+            withAnimation(.snappy) {
+                if open { openedAway.remove(row.id) } else { openedAway.insert(row.id) }
+            }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: kind == .done ? "checkmark.circle" : "moon.zzz")
+                    .font(.system(size: 14 * size.signs)).frame(width: size.column)
+                Text(kind == .done ? "Done" : "Snoozed").font(.system(size: size.line, weight: .medium))
+                Text(verbatim: "\(count)").font(.system(size: size.line)).monospacedDigit()
+                Image(systemName: "chevron.right").font(.system(size: 11 * size.signs, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Ink.secondary)
+            .padding(.horizontal, size.inside).frame(minHeight: size.short).contentShape(.rect)
+        }
+        .buttonStyle(.plain).padding(.horizontal, size.outside)
+        .accessibilityValue(open ? Text("Open") : Text("Folded"))
+        .accessibilityIdentifier(kind == .done ? "list-done-line" : "list-snoozed-line")
+    }
+
+    /// The row the computer marks for a task's workspace or an agent of a
+    /// project's own folder.
+    private func marked(_ entry: ListEntry, agent: TerminalID? = nil) -> MarkedRow? {
+        if let agent { return entry.own ? .terminal(agent) : nil }
+        return entry.own ? nil : entry.row.workspace.map { .workspace($0.id.word) }
     }
 
     /// Whether a row is of what the work beside the list shows: an agent's
@@ -815,9 +899,14 @@ struct WorkspaceList: View {
         .accessibilityIdentifier("workspace-row-" + entry.name)
         .accessibilityActions { menu(entry, host) }
         .contextMenu { menu(entry, host) }
+        .opacity(row.away == nil ? 1 : 0.7)
+        .modifier(SwipeMarks(host: host, row: entry.start == nil ? marked(entry) : nil, marking: marking))
     }
 
     @ViewBuilder private func menu(_ entry: ListEntry, _ host: Computer) -> some View {
+        if entry.start == nil, host.online, let row = marked(entry) {
+            RowMarkItems(host: host, row: row, marking: marking)
+        }
         if let start = entry.start {
             if start.failure != nil {
                 Button("Try again…", systemImage: "arrow.counterclockwise") { fleet.reopen(start, on: host) }
@@ -848,8 +937,21 @@ struct WorkspaceList: View {
             .joined(separator: ", ")))
         .accessibilityValue(told(agent.state, agent.line, agent.ago))
         .accessibilityIdentifier("agent-row-\(agent.id)")
-        .accessibilityActions { if host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) } }
-        .contextMenu { if host.online, host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) } }
+        .accessibilityActions {
+            if let marked = marked(page.entries[row.entry], agent: agent.id) {
+                RowMarkItems(host: host, row: marked, marking: marking)
+            }
+            if host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) }
+        }
+        .contextMenu {
+            if host.online, let marked = marked(page.entries[row.entry], agent: agent.id) {
+                RowMarkItems(host: host, row: marked, marking: marking)
+            }
+            if host.online, host.terminals[agent.id] != nil { TerminalMenu(host: host, id: agent.id) }
+        }
+        .opacity(row.away == nil ? 1 : 0.7)
+        .modifier(
+            SwipeMarks(host: host, row: marked(page.entries[row.entry], agent: agent.id), marking: marking, archives: false))
     }
 
     /// A Helper, one line under the agent that opened it.
