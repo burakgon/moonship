@@ -1359,6 +1359,36 @@ fn a_chat_is_of_the_conversation_its_terminal_shows_now() {
     see(&mut app, "Terminal answer to: and back");
 }
 
+/// The program that follows a Terminal's conversation for its chat at
+/// socket `.0`, as the window started it: ended at the test's end, whatever
+/// came, before its Moonship.
+struct Followed(std::path::PathBuf);
+
+impl Drop for Followed {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn getsockopt(fd: i32, level: i32, name: i32, value: *mut std::ffi::c_void, len: *mut u32) -> i32;
+        }
+        let Ok(stream) = std::os::unix::net::UnixStream::connect(&self.0) else { return };
+        // SOL_SOCKET and SO_PEERCRED: its pid, uid and gid.
+        #[cfg(target_os = "linux")]
+        let (level, name, mut value, mut len) = (1, 17, [0i32; 3], 12u32);
+        // SOL_LOCAL and LOCAL_PEERPID.
+        #[cfg(target_os = "macos")]
+        let (level, name, mut value, mut len) = (0, 2, [0i32; 1], 4u32);
+        // SAFETY: the buffer has room for what the option tells, and says how much.
+        if unsafe { getsockopt(stream.as_raw_fd(), level, name, value.as_mut_ptr().cast(), &mut len) } != 0 {
+            return;
+        }
+        let pid = value[0].to_string();
+        let command = std::process::Command::new("ps").args(["-o", "command=", "-p", &pid]).output().map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+        if command.contains(" chat follow ") {
+            let _ = std::process::Command::new("kill").args(["-KILL", &pid]).status();
+        }
+    }
+}
+
 /// Words for Claude Code stopped behind its shell wait there, and say why
 /// under their bubble with Don't Send and Show Terminal: Don't Send gives
 /// them back to the field, and nothing of them reaches the Terminal.
@@ -1381,6 +1411,7 @@ fn words_for_claude_code_stopped_behind_its_shell_say_why_and_dont_send_gives_th
     let mut app = open(&host);
     app.ask("focus in");
     show_chat(&mut app, "Terminal answer to: begun in a terminal");
+    let _followed = Followed(host.0.join(format!("r/chat/{id}.sock")));
     // Ctrl-Z: the shell has the Terminal now.
     host.ok(&["write", &id, "\u{1a}"]);
     until(|| host.ok(&["read", &id]).contains("Stopped"));
