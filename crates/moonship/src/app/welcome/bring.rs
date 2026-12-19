@@ -241,7 +241,15 @@ fn kept_name(name: &str) -> String {
     }
 }
 
+/// iTerm2 is a Mac's alone: elsewhere there are no preferences of it to
+/// read (`iterm_file`), and its property lists' arrays are not read.
+#[cfg(not(target_os = "macos"))]
+pub fn iterm_plan(_: &[u8], _: &[String]) -> Result<Plan, String> {
+    Err("iTerm2 runs on a Mac only.".into())
+}
+
 /// What iTerm2's preferences, `bytes`, would give: its default profile's.
+#[cfg(target_os = "macos")]
 pub fn iterm_plan(bytes: &[u8], families: &[String]) -> Result<Plan, String> {
     use desktop::plist::{self, Value};
     let Value::Dict(root) = plist::parse(bytes)? else { return Err("Its preferences are not a dictionary.".into()) };
