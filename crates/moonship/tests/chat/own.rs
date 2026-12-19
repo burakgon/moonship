@@ -180,7 +180,8 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     let last_turn = || lines("turn/start ").last().cloned().unwrap_or_default();
     send(&mut client, "sketch the frames");
     turn(&mut client, "done");
-    assert!(last_turn().contains(never) && last_turn().contains(read_only), "{}", log(&ms));
+    // The mode goes with it too, as Codex has not told it yet.
+    assert!(last_turn().contains(never) && last_turn().contains(read_only) && last_turn().contains(r#"collaborationMode={"mode":"plan""#), "{}", log(&ms));
     // Another at once: no access given back in between.
     send(&mut client, "sketch the rest");
     turn(&mut client, "done");
@@ -196,7 +197,7 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     assert!(off.last().unwrap().contains(r#""ok":true"#), "{off:?}");
     send(&mut client, "go on drawing");
     turn(&mut client, "done");
-    assert!(last_turn().contains("go on drawing") && last_turn().contains(full) && !last_turn().contains(read_only), "{}", log(&ms));
+    assert!(last_turn().contains("go on drawing") && last_turn().contains(full) && !last_turn().contains(read_only) && last_turn().contains(r#"collaborationMode={"mode":"default""#), "{}", log(&ms));
 }
 
 #[test]

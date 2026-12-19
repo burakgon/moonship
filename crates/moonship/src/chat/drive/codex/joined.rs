@@ -192,6 +192,8 @@ pub struct Joined {
     /// chosen, however soon a message follows and whatever Codex told by
     /// then.
     wanted: Option<String>,
+    /// Changes of mode sent and not yet answered.
+    changing: usize,
     /// What the thread was told it may do last, other than in Plan First:
     /// its approval policy, reviewer and sandbox, as Codex said them.
     told: Option<(J, J, J)>,
@@ -309,6 +311,7 @@ impl Joined {
             reviews: HashMap::new(),
             planning: false,
             wanted: None,
+            changing: 0,
             told: None,
             asks: HashMap::new(),
             kin: HashMap::new(),
@@ -375,7 +378,7 @@ impl Joined {
             Holder::Chat(own) => own.path.clone(),
         };
         self.socket = Some(Socket::connect(&path.ok_or(GONE)?).map_err(|_| GONE)?);
-        (self.pending, self.early) = (HashMap::new(), Vec::new());
+        (self.pending, self.early, self.changing) = (HashMap::new(), Vec::new(), 0);
         self.tag = crate::chat::journal_id()[..8].to_owned();
         let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
         self.exchange("initialize", J::obj().with("clientInfo", info).with("capabilities", J::obj().with("experimentalApi", true)), until)?;
@@ -1243,11 +1246,30 @@ impl Joined {
             (Some(For::Whose(beside)), None) => self.whose(beside, message.get("result").unwrap_or(&J::Null)),
             (Some(For::Models), None) => self.models = message.get("result").map(|r| r.arr("data").to_vec()).unwrap_or_default(),
             (Some(For::Kept), None) => self.reverted(message.get("result").unwrap_or(&J::Null)),
-            (Some(For::Message(uuid)), None) => self.events.extend(self.out.taken(&uuid)),
+            (Some(For::Message(uuid)), None) => {
+                self.events.extend(self.out.taken(&uuid));
+                // A mode that went with it and changed nothing is never told.
+                if self.changing == 0 && self.wanted.as_deref() == Some(self.mode.as_str()) {
+                    self.wanted = None;
+                }
+            }
             (Some(For::Message(uuid)), Some(why)) => self.events.extend(self.out.failed(&uuid, &format!("Codex did not take it: {why}"))),
+            // Taken: once nothing else is on its way and Codex told it, what
+            // it tells decides again; a change that changed nothing is
+            // never told.
+            (Some(For::Mode), None) => {
+                self.changing = self.changing.saturating_sub(1);
+                if self.changing == 0 && self.wanted.as_deref() == Some(self.mode.as_str()) {
+                    self.wanted = None;
+                }
+            }
             (Some(For::Mode), Some(why)) => {
-                // Not taken: what Codex has holds, and is shown.
-                self.wanted = None;
+                // Not taken: unless another is on its way, what Codex has
+                // holds, and is shown.
+                self.changing = self.changing.saturating_sub(1);
+                if self.changing == 0 {
+                    self.wanted = None;
+                }
                 self.tell_state();
                 self.notes += 1;
                 let id = format!("{}-{}", self.notes, &crate::chat::journal_id()[..8]);
@@ -1311,8 +1333,11 @@ impl Joined {
         }
         for going in self.out.next(self.turn.is_none(), now) {
             let mut params = self.thread().with("clientUserMessageId", going.uuid.as_str()).with("input", items::input(&going.text, &going.files, false));
-            if let Some(mode) = going.with {
-                params.set("collaborationMode", self.mode_of(mode));
+            // A mode chosen that Codex has not told back goes with the turn
+            // too, which it keeps for those after.
+            if let Some(mode) = going.with.map(str::to_owned).or_else(|| self.wanted.clone()) {
+                params.set("collaborationMode", self.mode_of(&mode));
+                self.wanted = Some(mode);
             }
             if going.with.map_or_else(|| self.planning_now(), |mode| mode == "plan") {
                 // Plan First holds whatever the model does.
@@ -1403,6 +1428,7 @@ impl Joined {
     fn lost(&mut self, now: Instant) {
         self.socket = None;
         self.pending.clear();
+        self.changing = 0;
         self.helping.clear();
         self.here = self.turn.take().filter(|turn| turn.told).map(|turn| turn.id).or(self.here.take());
         self.events.extend(self.out.lost());
@@ -1893,6 +1919,7 @@ impl Driver for Joined {
         let mode = id == "mode";
         self.call("thread/settings/update", params, if mode { For::Mode } else { For::Choice });
         if mode {
+            self.changing += 1;
             self.tell_state();
         }
         Ok(())

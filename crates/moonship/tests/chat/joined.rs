@@ -237,9 +237,15 @@ fn what_a_sub_agent_asks_is_told_here_and_answered_in_the_terminal() {
 fn a_plan_is_begun_from_here_and_a_mode_keeps_how_much_codex_thinks() {
     let ms = agents();
     let (id, mut client) = joined(&ms);
+    // A mode chosen holds, and is shown, at once: its state may come
+    // before the answer.
     let mode = |client: &mut Client, value: &str| {
-        assert!(client.ask(&format!(r#"{{"do":"option","id":"mode","value":"{value}"}}"#)).contains(r#""ok":true"#));
-        client.until(|l| l.contains(&format!(r#""id":"mode","name":"Mode","value":"{value}""#)));
+        let shown = format!(r#""id":"mode","name":"Mode","value":"{value}""#);
+        let lines = client.ask_lines(&format!(r#"{{"do":"option","id":"mode","value":"{value}"}}"#));
+        assert!(lines.last().unwrap().contains(r#""ok":true"#), "{lines:?}");
+        if !lines.iter().any(|l| l.contains(&shown)) {
+            client.until(|l| l.contains(&shown));
+        }
     };
     mode(&mut client, "plan");
     logs(&ms, r#"collaborationMode={"mode":"plan","settings":{"developer_instructions":null,"model":"gpt-6.3-astra","reasoning_effort":"high"}}"#);
