@@ -130,6 +130,9 @@ pub struct Pi {
     /// The parts of the answer that streams: by their place in it, the
     /// item, its kind, and what came.
     parts: HashMap<u64, (String, &'static str, String)>,
+    /// When each thought of it began: it tells how long it took, as every
+    /// agent's does.
+    thoughts: HashMap<String, Instant>,
     answers: u64,
     steps: HashMap<String, J>,
     asks: HashMap<String, Asked>,
@@ -186,6 +189,7 @@ impl Pi {
             steers: HashMap::new(),
             opening: false,
             parts: HashMap::new(),
+            thoughts: HashMap::new(),
             answers: 0,
             steps: HashMap::new(),
             asks: HashMap::new(),
@@ -563,6 +567,7 @@ impl Pi {
                     Some("assistant") => {
                         self.answers += 1;
                         self.parts.clear();
+                        self.thoughts.clear();
                     }
                     _ => {}
                 }
@@ -590,9 +595,11 @@ impl Pi {
                         if let Some((id, kind, all)) = self.parts.remove(&at) {
                             let text = whole.unwrap_or(all);
                             if text.trim().is_empty() {
+                                self.thoughts.remove(&id);
                                 self.events.push(Event::Gone(vec![id]));
                             } else {
-                                self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", text)));
+                                let item = self.whole(id, kind, text);
+                                self.events.push(Event::Set(item));
                             }
                         }
                     }
@@ -618,7 +625,8 @@ impl Pi {
                 }
                 // What streamed is whole.
                 for (_, (id, kind, all)) in std::mem::take(&mut self.parts) {
-                    self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
+                    let item = self.whole(id, kind, all);
+                    self.events.push(Event::Set(item));
                 }
                 if let (Some(provider), Some(model)) = (message.str("provider"), message.str("model")) {
                     self.current = Some(format!("{provider}/{model}"));
@@ -752,7 +760,20 @@ impl Pi {
     fn part(&mut self, at: u64, kind: &'static str) {
         let id = format!("{}-{}-{}-{at}", if kind == "thought" { "th" } else { "tx" }, self.nonce, self.answers);
         self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", kind).with("text", "").with("open", true)));
+        if kind == "thought" {
+            self.thoughts.insert(id.clone(), Instant::now());
+        }
         self.parts.insert(at, (id, kind, String::new()));
+    }
+
+    /// A part of the answer, whole: a thought with how long it took.
+    fn whole(&mut self, id: String, kind: &'static str, text: String) -> J {
+        let ms = self.thoughts.remove(&id).map(|began| began.elapsed().as_millis() as f64);
+        let item = J::obj().with("id", id).with("kind", kind).with("text", text);
+        match ms {
+            Some(ms) => item.with("ms", ms),
+            None => item,
+        }
     }
 
     /// A step begins: an edit shows the change it makes to the file as it
@@ -850,7 +871,8 @@ impl Pi {
             p.turn(false);
         }
         for (_, (id, kind, all)) in std::mem::take(&mut self.parts) {
-            self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
+            let item = self.whole(id, kind, all);
+            self.events.push(Event::Set(item));
         }
         if let Some((_, step)) = self.bash.take() {
             self.events.push(Event::Set(step.with("title", "Ran").with("state", "stopped")));

@@ -750,6 +750,11 @@ impl Joined {
         match shown {
             Some(mut shown) => {
                 shown.set("turn", named(turn));
+                // A thought says how long it took, as every agent's does: one
+                // of a moment folds away with the words it led to.
+                if let Some(open) = open.as_ref().filter(|_| shown.str("kind") == Some("thought")) {
+                    shown.set("ms", (js::now_ms() - open.began).max(0.));
+                }
                 // A command that went on past its turn.
                 if let Some(open) = open.filter(|open| open.item.flag("behind")) {
                     shown.set("background", true);
