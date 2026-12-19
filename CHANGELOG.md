@@ -120,11 +120,11 @@
 ### Actions, and your own editor
 
 - An action is a named command of a project: Dev, Test, Lint, Build or one of your own. Moonship proposes them from package.json, a Makefile, a justfile, Cargo.toml, a Procfile, t3.json and orca.yaml, and nothing runs until you keep one.
-- The Run button above the tabs runs the action used last (⌘R) in a tab named after it, and shows whether it runs, failed or passed. Its caret, or ⌥⌘R, lists the others. Each can have a key from ⌃⌘1 to ⌃⌘9, and Search finds “Run Test in Orbit”.
+- The Run button above the tabs runs the action used last (⌘R) in a tab named after it, and shows whether it runs, failed or passed. Its caret, or ⌥⌘R, lists the others. Each can have a key from ⌃⌘1 to ⌃⌘9, and Search finds “Run Test in Orbit”. Your own action’s key wins over a repository’s, and a repository’s key runs nothing until you have seen its action.
 - While a server runs, the button offers Restart, Stop and Open localhost:5173/. An action can open its address in the browser by itself once it is up.
 - Hand Test’s Failure to the Agent gives an agent the command, the code it ended with and the end of its output.
 - Edit Actions… opens the Actions sheet. An action kept In the Repository goes into .moonship/actions.json, for everyone who works on the project.
-- An action can run When a Workspace Is Made or Before a Workspace Is Deleted. One from the repository that runs by itself waits for your Allow, and again when its command changes.
+- An action can run When a Workspace Is Made or Before a Workspace Is Deleted. One from the repository that runs by itself waits for your Allow, and again when its command changes. Allow takes it exactly as the sheet showed it: if the file changed in the meantime, nothing is allowed and the sheet shows it as it is now.
 - Open In, beside the Run button, or ⌥⌘O opens the workspace, or the file in front at its line, in the editor used last: Cursor, VS Code, Zed, Xcode, the JetBrains IDEs or another this computer has. A workspace of another computer opens over Remote SSH in VS Code, Cursor or VSCodium, or in Zed.
 - From a shell: moonship projects actions, with run NAME --wait. Agents have moonship_actions and moonship_action_run.
 
