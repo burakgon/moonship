@@ -37,6 +37,30 @@ impl Viewer {
         }
     }
 
+    /// A file of this computer outside a chat's folder, opened from a panel
+    /// as text: in the system's text editor, never by the program the
+    /// system would hand it to, which may run it. Shown in its folder
+    /// where there is no text editor to name.
+    pub(super) fn read_as_text(&mut self, path: &str) {
+        if self.control {
+            self.links_opened.push(format!("text {path}"));
+            return;
+        }
+        if !std::path::Path::new(path).is_absolute() {
+            return;
+        }
+        if cfg!(target_os = "macos") {
+            let opened = std::process::Command::new("/usr/bin/open").arg("-t").arg(path).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+            match opened {
+                // Waited for away from the window, which never waits.
+                Ok(mut child) => drop(std::thread::Builder::new().name("open-text".into()).spawn(move || child.wait())),
+                Err(reason) => eprintln!("moonship: {reason}"),
+            }
+        } else if let Err(reason) = native::show_file(path) {
+            eprintln!("moonship: {reason}");
+        }
+    }
+
     /// The panels a chat has now, in its tab's menu.
     pub(super) fn panel_items(&self, menu: &mut Menu, id: u32) {
         let panels = self.talks.panels(&self.connection, id);

@@ -70,6 +70,12 @@ public struct Sidebar: Sendable, Equatable {
     /// The Terminals started through a profile that is not their agent's
     /// own, with the profile's id (0.25): `claude@work`.
     public var profiles: [TerminalID: String] = [:]
+    /// The computer is kept awake while its agents work (0.26).
+    public var awake = false
+    /// What the list tells since 0.29: the rows a person put away, the
+    /// workspaces muted, how the notifications changed and how many are
+    /// unread. Nil from a computer of before, or one that holds none of it.
+    public var list: ListState?
     public init() {}
 
     public var ordered: [TerminalID] {
@@ -198,6 +204,10 @@ public enum Request: Sendable {
     case restore
     /// The chat of a Terminal (request 59); the stream then carries its lines.
     case chat(TerminalID)
+    /// The list's marks and the notifications (0.29, tag 130): `rows`,
+    /// `notifications`, `done ROW`, `snooze ROW +SECONDS`, `archive ROW`,
+    /// `restore ROW`, `read NUMBER|all`, `unread NUMBER`. Answered as text.
+    case list([String])
     /// A Terminal's agent goes on as a chat; answered `Opened` with the new
     /// tab, which takes the old one's place.
     case asChat(TerminalID)
@@ -357,6 +367,10 @@ public enum Request: Sendable {
         case .profiles(let words):
             w.tag(62, UInt32(words.count))
             for word in words { w.string(word) }
+        case .list(let words):
+            w.tag(130, UInt32(words.count))
+            for word in words { w.string(word) }
+            guard w.data.count <= 8 << 10 else { throw BridgeFailure.overflow }
         case .usage(let profile, let fresh):
             w.tag(64)
             w.string(profile)
@@ -615,8 +629,63 @@ struct Reader {
                 }
             }
         }
+        // Whether the computer is kept awake (0.26); then what 0.29 tells,
+        // read forward, each list with its count first. A part that cannot
+        // be read leaves the list as a computer of before tells it.
+        if available >= 4 { layout.awake = try u32() == 1 }
+        if available > 0, let list = listState(Set(all)) {
+            layout.list = list
+            if let awake = list.awake { layout.awake = awake }
+        }
         guard layout.ordered.count == all.count else { throw BridgeFailure.malformed }
         return layout
+    }
+
+    /// What the list tells after the awake flag (0.29): each Terminal in a
+    /// workspace, the rows put away with their marks, the workspaces muted,
+    /// the rows looked at lately, how the notifications changed and how
+    /// many are unread, and the awake flag again. Nil where it is not whole.
+    mutating func listState(_ ids: Set<TerminalID>) -> ListState? {
+        let start = offset
+        func row(_ r: inout Reader) throws -> MarkedRow {
+            switch try r.u32() {
+            case 0:
+                let id = try r.string()
+                guard id.utf8.count <= 256 else { throw BridgeFailure.malformed }
+                return .workspace(id)
+            case 1: return .terminal(try r.u32())
+            default: throw BridgeFailure.malformed
+            }
+        }
+        do {
+            var state = ListState()
+            for _ in 0..<(try count(stride: 8)) {
+                let id = try u32()
+                let workspace = try string()
+                if ids.contains(id) { state.workspaces[id] = workspace }
+            }
+            for _ in 0..<(try count(stride: 25)) {
+                let at = try row(&self)
+                let put = try u32()
+                let until = try u64()
+                let when = try u64()
+                let why = try u32()
+                guard let mark = RowMark(put: put, until: until, at: when, why: why) else { throw BridgeFailure.malformed }
+                state.marks[at] = mark
+            }
+            for _ in 0..<(try count(stride: 4)) { state.muted.insert(try string()) }
+            for _ in 0..<(try count(stride: 16)) {
+                let at = try row(&self)
+                state.touched[at] = try u64()
+            }
+            state.revision = try u64()
+            state.unread = try u32()
+            if available >= 4 { state.awake = try u32() == 1 }
+            return state
+        } catch {
+            offset = start
+            return nil
+        }
     }
 
     mutating func turn() throws -> Turn {

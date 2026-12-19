@@ -319,8 +319,15 @@ fn a_new_tab_beside_the_pages_of_a_workspace_without_terminals_opens_in_that_wor
 #[test]
 fn a_picture_handed_to_an_agent_outlives_its_page_and_one_never_handed_goes_with_it() {
     let host = Client::new();
+    // Each Terminal's program keeps what it is given in a file of its own,
+    // as an agent reads it, with no echo on its screen to mix in.
+    let received = |title: &str| host.0.join(format!("{title}.txt"));
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
     for title in ["Editor", "Server"] {
-        terminal_in(&host, "Orbit", title);
+        let keep = format!("stty -echo; exec cat > '{}'", received(title).display());
+        let output = host.command(&["open", "--", "/bin/sh", "-c", &keep]).current_dir(host.0.join("Orbit")).output().unwrap();
+        assert!(output.status.success());
+        host.ok(&["rename", String::from_utf8(output.stdout).unwrap().trim(), title]);
     }
     host.ok(&["focus", "1"]);
     // The browser keeps its pictures in the App's temporary folder, here
@@ -350,9 +357,11 @@ fn a_picture_handed_to_an_agent_outlives_its_page_and_one_never_handed_goes_with
     app.click("browser-elements-button send");
     until(|| app.scene().contains("paste confirm "));
     app.click("paste confirm");
-    let said = || host.ok(&["read", "1"]) + &host.ok(&["read", "2"]);
-    until(|| said().matches("Picture: ").count() >= 2);
-    let mut handed: Vec<PathBuf> = said().lines().filter_map(|line| line.trim().strip_prefix("Picture: ")).map(|path| PathBuf::from(path.trim())).collect();
+    // The pictures each whole line it was given names.
+    let said = || ["Editor", "Server"].map(|title| std::fs::read_to_string(received(title)).unwrap_or_default().replace('\r', "\n")).concat();
+    let named = || said().split_inclusive('\n').filter(|line| line.ends_with('\n')).filter_map(|line| line.trim().strip_prefix("Picture: ").map(|path| PathBuf::from(path.trim()))).collect::<Vec<_>>();
+    until(|| named().len() >= 2);
+    let mut handed = named();
     handed.sort();
     handed.dedup();
     assert_eq!(handed.len(), 2, "{}", said());

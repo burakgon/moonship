@@ -848,6 +848,8 @@ struct ChatQuestionCard: View {
 /// The agent can't go on: its limit, or it isn't signed in. Over the
 /// composer, unless the agent's own note already says it with its action.
 struct ChatBlocked: View {
+    let host: Computer
+    let terminal: Terminal
     let feed: ChatFeed
     @Environment(\.theme) private var theme
 
@@ -855,8 +857,24 @@ struct ChatBlocked: View {
         feed.items.contains { $0.kind == "note" && $0["action"]?["id"]?.string == action }
     }
 
+    /// The profile the chat runs in, and the one that would go on in its place.
+    private var profile: AgentProfile? {
+        host.layout.profiles[terminal.id].flatMap { id in host.agentProfiles?.first { $0.id == id } }
+    }
+    private var fallback: AgentProfile? {
+        guard let profile, let to = host.fallback(for: profile.id) else { return nil }
+        return host.agentProfiles?.first { $0.id == to }
+    }
+
+    /// Its plan stopped it, and nothing runs or asks.
+    private var quiet: Bool {
+        !["working", "asking", "compacting", "stopping", "starting"].contains(feed.state?.phase ?? "")
+            && !terminal.followed
+    }
+
     var body: some View {
         let name = feed.hello.map(\.name).flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "The agent")
+        let limit = feed.state?["limit"].flatMap { $0 == .null ? nil : $0 }
         if feed.state?["signin"]?.bool == true, !noted("signin") {
             line(
                 String(localized: "\(name) is not signed in on this computer."),
@@ -866,13 +884,93 @@ struct ChatBlocked: View {
                 if feed.state?["follows"]?.bool == true { return feed.showTerminal() }
                 Task { try? await feed.session.request(["do": "form", "form": "terminal"]) }
             }
-        } else if let limit = feed.state?["limit"], let until = limit["until"]?.number,
+        } else if feed.state?.can.contains("go-on") == true, quiet, limit != nil || feed.state?.goOn != nil {
+            goingOn(limit)
+        } else if let limit, let until = limit["until"]?.number,
             until > Date().timeIntervalSince1970 * 1000, !noted("continue-at-reset")
         {
+            // A chat of before 0.29: what it says, as it was.
             let time = Date(timeIntervalSince1970: until / 1000).formatted(date: .omitted, time: .shortened)
             let name = ChatWords.local(limit["name"]?.string ?? "")
             line(String(localized: "Your \(name) is used up until \(time)."), action: nil) {}
         }
+    }
+
+    /// The line while its plan is used up (0.29), as the window's: Go On at
+    /// the reset, Don't Go On, Go On Now once it started anew, and Continue
+    /// with the profile that goes on in its place.
+    @ViewBuilder private func goingOn(_ limit: ChatValue?) -> some View {
+        let plan = profile.map { $0.name.isEmpty ? $0.agentTitle : $0.name }
+        let until = limit?["until"]?.number ?? feed.state?.goOn
+        let now = Date().timeIntervalSince1970 * 1000
+        let past = until.map { $0 <= now } ?? false
+        let clock = { (ms: Double) in
+            ProfileWords.when(UInt64(max(0, ms / 1000)), now: UInt64(now / 1000))
+        }
+        let whose = plan.map { String(localized: "\($0)'s plan") } ?? String(localized: "Its plan")
+        let words: String =
+            if let at = feed.state?.goOn {
+                String(localized: "Goes on at \(clock(at)) unless you write first.")
+            } else if let until, past {
+                String(localized: "\(whose) started anew at \(clock(until)).")
+            } else if let until {
+                String(localized: "\(whose) is used up until \(clock(until)).")
+            } else {
+                String(localized: "\(whose) is used up.")
+            }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                PlanRing(left: .share(0, .failed), size: 15)
+                Text(verbatim: words).chatFont(size: 14.5).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("chat-going-on")
+            }
+            HStack(spacing: 8) {
+                if feed.state?.goOn != nil {
+                    button(String(localized: "Don't Go On"), id: "off") { feed.ask(["do": "go-on", "at": "off"]) }
+                } else if past {
+                    button(String(localized: "Go On Now"), id: "now", main: true) {
+                        feed.ask(["do": "send", "text": "continue", "files": [String](), "when": "now"])
+                    }
+                } else if let until {
+                    button(String(localized: "Go On at \(clock(until))"), id: "at", main: true) {
+                        feed.ask(["do": "go-on", "at": "reset"])
+                    }
+                }
+                if !past || feed.state?.goOn != nil, feed.lastWholeTurn != nil {
+                    if let fallback {
+                        button(
+                            String(
+                                localized:
+                                    "Continue with \(fallback.agent == profile?.agent ? (fallback.name.isEmpty ? fallback.title : fallback.name) : fallback.title)"
+                            ), id: "carry"
+                        ) {
+                            if let at = feed.lastWholeTurn,
+                                let words = feed.goOnWords(
+                                    host: host, terminal: terminal, at: at, way: "continue", profile: fallback)
+                            {
+                                host.openAgent(words: words)
+                            }
+                        }
+                    } else {
+                        button(String(localized: "Continue With…"), id: "carry") { feed.sheet = .continueWith }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Ink.waiting.opacity(theme.isDark ? 0.12 : 0.09), in: .rect(cornerRadius: 12))
+        .padding(.horizontal, 12).padding(.bottom, 6)
+    }
+
+    private func button(_ words: String, id: String, main: Bool = false, act: @escaping () -> Void) -> some View {
+        Button(action: act) {
+            Text(verbatim: words).chatFont(size: 14, weight: main ? .semibold : .medium).lineLimit(1)
+                .padding(.horizontal, 12).frame(minHeight: 34)
+                .background(Color(rgb: theme.foreground).opacity(main ? 0.14 : 0.08), in: .rect(cornerRadius: 9))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("chat-going-" + id)
     }
 
     private func line(_ words: String, action: String?, act: @escaping () -> Void) -> some View {

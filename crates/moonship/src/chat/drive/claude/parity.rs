@@ -211,6 +211,10 @@ impl Claude {
         if self.parity.shell.is_some() {
             return Err("A command of yours still runs: wait for it, or stop it.".into());
         }
+        // Its work in the background would end with the conversation.
+        if let Some(what) = self.behind_now() {
+            return Err(format!("Claude Code still runs {what} in the background. Ask it to stop that, or close the chat."));
+        }
         if let Some(mut process) = self.process.take() {
             self.panels_lost();
             process.rest();
@@ -231,6 +235,52 @@ impl Claude {
         self.events.push(Event::State(J::obj().with("context", J::Null)));
         self.note("plain", "A new conversation begins here: Claude Code no longer has what was said above in mind.", None);
         Ok(())
+    }
+
+    /// Goes on in `session`, the conversation its own program in the
+    /// Terminal holds since the person began it there ("" for one where
+    /// nothing was said yet): from its next message on, as `/clear` does.
+    pub(super) fn take_up_session(&mut self, session: &str) -> Result<(), String> {
+        if self.working || self.process.is_some() {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        self.session = if crate::resume::uuid(session) { session.to_owned() } else { super::uuid_of(&crate::chat::journal_id()) };
+        self.begun = super::transcript(&self.session).is_some();
+        // A copy it was to begin as is begun, or the one it was is left.
+        if self.fork.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
+        self.resume = self.begun;
+        self.fresh = false;
+        self.tried_fresh = false;
+        self.tried_resume = false;
+        self.used = 0.0;
+        self.parity.ran.clear();
+        self.events.push(Event::Session(self.session.clone()));
+        self.events.push(Event::Chosen("begun", if self.begun { "yes" } else { "no" }.into()));
+        self.events.push(Event::State(J::obj().with("context", J::Null)));
+        Ok(())
+    }
+
+    /// What Claude Code runs in the background, as a person knows it: a
+    /// command, a sub-agent, or how many there are.
+    fn behind_now(&self) -> Option<String> {
+        // Begun in the background, its result not yet come.
+        let begun = self.tasks.values().filter(|t| t.behind && self.tools.contains_key(&t.tool) && !self.behind.contains_key(&t.tool)).count();
+        let count = self.behind.len() + begun;
+        if count == 0 {
+            return self.background.then(|| "something".to_owned());
+        }
+        if count > 1 {
+            return Some(format!("{count} things"));
+        }
+        let Some(step) = self.behind.values().next() else { return Some("something".into()) };
+        let said = |name: &str| step.input.str(name).map(|s| s.lines().next().unwrap_or_default().chars().take(60).collect::<String>()).filter(|s| !s.trim().is_empty());
+        Some(match step.name.as_str() {
+            "Bash" => said("command").map_or_else(|| "a command".into(), |c| format!("`{c}`")),
+            "Agent" | "Task" => said("description").map_or_else(|| "a sub-agent".into(), |d| format!("the sub-agent “{d}”")),
+            _ => "something".into(),
+        })
     }
 
     /// What `/status` shows of Claude Code: what it said of itself and
@@ -301,7 +351,9 @@ impl Claude {
 
     pub(super) fn shell_wake(&self) -> Option<Instant> {
         let shell = self.parity.shell.as_ref()?;
-        Some((shell.began + SHELL_TIME).min(shell.process.closed().map_or(Instant::now() + Duration::from_millis(250), |_| Instant::now() + Duration::from_millis(20))))
+        let look = shell.process.closed().map_or(Instant::now() + Duration::from_millis(250), |_| Instant::now() + Duration::from_millis(20));
+        // Once stopped, only its going is waited for.
+        Some(if shell.stopped { look } else { look.min(shell.began + SHELL_TIME) })
     }
 
     /// Ends the line run now once it is gone: its step says how, and what
@@ -414,13 +466,46 @@ fn context(answer: &J, folder: &str) -> J {
         .iter()
         .filter_map(|f| {
             let path = f.str("path")?;
-            Some(J::obj().with("path", path).with("shown", crate::chat::holds::shown(std::path::Path::new(path), std::path::Path::new(folder))).with("tokens", f.num("tokens").unwrap_or(0.0)))
+            let mut row = J::obj().with("path", path).with("shown", crate::chat::holds::shown(std::path::Path::new(path), std::path::Path::new(folder))).with("tokens", f.num("tokens").unwrap_or(0.0));
+            if let Some(to) = crate::chat::holds::leads_out(std::path::Path::new(path)) {
+                row.set("link", to);
+            }
+            Some(row)
         })
         .collect();
     if !files.is_empty() {
         told.set("files", J::Arr(files));
     }
     told
+}
+
+/// What Claude Code's own record of process `pid` says it holds now, and
+/// since when, in seconds, where it says (parity): only the record of that
+/// very process, which names it and was written since it was started at
+/// `begun` (none another left behind with its number, which cannot be
+/// another's while the chat has not reaped it), in a version that writes
+/// the session down at all. Claude Code writes it anew within seconds of
+/// `/clear`, and takes it away as its process ends.
+pub(super) fn own_record(pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::super::Said> {
+    let file = crate::claude::home_of(pid)?.join("sessions").join(format!("{pid}.json"));
+    let meta = std::fs::metadata(&file).ok()?;
+    // A second for a clock that writes whole seconds.
+    let since = begun.checked_sub(Duration::from_secs(1)).unwrap_or(begun);
+    if !meta.is_file() || meta.len() > 64 << 10 || meta.modified().ok()? < since {
+        return None;
+    }
+    let record = J::parse(&std::fs::read_to_string(&file).ok()?)?;
+    let named = record.num("pid").or_else(|| record.str("pid").and_then(|named| named.parse().ok()));
+    if named != Some(f64::from(pid)) || record.str("kind") == Some("bg") {
+        return None;
+    }
+    let session = record.str("sessionId").filter(|id| crate::resume::uuid(id))?.to_owned();
+    // Since the session changed, or else since the process began.
+    let key = if record.get("sessionSince").is_some() { "sessionSince" } else { "startedAt" };
+    // Milliseconds where it is that large, else seconds.
+    let seconds = |at: f64| (at.is_finite() && at > 0.0).then(|| (if at > 1e11 { at / 1000.0 } else { at }) as u64);
+    let since = record.num(key).and_then(seconds).or_else(|| record.str(key).filter(|at| at.ends_with('Z')).and_then(super::iso_ms).map(|ms| ms / 1000.0).and_then(seconds));
+    Some((session, since))
 }
 
 #[cfg(test)]

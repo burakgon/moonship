@@ -110,6 +110,9 @@ pub struct Listed {
     /// The file it was proposed from; for the setup, what `projects setup`
     /// says.
     pub from: String,
+    /// A repository's key the person has not yet seen on the Actions
+    /// sheet: it runs nothing until they have.
+    pub unseen: bool,
 }
 
 /// What a project's file proposes.
@@ -127,6 +130,11 @@ fn hex(bytes: &[u8]) -> String {
 /// and moment.
 fn consent(action: &Action) -> String {
     hex(format!("{}\0{}\0{}", action.name, action.command, action.when.word()).as_bytes())
+}
+
+/// What a person saw of a repository's key: which action it runs.
+fn key_mark(action: &Action) -> String {
+    hex(format!("key\0{}\0{}", action.name, action.key).as_bytes())
 }
 
 /// A name a person can read in one line.
@@ -200,6 +208,14 @@ impl Listed {
         if !self.from.is_empty() {
             out += &format!(r#","from":{}"#, quoted(&self.from));
         }
+        // What the sheet shows of a repository's action, for a press to
+        // say it is what it allows; and a key yet to be seen.
+        if self.source == Source::Repository {
+            out += &format!(r#","hash":"{}""#, consent(&self.action));
+            if self.unseen {
+                out += &format!(r#","unseen":"{}""#, key_mark(&self.action));
+            }
+        }
         out.push('}');
         out
     }
@@ -220,6 +236,8 @@ pub struct Kept {
     pub allowed: Vec<String>,
     /// The id of the action run last, for the bar's button.
     pub last: String,
+    /// The repository's keys the person has seen, by [`key_mark`].
+    pub seen: Vec<String>,
 }
 
 /// Where the saved actions are: beside the projects' own file.
@@ -252,9 +270,12 @@ fn decode(body: &str) -> BTreeMap<String, Kept> {
                 }
             }
         }
-        if let Some(Value { kind: Kind::Array(items), .. }) = project.get("allowed") {
-            kept.allowed = items.iter().filter_map(Value::as_str).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_owned).take(4 * MOST).collect();
-        }
+        let hashes = |name: &str| match project.get(name) {
+            Some(Value { kind: Kind::Array(items), .. }) => items.iter().filter_map(Value::as_str).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit())).map(str::to_owned).take(4 * MOST).collect(),
+            _ => vec![],
+        };
+        kept.allowed = hashes("allowed");
+        kept.seen = hashes("seen");
         kept.last = project.get("last").and_then(Value::as_str).filter(|id| id.len() <= 64).unwrap_or_default().to_owned();
         out.insert(member.name.clone(), kept);
     }
@@ -268,7 +289,8 @@ fn encode(all: &BTreeMap<String, Kept>) -> String {
         .map(|(root, kept)| {
             let actions: Vec<String> = kept.actions.iter().map(Action::json).collect();
             let allowed: Vec<String> = kept.allowed.iter().map(|h| quoted(h)).collect();
-            format!(r#"{}:{{"actions":[{}],"allowed":[{}],"last":{}}}"#, quoted(root), actions.join(","), allowed.join(","), quoted(&kept.last))
+            let seen: Vec<String> = kept.seen.iter().map(|h| quoted(h)).collect();
+            format!(r#"{}:{{"actions":[{}],"allowed":[{}],"last":{},"seen":[{}]}}"#, quoted(root), actions.join(","), allowed.join(","), quoted(&kept.last), seen.join(","))
         })
         .collect();
     format!("{{\"version\":1,\"projects\":{{{}}}}}\n", rows.join(","))
@@ -277,6 +299,31 @@ fn encode(all: &BTreeMap<String, Kept>) -> String {
 fn store(all: &BTreeMap<String, Kept>) -> Result<(), String> {
     let path = path().ok_or("Moonship cannot keep actions on this computer.")?;
     crate::restore::write(&path, encode(all).as_bytes()).map_err(|_| "Moonship could not save the actions.".to_owned())
+}
+
+/// What is kept is changed by one program at a time, each reading it again
+/// under the lock, so that no Deny is lost to a write in between. One that
+/// would wait longer than `wait` gives up.
+fn lock(wait: std::time::Duration) -> Result<std::fs::File, String> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    const FAILED: &str = "Moonship could not save the actions.";
+    let path = path().ok_or("Moonship cannot keep actions on this computer.")?;
+    if let Some(folder) = path.parent() {
+        let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
+    }
+    let mut name = path.into_os_string();
+    name.push(".lock");
+    let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(&name).map_err(|_| FAILED.to_owned())?;
+    let until = std::time::Instant::now() + wait;
+    loop {
+        if crate::sys::try_lock(&file).map_err(|_| FAILED.to_owned())? {
+            return Ok(file);
+        }
+        if std::time::Instant::now() >= until {
+            return Err("Moonship is saving this computer's actions just now. Try again.".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 /// A file of the project's main checkout, if it is a plain file of a size
@@ -308,40 +355,48 @@ struct Shared {
 /// The actions the repository's file holds, in its order: none where it
 /// is not there or not read cleanly.
 fn shared(root: &Path) -> Vec<Shared> {
-    let Some(body) = read(root, FILE) else { return vec![] };
-    shared_of(&body)
+    read(root, FILE).map(|body| shared_of(&body)).unwrap_or_default()
 }
 
 /// Whether the repository's file is there but cannot be read as a list
 /// of actions: Moonship then writes nothing over it and says so.
 fn broken(root: &Path) -> bool {
-    let file = root.join(FILE);
-    if std::fs::symlink_metadata(&file).is_err() {
-        return false;
-    }
-    let Some(body) = read(root, FILE) else { return true };
-    !matches!(json::parse(&body).and_then(|v| v.get("actions").map(|a| matches!(a.kind, Kind::Array(_)))), Some(true))
+    broken_of(root, read(root, FILE).as_deref())
+}
+
+/// The same, of what was read of it.
+fn broken_of(root: &Path, body: Option<&str>) -> bool {
+    let list = |body: &str| matches!(json::parse(body).and_then(|v| v.get("actions").map(|a| matches!(a.kind, Kind::Array(_)))), Some(true));
+    std::fs::symlink_metadata(root.join(FILE)).is_ok() && !body.is_some_and(list)
 }
 
 fn shared_of(body: &str) -> Vec<Shared> {
+    entries(body).into_iter().filter_map(|(at, action)| Some(Shared { action: action?, text: body.get(at)?.to_owned() })).collect()
+}
+
+/// Each entry of the repository's list, where it is in the file, with the
+/// action this version reads of it: none of one it leaves, which cannot be
+/// read, has a name an entry before it has, or comes after the first
+/// [`MOST`].
+fn entries(body: &str) -> Vec<(std::ops::Range<usize>, Option<Action>)> {
     let Some(value) = json::parse(body) else { return vec![] };
     let Some(Value { kind: Kind::Array(items), .. }) = value.get("actions") else { return vec![] };
-    let mut out: Vec<Shared> = vec![];
-    for item in items.iter().take(MOST) {
-        let Some(action) = Action::read(body, item) else { continue };
-        if out.iter().any(|s| s.action.name.eq_ignore_ascii_case(&action.name)) {
-            continue;
-        }
-        let text = body.get(item.start..item.end).unwrap_or_default().to_owned();
-        out.push(Shared { action, text });
+    let mut names: Vec<String> = vec![];
+    let mut out = vec![];
+    for (at, item) in items.iter().enumerate() {
+        let action = Action::read(body, item).filter(|action| at < MOST && !names.iter().any(|name| name.eq_ignore_ascii_case(&action.name)));
+        names.extend(action.as_ref().map(|action| action.name.clone()));
+        out.push((item.start..item.end, action));
     }
     out
 }
 
 /// Writes the repository's file anew with `actions`: those it held as
-/// they were written, the rest as Moonship writes them; and takes it away
-/// where none is left and Moonship wrote it.
-fn write_shared(root: &Path, old: &[Shared], actions: &[Action]) -> Result<(), String> {
+/// they were written, the rest as Moonship writes them. What this version
+/// does not read stays as it was: entries it leaves, each after the one it
+/// followed, and the rest of the file round the list. The file goes where
+/// nothing else is left in it.
+fn write_shared(root: &Path, body: Option<&str>, actions: &[Action]) -> Result<(), String> {
     let folder = root.join(".moonship");
     let file = root.join(FILE);
     for at in [&folder, &file] {
@@ -349,7 +404,22 @@ fn write_shared(root: &Path, old: &[Shared], actions: &[Action]) -> Result<(), S
             return Err(format!("{} is a link: Moonship writes no file through it.", at.display()));
         }
     }
-    if actions.is_empty() {
+    let body = body.unwrap_or_default();
+    let entries = entries(body);
+    // Each left entry, after how many read ones it came.
+    let mut left: Vec<(usize, &str)> = vec![];
+    let mut old: Vec<Shared> = vec![];
+    for (at, action) in entries {
+        let text = body.get(at).unwrap_or_default().trim();
+        match action {
+            Some(action) => old.push(Shared { action, text: text.to_owned() }),
+            None => left.push((old.len(), text)),
+        }
+    }
+    let value = json::parse(body);
+    let list = value.as_ref().and_then(|v| v.get("actions")).filter(|list| matches!(list.kind, Kind::Array(_)));
+    let more = matches!(value.as_ref().map(|v| &v.kind), Some(Kind::Object(members)) if members.iter().any(|m| !matches!(m.name.as_str(), "version" | "actions")));
+    if actions.is_empty() && left.is_empty() && !more {
         if file.exists() {
             std::fs::remove_file(&file).map_err(|e| format!("Could not take {FILE} away: {e}"))?;
             // The folder goes too where nothing else is in it.
@@ -357,21 +427,48 @@ fn write_shared(root: &Path, old: &[Shared], actions: &[Action]) -> Result<(), S
         }
         return Ok(());
     }
-    let rows: Vec<String> = actions
-        .iter()
-        .map(|action| match old.iter().find(|s| s.action == *action) {
-            Some(s) => format!("    {}", s.text.trim()),
+    let mut rows: Vec<String> = vec![];
+    let lefts = |rows: &mut Vec<String>, after: &dyn Fn(usize) -> bool| rows.extend(left.iter().filter(|(n, _)| after(*n)).map(|(_, text)| format!("    {text}")));
+    for (at, action) in actions.iter().enumerate() {
+        lefts(&mut rows, &|n| n == at);
+        rows.push(match old.iter().find(|s| s.action == *action) {
+            Some(s) => format!("    {}", s.text),
             None => format!("    {}", action.json()),
-        })
-        .collect();
-    let text = format!("{{\n  \"version\": 1,\n  \"actions\": [\n{}\n  ]\n}}\n", rows.join(",\n"));
+        });
+    }
+    lefts(&mut rows, &|n| n >= actions.len());
+    let array = if rows.is_empty() { "[]".to_owned() } else { format!("[\n{}\n  ]", rows.join(",\n")) };
+    let text = match list.and_then(|list| Some((body.get(..list.start)?, body.get(list.end..)?))) {
+        Some((before, after)) => format!("{before}{array}{after}"),
+        None => format!("{{\n  \"version\": 1,\n  \"actions\": {array}\n}}\n"),
+    };
     std::fs::create_dir_all(&folder).map_err(|e| format!("Could not make {}: {e}", folder.display()))?;
-    let partial = folder.join(format!(".actions.json.{}", std::process::id()));
-    std::fs::write(&partial, text.as_bytes()).map_err(|e| format!("Could not write {FILE}: {e}"))?;
-    std::fs::rename(&partial, &file).map_err(|e| {
+    let (partial, mut written) = partial(&folder).map_err(|e| format!("Could not write {FILE}: {e}"))?;
+    let wrote = std::io::Write::write_all(&mut written, text.as_bytes()).and_then(|()| std::fs::rename(&partial, &file));
+    wrote.map_err(|e| {
         let _ = std::fs::remove_file(&partial);
         format!("Could not write {FILE}: {e}")
     })
+}
+
+/// A new file beside the repository's to write it in first: never one that
+/// stands there, so never through a link a repository holds in its place.
+/// What an earlier Moonship that stopped left there is a plain file, and
+/// goes first.
+fn partial(folder: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut failed = std::io::Error::other("no name is free");
+    for n in 0..4 {
+        let at = folder.join(format!(".actions.json.{}{}", std::process::id(), if n == 0 { String::new() } else { format!("-{n}") }));
+        if std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.file_type().is_file()) {
+            let _ = std::fs::remove_file(&at);
+        }
+        match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o666).open(&at) {
+            Ok(file) => return Ok((at, file)),
+            Err(e) => failed = e,
+        }
+    }
+    Err(failed)
 }
 
 /// Every action of the project at `root`: its setup first, then the
@@ -383,26 +480,32 @@ pub fn list(root: &str, kept: Option<&Kept>) -> Vec<Listed> {
 
 /// The same, with the setups saved on this computer read already.
 pub fn list_with(root: &str, kept: Option<&Kept>, setups: &BTreeMap<String, super::setup::Saved>) -> Vec<Listed> {
+    list_of(root, kept, setups, shared(Path::new(root)))
+}
+
+/// The same, with the repository's file read already.
+fn list_of(root: &str, kept: Option<&Kept>, setups: &BTreeMap<String, super::setup::Saved>, repository: Vec<Shared>) -> Vec<Listed> {
     let mut out: Vec<Listed> = vec![];
     if let Some(state) = super::setup::state(root, setups.get(root)) {
         let action = Action { name: "Setup".into(), command: state.command, icon: "configure".into(), key: 0, opens: false, when: When::Made };
-        out.push(Listed { id: SETUP.into(), action, source: Source::Setup, on: state.on, from: state.from });
+        out.push(Listed { id: SETUP.into(), action, source: Source::Setup, on: state.on, from: state.from, unseen: false });
     }
     let empty = Kept::default();
     let kept = kept.unwrap_or(&empty);
     let mut own: Vec<&Action> = kept.actions.iter().collect();
-    for s in shared(Path::new(root)) {
+    for s in repository {
         let at = own.iter().position(|a| a.name.eq_ignore_ascii_case(&s.action.name));
-        let (action, source, on) = match at {
-            Some(at) => (own.remove(at).clone(), Source::Own, true),
+        let (action, source, on, unseen) = match at {
+            Some(at) => (own.remove(at).clone(), Source::Own, true, false),
             None => {
                 let on = s.action.when == When::Pressed || kept.allowed.contains(&consent(&s.action));
-                (s.action, Source::Repository, on)
+                let unseen = s.action.key > 0 && !kept.seen.contains(&key_mark(&s.action));
+                (s.action, Source::Repository, on, unseen)
             }
         };
-        out.push(Listed { id: String::new(), action, source, on, from: String::new() });
+        out.push(Listed { id: String::new(), action, source, on, from: String::new(), unseen });
     }
-    out.extend(own.into_iter().map(|action| Listed { id: String::new(), action: action.clone(), source: Source::Own, on: true, from: String::new() }));
+    out.extend(own.into_iter().map(|action| Listed { id: String::new(), action: action.clone(), source: Source::Own, on: true, from: String::new(), unseen: false }));
     // Each its own word: the setup's is kept for it.
     let mut used: Vec<String> = out.iter().filter(|l| l.source == Source::Setup).map(|l| l.id.clone()).collect();
     for listed in out.iter_mut().filter(|l| l.source != Source::Setup) {
@@ -464,7 +567,7 @@ pub fn answer(root: &str) -> String {
 /// theirs to set, as a setup is. `change` looks again at what it changes.
 pub fn needs_person(args: &[&str]) -> bool {
     match args {
-        ["allow" | "deny", ..] => true,
+        ["allow" | "deny" | "seen", ..] => true,
         ["add" | "edit", rest @ ..] => rest.windows(2).any(|w| w[0] == "--when" && w[1] != "never"),
         _ => false,
     }
@@ -528,17 +631,25 @@ fn options(action: &mut Action, args: &[&str]) -> Result<Option<bool>, String> {
 
 /// Changes the actions of the project at `root`, asked by a person or by a
 /// program in one of the Terminals. What its list says then.
+///
+/// An action is named by its id, as the list says it; a name serves too
+/// where no id is that word and one action alone bears it. `--shown HASH`
+/// right after it is what the sheet showed of a repository's action, its
+/// `hash`: a press on what the file no longer says is refused.
 pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String> {
     if needs_person(args) && !person {
         return Err(PERSON.into());
     }
+    // What is kept is read again under the lock, and written before it
+    // goes.
+    let _lock = lock(std::time::Duration::from_secs(2))?;
     let mut all = load();
     let mut kept = all.get(root).cloned().unwrap_or_default();
-    let old = shared(Path::new(root));
+    let body = read(Path::new(root), FILE);
+    let old = body.as_deref().map(shared_of).unwrap_or_default();
     let mut repository: Vec<Action> = old.iter().map(|s| s.action.clone()).collect();
     let setups = super::setup::load();
-    let listed = list_with(root, Some(&kept), &setups);
-    let find = |name: &str| listed.iter().find(|l| l.id == name || l.action.name.eq_ignore_ascii_case(name)).cloned();
+    let listed = list_of(root, Some(&kept), &setups, old);
     let same = |a: &Action, name: &str| a.name.eq_ignore_ascii_case(name);
     let mut repository_changed = false;
     match args {
@@ -553,8 +664,12 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
                 return Err(PERSON.into());
             }
             if shared {
-                if person && action.when != When::Pressed {
-                    allow(&mut kept, &action);
+                // A person's own words, and the key they gave it.
+                if person {
+                    if action.when != When::Pressed {
+                        allow(&mut kept, &action);
+                    }
+                    see(&mut kept, &action);
                 }
                 put(&mut repository, action, MOST)?;
                 repository_changed = true;
@@ -562,10 +677,17 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
                 put(&mut kept.actions, action, MOST)?;
             }
         }
-        ["edit", name, rest @ ..] => {
-            let Some(was) = find(name) else { return Err(format!("This project has no action called {name}.")) };
+        ["edit", word, rest @ ..] => {
+            let (shown, rest) = shown_of(rest);
+            let was = pick(&listed, word)?.clone();
             if was.source == Source::Setup {
                 return Err("Change the setup with projects setup.".into());
+            }
+            if let Some(shown) = shown
+                && was.source == Source::Repository
+                && consent(&was.action) != shown
+            {
+                return Err(changed(&was.action.name));
             }
             // What runs by itself is changed by a person alone: its
             // command too.
@@ -596,8 +718,17 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
                 repository_changed = true;
             }
             if shared {
-                if person && action.when != When::Pressed {
-                    allow(&mut kept, &action);
+                // A person's yes goes with what they change: to what they
+                // allowed before, to the moment they chose, to the command
+                // they wrote; and a key they saw or gave stays seen. An icon
+                // changed allows nothing.
+                if person {
+                    if action.when != When::Pressed && (was.on || action.when != was.action.when || action.command != was.action.command) {
+                        allow(&mut kept, &action);
+                    }
+                    if !was.unseen || action.key != was.action.key {
+                        see(&mut kept, &action);
+                    }
                 }
                 let at = shared_at.unwrap_or(repository.len()).min(repository.len());
                 if repository.len() >= MOST {
@@ -612,8 +743,8 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
                 kept.actions.insert(at, action);
             }
         }
-        ["remove", name] => {
-            let Some(was) = find(name) else { return Err(format!("This project has no action called {name}.")) };
+        ["remove", word] => {
+            let was = pick(&listed, word)?.clone();
             match was.source {
                 Source::Own => kept.actions.retain(|a| !same(a, &was.action.name)),
                 Source::Repository => {
@@ -623,38 +754,93 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
                 Source::Setup => return Err("Clear the setup with projects setup FOLDER --clear.".into()),
             }
         }
-        ["allow", name] | ["deny", name] => {
-            let Some(was) = find(name).filter(|l| l.source == Source::Repository) else { return Err(format!("The repository has no action called {name}.")) };
+        ["allow" | "deny", word, rest @ ..] => {
+            let (shown, rest) = shown_of(rest);
+            if !rest.is_empty() {
+                return Err(USAGE.into());
+            }
+            let was = pick(&listed, word)?;
+            if was.source != Source::Repository {
+                return Err(format!("{} is not the repository's: it runs as you set it.", was.action.name));
+            }
             let hash = consent(&was.action);
+            if args[0] == "allow" && shown.is_some_and(|shown| shown != hash) {
+                return Err(changed(&was.action.name));
+            }
             kept.allowed.retain(|h| *h != hash);
             if args[0] == "allow" {
                 kept.allowed.push(hash);
             }
         }
-        ["last", id] => {
-            kept.last = find(id).map(|l| l.id).ok_or_else(|| format!("This project has no action called {id}."))?;
+        // The sheet showed a repository's key: it runs its action now.
+        ["seen", mark] => {
+            if listed.iter().any(|l| l.source == Source::Repository && key_mark(&l.action) == *mark) && !kept.seen.iter().any(|m| m == mark) {
+                kept.seen.push((*mark).to_owned());
+            }
         }
+        ["last", word] => kept.last = pick(&listed, word)?.id.clone(),
         _ => return Err(USAGE.into()),
     }
-    let unread = broken(Path::new(root));
+    let unread = broken_of(Path::new(root), body.as_deref());
     if repository_changed {
         if unread {
             return Err(format!("{FILE} cannot be read: correct it or take it away, and Moonship writes it again. It writes nothing over it."));
         }
-        write_shared(Path::new(root), &old, &repository)?;
+        write_shared(Path::new(root), body.as_deref(), &repository)?;
     }
-    // Consents to what the repository no longer says go; while its file
-    // cannot be read, say in the middle of a merge, they stay.
+    // Consents to what the repository no longer says go, and keys seen of
+    // it; while its file cannot be read, say in the middle of a merge,
+    // they stay.
     if !unread {
         let now = list_with(root, Some(&kept), &setups);
         kept.allowed.retain(|h| now.iter().any(|l| l.source == Source::Repository && consent(&l.action) == *h));
+        kept.seen.retain(|m| now.iter().any(|l| l.source == Source::Repository && key_mark(&l.action) == *m));
     }
     all.insert(root.to_owned(), kept);
     store(&all)?;
     Ok(answer(root))
 }
 
-const USAGE: &str = "Use add NAME COMMAND, edit NAME, remove NAME, allow NAME, deny NAME or run NAME.";
+const USAGE: &str = "Use add NAME COMMAND, edit ID, remove ID, allow ID, deny ID or run ID.";
+
+/// The action a word names: the one of that id; else the one alone that
+/// bears that name, as a person may type it.
+fn pick<'a>(listed: &'a [Listed], word: &str) -> Result<&'a Listed, String> {
+    if let Some(one) = listed.iter().find(|l| l.id == word) {
+        return Ok(one);
+    }
+    let named: Vec<&Listed> = listed.iter().filter(|l| l.action.name.eq_ignore_ascii_case(word)).collect();
+    match named[..] {
+        [one] => Ok(one),
+        [] => Err(format!("This project has no action called {word}.")),
+        _ => {
+            let ids: Vec<&str> = named.iter().map(|l| l.id.as_str()).collect();
+            Err(format!("{} actions are called {word}: name one by its id, {}.", named.len(), ids.join(" or ")))
+        }
+    }
+}
+
+/// `--shown HASH` right after an action's id: what the sheet showed of it.
+fn shown_of<'a, 'b>(rest: &'b [&'a str]) -> (Option<&'a str>, &'b [&'a str]) {
+    match rest {
+        ["--shown", hash, rest @ ..] => (Some(*hash), rest),
+        rest => (None, rest),
+    }
+}
+
+/// Why a press on what the sheet showed of a repository's action did
+/// nothing.
+fn changed(name: &str) -> String {
+    format!("{name} changed in {FILE} since it was shown. Here it is as it is now.")
+}
+
+/// A repository's key a person saw or gave runs its action.
+fn see(kept: &mut Kept, action: &Action) {
+    let mark = key_mark(action);
+    if action.key > 0 && !kept.seen.contains(&mark) {
+        kept.seen.push(mark);
+    }
+}
 
 fn allow(kept: &mut Kept, action: &Action) {
     let hash = consent(action);
@@ -684,16 +870,20 @@ fn put(list: &mut Vec<Action>, action: Action, most: usize) -> Result<(), String
     Ok(())
 }
 
-/// The action `id` of the project a folder is in, with its project's root.
-pub fn find(folder: &str, id: &str) -> Option<(Listed, String)> {
+/// The action a word names of the project a folder is in, with its
+/// project's root: its id, or a name it alone bears.
+pub fn find(folder: &str, word: &str) -> Result<(Listed, String), String> {
     let root = root_of(folder);
     let all = load();
     let listed = list(&root, all.get(&root));
-    listed.into_iter().find(|l| l.id == id || l.action.name.eq_ignore_ascii_case(id)).map(|l| (l, root))
+    pick(&listed, word).map(|listed| (listed.clone(), root.clone()))
 }
 
-/// Notes the action run last of a project, for its button.
+/// Notes the action run last of a project, for its button. The Core waits
+/// for no one: while another program changes what is kept, it is not
+/// noted.
 pub fn note_last(root: &str, id: &str) {
+    let Ok(_lock) = lock(std::time::Duration::ZERO) else { return };
     let mut all = load();
     let kept = all.entry(root.to_owned()).or_default();
     if kept.last != id {
@@ -706,40 +896,60 @@ pub fn note_last(root: &str, id: &str) {
 /// Terminal opens in: `action:test`.
 pub const WORD: &str = "action:";
 
+/// What follows the word where the Core starts an action by itself as a
+/// workspace is made, with the [`consent`] it had then.
+pub const MADE: &str = "--made";
+
 /// What a Terminal of an action runs: the words of its program, the
 /// Terminal's name, and the word it is known by.
 pub type Program = (Vec<String>, String, String);
 
 /// The program of a Terminal opened with `action:ID` in `folder`: this
 /// program runs the action's command with the person's shell; the
-/// Terminal's name, and the word it is known by.
+/// Terminal's name, and the word it is known by. The action is the one of
+/// that id alone; one started as a workspace is made runs only where a
+/// person said so of it as it is now.
 pub fn program_of(exe: &str, argv: &[String], folder: &str) -> Option<Result<Program, String>> {
-    let [word] = argv else { return None };
+    let (word, made) = match argv {
+        [word] => (word, None),
+        [word, flag, hash] if flag == MADE => (word, Some(hash.as_str())),
+        _ => return None,
+    };
     let id = word.strip_prefix(WORD)?;
-    Some(match find(folder, id) {
-        None => Err(format!("This project has no action called {id}.")),
-        Some((listed, root)) => {
-            note_last(&root, &listed.id);
-            let name = Path::new(folder).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
-            let argv = [exe, "act", "--name", &listed.action.name, "--root", &root, "--path", folder, "--workspace", &name, "--", &listed.action.command]
-                .into_iter()
-                .map(str::to_owned)
-                .collect();
-            Ok((argv, listed.action.name, format!("{WORD}{}", listed.id)))
-        }
-    })
+    let root = root_of(folder);
+    let all = load();
+    let Some(listed) = list(&root, all.get(&root)).into_iter().find(|l| l.id == id) else {
+        return Some(Err(format!("This project has no action {id}.")));
+    };
+    if let Some(hash) = made
+        && (listed.source == Source::Setup || listed.action.when != When::Made || !listed.on || consent(&listed.action) != hash)
+    {
+        return Some(Err(format!("{} no longer runs by itself as a workspace is made.", listed.action.name)));
+    }
+    note_last(&root, &listed.id);
+    let name = Path::new(folder).file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
+    let argv = [exe, "act", "--name", &listed.action.name, "--root", &root, "--path", folder, "--workspace", &name, "--", &listed.action.command]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    Some(Ok((argv, listed.action.name, format!("{WORD}{}", listed.id))))
 }
 
-/// The actions to run when a workspace in `folder` is made: of its
-/// project, those a person said may run then. The setup runs first in the
-/// agent's own Terminal, as before.
-pub fn made(folder: &str) -> Vec<String> {
+/// What the Core opens as a workspace in `folder` is made: of its project,
+/// the actions a person said may run then, each by its id with what they
+/// said yes to. The setup runs first in the agent's own Terminal, as
+/// before.
+pub fn made(folder: &str) -> Vec<Vec<String>> {
     let root = root_of(folder);
     if root == folder {
         return vec![];
     }
     let all = load();
-    list(&root, all.get(&root)).into_iter().filter(|l| l.source != Source::Setup && l.action.when == When::Made && l.on).map(|l| l.id).collect()
+    list(&root, all.get(&root))
+        .into_iter()
+        .filter(|l| l.source != Source::Setup && l.action.when == When::Made && l.on)
+        .map(|l| vec![format!("{WORD}{}", l.id), MADE.to_owned(), consent(&l.action)])
+        .collect()
 }
 
 /// The actions to run before a workspace in `folder` is deleted.
@@ -1323,7 +1533,7 @@ mod tests {
         let mut all = BTreeMap::new();
         let dev = Action { name: "Dev".into(), command: "pnpm dev --port 3000 \"x\"\nnext".into(), icon: "play".into(), key: 1, opens: true, when: When::Made };
         let test = Action { name: "Test".into(), command: "pnpm test".into(), icon: "test".into(), ..Action::default() };
-        all.insert("/w/orbit".to_owned(), Kept { actions: vec![dev.clone(), test.clone()], allowed: vec!["a".repeat(64)], last: "test".into() });
+        all.insert("/w/orbit".to_owned(), Kept { actions: vec![dev.clone(), test.clone()], allowed: vec!["a".repeat(64)], last: "test".into(), seen: vec!["b".repeat(64)] });
         let text = encode(&all);
         assert_eq!(decode(&text), all);
         // One action that cannot be read leaves the others.
@@ -1338,19 +1548,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(folder.join(".moonship")).unwrap();
         let file = folder.join(FILE);
-        std::fs::write(&file, r#"{"version":1,"actions":[{"name":"Dev","command":"pnpm dev","icon":"play","team":"web"},{"name":"Lint","command":"pnpm lint"}]}"#).unwrap();
+        // Besides what it reads: a member of the team's, an entry it
+        // cannot read, and a twin of a name.
+        let long = "n".repeat(NAME_MOST + 1);
+        let body = format!(
+            r#"{{"version":1,"owner":"web team","actions":[{{"name":"Dev","command":"pnpm dev","icon":"play","team":"web"}},{{"name":"{long}","command":"x"}},{{"name":"Lint","command":"pnpm lint"}},{{"name":"dev","command":"twin"}}]}}"#
+        );
+        std::fs::write(&file, &body).unwrap();
         let old = shared(&folder);
         assert_eq!(old.len(), 2);
         let mut actions: Vec<Action> = old.iter().map(|s| s.action.clone()).collect();
         actions[1].command = "pnpm lint --fix".into();
         actions.push(Action { name: "Test".into(), command: "pnpm test".into(), icon: "test".into(), ..Action::default() });
-        write_shared(&folder, &old, &actions).unwrap();
+        write_shared(&folder, Some(&body), &actions).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(text.contains(r#""team":"web""#), "{text}");
+        for kept in [r#""team":"web""#, r#""owner":"web team""#, &format!(r#"{{"name":"{long}","command":"x"}}"#), r#"{"name":"dev","command":"twin"}"#] {
+            assert!(text.contains(kept), "{text}");
+        }
         let again: Vec<Action> = shared(&folder).into_iter().map(|s| s.action).collect();
         assert_eq!(again, actions);
         assert!(!broken(&folder));
-        write_shared(&folder, &shared(&folder), &[]).unwrap();
+        // With none of its own left, what it did not read stays.
+        let body = std::fs::read_to_string(&file).unwrap();
+        write_shared(&folder, Some(&body), &[]).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(shared(&folder).iter().map(|s| s.action.command.as_str()).eq(["twin"]) && text.contains(r#""owner":"web team""#), "{text}");
+        std::fs::write(&file, r#"{"version":1,"actions":[{"name":"Dev","command":"pnpm dev"}]}"#).unwrap();
+        let body = std::fs::read_to_string(&file).unwrap();
+        write_shared(&folder, Some(&body), &[]).unwrap();
         assert!(!file.exists() && !folder.join(".moonship").exists());
         assert!(!broken(&folder));
         // A file in the middle of a merge is not read, and nothing is
@@ -1358,6 +1583,26 @@ mod tests {
         std::fs::create_dir_all(folder.join(".moonship")).unwrap();
         std::fs::write(&file, "{\"actions\":[\n<<<<<<< HEAD\n").unwrap();
         assert!(broken(&folder) && shared(&folder).is_empty());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_link_planted_where_the_file_is_first_written_is_not_written_through() {
+        let folder = std::env::temp_dir().join(format!("ms-actions-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join(".moonship")).unwrap();
+        let victim = folder.join("victim");
+        std::fs::write(&victim, "kept\n").unwrap();
+        // A repository commits links where Moonship would write first.
+        for n in 0..2 {
+            let at = folder.join(format!(".moonship/.actions.json.{}{}", std::process::id(), if n == 0 { String::new() } else { format!("-{n}") }));
+            std::os::unix::fs::symlink(&victim, at).unwrap();
+        }
+        let dev = Action { name: "Dev".into(), command: "pnpm dev".into(), icon: "play".into(), ..Action::default() };
+        write_shared(&folder, None, std::slice::from_ref(&dev)).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
+        assert_eq!(shared(&folder).into_iter().map(|s| s.action).collect::<Vec<_>>(), [dev]);
+        assert!(std::fs::symlink_metadata(folder.join(format!(".moonship/.actions.json.{}", std::process::id()))).unwrap().file_type().is_symlink());
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1378,5 +1623,6 @@ mod tests {
         assert!(needs_person(&["add", "Dev", "x", "--when", "made"]));
         assert!(!needs_person(&["add", "Dev", "x", "--key", "1"]));
         assert!(needs_person(&["allow", "Dev"]));
+        assert!(needs_person(&["seen", "0"]));
     }
 }

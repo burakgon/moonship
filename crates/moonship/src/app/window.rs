@@ -25,6 +25,7 @@ mod finding;
 mod agent_picker;
 mod agent_chosen;
 mod agents_card;
+mod projects_page;
 mod usage_popover;
 mod resuming;
 mod upkeep;
@@ -516,6 +517,7 @@ fn open(
         project_find: None,
         agent_picker: None,
         agents_card: None,
+        projects_page: None,
         usage_popover: None,
         desk: Default::default(),
         tidying: Default::default(),
@@ -1159,6 +1161,8 @@ struct Viewer {
     agent_picker: Option<super::agent_picker::AgentPicker>,
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
+    /// Each computer's projects, what each is set to, and what can go.
+    projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
     /// A project's actions and Open In: what they found and asked.
     desk: actions::Desk,
@@ -1688,6 +1692,7 @@ impl Viewer {
                     super::talk::Want::Read(path) => self.read_kept(&path),
                     super::talk::Want::Takeback(ask) => self.takeback(view, ask),
                     super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
+                    super::talk::Want::Text(path) => self.read_as_text(&path),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1714,7 +1719,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -1895,6 +1900,9 @@ impl Viewer {
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
+                        Command::AddProject => self.open_projects(view, super::projects_page::Pick::Add, None),
+                        Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),
+                        Command::CleanUpWorkspaces => self.open_projects(view, super::projects_page::Pick::Cleanup(None), None),
                         Command::Review => self.toggle_changes(view),
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
@@ -2641,6 +2649,7 @@ impl Viewer {
         }
         // A window onto one Terminal closes with it; the App shows another.
         if gone && !self.control && self.bar.is_none() {
+            super::talk::let_go_pending();
             self.app.terminate();
         }
     }
@@ -2664,7 +2673,7 @@ impl Viewer {
                 Some(Auth::Granted) => {
                     self.post_notifications(route, &alert, sound && !own);
                     if own {
-                        self.play_alert(alert.sound);
+                        self.sound_alert(alert);
                     }
                     return;
                 }
@@ -2675,7 +2684,7 @@ impl Viewer {
             }
         }
         if sound {
-            self.play_alert(alert.sound);
+            self.sound_alert(alert);
         }
     }
 
@@ -2690,15 +2699,15 @@ impl Viewer {
             return;
         }
         let sound_carrier = ids.iter().copied().find(|&id| bar.alert_sound(id) == Some(alert.sound)).or_else(|| ids.first().copied());
-        let sound_file = format!("{}.wav", alert.sound.name());
+        let sound_file = alert.sound.file();
         let resolved_sound = if !sounds {
             notify::Sound::None
-        } else if notify::bundle_has_resource(&sound_file) {
-            notify::Sound::Named(&sound_file)
+        } else if notify::bundle_has_resource(sound_file) {
+            notify::Sound::Named(sound_file)
         } else {
             notify::Sound::Default
         };
-        let items: Vec<(u32, String, String)> = ids.into_iter().map(|id| (id, bar.name(id).into_owned(), bar.message(id).to_owned())).collect();
+        let items: Vec<(u32, String, String)> = ids.into_iter().map(|id| (id, bar.name(id).into_owned(), bar.banner_words(id))).collect();
         for (id, title, body) in items {
             self.next_notification += 1;
             let identifier = format!("moonship-{id}-{}", self.next_notification);
@@ -2732,6 +2741,7 @@ impl Viewer {
             self.agent_picker = None;
             self.agents_card = None;
             self.desk.page = None;
+            self.projects_page = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3432,6 +3442,7 @@ impl Viewer {
         rows.push_str(&self.describe_pull_marks());
         rows.push_str(&self.describe_welcome());
         rows.push_str(&self.describe_browser_more());
+        rows.push_str(&self.describe_projects_page());
         rows.push_str(&self.describe_usage());
         rows.push_str(&self.describe_tidy());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
@@ -3711,6 +3722,7 @@ impl Viewer {
         self.draw_pull_page(view, &mut over);
         self.draw_agent_picker_over_page(view, &mut over);
         self.draw_browser_more(view, &mut over);
+        self.draw_projects_page(view, &mut over);
         self.draw_usage(&mut over);
         self.draw_tidy(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
@@ -3828,6 +3840,9 @@ impl Viewer {
     /// Quits, installing first an update that is ready: the next launch
     /// is of it, and the Terminals run on in it.
     fn quit(&self, view: View) {
+        // Drafts let go in a list still open go now: an App that quits, also
+        // for an update, closes its lists (0.29).
+        super::talk::let_go_pending();
         if let Some(updater) = &self.updater {
             updater.install_ready();
         }

@@ -12,7 +12,7 @@ $| = 1;
 my $json = JSON::PP->new->canonical->utf8;
 my $id = '0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6';
 for my $at (0 .. $#ARGV - 1) {
-    $id = $ARGV[$at + 1] if $ARGV[$at] eq '--session';
+    $id = $ARGV[$at + 1] if $ARGV[$at] eq '--session' || $ARGV[$at] eq '--session-id';
 }
 my $folder = getcwd();
 (my $safe = $folder) =~ s{^/}{};
@@ -31,6 +31,13 @@ sub entry {
     close $out;
 }
 sub b64 { my $s = encode_base64($_[0], ''); return $s }
+# Tells the Terminal how its conversation is resumed, when it may.
+sub report {
+    return unless defined $ENV{OSC7577_TOKEN};
+    require Digest::SHA;
+    my $body = "pid=$$:time=" . time . ':argv=' . join(',', b64('pi'), b64('--session'), b64($id)) . ':cwd=' . b64($folder);
+    print "\e]7577;$body:mac=" . Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}") . "\e\\";
+}
 sub status { print "\e]7501;state=$_[0]:app=pi\e\\" }
 my ($editor, $last) = ('', '');
 sub draw {
@@ -44,11 +51,7 @@ sub draw {
 entry({ type => 'session_info', name => '' }) if !-e $file;
 system('stty', 'raw', '-echo');
 print "\e[?2004h";
-if (defined $ENV{OSC7577_TOKEN}) {
-    require Digest::SHA;
-    my $body = "pid=$$:time=" . time . ':argv=' . join(',', b64('pi'), b64('--session'), b64($id)) . ':cwd=' . b64($folder);
-    print "\e]7577;$body:mac=" . Digest::SHA::sha256_hex("$body:$ENV{OSC7577_TOKEN}") . "\e\\";
-}
+report();
 draw();
 my $pasting = 0;
 my $in = '';
@@ -62,6 +65,38 @@ while (sysread(STDIN, my $byte, 1)) {
         next if $editor eq '';
         my $text = $editor;
         $editor = '';
+        # As Pi's prompt: all of a trimmed text that begins with ! is one
+        # command (interactive-mode.js). Told where it ran, not run.
+        (my $trimmed = $text) =~ s/^\s+|\s+$//g;
+        # A new conversation, as /new begins one: in a file of its own, told.
+        if ($trimmed eq '/new') {
+            $id = sprintf('0197a4c2-5b1e-7c3d-8e4f-%012x', $$ * 1000 + time % 1000);
+            $file = "$dir/2026-12-19T09-10-00-000Z_$id.jsonl";
+            $n = 0;
+            entry({ type => 'session_info', name => '' });
+            report();
+            $last = 'a new conversation';
+            draw();
+            next;
+        }
+        if ($trimmed =~ /^!!?(.*)$/s) {
+            (my $command = $1) =~ s/^\s+|\s+$//g;
+            if ($command ne '') {
+                open my $ran, '>>', "$ENV{HOME}/pi-ran" or die;
+                print $ran "$command\n";
+                close $ran;
+                draw();
+                next;
+            }
+        }
+        # Told `ask`, it asks something, as an extension's confirm does,
+        # until the next line.
+        if ($text eq 'ask') {
+            status('blocked');
+            $last = 'Allow it?';
+            draw();
+            next;
+        }
         status('working');
         entry({ type => 'message', message => { role => 'user', content => [{ type => 'text', text => $text }] } });
         select(undef, undef, undef, 0.2);

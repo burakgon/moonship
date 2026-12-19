@@ -117,6 +117,7 @@ impl Viewer {
                 self.open_rings(view);
             }
             Outcome::Browser => self.open_browser_page(view, None, false),
+            Outcome::Projects => self.open_projects(view, crate::app::projects_page::Pick::All, None),
             Outcome::File => self.open_settings_file(view),
             Outcome::Shortcuts => self.open_shortcuts(view, true),
         }

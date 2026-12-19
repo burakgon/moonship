@@ -34,6 +34,7 @@ mod mcp;
 mod models;
 mod notifications;
 mod palette;
+mod plan_stop;
 mod projects;
 mod profiles;
 mod questions;
@@ -53,6 +54,9 @@ mod update;
 #[path = "update/linux.rs"]
 mod update;
 mod wire;
+#[cfg(test)]
+#[path = "../tests/harness/started.rs"]
+mod started;
 
 use std::process::ExitCode;
 use wire::{Reply, Request};

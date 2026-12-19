@@ -65,9 +65,12 @@ printf 'APPL????' > "$helper/Contents/PkgInfo"
 # strings it needs if the user then elects to grant a device permission.
 for plist in "$app/Contents/Info.plist" "$helper/Contents/Info.plist"; do
     plutil -insert NSCameraUsageDescription -string 'Allow camera access for websites you approve in Moonship.' "$plist"
-    plutil -insert NSMicrophoneUsageDescription -string 'Allow microphone access for websites you approve in Moonship.' "$plist"
     plutil -insert NSLocationUsageDescription -string 'Share your location with websites you approve in Moonship.' "$plist"
 done
+# The App's own plist has its microphone sentence already (bundle.sh), one
+# for talking and for websites both: `plutil -insert` refuses a key that is
+# there, so the Helper's alone is given one here.
+plutil -insert NSMicrophoneUsageDescription -string 'Allow microphone access for websites you approve in Moonship.' "$helper/Contents/Info.plist"
 plutil -insert NSLocalNetworkUsageDescription -string 'Open websites and development servers on your local network.' "$helper/Contents/Info.plist"
 compile() {
     xcrun clang -I "$sdk" -mmacosx-version-min=26.0 -DCEF_API_VERSION=15600 -O2 -Wall -Werror -fblocks "$@"

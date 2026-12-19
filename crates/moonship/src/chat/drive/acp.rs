@@ -459,6 +459,8 @@ impl Acp {
                         }
                         self.note("plain", &format!("{} is finishing work of its own. Send again in a moment.", self.title()));
                     } else if dialect::limited(agent, &refusal) {
+                        // Its provider's limit stops this turn: the chat waits for it (0.29).
+                        self.events.push(Event::State(J::obj().with("usedUp", true)));
                         self.note("bad", &format!("{} reached a usage limit of its model's provider: {error}", self.title()));
                     } else {
                         self.note("bad", &error);
@@ -960,17 +962,12 @@ impl Driver for Acp {
         if message.steer {
             return Err("It reads messages between turns.".into());
         }
+        // Each picture is looked at before the agent is started for it; one
+        // it cannot see goes by its path, unread.
+        let (pictures, words) = super::given(message.files, self.images);
+        let mut prompt: Vec<J> = pictures.into_iter().map(|(kind, bytes)| J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))).collect();
+        let text = format!("{}{words}", message.text);
         self.start()?;
-        let mut prompt = Vec::new();
-        let mut text = message.text.to_owned();
-        for file in message.files {
-            let path = file.str("path").unwrap_or_default();
-            let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") && self.images => prompt.push(J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))),
-                _ => text += &format!("\n\n[Attached file: {path}]"),
-            }
-        }
         prompt.push(J::obj().with("type", "text").with("text", text));
         self.prompts += 1;
         let id = self.call("session/prompt", J::obj().with("sessionId", self.session.as_str()).with("prompt", J::Arr(prompt)), "prompt", false);
@@ -1095,6 +1092,7 @@ impl Driver for Acp {
         let Some(mut process) = self.process.take() else { return false };
         process.rest();
         self.ready = false;
+        self.booted = None;
         true
     }
 }

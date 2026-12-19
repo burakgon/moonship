@@ -55,8 +55,8 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 color = ink.muted, overflow = TextOverflow.MiddleEllipsis)
         }
         val ship = row?.id?.let { host.ships.answers[it] }
-        // The pill stands when there is something: changes, commits to push, or a pull request.
-        if (ship != null && (ship.files > 0 || ship.ahead > 0 || ship.pr != null) && current != null) {
+        // The pill stands when there is something: changes, commits to push or to pull, a pull request, a merge that waits.
+        if (ship != null && ship.anything && current != null) {
             val label = t(R.string.changes)
             Row(Modifier.height(44.dp).clip(CircleShape).background(ink.text.copy(alpha = .09f))
                 .clickable(role = Role.Button) { state.openChanges() }
@@ -64,7 +64,13 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                 .testTag("workspace-changes").padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 val pr = ship.pr
+                val conflicts = ship.paused?.unresolved?.size ?: 0
                 when {
+                    // While Git waits in a merge, the pill says so in red, as the window's button does.
+                    conflicts > 0 -> {
+                        Sign(S.Failed, tint = ink.danger, size = 16.dp)
+                        Text(t(R.string.git_conflicts_mark, conflicts), color = ink.danger, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     ship.files > 0 && ship.linesComplete && ship.added + ship.removed > 0 -> {
                         // Zero is never shown: "+2", not "+2 −0".
                         if (ship.added > 0) Text("+${ship.added}", color = ink.good, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -75,6 +81,10 @@ internal fun WorkspaceHeader(state: WorkspaceState, back: Boolean = true) {
                     pr != null -> {
                         Sign(S.PullRequest, tint = ink.muted, size = 16.dp)
                         Text("#${pr.number}", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    ship.ahead == 0 && ship.behind > 0 -> {
+                        Glyph(G.ArrowDown, tint = ink.muted, size = 16.dp)
+                        Text(ship.behind.toString(), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                     else -> {
                         Sign(S.Commit, tint = ink.muted, size = 16.dp)
@@ -121,13 +131,18 @@ private fun RowScope.WideTools(state: WorkspaceState) {
     val ship = host.projects.active?.id?.let { host.ships.answers[it] }
     val room = LocalPanelRoom.current
     val pr = ship?.pr
-    if ((!fleet.panelOpen || !room) && ship != null && (ship.files > 0 || ship.ahead > 0 || pr != null)) {
+    if ((!fleet.panelOpen || !room) && ship != null && ship.anything) {
         Row(Modifier.height(32.dp).clip(RoundedCornerShape(9.dp)).clickable {
             // Without room for the panel, Changes opens over the card.
             if (room) { fleet.panelOpen = true; fleet.panelFiles = false } else state.openChanges()
         }.testTag("workspace-changes")
             .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val conflicts = ship.paused?.unresolved?.size ?: 0
             when {
+                conflicts > 0 -> {
+                    Sign(S.Failed, tint = ink.danger, size = 15.dp)
+                    Text(t(R.string.git_conflicts_mark, conflicts), color = ink.danger, fontSize = 13.sp)
+                }
                 ship.files > 0 && ship.linesComplete && ship.added + ship.removed > 0 -> {
                     if (ship.added > 0) Text("+${ship.added}", color = ink.good, fontSize = 13.sp)
                     if (ship.removed > 0) Text("−${ship.removed}", color = ink.danger, fontSize = 13.sp)
@@ -136,6 +151,10 @@ private fun RowScope.WideTools(state: WorkspaceState) {
                 pr != null -> {
                     Sign(S.PullRequest, tint = ink.muted, size = 15.dp)
                     Text("#${pr.number}", color = ink.muted, fontSize = 13.sp)
+                }
+                ship.ahead == 0 && ship.behind > 0 -> {
+                    Glyph(G.ArrowDown, tint = ink.muted, size = 15.dp)
+                    Text(ship.behind.toString(), color = ink.muted, fontSize = 13.sp)
                 }
                 else -> {
                     Sign(S.Commit, tint = ink.muted, size = 15.dp)
@@ -311,6 +330,12 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         if (host.ships.supported != true && !target.session.raw) Choice(G.Diff, R.string.changes, "workspace-review") {
             dismiss(); state.openChanges()
         }
+        // A computer of 0.29: the project's actions and the workspace's pull request.
+        val ws = host.projects.listing.workspace(target.id)?.takeIf { it.id.isNotEmpty() && host.board.able }
+        if (ws != null) {
+            Choice(G.Play, R.string.actions_menu, "workspace-actions") { dismiss(); state.actions = ws }
+            Choice(G.GitPullRequest, R.string.pull_menu, "workspace-pull") { go(PullPage(host, ws)) }
+        }
         Choice(G.Fullscreen, R.string.space_full, "workspace-full") { dismiss(); host.full() }
         val form = state.otherForm(target.session)
         if (form != null) Choice(if (form) G.MessagesSquare else G.SquareTerminal, form.formName, "chat-form") {
@@ -320,6 +345,21 @@ private fun MoreMenu(state: WorkspaceState, target: Target, open: Boolean, dismi
         else if (!host.sidebar.follows && AgentProgram.Claude.chatName in host.projects.listing.chatAgents &&
             target.session.facts.let { AgentProgram.told(it.app, it.program) } == AgentProgram.Claude)
             Choice(G.MessagesSquare, R.string.chat_continue_chat, "as-chat") { dismiss(); state.continueAsChat(target) }
+        // A chat's own (0.29): its panels, going on from it, and how much of the work shows.
+        val room = host.chat(target.id)?.takeIf { it.state?.form != "terminal" }
+        if (room != null) {
+            val can = room.state?.can.orEmpty()
+            HorizontalDivider(color = ink.hairline)
+            if ("status" in can) Choice(G.Info, R.string.panel_status_menu, "chat-status") { dismiss(); room.panel = "status" }
+            if ("mcp" in can) Choice(G.Plug, R.string.panel_mcp, "chat-mcp") { dismiss(); room.panel = "mcp" }
+            if (room.forks && room.items.any { it.kind == "turn" && it.json.has("end") }) Choice(G.GitBranch, R.string.fork_conversation, "chat-fork") {
+                dismiss(); host.goOnFrom(room, null, GoOn.Fork)
+            }
+            if (room.hello?.chat?.isNotEmpty() == true && room.items.any { it.kind == "turn" && it.json.has("end") })
+                Choice(G.Bot, R.string.continue_with, "chat-continue") { dismiss(); room.continuing = true }
+            HorizontalDivider(color = ink.hairline)
+            ShowsChoices(dismiss)
+        }
         HorizontalDivider(color = ink.hairline)
         if (!target.session.raw) Choice(G.Pencil, R.string.tab_rename_now, "tab-rename") { dismiss(); state.rename = target }
         Choice(G.X, R.string.tab_close_now, "tab-close", danger = true) { dismiss(); state.closing = CloseIntent(target) }

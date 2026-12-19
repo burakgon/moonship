@@ -83,15 +83,27 @@ pub struct Composer {
     /// The agent's commands, once asked: name, what it does, what follows.
     pub commands: Option<Vec<(String, String, String)>>,
     pub asked_commands: bool,
-    /// The chat the draft belongs to, and the draft as last kept.
-    chat: Option<String>,
+    /// Where the draft is kept, and the draft as last kept.
+    disk: Option<DraftFiles>,
     kept: String,
     /// When the field last changed here, in milliseconds since 1970; and
     /// the draft as the chat's program last had it, whoever wrote it.
     pub at: f64,
     pub synced: Option<String>,
+    /// Why the chat's program would not keep the last draft it was told:
+    /// that draft stands on this computer only, and is never taken for an
+    /// older one the program has.
+    pub refused: Option<String>,
     /// Since when a change waits to be told to the chat's program.
     pub unsaid: Option<std::time::Instant>,
+    /// The field holds what 0.28 left after a step back: the first draft
+    /// the chat's program tells is weighed against it, and the one that
+    /// loses is put aside. Here the words this window kept before 0.28
+    /// changed or took them, which the program may still have.
+    pub since: Option<String>,
+    /// The last draft could not be written on this computer's disk, as the
+    /// field said once.
+    unkept: bool,
     /// Files of this computer a draft kept, to send on their way again.
     pub restore: Vec<J>,
     pub drag: Option<Drag>,
@@ -115,6 +127,26 @@ pub struct Composer {
     pub parked_seen: u64,
     /// Every waiting message shown, not the first few (Show All).
     pub queue_open: bool,
+    /// A `!` was typed into the empty field: Return runs its line in the
+    /// workspace while it is one (0.29, parity).
+    pub bang: bool,
+}
+
+/// Whether the field's draft is on the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    Yes,
+    /// The field has nowhere to be kept: it lives as long as the window.
+    Nowhere,
+    /// It could not be written: the field says so once.
+    Failed,
+}
+
+/// What writing the draft came to, and why it failed.
+enum Written {
+    Yes,
+    Nowhere,
+    Failed(String),
 }
 
 /// What the cards over the field can do, as the chat says now.
@@ -133,24 +165,117 @@ pub struct QueueShown {
     pub working: bool,
 }
 
-/// Where drafts are kept: beside the restore file, a file for each chat.
-fn draft_path(chat: &str, extension: &str) -> Option<PathBuf> {
-    if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return None;
+/// Writes a draft's file whole, or not at all.
+fn put(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path.parent().ok_or(std::io::ErrorKind::InvalidInput)?)?;
+    let partial = path.with_extension("partial");
+    let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
+        use std::io::Write;
+        f.write_all(bytes)
+    });
+    written.and_then(|()| std::fs::rename(&partial, path))
+}
+
+/// Takes a draft's file away; none there is as good.
+fn gone(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
-    #[cfg(test)]
-    std::env::var_os("MOONSHIP_RESTORE")?;
-    Some(crate::restore::path()?.parent()?.join("drafts").join(format!("{chat}.{extension}")))
+}
+
+/// A draft's file: none where it is not there, `Err` where it is and
+/// could not be read.
+fn read_kept(path: Option<PathBuf>) -> Result<Option<String>, ()> {
+    match path.map(std::fs::read_to_string) {
+        None => Ok(None),
+        Some(Ok(text)) => Ok(Some(text)),
+        Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Some(Err(_)) => Err(()),
+    }
+}
+
+/// When a file was last written, in milliseconds since 1970.
+fn written_at(path: &std::path::Path) -> Option<f64> {
+    let since = std::fs::metadata(path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_secs_f64() * 1000.)
+}
+
+/// Where a chat's draft is kept on this computer: whole, its words alone,
+/// as 0.28 keeps them, and a note that its last change could not be kept,
+/// which the field says when it opens again.
+#[derive(Debug, Clone)]
+struct DraftFiles {
+    whole: PathBuf,
+    words: PathBuf,
+    unkept: PathBuf,
+}
+
+impl DraftFiles {
+    /// Those of `chat` in `folder`.
+    fn in_folder(folder: &std::path::Path, chat: &str) -> DraftFiles {
+        let [whole, words, unkept] = ["json", "txt", "unkept"].map(|extension| folder.join(format!("{chat}.{extension}")));
+        DraftFiles { whole, words, unkept }
+    }
+
+    /// Those of `chat`: beside the restore file, a pair for each chat. A
+    /// test keeps none but in its own folder.
+    fn of(chat: &str) -> Option<DraftFiles> {
+        if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            return None;
+        }
+        #[cfg(test)]
+        std::env::var_os("MOONSHIP_RESTORE")?;
+        Some(Self::in_folder(&crate::restore::path()?.parent()?.join("drafts"), chat))
+    }
 }
 
 impl Composer {
+    /// The field with the draft kept for `chat`: whole, and its words
+    /// alone, which a window of 0.28 after a step back shows, changes, and
+    /// takes away once it sent or cleared them. Words there other than the
+    /// draft's, or none where the draft says they were written, are what
+    /// 0.28 left in the field since.
     pub fn new(chat: Option<&str>) -> Composer {
-        // What 0.28 kept was the words alone.
-        let kept = chat.and_then(|c| draft_path(c, "json")).and_then(|p| std::fs::read(p).ok()).and_then(|b| J::parse(&String::from_utf8_lossy(&b)));
-        let kept = kept.or_else(|| {
-            let text = chat.and_then(|c| draft_path(c, "txt")).and_then(|p| std::fs::read_to_string(p).ok())?;
-            Some(J::obj().with("text", text))
-        });
+        Self::with_disk(chat.and_then(DraftFiles::of))
+    }
+
+    /// The same, with the draft kept in `disk`.
+    fn with_disk(disk: Option<DraftFiles>) -> Composer {
+        let (whole_at, words_at) = (disk.as_ref().map(|d| d.whole.clone()), disk.as_ref().map(|d| d.words.clone()));
+        // A file there that says nothing this one reads, empty or cut short
+        // by a loss of power, is not known, and nothing is taken for gone.
+        let whole = match read_kept(whole_at) {
+            Ok(Some(text)) => J::parse(&text).filter(|j| matches!(j, J::Obj(_))).map(Some).ok_or(()),
+            other => other.map(|_| None),
+        };
+        let written = words_at.as_deref().and_then(written_at);
+        let words = match read_kept(words_at) {
+            Ok(Some(text)) if text.is_empty() => Err(()),
+            other => other,
+        };
+        // 0.28 wrote its words since where they differ beside a draft that
+        // says its own were written, or had none: without the mark, the
+        // words beside the draft could not be written then, and are older.
+        let (kept, since) = match (whole, words) {
+            (Ok(Some(whole)), Ok(Some(words))) if whole.str("text") == Some(words.as_str()) => (Some(whole), None),
+            (Ok(Some(whole)), Ok(Some(words))) if whole.flag("words") || whole.str("text").is_none_or(str::is_empty) => {
+                let was = whole.str("text").unwrap_or_default().to_owned();
+                (Some(whole.with("text", words)), Some((was, written)))
+            }
+            // The words it wrote are gone: 0.28 sent or cleared them. What
+            // stood before a waiting message was taken up to change is what
+            // is left once 0.28 sent that one.
+            (Ok(Some(whole)), Ok(None)) if whole.flag("words") && whole.str("text").is_some_and(|t| !t.is_empty()) => {
+                let was = whole.str("text").unwrap_or_default().to_owned();
+                (whole.get("editing").and_then(|e| e.get("before")).cloned(), Some((was, whole.num("at"))))
+            }
+            (Ok(None), Ok(Some(words))) => (Some(J::obj().with("text", words)), Some((String::new(), written))),
+            // Where a file is there and could not be read, what could be is
+            // shown, and nothing is taken for gone.
+            (whole, words) => (whole.ok().flatten().or_else(|| words.ok().flatten().map(|text| J::obj().with("text", text))), None),
+        };
         let mut composer = Composer {
             editor: Editor::chat(String::new()),
             files: vec![],
@@ -160,11 +285,14 @@ impl Composer {
             menu: None,
             commands: None,
             asked_commands: false,
-            chat: chat.map(str::to_owned),
+            disk,
             kept: String::new(),
             at: 0.,
             synced: None,
+            refused: None,
             unsaid: None,
+            since: None,
+            unkept: false,
             restore: vec![],
             drag: None,
             queue: QueueShown::default(),
@@ -176,11 +304,27 @@ impl Composer {
             parked: usize::MAX,
             parked_seen: 0,
             queue_open: false,
+            bang: false,
         };
-        if let Some(kept) = kept {
-            composer.take(&kept);
+        if let Some(kept) = &kept {
+            composer.take(kept);
             composer.at = kept.num("at").unwrap_or(0.);
-            composer.kept = composer.whole().text();
+        }
+        composer.kept = composer.whole().text();
+        // Its last change could not be kept on this disk (a disk nearly full
+        // takes the words alone and refuses the draft): said once more.
+        if let Some(why) = composer.disk.as_ref().and_then(|d| std::fs::read_to_string(&d.unkept).ok()) {
+            let why = why.trim();
+            composer.warning = Some(format!("This draft's last change could not be kept on this computer's disk ({}): what stands here may be older than it was.", if why.is_empty() { "it was full" } else { why }));
+            composer.unkept = true;
+        }
+        // 0.28 tells the chat's program nothing: what it left is as old as
+        // when it wrote it, and told; the first draft the program tells is
+        // weighed against it.
+        if let Some((was, at)) = since {
+            composer.at = at.unwrap_or_else(crate::chat::js::now_ms);
+            composer.unsaid = Some(std::time::Instant::now());
+            composer.since = Some(was);
         }
         composer
     }
@@ -248,39 +392,129 @@ impl Composer {
         }
     }
 
-    /// Keeps the draft where it outlives the window.
-    pub fn keep(&mut self) {
+    /// Keeps the draft where it outlives the window, and says once over
+    /// the field where it could not.
+    pub fn keep(&mut self) -> Kept {
         let whole = self.whole().text();
         if whole == self.kept {
-            return;
+            return Kept::Yes;
         }
         self.at = crate::chat::js::now_ms();
         self.unsaid.get_or_insert_with(std::time::Instant::now);
-        let Some(path) = self.chat.as_deref().and_then(|c| draft_path(c, "json")) else { return };
-        if self.empty() && self.editing.is_none() {
-            let _ = std::fs::remove_file(&path);
-        } else if let Some(folder) = path.parent() {
-            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-            let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder);
-            let partial = path.with_extension("partial");
-            let bytes = J::parse(&whole).unwrap_or_else(J::obj).with("at", self.at).text();
-            let written = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&partial).and_then(|mut f| {
-                use std::io::Write;
-                f.write_all(bytes.as_bytes())
-            });
-            if written.and_then(|()| std::fs::rename(&partial, &path)).is_err() {
-                return;
+        let kept = self.write(&whole);
+        match kept {
+            Written::Failed(why) => {
+                if !self.unkept {
+                    self.warning = Some(format!("This draft could not be kept on this computer's disk ({why}): it is in the field while the window is open."));
+                    // Noted beside it where that can be, for the field to
+                    // say so when it opens again.
+                    if let Some(disk) = &self.disk {
+                        use std::io::Write;
+                        use std::os::unix::fs::OpenOptionsExt;
+                        let note = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&disk.unkept);
+                        let _ = note.and_then(|mut f| f.write_all(why.as_bytes()));
+                    }
+                }
+                self.unkept = true;
+                Kept::Failed
             }
+            Written::Yes => {
+                if self.unkept
+                    && let Some(disk) = &self.disk
+                {
+                    let _ = gone(&disk.unkept);
+                }
+                self.unkept = false;
+                self.kept = whole;
+                Kept::Yes
+            }
+            Written::Nowhere => Kept::Nowhere,
         }
-        // What 0.28 kept is this file's now.
-        if let Some(old) = self.chat.as_deref().and_then(|c| draft_path(c, "txt")) {
-            let _ = std::fs::remove_file(old);
+    }
+
+    /// Says `line` over the field, after what it says of a draft this disk
+    /// could not keep while that stands.
+    pub fn say(&mut self, line: String) {
+        self.warning = Some(match self.warning.take() {
+            Some(disk) if self.unkept => format!("{disk} {line}"),
+            _ => line,
+        });
+    }
+
+    /// Keeps the field's draft again, though it did not change: once what
+    /// 0.28 left was weighed against the program's, it is written as this
+    /// version keeps a draft.
+    pub fn keep_anew(&mut self) -> Kept {
+        self.kept.clear();
+        self.keep()
+    }
+
+    /// Writes the draft: its words alone first, as 0.28 kept them, so
+    /// that a window of 0.28 after a step back shows them; then the whole,
+    /// which says the words beside it were written. Words gone from beside
+    /// a draft that says so were sent or cleared by 0.28. Where the words
+    /// cannot be written, the whole says it has none before they go; where
+    /// that fails too, both stay as they were, an older pair.
+    fn write(&self, whole: &str) -> Written {
+        let Some(disk) = &self.disk else { return Written::Nowhere };
+        let (path, words) = (&disk.whole, &disk.words);
+        let failed = |e: std::io::Error| Written::Failed(e.to_string());
+        // One notion of empty for both: words are kept only beside a draft.
+        if self.empty() && self.editing.is_none() {
+            // The words go first: a window that ends between leaves a draft
+            // that says they were written, read as emptied.
+            if let Err(e) = gone(words).and_then(|()| gone(path)) {
+                return failed(e);
+            }
+            return Written::Yes;
         }
-        self.kept = whole;
+        let mut draft = J::parse(whole).unwrap_or_else(J::obj).with("at", self.at);
+        let text = self.text();
+        if !text.is_empty() && put(words, text.as_bytes()).is_ok() {
+            draft.set("words", true);
+            return put(path, draft.text().as_bytes()).map_or_else(failed, |()| Written::Yes);
+        }
+        if let Err(e) = put(path, draft.text().as_bytes()) {
+            return failed(e);
+        }
+        let _ = gone(words);
+        Written::Yes
+    }
+
+    /// The chat's program would not keep what stands in the field: it is
+    /// not taken for synced, and the field says once why it stays here.
+    pub fn draft_refused(&mut self, why: &str) {
+        self.synced = None;
+        if self.refused.as_deref() != Some(why) {
+            self.warning = Some(format!("This draft is kept on this computer only, not with your other windows and phones: {why}"));
+            self.refused = Some(why.to_owned());
+        }
+    }
+
+    /// Whether the draft the chat's program told takes the place of what
+    /// stands here: where nothing was written here since the program last
+    /// had this field's draft, or where theirs is the newer. Never in place
+    /// of one it refused, nor of a waiting message being changed.
+    pub fn takes_theirs(&self, theirs_at: f64) -> bool {
+        let ours = self.shared().text();
+        self.refused.is_none() && self.editing.is_none() && (self.synced.as_deref() == Some(ours.as_str()) || self.synced.is_none() && theirs_at > self.at)
+    }
+
+    /// Adds another draft to what stands in the field: its words after a
+    /// blank line, its quotes, and its files on the chat's computer.
+    pub fn add(&mut self, other: &J) {
+        let words = other.str("text").unwrap_or_default().trim();
+        if !words.is_empty() {
+            let text = if self.text().trim().is_empty() { words.to_owned() } else { format!("{}\n\n{words}", self.text().trim_end()) };
+            self.set(&text);
+        }
+        self.quotes.extend(other.arr("quotes").iter().filter_map(Quote::of));
+        self.files.extend(other.arr("files").iter().filter_map(File::there_of));
     }
 
     /// Puts other words in the field, the cursor at their end.
     pub fn set(&mut self, text: &str) {
+        self.bang = false;
         self.editor = Editor::chat(text.to_owned());
         let end = self.editor.field.value.len();
         self.editor.field.set_cursor(end, false);
@@ -583,7 +817,11 @@ impl Composer {
         let dark = t.is_dark();
         p.marks.push(Mark::Shadow { x: card.x, y: card.y + px(6.), width: card.width as u16, height: card.height as u16, radius: px(18.) as u16, soft: px(22.) as u16, color: if dark { [0, 0, 0, 0x26] } else { [0x1a, 0x26, 0x40, 0x14] } });
         let ring = px(0.5).max(1);
-        p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18.5, if dark { c.edge } else { [0, 0, 0, 0x12] });
+        // A line to run is marked as one, as the agent's own shell mode is.
+        let runs = super::panels::runs(self, shown.options);
+        let ring = if runs { px(1.5).max(2) } else { ring };
+        let edge = if runs { tint(t.palette[5], 0xff) } else if dark { c.edge } else { [0, 0, 0, 0x12] };
+        p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18. + f64::from(ring) / scale, edge);
         p.fill(card, 18., tint(super::view::composer_face(t), 0xff));
         let mut inner_y = card.y + px(13.);
         // Quotes over the files, the files over the field.
@@ -754,8 +992,14 @@ impl Composer {
         }
         // What Return does now, while the agent works and words wait to go,
         // where there is room for it.
-        if self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh && !covered {
-            let says = if self.queue.adds { "↩ adds to this turn" } else { "↩ waits its turn" };
+        if !covered && (runs || self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh) {
+            let says = if runs {
+                "↩ runs it in the workspace"
+            } else if self.queue.adds {
+                "↩ adds to this turn"
+            } else {
+                "↩ waits its turn"
+            };
             let w = px(text::wide(Style::Note, says));
             if right - w - px(8.) > x {
                 p.text(Rect { x: right - w - px(4.), width: w + 2, ..chip }, says, Style::Note, Align::Start, c.tertiary);
@@ -943,6 +1187,30 @@ mod tests {
         assert_eq!(items[0].1, "Sum the conversation up to free its room");
         assert!(c.accept());
         assert_eq!(c.text(), "/compact");
+    }
+
+    /// A disk nearly full takes the small file of words and refuses the
+    /// draft beside it: the next open shows the newer words, and says the
+    /// draft could not be kept on this computer's disk.
+    #[test]
+    fn words_whose_draft_the_disk_refused_come_up_newest_with_the_line_about_the_disk() {
+        let folder = std::env::temp_dir().join(format!("ms-write-nearly-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let disk = || DraftFiles::in_folder(&folder, "c0ffee");
+        let mut c = Composer::with_disk(Some(disk()));
+        c.set("first words");
+        c.quotes.push(Quote { from: "Terminal 2".into(), text: "error: boom".into(), code: None });
+        assert_eq!(c.keep(), Kept::Yes);
+        // The draft alone cannot be written: its folder is a file.
+        std::fs::write(folder.join("full"), "").unwrap();
+        c.disk.as_mut().unwrap().whole = folder.join("full/c0ffee.json");
+        c.set("newer words");
+        assert_eq!(c.keep(), Kept::Failed);
+        let again = Composer::with_disk(Some(disk()));
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!(again.text(), "newer words");
+        assert!(again.warning.as_deref().is_some_and(|w| w.contains("could not be kept on this computer's disk")), "{:?}", again.warning);
     }
 
     #[test]

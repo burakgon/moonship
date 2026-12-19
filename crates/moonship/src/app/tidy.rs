@@ -29,13 +29,18 @@ pub fn ask(connection: &Connection, words: &[String]) -> Result<String, String> 
     let lost = |_| "This computer did not answer.".to_owned();
     stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(lost)?;
     wire::send(&mut stream, &Request::List(words.to_vec()).encode()).map_err(lost)?;
-    match Reply::decode(&wire::receive(&mut stream, wire::MAX_FRAME).map_err(lost)?) {
+    // The list's answers are small: 300 notifications clipped take a
+    // megabyte at most, and anything far larger is no answer.
+    match Reply::decode(&wire::receive(&mut stream, LARGEST_ANSWER).map_err(lost)?) {
         Some(Reply::Text { text }) => Ok(text),
         Some(Reply::Failed { reason }) if reason == "malformed request" => Err(format!("{} runs a Moonship before 0.29, which cannot do this.", connection.name())),
         Some(Reply::Failed { reason }) => Err(reason),
         _ => Err("This computer did not answer.".into()),
     }
 }
+
+/// The most a list's answer may take.
+const LARGEST_ANSWER: usize = 8 << 20;
 
 /// Asks each in turn on a thread of its own, and tells the first refusal.
 pub fn send(asks: Vec<(Connection, Vec<String>)>, waker: Waker) -> mpsc::Receiver<Result<(), String>> {
@@ -157,21 +162,28 @@ pub fn frame(card: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec
     marks.push(card::filled(card, radius, scale, tint(theme.chrome.card, 0xff)));
 }
 
+/// The notifications as a computer told them: how many are unread, and
+/// the list, newest first.
+type Told = (usize, Vec<Read>);
+
 /// The notifications of the computer in front, as last asked.
 #[derive(Default)]
 pub struct Notices {
     pub computer: String,
     /// The revision the Sidebar told when they were last asked.
     asked: Option<u64>,
-    asking: Option<mpsc::Receiver<(u64, Result<String, String>)>>,
+    /// Read off the window's thread.
+    asking: Option<mpsc::Receiver<(u64, Result<Told, String>)>>,
     /// Newest first.
     pub list: Vec<Read>,
     pub unread: usize,
     pub failed: Option<String>,
     pub loaded: bool,
-    /// The newest number rung, of those another part posted: none before
-    /// the first answer, which rings nothing.
-    rung: Option<u64>,
+    /// The newest rung, of those another part posted, by its number and
+    /// its second: none before the first answer, which rings nothing. One
+    /// later by its second is new too, should the computer have begun its
+    /// numbers anew.
+    rung: Option<(u64, u64)>,
 }
 
 impl Notices {
@@ -188,7 +200,9 @@ impl Notices {
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (connection.clone(), waker.clone());
         let spawned = std::thread::Builder::new().name("notifications".into()).spawn(move || {
-            let _ = tx.send((revision, ask(&connection, &["notifications".into()])));
+            let told = ask(&connection, &["notifications".into()]);
+            let read = told.and_then(|text| crate::notifications::parse(&text).ok_or_else(|| "The list did not read.".to_owned()));
+            let _ = tx.send((revision, read));
             waker.wake();
         });
         if spawned.is_ok() {
@@ -213,14 +227,19 @@ impl Notices {
             Err(mpsc::TryRecvError::Disconnected) => Err("This computer did not answer.".to_owned()),
         };
         self.asking = None;
-        match told.and_then(|text| crate::notifications::parse(&text).ok_or_else(|| "The list did not read.".to_owned())) {
+        match told {
             Ok((unread, list)) => {
-                let newest = list.iter().map(|n| n.number).max().unwrap_or(0);
                 let ring: Vec<Read> = match self.rung {
-                    Some(rung) => list.iter().filter(|n| n.number > rung && !n.read && matches!(n.kind, Kind::Checks | Kind::Tasks)).cloned().collect(),
+                    Some((number, at)) => list.iter().filter(|n| (n.number > number || n.at > at) && !n.read && matches!(n.kind, Kind::Checks | Kind::Tasks)).cloned().collect(),
                     None => Vec::new(),
                 };
-                self.rung = Some(newest.max(self.rung.unwrap_or(0)));
+                // The newest number goes down only where the computer began
+                // its numbers anew, as after a file it could not read: from
+                // then on its own are counted.
+                let at = self.rung.map_or(0, |(_, at)| at);
+                let newest = list.iter().map(|n| n.number).max().unwrap_or(0);
+                let latest = list.iter().map(|n| n.at).max().unwrap_or(0);
+                self.rung = Some((newest, latest.max(at)));
                 (self.list, self.unread, self.failed, self.loaded) = (list, unread, None, true);
                 Some(ring)
             }
@@ -545,6 +564,8 @@ pub fn kind_icon(kind: Kind, theme: &Theme) -> (Icon, Option<[u8; 3]>) {
         Kind::Done => (Icon::Complete, Some(status[3])),
         Kind::Asks => (Icon::Question, Some(status[2])),
         Kind::Failed => (Icon::Problem, Some(status[4])),
+        // A plan's stop is no failure: a clock, in the warning colour.
+        Kind::Limit => (Icon::Clock, Some(status[2])),
         Kind::Checks => (Icon::PullRequest, None),
         Kind::Tasks => (Icon::Clock, None),
     }
@@ -904,5 +925,23 @@ mod tests {
         assert_eq!((local(at), clock(at)), ((2027, 1, 2), 8 * 60 + 15));
         assert!(until("2026-12-01", now, offset).is_err());
         assert!(until("2028-01-01", now, offset).is_err());
+    }
+
+    #[test]
+    fn a_computer_that_began_its_numbers_anew_still_rings_what_it_posts_since() {
+        let read = |number: u64, at: u64| Read { number, kind: Kind::Checks, title: "Checks failed".into(), body: String::new(), workspace: String::new(), terminal: 0, link: String::new(), about: String::new(), at, read: false };
+        let answer = |notices: &mut Notices, list: Vec<Read>| -> Vec<u64> {
+            let (tx, rx) = mpsc::channel();
+            tx.send((1, Ok((list.len(), list)))).unwrap();
+            notices.asking = Some(rx);
+            notices.take().unwrap().iter().map(|n| n.number).collect()
+        };
+        let mut notices = Notices::default();
+        // The first answer rings nothing; one after it, what is new.
+        assert!(answer(&mut notices, vec![read(500, 1000)]).is_empty());
+        assert_eq!(answer(&mut notices, vec![read(501, 1001), read(500, 1000)]), [501]);
+        // Its file could not be read: it begins at 1 again, and rings.
+        assert_eq!(answer(&mut notices, vec![read(2, 1100), read(1, 1100)]), [2, 1]);
+        assert_eq!(answer(&mut notices, vec![read(3, 1100), read(2, 1100), read(1, 1100)]), [3]);
     }
 }

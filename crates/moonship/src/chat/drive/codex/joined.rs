@@ -806,6 +806,9 @@ impl Joined {
     fn hear(&mut self, message: &J) {
         let params = message.get("params").cloned().unwrap_or_default();
         match (message.get("id"), message.str("method")) {
+            // The account's limits name no conversation: they are every
+            // one's of it.
+            (None, Some(method @ "account/rateLimits/updated")) => self.goes_on(method, &params),
             (id, Some(method)) => {
                 // It tells of every conversation begun while this is here.
                 let thread = params.str("threadId").unwrap_or_default().to_owned();
@@ -975,6 +978,8 @@ impl Joined {
         self.behind(Some(&id));
         self.open.retain(|_, open| open.item.flag("behind"));
         if crate::usage::codex::stopped_by_plan(&turn) {
+            // Its plan stops this turn: the chat may go on at the reset.
+            self.events.push(Event::State(J::obj().with("usedUp", true)));
             self.tell_limit(self.limit.clone().or_else(|| Some(J::obj())));
         } else if how == "done" {
             self.tell_limit(None);
@@ -1370,6 +1375,35 @@ impl Driver for Joined {
         self.own_ref().is_some()
     }
 
+    fn tells(&self) -> Option<&'static str> {
+        self.own_ref().map(|_| "codex")
+    }
+
+    /// The conversation its own program in the Terminal holds since the
+    /// person began it there (parity): joined anew and read from its start,
+    /// or, where nothing was said in it yet, begun with the next message.
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        if self.own_ref().is_none() {
+            return Err("It goes on in the Terminal already.".into());
+        }
+        self.there = None;
+        self.session = session.to_owned();
+        self.context = None;
+        self.usage = None;
+        self.events.push(Event::Session(session.to_owned()));
+        if !session.is_empty() {
+            self.lost(Instant::now());
+        }
+        // Nothing of the conversation before goes on in this one.
+        (self.turn, self.here) = (None, None);
+        self.over_turns.clear();
+        self.opened.clear();
+        self.open.clear();
+        self.planned = false;
+        self.tell_state();
+        Ok(())
+    }
+
     fn busy(&self) -> bool {
         self.active
     }
@@ -1472,7 +1506,7 @@ impl Driver for Joined {
     }
 
     fn tick(&mut self, now: Instant) {
-        if let Holder::Terminal { watch, .. } = &self.holder {
+        if let Holder::Terminal { watch, .. } = &mut self.holder {
             if watch.left(now) && !self.out.under_way() {
                 self.over = true;
                 return;
@@ -1504,6 +1538,8 @@ impl Driver for Joined {
                 let say = now >= since + AWAY && self.own_ref().is_some_and(|own| own.away.is_none());
                 if let Some(own) = self.own_mut().filter(|_| now >= next) {
                     own.find();
+                    // Looked for now: what it finds tells when next.
+                    self.away = Some((since, now + AGAIN));
                 }
                 if say {
                     self.notes += 1;

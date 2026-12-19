@@ -20,6 +20,9 @@ pub(super) struct Tidying {
     archived: Option<Floating>,
     until: Option<Until>,
     rings: Option<crate::app::rings::Page>,
+    /// The rows of the computer in front that were snoozed, as last told:
+    /// one whose time came while its agent asks rings again.
+    snoozed: (String, Vec<(Row, u64)>),
 }
 
 /// How many seconds a snooze's choice is from now, by this computer's
@@ -37,6 +40,28 @@ fn snoozes(now: u64) -> Vec<(String, u64)> {
     let monday = (8 - weekday) % 7;
     all.push(("Next Week".to_owned(), at(if monday == 0 { 7 } else { monday }, 9)));
     all.into_iter().map(|(words, until)| (words, until.saturating_sub(now))).collect()
+}
+
+/// The most of the system's notifications one answer posts: a burst
+/// shows its newest.
+const BURST: usize = 3;
+
+/// Whether a notification's link is a page on the web, the one kind a
+/// press opens.
+fn web_link(link: &str) -> bool {
+    let scheme = link.split_once("://").map(|(scheme, _)| scheme.to_ascii_lowercase());
+    matches!(scheme.as_deref(), Some("http" | "https")) && !link.contains(char::is_whitespace)
+}
+
+/// What is said of the rows that stayed because their agent asks: why, for
+/// one pressed alone; how many, of several.
+fn stayed_words(stayed: usize, of: usize) -> String {
+    match (stayed, of) {
+        (1, 1) => crate::rows::ASKS.to_owned(),
+        (1, _) => "1 stayed because it asks you.".to_owned(),
+        (n, all) if n == all => format!("All {n} ask you. Answer them, or snooze them."),
+        (n, _) => format!("{n} stayed because they ask you."),
+    }
 }
 
 impl Viewer {
@@ -167,17 +192,24 @@ impl Viewer {
         let mut asks = Vec::new();
         let mut undo = Vec::new();
         let mut named = Vec::new();
+        // Rows whose agent asks are not put out of sight: they stay.
+        let mut stayed = 0;
         for (computer, row) in &rows {
             let Some(route) = self.route_of(computer) else { continue };
+            if matches!(how, How::Done | How::Archive) && bar.asks(computer, row) {
+                stayed += 1;
+                continue;
+            }
             let word = row.word();
             let before = bar.mark_of(computer, row);
             let (words, back): (Vec<String>, Vec<String>) = match how {
                 How::Mute(on) => {
-                    let Some((ws, muted)) = bar.muted_of(computer, row) else { continue };
-                    if muted == on || ws.is_empty() {
+                    let Some((muted_row, muted)) = bar.muted_of(computer, row) else { continue };
+                    if muted == on {
                         continue;
                     }
-                    (vec!["mute".into(), ws.clone(), if on { "on" } else { "off" }.into()], vec!["mute".into(), ws, if on { "off" } else { "on" }.into()])
+                    let word = muted_row.word();
+                    (vec!["mute".into(), word.clone(), if on { "on" } else { "off" }.into()], vec!["mute".into(), word, if on { "off" } else { "on" }.into()])
                 }
                 How::Archive if !matches!(row, Row::Workspace(_)) => continue,
                 _ => {
@@ -203,6 +235,9 @@ impl Viewer {
             undo.push((route, back));
         }
         if asks.is_empty() {
+            if stayed > 0 {
+                self.toast(Toast::failed(stayed_words(stayed, rows.len())));
+            }
             return;
         }
         let who = match named.as_slice() {
@@ -219,6 +254,7 @@ impl Viewer {
             How::Mute(false) => format!("Unmuted {who}"),
             How::SnoozeMenu | How::SnoozeUntil => String::new(),
         };
+        let words = if stayed > 0 { format!("{words}. {}", stayed_words(stayed, rows.len())) } else { words };
         self.tidying.sending.push(tidy::send(asks, view.waker()));
         if let Some(bar) = &mut self.bar {
             bar.let_go();
@@ -367,8 +403,9 @@ impl Viewer {
         let lines = rows
             .iter()
             .map(|one| Line {
-                icon: Icon::Archive,
-                ink: None,
+                // One whose agent asks shows its question, as the list would.
+                icon: if one.asks { Icon::Question } else { Icon::Archive },
+                ink: one.asks.then(|| self.theme.chrome.status[2]),
                 title: one.name.clone(),
                 end: crate::notifications::age(now, one.at),
                 under: one.project.clone(),
@@ -460,13 +497,16 @@ impl Viewer {
                     if !notice.read {
                         self.tidy_action(view, Action::Read { computer: computer.clone(), number: Some(notice.number), read: true });
                     }
+                    // Where it is of comes in front; its page, if it has
+                    // one on the web, opens beside it.
                     if notice.terminal != 0 && self.bar.as_ref().is_some_and(|bar| bar.has_terminal(notice.terminal)) {
                         let route = self.connection.clone();
                         self.visit_terminal(view, &route, notice.terminal);
                     } else if !notice.workspace.is_empty() {
                         self.list_action(view, Action::Open { computer, workspace: notice.workspace, terminal: None });
-                    } else if !notice.link.is_empty() {
-                        let _ = self.browser(view, &format!("open {}", notice.link));
+                    }
+                    if web_link(&notice.link) {
+                        self.open_notice_link(view, &notice.link);
                     }
                     view.request_frame();
                     return true;
@@ -583,16 +623,61 @@ impl Viewer {
             }
             self.tidying.notices.tend(&self.connection, revision, &view.waker());
         }
+        self.ring_woken(view);
+        // The person's own sound is read when the settings name it, never
+        // when it rings.
+        if !self.control {
+            self.player.want_own(self.settings.rings.sound().as_deref(), &view.waker());
+            self.player.take_own();
+        }
         // Drawn anew only when an answer came: never a frame for nothing.
         let Some(ring) = self.tidying.notices.take() else { return self.close_bell_without_list() };
         if let Some(bell) = &mut self.tidying.bell {
             bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
         }
         view.request_frame();
-        for notice in ring {
-            self.ring_notice(view, &notice);
-        }
+        self.ring_notices(view, &ring);
         self.close_bell_without_list();
+    }
+
+    /// A question the person snoozed rings again when its time comes, as
+    /// it rang when it was asked: once the row stands in the list again.
+    fn ring_woken(&mut self, view: View) {
+        let Some(bar) = &self.bar else { return };
+        let computer = self.connection.name().to_owned();
+        let now = bar.snoozed();
+        if self.tidying.snoozed.0 != computer {
+            self.tidying.snoozed = (computer, now);
+            return;
+        }
+        if self.tidying.snoozed.1 == now {
+            return;
+        }
+        let clock = crate::core::seconds();
+        let before = std::mem::replace(&mut self.tidying.snoozed.1, now);
+        // Woken by its time, not by Wake Now: what was snoozed until now.
+        let ids: Vec<u32> = before
+            .iter()
+            .filter(|(row, until)| *until <= clock + 5 && !self.tidying.snoozed.1.iter().any(|(still, _)| still == row))
+            .flat_map(|(row, _)| bar.asking(row))
+            .collect();
+        if !ids.is_empty() {
+            let route = self.connection.clone();
+            self.deliver_alert(view, &route, Alert { sound: alerts::Sound::Blocked, ids });
+        }
+    }
+
+    /// Opens a notification's page: in Moonship's browser beside the
+    /// Terminal in front, where there is one here; else in the system's.
+    fn open_notice_link(&mut self, view: View, link: &str) {
+        let opener = self.bar.as_ref().and_then(|bar| bar.selection());
+        if self.has_browser()
+            && let Some(opener) = opener
+            && self.open_page(view, opener, Some(link), crate::app::sidebar::Opening::Link(opener)).is_ok()
+        {
+            return;
+        }
+        self.open(link);
     }
 
     /// The bell's list goes with the list it stands on.
@@ -602,31 +687,54 @@ impl Viewer {
         }
     }
 
-    /// Rings what a part posted, as the settings say: the agents' own ring
-    /// as their Alerts do.
-    fn ring_notice(&mut self, view: View, notice: &crate::notifications::Read) {
-        let muted = self.bar.as_ref().is_some_and(|bar| bar.workspace_muted(&notice.workspace));
-        let ways = tidy::ways(&self.settings.rings, notice.kind, muted, crate::core::seconds());
+    /// Rings what parts posted, newest first, as the settings say: the
+    /// agents' own ring as their Alerts do. A burst rings once: one sound,
+    /// and the system's notifications of the newest few.
+    fn ring_notices(&mut self, view: View, ring: &[crate::notifications::Read]) {
+        let now = crate::core::seconds();
         let front = self.in_front(view);
-        if ways.has(Ways::SYSTEM) && !front && self.notifications.available() && self.notifications.auth() == Some(Auth::Granted) {
-            self.next_notification += 1;
-            let identifier = format!("moonship-notice-{}", self.next_notification);
-            let sound = if ways.has(Ways::SOUND) && self.settings.sounds { notify::Sound::Default } else { notify::Sound::None };
-            self.notifications.post(&identifier, notice.terminal, &notice.title, &notice.body, sound);
-            return;
-        }
-        if ways.has(Ways::SOUND) && self.settings.sounds {
-            self.play_alert(alerts::Sound::Done);
+        let posting = !front && self.notifications.available() && self.notifications.auth() == Some(Auth::Granted);
+        let (mut posted, mut sound) = (0, false);
+        for notice in ring {
+            let muted = self.bar.as_ref().is_some_and(|bar| bar.workspace_muted(&notice.workspace) || notice.terminal != 0 && bar.terminal_muted(notice.terminal));
+            let ways = tidy::ways(&self.settings.rings, notice.kind, muted, now);
+            let sounds = ways.has(Ways::SOUND) && self.settings.sounds;
+            if ways.has(Ways::SYSTEM) && posting {
+                if posted < BURST {
+                    posted += 1;
+                    self.next_notification += 1;
+                    let identifier = format!("moonship-notice-{}", self.next_notification);
+                    // The newest alone carries the sound.
+                    let carries = sounds && !std::mem::replace(&mut sound, true);
+                    // A program's says where it came from before its words.
+                    let title = match crate::notifications::from_program(&notice.about) {
+                        true => crate::notifications::clip(&format!("{}: {}", notice.about, notice.title), crate::notifications::TITLE),
+                        false => notice.title.clone(),
+                    };
+                    self.notifications.post(&identifier, notice.terminal, &title, &notice.body, if carries { notify::Sound::Default } else { notify::Sound::None });
+                }
+                continue;
+            }
+            if sounds && !std::mem::replace(&mut sound, true) {
+                self.play_alert(alerts::Sound::Done);
+            }
         }
     }
 
     /// Plays an Alert's sound: the person's own file where the settings
     /// name one, at the loudness they chose.
     pub(super) fn play_alert(&mut self, sound: alerts::Sound) {
+        self.sound_alert(Alert { sound, ids: Vec::new() });
+    }
+
+    /// Sounds an Alert: in control mode it is kept, with its Terminals, for
+    /// the control channel's `alerts`.
+    pub(super) fn sound_alert(&mut self, alert: Alert) {
         if self.control {
-            self.sounded.push((Alert { sound, ids: Vec::new() }, SystemTime::now()));
+            self.sounded.push((alert, SystemTime::now()));
             return;
         }
+        let sound = alert.sound;
         let volume = self.settings.rings.volume;
         let own = self.settings.rings.sound();
         if !own.is_some_and(|path| self.player.play_own(&path, volume)) {
@@ -641,6 +749,7 @@ impl Viewer {
             alerts::Sound::Done => Kind::Done,
             alerts::Sound::Blocked => Kind::Asks,
             alerts::Sound::Error => Kind::Failed,
+            alerts::Sound::Limit => Kind::Limit,
         };
         let origin = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
         let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| !origin.is_some_and(|bar| bar.terminal_muted(id))).collect();

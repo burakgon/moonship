@@ -70,10 +70,75 @@ fn field(line: &str, name: &str) -> Option<String> {
     Some(line[at..].split('"').next()?.to_owned())
 }
 
+/// What lines tell of item `id`, the last time: its members up to the
+/// next item's.
+fn item<'a>(lines: &'a str, id: &str) -> Option<&'a str> {
+    let at = lines.rfind(&format!(r#"{{"id":"{id}","#))?;
+    let rest = &lines[at + 1..];
+    Some(&lines[at..at + 1 + rest.find(r#"{"id":""#).unwrap_or(rest.len())])
+}
+
 /// The value of the number member `name` in a line.
 fn number(line: &str, name: &str) -> Option<u64> {
     let at = line.find(&format!("\"{name}\":"))? + name.len() + 3;
     line[at..].split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// A chat that follows Terminal `id`, started by the test with a minute
+/// of `minute_ms` (a test build takes it), and ended at the test's end
+/// whatever came.
+struct Follower(Child);
+
+impl Follower {
+    fn start(ms: &Moonship, id: &str, minute_ms: u64) -> Follower {
+        let child = ms.command(&["chat", "follow", id]).env("MOONSHIP_FOLLOW_MINUTE_MS", minute_ms.to_string()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        Follower(child)
+    }
+
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+
+    /// Waits until it has ended, for `most` at most: how long that took.
+    fn ended(&mut self, most: Duration) -> Duration {
+        let began = Instant::now();
+        while self.runs() {
+            assert!(began.elapsed() < most, "it still runs after {most:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        began.elapsed()
+    }
+
+    /// The processor time it uses in the next five seconds.
+    fn costs(&self) -> Duration {
+        let before = super::usage(self.0.id()).1;
+        std::thread::sleep(Duration::from_secs(5));
+        Duration::from_nanos(super::usage(self.0.id()).1 - before)
+    }
+}
+
+impl Drop for Follower {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// What the chats of this test's computer kept of what they could not type.
+fn unsent(ms: &Moonship) -> Vec<String> {
+    let mut folders = vec![ms.dir.clone()];
+    let mut kept = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                folders.push(path);
+            } else if path.parent().is_some_and(|p| p.ends_with("unsent")) {
+                kept.push(std::fs::read_to_string(&path).unwrap_or_default());
+            }
+        }
+    }
+    kept
 }
 
 impl Client {

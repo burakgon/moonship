@@ -86,6 +86,7 @@ impl Viewer {
             || self.finding.is_some()
             || self.agent_picker.is_some()
             || self.agents_card.is_some()
+            || self.projects_page.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
             || self.notes.is_some()
@@ -128,6 +129,9 @@ impl Viewer {
                     Command::WhatsNew
                         | Command::CheckForUpdates
                         | Command::OpenFolder
+                        | Command::AddProject
+                        | Command::Projects
+                        | Command::CleanUpWorkspaces
                         | Command::Settings
                         | Command::Review
                         | Command::NewWorkspace

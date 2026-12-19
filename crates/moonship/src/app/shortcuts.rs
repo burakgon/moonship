@@ -1246,7 +1246,13 @@ mod tests {
     /// Every part gives its commands keys in `menus.rs`: no two commands,
     /// and no command and an action of the menus (Copy, Undo, Hide…), are
     /// pressed with the same keys on this computer, Linux's Ctrl and Shift
-    /// for a Mac's Command counted (the joined tree of 0.29).
+    /// for a Mac's Command counted (the joined tree of 0.29). Nor is any of
+    /// them a key the chat's field takes for itself (`FIELD`): a command and
+    /// the menus have a key before the field does (`Window::shortcut`, and a
+    /// Mac's menus before the view), so the field would never have it. A
+    /// project's actions have the keys of the commands Action 1 to 9, and
+    /// each key runs one action alone: the person's own before a
+    /// repository's, never a repository's key they have not seen.
     #[test]
     fn no_two_commands_or_actions_of_the_menus_have_the_same_keys() {
         let mut given: Vec<(Chord, String)> = Vec::new();
@@ -1272,6 +1278,87 @@ mod tests {
                 }
             }
         }
+        // The chat's field, as it reads a key here: its ⌘ is Ctrl on Linux.
+        for (key, held, primary, what, means) in FIELD {
+            let mut field = Chord { key: key.into(), held };
+            if cfg!(target_os = "linux") && primary && held & COMMAND != 0 {
+                field.held = (held & !COMMAND) | CONTROL;
+            }
+            for (chord, by) in &given {
+                if Some(by.as_str()) != means && chord.pressed_as() == field {
+                    both.push(format!("{what} and {by}"));
+                }
+            }
+        }
+        // The key the field leaves to a command, as Ghostty's Zoom Pane.
+        let zoom = Chord { key: "\r".into(), held: COMMAND | SHIFT };
+        assert!(given.iter().any(|(chord, by)| *by == "ZoomPane" && chord.same(&zoom)), "⇧⌘↩ is Zoom Pane's");
+        // A project's actions: the keys of Action 1 to 9 are in the menus
+        // above, and each runs one action. Every key is claimed by a
+        // repository's action, one it has not yet shown, and the person's
+        // own, the repository's first.
+        let actions = |sources: &[&str]| {
+            let mut list = Vec::new();
+            for n in 1..=9 {
+                for label in sources {
+                    let (source, unseen) = match *label {
+                        "own" => ("own", String::new()),
+                        "unseen" => ("repository", format!(r#","unseen":"{}""#, "d".repeat(64))),
+                        _ => ("repository", String::new()),
+                    };
+                    list.push(format!(r#"{{"id":"{label}-{n}","name":"A","command":"a","key":{n},"source":"{source}"{unseen}}}"#));
+                }
+            }
+            let body = format!(r#"{{"list":[{}]}}"#, list.join(","));
+            crate::app::actions::Actions::read(&body, &crate::json::parse(&body).unwrap()).unwrap()
+        };
+        for (sources, runs) in [(&["repository", "unseen", "own"][..], Some("own")), (&["unseen", "repository"][..], Some("repository")), (&["unseen"][..], None)] {
+            let actions = actions(sources);
+            for n in 1..=9 {
+                let keyed: Vec<&str> = actions.list.iter().filter(|a| actions.key_of(a) == n).map(|a| a.id.as_str()).collect();
+                if keyed.len() > 1 || actions.keyed(n).map(|a| a.id.clone()) != runs.map(|label| format!("{label}-{n}")) {
+                    both.push(format!("Action {n} of {sources:?} runs {keyed:?}"));
+                }
+            }
+        }
+        for n in 1..=9 {
+            let chord = Chord { key: n.to_string(), held: CONTROL | COMMAND };
+            let by = Command::numbered(Command::Action1 as isize + n - 1).map(|command| format!("{command:?}"));
+            if !given.iter().any(|(given, of)| Some(of) == by.as_ref() && given.same(&chord)) {
+                both.push(format!("Action {n} without ⌃⌘{n}"));
+            }
+        }
         assert!(both.is_empty(), "{both:#?}");
     }
+
+    /// The keys the chat's field takes for itself, and what is over it: a
+    /// card that asks, the drafts put aside, a picture marked up. As a Mac
+    /// names them; whether its ⌘ is the field's own (Ctrl on Linux); what it
+    /// does; the menu's action it is, where it is one. A plain letter or
+    /// digit (the marks' tools and inks, a card's choices) is no command's.
+    /// Read in `talk/writing.rs` (`Talk::key`), `talk/panels/mod.rs`
+    /// (`key`), `talk/asking.rs` (`card_key`), `talk/question.rs`,
+    /// `talk/drafts.rs` and `talk/marking.rs`.
+    const FIELD: [(&str, usize, bool, &str, Option<&str>); 20] = [
+        ("\r", 0, true, "↩ in the chat's field sends", None),
+        ("\r", SHIFT, true, "⇧↩ in the chat's field begins a line", None),
+        ("\r", COMMAND, true, "⌘↩ in the chat's field, the other of ↩ (or Allow on a card that asks)", None),
+        ("\r", COMMAND | OPTION, true, "⌥⌘↩ on a card that asks, Always Allow", None),
+        ("\u{1b}", 0, true, "Esc in the chat's field", None),
+        ("\t", 0, true, "⇥ in the chat's field takes the menu's choice", None),
+        ("\t", SHIFT, true, "⇧⇥ in the chat's field, the next access", None),
+        ("\u{f700}", 0, true, "↑ in the chat's field, a message sent before", None),
+        ("\u{f701}", 0, true, "↓ in the chat's field, a message sent after", None),
+        ("\u{f700}", OPTION, true, "⌥↑ in the chat's field, a waiting message up", None),
+        ("\u{f701}", OPTION, true, "⌥↓ in the chat's field, a waiting message down", None),
+        ("s", COMMAND, true, "⌘S in the chat's field puts the draft aside", None),
+        ("v", if cfg!(target_os = "linux") { COMMAND | OPTION } else { COMMAND | SHIFT }, true, "⇧⌘V in the chat's field (Ctrl+Alt+V on Linux) pastes words as they are", None),
+        ("t", OPTION, true, "⌥T in the chat's field, thinking on or off", None),
+        ("b", CONTROL, true, "⌃B in the chat's field, a command to the background", None),
+        ("t", CONTROL, true, "⌃T in the chat's field, the to-dos", None),
+        ("\u{7f}", COMMAND, true, "⌘⌫ in the drafts put aside (Ctrl+Backspace on Linux) lets one go", None),
+        ("\u{f728}", COMMAND, true, "⌘⌦ in the drafts put aside (Ctrl+Delete on Linux) lets one go", None),
+        ("z", COMMAND, true, "⌘Z on a picture marked up, Undo", Some("Undo")),
+        ("z", COMMAND | SHIFT, true, "⇧⌘Z on a picture marked up, Redo", Some("Redo")),
+    ];
 }

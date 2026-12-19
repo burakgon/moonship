@@ -104,7 +104,9 @@ impl Own {
                 command.args(["resume", thread]);
             }
         }
-        command.current_dir(folder).env("PWD", folder).env(MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CODEX_THREAD_ID");
+        // It tells which conversation it holds: the Core keeps that for the
+        // chat alone (parity).
+        command.current_dir(folder).env("PWD", folder).env(MARK, format!("{}/terminal", self.chat)).env_remove("CODEX_THREAD_ID");
         Ok(command)
     }
 }

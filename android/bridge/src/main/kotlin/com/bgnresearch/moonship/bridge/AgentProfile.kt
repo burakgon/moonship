@@ -20,12 +20,20 @@ data class AgentProfile(
     /** The first profile this one is one plan reading with (0.27): rings and meters of two profiles with one [usageOf] are
      * one reading. Itself where the computer does not say. */
     val usageOf: String = id,
+    /** The profile that starts in its place while its plan is used up (0.29); none where it names none. */
+    val fallback: String = "",
+    /** Left out of the pickers (0.29); its Terminals and chats stay. */
+    val hidden: Boolean = false,
+    /** Its colour in the pickers and on its rows (0.29): blue, orange, purple, teal, red, green, pink or yellow; none. */
+    val colour: String = "",
 ) {
     val program get() = AgentProgram.named(agent)!!
     /** What follows the `@` of its id: none for the agent as it is. */
     val slug get() = id.substringAfter('@', "")
 
     companion object {
+        val COLOURS = listOf("blue", "orange", "purple", "teal", "red", "green", "pink", "yellow")
+
         /** One profile as the computer writes it; none where it is not whole or of an agent this app does not know. Members
          * not known here are left unread. */
         fun of(item: Any?): AgentProfile? {
@@ -40,7 +48,10 @@ data class AgentProfile(
             // Another profile's id, of the same agent; anything else is read as the profile's own.
             fun named(key: String) = text(key).takeIf { (it == agent || it.startsWith("$agent@")) && it.safeLabel(256) &&
                 it.none { c -> c.isWhitespace() } } ?: id
-            return AgentProfile(id, agent, title, text("name"), text("arguments"), text("model"), text("effort"), named("signIn"), named("usageOf"))
+            // Any profile of the computer's, of another agent too; itself is none.
+            val fallback = text("fallback").takeIf { it != id && it.safeLabel(256) && it.none { c -> c.isWhitespace() } }.orEmpty()
+            return AgentProfile(id, agent, title, text("name"), text("arguments"), text("model"), text("effort"), named("signIn"), named("usageOf"),
+                fallback, json.opt("hidden") == true, text("colour").takeIf { it in COLOURS }.orEmpty())
         }
 
         /** The profiles of a list, each read alone: one that cannot be read is left out, and so is a second of one id. */

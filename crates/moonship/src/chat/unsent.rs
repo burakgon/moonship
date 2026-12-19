@@ -1,0 +1,129 @@
+//! What a chat that followed an agent in its Terminal had of the person's
+//! and could not type there before it ended: kept on this computer by the
+//! agent's conversation, beside the journals, until the next chat of that
+//! conversation here takes it in, where every window and phone shows it,
+//! not sent, with its words. The follower's own journal goes with it; this
+//! does not.
+//!
+//! `<state>/chats/unsent/<agent>-<session>.json`: a list of `user` items as
+//! the journal has them, without `at` and `turn`, each `failed` with its
+//! `why`. A chat that takes it in renames it `<agent>-<session>.<pid>.<n>.taken`
+//! and removes that only once it has them kept: a claim of a chat that no
+//! longer runs is the next one's to take.
+
+use super::js::J;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::PathBuf;
+
+/// Why a message still on its way to the Terminal was not typed there.
+pub const NOT_TYPED: &str = "The chat of its Terminal ended before it was typed there.";
+
+/// No more are kept of one conversation: the oldest go.
+const MOST: usize = 50;
+/// How long they are kept for a conversation never shown again, as a
+/// journal is after its tab closed.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+fn folder() -> Option<PathBuf> {
+    Some(super::journal::folder()?.join("unsent"))
+}
+
+/// Where those of `session` of `agent` are kept; nothing for a name that is
+/// not one.
+fn path(agent: &str, session: &str) -> Option<PathBuf> {
+    let named = |s: &str| !s.is_empty() && s.len() <= 128 && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !named(agent) || !named(session) {
+        return None;
+    }
+    Some(folder()?.join(format!("{agent}-{session}.json")))
+}
+
+/// What is kept at `path`: nothing where there is no list.
+fn read(path: &std::path::Path) -> Vec<J> {
+    let text = std::fs::read(path).ok().and_then(|bytes| String::from_utf8(bytes).ok()).unwrap_or_default();
+    match J::parse(&text) {
+        Some(J::Arr(items)) => items.into_iter().filter(|item| item.str("id").is_some() && item.str("kind") == Some("user")).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Keeps `items` for the conversation `session` of `agent`, after what is
+/// kept of it already; one of the same id takes the place of the one kept.
+pub fn keep(agent: &str, session: &str, items: Vec<J>) -> Result<(), String> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let path = path(agent, session).ok_or("this conversation has no name to keep them by")?;
+    let folder = path.parent().ok_or("no folder to keep them in")?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(folder).map_err(|e| e.to_string())?;
+    forget_old(folder);
+    let mut kept = read(&path);
+    kept.retain(|k| !items.iter().any(|item| item.str("id") == k.str("id")));
+    kept.extend(items);
+    let kept = kept.split_off(kept.len().saturating_sub(MOST));
+    // Whole or not at all: written beside it, then put in its place.
+    let beside = path.with_extension(format!("{}.part", std::process::id()));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&beside)
+        .and_then(|mut file| file.write_all(J::Arr(kept).text().as_bytes()).and_then(|()| file.sync_all()))
+        .and_then(|()| std::fs::rename(&beside, &path));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&beside);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+/// What is kept for the conversation `session` of `agent`, and what chats
+/// that ended before they kept again what they took of it had claimed:
+/// each claimed under a name of this program's own, so that of two chats
+/// that start together one takes it whole and the other none. The items,
+/// and the claims, for [`let_go`] once the chat has them kept.
+pub fn take(agent: &str, session: &str) -> (Vec<J>, Vec<PathBuf>) {
+    let (mut items, mut claims) = (Vec::new(), Vec::new());
+    let Some(path) = path(agent, session) else { return (items, claims) };
+    let (Some(folder), Some(name)) = (path.parent(), path.file_stem().and_then(|n| n.to_str())) else { return (items, claims) };
+    let own = std::process::id();
+    let mut found = vec![path.clone()];
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        // `<name>.<pid>.<n>.taken`, of a pid that no longer runs.
+        let file = entry.file_name();
+        let middle = file.to_str().and_then(|f| f.strip_prefix(name)?.strip_prefix('.')?.strip_suffix(".taken"));
+        let pid = middle.and_then(|m| m.split_once('.').filter(|(_, n)| n.parse::<u32>().is_ok())).and_then(|(pid, _)| pid.parse::<u32>().ok());
+        if pid.is_some_and(|pid| pid != own && i32::try_from(pid).is_ok_and(|pid| crate::sys::process(pid).is_none())) {
+            found.push(entry.path());
+        }
+    }
+    for (n, from) in found.into_iter().enumerate() {
+        let claim = folder.join(format!("{name}.{own}.{n}.taken"));
+        if std::fs::rename(&from, &claim).is_ok() {
+            items.extend(read(&claim));
+            claims.push(claim);
+        }
+    }
+    (items, claims)
+}
+
+/// The chat has kept what it took, in its journal or anew for the next:
+/// its claims go.
+pub fn let_go(claims: Vec<PathBuf>) {
+    for claim in claims {
+        let _ = std::fs::remove_file(claim);
+    }
+}
+
+/// Lets go of what was kept for conversations not shown again for 30 days.
+fn forget_old(folder: &std::path::Path) {
+    let now = std::time::SystemTime::now();
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let old = entry.metadata().and_then(|m| m.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > KEPT));
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
