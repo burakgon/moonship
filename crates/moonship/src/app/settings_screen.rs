@@ -141,6 +141,8 @@ pub enum Part {
     Writer,
     /// Whether the computer looks at its workspaces' pull requests.
     PullWatch,
+    /// What the watcher tells a workspace's agent (0.31).
+    PullTell,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
     /// The card that sets up Moonship's skill and hook in the agents.
@@ -235,6 +237,8 @@ enum Row {
     GoOn,
     Writer,
     PullWatch,
+    /// What the watcher tells a workspace's agent (0.31).
+    PullTell,
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
@@ -288,7 +292,6 @@ pub enum Section {
     Shortcuts,
     Voice,
     Profiles,
-    NewWork,
     Notifications,
     Projects,
     Git,
@@ -299,14 +302,13 @@ pub enum Section {
 
 /// The sections in their order, each under the caption it is listed
 /// under: none for the first few.
-const SECTIONS: [(Section, Option<&str>); 14] = [
+const SECTIONS: [(Section, Option<&str>); 13] = [
     (Section::General, None),
     (Section::Appearance, None),
     (Section::Notifications, None),
     (Section::Shortcuts, None),
     (Section::Voice, None),
     (Section::Profiles, Some("Agents")),
-    (Section::NewWork, Some("Agents")),
     (Section::Chat, Some("Agents")),
     (Section::Terminal, Some("Agents")),
     (Section::Projects, Some("Code")),
@@ -343,7 +345,6 @@ impl Section {
             Section::Browser => "Browser",
             Section::Git => "Git and Pull Requests",
             Section::Profiles => "Agents",
-            Section::NewWork => "New Work",
             Section::Notifications => "Notifications",
             Section::Computers => "Computers and Phones",
             Section::About => "About",
@@ -362,7 +363,6 @@ impl Section {
             Section::Browser => Icon::Browser,
             Section::Git => Icon::Branch,
             Section::Profiles => Icon::User,
-            Section::NewWork => Icon::Plus,
             Section::Notifications => Icon::Bell,
             Section::Computers => Icon::Computers,
             Section::About => Icon::Info,
@@ -391,12 +391,11 @@ impl Section {
             Section::Git => &[
                 ("Commits", &[Row::Writer, Row::Git(GitRow::Style), Row::Git(GitRow::Instructions), Row::Git(GitRow::Prefix), Row::Git(GitRow::OnDefault), Row::Git(GitRow::Hooks)]),
                 ("Diffs", &[Row::Git(GitRow::Layout), Row::Git(GitRow::Wrap), Row::Git(GitRow::Whitespace), Row::Git(GitRow::Files), Row::Git(GitRow::Colours)]),
-                ("Pull Requests", &[Row::PullWatch, Row::Git(GitRow::Drafts)]),
+                ("Pull Requests", &[Row::PullWatch, Row::PullTell, Row::Git(GitRow::Drafts)]),
             ],
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
             Section::Profiles => &[("Agents", &[Row::Profiles])],
-            Section::NewWork => &[("Defaults For", &[Row::Scope]), ("New Work", &[Row::NewAgent, Row::NewPlace])],
             Section::Notifications => &[
                 // Three groups (0.31), the columns named over the first.
                 (RINGING, &[Row::Ring(0), Row::Ring(1), Row::Ring(2)]),
@@ -445,6 +444,29 @@ impl Section {
 const RINGING: &str = "Agents";
 
 /// Every row this computer has, in the order of the page.
+/// The fields of the pages Settings holds, for Search: the page's row, the
+/// field's name, where it is, and other words for it.
+const INSIDE: &[(Row, &str, &str, &str)] = &[
+    (Row::Projects, "Starts with", "Defaults for all projects, and each project's page, under New work", "agent profile new work default"),
+    (Row::Projects, "Goes in", "Defaults for all projects, and each project's page, under New work", "folder of its own branch worktree place"),
+    (Row::Projects, "Branch name", "Defaults for all projects, and each project's page, under New work", "pattern prefix ms/ name branches"),
+    (Row::Projects, "Starts from", "each project's page, under New work", "base branch default main origin"),
+    (Row::Projects, "Folder of new workspaces", "Defaults for all projects, and each project's page, under New work", "workspaces folder worktrees location"),
+    (Row::Projects, "Setup command", "each project's page, under Setup", "install pnpm npm setup script agent waits"),
+    (Row::Projects, "Copied into new workspaces", "each project's page, under Setup", "node_modules target copy link ignored bring along"),
+    (Row::Projects, "Variables", "each project's page", "environment env variable secret import .env key value"),
+    (Row::Projects, "Import .env…", "each project's page, under Variables", "dotenv env file import"),
+    (Row::Projects, "Actions", "each project's page", "dev test lint build run command key edit"),
+    (Row::Projects, "Git hooks", "each project's page", "hooks husky pre-commit hookspath allowed programs"),
+    (Row::Projects, "Cleanup", "Defaults for all projects, and each project's page; Clean up workspaces in the list", "untouched merged delete old workspaces room space"),
+    (Row::Projects, "Remove from Moonship", "each project's page, under Remove", "forget project delete remove"),
+    (Row::Projects, "Add project", "the list's foot: a folder, a clone, or a new project", "clone github repository new folder address"),
+    (Row::Projects, "Projects go to", "Defaults for all projects, under Adding projects", "clone folder developer location ghq owner host"),
+    (Row::Computers, "Phones", "under the computers: each paired phone, with Revoke", "phone iphone ipad paired revoke access direct"),
+    (Row::Computers, "Connect a Phone…", "at the foot of the list", "pair phone qr code direct"),
+    (Row::Computers, "Add a Computer…", "at the foot of the list", "ssh remote computer host server"),
+];
+
 fn every_row() -> impl Iterator<Item = Row> {
     listed().into_iter().flat_map(|(section, _)| section.groups().iter().flat_map(|(_, rows)| rows.iter().copied())).filter(|row| row.here())
 }
@@ -511,6 +533,7 @@ impl Row {
             Row::GoOn => "Chats go on at a reset",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
+            Row::PullTell => "Tell the agent",
             Row::Profiles => "Agents",
             Row::Skill => "Moonship's skill and hook",
             Row::Shortcuts => "Keyboard shortcuts",
@@ -593,6 +616,7 @@ impl Row {
             Row::Projects => "projects workspaces folders branches cleanup worktrees",
             Row::Writer => "writer commit message pull request generate sparkle text agent model",
             Row::PullWatch => "pull requests github checks ci review merge watch poll status",
+            Row::PullTell => "pull requests tell agent failures everything checks passed approved merge queue closed merged comments conflicts",
             Row::Profiles => "profiles agents accounts models arguments quota login",
             Row::Skill => "skill hook claude codex set up mcp",
             Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
@@ -654,7 +678,8 @@ impl Row {
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
             Row::Writer => "When the message is left empty, or you press Write message. By default the workspace's own agent.".into(),
-            Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
+            Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
+            Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
@@ -669,6 +694,19 @@ impl Row {
 
     /// Whether its control goes under its lines, as a field that wants the
     /// row's width.
+    /// The field inside this row's page that `query` names, and where on
+    /// the page it is: Search finds a page's fields, not only its name.
+    fn inside(self, query: &str) -> Option<(&'static str, &'static str)> {
+        let query = query.trim().to_lowercase();
+        if query.len() < 3 {
+            return None;
+        }
+        INSIDE.iter().filter(|(row, ..)| *row == self).find(|(_, field, _, words)| {
+            let all = format!("{} {words}", field.to_lowercase());
+            all.contains(&query) || query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word)))
+        }).map(|(_, field, place, _)| (*field, *place))
+    }
+
     /// How well it answers a search: 0 not at all; more for words in its
     /// name than in its line or the words for it.
     fn rank(self, query: &str, settings: &Settings) -> u8 {
@@ -678,11 +716,13 @@ impl Row {
         }
         let title = self.label().to_lowercase();
         let all = format!("{title} {} {} {}", self.line(settings).unwrap_or_default().to_lowercase(), self.words(), Section::of(self).title().to_lowercase());
+        // A field inside the row's page, by its name (0.31).
+        let inside = self.inside(&query).is_some();
         if title == query {
             5
         } else if title.starts_with(&query) {
             4
-        } else if title.contains(&query) {
+        } else if title.contains(&query) || inside {
             3
         } else if query.split_whitespace().all(|word| all.split(|c: char| !c.is_alphanumeric()).any(|said| said.starts_with(word))) {
             2
@@ -714,6 +754,7 @@ impl Row {
             "chat-steps" => Row::Steps,
             "writer" => Row::Writer,
             "pull-watch" => Row::PullWatch,
+            "pull-tell" => Row::PullTell,
             "return-while-working" => Row::Return,
             "keybind" => Row::Shortcuts,
             "ghostty-keys" => Row::Ghostty,
@@ -765,6 +806,7 @@ impl Row {
             Part::GoOn => Row::GoOn,
             Part::Writer => Row::Writer,
             Part::PullWatch => Row::PullWatch,
+            Part::PullTell => Row::PullTell,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
             Part::Shortcuts => Row::Shortcuts,
@@ -1131,7 +1173,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::RenewedWhen | Part::ResetsWhen | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1478,6 +1520,8 @@ impl SettingsScreen {
         // The words of before: Profiles is Agents, Shortcuts Keyboard Shortcuts.
         let word = match word {
             "profiles" => "agents",
+            // New Work's rows are the Projects page's since 0.31.
+            "new-work" => "projects",
             "shortcuts" => "keyboard-shortcuts",
             word => word,
         };
@@ -1575,6 +1619,7 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
+            Part::PullTell => PULL_TELL.into_iter().map(|(value, name)| (name.to_owned(), value == settings.pull_tell, "pull-tell", value.to_owned())).collect(),
             Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
             Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
             Part::Return => [(false, "adds"), (true, "waits")]
@@ -1692,6 +1737,7 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Steps => settings.steps.name().into(),
+            Part::PullTell => PULL_TELL.into_iter().find(|(value, _)| *value == settings.pull_tell).map_or("Failures only", |(_, name)| name).into(),
             Part::Writer => writer_label(&settings.writer),
             Part::Scope => work().scope_name(),
             Part::NewAgent => work().agent_words(settings),
@@ -1991,6 +2037,7 @@ impl SettingsScreen {
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
                     Row::ChatWidth => controls.push(pop(Part::ChatWidth)),
                     Row::Steps => controls.push(pop(Part::Steps)),
+                    Row::PullTell => controls.push(pop(Part::PullTell)),
                     Row::Writer => controls.push(pop(Part::Writer)),
                     Row::Scope => controls.push(pop(Part::Scope)),
                     // A project's own has its Reset beside it.
@@ -2028,7 +2075,9 @@ impl SettingsScreen {
                 }
                 // Where the words end: before the controls, or the row's end.
                 let end = if stack { x + inner + px(12.) } else { first };
-                let words = row.line(now.settings).map(|line| wrap(vec![line], end - x - px(16.))).unwrap_or_default();
+                // Found by a field inside its page: where that field is.
+                let said = self.query().and_then(|query| row.inside(query)).map(|(field, place)| format!("{field}: {place}")).or_else(|| row.line(now.settings));
+                let words = said.map(|said| wrap(vec![said], end - x - px(16.))).unwrap_or_default();
                 let lines_high = px(QUIET) * words.len() as i32;
                 let (tall, mid, dx) = if stack {
                     // The words, then the controls from the row's start.
@@ -2135,6 +2184,7 @@ impl SettingsScreen {
                     Row::OpenAs => vec![Part::OpenAs],
                     Row::ChatWidth => vec![Part::ChatWidth],
                     Row::Steps => vec![Part::Steps],
+                    Row::PullTell => vec![Part::PullTell],
                     Row::Return => vec![Part::Return],
                     Row::GoOn => vec![Part::GoOn],
                     Row::Shortcuts => vec![Part::Shortcuts],
@@ -3007,6 +3057,7 @@ impl SettingsScreen {
                 Part::OpenAs => "agents-open-as".to_owned(),
                 Part::ChatWidth => "chat-width".to_owned(),
                 Part::Steps => "chat-steps".to_owned(),
+                Part::PullTell => "pull-tell".to_owned(),
                 Part::Writer => "writer".to_owned(),
                 Part::Scope => "new-work-scope".to_owned(),
                 Part::NewAgent => "new-work-agent".to_owned(),
@@ -3147,6 +3198,10 @@ pub struct Work {
     pub profiles: Vec<(String, String)>,
     /// The root of the project the rows are set for.
     pub scope: Option<String>,
+    /// All projects' values as Settings holds them (0.31: the Projects
+    /// page shows them).
+    pub all_agent: String,
+    pub all_place: String,
 }
 
 static WORK: std::sync::RwLock<Option<Work>> = std::sync::RwLock::new(None);
@@ -3158,10 +3213,10 @@ pub fn work() -> Work {
 
 /// The window tells what New Work shows; the project chosen stays where
 /// it is still there.
-pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>) {
+pub fn tell_work(projects: Vec<(String, String, Option<String>, Option<bool>)>, profiles: Vec<(String, String)>, settings: &Settings) {
     if let Ok(mut held) = WORK.write() {
         let scope = held.as_ref().and_then(|work| work.scope.clone()).filter(|root| projects.iter().any(|(at, ..)| at == root));
-        *held = Some(Work { projects, profiles, scope });
+        *held = Some(Work { projects, profiles, scope, all_agent: settings.new_work_agent.clone(), all_place: settings.new_work_place.clone() });
     }
 }
 
@@ -3175,6 +3230,22 @@ pub fn set_scope(root: Option<String>) {
 const FOLLOWS: &str = "Follows All Projects";
 
 impl Work {
+    /// What new work in the project at `root` (all projects where none)
+    /// starts with (`agent`) or where it goes (`place`), in words, and
+    /// whether it is the project's own.
+    pub fn default_of(&self, root: Option<&str>, key: &str) -> (String, bool) {
+        let mut settings = Settings::default();
+        settings.new_work_agent.clone_from(&self.all_agent);
+        settings.new_work_place.clone_from(&self.all_place);
+        let project = root.and_then(|root| self.projects.iter().find(|(at, ..)| at == root));
+        match (key, project) {
+            ("agent", Some((_, _, Some(own), _))) => (self.title(own), true),
+            ("agent", _) => (self.all_agent(&settings), false),
+            (_, Some((.., Some(folder)))) => ((if *folder { "The Project’s Own Folder" } else { "A Folder of Its Own" }).into(), true),
+            _ => (Self::all_place(&settings).into(), false),
+        }
+    }
+
     fn project(&self) -> Option<&(String, String, Option<String>, Option<bool>)> {
         let root = self.scope.as_ref()?;
         self.projects.iter().find(|(at, ..)| at == root)
@@ -3272,6 +3343,21 @@ impl Work {
             _ => Vec::new(),
         }
     }
+}
+
+/// What the watcher may tell a workspace's agent of its pull requests, by
+/// the setting's word (0.31).
+const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures only"), ("everything", "Everything")];
+
+/// What each choice of "Tell the agent" covers, in words; an agent typed in
+/// a Terminal is never typed to.
+fn pull_tell_about(level: &str) -> String {
+    let covers = match level {
+        "off" => "Nothing is told to the agent; the list's marks and the alerts stay.",
+        "everything" => "Checks failed, changes asked for, new comments and conflicts with main; and checks passed, approved, left the merge queue, merged or closed.",
+        _ => "Checks failed, changes asked for, new comments and conflicts with main. Everything adds checks passed, approved, left the merge queue, merged or closed.",
+    };
+    format!("{covers} Each pull request may choose otherwise in its own head. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
 }
 
 #[cfg(test)]
@@ -3540,3 +3626,4 @@ mod tests {
         assert!(size.whole.y + size.whole.height > size.says[0].1.y + size.says[0].1.height && form.end.len() == 1 && form.end[0].1.y > size.whole.y);
     }
 }
+

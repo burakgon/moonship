@@ -51,7 +51,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /** The Scheduled Tasks page: the tasks of every connected computer of 0.29, each computer under its name, as the window's
- * page lists them. A press opens a task's own page; the switch at a row's end turns it off and on. */
+ * page lists them. A press opens a task's own page; the switch at a row's end turns it off and on; New Task makes one (0.30). */
 internal class TasksPage(val fleet: Fleet) : TaskPanel() {
     /** Why a switch did not change: over the list. */
     var words by mutableStateOf<String?>(null)
@@ -78,7 +78,7 @@ internal class TasksPage(val fleet: Fleet) : TaskPanel() {
     }
 }
 
-/** A task's own page: what it is, Run Now or Stop Run, Duplicate, Delete, and its history. */
+/** A task's own page: what it is, Run Now or Stop Run, Edit (0.30), Duplicate, Delete, and its history. */
 internal class TaskPage(val host: Computer, var id: String) : TaskPanel() {
     /** What was done, or why not: under the buttons. */
     var words by mutableStateOf<String?>(null)
@@ -107,8 +107,14 @@ internal fun TasksScreen(fleet: Fleet, page: TasksPage) {
         }
     }
     Column(Modifier.fillMaxSize().testTag("tasks-page")) {
-        Top(t(R.string.tasks_title), null, { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
+        // A new task goes to the computer in front, else the first; its form can choose another.
+        val first = hosts.firstOrNull { it === fleet.selected } ?: hosts.firstOrNull()
+        Top(t(R.string.tasks_title), null, if (LocalAsTab.current) null else ({ Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })) {
             Tool(G.RefreshCw, t(R.string.tasks_refresh), Modifier.testTag("tasks-refresh")) { for (host in hosts) host.schedule.read() }
+            if (first != null) androidx.compose.material3.TextButton({ fleet.newTask(first) }, Modifier.testTag("tasks-new")) {
+                Glyph(G.Plus, tint = ink.tint, size = 16.dp)
+                Text(t(R.string.list_new), Modifier.padding(start = 6.dp), color = ink.tint, fontSize = 15.sp)
+            }
         }
         if (hosts.any { it.schedule.asking && it.schedule.tasks == null }) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("tasks-list"), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 28.dp)) {
@@ -127,7 +133,7 @@ internal fun TasksScreen(fleet: Fleet, page: TasksPage) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(t(R.string.tasks_none), color = ink.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                     Text(t(R.string.tasks_about), color = ink.muted, fontSize = 15.sp, lineHeight = 21.sp)
-                    Text(t(R.string.tasks_on_computer), color = ink.quiet, fontSize = 14.sp, lineHeight = 19.sp)
+                    if (first != null) Action(t(R.string.task_new), Modifier.padding(top = 6.dp).testTag("tasks-new-first"), G.Plus) { fleet.newTask(first) }
                 }
             }
         }
@@ -155,17 +161,40 @@ private fun TaskRow(fleet: Fleet, page: TasksPage, host: Computer, task: JSONObj
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp))
         .clickable(role = Role.Button) { fleet.open(TaskPage(host, id)) }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("task-$id"),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { RunDot(if (running) "running" else task.optJSONObject("last")?.text("end").orEmpty()) }
-        Spacer(Modifier.width(10.dp))
+        // 0.31: how the last run ended in a word, "Last: failed", not a coloured dot; the ring only while one runs.
+        if (running) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { RunDot("running") }
+        Spacer(Modifier.width(if (running) 10.dp else 4.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(visibleText(task.text("name", 200)), color = if (on) ink.text else ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(second, color = if (waiting) ink.warning else ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val end = task.optJSONObject("last")?.text("end").orEmpty()
+            val last = lastWords(end).takeIf { !running && !waiting }
+            Text(androidx.compose.ui.text.buildAnnotatedString {
+                if (last != null) {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = endTone(end)))
+                    append(last)
+                    pop()
+                    append(" · ")
+                }
+                append(second)
+            }, color = if (waiting) ink.warning else ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         val label = t(R.string.task_switch)
         Switch(on, { want -> page.switch(host, id, want) }, Modifier.padding(horizontal = 8.dp).semantics { contentDescription = label }
             .testTag("task-switch-$id"), enabled = "${host.id}/$id" !in page.switching)
     }
+}
+
+/** How the last run ended, in words: "Last: done", "Last: failed"; none before the first. */
+@Composable
+private fun lastWords(end: String): String? = when (end) {
+    "done", "quiet" -> t(R.string.task_last_done)
+    "failed" -> t(R.string.task_last_failed)
+    "stopped" -> t(R.string.task_last_stopped)
+    "missed" -> t(R.string.task_last_missed)
+    "skipped" -> t(R.string.task_last_skipped)
+    "asking" -> t(R.string.task_last_asks)
+    else -> null
 }
 
 /** How a run ended, as a dot in its colour; a turning ring while it runs. */
@@ -235,11 +264,14 @@ internal fun TaskScreen(fleet: Fleet, page: TaskPage) {
                     if (running) Action(t(R.string.task_stop_run), Modifier.testTag("task-stop"), G.CircleStop, busy = page.busy, secondary = true) { page.act(fleet, "stop") }
                     else Action(t(R.string.task_run_now), Modifier.testTag("task-run"), G.Play, busy = page.busy) { page.act(fleet, "run") }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Action(t(R.string.task_edit), Modifier.weight(1f).testTag("task-edit"), G.Pencil, enabled = !page.busy, secondary = true) {
+                            page.words = null
+                            fleet.open(TaskForm(fleet, host, task))
+                        }
                         Action(t(R.string.task_duplicate), Modifier.weight(1f).testTag("task-duplicate"), G.Copy, enabled = !page.busy, secondary = true) { page.act(fleet, "duplicate") }
-                        Action(t(R.string.task_delete), Modifier.weight(1f).testTag("task-delete"), G.Trash, enabled = !page.busy && !running, danger = true) { page.deleting = true }
                     }
+                    Action(t(R.string.task_delete), Modifier.testTag("task-delete"), G.Trash, enabled = !page.busy && !running, danger = true) { page.deleting = true }
                     page.words?.let { Text(saidSentences(it), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp, modifier = Modifier.testTag("task-words")) }
-                    Text(t(R.string.tasks_edit_on_computer, visibleText(host.profile.name)), color = ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp)
                 }
             }
             item("history-title") { Section(t(R.string.task_history)) }
@@ -366,7 +398,7 @@ private val PLAN_REACHED = Regex("Its agent reached its (.+?), which is no failu
 
 /** What a conversation a task goes on in has now, as the window's page says it, and its colour. */
 @Composable
-private fun nowLine(now: JSONObject?): Pair<String, Color> {
+internal fun nowLine(now: JSONObject?): Pair<String, Color> {
     val runs = t(R.string.task_runs_with)
     return when {
         now == null -> runs to ink.muted
@@ -408,7 +440,7 @@ private fun profileWords(host: Computer, task: JSONObject): String {
         .filter { it.isNotEmpty() }.joinToString(" · "))
 }
 
-private fun mayWords(may: String) = when (may) {
+internal fun mayWords(may: String) = when (may) {
     "plan" -> R.string.task_may_plan to R.string.task_may_plan_about
     "edits" -> R.string.task_may_edits to R.string.task_may_edits_about
     "auto" -> R.string.task_may_auto to R.string.task_may_auto_about
@@ -418,7 +450,7 @@ private fun mayWords(may: String) = when (may) {
 
 /** What a profile with a home or a program of its own leaves to them, in the caution colour; none for one without. */
 @Composable
-private fun ownSettings(home: String, program: String): String? = when {
+internal fun ownSettings(home: String, program: String): String? = when {
     home.isNotBlank() && program.isNotBlank() -> t(R.string.task_own_both, visibleText(home), visibleText(program))
     home.isNotBlank() -> t(R.string.task_own_home, visibleText(home))
     program.isNotBlank() -> t(R.string.task_own_program, visibleText(program))

@@ -29,6 +29,14 @@ public struct ShipStatus: ProjectResponse, Equatable {
             public let subject: String
             public let time: Int
             public var revision: ReviewRevision? { ReviewRevision(key: key, name: subject) }
+
+            /// One of a `log` answer's commits (0.31).
+            public init?(_ value: ChatValue) {
+                guard let key = value["key"]?.string, !key.isEmpty, key.count <= 200 else { return nil }
+                self.key = key
+                subject = String((value["subject"]?.string ?? "").prefix(400))
+                time = max(0, value["time"]?.int ?? 0)
+            }
         }
         let key: String
         public let list: [Commit]

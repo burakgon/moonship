@@ -12,5 +12,5 @@
     <string name="about">About</string>
     <string name="licenses">Open-source licenses</string>
     <string name="alerts">Alerts</string>
-    <string name="alerts_hint">A short sound when an agent waits for you or is done</string>
+    <string name="alerts_hint">A short sound when an agent waits for you or is done. Alerts come while Moonship is open or was open in the last minutes.</string>
 </resources>

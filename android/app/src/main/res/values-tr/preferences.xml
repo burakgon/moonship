@@ -12,5 +12,5 @@
     <string name="about">Hakkında</string>
     <string name="licenses">Açık kaynak lisansları</string>
     <string name="alerts">Uyarılar</string>
-    <string name="alerts_hint">Bir ajan seni beklediğinde ya da işi bittiğinde kısa bir ses</string>
+    <string name="alerts_hint">Bir ajan sizi beklediğinde ya da işi bittiğinde kısa bir ses. Uyarılar Moonship açıkken ya da son birkaç dakikada açıkken gelir.</string>
 </resources>

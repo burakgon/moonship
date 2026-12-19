@@ -328,7 +328,7 @@ impl Page {
     }
 
     /// The words that add an action as it is, with a key no other has.
-    fn adding(action: &Action, key: Option<u8>) -> Vec<String> {
+    pub(crate) fn adding(action: &Action, key: Option<u8>) -> Vec<String> {
         let mut words = vec!["add".to_owned(), action.name.clone(), action.command.clone(), "--icon".into(), if action.icon.is_empty() { "play".into() } else { action.icon.clone() }];
         if let Some(key) = key {
             words.extend(["--key".to_owned(), key.to_string()]);
@@ -1083,7 +1083,7 @@ fn editing(action: &Action, rest: impl IntoIterator<Item = String>) -> Vec<Strin
 }
 
 /// How a key of an action is written.
-fn key_words(key: u8) -> String {
+pub(crate) fn key_words(key: u8) -> String {
     if cfg!(target_os = "linux") { format!("Ctrl+Alt+{key}") } else { format!("⌃⌘{key}") }
 }
 

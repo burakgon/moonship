@@ -51,6 +51,10 @@ struct Connections: View {
                         Text(verbatim: detail).font(.footnote).foregroundStyle(Ink.secondary)
                             .textSelection(.enabled)
                     }
+                    if !host.online, host.state != .dialing {
+                        NavigationLink("Why can't I connect?") { WhyNotConnected(host: host) }
+                            .accessibilityIdentifier("why-not-connected")
+                    }
                 }
             }
             Section {
@@ -177,13 +181,17 @@ struct PreferencesView: View {
                 } header: {
                     Text("Appearance")
                 }
-                Section("Text") {
+                Section {
                     Picker("Font", selection: $prefs.type.family) {
                         ForEach(["SF Mono", "Menlo", "Courier", "CourierNewPSMT"], id: \.self) { family in
                             Text(verbatim: family).tag(family)
                         }
                     }
                     Stepper("Size \(Int(prefs.type.size)) pt", value: $prefs.type.size, in: 8...28)
+                } header: {
+                    Text("Text")
+                } footer: {
+                    Text("In a terminal, autocorrect and capitals are off: what you type goes as you typed it.")
                 }
                 Section {
                     Button("Key bar") { fleet.panel = .keyBar }
@@ -230,7 +238,7 @@ struct PreferencesView: View {
                     Text("Alerts and lock")
                 } footer: {
                     Text(
-                        "Alerts use live status reports. If iOS suspends the connection, new reports arrive the next time you open Moonship."
+                        "Alerts come while Moonship is open or was open in the last minutes."
                     ).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 Section("About Moonship") {
@@ -280,5 +288,46 @@ private struct Acknowledgements: View {
 struct GreenSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Toggle(configuration).toggleStyle(.switch).tint(.green)
+    }
+}
+
+/// "Why can't I connect?" (0.31): what was tried, what answered, and what
+/// to look at on the computer.
+struct WhyNotConnected: View {
+    let host: Computer
+    @Environment(Fleet.self) private var fleet
+
+    var body: some View {
+        List {
+            Section("What was tried") {
+                let endpoint = host.profile.endpoint
+                LabeledContent("Address", value: endpoint.host + (endpoint.port == 22 ? "" : ":\(endpoint.port)"))
+                if host.profile.mode == .moonship {
+                    LabeledContent("Way", value: host.profile.activeDirect != nil
+                        ? String(localized: "Paired with a code") : String(localized: "SSH, then Moonship there"))
+                } else {
+                    LabeledContent("Way", value: String(localized: "SSH"))
+                }
+                if !host.profile.alternate.isEmpty { LabeledContent("Backup address", value: host.profile.alternate) }
+                LabeledContent("Account") { Text(verbatim: host.profile.accountLabel) }
+            }
+            Section("What answered") {
+                Text(verbatim: host.detail ?? String(localized: "Nothing answered: the computer was not reached."))
+                    .textSelection(.enabled)
+            }
+            Section("Look on the computer") {
+                Text("Moonship is open there, and the computer is awake.")
+                Text("This phone and the computer are on the same network, or both on Tailscale.")
+                Text("In Moonship there: Computers ▸ Connect a Phone… still lists this phone; pair again where it does not.")
+                if host.profile.mode != .moonship || host.profile.activeDirect == nil {
+                    Text("For SSH: Remote Login is on in the computer's settings, and the account above may sign in.")
+                }
+            }
+            Section {
+                Button("Try Again") { fleet.connect(host) }.fontWeight(.semibold)
+                Button("Edit computer…") { fleet.panel = .computer(host.id) }
+            }
+        }
+        .navigationTitle("Why can't I connect?").navigationBarTitleDisplayMode(.inline)
     }
 }

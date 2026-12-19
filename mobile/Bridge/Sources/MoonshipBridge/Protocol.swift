@@ -199,6 +199,9 @@ public enum Request: Sendable {
     case text(TerminalID)
     case programs
     case models(String)
+    /// The version of the computer's Moonship, "0.30.1": a Core of 0.29 and
+    /// later answers it; asked of no older one.
+    case coreVersion
     /// The computer's profiles anew, or with `set ID KEY VALUE` one changed
     /// first (0.25).
     case profiles([String])
@@ -372,6 +375,8 @@ public enum Request: Sendable {
         case .models(let agent):
             w.tag(41)
             w.string(agent)
+        case .coreVersion:
+            w.tag(69)
         case .profiles(let words):
             w.tag(62, UInt32(words.count))
             for word in words { w.string(word) }
@@ -746,4 +751,31 @@ struct Reader {
             shortened: flags & 8 != 0, parent: parent, agent: agent,
             model: model, task: task, question: question, key: key, folder: folder, state: state, answer: string())
     }
+}
+
+extension Request {
+    /// The Projects requests a window gives 75 seconds over a Bridge
+    /// (`projects/mod.rs`): GitHub answers them, or another computer reads
+    /// its agents' files first.
+    public var waitsForGitHub: Bool {
+        guard case .projects(let call) = self, let verb = call.args.first else { return false }
+        return Self.longVerbs.contains(verb)
+    }
+
+    /// The Git steps the Core lets run 200 seconds (`projects/mod.rs`).
+    public var waitsForGit: Bool {
+        guard case .projects(let call) = self, let verb = call.args.first else { return false }
+        return Self.gitVerbs.contains(verb)
+    }
+
+    static let gitVerbs: Set<String> = [
+        "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches",
+        "refused",
+    ]
+
+    static let longVerbs: Set<String> = [
+        "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
+        "write-stop", "replace", "replace-undo", "ship", "pr", "pr-choices", "bases", "commits", "delete", "upload-part",
+        "conversations", "resume", "find", "tasks", "issues",
+    ]
 }

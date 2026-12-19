@@ -88,6 +88,8 @@ internal class Computer(
     /** What each profile's plan had left when it was last read (0.25), by the profile's id: shown at once while it is asked
      * again. */
     val plans = mutableStateMapOf<String, com.bgnresearch.moonship.bridge.PlanReading>()
+    /** The computer's Moonship as request 69 told it (0.31's More). */
+    var coreVersion by mutableStateOf<String?>(null)
     /** The readings being asked now, by the id they are asked by, and how many times at once. */
     val askingPlans = mutableStateMapOf<String, Int>()
     /** How far the computer's clock is from this phone's, in seconds, as it last said with its Sidebar. */

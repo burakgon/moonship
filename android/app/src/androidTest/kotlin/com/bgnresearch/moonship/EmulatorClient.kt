@@ -76,6 +76,7 @@ internal abstract class EmulatorClient {
     }
 
     protected fun loginSSH(auth: JSONObject = fixture()) {
+        click("pair-another-way")
         click("sign-in-ssh")
         ui.onNodeWithTag("ssh-host").performTextInput("10.0.2.2")
         ui.onNodeWithTag("ssh-user").performTextInput("guest")

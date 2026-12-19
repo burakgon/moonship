@@ -330,3 +330,41 @@ fn project_browser_only_resolves_a_listed_folder_and_keeps_the_chosen_inode() {
         assert!(browse.resolve(&ex.home, &ex.root).is_err());
     }
 }
+
+#[test]
+fn a_branch_named_by_a_person_and_a_commit_by_its_hash_make_exactly_that_workspace() {
+    let ex = Example::new(true);
+    let first = ex.git(&["rev-parse", "HEAD"]).trim().to_owned();
+    ex.save("title", "later");
+    ex.git(&["commit", "-qam", "Second"]);
+    let p = ex.list();
+    let key = p.bases[0].key;
+    let made = |name: &str, branch: Option<&str>, commit: Option<&str>| {
+        let mut creation = Creation { branch: branch.map(str::to_owned), commit: commit.map(str::to_owned), ..Default::default() };
+        create(&ex.root, &ex.list(), &ex.home, key, name, &mut creation)
+    };
+    // The branch as written, from the commit named by the first letters of
+    // its hash: its files as they were then, the project's own untouched.
+    let c = made("older", Some("fix/41-checkout"), Some(&first[..7])).unwrap();
+    assert_eq!((c.branch.as_str(), c.head.as_str()), ("fix/41-checkout", first.as_str()));
+    assert_eq!(fs::read_to_string(Path::new(&c.path).join("title")).unwrap(), "before");
+    assert_eq!(ex.git(&["branch", "--show-current"]).trim(), "main");
+    assert_eq!(fs::read_to_string(Path::new(&ex.root).join("title")).unwrap(), "later");
+    // Taken already: nothing is made over it.
+    assert_eq!(made("again", Some("fix/41-checkout"), None), Err(Issue::Conflict));
+    assert!(!Path::new(&p.destination).join("again").exists());
+    // Never a name Git could read as an option or a range, nor a hash that
+    // is not there: nothing is made.
+    let before = ex.git(&["worktree", "list", "--porcelain"]);
+    assert_eq!(made("odd", Some("-x"), None), Err(Issue::Invalid));
+    assert_eq!(made("odd", Some("a..b"), None), Err(Issue::Invalid));
+    assert_eq!(made("odd", None, Some("--all")), Err(Issue::Invalid));
+    assert_eq!(made("odd", None, Some("HEAD~1")), Err(Issue::Invalid));
+    assert_eq!(made("odd", None, Some("0123456789abcdef0123456789abcdef01234567")), Err(Issue::Changed));
+    assert_eq!(before, ex.git(&["worktree", "list", "--porcelain"]));
+    assert!(commit_refused(&ex.root, &first[..7]).is_none());
+    assert!(commit_refused(&ex.root, "deadbeef").is_some_and(|why| why.starts_with("No commit deadbeef")));
+    let newest = newest_commits(&ex.root, 5).unwrap();
+    assert_eq!(newest.iter().map(|(_, subject, author, _)| (subject.as_str(), author.as_str())).collect::<Vec<_>>(), [("Second", "Test"), ("First", "Test")]);
+    assert_eq!(newest[1].0, first);
+}

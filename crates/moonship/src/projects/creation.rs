@@ -27,6 +27,19 @@ pub(super) fn bases(mut core: UnixStream, id: &str) -> Result<String, String> {
     ))
 }
 
+/// The newest commits of a saved project, for "Start from" on the New
+/// workspace page (0.31): `{"version":1,"commits":[{"hash","subject",
+/// "author","time"}]}`, newest first.
+pub(super) fn commits(mut core: UnixStream, id: &str) -> Result<String, String> {
+    let folder = super::saved_folder(&mut core, id)?;
+    let rows = workspaces::newest_commits(&folder, 30).map_err(|issue| issue.message())?;
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|(hash, subject, author, time)| format!(r#"{{"hash":"{hash}","subject":{},"author":{},"time":{time}}}"#, quoted(subject), quoted(author)))
+        .collect();
+    Ok(format!(r#"{{"version":1,"commits":[{}]}}"#, rows.join(",")))
+}
+
 /// The files of a saved project, one to a line, for a name after "@" on
 /// the card: at the commit the branch of `key` stands for, or in its
 /// folder as they are.
@@ -59,7 +72,7 @@ pub(super) fn files(mut core: UnixStream, id: &str, key: Option<&str>) -> Result
     Ok(text)
 }
 
-const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
+const CREATE: &str = "Use projects create ID NAME [--base KEY | --latest KEY | --commit HASH] [--branch BRANCH] [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 const SHARE: &str = "Use projects share ID NAME [--agent PROGRAM [--model MODEL [--effort LEVEL]]] [--task TEXT].";
 
 #[derive(Default)]
@@ -69,6 +82,9 @@ struct Options<'a> {
     agent: &'a str,
     task: Option<&'a str>,
     choice: crate::models::Choice,
+    /// The branch's whole name, and a commit to start from (0.31).
+    branch: Option<&'a str>,
+    commit: Option<&'a str>,
 }
 
 fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
@@ -81,10 +97,15 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
             return Err(usage.into());
         }
         match flag {
-            "--base" | "--latest" if create && result.base.is_none() => {
+            "--base" | "--latest" if create && result.base.is_none() && result.commit.is_none() => {
                 result.base = Some(value);
                 result.latest = flag == "--latest";
             }
+            "--branch" if create && result.branch.is_none() => {
+                crate::projects::settings::branch_name_ok(value)?;
+                result.branch = Some(value);
+            }
+            "--commit" if create && result.commit.is_none() && result.base.is_none() => result.commit = Some(value),
             "--agent" if result.agent.is_empty() => result.agent = value,
             "--task" if result.task.is_none() => result.task = Some(value),
             "--model" if result.choice.model.is_empty() && !result.choice.none => {
@@ -133,6 +154,10 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
     // Copies that would outlast the wait are refused before anything is
     // made: a workspace never goes on being made after a refusal.
     super::bring::ready(std::path::Path::new(&folder))?;
+    // A commit that is not there is said in words before anything is made.
+    if let Some(why) = options.commit.and_then(|hash| workspaces::commit_refused(&folder, hash)) {
+        return Err(why);
+    }
     let call = Call::saved(id, &folder);
     let base = if let Some(key) = options.base {
         if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -154,7 +179,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         let launch = Launch { target: Target::New { base, name: slug(&title) }, agent: options.agent.into() };
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;
         // Only a known collision before Git starts may try another name.
-        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest: options.latest, copies_checked: true, ..Default::default() };
+        let mut creation = workspaces::Creation { task: options.task, choice: options.choice.clone(), latest: options.latest, copies_checked: true, branch: options.branch.map(str::to_owned), commit: options.commit.map(str::to_owned), ..Default::default() };
         match workspaces::start(stream, call.clone().named(&title).launch(launch), &mut creation) {
             Err(Issue::Conflict) => continue,
             Err(e) => return Err(e.message().into()),

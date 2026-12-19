@@ -191,20 +191,17 @@ impl Viewer {
     /// Does what the page asked of the window.
     fn pulled(&mut self, view: View, outcome: Pulled) {
         let Some(page) = &self.pull_page else { return };
-        let (id, methods, more, people, anyway) = (page.id.clone(), page.methods(), page.more(), page.people(), page.anyway());
+        let (id, methods, more, people, anyway, answer) = (page.id.clone(), page.methods(), page.more(), page.people(), page.anyway(), page.answer_item());
         match outcome {
             Pulled::Stay => {}
             Pulled::Close => {}
             Pulled::Url(url) => self.open(&url),
-            Pulled::Files => {
-                let branch = self.shipping.branch();
-                self.close_pull_page(view);
-                if let Some((what, name)) = branch {
-                    self.open_change(view, what, &name);
-                }
-            }
             Pulled::Methods(under) => {
                 let mut menu = Menu::new();
+                if let Some(title) = answer {
+                    menu.add(title, Offer::Pull("answer".to_owned()));
+                    menu.rule();
+                }
                 // Where something holds the merge back, the methods are how
                 // a merge past it goes, which the last item asks for.
                 if anyway.is_some() && methods.len() > 1 {
@@ -245,6 +242,17 @@ impl Viewer {
                 self.close_pull_page(view);
                 self.tell_workspace_agent(view, &id, text);
             }
+            Pulled::Menu(under, items) => {
+                let mut menu = Menu::new();
+                for item in items {
+                    match item {
+                        Some((title, _, word)) if word == "none" => menu.heading(title),
+                        Some((title, ticked, word)) => menu.choose(title, ticked, Offer::Pull(word)),
+                        None => menu.rule(),
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
+            }
             Pulled::Issue(number) => {
                 self.close_pull_page(view);
                 self.open_issue(view, String::new(), number);
@@ -254,6 +262,12 @@ impl Viewer {
 
     /// What was chosen in a menu of the page.
     pub(super) fn pull_pick(&mut self, view: View, word: &str) {
+        if let Some(word) = word.strip_prefix("list:") {
+            return self.pulls_pick(view, word);
+        }
+        if let Some(word) = word.strip_prefix("form:") {
+            return self.request_pick(view, word);
+        }
         if let Some(page) = &mut self.pull_page {
             let outcome = page.pick(view, word);
             self.pulled(view, outcome);
@@ -264,8 +278,19 @@ impl Viewer {
         self.pull_page.as_ref().is_some_and(PullPage::turns)
     }
 
-    pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+    /// The Files tab's diff, drawn before the page's head and cards.
+    pub(super) fn draw_pull_files(&mut self, view: View) -> Vec<Mark<'static>> {
+        let room = self.pull_room();
+        let mut marks = Vec::new();
+        if let Some(page) = &mut self.pull_page {
+            page.draw_files(view, room, self.glyphs.scale, &self.theme, &mut marks);
+        }
+        marks
+    }
+
+    pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>, files: Vec<Mark<'static>>) {
         let (Some(page), Some(bar)) = (&self.pull_page, &self.bar) else { return };
+        marks.extend(files);
         if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }

@@ -23,7 +23,7 @@ internal fun BarKey.title(): String = when (tool) {
     null -> when (code) {
         TerminalKey.ESCAPE -> t(R.string.terminal_escape)
         TerminalKey.ENTER -> t(R.string.terminal_enter)
-        TerminalKey.TAB -> t(R.string.terminal_tab)
+        TerminalKey.TAB -> if (modifier == TerminalKey.SHIFT) t(R.string.terminal_backtab) else t(R.string.terminal_tab)
         TerminalKey.BACKSPACE -> t(R.string.terminal_erase)
         TerminalKey.INSERT -> t(R.string.bar_insert)
         TerminalKey.DELETE -> t(R.string.bar_delete)
@@ -74,7 +74,7 @@ private fun BarKey.glyph(symbols: Boolean): G? = when (tool) {
 
 private fun BarKey.label(): String = when (code) {
     TerminalKey.ESCAPE -> "esc"
-    TerminalKey.TAB -> "tab"
+    TerminalKey.TAB -> if (modifier == TerminalKey.SHIFT) "⇧tab" else "tab"
     TerminalKey.HOME -> "home"
     TerminalKey.END -> "end"
     TerminalKey.INSERT -> "ins"

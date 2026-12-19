@@ -357,7 +357,7 @@ fn hit(said: &Said, at: usize, words: &Words) -> Option<Hit> {
         let mut spots: Vec<(usize, usize)> = words
             .0
             .iter()
-            .flat_map(|word| crate::projects::finding::spots(line, &crate::projects::finding::Query { words: word.clone(), case: false, word: false, files: Vec::new() }))
+            .flat_map(|word| crate::projects::finding::spots(line, &crate::projects::finding::Query { words: word.clone(), case: false, word: false, files: Vec::new(), pattern: None }))
             .collect();
         spots.sort_unstable();
         spots.dedup_by(|later, earlier| later.0 < earlier.1);

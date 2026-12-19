@@ -40,7 +40,7 @@ const NOTICE: Duration = Duration::from_secs(4);
 /// ninety days go where their file is gone; while it is there they stay.
 pub fn tidy_kept() {
     unsaved::tidy();
-    notes::tidy();
+    super::line_notes::tidy();
 }
 
 /// Files and reviews share a window's tab order, independently of Core IDs.
@@ -130,7 +130,15 @@ enum Action {
     SaveNote,
     CancelNote,
     NoteBody,
-    SendNotes,
+    /// A note resolved, taken back, or a resolved one shown whole or
+    /// folded again (0.31).
+    ResolveNote(u16),
+    UnresolveNote(u16),
+    ShowNote(u16),
+    /// The head's notes: their list, Send, and Send's chevron.
+    NotesList,
+    NotesSend,
+    NotesMore,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -182,8 +190,8 @@ pub enum Outcome {
     Link(String),
     /// A file of the project a link of its Markdown leads to, at a line.
     File(String, usize),
-    /// The notes, on lines of files and on the diff, for an agent.
-    Notes,
+    /// A press on the head's notes: their list, Send, or Send's chevron.
+    Notes(super::line_notes::head::Press),
     /// Opened in the editor used last; with a place, the menu of the
     /// editors under it.
     OpenIn(Option<Rect>),
@@ -260,13 +268,15 @@ pub struct Files {
     pub asks: String,
     /// The name of the project the file is in, where it is known.
     pub project: Option<String>,
-    /// The note being written, what was typed of new ones and left, how
-    /// many of the diff's notes wait, and the text the notes went along
-    /// with last.
+    /// The note being written, what the head says of the notes and when
+    /// the window told it, the resolved notes shown whole, and the text the
+    /// notes went along with last.
     writing: Option<notes::Writing>,
-    drafts: Vec<(String, usize, usize, String)>,
-    pub diff_notes: usize,
-    diff_counted: Option<Instant>,
+    pub notes_head: super::line_notes::head::Shown,
+    notes_told: Option<Instant>,
+    unfolded: std::collections::HashSet<u64>,
+    /// Where the head's notes were drawn last.
+    notes_parts: std::cell::RefCell<Vec<(super::line_notes::head::Part, Rect, String)>>,
     notes_seen: (usize, usize, usize),
 }
 
@@ -338,9 +348,10 @@ impl Files {
             asks: "Ask an agent".into(),
             project: None,
             writing: None,
-            drafts: Vec::new(),
-            diff_notes: 0,
-            diff_counted: None,
+            notes_head: Default::default(),
+            notes_told: None,
+            unfolded: Default::default(),
+            notes_parts: Default::default(),
             notes_seen: (0, 0, 0),
         }
     }
@@ -358,13 +369,22 @@ impl Files {
         Some((e.field.selection().is_some_and(|(a, z)| a < z), self.table.is_none() && self.writing.is_none()))
     }
 
-    /// Whether the diff's notes are to be counted again: once a second.
-    pub fn diff_notes_due(&self) -> bool {
-        self.editor.is_some() && self.diff_counted.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+    /// Whether the head's notes are to be told again: at once after a
+    /// change, else once a second.
+    pub fn notes_due(&self) -> bool {
+        self.editor.is_some() && self.notes_told.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
     }
-    pub fn set_diff_notes(&mut self, count: usize) {
-        self.diff_counted = Some(Instant::now());
-        self.diff_notes = count;
+    pub fn set_notes_head(&mut self, shown: super::line_notes::head::Shown) {
+        self.notes_told = Some(Instant::now());
+        self.notes_head = shown;
+    }
+    /// The path of the file in front, as the project names it.
+    pub fn editor_path(&self) -> Option<&str> {
+        self.editor.as_ref().map(|e| e.doc.path.as_str())
+    }
+    /// The head's notes are told again at the next frame.
+    pub fn notes_changed(&mut self) {
+        self.notes_told = None;
     }
 
     fn take_buffer(&mut self)->Option<Box<Files>> {
@@ -1172,7 +1192,22 @@ impl Files {
             SaveNote => self.save_note(),
             CancelNote => self.leave_note(),
             NoteBody => {}
-            SendNotes => return Outcome::Notes,
+            ResolveNote(at) => self.resolve_note(usize::from(at), true),
+            UnresolveNote(at) => self.resolve_note(usize::from(at), false),
+            ShowNote(at) => self.show_note(usize::from(at)),
+            NotesList | NotesSend | NotesMore => {
+                let part = match a {
+                    NotesList => super::line_notes::head::Part::List,
+                    NotesSend => super::line_notes::head::Part::Send,
+                    _ => super::line_notes::head::Part::More,
+                };
+                let under = self.notes_parts.borrow().iter().find(|(p, ..)| *p == part).map(|(_, r, _)| *r);
+                // With no agent to name, Send offers where they may go.
+                let part = if part == super::line_notes::head::Part::Send && self.notes_head.agent.is_none() { super::line_notes::head::Part::More } else { part };
+                if let Some(under) = under {
+                    return Outcome::Notes(super::line_notes::head::press(part, under));
+                }
+            }
             WordWrap => {
                 let source = !self.previewing() && self.table.is_none();
                 if let Some(e) = self.current_mut().filter(|_| source) {

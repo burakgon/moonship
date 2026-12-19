@@ -214,9 +214,15 @@ internal class AgentBook(private val host: Computer) {
 internal val Session.latestTurn: Turn?
     get() = if (facts.conversation && host.agents.modern == true) host.agents.preview(id) else null
 
+/** The names a shell goes by alone: a tab of one is called by its folder too (0.31), "orbit · zsh", never "sh" twice. */
+private val SHELLS = setOf("sh", "zsh", "bash", "fish", "dash", "ksh", "tcsh", "nu", "pwsh", "-sh", "-zsh", "-bash")
+
 internal val Session.tabTitle: String
     get() = facts.name.ifBlank {
-        if (!facts.conversation) facts.label
+        if (!facts.conversation) facts.label.let { label ->
+            val folder = facts.folder.trimEnd('/').substringAfterLast('/')
+            if (label.trim() in SHELLS && folder.isNotEmpty()) "$folder · ${label.trim().removePrefix("-")}" else label
+        }
         else conversationTitle.ifBlank { latestTurn?.question?.summaryLine().orEmpty().ifBlank { facts.label } }
     }
 

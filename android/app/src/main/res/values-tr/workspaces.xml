@@ -1,5 +1,4 @@
 <resources>
-    <string name="new_space">Yeni çalışma alanı</string>
     <string name="from_here">Buradan yeni çalışma alanı…</string>
     <string name="open_folder_here">Klasör aç…</string>
     <string name="computer_details">Bilgisayar ayarları…</string>
@@ -25,11 +24,6 @@
     <string name="new_space_menu">Yeni çalışma alanı…</string>
     <string name="rename_title">Çalışma alanını yeniden adlandır</string>
     <string name="space_ended">Bitti</string>
-    <plurals name="back_waiting">
-        <item quantity="one">Geri, %1$d bekliyor</item>
-        <item quantity="other">Geri, %1$d bekliyor</item>
-    </plurals>
-    <string name="key_more">Yaz, fotoğraf, dosya veya yapıştır</string>
     <string name="key_photo">Fotoğraf</string>
     <string name="key_file">Dosya</string>
     <plurals name="file_count">

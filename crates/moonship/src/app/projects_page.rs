@@ -46,6 +46,8 @@ pub enum Control {
     NewIn,
     EnvName(u16),
     EnvValue(u16),
+    /// The setup command of the project shown (0.31).
+    Setup,
 }
 
 impl Control {
@@ -68,6 +70,7 @@ impl Control {
             Control::NewIn => "new-in".into(),
             Control::EnvName(at) => format!("env-name-{at}"),
             Control::EnvValue(at) => format!("env-value-{at}"),
+            Control::Setup => "setup".into(),
         }
     }
 
@@ -116,6 +119,11 @@ pub struct Listed {
     /// where nothing is said.
     pub always: Option<String>,
     pub goes: Option<bool>,
+    /// How many workspaces it has, its own folder's among them.
+    pub workspaces: usize,
+    /// Pinned first in the lists, archived out of them (0.31).
+    pub pinned: bool,
+    pub archived: bool,
 }
 
 /// What holds for all projects of a computer, and Moonship's own.
@@ -180,6 +188,12 @@ pub struct Told {
     pub merged: Option<bool>,
     pub days: Option<u32>,
     pub auto: Option<bool>,
+    /// Its computer keeps a Hidden tick of each variable (0.31).
+    pub hides: bool,
+    /// Pinned first in the lists, archived out of them: none where its
+    /// computer keeps neither (before 0.31).
+    pub pinned: Option<bool>,
+    pub archived: Option<bool>,
 }
 
 /// What a project is on disk, as its computer reads it.
@@ -263,6 +277,9 @@ pub struct Repo {
     pub about: String,
 }
 
+/// A project's setup: its command, whether it runs, the file it came from.
+pub type SetupState = (String, bool, String);
+
 /// A computer's part of the page: its tab.
 pub struct Section {
     /// `local` for this one, and as a person calls it.
@@ -291,6 +308,14 @@ pub struct Section {
     /// the picker names it, where it keeps what a project's new work
     /// always starts with and where it goes; none where it does not.
     pub starts: Option<Vec<(String, String)>>,
+    /// Of each project, its setup: the command, whether it runs, and the
+    /// file it came from; none where it has none (0.31).
+    pub setups: HashMap<String, Result<Option<SetupState>, String>>,
+    /// Of each project, its actions and what its files propose (0.31).
+    pub actions: HashMap<String, Result<crate::app::actions::Told, String>>,
+    /// What can go of all its projects, for the list's row and each
+    /// project's Cleanup (0.31); the Cleanup page keeps its own.
+    pub can_go: Option<Result<Cleanup, String>>,
 }
 
 impl Section {
@@ -312,6 +337,9 @@ impl Section {
             here,
             programs: HashMap::new(),
             starts: None,
+            setups: HashMap::new(),
+            actions: HashMap::new(),
+            can_go: None,
         }
     }
 
@@ -368,6 +396,16 @@ enum Asked {
     /// and Stop Allowing of it.
     Programs(String),
     Disallow(String),
+    /// A project's setup, read or changed (0.31).
+    Setup(String),
+    SetupChange(String),
+    /// A project's actions, read; and one of its proposals kept.
+    Actions(String),
+    ActionsAdd(String),
+    /// A `.env` file read, for the variables of a project.
+    Import(String),
+    /// What can go of all projects, for the list's row.
+    CanGo,
 }
 
 struct Answer {
@@ -446,6 +484,10 @@ pub struct ProjectsPage {
     /// another: how it differs, for a person to choose it anyway.
     differs: Option<(String, String)>,
     removing: bool,
+    /// Archived projects shown in the list, and a change that the lists
+    /// are to be read again for (0.31).
+    show_archived: bool,
+    relist: bool,
     /// Publish to GitHub, asked: private or not.
     publishing: Option<bool>,
     pub adding: Adding,
@@ -454,6 +496,12 @@ pub struct ProjectsPage {
     /// and what each said.
     deleting: Option<(usize, usize)>,
     deleted: HashMap<String, Result<(), String>>,
+    /// The failed clones whose Git text is open under Details.
+    details: HashSet<String>,
+    /// What the allowed Git settings run, open under What runs….
+    what_runs: bool,
+    /// Import .env… waits for its file.
+    pub importing: bool,
     tx: mpsc::Sender<Answer>,
     rx: mpsc::Receiver<Answer>,
 }
@@ -487,11 +535,16 @@ impl ProjectsPage {
             note: None,
             differs: None,
             removing: false,
+            show_archived: false,
+            relist: false,
             publishing: None,
             adding: Adding::default(),
             ticks: HashSet::new(),
             deleting: None,
             deleted: HashMap::new(),
+            details: HashSet::new(),
+            what_runs: false,
+            importing: false,
             tx,
             rx,
         }
@@ -552,6 +605,16 @@ impl ProjectsPage {
                 {
                     self.ask(at, Asked::Programs(root.clone()), words(&["programs", &own]), waker);
                 }
+                if again || !section.setups.contains_key(&root) {
+                    self.ask(at, Asked::Setup(root.clone()), words(&["setup", &root]), waker);
+                }
+                if again || !section.actions.contains_key(&root) {
+                    self.ask(at, Asked::Actions(root.clone()), words(&["actions", &root]), waker);
+                }
+                // What can go, for the list's row and the Cleanup section.
+                if section.can_go.is_none() {
+                    self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
+                }
             }
             Pick::Add => {
                 if again || section.repositories.is_none() {
@@ -566,7 +629,11 @@ impl ProjectsPage {
                     self.look_again(waker);
                 }
             }
-            Pick::All => {}
+            Pick::All => {
+                if section.can_go.is_none() {
+                    self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
+                }
+            }
         }
     }
 
@@ -651,6 +718,8 @@ impl ProjectsPage {
             return;
         }
         let in_front = at == self.tab;
+        // A change asked, not a read: its Saved or its refusal is said.
+        let asked_kind = matches!(asked, Asked::SetupChange(_) | Asked::ActionsAdd(_));
         match asked {
             Asked::All => {
                 if let Some(all) = said.ok().as_deref().and_then(read_all) {
@@ -696,6 +765,8 @@ impl ProjectsPage {
                         if self.refused.as_ref().is_some_and(|(refused, _)| *refused == key) {
                             self.refused = None;
                         }
+                        // Pinned or archived: every list is read again.
+                        self.relist |= key == "pinned" || key == "archived";
                         self.saved = Some((key, Instant::now()));
                         let waker = waker.clone();
                         let _ = std::thread::Builder::new().name("projects-saved".into()).spawn(move || {
@@ -739,6 +810,10 @@ impl ProjectsPage {
                 }
             }
             Asked::Deleted(id) => {
+                // What can go is counted again.
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.can_go = None;
+                }
                 if let Some((done, _)) = &mut self.deleting {
                     *done += 1;
                 }
@@ -748,6 +823,10 @@ impl ProjectsPage {
                 self.deleted.insert(id, said.map(|_| ()));
             }
             Asked::DeletedAll => {
+                // What can go is counted again.
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.can_go = None;
+                }
                 self.deleting = None;
                 let failed = self.deleted.values().filter(|said| said.is_err()).count();
                 let gone = self.deleted.len() - failed;
@@ -889,6 +968,65 @@ impl ProjectsPage {
                     Err(why) => self.refused = Some(("relocate".into(), why)),
                 }
             }
+            Asked::Setup(root) | Asked::SetupChange(root) => {
+                let changed = asked_kind;
+                if changed {
+                    self.on_way.remove("setup");
+                }
+                match said.map(|body| read_setup(&body)) {
+                    Ok(setup) => {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.setups.insert(root.clone(), Ok(setup.clone()));
+                        }
+                        if changed {
+                            self.saved = Some(("setup".into(), Instant::now()));
+                            let waker = waker.clone();
+                            let _ = std::thread::Builder::new().name("projects-saved".into()).spawn(move || {
+                                std::thread::sleep(SAVED_FOR);
+                                waker.wake();
+                            });
+                        }
+                        if in_front && self.root() == Some(root.as_str()) && self.focus != Some(Spot::Field(Control::Setup)) {
+                            let command = setup.map(|(command, ..)| command).unwrap_or_default();
+                            self.fields.insert(Control::Setup, TextField::new(command.clone(), false));
+                            self.filled.insert(Control::Setup, command);
+                        }
+                    }
+                    Err(why) if changed => self.refused = Some(("setup".into(), why)),
+                    Err(why) => {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.setups.insert(root, Err(why));
+                        }
+                    }
+                }
+            }
+            Asked::Actions(root) | Asked::ActionsAdd(root) => {
+                if asked_kind {
+                    self.on_way.remove("actions:add");
+                }
+                let older = self.sections.get(at).map(|section| super::projects::older(&section.connection)).unwrap_or_default();
+                let told = said.map_err(|why| if why == crate::projects::UNKNOWN { older.clone() } else { why }).and_then(|body| crate::app::actions::Told::of(&body).ok_or(older));
+                if let Err(why) = &told
+                    && asked_kind
+                {
+                    self.refused = Some(("actions:add".into(), why.clone()));
+                }
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.actions.insert(root, told);
+                }
+            }
+            Asked::CanGo => {
+                let cleanup = said.and_then(|body| read_cleanup(&body).ok_or_else(|| "The computer told nothing Moonship can read.".to_owned()));
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.can_go = Some(cleanup);
+                }
+            }
+            Asked::Import(root) => {
+                match said {
+                    Ok(text) => self.import_env(at, root, &text, waker),
+                    Err(why) => self.refused = Some(("var:paste".into(), why)),
+                }
+            }
             Asked::Programs(root) => {
                 let allowed = said.ok().and_then(|body| read_allowed(&body)).unwrap_or_default();
                 if let Some(section) = self.sections.get_mut(at) {
@@ -1024,6 +1162,9 @@ impl ProjectsPage {
         if let Control::EnvName(at) | Control::EnvValue(at) = control {
             return self.keep_env(usize::from(at), matches!(control, Control::EnvValue(_)), waker);
         }
+        if control == Control::Setup {
+            return self.keep_setup(waker);
+        }
         let Some((key, all)) = control.setting() else { return true };
         let Some(value) = self.fields.get(&control).map(|field| field.value.trim().to_owned()) else { return true };
         if self.filled.get(&control).is_some_and(|filled| *filled == value) {
@@ -1117,6 +1258,47 @@ impl ProjectsPage {
         });
         self.focus = None;
         true
+    }
+
+    /// Import .env…: the file chosen, read off the window's thread on
+    /// this computer, its lines kept as variables of the project shown, as
+    /// a paste of them is. A file of more than 256 KB is refused.
+    pub fn import_env_file(&mut self, path: String, waker: &Waker) {
+        let Some(root) = self.root().map(str::to_owned) else { return };
+        self.on_way.insert("var:paste".into());
+        self.refused = None;
+        let (tx, waker, at) = (self.tx.clone(), waker.clone(), self.tab);
+        let _ = std::thread::Builder::new().name("projects-import".into()).spawn(move || {
+            let said = match std::fs::metadata(&path) {
+                Ok(meta) if meta.is_file() && meta.len() <= 256 << 10 => std::fs::read(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).map_err(|e| format!("The file could not be read: {e}.")),
+                Ok(meta) if meta.is_file() => Err("That file is larger than a .env file is: up to 256 KB.".into()),
+                Ok(_) => Err("Choose a file, not a folder.".into()),
+                Err(e) => Err(format!("The file could not be read: {e}.")),
+            };
+            if tx.send(Answer { section: at, asked: Asked::Import(root), said }).is_ok() {
+                waker.wake();
+            }
+        });
+    }
+
+    fn import_env(&mut self, at: usize, root: String, text: &str, waker: &Waker) {
+        self.on_way.remove("var:paste");
+        if at != self.tab || self.root() != Some(root.as_str()) {
+            return;
+        }
+        if !self.paste_env(text, waker) {
+            self.refused = Some(("var:paste".into(), "That file holds no NAME=value line.".into()));
+        }
+    }
+
+    /// The Hidden tick of a variable: its value told only to its eye, or
+    /// shown though it looks like a key.
+    fn hide(&mut self, at: usize, waker: &Waker) {
+        let Some(root) = self.root().map(str::to_owned) else { return };
+        let Some(row) = self.env.get(at) else { return };
+        let Some(held) = row.held.clone() else { return };
+        let how = if row.hidden { "off" } else { "on" };
+        self.change(Some(root), "hide", vec![held, how.into()], format!("var:{at}"), waker);
     }
 
     /// Takes a variable away.
@@ -1297,6 +1479,12 @@ impl ProjectsPage {
 
     /// The branch new work of the project at `root` starts from, as its
     /// menu chose it: empty for its default.
+    /// Whether a project was pinned or archived since this was asked: the
+    /// lists are read again.
+    pub fn take_relist(&mut self) -> bool {
+        std::mem::take(&mut self.relist)
+    }
+
     pub fn set_start(&mut self, at: usize, root: String, branch: String, waker: &Waker) {
         if at != self.tab || self.root() != Some(root.as_str()) {
             return;
@@ -1336,6 +1524,15 @@ impl ProjectsPage {
 }
 
 /// What was kept, refused or is on its way, for a field.
+/// A project's setup as `projects setup` answers it: none where it has
+/// none (`{}`).
+fn read_setup(body: &str) -> Option<(String, bool, String)> {
+    let value = json::parse(body)?;
+    let command = super::projects::text(&value, "command")?;
+    let on = value.get("on").is_some_and(|v| matches!(v.kind, Kind::Bool) && body.get(v.start..v.end) == Some("true"));
+    Some((command, on, super::projects::text(&value, "from").unwrap_or_default()))
+}
+
 fn key_of(control: Control) -> String {
     format!("field:{}", control.word())
 }
@@ -1440,6 +1637,9 @@ fn read_told(body: &str) -> Option<(Told, All)> {
         merged,
         days,
         auto,
+        hides: flag(body, &value, "hides") == Some(true),
+        pinned: flag(body, &value, "pinned"),
+        archived: flag(body, &value, "archived"),
     };
     Some((told, all))
 }

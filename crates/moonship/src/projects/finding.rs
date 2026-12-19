@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-pub(super) const USAGE: &str = "Use projects find ID WORDS [--case] [--word] [--files PATTERNS].";
+pub(super) const USAGE: &str = "Use projects find ID WORDS [--case] [--word] [--regex] [--files PATTERNS].";
+/// What a Moonship before 0.31 answers a search by a regular expression.
+pub(crate) const OLD_USAGE: &str = "Use projects find ID WORDS [--case] [--word] [--files PATTERNS].";
 /// Lines found at most, in all and in one file.
 const LINES: usize = 2000;
 const PER_FILE: usize = 100;
@@ -49,7 +51,7 @@ const WALK_MANY: &str = "more than 50,000 files";
 pub(crate) const STOPPED: &str = "A newer search took its place.";
 
 /// What is looked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Query {
     pub words: String,
     /// Upper and lower case are told apart.
@@ -58,7 +60,18 @@ pub(crate) struct Query {
     pub word: bool,
     /// Patterns of the files read, and with `!` of those left out.
     pub files: Vec<String>,
+    /// The words are a regular expression, read (0.31).
+    pub pattern: Option<super::pattern::Pattern>,
 }
+
+/// Queries are alike by what they ask.
+impl PartialEq for Query {
+    fn eq(&self, other: &Query) -> bool {
+        (&self.words, self.case, self.word, &self.files, self.pattern.is_some()) == (&other.words, other.case, other.word, &other.files, other.pattern.is_some())
+    }
+}
+
+impl Eq for Query {}
 
 /// The words and options of `projects find ID …`, after its ID.
 pub(crate) fn query(args: &[&str]) -> Result<Query, String> {
@@ -66,15 +79,20 @@ pub(crate) fn query(args: &[&str]) -> Result<Query, String> {
     if words.trim().is_empty() || words.len() > WORDS || words.chars().any(char::is_control) {
         return Err("Type the words to find, on one line, up to 1,000 characters.".into());
     }
-    let mut query = Query { words: (*words).to_owned(), case: false, word: false, files: Vec::new() };
+    let mut query = Query { words: (*words).to_owned(), case: false, word: false, files: Vec::new(), pattern: None };
+    let mut regex = false;
     let mut rest = options.iter();
     while let Some(option) = rest.next() {
         match *option {
             "--case" => query.case = true,
             "--word" => query.word = true,
+            "--regex" => regex = true,
             "--files" => query.files = patterns(rest.next().ok_or(USAGE)?)?,
             _ => return Err(USAGE.into()),
         }
+    }
+    if regex {
+        query.pattern = Some(super::pattern::Pattern::new(&query.words, query.case)?);
     }
     Ok(query)
 }
@@ -104,12 +122,13 @@ pub(super) fn find(mut core: UnixStream, id: &str, args: &[&str]) -> Result<Stri
     let stop = Stop::begin(id);
     let mut found = Found { root: root.to_string_lossy().into_owned(), ..Found::default() };
     found.cut = search(&root, git, &query, &stop, &mut found)?;
+    found.weigh(&root);
     Ok(found.json())
 }
 
 /// Where the paths found begin: the checkout the folder is in, as the
 /// Files card has it, or the folder.
-fn root_of(folder: &Path) -> (PathBuf, bool) {
+pub(super) fn root_of(folder: &Path) -> (PathBuf, bool) {
     let shown = git(folder).map(|mut git| git.args(["rev-parse", "--show-toplevel"]).stderr(Stdio::null()).output());
     match shown {
         Ok(Ok(out)) if out.status.success() => {
@@ -122,7 +141,12 @@ fn root_of(folder: &Path) -> (PathBuf, bool) {
 }
 
 /// By ripgrep, else Git, else a walk: why less was found than there is.
+/// A regular expression is read here, the same everywhere: the files are
+/// listed by those tools as they would read them, and each is read here.
 fn search(root: &Path, git: bool, query: &Query, stop: &Stop, found: &mut Found) -> Result<Option<&'static str>, String> {
+    if query.pattern.is_some() {
+        return search_by_pattern(root, git, query, stop, found);
+    }
     if let Some(rg) = crate::agents::program_path("rg") {
         found.by = "ripgrep";
         let ended = run(ripgrep(&rg, root, query), stop, |line| match parse_ripgrep(line) {
@@ -290,6 +314,118 @@ fn run(mut command: Command, stop: &Stop, mut each: impl FnMut(&[u8]) -> bool) -
     Ok(ended.or_else(|| stop.late().then_some(LATE)))
 }
 
+/// The files a regular expression is looked for in, as ripgrep or Git list
+/// them (what Git ignores left out), else the walk's; each read here.
+fn search_by_pattern(root: &Path, git: bool, query: &Query, stop: &Stop, found: &mut Found) -> Result<Option<&'static str>, String> {
+    let mut paths = Vec::new();
+    let listed = if let Some(rg) = crate::agents::program_path("rg") {
+        found.by = "ripgrep";
+        let mut command = Command::new(rg);
+        command.current_dir(root).env_remove("RIPGREP_CONFIG_PATH");
+        command.args(["--no-config", "--files", "--null", "--hidden", "--glob=!.git", "--max-filesize=1M"]);
+        for pattern in &query.files {
+            command.arg("--glob").arg(pattern.trim_start_matches("./"));
+        }
+        Some(command)
+    } else if git {
+        found.by = "git";
+        let mut command = git_command(root)?;
+        command.args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]);
+        Some(command)
+    } else {
+        None
+    };
+    match listed {
+        Some(command) => {
+            let ended = run_nul(command, stop, |path| {
+                let path = path.strip_prefix("./").unwrap_or(path);
+                if wanted(path, &query.files) {
+                    paths.push(path.to_owned());
+                }
+                paths.len() <= WALKED
+            })?;
+            if ended.is_some() || paths.len() > WALKED {
+                return Ok(ended.or(Some(WALK_MANY)));
+            }
+        }
+        None => {
+            found.by = "Moonship";
+            return walk(root, query, stop, found);
+        }
+    }
+    paths.sort();
+    for path in paths {
+        if stop.newer() {
+            return Err(STOPPED.into());
+        }
+        if stop.late() {
+            return Ok(Some(LATE));
+        }
+        let full = root.join(&path);
+        if !std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file() && meta.len() <= FILE_BYTES) {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&full) else { continue };
+        if bytes.iter().take(8192).any(|b| *b == 0) {
+            continue;
+        }
+        let Ok(text) = std::str::from_utf8(&bytes) else { continue };
+        for (i, line) in text.lines().enumerate() {
+            if !spots(line, query).is_empty() && !found.add(&path, i + 1, line, query, false) {
+                return Ok(Some(MANY));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Git as the search runs it.
+fn git_command(folder: &Path) -> Result<Command, String> {
+    git(folder)
+}
+
+/// Runs a tool that writes names apart by NUL, giving each to `each` until
+/// it says to stop: why it listed less than there is.
+fn run_nul(mut command: Command, stop: &Stop, mut each: impl FnMut(&str) -> bool) -> Result<Option<&'static str>, String> {
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|_| "The project’s files could not be searched here.".to_owned())?;
+    let Some(out) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("The project’s files could not be searched here.".into());
+    };
+    let mut reader = BufReader::new(out);
+    let mut name = Vec::new();
+    let mut ended = None;
+    loop {
+        name.clear();
+        match (&mut reader).take(OUTPUT_LINE).read_until(0, &mut name) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        if name.last() == Some(&0) {
+            name.pop();
+        }
+        if stop.over() {
+            ended = Some(LATE);
+            break;
+        }
+        if let Ok(path) = std::str::from_utf8(&name)
+            && !path.is_empty()
+            && !each(path)
+        {
+            ended = Some(WALK_MANY);
+            break;
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    if stop.newer() {
+        return Err(STOPPED.into());
+    }
+    Ok(ended)
+}
+
 /// Reads the files itself, where neither ripgrep nor Git is there: those
 /// whose names begin with a dot and `node_modules` left out, and links not
 /// followed.
@@ -435,6 +571,10 @@ fn glob(p: &[char], s: &[char]) -> bool {
 
 /// Where the words are in a line, as ranges of its bytes.
 pub(crate) fn spots(line: &str, query: &Query) -> Vec<(usize, usize)> {
+    if let Some(pattern) = &query.pattern {
+        let found = pattern.all(line).into_iter().map(|f| (f.start, f.end));
+        return found.filter(|&(at, end)| !query.word || alone(line, at, end)).collect();
+    }
     let fold = |c: char| if query.case { c } else { c.to_lowercase().next().unwrap_or(c) };
     let want: Vec<char> = query.words.chars().map(fold).collect();
     let mut found = Vec::new();
@@ -465,6 +605,12 @@ pub(crate) fn spots(line: &str, query: &Query) -> Vec<(usize, usize)> {
         }
     }
     found
+}
+
+/// Whether the words at `at..end` stand alone in `line`.
+pub(crate) fn alone(line: &str, at: usize, end: usize) -> bool {
+    let inside = |c: char| c.is_alphanumeric() || c == '_';
+    !line[..at].chars().next_back().is_some_and(inside) && !line[end..].chars().next().is_some_and(inside)
 }
 
 /// A line as an answer carries it: its indent left out, and a long one
@@ -501,6 +647,9 @@ struct Found {
     by: &'static str,
     /// By path: the lines, and how many more the file has past its cap.
     files: BTreeMap<String, (Vec<Hit>, usize)>,
+    /// What each file found was, for Replace to tell whether it changed
+    /// since (0.31).
+    digests: BTreeMap<String, String>,
     lines: usize,
     matches: usize,
     cut: Option<&'static str>,
@@ -532,6 +681,23 @@ impl Found {
         self.lines < LINES
     }
 
+    /// The digest of each file found, as it is now; none for one that
+    /// cannot be read whole, which Replace then leaves alone.
+    fn weigh(&mut self, root: &Path) {
+        let begun = Instant::now();
+        for path in self.files.iter().filter(|(_, (hits, _))| !hits.is_empty()).map(|(path, _)| path.clone()).collect::<Vec<_>>() {
+            if begun.elapsed() > Duration::from_secs(2) {
+                break;
+            }
+            let full = root.join(&path);
+            if std::fs::symlink_metadata(&full).is_ok_and(|meta| meta.is_file() && meta.len() <= FILE_BYTES)
+                && let Ok(bytes) = std::fs::read(&full)
+            {
+                self.digests.insert(path, digest(&bytes));
+            }
+        }
+    }
+
     fn json(&self) -> String {
         let files: Vec<J> = self
             .files
@@ -545,7 +711,8 @@ impl Found {
                         J::obj().with("line", hit.line).with("text", hit.text.as_str()).with("spots", J::Arr(spots))
                     })
                     .collect();
-                J::obj().with("path", path.as_str()).with("more", *more).with("lines", J::Arr(lines))
+                let digest = self.digests.get(path).map_or("", String::as_str);
+                J::obj().with("path", path.as_str()).with("more", *more).with("digest", digest).with("lines", J::Arr(lines))
             })
             .collect();
         J::obj()
@@ -559,6 +726,11 @@ impl Found {
             .with("files", J::Arr(files))
             .text()
     }
+}
+
+/// A file's bytes as Replace knows them: their SHA-256, in hex.
+pub(crate) fn digest(bytes: &[u8]) -> String {
+    crate::sys::sha256(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// When a search is to stop: at its time, or when a newer one of the same
@@ -625,7 +797,7 @@ mod tests {
     use super::*;
 
     fn q(words: &str, case: bool, word: bool) -> Query {
-        Query { words: words.into(), case, word, files: Vec::new() }
+        Query { words: words.into(), case, word, files: Vec::new(), pattern: None }
     }
 
     #[test]
@@ -696,10 +868,13 @@ mod tests {
 
     #[test]
     fn a_query_takes_its_options_and_refuses_what_it_does_not_know() {
-        assert_eq!(query(&["needle", "--case", "--files", "*.rs, !target"]), Ok(Query { words: "needle".into(), case: true, word: false, files: vec!["*.rs".into(), "!target".into()] }));
+        assert_eq!(query(&["needle", "--case", "--files", "*.rs, !target"]), Ok(Query { words: "needle".into(), case: true, word: false, files: vec!["*.rs".into(), "!target".into()], pattern: None }));
         assert!(query(&[]).is_err());
         assert!(query(&["  "]).is_err());
-        assert!(query(&["a", "--regex"]).is_err());
+        // Since 0.31 a regular expression is read, and one that is not is
+        // said so.
+        assert!(query(&["a+", "--regex"]).is_ok_and(|q| q.pattern.is_some()));
+        assert_eq!(query(&["(a", "--regex"]).err().as_deref(), Some(super::super::pattern::INVALID));
         assert!(query(&["a", "--files"]).is_err());
     }
 

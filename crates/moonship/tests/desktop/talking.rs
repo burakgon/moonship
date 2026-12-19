@@ -2132,7 +2132,10 @@ fn the_new_work_page_draws_its_field_as_a_chats_composer() {
     let page = app.scene();
     let (words, here) = (rect_of(&page, "new-words field "), rect_of(&page, "new-dock plus "));
     assert_eq!(field[3], words[3], "{chat}\n{page}");
-    assert_eq!((plus[2], plus[3], plus[0] - field[0], plus[1] - field[1] - field[3]), (here[2], here[3], here[0] - words[0], here[1] - words[1] - words[3]), "{chat}\n{page}");
+    // Since 0.31 the page names it "Attach": wider, as high and in the same
+    // place.
+    assert_eq!((plus[3], plus[0] - field[0], plus[1] - field[1] - field[3]), (here[3], here[0] - words[0], here[1] - words[1] - words[3]), "{chat}\n{page}");
+    assert!(here[2] > plus[2], "{page}");
 }
 
 /// Codex started as a chat from the page where new work starts, in a

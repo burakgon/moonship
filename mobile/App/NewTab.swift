@@ -158,7 +158,7 @@ struct NewTabSheet: View {
             Text(verbatim: out).font(.subheadline).foregroundStyle(Ink.failed).lineLimit(2)
                 .multilineTextAlignment(.trailing)
         } else {
-            PlanShare(left: left, ring: 18 * size.signs)
+            PlanShare(left: left, window: host.plans[profile.id]?.shown?.kind, ring: 18 * size.signs)
         }
     }
 
@@ -205,8 +205,9 @@ struct NewTabSheet: View {
             Button {
                 path.append(profile.id)
             } label: {
-                Image(systemName: "slider.horizontal.3").font(.system(size: 17 * size.signs))
-                    .foregroundStyle(Ink.secondary).frame(width: 44).frame(maxHeight: .infinity).contentShape(.rect)
+                Text("Options").font(.subheadline.weight(.medium))
+                    .foregroundStyle(Ink.secondary).padding(.horizontal, 6).frame(minWidth: 44).frame(maxHeight: .infinity)
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain).padding(.leading, 4).padding(.trailing, 10)
             .accessibilityLabel("Options for \(profile.title)")

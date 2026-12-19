@@ -510,7 +510,7 @@ const EDIT: Menu = Menu {
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),
         Do("Find Previous", Command::FindPrevious as isize, "g", COMMAND | SHIFT),
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
-        Do("Find in Project…", Command::FindInProject as isize, "f", COMMAND | SHIFT),
+        Do("Find in Files…", Command::FindInProject as isize, "f", COMMAND | SHIFT),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
         Separator,

@@ -162,6 +162,21 @@ pub enum Outcome {
     Set { name: String, route: String, then: Next },
     /// Pair a phone: by Moonship Direct where there is Direct.
     Phone,
+    /// Take a paired phone's access back, once the person said so.
+    Revoke(crate::phones::Paired),
+}
+
+/// The phones paired with this computer, as the Phones block shows them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Phones {
+    /// Not read yet.
+    #[default]
+    Reading,
+    Paired(Vec<crate::phones::Paired>),
+    /// Direct's list could not be read: what went wrong.
+    Unread(String),
+    /// A computer without Moonship Direct: a phone signs in with SSH.
+    Ssh,
 }
 
 /// What follows once a computer is saved.
@@ -186,6 +201,8 @@ enum Spot {
     Back,
     Main,
     Network,
+    /// Revoke on a paired phone's row, by its key.
+    Revoke(String),
 }
 
 /// The face to add a computer with, or to change a saved one's address.
@@ -427,6 +444,12 @@ pub struct Computers {
     pointed: Option<usize>,
     /// How far the rows are scrolled, in points.
     top: f64,
+    /// The paired phones, under the computers.
+    pub phones: Phones,
+    /// The phones being read, or one's access being taken back: what was
+    /// read after, and what went wrong.
+    phones_job: Option<mpsc::Receiver<(Phones, Option<String>)>>,
+    phones_read: Option<std::time::Instant>,
 }
 
 /// Sizes, in points, as the drawing has them.
@@ -463,6 +486,17 @@ struct Layout {
     /// Of a phone: the caption over the way it reaches this computer, the
     /// way's name where there is no choice of it, and what it takes.
     way: Option<Way>,
+    /// The Phones block under the computers: its caption, a row a paired
+    /// phone, or what is said where none is listed.
+    phones: Option<PhonesLayout>,
+}
+
+/// Where the Phones block lies, scrolled with the computers.
+#[derive(Default)]
+struct PhonesLayout {
+    caption: Rect,
+    rows: Vec<Rect>,
+    lines: Vec<(String, Rect)>,
 }
 
 /// How a phone's card says the way the phone reaches this computer.
@@ -480,7 +514,7 @@ fn way_caption() -> String {
 
 impl Layout {
     fn at(&self, x: f64, y: f64) -> Option<Spot> {
-        let rows = |spot: &Spot| !matches!(spot, Spot::Row(_) | Spot::Button(_) | Spot::More(_)) || self.list.contains(x, y);
+        let rows = |spot: &Spot| !matches!(spot, Spot::Row(_) | Spot::Button(_) | Spot::More(_) | Spot::Revoke(_)) || self.list.contains(x, y);
         // Buttons lie on their rows: they come first.
         self.spots.iter().rev().find(|(spot, r)| r.contains(x, y) && rows(spot)).map(|(spot, _)| spot.clone())
     }
@@ -503,9 +537,67 @@ fn wrap(text: &str, style: Style, room: f64) -> Vec<String> {
     .collect()
 }
 
+/// What Direct's list holds now, read off the window's thread.
+fn read_phones() -> Phones {
+    if !cfg!(target_os = "macos") {
+        return Phones::Ssh;
+    }
+    match crate::phones::folder().map(|folder| crate::phones::paired(&folder)) {
+        Some(Ok(phones)) => Phones::Paired(phones),
+        Some(Err(why)) => Phones::Unread(why),
+        None => Phones::Unread("this account has no home folder".into()),
+    }
+}
+
 impl Computers {
+    /// Reads the paired phones while the list shows, again every few
+    /// seconds, as Direct's own window does; hears what was read. A
+    /// failure to say comes back once.
+    pub fn tend_phones(&mut self, view: View) -> Option<String> {
+        let mut failed = None;
+        if let Some(job) = &self.phones_job {
+            match job.try_recv() {
+                Ok((phones, why)) => {
+                    self.phones_job = None;
+                    self.phones = phones;
+                    self.phones_read = Some(std::time::Instant::now());
+                    failed = why;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.phones_job = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let stale = self.phones_read.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(3));
+        if matches!(self.face, Face::List) && self.phones_job.is_none() && stale {
+            self.spawn_phones(view, None);
+        }
+        failed
+    }
+
+    /// Takes back a phone's access, then reads the list again.
+    pub fn revoke(&mut self, view: View, phone: crate::phones::Paired) {
+        self.spawn_phones(view, Some(phone));
+    }
+
+    fn spawn_phones(&mut self, view: View, revoke: Option<crate::phones::Paired>) {
+        let (tx, rx) = mpsc::channel();
+        let waker = view.waker();
+        let spawned = std::thread::Builder::new().name("phones".into()).spawn(move || {
+            let why = revoke.and_then(|phone| {
+                let done = crate::phones::folder().ok_or_else(|| "this account has no home folder".to_owned()).and_then(|folder| crate::phones::revoke(&folder, &phone.pin));
+                done.err().map(|why| format!("The phone's access was not taken back: {why}."))
+            });
+            if tx.send((read_phones(), why)).is_ok() {
+                waker.wake();
+            }
+        });
+        if spawned.is_ok() {
+            self.phones_job = Some(rx);
+        }
+    }
+
     pub fn open(marked: Option<String>, draft: Option<Form>) -> Self {
-        Self { inside: None, face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0. }
+        Self { inside: None, face: Face::List, order: vec![], marked, draft, focus: None, hover: None, held: None, meant: None, pointed: None, top: 0., phones: Phones::default(), phones_job: None, phones_read: None }
     }
 
     /// Back from a form or a phone's code to the list, keeping what was
@@ -690,8 +782,14 @@ impl Computers {
         let px = |n: f64| (n * scale).round() as i32;
         let most = size.1 as i32 - 2 * px(8.);
         let full = if rows.is_empty() { px(18.) } else { px(ROW) * rows.len() as i32 };
+        // The Phones block's height, as it is laid out below.
+        let block = px(14. + 26.) + match &self.phones {
+            Phones::Paired(phones) if !phones.is_empty() => px(ROW) * phones.len() as i32,
+            Phones::Ssh => px(36.),
+            _ => px(18.),
+        };
         let fixed = px(54.) + px(12. + 44. + 4. + 14.);
-        let height = (fixed + full).min(most);
+        let height = (fixed + full + block).min(most);
         let place = picker::place(size, scale, height);
         // As high in the window as the drawing has it; in Settings, its
         // rows under the crumb, with no title of their own.
@@ -742,7 +840,37 @@ impl Computers {
             spots.push((spot, Rect { x: left, y: foot + px(5.), width, height: px(30.) }));
             left += width + px(8.);
         }
-        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale, captions: false, way: None }
+        // The Phones block, under the computers and scrolled with them.
+        let mut block = PhonesLayout::default();
+        let mut y = list.y + full - top + px(14.);
+        block.caption = Rect { x: list.x + px(10.), y, width: list.width - px(20.), height: px(20.) };
+        y += px(26.);
+        let said = match &self.phones {
+            Phones::Paired(phones) if !phones.is_empty() => None,
+            Phones::Paired(_) => Some(format!("No phone is paired. {} pairs one.", "Connect a Phone…")),
+            Phones::Reading => Some("Reading the paired phones…".to_owned()),
+            Phones::Unread(why) => Some(format!("The paired phones could not be read: {why}.")),
+            Phones::Ssh => Some("A phone signs in here with SSH, as a computer does. To take its access back, remove its key from ~/.ssh/authorized_keys.".to_owned()),
+        };
+        if let Some(said) = said {
+            for line in wrap(&said, Style::Entry, f64::from(list.width - px(20.)) / scale) {
+                block.lines.push((line, Rect { x: list.x + px(10.), y, width: list.width - px(20.), height: px(18.) }));
+                y += px(18.);
+            }
+        }
+        if let Phones::Paired(phones) = &self.phones {
+            for phone in phones {
+                let r = Rect { x: list.x, y, width: list.width, height: px(ROW) };
+                let label = "Revoke";
+                let width = wide(Style::Tab, label, scale) + px(24.);
+                let end = card.x + card.width - px(PAD + 10.);
+                spots.push((Spot::Revoke(phone.key()), Rect { x: end - width, y: r.y + (r.height - px(28.)) / 2, width, height: px(28.) }));
+                block.rows.push(r);
+                y += px(ROW);
+            }
+        }
+        let full = y + top - list.y;
+        Layout { card, title: Some(title), list, rows: layout_rows, spots, lines, code: None, full, cut: false, scale, captions: false, way: None, phones: Some(block) }
     }
 
     fn form_layout(&self, form: &Form, rows: &[Machine], size: (usize, usize), scale: f64) -> Layout {
@@ -809,7 +937,7 @@ impl Computers {
         let main = Rect { x: x + inner - main, y: buttons, width: main, height: px(30.) };
         let back = Rect { x: main.x - px(8.) - width(Style::Tab, "Cancel"), width: width(Style::Tab, "Cancel"), ..main };
         let spots = vec![(Spot::Address, address), (Spot::Name, name), (Spot::Back, back), (Spot::Main, main)];
-        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale, captions: caption > 0, way: None }
+        Layout { card, title, list: Rect::default(), rows: vec![], spots, lines: said, code: None, full: 0, cut, scale, captions: caption > 0, way: None, phones: None }
     }
 
     fn phone_layout(&self, phone: &Phone, size: (usize, usize), scale: f64) -> Layout {
@@ -887,7 +1015,7 @@ impl Computers {
         let main = (wide(Style::Heading, label, scale) + px(28.)).max(px(76.));
         let main = Rect { x: x + inner - main, y: card.y + card.height - px(18. + 44. - 5.), width: main, height: px(30.) };
         spots.push((Spot::Main, main));
-        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale, captions: false, way }
+        Layout { card, title: Some(title), list: Rect::default(), rows: vec![], spots, lines, code, full: 0, cut: false, scale, captions: false, way, phones: None }
     }
 
     /// The phone face's title and its one sentence, with the code shown or
@@ -910,6 +1038,7 @@ impl Computers {
             Face::List => {
                 let named = |name: &str| [Spot::Row(name.into()), Spot::Button(name.into()), Spot::More(name.into())];
                 let mut spots: Vec<_> = rows.iter().flat_map(|m| named(&m.name)).filter(|spot| layout.rect(spot).is_some()).collect();
+                spots.extend(layout.spots.iter().filter(|(spot, _)| matches!(spot, Spot::Revoke(_))).map(|(spot, _)| spot.clone()));
                 spots.extend([Spot::Add, Spot::Phone]);
                 spots
             }
@@ -1170,6 +1299,10 @@ impl Computers {
             Spot::Back => self.back(machines),
             Spot::Main => self.main(machines),
             Spot::Address | Spot::Name => Outcome::Stay,
+            Spot::Revoke(key) => match &self.phones {
+                Phones::Paired(phones) => phones.iter().find(|phone| &phone.key() == key).map_or(Outcome::Stay, |phone| Outcome::Revoke(phone.clone())),
+                _ => Outcome::Stay,
+            },
         }
     }
 
@@ -1401,6 +1534,28 @@ impl Computers {
                 p.sized(m, Icon::More, 16., if self.lit(&spot) { c.label } else { c.secondary });
             }
         }
+        if let (Some(block), Phones::Paired(phones)) = (&layout.phones, &self.phones) {
+            for (phone, &r) in phones.iter().zip(&block.rows) {
+                let tile = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(30.)) / 2, width: p.px(30.), height: p.px(30.) };
+                p.fill(tile, 8.5, tint(c.label, 0x14));
+                p.sized(tile, Icon::Phone, 16., c.secondary);
+                let x = tile.x + tile.width + p.px(11.);
+                let spot = Spot::Revoke(phone.key());
+                let end = layout.rect(&spot).map_or(r.x + r.width, |b| b.x) - p.px(12.);
+                p.text(Rect { x, y: r.y + p.px(10.5), width: end - x, height: p.px(18.) }, &format!("Phone · key {}", phone.key()), Style::Name, Align::Start, c.label);
+                p.text(Rect { x, y: r.y + p.px(28.5), width: end - x, height: p.px(15.) }, &format!("May open terminals and files here until {}", phone.until()), Style::Note, Align::Start, c.secondary);
+                if let Some(b) = layout.rect(&spot) {
+                    let state = super::look::State::hover(self.lit(&spot)).focused(self.focus.as_ref() == Some(&spot));
+                    super::look::button(p, b, "Revoke", None, super::look::Kind::Plain, state, theme);
+                }
+            }
+        }
+        if let Some(block) = &layout.phones {
+            p.text(block.caption, "Phones", Style::Section, Align::Start, c.secondary);
+            for (said, r) in &block.lines {
+                p.text(*r, said, Style::Entry, Align::Start, c.secondary);
+            }
+        }
         p.marks.push(Mark::Clip(None));
         if layout.full > layout.list.height && layout.list.height > 0 {
             let track = layout.list;
@@ -1527,6 +1682,19 @@ impl Computers {
                     }
                     if let Some(m) = layout.rect(&Spot::More(name.clone())) {
                         let _ = writeln!(out, "computers-more {name} {m}{}", focus(&Spot::More(name.clone())));
+                    }
+                }
+                if let Some(block) = &layout.phones {
+                    let _ = writeln!(out, "projects-phones {} Phones", block.caption);
+                    for (said, r) in &block.lines {
+                        let _ = writeln!(out, "projects-phones-says {r} {said}");
+                    }
+                    if let Phones::Paired(phones) = &self.phones {
+                        for (phone, r) in phones.iter().zip(&block.rows) {
+                            let spot = Spot::Revoke(phone.key());
+                            let button = layout.rect(&spot).map(|b| format!(" revoke {b}{}", focus(&spot))).unwrap_or_default();
+                            let _ = writeln!(out, "projects-phone {r} | Phone · key {} | until {}{button}", phone.key(), phone.until());
+                        }
                     }
                 }
                 for (spot, word) in [(Spot::Add, "computers-add"), (Spot::Phone, "computers-phone")] {

@@ -115,6 +115,15 @@ impl Github {
         self.run_with_input(&args, body.map(str::as_bytes), failure)
     }
 
+    /// What a pull request or a commit changes, as GitHub prints it: up
+    /// to 8 MB, else refused in words (0.31).
+    pub(super) fn diff(&self, path: &str) -> Result<String, String> {
+        const LARGE: &str = "GitHub did not give its changes: they may be too large to show here. Open it on GitHub.";
+        let mut command = self.command(&["api", "--hostname", "github.com", "-H", "Accept: application/vnd.github.diff", path]);
+        let bytes = crate::review::capture(&mut command, None, Duration::from_secs(25), 8 << 20, false, LARGE).map_err(|_| LARGE)?;
+        String::from_utf8(bytes).map_err(|_| "Its changes are not text GitHub could print.".into())
+    }
+
     /// The same that reads.
     pub(super) fn get(&self, path: &str, failure: &'static str) -> Result<String, String> {
         self.run_with_input(&["api", "--hostname", "github.com", path], None, failure)

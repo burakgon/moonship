@@ -188,7 +188,7 @@ internal class ProjectContinuityTest : ProjectClient() {
         val draft = "printf 'draft %s\\n' first\nprintf 'line %s\\n' second"
         val original = ui.runOnUiThread { session }
         fun compose() {
-            press("terminal-more")
+            press("terminal-attach")
             click("compose")
             ui.waitUntil(6_000) { ui.onAllNodesWithTag("draft").fetchSemanticsNodes().isNotEmpty() }
         }

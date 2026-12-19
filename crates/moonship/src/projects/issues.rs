@@ -156,7 +156,7 @@ pub(super) fn serve(args: &[&str]) -> Result<String, String> {
         }
         // The open pull requests of the project, for the page of them
         // (0.30): the same repository its issues are of.
-        ["pulls", folder] => super::pull_list::list(folder),
+        ["pulls", folder, options @ ..] => super::pull_list::list(folder, options),
         ["view", folder, number] => {
             let number = number_of(number)?;
             Ok(host(folder)?.view(number)?.json().text())

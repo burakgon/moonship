@@ -359,9 +359,7 @@ impl Viewer {
         crate::app::new_tab::set_defaults(agent, folder);
         // What Settings › New Work shows: this computer's projects, what
         // each sets of its own, and its profiles.
-        if self.screen.is_some()
-            && let Some(bar) = &self.bar
-        {
+        if let Some(bar) = &self.bar {
             let last = bar.projects.last_start.as_ref();
             let mut projects: Vec<(String, String, Option<String>, Option<bool>)> = Vec::new();
             for ws in bar.projects.mains() {
@@ -373,7 +371,7 @@ impl Viewer {
                 projects.push((ws.root.clone(), bar.called(&ws.root, &ws.project), own, place));
             }
             let profiles = bar.projects.profiles.as_deref().unwrap_or_default().iter().filter(|profile| !profile.hidden).map(|profile| (profile.id.clone(), profile.title.clone())).collect();
-            crate::app::settings_screen::tell_work(projects, profiles);
+            crate::app::settings_screen::tell_work(projects, profiles, &self.settings);
         }
         let shown = self.settings_page().map(|(section, _)| section);
         let place = self.settings_page().map(|(_, place)| place);
@@ -405,6 +403,7 @@ impl Viewer {
             (Some(true), false) => self.computers = None,
             _ => {}
         }
+        self.tend_phones(view);
         // Browser Profiles, the same.
         self.tend_browser_in_settings(view, shown == Some(Section::Browser), place);
         // Projects, the same.

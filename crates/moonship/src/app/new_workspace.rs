@@ -11,17 +11,16 @@ use super::{
     conversations::{Conversation, Conversations},
     glyphs::Style,
     icons::Icon,
-    multiline::Editor,
     new_tab::{Profile, Told},
-    picker::{self, Face, Item, Pick, Picker},
+    picker::{Face, Item, Pick, Picker},
     projects::{self, Setup, Workspace},
     renderer::{Align, Mark},
     sidebar::{self, Bar, Rect},
     talk::{
-        composer::{self, Composer, Menu, Press, Shown, Who},
+        composer::{self, Composer, Linked, Menu, Press, Shown, Who},
         pictures::Pictures,
     },
-    text_field::visible,
+    text_field::{TextField, visible},
     theme::Theme,
 };
 use crate::{
@@ -32,6 +31,8 @@ use crate::{
     usage::Problem,
 };
 
+mod options;
+pub(crate) use options::is_pull_base;
 mod page;
 mod place;
 pub use page::Room;
@@ -41,7 +42,6 @@ use std::{
     collections::HashMap,
     fmt::Write as _,
     sync::mpsc,
-    time::{Duration, Instant},
 };
 
 /// The saved workspace a new one is made from: the project's own folder, or
@@ -60,6 +60,9 @@ pub struct Source {
     /// workspace worked in its folder.
     pub started: Option<String>,
     pub in_folder: Option<bool>,
+    /// Where it was said its work always goes: its own folder, or a branch
+    /// of its own (0.31: the page's "Make this the default" tick).
+    pub always: Option<bool>,
 }
 
 impl Source {
@@ -74,6 +77,7 @@ impl Source {
             git: ws.git,
             started: last.and_then(|last| last.of_project(&ws.root)),
             in_folder: last.and_then(|last| last.in_folder(&ws.root)),
+            always: last.and_then(|last| last.always_in_folder(&ws.root)),
         }
     }
 
@@ -101,6 +105,9 @@ pub enum Place {
     From(String, String),
     /// No branch: the project's own files.
     Folder,
+    /// One from a commit, by its whole hash and what is said of it: its
+    /// short hash and subject (0.31).
+    Commit(String, String),
 }
 
 impl Place {
@@ -117,7 +124,7 @@ impl Place {
                 let exact = same.clone().find(|base| &base.detail == detail);
                 exact.or_else(|| same.next().filter(|_| same.next().is_none()))
             }
-            Place::Folder => None,
+            Place::Folder | Place::Commit(..) => None,
         }
     }
 }
@@ -146,6 +153,10 @@ pub struct Order {
     pub default: bool,
     /// The pictures and files that go with the words, by their paths here.
     pub files: Vec<String>,
+    /// The workspace's name as written under Options, and its branch's
+    /// whole name: empty and none where its computer names them (0.31).
+    pub name: String,
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,12 +164,21 @@ pub enum Part {
     Words,
     Project,
     Agent,
+    /// "Goes in", under Options: its menu of where the work goes.
     Place,
     Start,
-    /// The line of the project's setup, under the chips: a press ticks it.
-    Setup,
-    /// Its "Edit…", and the field that opens in its place.
-    Edit,
+    /// The fold under the summary line, and what is in it (0.31): Name,
+    /// Branch name, Start from, the tick that makes Goes in the project's
+    /// default, and "Edit in orbit's settings…".
+    Options,
+    Name,
+    Branch,
+    From,
+    Default,
+    Settings,
+    /// The linked chip's ×, and the chip.
+    Unlink,
+    Linked,
     /// The × of a file over the field.
     Unfile(usize),
     /// The composer's "+", for pictures and files.
@@ -175,12 +195,13 @@ pub enum Change {
     Project(Source),
     /// Another folder of this computer.
     Folder,
+    /// Add Project…: a folder, a clone or a new project, on the Projects
+    /// page (0.31).
+    AddProject,
     Agent(String),
     /// A profile, by its id; the shell where empty.
     Profile(String),
     Place(Place),
-    /// The list of all branches.
-    Branches,
     /// As a chat, or in a Terminal, for an agent that can be both.
     Form(bool),
     /// A model of the agent's list, or its own where empty; and a level of
@@ -200,6 +221,13 @@ pub enum Outcome {
     Stay,
     Close,
     Start,
+    /// The project's page in Settings, for its setup (0.31).
+    Settings,
+    /// An address to open in the browser.
+    Open(String),
+    /// Where the project's work goes from now: its own folder, or a branch
+    /// of its own; or where it went last again.
+    Always(Option<bool>),
     Menu(Part, Rect),
     /// The pictures and files to go with the words are to be chosen.
     Files,
@@ -283,16 +311,31 @@ pub struct NewWorkspace {
     uploads: bool,
     known_setups: HashMap<String, Setup>,
     setup: Option<Setup>,
-    told: Option<Setup>,
-    /// What was asked of the computer about it, whether as a change, and
-    /// the change to send once that is answered: the last one wins.
-    asking: Option<(bool, mpsc::Receiver<Result<String, String>>)>,
-    queued: Option<Vec<String>>,
-    /// That a change was kept, for the list to be read again.
-    kept: bool,
-    /// The field its command is written in, while it is open.
-    command: Option<Editor>,
+    /// What was asked of the computer about it: since 0.31 the page only
+    /// reads it, and its project's page in Settings changes it.
+    asking: Option<mpsc::Receiver<Result<String, String>>>,
+    /// Its project's page was opened from here: the setup is read again
+    /// once the page has the keys back.
+    stale_setup: bool,
     waker: Option<Waker>,
+    /// The Options fold under the summary line is open, and what is
+    /// written in its two fields: empty follows what the page makes of
+    /// the words (0.31).
+    options: bool,
+    name: TextField,
+    branch_name: TextField,
+    /// What the project's settings say of names, and the lists "Start
+    /// from" and "#" offer, as its computer told them, of the project they
+    /// were asked of (0.31).
+    rules: options::Asked<options::Rules>,
+    pulls: options::Asked<Vec<options::Pull>>,
+    commits: options::Asked<Vec<options::Commit>>,
+    issues: options::Asked<Vec<options::IssueRow>>,
+    /// Where a branch would start, kept while the work goes in the
+    /// project's own folder.
+    kept_from: Place,
+    /// The "#" menu stands over the field, not the "@" one.
+    hashing: bool,
     /// The thumbnails of the pictures that go with the words.
     pictures: RefCell<Pictures>,
     /// The files "@" names: of the project and the branch it starts from,
@@ -307,20 +350,6 @@ pub struct NewWorkspace {
     /// The menu of the place, while it stands: the choice lit, by its
     /// place among them.
     place_menu: Option<usize>,
-}
-
-/// What the line says of a setup: the command by its first words, and "…"
-/// where more follows than its flags.
-pub fn setup_says(command: &str) -> String {
-    let short = crate::projects::setup::short(command);
-    let mut lines = command.lines().filter(|line| !line.trim().is_empty());
-    let first = lines.next().unwrap_or_default();
-    let words: Vec<_> = first.split_whitespace().take_while(|word| !matches!(*word, "&&" | "||" | ";" | "|" | "&")).collect();
-    let cut = words.len() < first.split_whitespace().count() || words.iter().any(|word| word.ends_with(';'));
-    // Past four words, before a flag, they are not said either.
-    let unsaid = words.iter().take_while(|word| !word.starts_with('-')).count() > short.split_whitespace().count();
-    let more = lines.next().is_some() || cut || unsaid;
-    format!("Run {short}{} first", if more { "…" } else { "" })
 }
 
 /// What the agent chip says of a program: the shell as the picker names
@@ -392,6 +421,8 @@ impl NewWorkspace {
             signing: false,
             composer: {
                 let mut composer = Composer::new(None);
+                // "Attach" and "Start" in words (0.31).
+                composer.starts = true;
                 composer.set(&words);
                 composer.files = files.iter().filter_map(|path| File::of(path)).collect();
                 composer
@@ -418,13 +449,19 @@ impl NewWorkspace {
             uploads: bar.projects.uploads,
             models: bar.projects.agent_models,
             known_setups,
-            told: setup.clone(),
             setup,
             asking: None,
-            queued: None,
-            kept: false,
-            command: None,
+            stale_setup: false,
             waker: Some(view.waker()),
+            options: false,
+            name: TextField::default(),
+            branch_name: TextField::default(),
+            rules: options::Asked::Not,
+            pulls: options::Asked::Not,
+            commits: options::Asked::Not,
+            issues: options::Asked::Not,
+            kept_from: Place::Fresh,
+            hashing: false,
             pictures: RefCell::default(),
             named: None,
             naming: None,
@@ -435,8 +472,12 @@ impl NewWorkspace {
             scrolled: 0.,
             place_menu: None,
         };
+        // An issue's words, as the Issues page gives them, become its chip
+        // over the field (0.31).
+        card.lift_linked();
         card.read(view);
         card.read_setup();
+        card.read_rules();
         // Asked for as the card opens, once in the window's life: the menu
         // has them once they are there, and nothing waits for them.
         if card.models {
@@ -569,10 +610,10 @@ impl NewWorkspace {
     pub fn order(&self) -> Order {
         Order {
             source: self.source.clone().unwrap_or_default(),
-            words: self.composer.editor.field.value.trim().to_owned(),
+            words: self.draft_words().trim().to_owned(),
             agent: self.agent.clone(),
             place: if self.branching() { self.place.clone() } else { Place::Folder },
-            task: self.takes_task() && (!self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty()),
+            task: self.takes_task() && (!self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty() || self.composer.linked.is_some()),
             chat: self.chat && self.can_chat(),
             profile: self.profile.clone(),
             choice: match self.chosen_profile() {
@@ -584,6 +625,8 @@ impl NewWorkspace {
             },
             default: self.chosen_profile().is_some_and(|profile| self.choice.model.is_empty() && !profile.model.is_empty()),
             files: self.paths(),
+            name: self.name_sent(),
+            branch: self.branch_sent(),
         }
     }
 
@@ -682,26 +725,19 @@ impl NewWorkspace {
     /// Asks the computer what the project's setup is now: its file may say
     /// something else since the list was read.
     fn read_setup(&mut self) {
-        if self.setups && self.source.is_some() {
-            self.send(vec![], false);
-        }
-    }
-
-    /// Sends a change of the setup, or a question about it, to the
-    /// computer that has the folder.
-    fn send(&mut self, change: Vec<String>, changes: bool) {
-        if self.asking.is_some() {
-            if changes {
-                self.queued = Some(change);
-            }
+        if !self.setups || self.asking.is_some() {
             return;
         }
         let Some(root) = self.source.as_ref().map(|source| source.root.clone()) else { return };
+        self.asking = self.ask(vec!["setup".to_owned(), root]);
+    }
+
+    /// Asks the project's computer `args` off the window's thread: the
+    /// answer comes with a wake.
+    fn ask(&self, args: Vec<String>) -> Option<mpsc::Receiver<Result<String, String>>> {
         let (tx, rx) = mpsc::channel();
         let (connection, waker) = (self.connection.clone(), self.waker.clone());
-        let mut args = vec!["setup".to_owned(), root];
-        args.extend(change);
-        let asking = std::thread::Builder::new().name("setup".into()).spawn(move || {
+        let asking = std::thread::Builder::new().name("new-workspace".into()).spawn(move || {
             let args: Vec<_> = args.iter().map(String::as_str).collect();
             if tx.send(projects::request(&connection, &args)).is_ok()
                 && let Some(waker) = waker
@@ -709,18 +745,11 @@ impl NewWorkspace {
                 waker.wake();
             }
         });
-        if asking.is_ok() {
-            self.asking = Some((changes, rx));
-        }
+        asking.is_ok().then_some(rx)
     }
 
-    fn change_setup(&mut self, change: &[&str]) {
-        self.send(change.iter().map(|word| (*word).to_owned()).collect(), true);
-    }
-
-    /// What the computer answered. A change that failed goes back to what
-    /// it said before.
-    fn setup_told(&mut self, changed: bool, answer: Result<String, String>) {
+    /// What the computer answered about the setup.
+    fn setup_told(&mut self, answer: Result<String, String>) {
         match answer {
             Ok(body) => {
                 let state = Setup::of(&body);
@@ -730,135 +759,51 @@ impl NewWorkspace {
                         None => self.known_setups.remove(&root),
                     };
                 }
-                self.told.clone_from(&state);
-                if self.queued.is_none() {
-                    self.setup = state;
-                }
-                self.kept |= changed;
+                self.setup = state;
             }
             // An earlier Moonship: it runs nothing first.
-            Err(reason) if !changed && reason == crate::projects::UNKNOWN => (self.setups, self.setup) = (false, None),
-            Err(_) if !changed => {}
-            Err(reason) => {
-                self.says = Some(reason);
-                self.setup.clone_from(&self.told);
-            }
+            Err(reason) if reason == crate::projects::UNKNOWN => (self.setups, self.setup) = (false, None),
+            Err(_) => {}
         }
     }
 
-    /// Takes the computer's answer about the setup, and sends what waited
-    /// for it.
+    /// Takes the computer's answer about the setup.
     fn poll_setup(&mut self) -> bool {
-        let Some((changed, answer)) = &self.asking else { return false };
+        let Some(answer) = &self.asking else { return false };
         let answer = match answer.try_recv() {
             Err(mpsc::TryRecvError::Empty) => return false,
             Err(_) => Err("Cannot reach this computer.".to_owned()),
             Ok(answer) => answer,
         };
-        let changed = *changed;
         self.asking = None;
-        self.setup_told(changed, answer);
-        if let Some(change) = self.queued.take() {
-            self.send(change, true);
-        }
+        self.setup_told(answer);
         true
     }
 
-    /// Waits a moment for what was changed to be kept: a workspace started
-    /// now runs what the card shows, and a change made just before the card
-    /// is put away is not lost.
-    pub fn settle(&mut self) {
-        let until = Instant::now() + Duration::from_secs(3);
-        while let Some((changed, answer)) = self.asking.take() {
-            let answer = match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
-                Err(mpsc::RecvTimeoutError::Timeout) => return self.asking = Some((changed, answer)),
-                Err(_) => Err("Cannot reach this computer.".to_owned()),
-                Ok(answer) => answer,
-            };
-            self.setup_told(changed, answer);
-            if let Some(change) = self.queued.take() {
-                self.send(change, true);
-            }
-        }
-    }
+    /// Nothing the page changes waits to be kept any more (0.31): the
+    /// project's page in Settings keeps the setup.
+    pub fn settle(&mut self) {}
 
-    /// Whether a change was kept since this was asked last.
+    /// Whether a change was kept since this was asked last: none is, here.
     pub fn kept(&mut self) -> bool {
-        std::mem::take(&mut self.kept)
+        false
     }
 
-    /// Whether the line of the setup can be there: where something new is
-    /// made, on a computer that runs one.
+    /// Whether the setup's line can be there: where something new is made,
+    /// on a computer that runs one.
     fn setting_up(&self) -> bool {
         self.setups && self.branching() && self.place != Place::Folder
     }
 
-    /// Whether the line is there, and its field.
-    fn setup_line(&self) -> Option<&Setup> {
-        self.setup.as_ref().filter(|_| self.setting_up() && self.command.is_none())
-    }
-
-    fn editing(&self) -> Option<&Editor> {
-        self.command.as_ref().filter(|_| self.setting_up())
-    }
-
-    /// Ticks the line, or takes the tick back. A tick names the command it
-    /// shows: the computer ticks none other.
-    fn tick(&mut self) {
-        let Some(setup) = &mut self.setup else { return };
-        setup.on = !setup.on;
-        let (on, command) = (setup.on, setup.command.clone());
-        self.says = None;
-        if on {
-            self.change_setup(&["--on", &command]);
-        } else {
-            self.change_setup(&["--off"]);
-        }
-    }
-
-    /// Opens the field with the command, or an empty one where nothing is
-    /// known: the project's "Setup Command…", ⌘E, or the line's "Edit…".
+    /// The project's "Setup Command…", or ⌘E: Options open at the setup's
+    /// line, whose link opens the project's page where it is changed.
     pub fn edit_setup(&mut self) {
-        if !self.setting_up() || self.branches.is_some() {
+        if self.source.is_none() || self.branches.is_some() {
             return;
         }
-        if self.command.is_none() {
-            let mut editor = Editor::command(self.setup.as_ref().map(|setup| setup.command.clone()).unwrap_or_default());
-            editor.field.cursor = editor.field.value.len();
-            self.command = Some(editor);
-        }
-        self.focus = Part::Edit;
-    }
-
-    /// Keeps what the field says: the same command ticked, one's own words
-    /// as a yes, nothing as what the project proposes.
-    fn keep_setup(&mut self) {
-        let Some(editor) = self.command.take() else { return };
-        let text = editor.field.value.trim().to_owned();
-        self.says = None;
-        match &self.setup {
-            _ if text.is_empty() && self.setup.is_none() => {}
-            _ if text.is_empty() => self.change_setup(&["--clear"]),
-            Some(setup) if setup.command == text => {
-                if !setup.on {
-                    self.tick();
-                }
-            }
-            _ => {
-                self.setup = Some(Setup { command: text.clone(), on: true, from: String::new() });
-                self.change_setup(&["--set", &text]);
-            }
-        }
-        // The next Return starts it.
-        if self.focus == Part::Edit {
-            self.focus = Part::Words;
-        }
-    }
-
-    /// Leaves the field as the command was.
-    fn leave_setup(&mut self) {
-        self.command = None;
-        self.focus = Part::Words;
+        self.options = true;
+        self.focus = Part::Settings;
+        self.read_setup();
     }
 
     fn read(&mut self, view: View) {
@@ -878,7 +823,7 @@ impl NewWorkspace {
     /// Takes what the computer told of its branches. One that was lost is
     /// asked again once it is back.
     pub fn wake(&mut self, view: View) -> bool {
-        let told = self.poll_setup() | self.pictures.get_mut().poll() | self.poll_named() | self.recent.poll();
+        let told = self.poll_setup() | self.pictures.get_mut().poll() | self.poll_named() | self.recent.poll() | self.poll_asked();
         let branches = self.wake_branches(view);
         // The branch "@" names files of may be known only now.
         if branches && self.composer.menu.is_some() {
@@ -902,6 +847,11 @@ impl NewWorkspace {
     /// follows an "@", asked for of the computer the first time. A "/"
     /// opens nothing here.
     fn follow(&mut self) {
+        // "#" offers the project's issues and pull requests (0.31).
+        self.hashing = false;
+        if self.follow_hash() {
+            return;
+        }
         // Without a project there are no files to name.
         let found = composer::token_in(&self.composer.editor.field).filter(|_| self.source.is_some());
         let Some((true, at, query)) = found else {
@@ -963,17 +913,23 @@ impl NewWorkspace {
     }
 
     /// What the menu says where it names nothing.
-    fn menu_none(&self) -> &'static str {
+    fn menu_none(&self) -> String {
+        if self.hashing {
+            return self.hash_none();
+        }
         match self.named.as_ref().filter(|(of, _)| Some(of) == self.naming_key().as_ref()) {
-            None => "Reading the project’s files…",
-            Some((_, Err(_))) => "The project’s files cannot be read.",
-            Some((_, Ok(_))) => "No file of the project has that name.",
+            None => "Reading the project’s files…".into(),
+            Some((_, Err(_))) => "The project’s files cannot be read.".into(),
+            Some((_, Ok(_))) => "No file of the project has that name.".into(),
         }
     }
 
     /// Puts the chosen name of the menu in place of what was written for
     /// it; whether there was one.
     fn accept(&mut self) -> bool {
+        if self.hashing {
+            return self.accept_hash();
+        }
         let Some(menu) = self.composer.menu.take() else { return false };
         let Some((_, _, insert)) = menu.items.get(menu.chosen).cloned() else { return false };
         let f = &mut self.composer.editor.field;
@@ -1005,18 +961,6 @@ impl NewWorkspace {
             Known::Read(project) => self.place.find(project),
             _ => None,
         }
-    }
-
-    fn where_to(&self) -> String {
-        if !self.branching() || self.place == Place::Folder {
-            return "In the project folder".into();
-        }
-        let from = match (&self.place, self.base()) {
-            (Place::From(name, _), _) => name,
-            (Place::Here, _) => self.here(),
-            (_, base) => base.map_or("", said),
-        };
-        if from.is_empty() { "New branch".into() } else { format!("New branch from {from}") }
     }
 
     /// What its source has checked out, as its computer told when the card
@@ -1105,7 +1049,7 @@ impl NewWorkspace {
                     .mains()
                     .map(|ws| Line::Choice(bar.called(&ws.root, &ws.project), self.source.as_ref().is_some_and(|source| ws.root == source.root), Change::Project(Source::of(ws, bar))))
                     .collect();
-                lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder)]);
+                lines.extend([Line::Rule, Line::Choice("Open Folder…".into(), false, Change::Folder), Line::Choice("Add Project… (Folder, Clone or New)".into(), false, Change::AddProject)]);
                 lines
             }
             // The page draws it, a line under each title: see `place`.
@@ -1123,7 +1067,6 @@ impl NewWorkspace {
 
     pub fn change(&mut self, view: View, change: Change) {
         self.place_menu = None;
-        self.keep_setup();
         self.says = None;
         self.focus = Part::Words;
         match change {
@@ -1131,8 +1074,11 @@ impl NewWorkspace {
                 (self.adding, self.added) = (false, false);
                 if self.source.as_ref().is_none_or(|known| known.root != source.root) {
                     self.listed = false;
-                    self.settle();
                     self.setup = self.known_setups.get(&source.root).cloned();
+                    // What was asked of the last one is not this one's, nor
+                    // is the issue or pull request linked.
+                    self.forget_asked();
+                    self.composer.linked = None;
                     // A choice of files or a branch was about the last one:
                     // the place is where this one's last new workspace was,
                     // and so is the profile, unless one was chosen here.
@@ -1144,9 +1090,10 @@ impl NewWorkspace {
                         self.take_profile(id);
                     }
                     self.source = Some(source);
-                    self.told.clone_from(&self.setup);
                     self.read(view);
+                    self.asking = None;
                     self.read_setup();
+                    self.read_rules();
                 }
             }
             Change::Agent(name) => {
@@ -1159,14 +1106,13 @@ impl NewWorkspace {
                 self.take_profile(id);
             }
             Change::Place(place) => {
+                if place != Place::Folder {
+                    self.kept_from = place.clone();
+                }
                 self.place = place;
                 self.composer.menu = None;
             }
-            Change::Branches => {
-                let at = self.base().and_then(|base| self.found("").iter().position(|found| found.key == base.key));
-                self.branches = Some(Picker::on(at.unwrap_or(0)));
-            }
-            Change::Folder => {}
+            Change::Folder | Change::AddProject => {}
             Change::Form(chat) => self.chat = chat,
             // Kept for the agent on this computer, beside the agent last
             // chosen: a level the next model has too stays.
@@ -1190,19 +1136,8 @@ impl NewWorkspace {
         }
     }
 
-    /// The branches that have every word of a query.
-    fn found(&self, query: &str) -> Vec<&Base> {
-        let Known::Read(project) = &self.known else { return vec![] };
-        let query = super::search::fold(query.trim());
-        let has = |base: &&Base| {
-            let text = super::search::fold(&format!("{} {} {}", base.name, base.detail, base.short));
-            query.split_whitespace().all(|word| text.contains(word))
-        };
-        project.bases.iter().filter(has).collect()
-    }
-
-    /// Whether a chip opens a menu: the place's once there is a project,
-    /// which says why it is in its own folder where it has no branches.
+    /// Whether a chip opens a menu: Goes in once there is a project, which
+    /// says why it is the project's own folder where it has no branches.
     fn opens(&self, part: Part) -> bool {
         part != Part::Place || self.source.is_some()
     }
@@ -1230,44 +1165,53 @@ impl NewWorkspace {
                 None if self.order().chat => format!("{} as a Chat", title(&self.agent)),
                 None => shell_or(&self.agent).into(),
             },
-            Part::Place => visible(&self.where_to()),
-            Part::Words | Part::Start | Part::Setup | Part::Edit | Part::Unfile(_) | Part::Plus | Part::Resume(_) | Part::All => String::new(),
+            Part::Place => self.goes_says(),
+            _ => String::new(),
         }
     }
 
     /// What the empty composer says; with a project whose files "@" names,
-    /// that too: since 0.19, with files taken from another computer.
+    /// that too: since 0.19, with files taken from another computer; and
+    /// in a repository "#", which links an issue or a pull request (0.31).
     fn hint(&self) -> String {
-        match (self.takes_task(), self.source.is_some() && self.uploads) {
-            (false, _) => "Name the workspace".into(),
-            (true, false) => format!("Describe a task for {}", title(&self.agent)),
-            (true, true) => format!("Describe a task for {}. @ names a file", title(&self.agent)),
+        let named = self.source.is_some() && self.uploads;
+        let links = self.source.as_ref().is_some_and(|source| source.git);
+        match (self.takes_task(), named, links) {
+            (false, ..) => "Name the workspace".into(),
+            (true, false, false) => format!("Describe a task for {}", title(&self.agent)),
+            (true, true, false) => format!("Describe a task for {}. @ names a file", title(&self.agent)),
+            (true, false, true) => format!("Describe a task for {}. # links an issue", title(&self.agent)),
+            (true, true, true) => format!("Describe a task for {}. @ names a file, # an issue", title(&self.agent)),
         }
     }
 
     /// The keys go to the words again: ⌘N, or "New workspace" in the
     /// Sidebar, while the page is there.
     pub fn write_again(&mut self) {
-        if self.branches.is_none() && self.command.is_none() {
+        if self.branches.is_none() {
             self.focus = Part::Words;
         }
+        self.read_setup();
     }
 
-    /// What is written goes to the field that has the focus.
-    fn writing_to(&mut self) -> &mut Editor {
-        match &mut self.command {
-            Some(editor) if self.focus == Part::Edit => editor,
-            _ => {
-                self.focus = Part::Words;
-                &mut self.composer.editor
-            }
+    /// The field of Options that has the keys, where one has.
+    fn field_in_focus(&mut self) -> Option<&mut TextField> {
+        match self.focus {
+            Part::Name if self.options => Some(&mut self.name),
+            Part::Branch if self.options && self.branch_editable() => Some(&mut self.branch_name),
+            _ => None,
         }
     }
 
     pub fn input(&mut self, view: View, event: &Event, bar: &Bar, room: Room) -> Outcome {
         view.request_frame();
+        // Back from the project's page: its setup may say something else.
+        if std::mem::take(&mut self.stale_setup) {
+            self.read_setup();
+            self.read_rules();
+        }
         if self.branches.is_some() {
-            return self.branch_input(view, event, room.size, room.scale);
+            return self.start_input(view, event, room);
         }
         // The menu of the place takes the keys and the pointer while it
         // stands; anything else puts it away first.
@@ -1297,8 +1241,13 @@ impl NewWorkspace {
         let scale = room.scale;
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => return self.key(view, key, &form, scale),
-            Event::Text(words) | Event::Paste(words) if self.focus == Part::Edit && self.command.is_some() => {
-                let _ = self.writing_to().insert(words);
+            Event::Text(words) | Event::Paste(words) if let Some(field) = self.field_in_focus() => {
+                field.clear_composing();
+                // One line: what is pasted with lines is put on one.
+                let line = words.replace(['\r', '\n'], " ");
+                if field.insert(&line, matches!(event, Event::Paste(_))) {
+                    self.typed();
+                }
             }
             // Files copied in the Finder go with the words, as dropped ones.
             Event::Paste(_) if let files = view.pasteboard_files() && !files.is_empty() => {
@@ -1309,17 +1258,24 @@ impl NewWorkspace {
                 self.focus = Part::Words;
                 self.write(words);
             }
-            Event::Marked { text, selected } => {
-                let field = &mut self.writing_to().field;
-                field.composing.clone_from(text);
-                field.composing_cursor = *selected;
-            }
+            Event::Marked { text, selected } => match self.field_in_focus() {
+                Some(field) => {
+                    field.composing.clone_from(text);
+                    field.composing_cursor = *selected;
+                }
+                None => {
+                    let field = &mut self.composer.editor.field;
+                    field.composing.clone_from(text);
+                    field.composing_cursor = *selected;
+                }
+            },
             Event::Copy => {
-                let field = match &self.command {
-                    Some(editor) if self.focus == Part::Edit => &editor.field,
-                    _ => &self.composer.editor.field,
+                let words = match self.focus {
+                    Part::Name if self.options => self.name.selected_text(),
+                    Part::Branch if self.options => self.branch_name.selected_text(),
+                    _ => self.composer.editor.field.selected_text(),
                 };
-                if let Some(words) = field.selected_text() {
+                if let Some(words) = words {
                     let _ = view.set_pasteboard_text(words);
                 }
             }
@@ -1364,17 +1320,33 @@ impl NewWorkspace {
                 }
             }
             Event::Mouse(mouse) => {
-                if let (Some(editor), Some(r)) = (&mut self.command, form.setup)
-                    && editor.mouse(mouse, r, scale)
-                {
-                    self.focus = Part::Edit;
-                    return Outcome::Stay;
-                }
-                // A press anywhere else keeps what the field says, as
-                // Return does.
-                if mouse.kind == MouseKind::Down && self.command.is_some() {
-                    self.keep_setup();
-                    return Outcome::Stay;
+                // The two fields of Options: a press puts the caret there.
+                if let Some(opts) = &form.options {
+                    let fields = [(Part::Name, Some(opts.name)), (Part::Branch, opts.branch.filter(|_| self.branch_editable()))];
+                    for (part, rect) in fields {
+                        let Some(rect) = rect else { continue };
+                        let text = options::inside(rect, scale);
+                        let field = if part == Part::Name { &mut self.name } else { &mut self.branch_name };
+                        match mouse.kind {
+                            MouseKind::Down if mouse.button == 0 && rect.contains(mouse.x, mouse.y) => {
+                                self.focus = part;
+                                field.locate_in(Style::Message, mouse.x, text, scale, mouse.modifiers & modifiers::SHIFT != 0, mouse.clicks);
+                                field.dragging = true;
+                                return Outcome::Stay;
+                            }
+                            MouseKind::Dragged if field.dragging => {
+                                field.locate_in(Style::Message, mouse.x, text, scale, true, 1);
+                                return Outcome::Stay;
+                            }
+                            MouseKind::Up => field.dragging = false,
+                            MouseKind::Moved if rect.contains(mouse.x, mouse.y) => {
+                                window::set_pointer(Pointer::Text);
+                                self.hover = None;
+                                return Outcome::Stay;
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 if self.composer.editor.mouse(mouse, form.words, scale) {
                     self.focus = Part::Words;
@@ -1393,7 +1365,7 @@ impl NewWorkspace {
                     MouseKind::Down if mouse.button == 0 => {
                         self.held = part;
                         // A menu opens on the press, as everywhere.
-                        if let Some(chip) = part.filter(|part| matches!(part, Part::Project | Part::Agent | Part::Place)) {
+                        if let Some(chip) = part.filter(|part| matches!(part, Part::Project | Part::Agent | Part::Place | Part::From)) {
                             return self.press(chip, &form);
                         }
                     }
@@ -1404,7 +1376,7 @@ impl NewWorkspace {
                             self.held = None;
                             return Outcome::Resume(conversation);
                         }
-                        if let Some(part) = self.held.take().filter(|part| !matches!(part, Part::Project | Part::Agent | Part::Place | Part::Words)) {
+                        if let Some(part) = self.held.take().filter(|part| !matches!(part, Part::Project | Part::Agent | Part::Place | Part::From | Part::Words)) {
                             return self.press(part, &form);
                         }
                     }
@@ -1414,6 +1386,11 @@ impl NewWorkspace {
             _ => {}
         }
         Outcome::Stay
+    }
+
+    /// A field of Options was written in: it holds from now, and says so.
+    fn typed(&mut self) {
+        self.says = None;
     }
 
     fn write(&mut self, words: &str) {
@@ -1426,21 +1403,50 @@ impl NewWorkspace {
     fn press(&mut self, part: Part, form: &page::Form) -> Outcome {
         match part {
             Part::Words => Outcome::Stay,
-            Part::Start if self.ready() => {
-                // It runs what the card says.
-                self.keep_setup();
-                self.settle();
-                Outcome::Start
-            }
+            Part::Start if self.ready() => Outcome::Start,
             Part::Start => Outcome::Stay,
-            Part::Setup => {
-                self.tick();
+            Part::Options => {
+                self.options = !self.options;
+                if self.options {
+                    self.read_setup();
+                } else if matches!(self.focus, Part::Name | Part::Branch | Part::From | Part::Place | Part::Default | Part::Settings) {
+                    self.focus = Part::Options;
+                }
                 Outcome::Stay
             }
-            Part::Edit => {
-                self.edit_setup();
+            Part::Name | Part::Branch => {
+                self.focus = part;
                 Outcome::Stay
             }
+            Part::From => {
+                self.held = None;
+                // It hangs under its select where six rows fit there, else
+                // it stands in the middle of the window.
+                let bottom = form.area.y + form.area.height;
+                let under = form.chips.iter().find(|(chip, _)| *chip == Part::From).map(|(_, r)| *r).filter(|r| r.y + r.height + r.height * 12 <= bottom);
+                self.open_from_under(under);
+                Outcome::Stay
+            }
+            Part::Default => {
+                let folder = self.place == Place::Folder;
+                let Some(source) = &mut self.source else { return Outcome::Stay };
+                // Ticked, the project's work goes there from now; unticked,
+                // it goes where it went last again.
+                source.always = if source.always == Some(folder) { None } else { Some(folder) };
+                self.focus = Part::Default;
+                Outcome::Always(source.always)
+            }
+            Part::Settings => {
+                self.stale_setup = true;
+                Outcome::Settings
+            }
+            Part::Unlink => {
+                self.composer.linked = None;
+                self.hover = None;
+                self.focus = Part::Words;
+                Outcome::Stay
+            }
+            Part::Linked => self.composer.linked.as_ref().map_or(Outcome::Stay, |linked| Outcome::Open(linked.url.clone())),
             Part::Unfile(at) => {
                 if at < self.composer.files.len() {
                     self.composer.files.remove(at);
@@ -1468,46 +1474,43 @@ impl NewWorkspace {
 
     fn key(&mut self, view: View, key: &Key, form: &page::Form, scale: f64) -> Outcome {
         let held = key.modifiers & (modifiers::SHIFT | modifiers::OPTION);
-        if self.focus == Part::Edit
-            && let (Some(editor), Some(r)) = (&mut self.command, form.setup)
-        {
+        let command = key.modifiers & modifiers::COMMAND != 0;
+        // A field of Options has its keys but Esc, Return and Tab.
+        if !key.composing && self.field_in_focus().is_some() {
             match key.code {
-                _ if key.composing => {}
-                0x35 => {
-                    if !key.repeat {
-                        self.leave_setup();
-                    }
+                0x35 if !key.repeat => {
+                    self.focus = Part::Words;
                     return Outcome::Stay;
                 }
-                // Shift writes another line.
-                0x24 | 0x4c if key.modifiers & modifiers::SHIFT == 0 => {
-                    if !key.repeat {
-                        self.keep_setup();
-                    }
-                    return Outcome::Stay;
-                }
-                // Tab goes on from the line: to the words, or back to Start.
+                0x24 | 0x4c => return if key.repeat { Outcome::Stay } else { self.press(Part::Start, form) },
                 0x30 => {
-                    self.keep_setup();
-                    if key.modifiers & modifiers::SHIFT != 0 {
-                        self.focus = Part::Start;
-                    }
+                    self.tab(key.modifiers & modifiers::SHIFT != 0);
                     return Outcome::Stay;
                 }
-                _ => {
-                    editor.key(view, key, r, scale);
-                    return Outcome::Stay;
-                }
+                _ => {}
             }
         }
-        // The menu of "@" has the keys it needs first.
+        if let Some(field) = self.field_in_focus() {
+            let before = field.value.clone();
+            field.edit_key(view, key);
+            if field.value != before {
+                self.typed();
+            }
+            return Outcome::Stay;
+        }
+        // The menu of "@" or "#" has the keys it needs first.
         if !key.composing && self.focus == Part::Words && self.composer.menu.is_some() {
             match key.code {
                 0x35 => {
                     self.composer.menu = None;
                     return Outcome::Stay;
                 }
-                0x24 | 0x4c | 0x30 if held == 0 && key.modifiers & modifiers::COMMAND == 0 => {
+                // ⌘Return opens the issue or pull request lit.
+                0x24 | 0x4c if self.hashing && command && held == 0 => {
+                    let url = self.composer.menu.as_ref().and_then(|menu| self.hash_url(menu.chosen));
+                    return url.map_or(Outcome::Stay, Outcome::Open);
+                }
+                0x24 | 0x4c | 0x30 if held == 0 && !command => {
                     if !self.accept() {
                         self.composer.menu = None;
                     }
@@ -1537,7 +1540,7 @@ impl NewWorkspace {
                     self.tab(key.modifiers & modifiers::SHIFT != 0);
                     return Outcome::Stay;
                 }
-                0x31 | 0x7d if self.focus != Part::Words && !(key.code == 0x7d && self.focus == Part::Setup) => {
+                0x31 | 0x7d if self.focus != Part::Words => {
                     return if key.repeat { Outcome::Stay } else { self.press(self.focus, form) };
                 }
                 _ => {}
@@ -1552,33 +1555,33 @@ impl NewWorkspace {
         Outcome::Stay
     }
 
-    /// The focus goes to the next part, or with Shift to the one before.
+    /// The focus goes to the next part, or with Shift to the one before:
+    /// into Options where it is open.
     fn tab(&mut self, back: bool) {
-        let line = self.setup_line().is_some();
-        let order: Vec<_> = [Part::Words, Part::Project, Part::Agent, Part::Place, Part::Start, Part::Setup]
-            .into_iter()
-            .filter(|part| if *part == Part::Setup { line } else { self.opens(*part) })
-            .collect();
+        // Options take the place the branch's chip had: before Start.
+        let mut order = vec![Part::Words, Part::Project, Part::Agent];
+        if self.source.is_some() {
+            order.push(Part::Options);
+        }
+        if self.options && self.source.is_some() {
+            order.push(Part::Name);
+            if self.branch_editable() {
+                order.push(Part::Branch);
+            }
+            if self.branching() && self.place != Place::Folder {
+                order.push(Part::From);
+            }
+            if self.branching() {
+                order.extend([Part::Place, Part::Default]);
+            }
+            if self.setting_up() {
+                order.push(Part::Settings);
+            }
+        }
+        order.push(Part::Start);
         let at = order.iter().position(|part| *part == self.focus).unwrap_or(0);
         let by = if back { order.len() - 1 } else { 1 };
         self.focus = order[(at + by) % order.len()];
-    }
-
-    fn branch_input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
-        let Some(mut list) = self.branches.take() else { return Outcome::Stay };
-        let found = self.found(&list.text.value);
-        let layout = list.lay_out(size, scale, (found.len(), self.found("").len()), None);
-        match list.input(view, event, &layout) {
-            Pick::Take(at) => {
-                if let Some(base) = found.get(at) {
-                    self.place = if base.detail == DEFAULT { Place::Fresh } else { Place::From(base.name.clone(), base.detail.clone()) };
-                }
-            }
-            // The words are still there.
-            Pick::Back | Pick::Close => {}
-            Pick::Stay | Pick::Typed | Pick::Done => self.branches = Some(list),
-        }
-        Outcome::Stay
     }
 
     pub fn failed(&mut self, reason: String) {
@@ -1601,8 +1604,9 @@ impl NewWorkspace {
         match next() {
             Some(next) => self.change(view, Change::Project(next)),
             None => {
-                self.settle();
-                (self.source, self.listed, self.place, self.setup, self.told, self.known) = (None, false, Place::Fresh, None, None, Known::Nothing);
+                (self.source, self.listed, self.place, self.setup, self.known) = (None, false, Place::Fresh, None, Known::Nothing);
+                self.forget_asked();
+                self.composer.linked = None;
             }
         }
         true
@@ -1652,10 +1656,12 @@ impl NewWorkspace {
     }
 
     pub fn select_all(&mut self) {
-        match (&mut self.branches, &mut self.command) {
-            (Some(list), _) => list.text.select_all(),
-            (None, Some(editor)) if self.focus == Part::Edit => editor.select_all(),
-            (None, _) => self.composer.editor.select_all(),
+        if let Some(list) = &mut self.branches {
+            return list.text.select_all();
+        }
+        match self.field_in_focus() {
+            Some(field) => field.select_all(),
+            None => self.composer.editor.select_all(),
         }
     }
 
@@ -1667,8 +1673,12 @@ impl NewWorkspace {
         let form = self.form(bar, room);
         match self.at(&form, x, y) {
             // The whole command, where the line says it short.
-            Some(Part::Setup) => return self.setup.as_ref().map(|setup| setup.command.clone()),
-            Some(Part::Edit) => return Some("Change the command it runs".into()),
+            Some(Part::Settings) => return Some(format!("Its setup is changed on {}'s page in Settings", self.label(Part::Project))),
+            Some(Part::Plus) => return Some("Attach pictures or files".into()),
+            Some(Part::Options) => return Some(if self.options { "Hide the workspace's name, branch and start" } else { "The workspace's name, its branch, where it starts and goes" }.into()),
+            Some(Part::Unlink) => return Some("Take the link away".into()),
+            Some(Part::Linked) => return self.composer.linked.as_ref().map(|linked| format!("Open #{} on GitHub", linked.number)),
+            Some(Part::Default) => return Some("Where a new workspace of this project goes from now: Settings › Projects says it too".into()),
             _ => {}
         }
         let (part, _) = form.chips.iter().find(|(_, rect)| rect.contains(x, y))?;
@@ -1684,19 +1694,6 @@ impl NewWorkspace {
             _ if self.place == Place::Folder => "In the project folder: it works on the same files as the project".into(),
             _ => "A folder and a branch of its own. What is not committed stays where it is".into(),
         })
-    }
-}
-
-/// What is said of most of them says nothing.
-fn branch(base: &Base) -> Item<'_> {
-    let detached = base.name == "HEAD";
-    Item {
-        face: Face::Icon(Icon::Branch),
-        name: if detached { "Current commit".into() } else { base.name.as_str().into() },
-        aside: if detached { base.short.as_str().into() } else { "".into() },
-        end: if base.detail == "Local branch" { "".into() } else { base.detail.as_str().into() },
-        ink: None,
-        state: None,
     }
 }
 
@@ -1734,7 +1731,7 @@ mod tests {
         let folder = "/work/orbit".to_owned();
         NewWorkspace {
             connection: Connection::default(),
-            source: Some(Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git, started: None, in_folder: None }),
+            source: Some(Source { id: "7f".into(), root: folder.clone(), project: "orbit".into(), folder, branch: String::new(), git, started: None, in_folder: None, always: None }),
             adding: false,
             waiting: false,
             listed: false,
@@ -1766,12 +1763,18 @@ mod tests {
             models: false,
             known_setups: HashMap::new(),
             setup: None,
-            told: None,
             asking: None,
-            queued: None,
-            kept: false,
-            command: None,
+            stale_setup: false,
             waker: None,
+            options: false,
+            name: TextField::default(),
+            branch_name: TextField::default(),
+            rules: options::Asked::Not,
+            pulls: options::Asked::Not,
+            commits: options::Asked::Not,
+            issues: options::Asked::Not,
+            kept_from: Place::Fresh,
+            hashing: false,
             pictures: RefCell::default(),
             named: None,
             naming: None,
@@ -1826,7 +1829,7 @@ mod tests {
         // composer leaves the page.
         assert!(card.form(&bar, low(500)).lead.y < lead.y);
         card.composer.set(&["A line"; 12].join("\n"));
-        for height in (720..=1500).rev().step_by(10) {
+        for height in (820..=1500).rev().step_by(10) {
             let form = card.form(&bar, low(height));
             let bottom = low(height).area.y + low(height).area.height;
             assert!(form.most == 0 && form.note.y + form.note.height <= bottom, "{height}: {:?} {}", form.note, form.most);
@@ -1837,10 +1840,10 @@ mod tests {
     fn the_empty_field_says_that_at_names_a_file_where_there_are_files_to_name() {
         let mut card = card(true, true);
         card.agent = "claude".into();
-        assert_eq!(card.hint(), "Describe a task for Claude Code. @ names a file");
+        assert_eq!(card.hint(), "Describe a task for Claude Code. @ names a file, # an issue");
         // A computer of before 0.19 names no files.
         card.uploads = false;
-        assert_eq!(card.hint(), "Describe a task for Claude Code");
+        assert_eq!(card.hint(), "Describe a task for Claude Code. # links an issue");
         card.uploads = true;
         card.source = None;
         assert_eq!(card.hint(), "Describe a task for Claude Code");
@@ -1852,66 +1855,18 @@ mod tests {
     fn it_goes_on_from_the_branch_its_computer_told_not_from_what_the_list_still_says() {
         let mut card = card(true, true);
         (card.source.as_mut().unwrap().branch, card.place) = ("fix/scroll".into(), Place::Here);
-        assert_eq!(card.where_to(), "New branch from fix/scroll");
+        assert_eq!(card.start_says(), "fix/scroll");
         let base = |name: &str, detail: &str, key: u8| Base { key: [key; 32], name: name.into(), detail: detail.into(), short: "1f13b37c0".into() };
         let told = |bases| Known::Read(Project { name: "orbit".into(), destination: String::new(), checkouts: vec![], bases, agents: vec![] });
-        let offered = |card: &NewWorkspace| card.menu(Part::Place, &Bar::new(Default::default())).into_iter().filter_map(|line| if let Line::Choice(says, ..) = line { Some(says) } else { None }).collect::<Vec<_>>();
         // Back on main since the list last heard.
         card.known = told(vec![base("main", "Current branch", 1), base("fix/scroll", "Local branch", 2)]);
-        assert_eq!((card.where_to().as_str(), card.base().unwrap().key), ("New branch from main", [1; 32]));
-        assert_eq!(offered(&card), ["New branch from main", "Another branch…", "orbit's own folder"]);
+        assert_eq!((card.start_says().as_str(), card.base().unwrap().key), ("main", [1; 32]));
         // On no branch, the commit is said.
         card.known = told(vec![base("HEAD", "Current branch", 3), base("origin/main", DEFAULT, 1)]);
-        assert_eq!(card.where_to(), "New branch from 1f13b37c0");
-        assert_eq!(offered(&card), ["New branch from main", "New branch from 1f13b37c0", "orbit's own folder"]);
+        assert_eq!(card.start_says(), "1f13b37c0");
         // Nothing committed yet: no branch can start.
         card.known = told(vec![]);
-        assert_eq!(card.where_to(), "In the project folder");
-    }
-
-    #[test]
-    fn each_place_says_what_will_happen_before_it_is_chosen() {
-        let base = |name: &str, detail: &str, key: u8| Base { key: [key; 32], name: name.into(), detail: detail.into(), short: "1f13b37c0".into() };
-        let told = |bases| Known::Read(Project { name: "orbit".into(), destination: String::new(), checkouts: vec![], bases, agents: vec![] });
-        let said = |card: &NewWorkspace| card.places().into_iter().map(|way| way.map(|way| (way.word, way.title, way.line, way.holds))).collect::<Vec<_>>();
-        let mut card = card(true, true);
-        card.known = told(vec![base("main", "Current branch", 1), base("fix/scroll", "Local branch", 2)]);
-        let apart = "orbit's own folder stays as it is.";
-        assert_eq!(
-            said(&card),
-            [
-                Some(("fresh", "New branch from main".into(), format!("A folder of its own for this work. {apart}"), true)),
-                Some(("branches", "Another branch…".into(), "A new branch from a branch other than main, in a folder of its own.".into(), false)),
-                None,
-                Some(("folder", "orbit's own folder".into(), "No new branch. The work happens in /work/orbit, on main.".into(), false)),
-            ]
-        );
-        // Gone on from another branch, that one is offered too.
-        card.place = Place::From("fix/scroll".into(), "Local branch".into());
-        assert!(said(&card).contains(&Some(("from", "New branch from fix/scroll".into(), format!("A folder of its own, from fix/scroll. {apart}"), true))), "{:?}", said(&card));
-        // A folder without Git has its own folder alone, and says why.
-        let plain = super::tests::card(true, false);
-        assert_eq!(said(&plain), [Some(("folder", "orbit's own folder".into(), "Not a Git repository: the work happens in the folder itself, /work/orbit.".into(), true))]);
-        assert!(plain.opens(Part::Place) && plain.places()[0].as_ref().unwrap().change.is_none());
-        // Open, under its chip: each title with its line under it, the rule
-        // between, inside the column; the choice that holds lit.
-        let mut card = card;
-        card.place = Place::Fresh;
-        card.open_places();
-        assert_eq!(card.place_menu, Some(0));
-        let room = Room { size: (1280, 800), area: Rect { x: 300, y: 50, width: 900, height: 740 }, scale: 1., keys: true };
-        let form = card.form(&Bar::new(Default::default()), room);
-        let laid = card.place_laid(&form, room).unwrap();
-        let chip = form.chips.iter().find(|(part, _)| *part == Part::Place).unwrap().1;
-        assert!(laid.card.y >= chip.y + chip.height && laid.card.x >= form.column.x && laid.card.x + laid.card.width <= form.column.x + form.column.width, "{:?} {chip:?}", laid.card);
-        assert_eq!(laid.rows.iter().map(|(n, ..)| *n).collect::<Vec<_>>(), [0, 1, 3]);
-        for (_, row, title, lines) in &laid.rows {
-            assert!(!lines.is_empty() && lines.iter().all(|(_, r)| r.y >= title.y + title.height && r.y + r.height <= row.y + row.height));
-        }
-        assert!(laid.rules.len() == 1 && laid.rules[0].y > laid.rows[1].1.y + laid.rows[1].1.height - 1 && laid.rules[0].y < laid.rows[2].1.y);
-        let mut out = String::new();
-        card.describe_places(&mut out, &laid);
-        assert!(out.contains(" holds lit New branch from main | A folder of its own for this work. orbit's own folder stays as it is.\n"), "{out}");
+        assert!(card.summary().starts_with("orbit's own folder · no commit"));
     }
 
     #[test]
@@ -2102,62 +2057,6 @@ mod tests {
     }
 
     #[test]
-    fn the_line_says_a_command_by_its_first_words_and_an_ellipsis_where_more_follows() {
-        for (command, says) in [
-            ("pnpm install --frozen-lockfile", "Run pnpm install first"),
-            ("yarn install --immutable", "Run yarn install first"),
-            ("make deps", "Run make deps first"),
-            ("pnpm install && pnpm build", "Run pnpm install… first"),
-            ("npm ci\nnpm run build\n", "Run npm ci… first"),
-            ("cp .env.example .env; pnpm i", "Run cp .env.example .env… first"),
-            ("docker compose run web setup", "Run docker compose run web… first"),
-            ("./scripts/setup.sh", "Run ./scripts/setup.sh first"),
-        ] {
-            assert_eq!(setup_says(command), says, "{command:?}");
-        }
-    }
-
-    #[test]
-    fn the_setup_has_a_line_where_something_new_is_made_and_the_line_is_in_the_tab_order() {
-        let mut card = card(true, true);
-        card.agent = "claude".into();
-        card.agents = vec!["claude".into()];
-        let bar = Bar::new(super::super::sidebar::Shared::default());
-        let has = |card: &NewWorkspace| card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-line page ")).map(str::to_owned);
-        // Nothing known: no line.
-        assert_eq!(has(&card), None);
-        card.setup = Some(Setup { command: "pnpm install --frozen-lockfile".into(), on: false, from: "pnpm-lock.yaml".into() });
-        assert!(has(&card).is_some_and(|line| line.ends_with(" off Run pnpm install first")), "{:?}", has(&card));
-        // In the project's own folder nothing is made, nor on a computer
-        // that runs none.
-        card.place = Place::Folder;
-        assert_eq!(has(&card), None);
-        card.place = Place::Fresh;
-        card.setups = false;
-        assert_eq!(has(&card), None);
-        card.setups = true;
-        // After Start, before the words again.
-        let mut seen = vec![];
-        for _ in 0..6 {
-            card.tab(false);
-            seen.push(card.focus);
-        }
-        assert_eq!(seen, [Part::Project, Part::Agent, Part::Place, Part::Start, Part::Setup, Part::Words]);
-        // The whole command is the line's tip, and the line makes way for
-        // its field.
-        let line = card.form(&bar, room()).setup.unwrap();
-        let (x, y) = (f64::from(line.x + line.width / 2), f64::from(line.y + line.height / 2));
-        assert_eq!(card.tip(x, y, &bar, room()).as_deref(), Some("pnpm install --frozen-lockfile"));
-        card.edit_setup();
-        assert_eq!(card.focus, Part::Edit);
-        assert_eq!(has(&card), None);
-        let field = card.describe(&bar, room()).lines().find(|line| line.starts_with("setup-field page ")).map(str::to_owned);
-        assert!(field.is_some_and(|line| line.ends_with(" text pnpm install --frozen-lockfile")));
-        card.leave_setup();
-        assert_eq!((card.focus, card.command.is_none()), (Part::Words, true));
-    }
-
-    #[test]
     fn without_a_project_return_asks_for_its_folder_and_waits_while_it_is_read() {
         let mut card = card(true, true);
         card.source = None;
@@ -2168,12 +2067,12 @@ mod tests {
         // Chosen, the folder is read: the place's room says so, and a
         // Return meanwhile waits for it.
         card.adding_folder();
-        assert_eq!((card.place_says().as_str(), card.opens_says()), ("Reading the folder…", None));
+        assert_eq!(card.opens_says(), None);
         card.wait_for_folder();
         assert_eq!(card.opens_says().as_deref(), Some("It starts once the folder is read"));
         assert!(!card.take_waiting(), "never before the folder is known");
         card.wait_for_folder();
-        card.source = Some(Source { id: "8a".into(), root: "/work/atlas".into(), project: "atlas".into(), folder: "/work/atlas".into(), branch: "main".into(), git: true, started: None, in_folder: None });
+        card.source = Some(Source { id: "8a".into(), root: "/work/atlas".into(), project: "atlas".into(), folder: "/work/atlas".into(), branch: "main".into(), git: true, started: None, in_folder: None, always: None });
         card.adding = false;
         assert!(card.take_waiting() && !card.take_waiting(), "once");
         assert_eq!(card.order().source.project, "atlas");

@@ -1,5 +1,7 @@
-//! Find in Project over the window: opened on the project of the tab in
-//! front, put away with its words kept, and where a line found leads.
+//! Find in files in the right panel's Files (0.31): opened by ⇧⌘F or the
+//! magnifier in the panel's head on the project of the tab in front, put
+//! away with its words kept, and where a line found leads: its file in the
+//! middle, the list staying where it is.
 use super::*;
 use crate::app::project_find::{Outcome, Place, ProjectFind};
 
@@ -18,10 +20,12 @@ impl Viewer {
         Some(Place { terminal, workspace: workspace.id.clone(), title })
     }
 
-    /// ⇧⌘F: opens it on the project in front, or puts it away if it shows.
+    /// ⇧⌘F, or the magnifier: Find in files in the panel's Files on the
+    /// project in front, its words chosen; put away where it has the keys.
     pub(super) fn find_in_project(&mut self, view: View) {
         view.request_frame();
-        if self.project_find.as_ref().is_some_and(|card| card.open) {
+        let files_shown = self.bar.as_ref().is_some_and(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some());
+        if files_shown && self.project_find.as_ref().is_some_and(|find| find.open && find.keys) {
             self.put_project_find_away(view);
             return;
         }
@@ -30,55 +34,69 @@ impl Viewer {
             self.opening_failed(view, "Open a project to search its files.");
             return;
         };
+        self.show_panel(view, sidebar::Panel::Files);
         let connection = self.connection.clone();
         match &mut self.project_find {
-            Some(card) => card.reopen(view, place, connection, None),
+            Some(find) => find.reopen(view, place, connection, None),
             None => self.project_find = Some(Box::new(ProjectFind::new(place, connection).with_words(view, None))),
         }
+        self.explorer.focused = false;
         self.pressed = None;
         self.forget_pointer(view);
     }
 
     pub(super) fn put_project_find_away(&mut self, view: View) {
-        if let Some(card) = &mut self.project_find {
-            card.open = false;
+        if let Some(find) = &mut self.project_find {
+            (find.open, find.keys) = (false, false);
         }
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
 
+    /// Where Find in files is, while it shows: under the head of the
+    /// panel's Files.
+    fn find_area(&self) -> Option<Rect> {
+        let bar = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files)?;
+        let panel = bar.panel_area()?;
+        self.project_find.as_ref().filter(|find| find.open)?;
+        Some(self.explorer.find_area(panel, self.glyphs.scale))
+    }
+
     pub(super) fn project_find_input(&mut self, view: View, event: &Event) -> bool {
-        let Some(card) = self.project_find.as_mut() else { return false };
+        let Some(find) = self.project_find.as_mut() else { return false };
         if let Event::Wake = event {
-            if card.wake() && card.open {
+            if find.wake(view) && find.open {
                 view.request_frame();
             }
             return false;
         }
-        if !card.open {
+        let Some(area) = self.find_area() else { return false };
+        let Some(find) = self.project_find.as_mut() else { return false };
+        // A press elsewhere takes the keys from it, and goes on.
+        if let Event::Mouse(mouse) = event
+            && !area.contains(mouse.x, mouse.y)
+            && find.held_none()
+        {
+            if mouse.kind == MouseKind::Down && std::mem::take(&mut find.keys) {
+                view.request_frame();
+            }
             return false;
         }
         match event {
-            Event::Command(number) => match Command::numbered(*number) {
+            Event::Command(number) if find.keys => match Command::numbered(*number) {
                 Some(Command::SelectAll) => {
-                    card.select_all();
+                    find.select_all();
                     view.request_frame();
                     return true;
                 }
-                Some(Command::FindInProject) => return false,
                 Some(Command::CloseTerminal) => {
                     self.put_project_find_away(view);
                     return true;
                 }
-                Some(Command::ClearScrollback) => return true,
-                Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
-                Some(_) => {
-                    self.put_project_find_away(view);
-                    return false;
-                }
+                _ => return false,
             },
-            Event::Copy => {
-                if let Some(text) = card.selected() {
+            Event::Copy if find.keys => {
+                if let Some(text) = find.selected() {
                     let _ = view.set_pasteboard_text(text);
                 }
                 if std::mem::take(&mut self.copy_wanted) {
@@ -86,23 +104,23 @@ impl Viewer {
                 }
                 return true;
             }
-            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
-            Event::Drop { .. } => return true,
+            Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } if find.keys => {}
+            Event::Mouse(_) | Event::Scroll(_) | Event::Left => {}
             _ => return false,
         }
-        let (size, scale) = (self.size, self.glyphs.scale);
-        let area = ProjectFind::card(size, scale);
-        let outcome = card.input(view, event, area, scale);
+        let scale = self.glyphs.scale;
+        let outcome = find.input(view, event, area, scale);
         if let Event::Mouse(mouse) = event {
-            self.pointer = card.pointer(area, scale, mouse.x, mouse.y);
+            self.pointer = find.pointer(area, scale, mouse.x, mouse.y);
         }
         view.request_frame();
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.put_project_find_away(view),
             Outcome::Open(path, line) => {
-                let terminal = card.place.terminal;
-                self.put_project_find_away(view);
+                let terminal = find.place.terminal;
+                // The file takes the keys; the list stays.
+                find.keys = false;
                 if self.bar.as_ref().is_some_and(|bar| bar.has_terminal(terminal)) {
                     self.open_file(view, terminal, path, line);
                 } else {
@@ -110,8 +128,7 @@ impl Viewer {
                 }
             }
             Outcome::Editor(path, line) => {
-                let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == card.place.workspace)).map(|ws| ws.root.clone());
-                self.put_project_find_away(view);
+                let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == find.place.workspace)).map(|ws| ws.root.clone());
                 self.open_found_in_editor(view, root, &path, line);
             }
         }
@@ -133,19 +150,14 @@ impl Viewer {
     }
 
     pub(super) fn draw_project_find(&self, view: View, marks: &mut Vec<Mark<'_>>) {
-        let Some(card) = self.project_find.as_ref().filter(|card| card.open) else { return };
-        let area = ProjectFind::card(self.size, self.glyphs.scale);
-        // A card over the window: what floats, over its scrim.
-        let mut p = crate::app::card::Paint { marks: &mut *marks, scale: self.glyphs.scale };
-        crate::app::look::scrim(&mut p, self.size, &self.theme);
-        crate::app::look::float(&mut p, area, crate::app::look::Float::Card, &self.theme);
-        if let Some(at) = card.draw(area, self.glyphs.scale, &self.theme, marks) {
+        let (Some(area), Some(find)) = (self.find_area(), self.project_find.as_ref()) else { return };
+        if let Some(at) = find.draw(area, self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }
 
     pub(super) fn describe_project_find(&self) -> String {
-        let Some(card) = self.project_find.as_ref().filter(|card| card.open) else { return String::new() };
-        card.describe(ProjectFind::card(self.size, self.glyphs.scale), self.glyphs.scale)
+        let (Some(area), Some(find)) = (self.find_area(), self.project_find.as_ref()) else { return String::new() };
+        find.describe(area, self.glyphs.scale)
     }
 }

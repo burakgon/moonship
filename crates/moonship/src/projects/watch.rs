@@ -119,7 +119,9 @@ fn look() {
             Note::forget(&id);
         }
     }
-    for open in list.iter().filter(|w| !w.terminals.is_empty() && super::valid_id(&w.id)) {
+    // Every workspace's pull request, whether a chat or a Terminal is open
+    // there or not (0.31); its agent is told only where one is.
+    for open in list.iter().filter(|w| super::valid_id(&w.id)) {
         let before = Note::read(&open.id);
         if before.as_ref().is_some_and(|note| matches!(note.state.as_str(), "merged" | "closed") && note.seen + SELDOM > now()) {
             continue;
@@ -132,13 +134,10 @@ fn look() {
         if before.as_ref().is_none_or(|was| note.event > was.event) {
             post(open, &note);
         }
-        // The eye closes with the pull request: one reopened is the
-        // person's to watch again.
-        if note.watch && !matches!(page.state, "open" | "draft") {
-            Note::change(&open.id, |note| std::mem::take(&mut note.watch));
-            continue;
-        }
-        if !note.watch {
+        // What its agent is told: off, failures, or everything, which
+        // tells a merge or a close once as well.
+        let level = note.level().to_owned();
+        if level == "off" || open.terminals.is_empty() || !matches!(page.state, "open" | "draft") && level != "everything" {
             continue;
         }
         // Whom to tell: the workspace's first agent, when it is free.
@@ -148,7 +147,7 @@ fn look() {
         }
         // What waits to be told; nothing new where it all waits for the
         // person's press already.
-        let waiting = waiting(&page, &note, false);
+        let waiting = waiting(&page, &note, false, &level);
         if waiting.iter().all(|key| note.missed.contains(key)) {
             if waiting.is_empty() && !note.missed.is_empty() {
                 Note::change(&open.id, |note| {
@@ -159,15 +158,16 @@ fn look() {
             }
             continue;
         }
-        let Some((keys, text, comments_only)) = news(&page, &note, &gh) else { continue };
+        let Some((keys, text, comments_only)) = news(&page, &note, &gh, &level) else { continue };
         // A run of comments alone, as bots that answer each other make,
         // closes the eye.
         if comments_only && note.streak >= STREAK {
             Note::change(&open.id, |note| {
-                if !note.watch {
+                if note.level() == "off" {
                     return false;
                 }
                 note.watch = false;
+                note.tell = "off".into();
                 note.event += 1;
                 note.what = "quiet".into();
                 note.news = format!("Stopped telling the agent after {STREAK} comments in a row. Open the eye again to go on.");
@@ -177,7 +177,7 @@ fn look() {
         }
         // Read again just before telling: the person may have closed the
         // eye, or handed it over, while the logs were read.
-        if !Note::read(&open.id).is_some_and(|now| now.watch && keys.iter().any(|key| !now.told.contains(key))) {
+        if !Note::read(&open.id).is_some_and(|now| now.level() != "off" && keys.iter().any(|key| !now.told.contains(key))) {
             continue;
         }
         // Where no Terminal tells of an agent, the first is asked all the
@@ -273,19 +273,34 @@ const STREAK: u64 = 5;
 /// one message for all a sweep found). The keys that mark them told, and
 /// whether comments are all of it. Only the words of those the repository
 /// trusts are told without a press.
-fn news(page: &Page, note: &Note, gh: &super::github::Github) -> Option<(Vec<String>, String, bool)> {
-    tellable(page, note, gh, false)
+fn news(page: &Page, note: &Note, gh: &super::github::Github, level: &str) -> Option<(Vec<String>, String, bool)> {
+    tellable_at(page, note, gh, false, level)
 }
 
 /// The same, with the comments of everyone where `everyone`: what a press
 /// of the person's hands over.
 pub(super) fn tellable(page: &Page, note: &Note, gh: &super::github::Github, everyone: bool) -> Option<(Vec<String>, String, bool)> {
+    tellable_at(page, note, gh, everyone, "failures")
+}
+
+/// The same at a level: `everything` tells passed checks, an approval, a
+/// drop from the merge queue, a merge and a close as well (0.31; T3 Code's
+/// watcher wakes on the same, `docs/user/source-control.md`).
+fn tellable_at(page: &Page, note: &Note, gh: &super::github::Github, everyone: bool, level: &str) -> Option<(Vec<String>, String, bool)> {
     let mut parts: Vec<(String, String)> = Vec::new();
     let mut comments_only = false;
-    for key in waiting(page, note, everyone) {
+    let short = page.head.get(..7).unwrap_or(&page.head);
+    for key in waiting(page, note, everyone, level) {
         let text = match key.split_once(':').map_or("", |(kind, _)| kind) {
             "checks" => ask_checks(page, gh),
             "conflict" => ask_conflicts(page),
+            "passed" => Some(format!("All its checks passed at commit {short}.")),
+            "approved" => {
+                let who: Vec<&str> = page.reviewers.iter().filter(|r| r.state == "approved").map(|r| r.name.as_str()).collect();
+                Some(if who.is_empty() { "It was approved.".to_owned() } else { format!("{} approved it.", who.join(" and ")) })
+            }
+            "dequeued" => Some(if page.blocked.is_empty() { "It left the merge queue without being merged.".to_owned() } else { format!("It left the merge queue without being merged: {}", page.blocked) }),
+            "ended" => Some(if page.state == "merged" { format!("It was merged into {}.", page.base) } else { "It was closed without being merged.".to_owned() }),
             _ => {
                 comments_only = parts.is_empty();
                 ask_review(page, None, everyone)
@@ -308,6 +323,10 @@ pub(super) fn tellable(page: &Page, note: &Note, gh: &super::github::Github, eve
                 what.push(if failed == 1 { "1 check failed".to_owned() } else { format!("{failed} checks failed") });
             }
             "conflict" => what.push(format!("it conflicts with {}", page.base)),
+            "passed" => what.push("its checks passed".to_owned()),
+            "approved" => what.push("it was approved".to_owned()),
+            "dequeued" => what.push("it left the merge queue".to_owned()),
+            "ended" => what.push(if page.state == "merged" { "it was merged".to_owned() } else { "it was closed".to_owned() }),
             _ => what.push("new comments came".to_owned()),
         }
     }
@@ -319,8 +338,24 @@ pub(super) fn tellable(page: &Page, note: &Note, gh: &super::github::Github, eve
 /// The keys of what waits to be told, as the page shows it: checks that
 /// failed at this head, a conflict at it, comments from the newest the eye
 /// found on. A key told already waits no more.
-fn waiting(page: &Page, note: &Note, everyone: bool) -> Vec<String> {
+fn waiting(page: &Page, note: &Note, everyone: bool, level: &str) -> Vec<String> {
     let mut keys = Vec::new();
+    if level == "everything" {
+        if !matches!(page.state, "open" | "draft") {
+            keys.push(format!("ended:{}", page.state));
+            keys.retain(|key| !note.told.contains(key));
+            return keys;
+        }
+        if page.checks_state() == "passing" && !page.checks.is_empty() {
+            keys.push(format!("passed:{}", page.head));
+        }
+        if page.review == "approved" {
+            keys.push(format!("approved:{}", page.head));
+        }
+        if !note.dequeued.is_empty() {
+            keys.push(format!("dequeued:{}", note.dequeued));
+        }
+    }
     if page.checks_state() == "failing" {
         keys.push(format!("checks:{}:{}", page.head, note.failed.join(",")));
     }
@@ -452,12 +487,12 @@ mod tests {
         let mut p = page(&[("C1", "eve")]);
         let mut note = Note::after(None, "team/Orbit", "topic", &p, false);
         note.watch = true;
-        assert_eq!(news(&p, &note, &gh), None);
+        assert_eq!(news(&p, &note, &gh, "failures"), None);
         // A member's comment beside it is told, quoted with who wrote it;
         // the stranger's stays out.
         p.threads[0].comments.push(Comment { id: "C2".into(), author: "sam".into(), body: "Rename it.".into(), role: "member", ..Comment::default() });
         let note = Note { watch: true, ..Note::after(Some(&note), "team/Orbit", "topic", &p, true) };
-        let (keys, text, comments_only) = news(&p, &note, &gh).unwrap();
+        let (keys, text, comments_only) = news(&p, &note, &gh, "failures").unwrap();
         assert_eq!((keys, comments_only), (vec!["review:C2".to_owned()], true));
         assert!(text.contains("sam (a member of the repository's organization) wrote on GitHub:\n    > Rename it.") && !text.contains("eve says"), "{text}");
         // What the person hands over holds both.

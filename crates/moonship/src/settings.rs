@@ -15,8 +15,8 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 60] = [
-    "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
+pub const NAMES: [&str; 61] = [
+    "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
@@ -118,6 +118,12 @@ pub struct Settings {
     /// Whether this computer looks at GitHub every two minutes for the
     /// pull requests of its open workspaces.
     pub pull_watch: bool,
+    /// What the watcher tells a workspace's agent of its pull request
+    /// (0.31): off, failures (failed checks, changes asked for, comments,
+    /// a conflict) or everything (also passed checks, an approval, a drop
+    /// from the merge queue, a merge or a close). A pull request may say
+    /// otherwise in its own header.
+    pub pull_tell: &'static str,
     /// The profile that writes commit messages and pull requests; none
     /// for the workspace's own agent.
     pub writer: String,
@@ -172,6 +178,7 @@ impl Default for Settings {
             agent_updates: true,
             steps: Steps::Everything,
             pull_watch: true,
+            pull_tell: "failures",
             writer: String::new(),
             new_work_agent: String::new(),
             new_work_place: String::new(),
@@ -314,6 +321,14 @@ impl Settings {
             "chat-steps" => {
                 self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
             }
+            "pull-tell" => {
+                self.pull_tell = match value {
+                    "off" => "off",
+                    "failures" => "failures",
+                    "everything" => "everything",
+                    _ => return Err(format!("pull-tell is off, failures or everything, not {value:?}")),
+                };
+            }
             "pull-watch" => {
                 self.pull_watch = match value {
                     "on" => true,
@@ -411,6 +426,7 @@ impl Settings {
             "agent-updates" => self.agent_updates = now.agent_updates,
             "chat-steps" => self.steps = now.steps,
             "pull-watch" => self.pull_watch = now.pull_watch,
+            "pull-tell" => self.pull_tell = now.pull_tell,
             "writer" => self.writer.clone_from(&now.writer),
             "new-work-agent" => self.new_work_agent.clone_from(&now.new_work_agent),
             "new-work-place" => self.new_work_place.clone_from(&now.new_work_place),
@@ -453,6 +469,7 @@ impl fmt::Display for Settings {
         writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
         writeln!(f, "chat-steps = {}", self.steps.word())?;
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
+        writeln!(f, "pull-tell = {}", self.pull_tell)?;
         if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
         if self.new_work_agent.is_empty() { writeln!(f, "new-work-agent =")?; } else { writeln!(f, "new-work-agent = {}", self.new_work_agent)?; }
         if self.new_work_place.is_empty() { writeln!(f, "new-work-place =")?; } else { writeln!(f, "new-work-place = {}", self.new_work_place)?; }
@@ -943,6 +960,17 @@ mod tests {
         assert!(Settings::default().to_string().contains("\nwriter =\n"));
         assert!(Settings::default().to_string().contains("\nreturn-while-working = adds\n"));
         assert!(Settings::default().to_string().contains("\ngo-on-at-reset = off\n"));
+    }
+
+    /// New Work's two rows moved to the Projects page in 0.31: what a person
+    /// chose in 0.30 reads the same and is written back unchanged.
+    #[test]
+    fn new_works_defaults_of_before_read_and_write_the_same() {
+        let (settings, problems) = Settings::parse("new-work-agent = claude@work\nnew-work-place = folder\n", &Settings::default());
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((settings.new_work_agent.as_str(), settings.new_work_place.as_str()), ("claude@work", "folder"));
+        let written = settings.to_string();
+        assert!(written.contains("\nnew-work-agent = claude@work\n") && written.contains("\nnew-work-place = folder\n"), "{written}");
     }
 
     /// The writer chosen in Settings is a profile as it is named, of the

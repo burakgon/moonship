@@ -130,7 +130,35 @@ pub struct Composer {
     /// A `!` was typed into the empty field: Return runs its line in the
     /// workspace while it is one (0.29, parity).
     pub bang: bool,
+    /// The dock of the New workspace page (0.31): "Attach" in words in
+    /// place of the "+", and "Start" in place of the arrow. A chat's never.
+    pub starts: bool,
+    /// What the work is linked to, as a chip over the field: an issue or a
+    /// pull request, with its ×. The New workspace page's alone.
+    pub linked: Option<Linked>,
 }
+
+/// An issue or a pull request the work is linked to, as its chip over the
+/// field says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Linked {
+    pub pull: bool,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+}
+
+impl Linked {
+    /// What its chip says: `#41 Checkout fails on an empty cart`.
+    pub fn says(&self) -> String {
+        format!("#{} {}", self.number, crate::app::text_field::visible(&self.title))
+    }
+}
+
+/// The height of the linked chip and what parts it from the field, in
+/// points.
+const LINKED: f64 = 28.;
+const LINKED_GAP: f64 = 8.;
 
 /// Whether the field's draft is on the disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -305,6 +333,8 @@ impl Composer {
             parked_seen: 0,
             queue_open: false,
             bang: false,
+            starts: false,
+            linked: None,
         };
         if let Some(kept) = &kept {
             composer.take(kept);
@@ -622,7 +652,7 @@ impl Composer {
     /// The composer's card, in points.
     pub fn card_height(&self, width: f64, scale: f64) -> f64 {
         let quotes = super::queue::quotes_height(&self.quotes);
-        13. + if quotes > 0. { quotes + 9. } else { 0. } + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
+        13. + if self.linked.is_some() { LINKED + LINKED_GAP } else { 0. } + if quotes > 0. { quotes + 9. } else { 0. } + if self.files.is_empty() { 0. } else { attached::height(&self.files, width - 24.) + 9. } + self.field_rows(width, scale) * ROW + 8. + 32. + 10.
     }
 }
 
@@ -735,6 +765,9 @@ pub enum Press {
     Plan,
     /// The drafts put aside in the project.
     Parked,
+    /// The linked chip's ×, and the chip, to open it (0.31).
+    Unlink,
+    Linked,
 }
 
 /// How full a conversation is, in words: `84K of 1M tokens · 8%`.
@@ -839,6 +872,13 @@ impl Composer {
         p.fill(Rect { x: card.x - ring, y: card.y - ring, width: card.width + 2 * ring, height: card.height + 2 * ring }, 18. + f64::from(ring) / scale, edge);
         p.fill(card, 18., tint(super::view::composer_face(t), 0xff));
         let mut inner_y = card.y + px(13.);
+        // The issue or pull request the work is linked to, over the rest.
+        if let Some(linked) = &self.linked {
+            let (chip, x) = paint_linked(p, t, linked, card.x + px(12.), inner_y, card.width - px(24.), hover);
+            hits.push((Press::Unlink, x));
+            hits.push((Press::Linked, chip));
+            inner_y += px(LINKED + LINKED_GAP);
+        }
         // Quotes over the files, the files over the field.
         if !self.quotes.is_empty() {
             let (boxes, h) = super::queue::paint_quotes(p, t, &self.quotes, card.x + px(12.), inner_y, card.width - px(24.), hover);
@@ -867,13 +907,19 @@ impl Composer {
         let low = Rect { x: card.x + px(10.), y: card.y + card.height - px(10. + 32.), width: card.width - px(20.), height: px(32.) };
         let chip = Rect { height: px(28.), y: low.y + px(2.), ..low };
         let mut x = low.x - px(6.) + px(6.);
-        let plus = Rect { x, width: px(31.), ..chip };
-        if hover == Some(&Press::Plus) {
-            p.fill(plus, crate::app::theme::scale::CONTROL, t.over());
+        let attach = self.starts.then(|| f64::from(crate::app::look::button_wide("Attach", true, scale)) / scale);
+        let plus = Rect { x, width: px(attach.unwrap_or(31.)), ..chip };
+        if attach.is_some() {
+            // The New workspace page names it (0.31): a button with its word.
+            crate::app::look::button(p, plus, "Attach", Some(Icon::Plus), crate::app::look::Kind::Plain, crate::app::look::State::hover(hover == Some(&Press::Plus)), t);
+        } else {
+            if hover == Some(&Press::Plus) {
+                p.fill(plus, crate::app::theme::scale::CONTROL, t.over());
+            }
+            p.sized(plus, Icon::Plus, 15., if hover == Some(&Press::Plus) { c.label } else { c.secondary });
         }
-        p.sized(plus, Icon::Plus, 15., if hover == Some(&Press::Plus) { c.label } else { c.secondary });
         hits.push((Press::Plus, plus));
-        x += px(35.);
+        x += plus.width + px(4.);
         let option = |id: &str| shown.options.arr("options").iter().find(|o| o.str("id") == Some(id)).cloned();
         let mut model = Rect::default();
         let mut mode = Rect::default();
@@ -900,7 +946,8 @@ impl Composer {
         // beside it (0.30): never an arc alone that reads as loading.
         let percent = full.map(|(used, of)| format!("{}%", (used / of * 100.).round().clamp(0., 100.)));
         let full_w = percent.as_deref().map_or(0., |n| 22. + 4. + text::wide(Style::Note, n) + 4.);
-        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + full_w + crate::app::voice::room()) - x) / scale - parked_w;
+        let send_w = if self.starts { start_width() } else { 32. };
+        let room = f64::from(card.x + card.width - px(10. + send_w + 8. + full_w + crate::app::voice::room()) - x) / scale - parked_w;
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -987,7 +1034,7 @@ impl Composer {
             hits.push((Press::Mode, r));
             mode = r;
         }
-        let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
+        let send = Rect { x: card.x + card.width - px(10. + send_w), y: card.y + card.height - px(10. + 32.), width: px(send_w), height: px(32.) };
         // The microphone, left of Send; while it listens here, its strip
         // over the line of controls.
         let here = self.editor.heard.is_some();
@@ -1061,6 +1108,20 @@ impl Composer {
             p.fill(send, 16., tint(c.label, if hover == Some(&Press::Stop) { 0xdd } else { 0xff }));
             p.fill(Rect { x: send.x + px(10.), y: send.y + px(10.), width: px(12.), height: px(12.) }, 3., tint(t.background, 0xff));
             hits.push((Press::Stop, send));
+        } else if self.starts {
+            // "Start" in words with its arrow, as the New workspace page
+            // draws it (0.31): the primary button, or one that cannot be
+            // pressed while nothing could start.
+            let accent = t.accent();
+            let ground = if !shown.can_send { c.tile } else if hover == Some(&Press::Send) { tint(std::array::from_fn(|i| accent[i].saturating_add((0xff - accent[i]) / 8)), 0xff) } else { tint(accent, 0xff) };
+            p.fill(send, crate::app::theme::scale::CONTROL, ground);
+            let ink = if shown.can_send { [0xff; 3] } else { c.tertiary };
+            let words = px(text::wide(Style::Tab, "Start"));
+            p.text(Rect { x: send.x + px(12.), width: words + 1, ..send }, "Start", Style::Tab, Align::Start, ink);
+            p.sized(Rect { x: send.x + px(12.) + words + px(6.), width: px(14.), ..send }, Icon::Send, 14., ink);
+            if shown.can_send {
+                hits.push((Press::Send, send));
+            }
         } else if shown.can_send {
             // The accent where Return sends, a little lighter under the
             // pointer; the quiet ground where it does nothing.
@@ -1094,6 +1155,42 @@ impl Composer {
         let none = if menu.files { "No file of the workspace has that name." } else if self.commands.is_none() { "Asking the agent for its commands…" } else { "Neither the agent nor Moonship has such a command here." };
         Some((r, paint_menu_in(p, t, menu, r, none)))
     }
+}
+
+/// The composer's face, for what stands beside it in its look (0.31).
+pub fn face(t: &Theme) -> [u8; 3] {
+    super::view::composer_face(t)
+}
+
+/// How wide "Start" is with its arrow, in points.
+fn start_width() -> f64 {
+    12. + text::wide(Style::Tab, "Start") + 6. + 14. + 12.
+}
+
+/// The chip of what the work is linked to, from `x` on: an issue's or a
+/// pull request's mark, its number and title, and its ×, in the green of an
+/// open one; where the chip and its × are.
+fn paint_linked(p: &mut Paint<'_, '_>, t: &Theme, linked: &Linked, x: i32, y: i32, room: i32, hover: Option<&Press>) -> (Rect, Rect) {
+    let scale = p.scale;
+    let px = |v: f64| (v * scale).round() as i32;
+    let c = &t.chrome;
+    let says = linked.says();
+    let green = t.palette[2];
+    let width = px(8. + 15. + 6. + text::wide(Style::Tab, &says) + 6. + 16. + 6.).min(room);
+    let chip = Rect { x, y, width, height: px(LINKED) };
+    let lit = matches!(hover, Some(Press::Linked | Press::Unlink));
+    p.fill(chip, 7., tint(green, if lit { 0x30 } else { 0x1f }));
+    crate::app::look::edge(p, chip, 7., tint(green, 0x80));
+    let icon = if linked.pull { Icon::PullRequest } else { Icon::Issue };
+    p.sized(Rect { x: chip.x + px(8.), width: px(15.), ..chip }, icon, 14., green);
+    let close = Rect { x: chip.x + chip.width - px(6. + 16.), y: chip.y + (chip.height - px(16.)) / 2, width: px(16.), height: px(16.) };
+    let words = Rect { x: chip.x + px(8. + 15. + 6.), width: close.x - px(4.) - (chip.x + px(8. + 15. + 6.)), ..chip };
+    p.text(words, &says, Style::Tab, Align::Start, c.label);
+    if hover == Some(&Press::Unlink) {
+        p.fill(close, 4., tint(green, 0x30));
+    }
+    p.sized(close, Icon::Close, 10., green);
+    (chip, close)
 }
 
 /// The model's chip: the agent's tile where who holds the conversation is

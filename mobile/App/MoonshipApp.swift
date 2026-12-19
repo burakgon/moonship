@@ -15,6 +15,8 @@ struct MoonshipApp: App {
 struct WindowRoot: View {
     @State private var fleet: Fleet
     @State private var availableWidth: CGFloat = 0
+    /// The list was put behind its button because the screen stood upright.
+    @State private var uprightHid = false
     @State private var opening = true
     @State private var presented: Panel.Presentation?
 
@@ -23,7 +25,10 @@ struct WindowRoot: View {
     /// view. Its dismissal must not clear the new destination.
     private func displaying(_ style: Panel.Presentation) -> Binding<Bool> {
         Binding(
-            get: { presented == style && fleet.panel?.presentation == style },
+            get: {
+                presented == style && fleet.panel?.presentation == style
+                    && !(fleet.formInColumn && fleet.panel?.inColumn == true)
+            },
             set: { visible in
                 if !visible, fleet.panel?.presentation == style { fleet.panel = nil }
             })
@@ -85,7 +90,7 @@ struct WindowRoot: View {
     @ViewBuilder private var workspace: some View {
         if horizontal == .compact {
             NavigationStack {
-                WorkspaceList()
+                HomeColumn()
                     .navigationDestination(
                         isPresented: Binding(
                             get: { fleet.compactColumn == .detail },
@@ -97,7 +102,7 @@ struct WindowRoot: View {
             }
         } else {
             NavigationSplitView(columnVisibility: $fleet.visibility) {
-                WorkspaceList(beside: true)
+                HomeColumn(beside: true)
                     .navigationSplitViewColumnWidth(
                         min: book ? sidebarWidth : 260, ideal: sidebarWidth, max: book ? sidebarWidth : 360)
             } detail: {
@@ -200,6 +205,21 @@ struct WindowRoot: View {
             proxy.size.width
         } action: { width in
             availableWidth = width
+        }
+        // A wide screen held upright and narrow, as a folding phone's inner
+        // screen (669 points, 0.31): the list goes behind its button and the
+        // work keeps the room for its third column; on its side, back.
+        .onGeometryChange(for: Bool.self) { proxy in
+            proxy.size.width < 760 && proxy.size.height > proxy.size.width
+        } action: { upright in
+            guard horizontal == .regular, fleet.current != nil else { return }
+            if upright, fleet.visibility != .detailOnly {
+                fleet.visibility = .detailOnly
+                uprightHid = true
+            } else if !upright, uprightHid {
+                fleet.visibility = .all
+                uprightHid = false
+            }
         }
         .onGeometryChange(for: CGRect?.self) { proxy in
             proxy.reservedRegions(kind: .division).first { $0.isActive && $0.frame.height > $0.frame.width }?.frame

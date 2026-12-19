@@ -1,14 +1,17 @@
 //! Notes on lines of a diff. They stay, each with the lines it is about as
-//! they were when it was written, until an Agent has them or the user takes
-//! them away. A file keeps them while no window is open.
+//! they were when it was written, until they are resolved or the user takes
+//! them away. Since 0.31 they are kept in the project's one store of notes
+//! (`line_notes`) with the notes on its files: the review holds those of
+//! them not resolved, gives what changed here to the store, and reads again
+//! what changed there (`Changes::keep_notes`).
 use super::{
     Changes, Connection, From, Source,
     diff::{Diff, Trace, visible},
 };
 use crate::{
-    app::{kept, multiline, projects::Projects},
+    app::{line_notes, multiline, projects::Projects},
     consult::QUESTION,
-    wire::{Reader, Writer},
+    wire::Writer,
 };
 use std::path::PathBuf;
 
@@ -35,9 +38,51 @@ pub(super) struct Note {
     pub within: String,
     pub quote: String,
     pub body: String,
+    /// Which note of the store it is; 0 until the store has it.
+    pub id: u64,
+    /// As the store has it: resolved, and when it was sent (0: not yet).
+    pub resolved: bool,
+    pub sent: u64,
 }
 
 impl Note {
+    /// The lines it is on, as the store keeps them.
+    fn at(&self) -> line_notes::At {
+        let (source, commit) = match &self.place.from {
+            From::Working => (0, Vec::new()),
+            From::Commit(key) => (1, key.to_vec()),
+            From::Branch => (2, Vec::new()),
+        };
+        line_notes::At::Diff(line_notes::DiffAt {
+            source,
+            commit,
+            path: self.place.path.clone(),
+            staged: self.place.staged,
+            digest: self.digest,
+            start: self.start,
+            end: self.end,
+            lines: self.lines.clone(),
+            lost: self.lost,
+            title: self.title.clone(),
+            within: self.within.clone(),
+            quote: self.quote.clone(),
+        })
+    }
+
+    /// A note of the store on lines of a diff, as the review holds it.
+    fn of(kept: &line_notes::Note) -> Option<Note> {
+        let line_notes::At::Diff(at) = &kept.at else { return None };
+        let from = match at.source {
+            0 => From::Working,
+            1 => From::Commit(at.commit.as_slice().try_into().ok()?),
+            2 => From::Branch,
+            _ => return None,
+        };
+        let place = Place { from, path: at.path.clone(), staged: at.staged };
+        let (title, within, quote) = (at.title.clone(), at.within.clone(), at.quote.clone());
+        Some(Note { place, digest: at.digest, start: at.start, end: at.end, lines: at.lines.clone(), lost: at.lost, title, within, quote, body: kept.body.clone(), id: kept.id, resolved: kept.resolved, sent: kept.sent })
+    }
+
     fn write(&self, w: &mut Writer) {
         let (kind, commit) = match &self.place.from {
             From::Working => (0, &[][..]),
@@ -50,24 +95,6 @@ impl Note {
             w.u32((*went).into()).str(text);
         }
         w.u32(self.lost.into()).str(&self.title).str(&self.within).str(&self.quote).str(&self.body);
-    }
-
-    fn read(r: &mut Reader<'_>) -> Option<Note> {
-        let (kind, commit) = (r.u32()?, r.bytes()?);
-        let from = match kind {
-            0 => From::Working,
-            1 => From::Commit(commit.try_into().ok()?),
-            2 => From::Branch,
-            _ => return None,
-        };
-        let place = Place { from, path: r.str()?, staged: r.u32()? != 0 };
-        let (digest, start, end) = (r.bytes()?.try_into().ok()?, r.u64()? as usize, r.u64()? as usize);
-        let count = r.u32()? as usize;
-        if count > r.0.len() / 8 || end.checked_sub(start)? + 1 != count {
-            return None;
-        }
-        let lines = (0..count).map(|_| Some((r.u32()? != 0, r.str()?))).collect::<Option<_>>()?;
-        Some(Note { place, digest, start, end, lines, lost: r.u32()? != 0, title: r.str()?, within: r.str()?, quote: r.str()?, body: r.str()? })
     }
 
     /// Goes along with its lines to where they are in another version.
@@ -105,13 +132,14 @@ pub(super) struct Review {
     pub removed: Vec<(usize, Note)>,
     /// It only rises: every time there is something else to show.
     pub edition: u64,
+    /// The store it is kept in, and the store's edition it read last.
+    store: Option<PathBuf>,
+    seen: u64,
+    /// The resolved notes shown whole, by their ids; the others folded.
+    pub unfolded: std::collections::HashSet<u64>,
 }
 
 impl Review {
-    fn empty(&self) -> bool {
-        self.notes.is_empty() && self.removed.is_empty() && self.editor.is_none() && self.drafts.is_empty()
-    }
-
     /// What has to be there when a window opens again: the notes, then what
     /// was typed and not saved. Nothing, if there is nothing.
     fn encode(&self) -> Vec<u8> {
@@ -126,18 +154,6 @@ impl Review {
         w.u32((self.drafts.len() + typed.len()) as u32);
         self.drafts.iter().chain(&typed).for_each(|note| note.write(&mut w));
         w.finish()
-    }
-
-    fn decode(bytes: &[u8]) -> Option<Review> {
-        let mut r = Reader(bytes.get(4..)?);
-        (r.u8()? == 1).then_some(())?;
-        let some = |r: &mut Reader<'_>| {
-            let count = r.u32()? as usize;
-            (count <= r.0.len() / 32).then_some(())?;
-            (0..count).map(|_| Note::read(r)).collect::<Option<Vec<_>>>()
-        };
-        let (notes, drafts) = (some(&mut r)?, some(&mut r)?);
-        r.end(Review { notes, drafts, ..Review::default() })
     }
 
     /// An Agent has them in its prompt now, or the user wants none of them.
@@ -170,19 +186,6 @@ impl Review {
         if editor.index.is_none() && !body.trim().is_empty() {
             self.drafts.push(Note { body, ..editor.note });
         }
-    }
-
-    /// What was written while these could not be found comes after them.
-    fn join(&mut self, later: Review) {
-        let before = self.notes.len();
-        self.notes.extend(later.notes);
-        self.drafts.extend(later.drafts);
-        self.removed.extend(later.removed.into_iter().map(|(at, note)| (before + at, note)));
-        if let Some(editor) = later.editor {
-            self.leave();
-            self.editor = Some(Editor { index: editor.index.map(|at| before + at), ..editor });
-        }
-        self.edition += later.edition + 1;
     }
 
     /// Another version of a file is in view: what is about it goes along.
@@ -235,14 +238,6 @@ impl std::fmt::Debug for Origin {
 }
 
 impl Origin {
-    /// A row that only stands for its Terminals has no name to keep by yet.
-    fn path(&self) -> Option<PathBuf> {
-        if Projects::stands_in(&self.workspace) {
-            return None;
-        }
-        kept::path("notes", &[self.connection.name(), &self.workspace])
-    }
-
     /// Also once a row that only stood for its Terminals has its name.
     pub fn is(&self, changes: &Changes) -> bool {
         let named = self.workspace == changes.home.workspace || Projects::stands_in(&self.workspace) && self.terminal == changes.home.terminal;
@@ -250,139 +245,46 @@ impl Origin {
     }
 }
 
-/// The notes of reviews that are closed.
+/// The notes of reviews that are closed: since 0.31 the project's store
+/// keeps them, and this only hands a review over to it and back.
 #[derive(Default)]
-pub struct Notebooks(Vec<(Origin, Review)>);
-
-/// The notes kept at `path`, as their file has them: none where there is
-/// no file; why not where a file is there that cannot be read whole, or
-/// holds no notes this Moonship reads. Such a file is never written over:
-/// the notes in it may be all someone has.
-fn kept_at(path: Option<&std::path::Path>) -> Result<Vec<u8>, String> {
-    let Some(path) = path else { return Ok(Vec::new()) };
-    let bytes = kept::read(path)?.unwrap_or_default();
-    if !bytes.is_empty() && Review::decode(&bytes).is_none() {
-        return Err("they are not notes this Moonship reads".into());
-    }
-    Ok(bytes)
-}
+pub struct Notebooks {}
 
 impl Notebooks {
+    /// A review opened again reads its notes from the store, once its
+    /// project's folder is known.
     pub fn restore(&mut self, changes: &mut Changes) {
-        (changes.kept, changes.unread) = match kept_at(changes.origin().path().as_deref()) {
-            Ok(bytes) => (bytes, None),
-            Err(why) => (Vec::new(), Some(why)),
-        };
-        if let Some(i) = self.0.iter().position(|(origin, _)| origin.is(changes)) {
-            changes.review = self.0.remove(i).1;
-        } else if let Some(review) = Review::decode(&changes.kept) {
-            changes.review = review;
-        }
+        changes.keep_notes();
     }
 
     /// A review that was opened while its row only stood for its Terminals,
-    /// as just after a window opens, has a name to keep by now: the notes of
-    /// before are there, and those written since stay.
+    /// as just after a window opens, has a name now: the notes of before
+    /// come in from where 0.30 kept them, and those written since stay.
     pub fn settle(&mut self, changes: &mut Changes) {
-        let since = std::mem::take(&mut changes.review);
-        self.restore(changes);
-        changes.review.join(since);
         if let (Some(place), Some(diff)) = (changes.place(), &changes.diff) {
             changes.review.settle(&place, diff);
         }
         changes.keep_notes();
     }
 
-    pub fn store(&mut self, changes: Changes) {
-        if !changes.connection.retired() && !changes.review.empty() {
-            self.0.push((changes.origin(), changes.review));
+    /// A review closed: what was typed and not kept as a note stays for its
+    /// lines, in the store.
+    pub fn store(&mut self, mut changes: Changes) {
+        if !changes.connection.retired() {
+            changes.review.leave();
+            changes.keep_notes();
         }
     }
 
-    pub fn given(&mut self, target: &Origin) {
-        // Notes that could not be read were not given: they stay.
-        if let Some(path) = target.path().filter(|path| kept_at(Some(path)).is_ok()) {
-            let _ = kept::put(&path, &[]);
-        }
-        for (origin, review) in &mut self.0 {
-            if origin.connection.same(&target.connection) && origin.workspace == target.workspace {
-                review.clear();
-            }
-        }
-    }
-
-    /// As `given`, also where the notes waited only in their kept file,
-    /// which no window of this run read yet: they are held here from now
-    /// on, so that they can be brought back (0.29).
-    pub fn give(&mut self, target: &Origin) {
-        let held = self.0.iter().any(|(origin, _)| origin.connection.same(&target.connection) && origin.workspace == target.workspace);
-        if !held
-            && let Some(review) = target.path().and_then(|path| kept::get(&path)).and_then(|bytes| Review::decode(&bytes))
-        {
-            self.0.push((target.clone(), review));
-        }
-        self.given(target);
-    }
-
-    /// The notes an Agent was given last come back as they were, and are
-    /// kept again for the next window: the Undo of "N notes added to the message" (0.29).
-    pub fn bring_back(&mut self, target: &Origin) {
-        for (origin, review) in &mut self.0 {
-            if origin.connection.same(&target.connection) && origin.workspace == target.workspace && !review.removed.is_empty() {
-                review.bring_back();
-                if let Some(path) = origin.path() {
-                    let _ = kept::put(&path, &review.encode());
-                }
-            }
-        }
-    }
-
-    /// Those of workspaces that are gone go too.
-    pub fn prune(&mut self, connection: &Connection, there: impl Fn(&str) -> bool) {
-        self.0.retain(|(origin, _)| {
-            let gone = origin.connection.same(connection) && !origin.connection.retired() && !there(&origin.workspace);
-            if let Some(path) = origin.path().filter(|path| gone && kept_at(Some(path)).is_ok()) {
-                let _ = kept::put(&path, &[]);
-            }
-            !gone && !origin.connection.retired()
-        });
-    }
-}
-
-impl Origin {
-    /// Of the workspace of Terminal `terminal`, for the notes on lines of
-    /// its files to go along with those of its diff.
-    pub fn of(workspace: String, terminal: u32, connection: Connection) -> Origin {
-        Origin { workspace, terminal, connection }
-    }
-}
-
-/// The diff's notes of a workspace, wherever they wait: in a review open,
-/// in one closed, or in the file kept of them.
-fn review_of<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> Option<std::borrow::Cow<'a, [Note]>> {
-    let open = open.into_iter().find(|changes| origin.is(changes)).map(|changes| &changes.review);
-    let closed = || books.0.iter().find(|(o, _)| o.connection.same(&origin.connection) && o.workspace == origin.workspace).map(|(_, review)| review);
-    match open.or_else(closed) {
-        Some(review) => Some(std::borrow::Cow::Borrowed(&review.notes[..])),
-        None => Review::decode(&kept::get(&origin.path()?)?).map(|review| std::borrow::Cow::Owned(review.notes)),
-    }
-}
-
-/// How many notes the diff of a workspace has, for the count beside a
-/// file of it.
-pub fn waiting_count<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> usize {
-    review_of(origin, open, books).map_or(0, |notes| notes.len())
-}
-
-/// The diff's notes of a workspace as words for an Agent, if it has any:
-/// the notes on lines of its files go along in the same message.
-pub fn waiting<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> Option<Result<String, &'static str>> {
-    review_of(origin, open, books).filter(|notes| !notes.is_empty()).map(|notes| batch(&notes))
+    /// Nothing to do: the store keeps the notes while their files are there
+    /// (`line_notes::tidy`), whatever workspace went.
+    pub fn prune(&mut self, _connection: &Connection, _there: impl Fn(&str) -> bool) {}
 }
 
 const INTRO: &str = "Please review these notes against the current files. The quoted lines are the changes as I saw them.\n";
 const TOO_LONG: &str = "That is too much for one message. Shorten a note or choose fewer lines.";
 
+/// Whether these notes still go in one message.
 fn batch(notes: &[Note]) -> Result<String, &'static str> {
     let mut out = INTRO.to_owned();
     for (i, note) in notes.iter().enumerate() {
@@ -399,16 +301,95 @@ impl Changes {
         Origin { workspace: self.home.workspace.clone(), terminal: self.home.terminal, connection: self.connection.clone() }
     }
 
-    /// Writes down what changed of the notes, for when the window is gone;
-    /// never over a file of notes that could not be read.
+    /// The project's store of notes, once its folder is known: the notes
+    /// of this workspace's diff kept before 0.31 come into it the first
+    /// time.
+    pub fn notes_store(&self) -> Option<PathBuf> {
+        line_notes::place_of_workspace(self.connection.name(), &self.list.as_ref()?.root, &self.home.workspace)
+    }
+
+    /// What changed of the notes here goes to the store, and what changed
+    /// there comes here: those on lines of diffs, resolved or not. A store
+    /// that cannot be read, or is a newer Moonship's, is never written over.
     pub fn keep_notes(&mut self) {
+        let Some(place) = self.notes_store() else { return };
+        if self.review.store.as_ref() != Some(&place) {
+            self.review.store = Some(place.clone());
+            self.review.seen = u64::MAX;
+            self.kept = self.review.encode();
+            self.unread = line_notes::with(&place, |book| match (book.newer, book.unreadable) {
+                (true, _) => Some("a newer Moonship keeps them".to_owned()),
+                (_, true) => Some("they are not notes this Moonship reads".to_owned()),
+                _ => None,
+            });
+            // What was written before the folder was known goes in too.
+            if !self.review.notes.is_empty() || !self.review.drafts.is_empty() {
+                self.kept.clear();
+            }
+        }
         if self.unread.is_some() {
             return;
         }
         let bytes = self.review.encode();
-        if bytes != self.kept && self.origin().path().is_some_and(|path| kept::put(&path, &bytes).is_ok()) {
-            self.kept = bytes;
+        if bytes != self.kept {
+            self.give_store(&place);
+            self.kept = self.review.encode();
         }
+        let edition = line_notes::edition(&place);
+        if edition != self.review.seen {
+            self.take_store(&place);
+            self.kept = self.review.encode();
+        }
+    }
+
+    /// The store has the review's notes as they are: those changed changed,
+    /// those new added, those deleted here gone; resolved notes and notes
+    /// on files as they were.
+    fn give_store(&mut self, place: &std::path::Path) {
+        let review = &mut self.review;
+        let typed: Vec<Note> = review.editor.iter().filter(|editor| editor.index.is_none() && !editor.body.field.value.trim().is_empty()).map(|editor| Note { body: editor.body.field.value.clone(), ..editor.note.clone() }).collect();
+        review.seen = line_notes::with(place, |book| {
+            let mut kept = Vec::with_capacity(book.notes.len() + review.notes.len());
+            for old in std::mem::take(&mut book.notes) {
+                let ours = matches!(old.at, line_notes::At::Diff(_));
+                if !ours {
+                    kept.push(old);
+                } else if let Some(note) = review.notes.iter().find(|note| note.id == old.id) {
+                    let changed = note.body != old.body;
+                    kept.push(line_notes::Note { at: note.at(), body: note.body.clone(), sent: if changed { 0 } else { old.sent }, ..old });
+                }
+            }
+            let known: Vec<u64> = kept.iter().map(|old| old.id).collect();
+            for note in review.notes.iter_mut().filter(|note| note.id == 0 || !known.contains(&note.id)) {
+                let new = line_notes::Note::new(note.at(), note.body.clone());
+                note.id = new.id;
+                kept.push(new);
+            }
+            book.notes = kept;
+            book.drafts.retain(|draft| !matches!(draft.at, line_notes::At::Diff(_)));
+            book.drafts.extend(review.drafts.iter().chain(&typed).map(|draft| line_notes::Note::new(draft.at(), draft.body.clone())));
+            book.touch();
+            book.edition
+        });
+    }
+
+    /// The notes of the store on lines of diffs as they are there now; the
+    /// one being written stays, by its id.
+    fn take_store(&mut self, place: &std::path::Path) {
+        let review = &mut self.review;
+        let (notes, drafts, edition) = line_notes::with(place, |book| {
+            let notes: Vec<Note> = book.notes.iter().filter_map(Note::of).collect();
+            let drafts: Vec<Note> = book.drafts.iter().filter_map(Note::of).collect();
+            (notes, drafts, book.edition)
+        });
+        let editing = review.editor.as_ref().and_then(|editor| editor.index.and_then(|at| review.notes.get(at))).map(|note| note.id);
+        review.notes = notes;
+        review.drafts = drafts;
+        review.seen = edition;
+        if let Some(editor) = &mut review.editor {
+            editor.index = editing.and_then(|id| review.notes.iter().position(|note| note.id == id));
+        }
+        review.edition += 1;
     }
 
     /// What is in view.
@@ -458,37 +439,26 @@ impl Changes {
         self.snapshot().map(|note| format!("{}{}\n{}", note.title, note.within, note.quote))
     }
 
-    /// All notes for an Agent.
+    /// All notes that wait, of the diff and of the files, for an Agent.
     pub(super) fn noted(&self) -> Result<String, &'static str> {
-        batch(&self.review.notes)
+        let waiting = self.files_place().map(|place| line_notes::waiting(&place)).unwrap_or_default();
+        line_notes::bundle(&waiting)
     }
 
-    pub fn give_notes(&mut self) {
-        self.review.clear();
-    }
-
-    /// The notes given last come back, and are kept again (0.29).
-    pub fn bring_back_notes(&mut self) {
-        if !self.review.removed.is_empty() {
-            self.review.bring_back();
-            self.keep_notes();
-        }
-    }
-
-    /// Where the notes on lines of this project's files are kept.
+    /// Where the notes of this project are kept: the store.
     pub fn files_place(&self) -> Option<PathBuf> {
-        crate::app::files::notes::place(self.connection.name(), &self.list.as_ref()?.root)
+        self.notes_store()
     }
 
-    /// How many notes wait: on the diff, and on lines of the project's
-    /// files, which go with them.
+    /// How many notes wait to be sent, of the diff and of the files.
     pub fn notes_waiting(&self) -> usize {
-        self.review.notes.len() + self.files_place().map_or(0, |place| crate::app::files::notes::count(&place))
+        self.files_place().map_or(0, |place| line_notes::waiting(&place).len())
     }
 
-    /// Whether the diff itself has notes.
+    /// Whether the diff keeps notes apart from the files': no longer, as
+    /// one store keeps both (0.31).
     pub fn has_notes(&self) -> bool {
-        !self.review.notes.is_empty()
+        false
     }
 
     /// Where file `at` of the page is, as notes know it.
@@ -568,8 +538,10 @@ impl Changes {
             .filter(|(_, note)| note.place == place)
             .filter(|(i, _)| self.review.editor.as_ref().is_none_or(|editor| editor.index != Some(*i) || editor.note.place != place))
             .map(|(i, note)| {
-                let rows = note_rows(&note.body, room).len();
-                super::Gap { key: i as u64, who: super::Who::Notes, after: if note.lost { 0 } else { note.end as u32 }, height: rows as f64 * line + 22. }
+                // A resolved note folds to one line; any other has its head,
+                // its words, and where its lines are gone, a line that says so.
+                let rows = if self.folded(note) { 1 } else { 1 + note_rows(&note.body, room).len() + usize::from(note.lost) };
+                super::Gap { key: i as u64, who: super::Who::Notes, after: if note.lost { 0 } else { note.end as u32 }, height: rows as f64 * line + 14. }
             })
             .collect();
         if let Some(editor) = self.review.editor.as_ref().filter(|editor| editor.note.place == place) {
@@ -633,7 +605,7 @@ impl Changes {
                 c.say(format_args!("change delete"), delete, "Delete");
                 c.hit(Action::Delete, delete);
             }
-            let words = editor.problem.map_or(format!("{lines} · ⏎ adds it"), str::to_owned);
+            let words = editor.problem.map_or(format!("{lines} · {} adds it", if cfg!(target_os = "macos") { "⌘⏎" } else { "Ctrl ⏎" }), str::to_owned);
             let ink = if editor.problem.is_some() { c.theme.status_label("error") } else { chrome.tertiary };
             let room = cancel.x - c.px(8.) - left - if editor.index.is_some() { c.px(80.) } else { 0 };
             c.p.text(Rect { x: left, width: room.max(0), ..row }, &words, Style::Message, Align::Start, ink);
@@ -643,32 +615,96 @@ impl Changes {
             return keys.then_some(caret);
         }
         let note = self.review.notes.get(key as usize)?;
-        let lines = note_rows(&note.body, f64::from(rect.width) / g.scale - 140.);
+        let index = key as usize;
         let left = g.number * 2 + c.px(16.);
-        let card = Rect { x: rect.x + left, y: rect.y + c.px(4.), width: (rect.width - left - c.px(16.)).min(c.px(560.)), height: rect.height - c.px(8.) };
-        let over = matches!(c_hover(c), Some(Action::Note(i) | Action::Remove(i)) if i == key as usize);
-        c.p.fill(card, 8., tint(accent, if over { 0x26 } else { 0x16 }));
+        let card = Rect { x: rect.x + left, y: rect.y + c.px(4.), width: (rect.width - left - c.px(16.)).min(c.px(720.)), height: rect.height - c.px(8.) };
+        let diff = self.sections.get(_at).and_then(|section| section.diff());
+        let lines = lines_words(note.start, note.end, diff.map(|d| &**d));
+        let lines = format!("{}{}", lines[..1].to_lowercase(), &lines[1..]);
+        let sent = crate::app::files::notes::sent_at(note.sent);
+        let (pad, top, step) = (c.px(12.), c.px(3.), c.px(super::scene::LINE));
+        let row = move |n: usize| Rect { x: card.x + pad, y: card.y + top + n as i32 * step, width: card.width - 2 * pad, height: step };
+        let link = look::link_ink(c.theme);
+        let button = |c: &mut super::scene::Canvas<'_>, x: i32, action: Action, what: &str, words: &str, ink: crate::app::theme::Rgb| -> i32 {
+            let head = row(0);
+            let width = c.wide(Style::Message, words) + c.px(16.);
+            let r = Rect { x: x - width, y: head.y + (head.height - c.px(20.)) / 2, width, height: c.px(20.) };
+            if c.hover_is(action) {
+                c.p.fill(r, 6., c.theme.over());
+            }
+            c.p.text(r, words, Style::Message, Align::Center, ink);
+            c.say(format_args!("change-{what} {key}"), r, words);
+            c.hit(action, r);
+            r.x - c.px(4.)
+        };
+        if self.folded(note) {
+            // Resolved: one line, and Show.
+            c.p.fill(card, 8., tint(chrome.label, 0x08));
+            let x = button(c, end(card) - c.px(6.), Action::ShowNote(index), "show", "Show", link);
+            c.p.sized(Rect { x: card.x + c.px(10.), y: card.y, width: c.px(13.), height: card.height }, Icon::Check, 12., chrome.tertiary);
+            let said = format!("Resolved note on {lines} · {sent}");
+            c.p.text(Rect { x: card.x + c.px(30.), y: card.y, width: x - card.x - c.px(36.), height: card.height }, &said, Style::Note, Align::Start, chrome.tertiary);
+            c.say(format_args!("change-note {key}"), clip, &format!("resolved folded {}", flat(&note.body)));
+            return None;
+        }
+        let over = matches!(c_hover(c), Some(Action::Note(i)) if i == index);
+        c.p.fill(card, 8., tint(accent, if over { 0x22 } else { 0x14 }));
         look::edge(&mut c.p, card, 8., tint(accent, 0x50));
-        c.p.sized(Rect { x: card.x + c.px(8.), y: card.y + c.px(3.), width: c.px(14.), height: c.px(18.) }, Icon::Pencil, 12., accent);
-        for (n, text) in lines.iter().enumerate() {
-            let row = Rect { x: card.x + c.px(28.), y: card.y + c.px(2.) + n as i32 * c.px(super::scene::LINE), width: card.width - c.px(60.), height: c.px(super::scene::LINE) };
-            c.p.text(row, &super::visible(text), Style::Message, Align::Start, chrome.label);
+        // A press on it opens it; its buttons are found first.
+        c.hit(Action::Note(index), Rect { y: clip.y.max(card.y), height: (clip.y + clip.height).min(card.y + card.height) - clip.y.max(card.y), ..card });
+        let mut x = end(card) - c.px(6.);
+        if note.resolved {
+            x = button(c, x, Action::ShowNote(index), "hide", "Hide", chrome.secondary);
+            x = button(c, x, Action::Remove(index), "remove", "Delete", chrome.secondary);
+            x = button(c, x, Action::Unresolve(index), "unresolve", "Unresolve", chrome.secondary);
+        } else {
+            x = button(c, x, Action::Resolve(index), "resolve", "Resolve", link);
+            let head = row(0);
+            c.p.sized(Rect { x: x - c.px(10.), y: head.y, width: c.px(13.), height: head.height }, Icon::Check, 12., link);
+            x -= c.px(14.);
+            x = button(c, x, Action::Remove(index), "remove", "Delete", chrome.secondary);
+            x = button(c, x, Action::Note(index), "edit", "Edit", chrome.secondary);
         }
+        let whose = if note.resolved { "Resolved note" } else { "Your note" };
+        let head = row(0);
+        c.p.text(Rect { width: x - head.x - c.px(8.), ..head }, &format!("{whose} · {lines} · {sent}"), Style::Note, Align::Start, chrome.tertiary);
+        let words = note_rows(&note.body, f64::from(card.width - c.px(24.)) / g.scale);
+        for (n, text) in words.iter().enumerate() {
+            c.p.text(row(n + 1), &super::visible(text), Style::Message, Align::Start, chrome.label);
+        }
+        let state = if note.resolved { "resolved" } else if note.sent > 0 { "sent" } else { "open" };
         let gone = if note.lost { " | its lines changed" } else { "" };
-        c.say(format_args!("change-note {key}"), clip, &format!("{}{gone}", flat(&note.body)));
-        c.hit(Action::Note(key as usize), Rect { y: clip.y.max(card.y), height: (clip.y + clip.height).min(card.y + card.height) - clip.y.max(card.y), ..card });
+        c.say(format_args!("change-note {key}"), clip, &format!("{state} {}{gone}", flat(&note.body)));
         if note.lost {
-            let words = "Its lines changed";
-            let width = c.wide(Style::Message, words);
-            c.p.text(Rect { x: end(card) - width - c.px(36.), width, y: card.y + c.px(2.), height: c.px(super::scene::LINE) }, words, Style::Message, Align::Start, chrome.tertiary);
-        }
-        if over {
-            let cross = Rect { x: end(card) - c.px(28.), y: card.y + c.px(2.), width: c.px(22.), height: c.px(18.) };
-            c.p.sized(cross, Icon::Close, 12., if c.hover_is(Action::Remove(key as usize)) { chrome.label } else { chrome.secondary });
-            c.say(format_args!("change-remove {key}"), cross, "");
-            c.hit(Action::Remove(key as usize), cross);
+            c.p.text(row(words.len() + 1), "Its lines have changed since it was written.", Style::Note, Align::Start, c.theme.status_label("blocked"));
         }
         None
+    }
+}
+
+impl Changes {
+    /// Whether a note shows folded: resolved, and not asked to show whole.
+    fn folded(&self, note: &Note) -> bool {
+        note.resolved && !self.review.unfolded.contains(&note.id)
+    }
+
+    /// Resolves the note at `at`, or takes that back, in the store.
+    pub(super) fn resolve_note(&mut self, at: usize, resolved: bool) {
+        let Some(id) = self.review.notes.get(at).map(|note| note.id) else { return };
+        if let Some(place) = self.notes_store() {
+            line_notes::resolve(&place, id, resolved);
+            self.review.unfolded.remove(&id);
+            self.keep_notes();
+        }
+    }
+
+    /// A resolved note shown whole, or folded again.
+    pub(super) fn show_note(&mut self, at: usize) {
+        let Some(id) = self.review.notes.get(at).map(|note| note.id) else { return };
+        if !self.review.unfolded.remove(&id) {
+            self.review.unfolded.insert(id);
+        }
+        self.review.edition += 1;
     }
 }
 
@@ -700,30 +736,3 @@ fn note_rows(body: &str, room: f64) -> Vec<String> {
     lines
 }
 
-#[cfg(test)]
-mod kept_tests {
-    use super::{Review, kept_at};
-
-    #[test]
-    fn a_file_of_notes_that_cannot_be_read_is_told_apart_from_none() {
-        let folder = std::env::temp_dir().join(format!("ms-notes-unread-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("notes");
-        // None there: no notes, and they may be written.
-        assert_eq!(kept_at(Some(&path)), Ok(Vec::new()));
-        // More than is ever read back, or what this version cannot read:
-        // never taken for none, so nothing writes over it.
-        std::fs::write(&path, vec![b'x'; 5 << 20]).unwrap();
-        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("larger than")));
-        std::fs::write(&path, b"notes of another version").unwrap();
-        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("not notes")));
-        // Notes as they are kept are read.
-        let mut review = Review::default();
-        review.drafts.push(super::Note { lines: vec![(true, "new".into())], body: "Why?".into(), ..Default::default() });
-        let bytes = review.encode();
-        std::fs::write(&path, &bytes).unwrap();
-        assert_eq!(kept_at(Some(&path)), Ok(bytes));
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-}

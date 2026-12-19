@@ -28,6 +28,7 @@ struct KeyStrip: View {
     @Environment(\.theme) private var theme
     @Environment(Fleet.self) private var fleet
     @Environment(Preferences.self) private var preferences
+    @Environment(\.horizontalSizeClass) private var widthClass
     @ScaledMetric(relativeTo: .subheadline) private var scaledHeight: CGFloat = 44
     private var keyHeight: CGFloat { min(74, scaledHeight) }
     /// The band's height: on a short screen as little room around the keys
@@ -74,11 +75,15 @@ struct KeyStrip: View {
                                 Color.clear.frame(width: hinge.secondStart - hinge.firstEnd).allowsHitTesting(false)
                                 KeyBand(minimum: keyHeight, keys: secondary).frame(width: hinge.length(first: false))
                             }
-                        } else {
+                        } else if widthClass == .regular {
+                            // A wide screen has every key in sight (0.31).
                             KeyBand(minimum: keyHeight) { width in
                                 primary(width)
                                 secondary(width)
                             }
+                        } else {
+                            // A phone: the keys reached for first; "More ›" has the rest.
+                            KeyBand(minimum: keyHeight) { width in primary(width) }
                         }
                     }.frame(height: band)
                         .onChange(of: preferences.keyBar) { previous, layout in
@@ -93,15 +98,68 @@ struct KeyStrip: View {
                     .padding(.leading, KeyBandMetrics.gap - 2)
             }
             if let host = terminal.host { KeyBarAttach(host: host, terminal: terminal) }
-            Button {
+            more
+        }
+    }
+
+    /// "More ›": the keys not in sight, the keyboard's own key, and the
+    /// bar's settings.
+    private var more: some View {
+        let layout = preferences.keyBar
+        let rest = widthClass == .regular ? [] : layout.keys(leftSide: false)
+        return Menu {
+            Button(terminal.keyboard ? "Hide Keyboard" : "Show Keyboard",
+                   systemImage: terminal.keyboard ? "keyboard.chevron.compact.down" : "keyboard") {
                 terminal.reclaimSize()
                 terminal.keyboard.toggle()
-            } label: {
-                ToolIcon(
-                    name: terminal.keyboard ? "keyboard.chevron.compact.down" : "keyboard",
-                    label: terminal.keyboard ? "Hide keyboard" : "Show keyboard")
-            }.accessibilityIdentifier("keyboard")
+            }
+            .accessibilityIdentifier("keyboard")
+            if !rest.isEmpty {
+                Section {
+                    ForEach(rest) { key in
+                        Button { press(key) } label: {
+                            Text(verbatim: key.cap(symbols: false) == key.name ? key.name : key.cap(symbols: false) + "  " + key.name)
+                        }
+                    }
+                }
+            }
+            Divider()
+            Button("Key Bar…", systemImage: "slider.horizontal.3") {
+                terminal.keyboard = false
+                fleet.panel = .keyBar
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text("More").font(.subheadline.weight(.medium))
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.primary).padding(.horizontal, 8).frame(minWidth: 44, minHeight: keyHeight)
+            .contentShape(.rect)
         }
+        .menuIndicator(.hidden)
+        .accessibilityLabel(Text("More keys"))
+        .accessibilityIdentifier("key-bar-more")
+    }
+
+    /// A key of "More": as its tile in the row would press it; a modifier
+    /// holds for the next key.
+    private func press(_ key: StripKey) {
+        switch key {
+        case .code(let code):
+            guard terminal.acceptsKeyBar(in: fleet, session: session) else { return }
+            terminal.key(code)
+        case .modifier(let bit):
+            terminal.locked &= ~bit
+            terminal.modifiers ^= bit
+        case .control(let letter):
+            terminal.key(0, text: letter.lowercased(), extra: 4)
+        case .character(let text):
+            terminal.type(text)
+        case .backTab:
+            guard terminal.acceptsKeyBar(in: fleet, session: session) else { return }
+            terminal.key(3, extra: 1)
+        }
+        haptic()
     }
 
     /// A tap in the middle of the direction key opens keys of full size,
@@ -191,6 +249,14 @@ struct KeyStrip: View {
                 case .character(let text):
                     Button {
                         terminal.type(text)
+                        haptic()
+                    } label: {
+                        tile(label, width: width)
+                    }
+                case .backTab:
+                    Button {
+                        guard terminal.acceptsKeyBar(in: fleet, session: session) else { return }
+                        terminal.key(3, extra: 1)
                         haptic()
                     } label: {
                         tile(label, width: width)
@@ -314,7 +380,7 @@ struct KeyBarAttach: View {
             if task != nil {
                 ProgressView().controlSize(.small).frame(width: 44, height: 44)
             } else {
-                ToolIcon(name: "plus", label: "Add")
+                ToolIcon(name: "paperclip", label: LocalizedStringKey(String(localized: "attach.files", defaultValue: "Attach")))
             }
         }
         .menuIndicator(.hidden)

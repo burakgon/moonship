@@ -1605,7 +1605,9 @@ final class Computer: Identifiable {
     }
 }
 
-enum InspectorTool: String { case changes, files }
+/// The third column of a wide screen (0.31): Changes, the pull request,
+/// About (the chat's panels), and the project's files.
+enum InspectorTool: String { case changes, pull, about, files }
 
 /// The alerts of a computer's Terminals whose status a reader of before
 /// shows as an error: each waits for the next Sidebar answer, or three

@@ -69,14 +69,18 @@ pub(super) struct Form {
     pub words: Rect,
     pub plus: Rect,
     pub start: Rect,
+    /// The linked chip's ×, and the chip (0.31).
+    pub unlink: Option<Rect>,
+    pub linked: Option<Rect>,
     pub files: Vec<Rect>,
     pub unfile: Vec<Rect>,
     /// The menu of "@" and its rows, under the composer.
     pub menu: Option<(Rect, Vec<Rect>)>,
-    /// The setup's line, or its field while it is open, and the line's
-    /// "Edit…".
-    pub setup: Option<Rect>,
-    pub edit: Option<Rect>,
+    /// The line that says what will be made, and Options at its end; the
+    /// fold under it while it is open (0.31).
+    pub summary: Rect,
+    pub toggle: Option<Rect>,
+    pub options: Option<super::options::Opts>,
     /// The profile's own arguments.
     pub args: Option<Rect>,
     /// What the row says at its end: what went wrong, or what Return does.
@@ -176,7 +180,7 @@ impl NewWorkspace {
                 (true, false) => None,
             };
         }
-        if !self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty() {
+        if !self.composer.editor.field.value.trim().is_empty() || !self.composer.files.is_empty() || self.composer.linked.is_some() {
             return None;
         }
         if self.agent.is_empty() {
@@ -190,22 +194,6 @@ impl NewWorkspace {
         self.chosen_profile().map(|profile| profile.arguments.trim().to_owned()).filter(|own| !own.is_empty())
     }
 
-    /// What the place's room says: where the work goes, or that the folder
-    /// chosen for it is being read.
-    pub(super) fn place_says(&self) -> String {
-        if self.source.is_none() { "Reading the folder…".into() } else { self.label(Part::Place) }
-    }
-
-    fn place_width(&self, label: &str) -> f64 {
-        // A point more than measured: drawn at the screen's pixels, a line
-        // that ends in "…" may need a fraction more and would be cut.
-        8. + 14. + 6. + Style::Message.wide(label).ceil() + 1. + if self.opens(Part::Place) { 5. + 10. } else { 0. } + 8.
-    }
-
-    fn setup_width(&self, command: &str) -> f64 {
-        14. + 8. + Style::Note.wide(&setup_says(command)) + 4.
-    }
-
     pub(super) fn form(&self, bar: &Bar, room: Room) -> Form {
         let (area, scale) = (room.area, room.scale);
         let px = |n: f64| (n * scale).round() as i32;
@@ -214,25 +202,23 @@ impl NewWorkspace {
         let column = Rect { x: area.x + (area.width - px(wide)) / 2, y: area.y, width: px(wide), height: area.height };
         let card = self.composer.card_height(wide, scale);
         let empty = Composer::new(None).card_height(wide, scale);
-        // The row: the branch, the setup's line, the profile's arguments,
-        // and at its end what Return does or what went wrong; that goes on
-        // a line of its own where the rest leaves it no room.
-        // Without a project there is no place yet, but while its folder is
-        // read, which the place's room says.
+        // Under it, the line that says what will be made with Options at
+        // its end; then the profile's own arguments and what Return does
+        // or what went wrong, on a line of their own where there is any.
+        // Without a project there is nothing to say yet, but while its
+        // folder is read, which the line says.
         let placed = self.source.is_some() || self.adding;
-        let place = if placed { self.place_width(&self.place_says()) } else { 0. };
-        let setup = self.setup_line().map(|line| self.setup_width(&line.command));
-        let edit = Style::Note.wide("Edit…") + 8.;
         let args = self.arguments().map(|args| Style::Code.wide(&args) + 16.);
         let end = match self.note() {
             Some((says, _)) => Style::Message.wide(&says) + 8.,
             None => self.opens_says().map_or(0., |says| Style::Message.wide(&says) + 8.),
         };
-        let left = place + setup.map_or(0., |w| 4. + w + edit) + args.map_or(0., |w| 4. + w);
-        let wraps = left + 12. + end > wide - 12.;
-        let row = if wraps { 2. * ROW } else { ROW };
-        let field = self.editing().map(|editor| f64::from(editor.height(px(wide), scale)) / scale).map(|h| h.clamp(28., 5. * 18. + 10.));
-        let below = field.map_or(0., |h| 10. + h);
+        let second = args.is_some() || end > 0.;
+        let wraps = second && args.map_or(0., |w| w + 12.) + end > wide - 12.;
+        let lines = |on: bool| if on { ROW } else { 0. };
+        let row = lines(placed) + lines(second) + lines(wraps);
+        let unfolded = self.options && self.source.is_some();
+        let below = if unfolded { 6. + f64::from(self.lay_options(column, 0, scale).1) / scale } else { 0. };
         let recent = |n: usize| if n == 0 { 0. } else { RECENT_GAP + HEAD + HEAD_GAP + n as f64 * RECENT };
         let whole = LEAD + LEAD_GAP + card + ROW_GAP + row + below;
         let anchor = (high * MIDDLE - (LEAD + LEAD_GAP + empty / 2.)).max(MARGIN);
@@ -267,29 +253,23 @@ impl NewWorkspace {
         let mut p = Paint { marks: &mut scratch, scale };
         let (dock, hits, _) = self.composer.paint(&mut p, &crate::app::theme::DARK, column, foot, &self.shown(&options, &hint, scale, true), None, false);
         let hit = |press: Press| hits.iter().find(|(pressed, _)| *pressed == press).map(|(_, r)| *r).unwrap_or_default();
-        let files = if self.composer.files.is_empty() { vec![] } else { attached::tiles(&self.composer.files, dock.card.x + px(12.), dock.card.y + px(13.), dock.card.width - px(24.), scale) };
+        let files = if self.composer.files.is_empty() { vec![] } else { attached::tiles(&self.composer.files, dock.card.x + px(12.), dock.card.y + px(13.) + if self.composer.linked.is_some() { px(36.) } else { 0 }, dock.card.width - px(24.), scale) };
         let unfile = (0..self.composer.files.len()).map(|n| hit(Press::Unfile(n))).collect();
         let row_y = dock.card.y + dock.card.height + px(ROW_GAP);
-        let mut x = column.x + px(6.);
-        let line = |x: i32, width: f64| Rect { x, y: row_y, width: px(width), height: px(ROW) };
-        let branch = line(x, place.min(wide - 12.));
-        x += branch.width + px(4.);
-        let (setup, edit) = match (field, setup) {
-            (Some(h), _) => (Some(Rect { x: column.x, y: row_y + px(row + 10.), width: column.width, height: px(h) }), None),
-            (None, Some(w)) => {
-                let says = line(x, w);
-                let edit = line(says.x + says.width, edit);
-                x = edit.x + edit.width + px(4.);
-                (Some(says), Some(edit))
-            }
-            (None, None) => (None, None),
-        };
-        let args = args.map(|w| line(x, w));
+        let line = |y: i32| Rect { x: column.x + px(6.), y, width: column.width - px(12.), height: px(ROW) };
+        let summary = line(row_y);
+        let toggle = self.source.is_some().then(|| {
+            let w = px(Style::Message.wide("Options") + 8. + 12. + 12.);
+            Rect { x: summary.x + summary.width - w, width: w, ..summary }
+        });
+        let second_y = row_y + if placed { px(ROW) } else { 0 };
+        let args = args.map(|w| Rect { x: column.x + px(6.), y: second_y, width: px(w).min(column.width - px(12.)), height: px(ROW) });
         let note = if wraps {
-            Rect { x: column.x + px(10.), y: row_y + px(ROW), width: column.width - px(20.), height: px(ROW) }
+            Rect { x: column.x + px(10.), y: second_y + px(ROW), width: column.width - px(20.), height: px(ROW) }
         } else {
-            Rect { x: column.x + column.width - px(end + 4.), y: row_y, width: px(end), height: px(ROW) }
+            Rect { x: column.x + column.width - px(end + 4.), y: second_y, width: px(end), height: px(ROW) }
         };
+        let options = unfolded.then(|| self.lay_options(column, row_y + px(row + 6.), scale).0);
         let menu = self.composer.menu.as_ref().map(|menu| {
             let (w, h) = composer::menu_size(menu, column.width, scale);
             let r = Rect { x: column.x, y: dock.card.y + dock.card.height + px(4.), width: w, height: h };
@@ -310,7 +290,10 @@ impl NewWorkspace {
             Recent { heading, all, rows }
         });
         let mut chips = vec![(Part::Project, project), (Part::Agent, hit(Press::Model))];
-        chips.extend(placed.then_some((Part::Place, branch)));
+        if let Some(opts) = &options {
+            chips.extend(opts.goes.map(|r| (Part::Place, r)));
+            chips.extend(opts.from.map(|r| (Part::From, r)));
+        }
         // Without a project, under the row, the key of a Terminal.
         let shell = Rect { x: column.x, y: row_y + px(row + below + SHELL_GAP), width: column.width, height: px(ROW) };
         let shell = (self.source.is_none() && bar.projects.workspaces.is_empty() && shell.y + shell.height + px(MARGIN) <= area.y + area.height).then_some(shell);
@@ -322,12 +305,15 @@ impl NewWorkspace {
             words: dock.field,
             plus: hit(Press::Plus),
             start: hit(Press::Send),
+            unlink: hits.iter().find(|(pressed, _)| *pressed == Press::Unlink).map(|(_, r)| *r),
+            linked: hits.iter().find(|(pressed, _)| *pressed == Press::Linked).map(|(_, r)| *r),
             dock,
             files,
             unfile,
             menu,
-            setup,
-            edit,
+            summary,
+            toggle,
+            options,
             args,
             note,
             recent,
@@ -357,9 +343,22 @@ impl NewWorkspace {
         // The arguments under the composer are the picker's too.
         let chip = form.chips.iter().find(|(part, rect)| rect.contains(x, y) && self.opens(*part)).map(|(part, _)| *part);
         let chip = chip.or_else(|| form.args.filter(|r| r.contains(x, y)).map(|_| Part::Agent));
-        let line = form.setup.filter(|r| self.command.is_none() && r.contains(x, y)).map(|_| Part::Setup);
-        let edit = form.edit.filter(|r| r.contains(x, y)).map(|_| Part::Edit);
         let unfile = form.unfile.iter().position(|r| r.contains(x, y)).map(Part::Unfile);
+        let linked = form.unlink.filter(|r| r.contains(x, y)).map(|_| Part::Unlink).or_else(|| form.linked.filter(|r| r.contains(x, y)).map(|_| Part::Linked));
+        // The summary line opens Options as their button does.
+        let toggle = form.toggle.filter(|r| r.contains(x, y)).or(self.source.as_ref().map(|_| form.summary).filter(|r| r.contains(x, y))).map(|_| Part::Options);
+        let opts = form.options.as_ref().and_then(|opts| {
+            if opts.name.contains(x, y) {
+                return Some(Part::Name);
+            }
+            if opts.branch.is_some_and(|r| r.contains(x, y)) {
+                return Some(Part::Branch);
+            }
+            if opts.tick.is_some_and(|r| r.contains(x, y)) {
+                return Some(Part::Default);
+            }
+            opts.link.filter(|r| r.contains(x, y)).map(|_| Part::Settings)
+        });
         let recent = form.recent.as_ref().and_then(|recent| {
             if recent.all.contains(x, y) {
                 return Some(Part::All);
@@ -367,9 +366,10 @@ impl NewWorkspace {
             recent.rows.iter().position(|(row, _)| row.contains(x, y)).map(Part::Resume)
         });
         unfile
+            .or(linked)
             .or(chip)
-            .or(line)
-            .or(edit)
+            .or(toggle)
+            .or(opts)
             .or_else(|| form.start.contains(x, y).then_some(Part::Start))
             .or_else(|| form.plus.contains(x, y).then_some(Part::Plus))
             .or_else(|| form.words.contains(x, y).then_some(Part::Words))
@@ -383,6 +383,8 @@ impl NewWorkspace {
             Part::Plus => Some(Press::Plus),
             Part::Start => Some(Press::Send),
             Part::Unfile(n) => Some(Press::Unfile(n)),
+            Part::Unlink => Some(Press::Unlink),
+            Part::Linked => Some(Press::Linked),
             _ => None,
         }
     }
@@ -463,51 +465,32 @@ impl NewWorkspace {
                 the::ring(&mut p, r, radius, theme);
             }
         }
-        // The row under it.
-        let placed = form.chips.iter().find(|(part, _)| *part == Part::Place).map(|(_, r)| *r);
-        if let Some(place) = placed {
-            let lit = self.opens(Part::Place) && (self.hover == Some(Part::Place) || self.held == Some(Part::Place));
-            if lit {
-                p.fill(place, scale::CONTROL, theme.over());
-            }
-            if self.focus == Part::Place {
-                the::ring(&mut p, place, scale::CONTROL, theme);
-            }
+        // The line that says what will be made, and Options at its end.
+        if self.source.is_some() || self.adding {
+            let r = form.summary;
             let icon = if self.branching() && self.place != Place::Folder { Icon::Branch } else { Icon::Folder };
-            p.sized(Rect { x: place.x + p.px(8.), width: p.px(14.), ..place }, icon, 14., c.secondary);
-            let mut end = place.x + place.width - p.px(8.);
-            if self.opens(Part::Place) {
-                p.sized(Rect { x: end - p.px(10.), width: p.px(10.), ..place }, Icon::Down, 11., c.tertiary);
-                end -= p.px(15.);
+            p.sized(Rect { x: r.x + p.px(2.), width: p.px(14.), ..r }, icon, 14., c.secondary);
+            let end = form.toggle.map_or(r.x + r.width, |t| t.x - p.px(8.));
+            let x = r.x + p.px(24.);
+            let says = if self.source.is_none() { "Reading the folder…".to_owned() } else { self.summary() };
+            p.text(Rect { x, width: end - x, ..r }, &says, Style::Message, Align::Start, if self.source.is_none() { c.tertiary } else { c.secondary });
+            if let Some(t) = form.toggle {
+                let lit = self.hover == Some(Part::Options);
+                if lit || self.options {
+                    p.fill(t, scale::CONTROL, theme.over());
+                }
+                if self.focus == Part::Options && room.keys {
+                    the::ring(&mut p, t, scale::CONTROL, theme);
+                }
+                let words = Rect { x: t.x + p.px(10.), width: t.width - p.px(30.), ..t };
+                p.text(words, "Options", Style::Message, Align::Start, if lit || self.options { c.label } else { c.secondary });
+                let chevron = Rect { x: t.x + t.width - p.px(20.), width: p.px(12.), ..t };
+                p.sized(chevron, if self.options { Icon::Up } else { Icon::Down }, 11., c.secondary);
             }
-            let x = place.x + p.px(28.);
-            let ink = if lit { c.label } else if self.source.is_none() { c.tertiary } else { c.secondary };
-            p.text(Rect { x, width: end - x, ..place }, &self.place_says(), Style::Message, Align::Start, ink);
         }
         let mut field = None;
-        match (form.setup, self.editing(), self.setup_line()) {
-            (Some(r), Some(editor), _) => {
-                let focused = self.focus == Part::Edit;
-                the::field(&mut p, r, the::State::REST.focused(focused), theme);
-                let caret = editor.draw_focused(&mut p, r, theme, "A command to run first, as in a shell", focused);
-                field = focused.then_some(caret);
-            }
-            (Some(r), None, Some(setup)) => {
-                let side = p.px(14.);
-                let square = Rect { x: r.x + p.px(4.), y: r.y + (r.height - side) / 2, width: side, height: side };
-                let lit = matches!(self.hover, Some(Part::Setup));
-                // The window's check box.
-                the::check(&mut p, square, setup.on, the::State::hover(lit).focused(self.focus == Part::Setup), theme);
-                let says = Rect { x: square.x + side + p.px(8.), width: r.x + r.width - square.x - side - p.px(8.), ..r };
-                p.text(says, &setup_says(&setup.command), Style::Note, Align::Start, if setup.on || lit { c.label } else { c.secondary });
-                if let Some(edit) = form.edit
-                    && (matches!(self.hover, Some(Part::Setup | Part::Edit)) || self.focus == Part::Setup)
-                {
-                    let ink = if self.hover == Some(Part::Edit) { theme.accent() } else { c.secondary };
-                    p.text(Rect { x: edit.x + p.px(4.), width: edit.width - p.px(4.), ..edit }, "Edit…", Style::Note, Align::Start, ink);
-                }
-            }
-            _ => {}
+        if let Some(opts) = &form.options {
+            field = self.draw_options(&mut p, theme, opts, room.keys);
         }
         if let (Some(r), Some(args)) = (form.args, self.arguments()) {
             if self.hover == Some(Part::Agent) {
@@ -515,8 +498,7 @@ impl NewWorkspace {
             }
             p.text(Rect { x: r.x + p.px(8.), width: r.width - p.px(8.), ..r }, &args, Style::Code, Align::Start, c.secondary);
         }
-        let row_y = placed.map_or(form.note.y, |place| place.y);
-        let align = if form.note.x + form.note.width < form.column.x + form.column.width - p.px(8.) || form.note.y == row_y { Align::End } else { Align::Start };
+        let align = if form.note.x + form.note.width < form.column.x + form.column.width - p.px(8.) { Align::Start } else { Align::End };
         match self.note() {
             Some((says, wrong)) => p.text(form.note, &says, Style::Message, align, if wrong { c.status[2] } else { c.secondary }),
             None => {
@@ -557,28 +539,28 @@ impl NewWorkspace {
         }
         let places = self.place_laid(&form, room);
         if let (Some(menu), Some((r, _))) = (&self.composer.menu, form.menu) {
-            composer::paint_menu_in(&mut p, theme, menu, r, self.menu_none());
+            composer::paint_menu_in(&mut p, theme, menu, r, &self.menu_none());
+            // What Return and ⌘Return do with an issue or a pull request.
+            if self.hashing && !menu.items.is_empty() {
+                let foot = Rect { x: r.x + p.px(14.), y: r.y + r.height + p.px(4.), width: r.width - p.px(28.), height: p.px(18.) };
+                p.text(foot, "Return links it · ⌘Return opens it", Style::Note, Align::Start, c.tertiary);
+            }
         }
         if let Some(laid) = places {
             self.draw_places(&mut p, theme, &laid);
         }
         p.marks.push(Mark::Clip(None));
-        // The branches, over the window.
-        if let Some(list) = &self.branches {
-            picker::behind(room.size, theme, p.marks);
-            let found = self.found(&list.text.value);
-            let layout = list.lay_out(room.size, scale, (found.len(), self.found("").len()), None);
-            return Some(list.draw(&layout, theme, "Start from which branch?", "No branch found", None, |at| branch(found[at]), p.marks));
+        // Start from, hanging under its select.
+        if self.branches.is_some() {
+            return self.draw_from(room, theme, p.marks);
         }
         field.or(caret)
     }
 
     pub fn describe(&self, bar: &Bar, room: Room) -> String {
         let mut out = String::new();
-        if let Some(list) = &self.branches {
-            let found = self.found(&list.text.value);
-            let layout = list.lay_out(room.size, room.scale, (found.len(), self.found("").len()), None);
-            return list.describe(&layout, |at| branch(found[at]));
+        if let Some(from) = self.describe_from(room) {
+            return from;
         }
         let form = self.form(bar, room);
         let reading = if matches!(self.known, Known::Reading(_)) { " reading" } else { "" };
@@ -610,28 +592,36 @@ impl NewWorkspace {
             let name = match part {
                 Part::Project => "project",
                 Part::Agent => "agent",
-                _ => "place",
+                _ => continue,
             };
             let focus = if self.focus == *part { " focus" } else { "" };
-            let says = if *part == Part::Place { self.place_says() } else { self.label(*part) };
-            let _ = writeln!(out, "chip {name} {rect}{focus} {says}");
+            let _ = writeln!(out, "chip {name} {rect}{focus} {}", self.label(*part));
         }
         let _ = writeln!(out, "button start {}{}", form.start, if self.ready() { "" } else { " off" });
+        let _ = writeln!(out, "button attach {} Attach", form.plus);
+        if let (Some(linked), Some(r)) = (&self.composer.linked, form.linked) {
+            let _ = writeln!(out, "new-linked {} {r} {}", if linked.pull { "pull" } else { "issue" }, linked.says());
+        }
+        if let Some(r) = form.unlink {
+            let _ = writeln!(out, "button new-unlink {r}");
+        }
+        if self.source.is_some() || self.adding {
+            let says = if self.source.is_none() { "Reading the folder…".to_owned() } else { self.summary() };
+            let _ = writeln!(out, "new-summary page {} {says}", form.summary);
+        }
+        // Where the work goes, in the words the seam has used since 0.16:
+        // a press on the line opens Options.
+        if self.source.is_some() || self.adding {
+            let _ = writeln!(out, "chip place {}{} {}", form.summary, if self.focus == Part::Options { " focus" } else { "" }, visible(&self.place_words()));
+        }
+        if let Some(t) = form.toggle {
+            let _ = writeln!(out, "button new-options {t} {} Options", if self.options { "open" } else { "closed" });
+        }
+        if let Some(opts) = &form.options {
+            self.describe_options(&mut out, opts);
+        }
         if let Some(laid) = self.place_laid(&form, room) {
             self.describe_places(&mut out, &laid);
-        }
-        match (form.setup, self.editing(), self.setup_line()) {
-            (Some(rect), Some(editor), _) => {
-                let _ = writeln!(out, "setup-field page {rect}{} text {}", editor.field.describe(), visible(&editor.field.value.replace('\n', "⏎")));
-            }
-            (Some(rect), None, Some(setup)) => {
-                let (on, focus) = (if setup.on { "on" } else { "off" }, if self.focus == Part::Setup { " focus" } else { "" });
-                let _ = writeln!(out, "setup-line page {rect} {on}{focus} {}", setup_says(&setup.command));
-                if let Some(edit) = form.edit {
-                    let _ = writeln!(out, "setup-edit page {edit}");
-                }
-            }
-            _ => {}
         }
         if let (Some(rect), Some(args)) = (form.args, self.arguments()) {
             let _ = writeln!(out, "new-arguments page {rect} {args}");

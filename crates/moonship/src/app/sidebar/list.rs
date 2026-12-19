@@ -151,6 +151,8 @@ pub struct Entry {
     /// It is the project's own folder, which the project's heading stands
     /// for, and not made for one task.
     pub(super) own: bool,
+    /// Its project is archived out of the list (0.31).
+    pub(super) archived: bool,
     /// In the order of their tabs.
     pub(super) agents: Vec<Agent>,
     pub helpers: Vec<Helper>,
@@ -329,6 +331,8 @@ pub enum Action {
     Snooze { computer: String, row: Row },
     /// Shows a project's rows put away, or folds them.
     Shelf { computer: String, project: String },
+    /// Shows a computer's archived projects, or leaves them out (0.31).
+    Archived { computer: String },
     /// What the list shows, from the control at its head.
     Filter,
     /// The notifications, from the bell.
@@ -395,6 +399,9 @@ pub(super) enum Kind {
     Task(usize, usize),
     /// The line at a project's foot that holds its rows put away.
     Shelf(usize, usize),
+    /// The line at a computer's foot, "1 archived · Show", with how many of
+    /// its projects are archived (0.31).
+    Archived(usize, usize),
     /// A button over the row of a task, or of an agent of it.
     Quick(usize, usize, Option<usize>, Quick),
 }
@@ -474,6 +481,8 @@ pub struct List {
     /// The projects whose rows put away are shown, each by its computer's
     /// name and its folder.
     pub(super) shelves: HashSet<(String, String)>,
+    /// The computers whose archived projects are shown (0.31).
+    pub(super) archived: HashSet<String>,
     /// What the list shows, as the person chose it last.
     pub(super) seeing: super::tidy::Seeing,
     /// The rows chosen with ⌘ or Shift, each by its computer, and the one a
@@ -495,6 +504,7 @@ impl Default for List {
             reveal: true,
             unread: crate::app::releases::unread(),
             shelves: HashSet::new(),
+            archived: HashSet::new(),
             seeing: super::tidy::Seeing::load(),
             picked: Vec::new(),
             anchor: None,
@@ -587,6 +597,7 @@ impl List {
                 let (group, first) = self.entry(kind)?;
                 Action::Shelf { computer: group.name.clone(), project: first.root.clone() }
             }
+            Kind::Archived(group, _) => Action::Archived { computer: self.groups.get(group)?.name.clone() },
             Kind::Quick(group, row, at, quick) => {
                 let row_kind = at.map_or(Kind::Entry(group, row), |at| Kind::Agent(group, row, at));
                 let (computer, row) = self.row_of(row_kind)?;
@@ -866,6 +877,8 @@ impl Bar {
         if !pins.is_empty() {
             roots.sort_by_key(|(_, all)| all.iter().map(|ws| pinned(ws)).min());
         }
+        // A pinned project stands first (0.31), the rest as they were.
+        roots.sort_by_key(|(root, _)| !self.projects.pinned(root));
         let rows: Vec<_> = roots.into_iter().flat_map(|(_, all)| all).collect();
         let order: HashMap<_, _> = self.ids().into_iter().enumerate().map(|(at, id)| (id, at)).collect();
         let mut entries = Vec::with_capacity(rows.len());
@@ -906,6 +919,7 @@ impl Bar {
             inferred: false,
             last: None,
             own: false,
+            archived: false,
             agents: vec![],
             helpers: vec![],
             waiting: 0,
@@ -977,7 +991,12 @@ impl Bar {
             terminal: if matches!(state, State::Quiet | State::Working) { last } else { speaks },
             letters: self.badge(&ws.root, &ws.project),
             hue,
-            name: if main { called.clone() } else { ws.name.clone() },
+            // The issue it works on, as its branch or name tells it (0.31).
+            name: match crate::projects::issues::of_workspace(&ws.name, &ws.branch) {
+                _ if main => called.clone(),
+                Some(issue) if !ws.name.starts_with("Issue #") => format!("#{issue} {}", ws.name),
+                _ => ws.name.clone(),
+            },
             // What it shares with another project's name is of the name.
             shared: if main && called == ws.project { ws.shared_prefix } else { 0 },
             aside: if main { ws.branch.clone() } else { called },
@@ -992,6 +1011,7 @@ impl Bar {
             inferred: speaks.is_some_and(|id| self.guessed(id)),
             last,
             own,
+            archived: self.projects.archived(&ws.root),
             agents,
             helpers,
             waiting,
@@ -1147,6 +1167,20 @@ impl Bar {
         self.list.action(rows.nth(number)?)
     }
 
+    /// Shows the archived projects of `computer`, or leaves them out again.
+    pub fn show_archived(&mut self, computer: &str) {
+        if !self.list.archived.remove(computer) {
+            self.list.archived.insert(computer.to_owned());
+        }
+        self.lay_out_list();
+    }
+
+    /// "1 archived · Show", or "· Hide" while they are shown (0.31).
+    fn archived_words(&self, group: usize, count: usize) -> String {
+        let shown = self.list.groups.get(group).is_some_and(|g| self.list.archived.contains(&g.name));
+        format!("{count} archived · {}", if shown { "Hide" } else { "Show" })
+    }
+
     pub(super) fn lay_out_list(&mut self) {
         if let Some(at) = self.list.groups.iter().position(|group| group.name == self.list.active) {
             let (status, detail) = (&self.list.groups[at].status, &self.list.groups[at].detail);
@@ -1172,8 +1206,18 @@ impl Bar {
             }
             let midnight = tidy::midnight(crate::core::seconds());
             let mut row = 0;
+            let mut archived = 0;
             while row < group.rows.len() {
                 let block = group.block(row);
+                // An archived project is left out, unless they are shown
+                // (0.31): a line at the computer's foot tells how many.
+                if block[0].archived {
+                    archived += 1;
+                    if !self.list.archived.contains(&group.name) {
+                        row += block.len();
+                        continue;
+                    }
+                }
                 // A task's runs have no rows of their own: the task's one
                 // row stands for them (0.31).
                 let seen: Vec<_> = block
@@ -1211,6 +1255,9 @@ impl Bar {
                     y += px(if block.len() > 1 || block[0].spreads() || !shelved.is_empty() { 6. } else { 0. });
                 }
                 row += block.len();
+            }
+            if archived > 0 {
+                put(&mut y, 10., 26., Kind::Archived(at, archived));
             }
             if group.bare && group.connected() {
                 put(&mut y, 10., 34., Kind::Folder(at));
@@ -1293,7 +1340,7 @@ impl Bar {
         if self.new_work {
             return false;
         }
-        if matches!(kind, Kind::Shelf(..) | Kind::Quick(..) | Kind::Task(..)) {
+        if matches!(kind, Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) | Kind::Task(..)) {
             return false;
         }
         let Some((group, entry)) = self.list.entry(kind) else { return false };
@@ -1391,6 +1438,9 @@ impl Bar {
                     if helper.line.is_empty() { helper.name.clone() } else { format!("{} · {}", helper.name, helper.line) }
                 }
                 Kind::Shelf(..) | Kind::Quick(..) => self.tidy_tip(place.kind)?,
+                Kind::Archived(group, _) => {
+                    if self.list.groups.get(group).is_some_and(|g| self.list.archived.contains(&g.name)) { "Leave the archived projects out".into() } else { "Show the archived projects".into() }
+                }
             }));
         }
         if self.list_action_at(x, y) == Some(Action::Bell) {
@@ -1541,6 +1591,13 @@ impl Bar {
                 p.sized(Rect { x: r.x + p.px(MIDDLE - 6.), width: p.px(12.), ..r }, if open { Icon::Down } else { Icon::Right }, 12., c.tertiary);
                 let x = r.x + p.px(WORDS);
                 p.text(Rect { x, width: r.x + r.width - x - p.px(10.), ..r }, &self.shelf_words(group, first), Style::Note, Align::Start, if over { c.secondary } else { c.tertiary });
+            }
+            Kind::Archived(group, count) => {
+                if over {
+                    p.fill(r, 9., c.hover);
+                }
+                let x = r.x + p.px(WORDS);
+                p.text(Rect { x, width: r.x + r.width - x - p.px(10.), ..r }, &self.archived_words(group, count), Style::Note, Align::Start, if over { c.secondary } else { c.tertiary });
             }
             Kind::Quick(_, _, _, quick) => {
                 let row = Bar::quick_row(place.kind);
@@ -1873,7 +1930,7 @@ impl Bar {
                 Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
                 Kind::Agent(_, _, at) => entry.agents.get(at).map(|agent| agent.state),
                 Kind::Project(_, first) => self.list.away(&group.name, &entry.root).then(|| group.sum(first).state),
-                Kind::Shelf(..) | Kind::Quick(..) => None,
+                Kind::Shelf(..) | Kind::Archived(..) | Kind::Quick(..) => None,
                 _ => (!entry.spreads()).then_some(entry.state),
             }
         });
@@ -1986,6 +2043,10 @@ impl Bar {
                 }
                 // Told by what tidies the list.
                 Kind::Shelf(..) | Kind::Quick(..) => {}
+                Kind::Archived(group, count) => {
+                    let Some(g) = self.list.groups.get(group) else { continue };
+                    let _ = writeln!(out, "list-archived {} {rect} {}", g.name, self.archived_words(group, count));
+                }
             }
         }
         self.describe_tidy(out);

@@ -120,13 +120,17 @@ pub(super) struct Explorer {
     cursor: Option<String>,
     anchor: Option<String>,
     /// The tree has the keys.
-    focused: bool,
+    pub(super) focused: bool,
     manage: manage::Manage,
+    /// Find in files shows in its place, under the head (0.31).
+    pub(super) finding: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
     Find,
+    /// Find in files, in the panel (0.31).
+    Search,
     Refresh,
     New,
     More,
@@ -701,6 +705,7 @@ impl Explorer {
 
 struct Layout {
     title: Rect,
+    search: Rect,
     new: Rect,
     more: Rect,
     find: Rect,
@@ -716,7 +721,7 @@ impl Layout {
         let title = Rect {
             x: panel.x + px(12.),
             y: panel.y + px(4.),
-            width: panel.width - px(104.),
+            width: panel.width - px(132.),
             height: px(26.),
         };
         let refresh = Rect {
@@ -726,6 +731,7 @@ impl Layout {
         };
         let more = Rect { x: refresh.x - px(28.), ..refresh };
         let new = Rect { x: more.x - px(28.), ..refresh };
+        let search = Rect { x: new.x - px(28.), ..refresh };
         let find = Rect {
             x: panel.x + px(10.),
             y: title.y + title.height + px(4.),
@@ -752,6 +758,7 @@ impl Layout {
         };
         Self {
             title,
+            search,
             new,
             more,
             refresh,
@@ -777,11 +784,15 @@ impl Layout {
         let step = self.step;
         let told = self.told.into_iter().flat_map(|(bar, undo)| undo.map(|u| (Action::Undo, u)).into_iter().chain([(Action::Told, bar)]));
         let tools = tree.catalog.as_ref().is_some_and(|c| c.whole);
-        [(Action::Find, self.find), (Action::Refresh, self.refresh)]
+        // While Find in files shows, the head alone is the tree's.
+        let tree_shown = !tree.finding;
+        let rows = if tree_shown { self.count().min(tree.rows.len().saturating_sub(skip)) } else { 0 };
+        [(Action::Search, self.search), (Action::Refresh, self.refresh)]
             .into_iter()
+            .chain(tree_shown.then_some((Action::Find, self.find)))
             .chain(tools.then_some([(Action::New, self.new), (Action::More, self.more)]).into_iter().flatten())
-            .chain(told)
-            .chain((0..self.count().min(tree.rows.len().saturating_sub(skip))).map(move |i| {
+            .chain(told.filter(move |_| tree_shown))
+            .chain((0..rows).map(move |i| {
                 (
                     Action::Row(i + skip),
                     Rect {
@@ -795,12 +806,18 @@ impl Layout {
 }
 
 impl Explorer {
+    /// Where Find in files is in the panel: all under its head.
+    pub(super) fn find_area(&self, panel: Rect, scale: f64) -> Rect {
+        let l = Layout::new(panel, scale, self);
+        Rect { x: panel.x, y: l.find.y, width: panel.width, height: (panel.y + panel.height - l.find.y).max(0) }
+    }
+
     pub(super) fn describe(&self, panel: Rect, scale: f64, out: &mut String) {
         let l = Layout::new(panel, scale, self);
         if let Some(f) = &self.filter {
             return f.describe(&l, out);
         }
-        if self.rows.is_empty() && self.pending.as_ref().is_some_and(|p| !p.quiet) {
+        if self.rows.is_empty() && self.pending.as_ref().is_some_and(|p| !p.quiet) && !self.finding {
             let _ = writeln!(out, "explorer loading {}", l.list);
         }
         if self.focused {
@@ -813,6 +830,9 @@ impl Explorer {
             match action {
                 Action::Find => {
                     let _ = writeln!(out, "explorer find {r}");
+                }
+                Action::Search => {
+                    let _ = writeln!(out, "files tree-search {r}{}", if self.finding { " on" } else { "" });
                 }
                 Action::Refresh => {
                     let _ = writeln!(out, "explorer refresh {r}");
@@ -880,8 +900,8 @@ impl Explorer {
             .unwrap_or("Files");
         p.text(layout.title, name, Style::Title, Align::Start, c.label);
         // The window's one empty state: red only where the folder could not
-        // be read.
-        if self.rows.is_empty() && self.manage.naming_at(0).is_none() {
+        // be read. Find in files, where it shows, has the room under the head.
+        if self.rows.is_empty() && self.manage.naming_at(0).is_none() && !self.finding {
             let (icon, label, failed) = if let Some(error) = self.error {
                 (Icon::Problem, error.short(), true)
             } else if self.pending.is_some() {
@@ -914,6 +934,12 @@ impl Explorer {
                     }
                     let key = crate::app::shortcuts::label(Command::GoToTerminal);
                     p.find(r, "Find file", &key, ink);
+                }
+                Action::Search => {
+                    if self.finding {
+                        p.fill(r, 5., tint(theme.accent(), 0x40));
+                    }
+                    p.icon(r, Icon::Search, if self.finding { c.label } else { ink });
                 }
                 Action::Refresh => p.icon(r, Icon::Refresh, ink),
                 Action::New => p.icon(r, Icon::Plus, ink),
@@ -998,7 +1024,7 @@ impl Explorer {
             }
         }
         let list = layout.list;
-        if self.rows.len() > layout.count() {
+        if self.rows.len() > layout.count() && !self.finding {
             let h = (list.height * layout.count() as i32 / self.rows.len() as i32).max(px(18.));
             let y = (list.height - h) * layout.offset(self) as i32 / (self.rows.len() - layout.count()) as i32;
             p.fill(
@@ -1042,7 +1068,9 @@ impl Viewer {
             self.explorer.focused = false;
         }
         self.tend_tree(view);
-        self.count_diff_notes();
+        self.tell_files_notes();
+        self.tell_changes_notes();
+        self.explorer.finding = self.project_find.as_ref().is_some_and(|find| find.open);
         let keys = self.explorer.focused;
         let key = self.key && self.changes.is_none();
         if let Some(file) = &mut self.files {
@@ -1146,7 +1174,9 @@ impl Viewer {
                     tree.hover = hit;
                     view.request_frame();
                 }
+                let search = format!("Find in Files {}", crate::app::shortcuts::label(Command::FindInProject));
                 view.tool_tip(match hit {
+                    Some(Action::Search) => Some(search.as_str()),
                     Some(Action::Refresh) => Some("Refresh files"),
                     Some(Action::New) => Some("New File or Folder"),
                     Some(Action::More) => Some("More"),
@@ -1171,7 +1201,7 @@ impl Viewer {
                         }
                         self.file_menu(view, Some(i));
                     }
-                    Some(Action::Find | Action::Refresh | Action::New | Action::More | Action::Undo | Action::Told) => {}
+                    Some(Action::Find | Action::Search | Action::Refresh | Action::New | Action::More | Action::Undo | Action::Told) => {}
                     None => self.file_menu(view, None),
                 }
                 view.request_frame();
@@ -1210,6 +1240,8 @@ impl Viewer {
                 };
                 let Some(id) = active else { return true };
                 match action {
+                    Action::Search if tree.finding => self.put_project_find_away(view),
+                    Action::Search => self.find_in_project(view),
                     Action::Find => self.find_in_tree(view, None),
                     Action::Refresh if tree.pending.is_none() => tree.load(view.waker(), false),
                     Action::Refresh => {}

@@ -37,6 +37,7 @@ mod mcp;
 mod models;
 mod notifications;
 mod palette;
+mod phones;
 mod plan_stop;
 mod projects;
 mod profiles;

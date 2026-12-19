@@ -90,7 +90,9 @@ fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture()
     see(&mut app, "\nnew-file 0 ");
     let scene = app.scene();
     let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
-    assert!(words.contains(" text Issue #41: Checkout button does nothing on Safari⏎⏎On Safari 18 the **Pay** button") && words.ends_with("⏎⏎Closes #41"), "{words}");
+    // The issue is the chip over the field (0.31); its words are the field's.
+    assert!(words.contains(" text On Safari 18 the **Pay** button") && !words.contains("Closes #41"), "{words}");
+    assert!(scene.lines().any(|line| line.starts_with("new-linked issue ") && line.ends_with(" #41 Checkout button does nothing on Safari")), "{scene}");
     assert!(scene.contains(" checkout.jpg | "), "{scene}");
 }
 
@@ -111,7 +113,7 @@ fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
     app.click("issues button Start a workspace");
     see(&mut app, "Your earlier draft is kept");
     let scene = app.scene();
-    assert!(scene.contains(" text Issue #38: "), "{scene}");
+    assert!(scene.lines().any(|line| line.starts_with("new-linked issue ") && line.contains(" #38 ")), "{scene}");
     // Left, the page has what was written before it again.
     app.click("workspace local.Orbit");
     until(|| !app.scene().contains("new-workspace page "));

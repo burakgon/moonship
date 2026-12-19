@@ -241,6 +241,8 @@ struct ChatSlash: Identifiable, Equatable {
         case words
         case panel(ChatPanel)
         case clear, compact, plan, model, fork, changes
+        /// Shown dimmed (0.31): a panel the phone has not got yet.
+        case computerOnly
     }
 
     let name: String
@@ -284,7 +286,11 @@ struct ChatSlash: Identifiable, Equatable {
         let theirs = agents.filter { !names.contains($0.name) && !notHere.contains($0.name) }.map {
             ChatSlash(name: $0.name, about: $0.about, hint: $0.hint, run: .words)
         }
-        return own + theirs
+        // Those of the computer alone stay in the list, dimmed, and say so.
+        let away = agents.filter { !names.contains($0.name) && notHere.contains($0.name) }.map {
+            ChatSlash(name: $0.name, about: String(localized: "On your computer"), hint: "", run: .computerOnly)
+        }
+        return own + theirs + away
     }
 
     /// Those whose name or line holds what is typed after `/`.

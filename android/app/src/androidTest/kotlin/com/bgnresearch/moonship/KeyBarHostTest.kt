@@ -102,6 +102,7 @@ internal class KeyBarHostTest : EmulatorClient() {
         capture("keybar-hinge")
         folding.overrideWindowLayoutInfo(TestWindowLayoutInfo())
         ui.waitUntil(6_000) { ui.onAllNodesWithTag("strip-all").fetchSemanticsNodes().isNotEmpty() }
+        press("terminal-more")
         press("terminal-keyboard")
         waitFor("keyboard open") { owner.keyboard && owner.keyboardVisible() && owner.view?.hasFocus() == true }
         ui.runOnUiThread { host.select(sibling.id) }
@@ -129,6 +130,7 @@ internal class KeyBarHostTest : EmulatorClient() {
         fun fitted() = owner.ready && owner.screen?.rows == owner.view?.terminalSize?.rows
         waitFor("initial terminal size") { !owner.keyboardVisible() && fitted() }
         val rows = ui.runOnUiThread { owner.screen!!.rows }
+        press("terminal-more")
         press("terminal-keyboard")
         waitFor("keyboard reduces the grid") { owner.keyboardVisible() && fitted() && owner.screen!!.rows < rows }
         submit("nav-client $prompt")

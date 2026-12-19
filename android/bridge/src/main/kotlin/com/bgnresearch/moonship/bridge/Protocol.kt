@@ -317,8 +317,15 @@ class Request private constructor(
         57 -> 90_000L
         // Allow the host to finish the confirmed operation and send its receipt.
         56 -> when (directoryOperation) {
-            // Another computer reads its agents' files first, or opens the one that goes on.
-            "ship", "pr", "bases", "conversations", "resume" -> 80_000L
+            // Another computer reads its agents' files first, or opens the one that goes on; a task in a conversation is
+            // made once its computer found that conversation among them.
+            "ship", "pr", "bases", "conversations", "resume", "tasks" -> 80_000L
+            // GitHub's own answers through the computer, as long as a window waits for them (0.31).
+            "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
+            "write-stop", "replace", "replace-undo", "pr-choices", "commits", "upload-part", "find", "issues" -> 80_000L
+            // A Git step the window lets run 200 seconds (a merge, a rebase, a switch of a large tree, the hooks); its preview
+            // takes less.
+            "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches", "refused" -> 205_000L
             "create", "delete", "push", "commit" -> 155_000L
             else -> 20_000L
         }
@@ -470,6 +477,8 @@ class Request private constructor(
         fun inbox(parent: Int) = command(40, 11, parent)
         fun collected(receipt: String) = command(40, 12) { string(receipt) }
         fun models(agent: String) = command(41) { string(agent) }
+        /** The Core's Moonship version as text, "0.30.1" (0.29 on). */
+        fun coreVersion() = command(69)
         /** The computer's profiles anew (0.25), answered with the same JSON its list has; [words] as `moonship profiles`
          * takes them, none to only read them. */
         fun profiles(words: List<String> = emptyList()) = command(62) {

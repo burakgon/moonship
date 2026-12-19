@@ -521,6 +521,9 @@ mod removed;
 #[path = "projects/ship.rs"]
 mod ship;
 
+#[path = "projects/pull_writes.rs"]
+mod pull_writes;
+
 #[path = "projects/workspaces.rs"]
 mod workspaces;
 

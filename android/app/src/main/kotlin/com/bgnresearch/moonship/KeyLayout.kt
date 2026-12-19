@@ -16,13 +16,15 @@ internal class BarKey private constructor(
     val tool: KeyTool? = null,
 ) {
     val repeats get() = code in 1..14 && code != TerminalKey.ENTER
-    val switch get() = modifier != 0 && text.isEmpty()
+    val switch get() = modifier != 0 && text.isEmpty() && code == TerminalKey.CHAR
 
     companion object {
         val all: List<BarKey> = buildList {
             fun key(code: Int, family: KeyFamily) { add(BarKey("key-$code", family, code = code)) }
             key(TerminalKey.ESCAPE, KeyFamily.Essentials)
             key(TerminalKey.TAB, KeyFamily.Essentials)
+            // ⇧tab (0.31): Claude Code changes its mode with it.
+            add(BarKey("key-backtab", KeyFamily.Essentials, code = TerminalKey.TAB, modifier = TerminalKey.SHIFT))
             for (bit in listOf(TerminalKey.CTRL, TerminalKey.ALT, TerminalKey.SHIFT, TerminalKey.SUPER)) {
                 add(BarKey("mod-$bit", KeyFamily.Essentials, modifier = bit))
             }
@@ -97,10 +99,10 @@ internal data class KeyLayout(
         val rhs = check(right)
         val fallback = lhs.isEmpty() || rhs.isEmpty()
         // The old default row, saved with the bar's other settings, was nobody's arrangement: the arrows leave it.
-        val untouched = lhs == before && rhs == secondary
+        val untouched = (lhs == before || lhs == before030) && (rhs == secondary || rhs == secondary030)
         return copy(
             left = if (fallback || untouched) primary else lhs,
-            right = if (fallback) secondary else rhs,
+            right = if (fallback || untouched) secondary else rhs,
             // Repeat speeds, symbols and a manual keyboard left in 0.17: saved values give way to the defaults.
             delay = 330, horizontal = 70, vertical = 70, symbols = false, manual = false,
         )
@@ -110,16 +112,20 @@ internal data class KeyLayout(
         symbols, manual).joinToString(":")
 
     companion object {
-        // esc, tab, ctrl and return first. The arrows have a key of their own beside the row, always in sight
-        // (DirectionKey); one that is wanted in the row can be added.
-        private val primary = listOf("key-1", "key-3", "mod-4", "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14")
+        // 0.31, as drawn: esc, tab, ⇧tab, ctrl and ^C in the row; the keyboard has its own Return. The arrows have a key of
+        // their own beside the row, always in sight (DirectionKey); the rest is behind More, one press away.
+        private val primary = listOf("key-1", "key-3", "key-backtab", "mod-4", "ctrl-C")
+        /** The row of 0.30, kept by nobody's choice: it becomes the new one, and what it had goes behind More. */
+        private val before030 = listOf("key-1", "key-3", "mod-4", "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14")
         /** The row before the direction key: kept by nobody's choice, so it becomes the new one. */
         private val before = listOf(
             "key-1", "key-3", "mod-4", "key-9", "key-10", "key-7", "key-8",
             "key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14",
         )
-        private val secondary = listOf("ctrl-C", "ctrl-D", "ctrl-Z", "ctrl-L") +
+        private val secondary = listOf("key-2", "key-4", "mod-2", "mod-1", "key-13", "key-14", "ctrl-D", "ctrl-Z", "ctrl-L") +
             "/-|~:_$`\\&*!={}".map { "char-${it.code}" }
+
+        private val secondary030 = listOf("ctrl-C", "ctrl-D", "ctrl-Z", "ctrl-L") + "/-|~:_$`\\&*!={}".map { "char-${it.code}" }
 
         fun decode(encoded: String?): KeyLayout {
             val items = encoded?.takeIf { it.length <= 4096 }?.split(':', limit = 8)

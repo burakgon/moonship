@@ -6,11 +6,14 @@ mod checkout;
 mod creation;
 mod deletion;
 pub(crate) mod finding;
+pub(crate) mod pattern;
+mod replacing;
 mod github;
 pub(crate) mod issues;
 mod github_issues;
 mod github_pull;
 mod pull_list;
+mod pull_more;
 pub(crate) mod host;
 mod names;
 mod pulls;
@@ -33,7 +36,7 @@ use crate::wire::{self, Reply, Request};
 pub(crate) use catalog::{Catalog, Snapshot};
 pub(crate) use creation::{First, creation_slot, first_after, open_created};
 pub(crate) use deletion::Facts;
-pub(crate) use shipping::{CHANGED, TEXT, UNSURE};
+pub(crate) use shipping::{CHANGED, TEXT, UNPUSHED, UNSURE};
 pub(crate) use names::first_line;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -261,7 +264,7 @@ fn typed(args: &[&str]) -> Result<(), String> {
     }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text, ..] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
@@ -359,7 +362,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if args.first() == Some(&"pull-shown") {
         granted_here(&stream, remote, "setup-access")?;
     }
-    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command) || shipping_verb(command)) {
+    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr" | "pr-choices") || pulls::ours(command) || shipping_verb(command)) {
         if !remote {
             return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
         }
@@ -463,6 +466,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
+    if !remote && let ["commits", id] = args {
+        return creation::commits(stream, id);
+    }
     if !remote && let ["conversations", "--with", words @ ..] = args {
         return resuming::with_words(stream, words);
     }
@@ -481,6 +487,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     }
     if !remote && let ["find", id, query @ ..] = args {
         return finding::find(stream, id, query);
+    }
+    if !remote && let ["replace", id, rest @ ..] = args {
+        return replacing::replace(stream, id, rest);
+    }
+    if !remote && let ["replace-undo", id, token] = args {
+        return replacing::undo(stream, id, token);
     }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
@@ -696,7 +708,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "commits" | "delete" | "push" | "commit" | "pr" | "pr-choices", _] | ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
         || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _])
         || matches!(args, ["settings" | "about" | "cleanup" | "locate", _] | ["clones" | "repositories"] | ["value", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
@@ -709,9 +721,11 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         // Git can merge, rebase or switch a large tree, and run hooks.
         (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
-        (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
+        (true, ["pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pull-shown" | "pulls" | "write-stop", ..]) => 75,
+        // Replace writes up to some hundred files there (0.31).
+        (true, ["replace" | "replace-undo", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
+        (true, ["ship" | "pr" | "pr-choices" | "bases" | "commits" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };

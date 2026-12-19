@@ -1325,14 +1325,6 @@ impl Shipping {
         Told { looks: work.map_or(0, |work| work.looks), branch: own.zip(state).map(|(own, state)| (own.key, state.since(own))) }
     }
 
-    /// The diff of all of the branch of the workspace in front, and what
-    /// it is called: the Files of its pull request.
-    pub fn branch(&self) -> Option<(Shown, String)> {
-        let state = self.work()?.state.as_ref()?;
-        let own = state.commits.as_ref()?;
-        Some((Shown::Branch(own.key), state.since(own)))
-    }
-
     /// The workspace in front while a message is written for it: its
     /// computer and id, and the files the message is to tell of, none for
     /// what is staged.

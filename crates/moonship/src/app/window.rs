@@ -57,6 +57,7 @@ mod parity;
 mod takeback;
 mod shortcut_card;
 mod project_finding;
+mod notes_menu;
 mod carry_on;
 mod tidying;
 mod welcome;
@@ -64,6 +65,7 @@ mod voice;
 mod browser_more;
 mod sent_notes;
 mod forward;
+mod phones;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -536,6 +538,7 @@ fn open(
         issues_page: None,
         pulls: Default::default(),
         pulls_page: None,
+        pulls_begun: None,
         projects_page: None,
         usage_popover: None,
         desk: Default::default(),
@@ -1202,6 +1205,9 @@ struct Viewer {
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
     pulls_page: Option<super::pulls_page::PullsPage>,
+    /// A workspace being started on a pull request's branch: what comes of
+    /// it, and what was asked (0.31).
+    pulls_begun: Option<(std::sync::mpsc::Receiver<Result<u32, String>>, super::pulls_page::Begin)>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
@@ -1724,9 +1730,9 @@ impl Viewer {
                 let notes = notes.then(|| changes.origin());
                 // The notes on lines of the project's files go with the
                 // diff's, in one message.
-                let files = notes.as_ref().and_then(|_| changes.files_place()).and_then(crate::app::files::notes::InMessage::waiting);
+                let files = notes.as_ref().and_then(|_| changes.files_place()).and_then(crate::app::line_notes::InMessage::waiting);
                 let text = match &files {
-                    Some(message) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &message.notes),
+                    Some(message) => crate::app::line_notes::bundle_with(changes.has_notes().then_some(text), &message.notes),
                     None => Ok(text),
                 };
                 match text {
@@ -1740,6 +1746,10 @@ impl Viewer {
             Outcome::Stage(staging) => self.stage_change(view, staging),
             Outcome::Show(shown, name) => self.open_change_source(view, shown, &name),
             Outcome::Merge(step) => self.merge_step(view, step),
+            Outcome::Notes(press) => {
+                let place = changes.notes_store();
+                self.notes_press(view, id, place, press);
+            }
             // Only a pull request's Files tab has these.
             Outcome::Viewed { .. } | Outcome::Comment(_) => {}
         }
@@ -3660,6 +3670,8 @@ impl Viewer {
         self.tend_settings_pages(view);
         // The bar shows the account of the session in front (0.31).
         self.tend_front_account();
+        // A pull request's diff, laid out while the window may still change.
+        let pull_files = self.draw_pull_files(view);
         // The card under a chat's name goes once another surface takes the
         // front: a page, a card, Settings, a file or a review (0.31).
         if self.has_dialog() {
@@ -3856,7 +3868,7 @@ impl Viewer {
         self.draw_issues_page(view, &mut over);
         self.draw_pulls_page(view, &mut over);
         self.draw_actions_page(view, &mut over);
-        self.draw_pull_page(view, &mut over);
+        self.draw_pull_page(view, &mut over, pull_files);
         self.draw_agent_picker_over_page(view, &mut over);
         self.draw_browser_more(view, &mut over);
         self.draw_projects_page(view, &mut over);

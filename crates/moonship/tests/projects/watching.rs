@@ -137,7 +137,7 @@ esac
         assert!(std::time::Instant::now() < end, "the watcher asked GitHub for: {:?}", calls());
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert_eq!(std::fs::read_to_string(host.0.join("off")).unwrap().trim(), r#"{"version":1,"watch":false}"#);
+    assert_eq!(std::fs::read_to_string(host.0.join("off")).unwrap().trim(), r#"{"version":1,"watch":false,"tell":"off","own":true}"#);
     let after = std::fs::read_to_string(&note).unwrap();
     // Nothing was told, and nothing was tried: a try where no chat is
     // would be noted as untold and missed.

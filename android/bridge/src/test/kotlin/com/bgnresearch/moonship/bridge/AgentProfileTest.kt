@@ -19,11 +19,13 @@ class AgentProfileTest {
         val list = read(""","profiles":[
             {"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"/opt/claude","home":"","arguments":"","environment":[],"model":"","effort":""},
             {"id":"claude@work","agent":"claude","title":"Claude Code · Work","name":"Work","program":"","home":"/h/work",
-             "arguments":"--chrome","environment":["A=b"],"model":"opus","effort":"high","later":{"kept":[1,2]}},
+             "arguments":"--chrome","environment":["ANTHROPIC_BASE_URL"],"model":"opus","effort":"high","later":{"kept":[1,2]}},
             {"id":"agy@work","agent":"agy","title":"Antigravity · Work","name":"Work","model":"gemini-3","effort":"low"}
         ],"profileProblems":[{"line":3,"why":"x"}]""").profiles!!
         assertEquals(listOf("claude", "claude@work", "agy@work"), list.map { it.id })
-        assertEquals(AgentProfile("claude@work", "claude", "Claude Code · Work", "Work", "--chrome", "opus", "high"), list[1])
+        // Its home as written, and its variables by their names alone, as the computer tells them.
+        assertEquals(AgentProfile("claude@work", "claude", "Claude Code · Work", "Work", "--chrome", "opus", "high", ownHome = "/h/work",
+            variables = listOf("ANTHROPIC_BASE_URL")), list[1])
         assertEquals("work", list[1].slug)
         assertEquals("", list[0].slug)
         assertEquals(AgentProgram.Antigravity, list[2].program)

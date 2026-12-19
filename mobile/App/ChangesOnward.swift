@@ -8,9 +8,12 @@ import SwiftUI
 /// was built from; "changed while you were asked" shows the fresh state.
 enum OnwardStep: Hashable {
     case pull, update, `continue`, abort, discard, fetch, restore, replace
+    /// "Rebase onto main…" (0.31): the update, by rebasing.
+    case rebase
 
     var words: String {
         switch self {
+        case .rebase: "update"
         case .replace: "push"
         case .pull: "pull"
         case .update: "update"
