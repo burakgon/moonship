@@ -631,7 +631,7 @@ pub fn icon_for(title: &str) -> Option<Icon> {
         "Show as Chat" => Icon::Chat,
         "Find…" => Icon::Search,
         "Keep as Its Own Tab" | "Move to Its Own Tab" | "Open" => Icon::External,
-        "Move Beside Terminal" => Icon::PaneRight,
+        "Move Beside Terminal" | "Open to the Side" => Icon::PaneRight,
         "Open Diff" | "Open File" => Icon::File,
         "Try Again…" | "Refresh" => Icon::Refresh,
         "Connect" | "Disconnect" | "Computers…" | "Show" => Icon::Computers,
