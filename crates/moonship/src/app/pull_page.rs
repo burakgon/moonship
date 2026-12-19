@@ -1390,7 +1390,9 @@ impl PullPage {
         let (left, right) = (sheet.x + px(PAD), sheet.x + sheet.width - px(PAD));
         // The comments the agent is not told of by itself, with Hand to
         // the Agent, have a line of the head's own.
-        let head = Rect { height: px(HEAD) + if self.untold_words().is_some() { px(42.) } else { 0 }, ..sheet };
+        // Without a pull request the head is its title row alone.
+        let high = if self.page.is_none() { px(HEAD - 24.) } else { px(HEAD) + if self.untold_words().is_some() { px(42.) } else { 0 } };
+        let head = Rect { height: high, ..sheet };
         let strip = Rect { y: head.y + head.height, height: px(STRIP), ..sheet };
         let tabs = Rect { y: strip.y + strip.height, height: px(TABS), ..sheet };
         let body_top = tabs.y + tabs.height;
@@ -1509,7 +1511,8 @@ impl PullPage {
         d.icon(tile, if state == "closed" { Icon::Close } else { Icon::PullRequest }, 15., ink);
         let x = tile.x + tile.width + d.px(12.);
         let number = if self.number == 0 { String::new() } else { format!("#{}", self.number) };
-        let title = self.page.as_ref().map_or_else(String::new, |page| visible(&page.title));
+        // Where there is no pull request, the page says what it is.
+        let title = self.page.as_ref().map_or_else(|| "Pull Request".to_owned(), |page| visible(&page.title));
         let number_w = d.wide(Style::Dialog, &number);
         let title_room = (end - x - number_w - d.px(10.)).max(0);
         let title_w = d.wide(Style::Dialog, &title).min(title_room);
@@ -1628,13 +1631,21 @@ impl PullPage {
         for (spot, r, words, look, more) in &placed {
             let busy = self.acting.contains(spot);
             let main = Rect { width: r.width - more, ..*r };
-            d.button(*spot, main, if busy { "Working…" } else { words }, *look, !self.busy(*spot));
+            let words = if busy { "Working…" } else { words };
             if *more > 0 {
+                // The button and its chevron as one control.
                 let chevron = Rect { x: main.x + main.width, width: *more, ..*r };
-                d.button(Spot::Methods, chevron, "", *look, !self.busy(Spot::Merge));
-                d.icon(chevron, Icon::Down, 11., if *look == Look::Primary { [0xff; 3] } else { c.label });
-                d.fill(Rect { x: chevron.x, y: chevron.y + d.px(7.), width: d.px(1.).max(1), height: chevron.height - d.px(14.) }, 0., tint(if *look == Look::Primary { [0xff; 3] } else { c.secondary }, 0x60));
+                let usable = !self.busy(*spot);
+                let state = super::look::State::hover(usable && (d.lit(*spot) || d.lit(Spot::Methods))).off(!usable);
+                super::look::split(&mut Paint { marks: &mut d.marks, scale: d.scale }, *r, *more, words, kind_of(*look), state, d.theme);
+                if usable {
+                    d.hit(*spot, main);
+                    d.hit(Spot::Methods, chevron);
+                }
+                let _ = writeln!(d.words, "pr merge {main} {words}{}", if usable { "" } else { " off" });
                 let _ = writeln!(d.words, "pr methods {chevron} {}", self.method.map_or("", Method::word));
+            } else {
+                d.button(*spot, main, words, *look, !self.busy(*spot));
             }
         }
         let tile = Rect { x: left, y: strip.y + (strip.height - d.px(28.)) / 2, width: d.px(28.), height: d.px(28.) };
@@ -1659,9 +1670,12 @@ impl PullPage {
         let c = d.theme.chrome;
         let open = page.open_threads().count() + page.comments.len();
         let count = |n: usize| if n == 0 { String::new() } else { n.to_string() };
+        // Where checks failed, the Checks tab counts those, in red, as
+        // the sentence above says them; else it counts all, in grey.
+        let failed = page.checks.iter().filter(|check| check.failed()).count();
         let mut x = left - d.px(10.);
         for (spot, title, n) in [
-            (Spot::Tab(Tab::Checks), "Checks", count(page.checks.len())),
+            (Spot::Tab(Tab::Checks), "Checks", count(if failed > 0 { failed } else { page.checks.len() })),
             (Spot::Tab(Tab::Conversation), "Conversation", count(open)),
             (Spot::Files, "Files", count(page.files as usize)),
         ] {
@@ -1678,8 +1692,8 @@ impl PullPage {
             if !n.is_empty() {
                 let nw = d.wide(Style::Count, &n);
                 let pill = Rect { x: tx + tw + d.px(6.), y: r.y + (r.height - d.px(16.)) / 2, width: nw + d.px(10.), height: d.px(16.) };
-                // Red only for what failed: of Checks, the failing ones.
-                let failing = spot == Spot::Tab(Tab::Checks) && page.checks_state() == "failing";
+                // Red only for what failed.
+                let failing = spot == Spot::Tab(Tab::Checks) && failed > 0;
                 d.fill(pill, 8., if failing { tint(d.theme.danger(), 0x2a) } else { d.theme.over() });
                 d.text(pill, &n, Style::Count, Align::Center, if failing { d.theme.danger() } else { c.secondary });
             }
@@ -2347,13 +2361,7 @@ impl Draw<'_> {
     fn button(&mut self, spot: Spot, r: Rect, words: &str, look: Look, usable: bool) {
         // The window's button.
         let lit = usable && self.lit(spot);
-        let kind = match look {
-            Look::Plain => super::look::Kind::Plain,
-            Look::Primary => super::look::Kind::Primary,
-            Look::Danger => super::look::Kind::Danger,
-            Look::Quiet => super::look::Kind::Quiet,
-        };
-        super::look::button(&mut Paint { marks: &mut self.marks, scale: self.scale }, r, words, None, kind, super::look::State::hover(lit).off(!usable), self.theme);
+        super::look::button(&mut Paint { marks: &mut self.marks, scale: self.scale }, r, words, None, kind_of(look), super::look::State::hover(lit).off(!usable), self.theme);
         if usable {
             self.hit(spot, r);
         }
@@ -2380,6 +2388,16 @@ impl Draw<'_> {
             _ => "button",
         };
         let _ = writeln!(self.words, "pr {name} {r} {words}{}", if usable { "" } else { " off" });
+    }
+}
+
+/// The window's kind of button for a look of the page's.
+fn kind_of(look: Look) -> super::look::Kind {
+    match look {
+        Look::Plain => super::look::Kind::Plain,
+        Look::Primary => super::look::Kind::Primary,
+        Look::Danger => super::look::Kind::Danger,
+        Look::Quiet => super::look::Kind::Quiet,
     }
 }
 

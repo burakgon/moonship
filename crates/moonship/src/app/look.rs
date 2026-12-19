@@ -167,6 +167,30 @@ fn ink_of(ink: Rgb, state: State, theme: &Theme) -> Rgb {
     std::array::from_fn(|i| ((u16::from(ink[i]) * 4 + u16::from(under[i]) * 6) / 10) as u8)
 }
 
+/// The ink and style of a button's words.
+fn words_ink(ink: Rgb, kind: Kind, state: State, theme: &Theme) -> (Rgb, Style) {
+    if kind == Kind::Primary { (ink, Style::Heading) } else { (ink_of(ink, state, theme), Style::Quiet) }
+}
+
+/// A button whose end, `more` wide, holds a chevron that offers others
+/// of its kind, as one control: one face and edge, its words before a
+/// short rule and the chevron after it.
+pub fn split(p: &mut Paint<'_, '_>, r: Rect, more: i32, words: &str, kind: Kind, state: State, theme: &Theme) {
+    button(p, r, "", None, kind, state, theme);
+    let c = &theme.chrome;
+    let ink = match kind {
+        Kind::Primary => theme.plane(0),
+        Kind::Danger => theme.danger(),
+        Kind::Plain | Kind::Quiet => c.label,
+    };
+    let (ink, style) = words_ink(ink, kind, state, theme);
+    let main = Rect { width: r.width - more, ..r };
+    let chevron = Rect { x: main.x + main.width, width: more, ..r };
+    p.text(main, words, style, Align::Center, ink);
+    p.fill(Rect { x: chevron.x, y: chevron.y + p.px(8.), width: p.px(1.).max(1), height: chevron.height - p.px(16.) }, 0., tint(ink, 0x50));
+    p.sized(chevron, Icon::Down, 11., ink);
+}
+
 /// A control's face and edge: the second plane, lit under the pointer
 /// and more when pressed; the ink's edge and ring while the keys are on it.
 fn face(p: &mut Paint<'_, '_>, r: Rect, radius: f64, ground: Rgb, state: State, theme: &Theme) {
@@ -234,8 +258,7 @@ pub fn button(p: &mut Paint<'_, '_>, r: Rect, words: &str, icon: Option<Icon>, k
             }
         }
     }
-    let ink = if kind == Kind::Primary { ink } else { ink_of(ink, state, theme) };
-    let style = if kind == Kind::Primary { Style::Heading } else { Style::Quiet };
+    let (ink, style) = words_ink(ink, kind, state, theme);
     match icon {
         Some(icon) => {
             let words_wide = (style.wide(words) * p.scale).ceil() as i32;
