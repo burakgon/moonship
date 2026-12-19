@@ -1349,7 +1349,8 @@ impl Talk {
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside {
+        // The chat's own "continue" at its plan's reset is no person's.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() {
             self.held = None;
             if self.running.is_none() && waiting && !self.holds(driver) {
                 item.set("state", "waiting");
