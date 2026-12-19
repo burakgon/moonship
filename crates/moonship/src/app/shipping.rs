@@ -51,6 +51,9 @@ pub struct Front {
     /// with, and what happens on the default branch.
     pub prefix: String,
     pub on_default: choices::OnDefault,
+    /// Of a temp project in a folder inside a repository: the repository's
+    /// name, whose whole working tree Changes reads and acts on (0.31).
+    pub whole: Option<String>,
 }
 
 struct Answer {
@@ -182,6 +185,8 @@ struct Job {
 struct Work {
     connection: Connection,
     id: String,
+    /// Of a temp project inside a repository: the repository's name.
+    whole: Option<String>,
     leaves: bool,
     /// The last answer without GitHub, and the last look there.
     here: Option<State>,
@@ -279,6 +284,7 @@ impl Work {
         Self {
             connection: front.connection.clone(),
             id: front.id.clone(),
+            whole: front.whole.clone(),
             leaves: front.leaves,
             here: None,
             seen: None,
@@ -1642,7 +1648,17 @@ impl Shipping {
         };
         // The files as they are now are what the yes discards, and what the
         // question says: one written to after the question opened stops it.
-        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "discard", asking, onward::discarding));
+        // In a temp project inside a repository, whose changes they are.
+        let whole = work.whole.clone();
+        let discarding = move |asking: Asking, body: &str| {
+            onward::discarding(asking, body).map(|mut asking| {
+                if let Some(name) = &whole {
+                    asking.lines.push((false, format!("They are changes in {name}'s repository, also those made outside this folder, by you or its agents.")));
+                }
+                asking
+            })
+        };
+        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "discard", asking, discarding));
         Outcome::Stay
     }
 

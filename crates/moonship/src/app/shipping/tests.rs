@@ -53,6 +53,7 @@ fn work(here: State, there: Option<State>) -> Work {
         active: true,
         prefix: "ms/".into(),
         on_default: super::choices::OnDefault::Branch,
+        whole: None,
     };
     let mut work = Work::new(&front);
     work.take(Look::Here, Ok(Answer { state: here, older: false }));
