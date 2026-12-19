@@ -352,6 +352,8 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     std::thread::sleep(Duration::from_millis(300));
     assert!(!log(&ms).contains("meanwhile"), "{}", log(&ms));
     assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
+    // Back, it waits as any message does while Codex works, then goes.
+    assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
     assert!(turn(&mut client, "done").contains("You said: meanwhile"));
     // Back while it works, in the same conversation: it goes on.
     send(&mut client, "slow again");
