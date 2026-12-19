@@ -319,12 +319,12 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         }.into());
     }
     let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _])
-        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _]);
+        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         // Git can merge, rebase or switch a large tree, and run hooks.
-        (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve", _, _, ..]) => 200,
+        (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,

@@ -7,7 +7,7 @@
 use super::state::{Operation, Paused, State};
 use super::{Done, UPDATE, made};
 use crate::app::{connection::Connection, projects::{array, read, request, text}, text_field::visible};
-use crate::{projects, review::ship::REFUSED};
+use crate::{projects, review::ship::{REFUSED, SLOW}};
 
 /// A key from a preview's answer.
 fn key(body: &str) -> Result<String, String> {
@@ -159,20 +159,25 @@ pub fn switch(connection: &Connection, id: &str, to: &str, new: bool, keep: bool
     }
 }
 
-/// Looks at the branch's remote. A computer that cannot is not asked again
-/// while the window is open; one that could not reach it is asked later.
-pub fn fetch(connection: &Connection, id: &str) -> Fetched {
-    match request(connection, &["fetch", id]) {
+/// Looks at the branch's remote, for so many seconds. A computer that
+/// cannot is not asked again while the window is open.
+pub fn fetch(connection: &Connection, id: &str, seconds: u64) -> Fetched {
+    let limit = seconds.to_string();
+    match request(connection, &["fetch", id, &limit]) {
         Ok(_) => Fetched::Looked,
         Err(reason) if reason == projects::UNKNOWN => Fetched::Never,
-        Err(_) => Fetched::Later,
+        Err(reason) if reason == SLOW => Fetched::Slow,
+        Err(_) => Fetched::Refused,
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fetched {
     Looked,
-    Later,
+    /// It took longer than it was given: the next look is given more.
+    Slow,
+    /// The remote did not answer without a password or a prompt.
+    Refused,
     Never,
 }
 

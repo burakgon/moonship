@@ -11,6 +11,9 @@ const PUBLISHED: &str = "This branch is on its remote already. Update by merging
 const TOUCHING: &str = "Commit or discard the changed files that the incoming commits change too, then try again.";
 const FAILED: &str = "Git did not bring the commits in. Look at the folder in Terminal.";
 const UNREACHABLE: &str = "The remote did not answer without a password or a prompt.";
+/// A look at the remote that took longer than it was given: the next one is
+/// given more.
+pub(crate) const SLOW: &str = "The remote took longer to answer than it was given.";
 
 /// Where commits come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,8 +199,9 @@ pub(crate) fn bring(preview: Bring, rebase: bool) -> Result<String> {
 
 /// Asks the branch's remote what is new, as `git fetch` does, but never
 /// waits for a person: a remote that would ask for a password, a key's
-/// passphrase or a host's fingerprint is given up at once.
-pub(crate) fn fetch(root: &str) -> Result<String> {
+/// passphrase or a host's fingerprint is given up at once. It has `seconds`
+/// to answer, from 30 to 180.
+pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
     let raw = read(root, &["config", "--null", "--show-scope", "--list"])?;
     let config = Config::parse(&raw)?;
     let branch = read(root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
@@ -229,6 +233,9 @@ pub(crate) fn fetch(root: &str) -> Result<String> {
             "-c", "fetch.recurseSubmodules=false",
             "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", &remote,
         ]);
-    update(&mut git, None, 30, UNREACHABLE)?;
-    Ok(format!("Looked at {remote}."))
+    match capture(&mut git, None, Duration::from_secs(seconds.clamp(30, 180)), LIMIT, false, UNREACHABLE) {
+        Ok(_) => Ok(format!("Looked at {remote}.")),
+        Err(reason) if reason == super::super::BUSY => Err(SLOW),
+        Err(_) => Err(UNREACHABLE),
+    }
 }

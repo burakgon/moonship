@@ -125,6 +125,9 @@ struct Undo {
 /// back, and else now and then while the panel is in sight.
 const FETCH_SOON: Duration = Duration::from_secs(60);
 const FETCH_EVERY: Duration = Duration::from_secs(300);
+/// The seconds a look at the remote has first, and at most.
+const FETCH_LIMIT: u64 = 30;
+const FETCH_MOST: u64 = 180;
 
 struct Job {
     what: Option<Doing>,
@@ -178,6 +181,11 @@ struct Work {
     fetch_never: bool,
     /// The person asked for the look at the remote: what came of it is said.
     fetch_asked: bool,
+    /// How long a look may take: more after one that took longer.
+    fetch_limit: u64,
+    /// A look the remote did not answer stops the looks by themselves, until
+    /// one the person asked for goes through.
+    fetch_stopped: bool,
     /// The branches read for a switch, for the window to show.
     branches: Option<Branches>,
 }
@@ -216,6 +224,8 @@ impl Work {
             fetch_soon: true,
             fetch_never: false,
             fetch_asked: false,
+            fetch_limit: FETCH_LIMIT,
+            fetch_stopped: false,
             branches: None,
         }
     }
@@ -321,7 +331,7 @@ impl Work {
         let Some(state) = &self.state else { return false };
         let since = self.fetched.map_or(Duration::MAX, |at| now.duration_since(at));
         let due = self.fetch_soon && since >= FETCH_SOON || since >= FETCH_EVERY;
-        due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && self.fetching.is_none()
+        due && state.onward && state.git && !state.remote.is_empty() && state.paused.is_none() && !self.fetch_never && !self.fetch_stopped && self.fetching.is_none()
     }
 
     /// Whether its remote can be looked at by hand now.
@@ -333,9 +343,9 @@ impl Work {
 
     fn fetch(&mut self, view: View, now: Instant) {
         let (tx, answer) = mpsc::channel();
-        let (connection, id, waker) = (self.connection.clone(), self.id.clone(), view.waker());
+        let (connection, id, waker, limit) = (self.connection.clone(), self.id.clone(), view.waker(), self.fetch_limit);
         let looking = std::thread::Builder::new().name("shipping".into()).spawn(move || {
-            if tx.send(onward::fetch(&connection, &id)).is_ok() {
+            if tx.send(onward::fetch(&connection, &id, limit)).is_ok() {
                 waker.wake();
             }
         });
@@ -449,22 +459,33 @@ impl Work {
                 Err(mpsc::TryRecvError::Empty) => {}
                 answer => {
                     self.fetching = None;
-                    match answer {
+                    let asked = std::mem::take(&mut self.fetch_asked);
+                    let remote = self.state.as_ref().map(|state| visible(&state.remote)).unwrap_or_default();
+                    let words = match answer {
                         // What it saw is read as soon as nothing else is done.
                         Ok(Fetched::Looked) => {
-                            self.fetch_never = false;
+                            (self.fetch_never, self.fetch_stopped) = (false, false);
                             self.clock.again(Look::Here);
+                            asked.then(|| format!("Fetched from {remote}."))
                         }
-                        Ok(Fetched::Never) => self.fetch_never = true,
-                        _ => {}
-                    }
-                    if std::mem::take(&mut self.fetch_asked) {
-                        let remote = self.state.as_ref().map(|state| visible(&state.remote)).unwrap_or_default();
-                        let words = match answer {
-                            Ok(Fetched::Looked) => format!("Fetched from {remote}."),
-                            Ok(Fetched::Never) => format!("{remote} asks for a password or a key. Fetch it in Terminal once."),
-                            _ => format!("{remote} could not be reached."),
-                        };
+                        Ok(Fetched::Never) => {
+                            self.fetch_never = true;
+                            asked.then(|| UPDATE.to_owned())
+                        }
+                        // A large first look is given twice the time the
+                        // next time, rather than the same again.
+                        Ok(Fetched::Slow) => {
+                            self.fetch_limit = (self.fetch_limit * 2).min(FETCH_MOST);
+                            asked.then(|| format!("{remote} took longer to answer than it was given. The next look waits longer."))
+                        }
+                        // A key that wants a touch or an approval is not
+                        // asked for again and again: the panel says so once.
+                        Ok(Fetched::Refused) | Err(_) => {
+                            let first = !std::mem::replace(&mut self.fetch_stopped, true);
+                            (asked || first).then(|| format!("{remote} did not answer without a password or a prompt. Moonship stops looking at it by itself until Fetch from {remote} goes through."))
+                        }
+                    };
+                    if let Some(words) = words {
                         self.notice = Some((words, None));
                         came = true;
                     }

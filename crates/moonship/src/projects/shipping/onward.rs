@@ -26,7 +26,10 @@ fn way(action: &str) -> ship::Way {
 
 pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, rest: &[&str]) -> Result<String, String> {
     match (action, rest) {
-        ("fetch", []) => Ok(message(ship::fetch(folder)?)),
+        ("fetch", []) => Ok(message(ship::fetch(folder, 30)?)),
+        // Since 0.29: how long the remote has to answer, which grows after
+        // a look that took longer.
+        ("fetch", [seconds]) => Ok(message(ship::fetch(folder, seconds.parse().unwrap_or(30))?)),
         ("pull" | "update", []) => {
             let p = ship::bring_preview(folder, way(action))?;
             let how = if p.outgoing == 0 { "fast-forward" } else if p.rebases { "rebase" } else { "merge" };
