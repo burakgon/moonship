@@ -39,6 +39,21 @@ pub struct Told {
 /// the Core read of the Terminal is read anew no sooner.
 pub const BEHIND: Duration = Duration::from_secs(1);
 
+/// How long words wait for the agent to be in front again at most, with
+/// somebody there to see them go.
+pub const HELD_MOST: Duration = Duration::from_secs(10 * 60);
+
+/// Why words that waited for the agent to be in front were not sent: it did
+/// not come back within [`HELD_MOST`], or nobody had the chat open for a
+/// minute meanwhile. Either way they are not typed by themselves later.
+pub fn not_sent(agent: &str, alone: bool) -> String {
+    if alone {
+        "It was not sent: nobody had this chat open for a minute while it waited.".into()
+    } else {
+        format!("It was not sent: {agent} was not in front again within ten minutes.")
+    }
+}
+
 /// Why a write into the Terminal did not happen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {

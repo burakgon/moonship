@@ -122,8 +122,9 @@ ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads
 message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
 its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
 refused, not typed. Neither a message nor a `shell` line is typed while Pi is stopped (Ctrl-Z) or another
-program has the Terminal in front: a message stays `sending` with its `why`, a line gets a note that it waits, and
-each goes once Pi is in front again.
+program has the Terminal in front: a message stays `sending` with its `why` and goes once Pi is in front again,
+within the bounds Claude Code's has. A `shell` line runs within five seconds of its asking or never: a note says
+"… did not run: Pi was not in front."
 
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
 and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
@@ -281,7 +282,9 @@ has no `turn`; a message sent into a running turn has it.
             else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
             or another program has the Terminal in front, nothing is typed there: the message stays `sending`
             with `why` "Claude Code in Terminal 2 is stopped or behind another program. It is typed once Claude
-            Code is in front again." and goes then by itself. An answer or a Stop given then is refused with
+            Code is in front again." and goes then by itself, only while somebody can see it go: a minute after
+            the last client left, or after ten minutes, it is `failed` ("It was not sent: …") with its words
+            kept, as any message that was not sent. An answer or a Stop given then is refused with
             "… is stopped or behind another program: bring it to the front and try again." The Core does that check as it writes
             (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
             chat then looks itself whether the agent's own process is stopped in its terminal, and else types
