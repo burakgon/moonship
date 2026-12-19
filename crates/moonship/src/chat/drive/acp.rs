@@ -57,6 +57,10 @@ pub struct Acp {
     asked_questions: HashMap<String, Vec<(String, Vec<String>)>>,
     models: J,
     modes: J,
+    /// The mode the agent itself said it is in, and the change asked of it
+    /// that it has not answered yet.
+    said_mode: Option<String>,
+    mode_asked: Option<(u64, String)>,
     /// Its options as ACP's newer `configOptions` tell them.
     config: Vec<J>,
     commands: Vec<J>,
@@ -107,6 +111,8 @@ impl Acp {
             asked_questions: HashMap::new(),
             models: J::Null,
             modes: J::Null,
+            said_mode: None,
+            mode_asked: None,
             config: Vec::new(),
             commands: Vec::new(),
             resume: None,
@@ -292,8 +298,17 @@ impl Acp {
             let value = self.mode.clone().or_else(|| self.modes.str("currentModeId").map(str::to_owned)).unwrap_or_default();
             let choices: Vec<J> = modes.iter().map(choice).collect();
             let shown = choices.iter().find(|c| c.str("id") == Some(value.as_str())).and_then(|c| c.str("name")).unwrap_or(value.as_str()).to_owned();
-            options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
-        } else if let Some(mode) = self.config_option("mode", "mode", "Mode", self.mode.as_ref()) {
+            let mut option = J::obj().with("id", "mode").with("name", "Mode").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices));
+            // What the agent itself said, for one that must know it is so.
+            if let Some(said) = &self.said_mode {
+                option.set("said", said.as_str());
+            }
+            options.push(option);
+        } else if let Some(mut mode) = self.config_option("mode", "mode", "Mode", self.mode.as_ref()) {
+            // Its options as it last told them are its own word.
+            if let Some(said) = self.config_of("mode").and_then(|o| o.str("currentValue")) {
+                mode.set("said", said);
+            }
             options.push(mode);
         }
         J::Arr(options)
@@ -340,6 +355,14 @@ impl Acp {
         let what = self.pending.remove(&id).unwrap_or("");
         let result = message.get("result").cloned().unwrap_or_default();
         let error = message.get("error").and_then(|e| e.str("message")).map(str::to_owned);
+        if what == "mode"
+            && let Some((_, mode)) = self.mode_asked.take_if(|(asked, _)| *asked == id)
+        {
+            if error.is_none() {
+                self.said_mode = Some(mode);
+            }
+            self.events.push(Event::State(J::obj().with("options", self.options())));
+        }
         match what {
             "initialize" => {
                 self.booted = None;
@@ -412,6 +435,7 @@ impl Acp {
                 }
                 if let Some(modes) = result.get("modes") {
                     self.modes = modes.clone();
+                    self.said_mode = modes.str("currentModeId").map(str::to_owned);
                 }
                 if let Some(J::Arr(config)) = result.get("configOptions") {
                     self.config.clone_from(config);
@@ -505,7 +529,8 @@ impl Acp {
                 self.call("session/set_model", J::obj().with("sessionId", session).with("modelId", value), "model", true);
             }
             "mode" if !self.modes.arr("availableModes").is_empty() => {
-                self.call("session/set_mode", J::obj().with("sessionId", session).with("modeId", value), "mode", true);
+                let asked = self.call("session/set_mode", J::obj().with("sessionId", session).with("modeId", value), "mode", true);
+                self.mode_asked = Some((asked, value.to_owned()));
             }
             _ => {
                 let category = if id == "effort" { "thought_level" } else { id };
@@ -677,6 +702,7 @@ impl Acp {
             }
             "current_mode_update" => {
                 self.mode = update.str("currentModeId").map(str::to_owned);
+                self.said_mode.clone_from(&self.mode);
                 self.events.push(Event::State(J::obj().with("options", self.options())));
             }
             "config_option_update" => {

@@ -178,7 +178,7 @@ enum Ink {
 
 /// How a button looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look {
+pub(crate) enum Look {
     Plain,
     Primary,
     Quiet,
@@ -1846,11 +1846,12 @@ impl Agents {
                             }
                         }
                     }
-                    // In that form ⌘Return adds; Return goes on to the next
-                    // field, and adds from the last.
+                    // In that form ⌘Return adds (Ctrl+Return on Linux, as
+                    // every other form of the App sends or saves with it);
+                    // Return goes on to the next field, and adds from the last.
                     // The row being typed is kept first, as a press on the
                     // button keeps it; refused, nothing is added.
-                    (0x24 | 0x4c, modifiers::COMMAND) if self.adding.is_some() => {
+                    (0x24 | 0x4c, held) if held == if cfg!(target_os = "linux") { modifiers::CONTROL } else { modifiers::COMMAND } && self.adding.is_some() => {
                         let kept = match field.and_then(Self::env_field) {
                             Some((at, _)) => {
                                 let typed = self.env.get(at).is_some_and(|row| row.held.is_none());
@@ -2741,7 +2742,7 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
 }
 
 /// What dims the window under the Agents page: the mock-up's scrim.
-fn scrim(theme: &Theme) -> [u8; 4] {
+pub(crate) fn scrim(theme: &Theme) -> [u8; 4] {
     match (theme.is_dark(), theme.background == [0, 0, 0]) {
         (true, true) => [0, 0, 0, 0x9e],
         (true, false) => [10, 11, 14, 0x8c],
@@ -2765,7 +2766,7 @@ fn draw_tile(p: &mut Paint<'_, '_>, at: Rect, agent: Option<Agent>, dim: bool, t
 }
 
 /// A button: plain on the tile's ground, the accent's, quiet, or red.
-fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
+pub(crate) fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: bool, focused: bool, theme: &Theme) {
     let c = &theme.chrome;
     if focused {
         card::ring(p, r, 8., theme);
@@ -2784,7 +2785,7 @@ fn draw_button(p: &mut Paint<'_, '_>, r: Rect, words: &str, look: Look, lit: boo
 }
 
 /// The sheet: its shadow, a hairline edge, and its face, `radius` round.
-pub(super) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
+pub(crate) fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
     let px = |points: f64| (points * scale).round() as i32;
     let dark = theme.is_dark();
     let far = if dark { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };

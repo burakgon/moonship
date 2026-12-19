@@ -7,6 +7,8 @@ mod creation;
 mod deletion;
 pub(crate) mod finding;
 mod github;
+pub(crate) mod issues;
+mod github_issues;
 mod github_pull;
 pub(crate) mod host;
 mod names;
@@ -48,7 +50,7 @@ fn shipping_verb(verb: &str) -> bool {
 }
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
-const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
+pub(crate) const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
 pub(crate) const CHECK: &str = "Could not confirm the change. Refresh and check this computer before trying again.";
 const REMOVED: &str =
     "Bots, the Board and GitHub Tasks left Moonship in 0.17. A device that still shows them needs an update.";
@@ -316,7 +318,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     let remote = route == Route::Remote;
     if matches!(
         args,
-        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run", ..]
+        ["with-tasks" | "with-titles" | "folder" | "ship-name" | "ship-access" | "setup-access" | "upload-access" | "open-created" | "creation-slot" | "deletion" | "deleting" | "deleted" | "holding" | "resumed" | "settings-access" | "clone-run" | "tasks-access" | "tasks-take" | "tasks-clock", ..]
     ) {
         return Err(UNKNOWN.into());
     }
@@ -362,6 +364,62 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
                 _ => Err("Use projects upload NAME BYTES, then projects upload-part ID OFFSET BASE64.".into()),
             };
         }
+    }
+    // Scheduled tasks are read and kept by the computer they are on.
+    if let ["tasks", rest @ ..] = args {
+        if !remote {
+            return crate::tasks::serve(stream, rest);
+        }
+        // The other end sees its Bridge as the caller: this one tells who,
+        // for a word that changes something; one it cannot tell of is a
+        // program's.
+        let reads = matches!(rest.first(), Some(&("list" | "show" | "history" | "when")));
+        let mut owned = args.to_vec();
+        if !reads {
+            let person = crate::cli::local_connection(false).ok().flatten().is_some_and(|mut local| access(&mut local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+            if !person && !owned.contains(&"--by-program") {
+                owned.push("--by-program");
+            }
+        }
+        return transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { crate::tasks::OLDER.into() } else { e });
+    }
+    // A project's GitHub issues are asked of the computer it is on.
+    // What goes to GitHub for all to read is a person's to send: a program
+    // in a Terminal drafts an issue for them and does nothing else there.
+    if let ["issues", rest @ ..] = args {
+        let program = rest.contains(&"--by-program");
+        let rest: Vec<&str> = rest.iter().copied().filter(|a| *a != "--by-program").collect();
+        let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label")));
+        // An issue a program reads comes with who wrote each of its words.
+        let viewed = rest.first() == Some(&"view");
+        // A draft is the person's to send or throw away.
+        let discards = rest.first() == Some(&"drop-draft");
+        let public = public || discards;
+        if !remote {
+            // A Core that cannot tell is taken to speak for a program.
+            let mut by = || match crate::tasks::caller(&mut stream, program) {
+                Ok(crate::tasks::Caller::Person) => None,
+                Ok(crate::tasks::Caller::Program(by)) => Some(by),
+                Err(_) => Some("A program in a Terminal".to_owned()),
+            };
+            if (public || viewed) && let Some(by) = by() {
+                if discards {
+                    return Err("A program in a Terminal cannot discard a draft: the person does, on the Issues page of the App.".into());
+                }
+                return if viewed { issues::serve(&rest).map(|text| issues::marked(&text)) } else { issues::by_program(&mut stream, &rest, &by) };
+            }
+            return issues::serve(&rest);
+        }
+        let mut owned = args.to_vec();
+        // The other end sees its Bridge as the caller: this one tells who.
+        let program = program
+            || (public || viewed) && !crate::cli::local_connection(false).ok().flatten().is_some_and(|mut local| access(&mut local, "tasks-access").is_ok_and(|told| told.contains(r#""person":true"#)));
+        if public && program && !owned.contains(&"--by-program") {
+            owned.push("--by-program");
+        }
+        owned.retain(|a| public || *a != "--by-program");
+        let text = transact(&mut stream, route, &owned).map_err(|e| if e == UNKNOWN { ISSUES_OLDER.into() } else { e })?;
+        return Ok(if viewed && program { issues::marked(&text) } else { text });
     }
     if let Some(answer) = asked::answer(&mut stream, route, args) {
         return answer;
@@ -535,6 +593,20 @@ fn setup_root(folder: &str) -> Result<String, String> {
     Ok(checkout::describe(folder).map_or_else(|| folder.trim_end_matches('/').to_owned(), |(root, _)| root))
 }
 
+/// Asks this computer's Core who the caller is, as `setup-access` and the
+/// like tell it.
+/// What an older computer's issues are, as a window shows them.
+pub(crate) const ISSUES_OLDER: &str = "Update Moonship on that computer to see its issues here.";
+
+pub(crate) fn access(stream: &mut UnixStream, what: &str) -> Result<String, String> {
+    exchange(stream, false, &[what])
+}
+
+/// A word of this computer's own Core alone, with what it is about.
+pub(crate) fn access_with(stream: &mut UnixStream, args: &[&str]) -> Result<String, String> {
+    exchange(stream, false, args)
+}
+
 pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, String> {
     exchange(stream, false, &["folder", id])
 }
@@ -598,7 +670,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
         (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find" | "tasks" | "issues", ..]) => 75,
         (true, _) if let Some(seconds) = asked::seconds(args) => seconds,
         _ => 10,
     };

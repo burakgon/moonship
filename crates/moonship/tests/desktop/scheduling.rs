@@ -1,0 +1,123 @@
+//! The Scheduled Tasks and Issues pages on their main roads: a task made
+//! from its form and listed with its next run, and an issue read and a
+//! workspace started from it with its words and picture. A stand-in takes
+//! GitHub's place, a folder the one its pictures come from, and the clock
+//! of the tasks is off: nothing runs.
+use super::*;
+
+/// Orbit, a Git project on GitHub with a Terminal in it, the stand-in `gh`
+/// with its three issues, and the picture one of them shows.
+fn orbit(host: &Client) {
+    let dir = host.0.join("Orbit");
+    std::fs::create_dir_all(&dir).unwrap();
+    for args in [&["init", "-b", "main"][..], &["remote", "add", "origin", "https://github.com/shop-co/shop.git"]] {
+        let result = Command::new("git").args(args).current_dir(&dir).env("HOME", &host.0).env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+    }
+    install_in(host, "gh", include_str!("../projects/issues-gh"));
+    std::fs::create_dir_all(host.0.join("pictures")).unwrap();
+    std::fs::copy(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/desktop/photo.jpg"), host.0.join("pictures/checkout.jpg")).unwrap();
+    let out = host.command(&["open", "--", "cat"]).current_dir(dir).env("PATH", format!("{}:/usr/bin:/bin", host.0.display())).env("MOONSHIP_TASKS_CLOCK", "off").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+}
+
+fn window(host: &Client) -> App {
+    let mut app = App::launch(
+        host.command(&["app", "--control"])
+            .env("PATH", format!("{}:/usr/bin:/bin", host.0.display()))
+            .env("MOONSHIP_TASKS_CLOCK", "off")
+            .env("MOONSHIP_ISSUE_PICTURES", host.0.join("pictures")),
+    );
+    app.ask("resize 1360 850");
+    until(|| app.scene().contains("\npane 1 "));
+    app.ask("focus in");
+    app
+}
+
+#[test]
+fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
+    let host = Client::new();
+    // Claude Code is there to be the task's agent: the form's first.
+    crate::made_up::claude(&host.0);
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 401");
+    see(&mut app, "\ntasks field Name ");
+    // The name has the keys first; the words are pressed into.
+    app.ask("commit Nightly review");
+    see(&mut app, "Nightly review\n");
+    app.click("tasks field Words");
+    app.ask("commit Review the commits since yesterday.");
+    see(&mut app, "Review the commits since yesterday.");
+    // Tab goes on through the form and brings each part into sight.
+    for _ in 0..80 {
+        if app.scene().contains("\ntasks button Make Task ") {
+            break;
+        }
+        app.ask("key down 30 0 09 09 09");
+    }
+    app.click("tasks button Make Task");
+    see(&mut app, "\ntasks row Nightly review ");
+    see(&mut app, "\ntasks fact Next ");
+    let listed = host.ok(&["tasks", "list"]);
+    for said in [r#""name":"Nightly review""#, r#""when":"weekdays 09:00""#, r#""may":"ask""#, r#""words":"Review the commits since yesterday.""#] {
+        assert!(listed.contains(said), "{said} {listed}");
+    }
+    assert_eq!(listed.matches(r#""id":"#).count(), 1, "{listed}");
+    // A new one left for another goes aside, and New Task brings it back.
+    app.ask("command 401");
+    see(&mut app, "\ntasks field Name ");
+    app.ask("commit Weekly notes");
+    see(&mut app, "Weekly notes\n");
+    app.click("tasks row Nightly review");
+    see(&mut app, "What you wrote for the new task is kept: New Task brings it back.");
+    app.ask("command 401");
+    see(&mut app, "What you wrote before is back, as you left it.");
+    assert!(app.scene().contains(" Weekly notes\n"), "{}", app.scene());
+}
+
+#[test]
+fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Open · opened");
+    see(&mut app, "\nissues picture 0 ");
+    app.click("issues button Start a Workspace");
+    see(&mut app, "\nnew-file 0 ");
+    let scene = app.scene();
+    let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
+    assert!(words.contains(" text Issue #41: Checkout button does nothing on Safari⏎⏎On Safari 18 the **Pay** button") && words.ends_with("⏎⏎Closes #41"), "{words}");
+    assert!(scene.contains(" checkout.jpg | "), "{scene}");
+}
+
+#[test]
+fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Half a thought");
+    // The issue's words take the page, and it says the others are kept:
+    // one with no picture, which would want an agent to go to.
+    app.ask("command 402");
+    see(&mut app, "\nissues row #38 ");
+    app.click("issues row #38");
+    see(&mut app, "#38 · Open · opened");
+    app.click("issues button Start a Workspace");
+    see(&mut app, "Your earlier draft is kept");
+    let scene = app.scene();
+    assert!(scene.contains(" text Issue #38: "), "{scene}");
+    // Left, the page has what was written before it again.
+    app.click("workspace local.Orbit");
+    until(|| !app.scene().contains("new-workspace page "));
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    let scene = app.scene();
+    let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
+    assert!(words.ends_with(" text Half a thought"), "{words}");
+}

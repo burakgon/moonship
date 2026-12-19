@@ -31,7 +31,8 @@ use crate::review::files::{self, Act, Answer, Call, FIND_LONGEST, FIND_MOST, Inf
 use desktop::window::{Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers::*};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}, mpsc};
 use std::time::{Duration, Instant};
 
 /// A piece read at once, and how many are kept.
@@ -43,6 +44,8 @@ const LAID: usize = 12;
 const START: LineMark = LineMark { at: 0, line: 0, start: true };
 /// What is said where counting its lines took too long.
 const SLOW: &str = "Only the first 1 MB can be shown: counting its lines took too long. Try again.";
+/// What is said while they are counted again, which Stop ends.
+const RECOUNT: &str = "counting lines again, for up to 30 seconds…";
 /// The most copied at once.
 const COPY_MOST: u64 = 64 << 20;
 /// How often the file is looked at for a change.
@@ -118,7 +121,7 @@ pub(super) struct Big {
     /// never holds more than one of its permits; what stops it, where it is
     /// a scan a newer one replaces.
     out: Option<(u32, Asked)>,
-    stop: Option<Arc<AtomicBool>>,
+    stop: Option<Stop>,
     /// What is wanted next: the pieces in view, nearest first; its lines
     /// counted from a mark; a word looked for, from a byte; a copy.
     wanted: Vec<u64>,
@@ -127,6 +130,8 @@ pub(super) struct Big {
     copy_wanted: bool,
     /// Counting its lines took too long: only its start can be shown.
     slow: bool,
+    /// They are counted again, as Try Again asked: Stop ends it.
+    recount: bool,
     laid: HashMap<usize, Vec<Row>>,
     columns: usize,
     page: f64,
@@ -251,11 +256,54 @@ fn due() -> Instant {
     Instant::now().checked_sub(FIND_AFTER).unwrap_or_else(Instant::now)
 }
 
-fn run(conn: &Connection, call: &Call, project: Key, act: Act) -> files::Result<Answer> {
+/// What stops a call out: a scan of this computer's file, which looks at
+/// it; and the connection a call waits on to another computer, closed, so
+/// that the view waits for nothing it no longer wants there.
+#[derive(Clone, Default)]
+struct Stop {
+    asked: Arc<AtomicBool>,
+    line: Arc<Mutex<Option<UnixStream>>>,
+}
+
+impl Stop {
+    fn now(&self) {
+        self.asked.store(true, Ordering::Relaxed);
+        if let Some(line) = self.line.lock().ok().and_then(|mut line| line.take()) {
+            let _ = line.shutdown(std::net::Shutdown::Both);
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.asked.load(Ordering::Relaxed)
+    }
+}
+
+fn run(conn: &Connection, call: &Call, project: Key, act: Act, stop: &Stop) -> files::Result<Answer> {
     if conn.retired() || conn.stale() {
         return Err(Issue::Offline);
     }
-    files::run(conn.stream(false).map_err(|_| Issue::Offline)?, conn.remote(), call.clone().act(project, act))
+    let stream = conn.stream(false).map_err(|_| Issue::Offline)?;
+    if conn.remote() {
+        if let (Ok(mut line), Ok(other)) = (stop.line.lock(), stream.try_clone()) {
+            *line = Some(other);
+        }
+        if stop.stopped() {
+            return Err(Issue::Busy);
+        }
+    }
+    let answer = files::run(stream, conn.remote(), call.clone().act(project, act));
+    // Stopped, it failed for that: asked again later, if still wanted.
+    if stop.stopped() && answer.is_err() { Err(Issue::Busy) } else { answer }
+}
+
+/// A view that goes waits for nothing it asked: a scan out stops, and a
+/// call to another computer is let go.
+impl Drop for Big {
+    fn drop(&mut self) {
+        if let Some(stop) = &self.stop {
+            stop.now();
+        }
+    }
 }
 
 impl Big {
@@ -276,6 +324,7 @@ impl Big {
             finding: None,
             copy_wanted: false,
             slow: false,
+            recount: false,
             laid: HashMap::new(),
             columns: 0,
             page: 1.,
@@ -315,11 +364,12 @@ impl Big {
     }
 
     fn ask(&mut self, what: Asked, act: Act) {
-        let stop = Arc::new(AtomicBool::new(false));
+        let stop = Stop::default();
         let (tx, conn, call, project, waker, generation, stopped) = (self.tx.clone(), self.conn.clone(), self.call.clone(), self.project, self.waker.clone(), self.generation, stop.clone());
         let spawned = std::thread::Builder::new().name("file-large".into()).spawn(move || {
-            // A scan of this computer's file stops once a newer is wanted.
-            let answer = files::stopping(stopped, || run(&conn, &call, project, act));
+            // A scan of this computer's file stops once a newer is wanted;
+            // one of another computer, its connection closed.
+            let answer = files::stopping(stopped.asked.clone(), || run(&conn, &call, project, act, &stopped));
             if tx.send(Came::Answer(generation, what, answer)).is_ok() {
                 waker.wake();
             }
@@ -371,7 +421,18 @@ impl Big {
             _ => false,
         };
         if replaced && let Some(stop) = &self.stop {
-            stop.store(true, Ordering::Relaxed);
+            stop.now();
+        }
+    }
+
+    /// The count Try Again asked for ends, as the person asked: its start
+    /// is shown, with Try Again.
+    pub(super) fn stop_count(&mut self) {
+        if self.recount {
+            self.recount = false;
+            self.slow = true;
+            self.count_from = None;
+            self.stop_scan(true);
         }
     }
 
@@ -433,6 +494,7 @@ impl Big {
     pub(super) fn count_again(&mut self) {
         if self.slow {
             self.slow = false;
+            self.recount = true;
             self.count_from = Some(START);
             self.next();
         }
@@ -665,7 +727,7 @@ impl Big {
         self.wanted.clear();
         self.stop_scan(true);
         self.lines = None;
-        self.slow = false;
+        (self.slow, self.recount) = (false, false);
         (self.seg, self.row) = (0, 0.);
         self.goal = Some(Goal::Byte(byte, 0.));
         self.chosen = None;
@@ -734,7 +796,8 @@ impl Big {
                 self.resting = Some(Instant::now() + Duration::from_millis(200));
                 self.waker.wake_after(Duration::from_millis(220));
                 match what {
-                    Asked::Lines(from) => self.count_from = self.count_from.or(Some(from)),
+                    // Not where the person stopped it.
+                    Asked::Lines(from) if !self.slow => self.count_from = self.count_from.or(Some(from)),
                     Asked::Find(_) => {
                         if let Some(f) = &mut self.find {
                             f.looking = false;
@@ -758,6 +821,8 @@ impl Big {
                 }
             }
             (Asked::Lines(from), Ok(Answer::Lines(lines))) => {
+                // Counted, also where Stop came after it was.
+                (self.slow, self.recount) = (false, false);
                 if stale(&lines.info, &self.info) {
                     if !self.only_grew(&lines.info) {
                         return self.changed(lines.info);
@@ -769,7 +834,7 @@ impl Big {
                 self.take_lines(from, lines);
             }
             // Counting them took too long: its start is shown, with Try Again.
-            (Asked::Lines(_), Err(Issue::Slow)) => self.slow = true,
+            (Asked::Lines(_), Err(Issue::Slow)) => (self.slow, self.recount) = (true, false),
             // Not a mark of the file as it is now: another file is there.
             (Asked::Lines(_), Err(Issue::Changed)) => {
                 let info = self.info.clone();
@@ -983,7 +1048,7 @@ impl Big {
                     break Ok(data);
                 }
                 let most = (z - at).min(PIECE as u64) as u32;
-                match run(&conn, &call, project, Act::Read { path: path.clone(), from: at, most }) {
+                match run(&conn, &call, project, Act::Read { path: path.clone(), from: at, most }, &Stop::default()) {
                     Ok(Answer::Piece(p)) if p.info.stamp == stamp && !p.data.is_empty() => data.extend_from_slice(&p.data),
                     Ok(Answer::Piece(_)) => break Err(Issue::Conflict),
                     Ok(_) => break Err(Issue::Update),
@@ -1122,6 +1187,7 @@ impl Big {
             Some(1) => "1 line".to_owned(),
             Some(n) => format!("{} lines", grouped(n)),
             None if self.slow => "lines not counted".to_owned(),
+            None if self.recount => RECOUNT.to_owned(),
             None => "counting lines…".to_owned(),
         };
         format!("Read only: {} · {} · {lines}", self.why, bytes(self.info.size))
@@ -1179,10 +1245,11 @@ impl Files {
         let find = rect(end - p(28.), middle(p(28.)), p(28.), p(28.));
         c.icon(Find, find, Icon::Search, 15.);
         end = find.x - p(8.);
-        if big.slow {
-            let width = (Style::Message.wide("Try Again") * b.scale).ceil() as i32 + p(24.);
+        if big.slow || big.recount {
+            let (action, words) = if big.slow { (CountAgain, "Try Again") } else { (StopCount, "Stop") };
+            let width = (Style::Message.wide(words) * b.scale).ceil() as i32 + p(24.);
             let again = rect(end - width, middle(p(24.)), width, p(24.));
-            c.button(CountAgain, again, "Try Again", Style::Message, ch.label);
+            c.button(action, again, words, Style::Message, ch.label);
             end = again.x - p(8.);
         }
         let status = match (big.trouble(), self.notice()) {
@@ -1388,6 +1455,7 @@ impl Files {
             GoLine => big.go(),
             Check => big.reload(),
             CountAgain => big.count_again(),
+            StopCount => big.stop_count(),
             _ => return self.activate(view, a),
         }
         if let Some(said) = self.big_mut().and_then(|big| big.said.take()) {
