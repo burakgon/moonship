@@ -78,7 +78,7 @@ impl AwakeCard {
         } else {
             format!("Keep {title} Awake")
         };
-        AwakeCard { computer, here, title, mode, refused: None, anchor, bar_top, hover: None, focus: Some(Spot::Mode(mode.map_or(Awake::Agents, |(awake, _)| awake))) }
+        AwakeCard { computer, here, title, mode, refused: None, anchor, bar_top, hover: None, focus: None }
     }
 
     /// Where it stands over the cup it opened from, as the bar moved.
