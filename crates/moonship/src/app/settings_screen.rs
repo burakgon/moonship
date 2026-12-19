@@ -1358,15 +1358,28 @@ impl SettingsScreen {
         };
         let (mut sections, mut captions) = (Vec::new(), Vec::new());
         let mut y = if narrow { nav.y + px(12.) } else { search.y + search.height + px(10.) };
-        // In a short window the list of icons closes up to stay on the page.
+        // In a short window the list of icons closes up to stay on the
+        // page, every section in it down to the smallest window: the gaps
+        // between its groups go first, then the rows are lower, at least
+        // 12 points.
         let listed = listed();
-        let step = if narrow { ((nav.y + nav.height - y - px(32.)) / listed.len().max(1) as i32).clamp(px(20.), px(28.)) } else { px(28.) };
+        let (mut groups, mut was) = (0, None);
+        for (_, caption) in &listed {
+            if *caption != was {
+                groups += i32::from(caption.is_some());
+                was = *caption;
+            }
+        }
+        let rows = listed.len().max(1) as i32;
+        let room = (nav.y + nav.height - y - px(8.)).max(0);
+        let step = if narrow { ((room - groups * px(8.)) / rows).min(room / rows).clamp(px(12.), px(28.)) } else { px(28.) };
+        let gap = if groups > 0 { ((room - step * rows) / groups).clamp(0, px(8.)) } else { 0 };
         let mut under = None;
         for (section, caption) in listed {
             if caption != under {
                 if let Some(caption) = caption {
                     if narrow {
-                        y += (step - px(18.)).max(px(2.));
+                        y += gap;
                     } else {
                         captions.push((caption, Rect { x: nav.x + px(20.), y: y + px(8.), width: nav.width - px(40.), height: px(20.) }));
                         y += px(28.);
@@ -2094,7 +2107,9 @@ impl SettingsScreen {
             }
             let ink = if on { c.label } else { c.secondary };
             if form.narrow {
-                p.sized(r, section.icon(), 15., ink);
+                // As large as the row lets it be, in a short window.
+                let points = (f64::from(r.height) / p.scale - 3.).clamp(11., 15.);
+                p.sized(r, section.icon(), points, ink);
             } else {
                 p.sized(Rect { x: r.x + p.px(10.), width: p.px(15.), ..r }, section.icon(), 15., ink);
                 p.text(Rect { x: r.x + p.px(34.), width: r.width - p.px(40.), ..r }, section.title(), Style::Quiet, Align::Start, ink);
@@ -2447,6 +2462,15 @@ mod tests {
                 }
                 card.typing = None;
                 card.focus = None;
+            }
+        }
+        // Down to the smallest window every section stands in the list,
+        // whatever parts this computer has.
+        for (w, h) in [(320., 200.), (320., 240.)] {
+            for scale in [1., 2.] {
+                let form = on(Section::About).form(&now, ((w * scale) as usize, (h * scale) as usize), scale);
+                let bottom = form.card.y + form.card.height;
+                assert!(form.sections.iter().all(|(_, r)| r.y >= form.card.y && r.y + r.height <= bottom), "{w}x{h}@{scale}: {:?}", form.sections);
             }
         }
     }
