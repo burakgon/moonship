@@ -93,11 +93,11 @@
 - Discard Changes… on a file, Discard all changes… under the arrow, or ⌘⌫ in a diff asks first, then keeps the changes in Git’s stash, “Discarded from” the workspace’s name, with Undo.
 - Amend last commit… corrects the last message or adds files to it.
 - Switch branch… lists the project’s branches and its remotes’, makes a new one, and takes changed files along or keeps them in the stash, with Restore when you come back. A switch that fails gives back what it kept, and nothing else of the stash.
-- A repository whose own Git settings run programs, a filter, a merge driver, a credential helper or a hooks folder, shows them in Changes, each with its value whole: “This repository’s own Git settings run programs. Moonship runs none of them until you allow it.” Until you press Allow for This Repository, every Git command Moonship runs there runs with them turned off. When one changes, the panel asks again and marks what changed. What git lfs install writes asks nothing.
+- A repository whose own Git settings run programs, a filter, a merge driver, a credential helper or a hooks folder, shows them in Changes, each with its value whole: “This repository’s own Git settings run programs. Moonship runs none of them until you allow it.” Until you press Allow for This Repository, every Git command Moonship runs there runs with them turned off, and no step runs. When one changes, the panel asks again and marks what changed. What git lfs install writes asks nothing. Stop Allowing, under the step and on the project’s page, takes it back.
 - A diff shows the uncommitted work, This Branch or one commit, side by side in a wide window, with Hide Whitespace or Show Whole File. ⌥↓ and ⌥↑ go from change to change.
 - When a hook refuses a commit, the panel shows what it printed and offers it to the agent.
 - In a repository of 100,000 files the list of changes comes in 173 ms where it took 408, and the file listing in 28 ms where it took 253 (on Linux, a debug build, the medians of five).
-- From a shell: moonship projects fetch, pull, update, continue, abort, resolve, discard, restore, amend, refused, branches, switch, programs, allow-programs, and push … replace. Only a person allows a repository’s programs: a program in a Terminal cannot.
+- From a shell: moonship projects fetch, pull, update, continue, abort, resolve, discard, restore, amend, refused, branches, switch, programs, allow-programs, forget-programs, and push … replace. Only a person allows a repository’s programs or stops allowing them: a program in a Terminal cannot.
 
 ### Pull requests in the window
 
