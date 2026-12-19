@@ -38,6 +38,61 @@ pub struct Profile {
     /// one of before 0.27, where each is its own.
     pub sign_in: String,
     pub usage_of: String,
+    /// Since 0.29: the profile started in its place while its plan is used
+    /// up, by id; none by default.
+    pub fallback: String,
+    /// Pickers leave it out; it is still set up, signed in and resumed.
+    pub hidden: bool,
+    /// The colour it is marked with wherever it is named: its place among
+    /// `crate::profiles::COLOURS`, which the theme's hues follow.
+    pub colour: Option<usize>,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Profile {
+            id: String::new(),
+            agent: Agent::Claude,
+            title: String::new(),
+            name: String::new(),
+            arguments: String::new(),
+            home: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            environment: Vec::new(),
+            program: String::new(),
+            sign_in: String::new(),
+            usage_of: String::new(),
+            fallback: String::new(),
+            hidden: false,
+            colour: None,
+        }
+    }
+}
+
+impl Profile {
+    /// How it is called beside another of its agent's: its own name, or
+    /// the agent's where it has none.
+    pub fn called(&self) -> &str {
+        if self.name.is_empty() { self.agent.title() } else { &self.name }
+    }
+}
+
+/// The hue of a colour's name, as `Theme::hue` takes it.
+pub fn hue_of(colour: &str) -> Option<usize> {
+    crate::profiles::COLOURS.iter().position(|known| *known == colour)
+}
+
+/// How wide a profile's mark is, with the room after it, in points.
+pub const MARK: f64 = 7. + 5.;
+
+/// Draws a profile's mark, a dot of its colour, at `x` in the middle of
+/// `row`; where it ends with the room after it.
+pub fn mark(p: &mut super::card::Paint<'_, '_>, x: i32, row: super::sidebar::Rect, hue: usize, theme: &Theme) -> i32 {
+    let (ink, _) = theme.hue(hue);
+    let side = p.px(7.);
+    p.fill(super::sidebar::Rect { x, y: row.y + (row.height - side) / 2, width: side, height: side }, 3.5, [ink[0], ink[1], ink[2], 0xff]);
+    x + p.px(MARK)
 }
 
 /// The profiles an answer has, `projects list`'s or that to `profiles`:
@@ -50,7 +105,25 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
         (!id.is_empty() && !title.is_empty()).then_some(())?;
         let said = |key: &str| text(v, key).unwrap_or_default();
         let environment = array(v, "environment").unwrap_or_default().iter().filter_map(|name| name.as_str().filter(|name| !name.is_empty() && !name.chars().any(char::is_control))).map(str::to_owned).collect();
-        Some(Profile { id, agent: Agent::offered(&text(v, "agent")?)?, title, name: said("name"), arguments: said("arguments"), home: said("home"), model: said("model"), effort: said("effort"), environment, program: said("program"), sign_in: said("signIn"), usage_of: said("usageOf") })
+        // A literal true is four bytes long; false, five.
+        let hidden = v.get("hidden").is_some_and(|hidden| matches!(hidden.kind, crate::json::Kind::Bool) && hidden.end - hidden.start == 4);
+        Some(Profile {
+            id,
+            agent: Agent::offered(&text(v, "agent")?)?,
+            title,
+            name: said("name"),
+            arguments: said("arguments"),
+            home: said("home"),
+            model: said("model"),
+            effort: said("effort"),
+            environment,
+            program: said("program"),
+            sign_in: said("signIn"),
+            usage_of: said("usageOf"),
+            fallback: said("fallback"),
+            hidden,
+            colour: hue_of(&said("colour")),
+        })
     };
     Some(listed.iter().filter_map(profile).take(64).collect())
 }
@@ -67,6 +140,11 @@ pub struct LastStart {
     /// By the root of each project that says it: whether its last new
     /// workspace worked in the project's folder, or on a branch of its own.
     pub places: Vec<(String, bool)>,
+    /// Since 0.29, by the root of each project that says one: the profile
+    /// it always starts with, and whether its work always goes to its own
+    /// folder, until a person takes either off.
+    pub always: Vec<(String, String)>,
+    pub always_places: Vec<(String, bool)>,
 }
 
 impl LastStart {
@@ -90,7 +168,49 @@ impl LastStart {
                 Some((text(row, "root")?, folder))
             })
             .collect();
-        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places })
+        let rows = array(root, "workspaces").unwrap_or_default();
+        let always = rows.iter().filter_map(|row| Some((text(row, "root")?, text(row.get("lastStart")?, "always").filter(|id| !id.is_empty())?))).collect();
+        let always_places = rows
+            .iter()
+            .filter_map(|row| {
+                let folder = match text(row.get("lastStart")?, "alwaysPlace")?.as_str() {
+                    "folder" => true,
+                    "branch" => false,
+                    _ => return None,
+                };
+                Some((text(row, "root")?, folder))
+            })
+            .collect();
+        Some(Self { computer: text(computer, "profile").filter(|id| !id.is_empty()), projects, places, always, always_places })
+    }
+
+    /// The profile the project at `root` always starts with, where a
+    /// person said one.
+    pub fn always(&self, root: &str) -> Option<&str> {
+        self.always.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str())
+    }
+
+    /// Whether the work of the project at `root` always goes to its own
+    /// folder, or always to a branch of its own; none where nothing is said.
+    pub fn always_in_folder(&self, root: &str) -> Option<bool> {
+        self.always_places.iter().find(|(at, _)| at == root).map(|(_, folder)| *folder)
+    }
+
+    /// The project at `root` always starts with `profile` from now, or with
+    /// the one used last again: as this window asked, before a listing says.
+    pub fn set_always(&mut self, root: &str, profile: Option<&str>) {
+        self.always.retain(|(at, _)| at != root);
+        if let Some(profile) = profile {
+            self.always.push((root.to_owned(), profile.to_owned()));
+        }
+    }
+
+    /// The same of where its work goes.
+    pub fn set_always_place(&mut self, root: &str, folder: Option<bool>) {
+        self.always_places.retain(|(at, _)| at != root);
+        if let Some(folder) = folder {
+            self.always_places.push((root.to_owned(), folder));
+        }
     }
 
     /// The project at `root` was started with `profile` from this window,
@@ -100,7 +220,8 @@ impl LastStart {
             return;
         }
         self.computer = Some(profile.to_owned());
-        if root.is_empty() {
+        // One that always starts with another goes on opening on that one.
+        if root.is_empty() || self.always(root).is_some() {
             return;
         }
         let mut known = false;
@@ -116,23 +237,92 @@ impl LastStart {
     /// The profile the project at `root` was last started with, as said:
     /// empty for a Terminal only, which the page opens on again.
     pub fn of_project(&self, root: &str) -> Option<&str> {
-        self.projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str())
+        self.always(root).or_else(|| self.projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str()))
     }
 
     /// Whether the last new workspace of the project at `root` worked in
     /// its folder; none where it is not known.
     pub fn in_folder(&self, root: &str) -> Option<bool> {
-        self.places.iter().find(|(at, _)| at == root).map(|(_, folder)| *folder)
+        self.always_in_folder(root).or_else(|| self.places.iter().find(|(at, _)| at == root).map(|(_, folder)| *folder))
     }
 
     /// The profile a start in the project at `root` opens on: the one
     /// that project was last started with, where `profiles` still has it;
     /// else the one the computer was; else none.
     pub fn profile<'a>(&'a self, root: &str, profiles: &[Profile]) -> Option<&'a str> {
-        let listed = |id: &&str| profiles.iter().any(|profile| profile.id == *id);
+        // Never one hidden from pickers.
+        let listed = |id: &&str| profiles.iter().any(|profile| profile.id == *id && !profile.hidden);
         let project = self.projects.iter().find(|(at, _)| at == root).map(|(_, id)| id.as_str());
-        project.filter(listed).or_else(|| self.computer.as_deref().filter(listed))
+        self.always(root).filter(listed).or(project.filter(listed)).or_else(|| self.computer.as_deref().filter(listed))
     }
+}
+
+/// Whether the plan `told` is used up at `now`, in seconds since 1970:
+/// where a window that counts all the plan does, or the one shown beside a
+/// start, has nothing left and starts anew later than now. When it starts
+/// anew then, the last of those windows, where the agent says; a window
+/// that started anew since it was read is not used up.
+pub fn used_up(told: &Told, now: u64) -> Option<Option<u64>> {
+    let Told::Left(usage, show) = told else { return None };
+    let mut until: Option<Option<u64>> = None;
+    for (at, window) in usage.windows.iter().enumerate() {
+        let counts = window.scope.is_empty() || Some(at) == *show;
+        if !counts || window.used < 100.0 || window.resets.is_some_and(|resets| resets <= now) {
+            continue;
+        }
+        until = Some(match (until.flatten(), window.resets) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        });
+    }
+    until
+}
+
+/// A start that goes to a profile's fallback because its plan is used up:
+/// whose plan, until when, and the profile that starts in its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fall {
+    pub from: String,
+    pub until: Option<u64>,
+    pub to: String,
+}
+
+impl Fall {
+    /// What the start says once, where the work begins: "Work's plan is
+    /// used up until 22:00: started with Personal."
+    pub fn words(&self, profiles: &[Profile], now: u64) -> String {
+        let of = |id: &str| profiles.iter().find(|profile| profile.id == id);
+        let (from, to) = (of(&self.from), of(&self.to));
+        // Of one agent each is called by its own name; of two, in whole.
+        let same = from.zip(to).is_some_and(|(from, to)| from.agent == to.agent);
+        let name = |profile: Option<&Profile>, id: &str| match profile {
+            Some(profile) if same => profile.called().to_owned(),
+            Some(profile) => profile.title.clone(),
+            None => id.to_owned(),
+        };
+        let until = self.until.map(|at| format!(" until {}", crate::usage::when(at, now, offset()))).unwrap_or_default();
+        format!("{}'s plan is used up{until}: started with {}.", name(from, &self.from), name(to, &self.to))
+    }
+}
+
+/// Where a start of the profile `id` goes: none where it goes to that one,
+/// as it does unless its plan is used up and it names a fallback that this
+/// computer lists and whose plan is not used up too. A fallback's own
+/// fallback is followed, a few steps at most and never back.
+pub fn fallen(profiles: &[Profile], id: &str, reading: impl Fn(&str) -> Option<Told>, now: u64) -> Option<Fall> {
+    let used = |id: &str| reading(id).as_ref().and_then(|told| used_up(told, now));
+    let until = used(id)?;
+    let mut seen = vec![id.to_owned()];
+    let mut at = profiles.iter().find(|profile| profile.id == id)?;
+    for _ in 0..4 {
+        let next = profiles.iter().find(|profile| profile.id == at.fallback && !seen.contains(&profile.id))?;
+        if used(&next.id).is_none() {
+            return Some(Fall { from: id.to_owned(), until, to: next.id.clone() });
+        }
+        seen.push(next.id.clone());
+        at = next;
+    }
+    None
 }
 
 /// What a profile's plan has left, as its computer told it.
@@ -312,7 +502,7 @@ mod tests {
 
     fn profile(id: &str, title: &str, model: &str, effort: &str) -> Profile {
         let (agent, name) = id.split_once('@').map_or((id, ""), |(agent, _)| (agent, title.rsplit(" · ").next().unwrap()));
-        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() }
+        Profile { id: id.into(), agent: Agent::offered(agent).unwrap(), title: title.into(), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() }
     }
 
     #[test]
@@ -320,7 +510,7 @@ mod tests {
         let body = r#"{"version":1,"profiles":[{"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"~/bin/claude-next","home":"","arguments":"--chrome","environment":["HTTPS_PROXY","NOTE"],"model":"claude-fable-5-2","effort":"high","signIn":"claude","usageOf":"claude"},{"id":"agy@x","agent":"agy","title":"Antigravity · X","name":"X","model":"flash","effort":"low"},{"id":"nobody","agent":"nobody","title":"Nobody"},{"id":"codex","title":"Codex"},{"id":"bad","agent":"codex","title":"Bad\u001b[2J"}],"profileProblems":[]}"#;
         let told = profiles(&crate::json::parse(body).unwrap()).unwrap();
         assert_eq!(told.len(), 2);
-        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), home: String::new(), model: "claude-fable-5-2".into(), effort: "high".into(), environment: vec!["HTTPS_PROXY".into(), "NOTE".into()], program: "~/bin/claude-next".into(), sign_in: "claude".into(), usage_of: "claude".into() });
+        assert_eq!(told[0], Profile { id: "claude".into(), agent: Agent::Claude, title: "Claude Code".into(), name: String::new(), arguments: "--chrome".into(), home: String::new(), model: "claude-fable-5-2".into(), effort: "high".into(), environment: vec!["HTTPS_PROXY".into(), "NOTE".into()], program: "~/bin/claude-next".into(), sign_in: "claude".into(), usage_of: "claude".into(), ..Profile::default() });
         assert_eq!((told[1].agent, told[1].name.as_str(), told[1].model.as_str()), (Agent::Antigravity, "X", "flash"));
         // A computer of before profiles says nothing of them; one with none
         // installed says so.

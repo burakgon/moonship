@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod carry_on;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -493,6 +494,7 @@ fn open(
         agents_card: None,
         usage_popover: None,
         started_last: HashMap::new(),
+        carry: Default::default(),
         linked: None,
         secure_previews: false,
         renaming: None,
@@ -1125,6 +1127,8 @@ struct Viewer {
     agents_card: Option<super::agents::Agents>,
     usage_popover: Option<super::agents::usage::Popover>,
     started_last: HashMap<String, String>,
+    /// What the window says of starts that went to a fallback.
+    carry: carry_on::Carry,
     linked: Option<previews::Link>,
     secure_previews: bool,
     /// The Terminal being named, while the card that names it shows.
@@ -1627,7 +1631,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -3281,6 +3285,7 @@ impl Viewer {
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_agent_picker());
+        rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
@@ -3538,6 +3543,7 @@ impl Viewer {
         }
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
+        self.draw_fall(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         self.draw_request(view, &mut over);

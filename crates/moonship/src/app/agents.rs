@@ -1803,7 +1803,7 @@ mod tests {
     pub(super) fn profile(id: &str, agent: Agent, home: &str) -> Profile {
         let name = id.split_once('@').map(|(_, name)| name.to_owned()).unwrap_or_default();
         let title = if name.is_empty() { agent.title().to_owned() } else { format!("{} · {name}", agent.title()) };
-        Profile { id: id.into(), agent, title, name, arguments: "--chrome".into(), home: home.into(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() }
+        Profile { id: id.into(), agent, title, name, arguments: "--chrome".into(), home: home.into(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() }
     }
 
     /// A version as a computer tells it.

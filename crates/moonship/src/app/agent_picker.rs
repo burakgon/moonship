@@ -329,6 +329,9 @@ enum Left {
     /// Asked, and not told yet: the ring's track.
     Asking,
     Nothing,
+    /// Since 0.29: its plan is used up, until when where the agent says,
+    /// and what starts in its place, where something does.
+    UsedUp { until: Option<String>, then: Option<String> },
 }
 
 /// What a profile's plan has left, as its row shows it.
@@ -565,6 +568,10 @@ pub struct AgentPicker {
     scroll: Cell<i32>,
     /// In *fixed*, its chat went from the front: it shows no more.
     gone: Cell<bool>,
+    /// Since 0.29, in *choose* from a profile's form: the profile whose
+    /// fallback is chosen, which it does not offer itself; a choice is
+    /// taken with Return or a press, and Esc leaves it as it was.
+    fallback_of: Option<String>,
 }
 
 impl std::fmt::Debug for AgentPicker {
@@ -589,6 +596,24 @@ impl AgentPicker {
         this.ask_profiles(view);
         this.ask(view);
         this
+    }
+
+    /// Opens in *choose* for the fallback of the profile `of`, under the
+    /// control `under` of its form, on the fallback it has now: its
+    /// profiles but that one, then "None".
+    pub fn choose_fallback(view: View, connection: Connection, offers: Offers, under: Rect, of: &str, now: &str) -> Self {
+        let mut this = Self::new(connection, offers, Use::Choose, under);
+        this.fallback_of = Some(of.to_owned());
+        this.at = this.row_of(now).unwrap_or(Row::Shell);
+        this.opened_on = Some(of.to_owned());
+        this.ask_profiles(view);
+        this.ask(view);
+        this
+    }
+
+    /// The profile whose fallback it chooses, where it does.
+    pub fn fallback_of(&self) -> Option<&str> {
+        self.fallback_of.as_deref()
     }
 
     /// Opens in *open*, slim, under the "+" at `under`, on the account
@@ -636,6 +661,7 @@ impl AgentPicker {
             within: Cell::new(Rect::default()),
             scroll: Cell::new(0),
             gone: Cell::new(false),
+            fallback_of: None,
         }
     }
 
@@ -830,7 +856,7 @@ impl AgentPicker {
     /// Whether the model and effort columns show: where the computer has
     /// profiles, and under "+" once it is wide.
     fn columns(&self) -> bool {
-        self.offers.profiles.is_some() && !matches!(self.use_, Use::Open { wide: false })
+        self.offers.profiles.is_some() && !matches!(self.use_, Use::Open { wide: false }) && self.fallback_of.is_none()
     }
 
     /// Makes it wide or slim, under "+".
@@ -844,9 +870,33 @@ impl AgentPicker {
     /// The accounts, in the computer's order, which never changes by use.
     fn accounts(&self) -> Vec<Row> {
         match &self.offers.profiles {
-            Some(profiles) => (0..profiles.len()).map(Row::Account).collect(),
+            // Never one hidden from pickers, nor, for a fallback, the
+            // profile it is one of.
+            Some(profiles) => profiles.iter().enumerate().filter(|(_, profile)| self.offered(profile)).map(|(at, _)| Row::Account(at)).collect(),
             None => self.offers.agents.iter().copied().map(Row::Agent).collect(),
         }
+    }
+
+    /// What a profile's row says of its plan: used up, until when and what
+    /// starts in its place, where it is; else what it has left.
+    fn left(&self, profile: &Profile) -> Left {
+        let now = new_tab::now();
+        let reading = |id: &str| self.connection.reading(id);
+        match self.connection.reading(&profile.id).as_ref().and_then(|told| new_tab::used_up(told, now)) {
+            Some(until) => {
+                let profiles = self.offers.profiles.as_deref().unwrap_or_default();
+                let fall = new_tab::fallen(profiles, &profile.id, reading, now);
+                let then = fall.and_then(|fall| profiles.iter().find(|to| to.id == fall.to)).map(|to| if to.agent == profile.agent { to.called().to_owned() } else { to.title.clone() });
+                Left::UsedUp { until: until.map(|at| crate::usage::when(at, now, new_tab::offset())), then }
+            }
+            None => left_of(&self.connection, profile),
+        }
+    }
+
+    /// Whether a profile has a row: not one hidden from pickers, nor, for
+    /// a fallback, the profile it is one of.
+    fn offered(&self, profile: &Profile) -> bool {
+        !profile.hidden && self.fallback_of.as_deref() != Some(profile.id.as_str())
     }
 
     /// What a new tab can be besides an agent, under "+".
@@ -924,7 +974,7 @@ impl AgentPicker {
 
     fn row_of(&self, id: &str) -> Option<Row> {
         match &self.offers.profiles {
-            Some(profiles) => profiles.iter().position(|profile| profile.id == id).map(Row::Account),
+            Some(profiles) => profiles.iter().position(|profile| profile.id == id && self.offered(profile)).map(Row::Account),
             None => self.offers.agents.iter().copied().find(|agent| agent.name() == id).map(Row::Agent),
         }
     }
@@ -1042,6 +1092,7 @@ impl AgentPicker {
         match row {
             Row::Account(at) => self.profile(at).map(|profile| [profile.agent.title(), profile.name.as_str()].into_iter().filter(|said| !said.is_empty()).collect::<Vec<_>>().join(" ")).unwrap_or_default(),
             Row::Agent(agent) => agent.title().to_owned(),
+            Row::Shell if self.fallback_of.is_some() => "None".to_owned(),
             Row::Shell if self.opens() => "Terminal".to_owned(),
             Row::Shell => "Terminal only".to_owned(),
             Row::Resume => "Resume a conversation…".to_owned(),
@@ -1063,7 +1114,7 @@ impl AgentPicker {
         let mut rows: Vec<(usize, Found)> = self.rows().into_iter().filter_map(|row| Some((graded(&self.name_of(row), &self.id_of(row).unwrap_or_default())?, Found::Row(row)))).collect();
         let mut models = vec![];
         for (at, profile) in self.offers.profiles.iter().flatten().enumerate() {
-            let Some(listed) = self.models(profile.agent) else { continue };
+            let Some(listed) = self.models(profile.agent).filter(|_| self.offered(profile) && self.fallback_of.is_none()) else { continue };
             let account = self.name_of(Row::Account(at));
             for model in listed.iter() {
                 // Its own name has one of the words at least: the account
@@ -1214,6 +1265,7 @@ impl AgentPicker {
             Line::Rule => px(RULED),
         };
         let add = self.offers.profiles.is_some();
+        let add = add && self.fallback_of.is_none();
         let agent_high = px(PAD) + heading + lines.iter().map(tall).sum::<i32>() + if add { px(END) } else { 0 } + px(PAD);
         let options = self.most_options().max(OPTIONS) as i32;
         // As high as the account with most values needs in one line each,
@@ -1550,6 +1602,8 @@ impl AgentPicker {
     /// is chosen now; under "+" nothing until it opens.
     fn changed(&self) -> Outcome {
         match self.use_ {
+            // A fallback is taken with Return or a press alone.
+            Use::Choose if self.fallback_of.is_some() => Outcome::Stay,
             Use::Choose => Outcome::Chosen(self.chosen()),
             Use::Open { .. } | Use::Fixed => Outcome::Stay,
         }
@@ -1761,6 +1815,7 @@ impl AgentPicker {
             // Nothing is typed but what is looked for.
             (TAB, _) => Outcome::Stay,
             _ if returned && self.opens() => self.open_at(),
+            _ if returned && self.fallback_of.is_some() => Outcome::Chosen(self.chosen()),
             (RETURN | ENTER | ESCAPE, _) if !key.repeat => Outcome::Close,
             // Held to clear what was typed, it stops at nothing.
             (0x33, _) => Outcome::Stay,
@@ -2130,7 +2185,7 @@ impl AgentPicker {
         if let Some(ground) = ground {
             p.fill(r, 8., ground);
         }
-        let left = self.account(row).map_or(Left::Nothing, |profile| left_of(&self.connection, profile));
+        let left = self.account(row).map_or(Left::Nothing, |profile| self.left(profile));
         // An account nobody is signed in to is faint.
         let off = left == Left::Words("Sign in");
         let tile = Rect { x: r.x + p.px(8.), y: r.y + (r.height - p.px(20.)) / 2, width: p.px(20.), height: p.px(20.) };
@@ -2161,8 +2216,14 @@ impl AgentPicker {
         let wide = p.px(Style::Quiet.wide(&name)) + 1;
         let room = end - p.px(8.) - x;
         p.text(Rect { x, width: wide.min(room), ..r }, &name, Style::Quiet, Align::Start, fade(c.label));
-        if !own.is_empty() && room > wide + p.px(6. + 12.) {
-            p.text(Rect { x: x + wide + p.px(6.), width: room - wide - p.px(6.), ..r }, own, Style::Quiet, Align::Start, fade(c.secondary));
+        // Its colour's mark before its own name, so that two of one agent
+        // are told apart at a glance.
+        let mut at = x + wide + p.px(6.);
+        if let Some(hue) = self.account(row).and_then(|profile| profile.colour).filter(|_| room > wide + p.px(6. + new_tab::MARK)) {
+            at = new_tab::mark(p, at, r, hue, theme);
+        }
+        if !own.is_empty() && end - p.px(8.) - at > p.px(12.) {
+            p.text(Rect { x: at, width: end - p.px(8.) - at, ..r }, own, Style::Quiet, Align::Start, fade(c.secondary));
         }
     }
 
@@ -2188,6 +2249,32 @@ impl AgentPicker {
             Left::Asking => {
                 let at = ring(p, end - p.px(14.));
                 marks::ring(p, at, 0., Tone::Plain, theme);
+                at.x
+            }
+            // Used up: until when, in the tone of an error, and what starts
+            // in its place; shorter where half the row cannot hold it.
+            Left::UsedUp { until, then } => {
+                let half = r.width / 2;
+                let until_words = |long: bool| until.as_ref().map_or_else(|| "Used up".to_owned(), |at| if long { format!("until {at}") } else { at.clone() });
+                let then_words = then.as_ref().map(|then| format!("→ {then}"));
+                let width = |until: &str, then: Option<&String>| p.px(Style::Message.wide(until) + 14. + 6. + then.map_or(0., |then| 6. + Style::Message.wide(then)));
+                let (until_words, then_words) = match (until_words(true), then_words) {
+                    (long, then) if width(&long, then.as_ref()) <= half => (long, then),
+                    (_, then) if width(&until_words(false), then.as_ref()) <= half => (until_words(false), then),
+                    (_, _) => (until_words(false), None),
+                };
+                let mut x = end;
+                if let Some(then) = &then_words {
+                    let wide = p.px(Style::Message.wide(then)) + 1;
+                    x -= wide;
+                    p.text(Rect { x, width: wide, ..r }, then, Style::Message, Align::Start, c.secondary);
+                    x -= p.px(6.);
+                }
+                let wide = p.px(Style::Message.wide(&until_words)) + 1;
+                x -= wide;
+                p.text(Rect { x, width: wide, ..r }, &until_words, Style::Message, Align::Start, ink(Tone::Error, theme));
+                let at = ring(p, x - p.px(6. + 14.));
+                marks::ring(p, at, 0., Tone::Error, theme);
                 at.x
             }
             Left::Nothing => end,
@@ -2219,7 +2306,7 @@ impl AgentPicker {
                     let tile = Rect { x: r.x + p.px(8.), y: r.y + (r.height - p.px(20.)) / 2, width: p.px(20.), height: p.px(20.) };
                     marks::tile(p, tile, Some(profile.agent), theme);
                     let label = self.model_label(profile.agent, model);
-                    let end = self.draw_left(p, theme, r, &left_of(&self.connection, profile));
+                    let end = self.draw_left(p, theme, r, &self.left(profile));
                     let x = tile.x + tile.width + p.px(9.);
                     let wide = p.px(Style::Quiet.wide(&label)) + 1;
                     let room = end - p.px(8.) - x;
@@ -2262,7 +2349,7 @@ impl AgentPicker {
         // What each window of the plan of the account in front has left,
         // with no name: the row in front says whose it is, under the
         // composer as under "+".
-        if let Some(profile) = self.account(self.at).filter(|_| self.columns()) {
+        if let Some(profile) = self.account(self.at).filter(|_| self.columns() || self.fallback_of.is_some()) {
             draw_meters(p, theme, Rect { x, width: stop - x, ..foot }, self.connection.reading(&profile.id).as_ref());
         }
         if let Some(r) = layout.agents {
@@ -2296,6 +2383,9 @@ impl AgentPicker {
             Use::Fixed => "fixed",
         };
         let mut out = format!("agent-picker {use_} {} {}{}\n", layout.card, self.connection.name(), if layout.stacked { " stacked" } else { "" });
+        if let Some(of) = &self.fallback_of {
+            out += &format!("profiles picker-fallback-of {of}\n");
+        }
         out += &format!("picker-find field {}{} focused | {}\n", layout.field, self.find.describe(), self.find.value);
         let column = match (self.door, self.column) {
             (Some(Door::New), _) => "new-profile",
@@ -2314,7 +2404,7 @@ impl AgentPicker {
                     Found::Row(row) => self.row_words(*row),
                     Found::Model(account, model) => {
                         let Some(profile) = self.profile(*account) else { continue };
-                        format!("{} · {}{}", self.model_label(profile.agent, model), profile.title, left_words(&left_of(&self.connection, profile)))
+                        format!("{} · {}{}", self.model_label(profile.agent, model), profile.title, left_words(&self.left(profile)))
                     }
                 };
                 out += &format!("pick {at} {r} {}{reads}\n", if at == self.found_at { "chosen " } else { "" });
@@ -2338,7 +2428,7 @@ impl AgentPicker {
                     out += &format!("picker-go {at} {go}\n");
                 }
                 if let Some(profile) = self.account(row) {
-                    out += &format!("picker-left {at} {}\n", left_state(&left_of(&self.connection, profile)));
+                    out += &format!("picker-left {at} {}\n", left_state(&self.left(profile)));
                 }
             }
             if let (Some(r), Some(missing)) = (layout.missing.filter(|r| layout.seen(*r)), self.missing()) {
@@ -2411,7 +2501,7 @@ impl AgentPicker {
     fn row_words(&self, row: Row) -> String {
         let key = |key: &str| format!(" | {}", super::finder::shortcut(key, modifiers::COMMAND));
         match row {
-            Row::Account(at) => self.profile(at).map(|profile| format!("{}{}", profile.title, left_words(&left_of(&self.connection, profile)))).unwrap_or_default(),
+            Row::Account(at) => self.profile(at).map(|profile| format!("{}{}", profile.title, left_words(&self.left(profile)))).unwrap_or_default(),
             Row::Shell if self.opens() => format!("{}{}", self.name_of(row), key("t")),
             Row::Resume => format!("{}{}", self.name_of(row), key("y")),
             row => self.name_of(row),
@@ -2495,6 +2585,7 @@ fn left_state(left: &Left) -> String {
         Left::Words(_) => "own-key".into(),
         Left::Asking => "asking".into(),
         Left::Nothing => "nothing".into(),
+        Left::UsedUp { .. } => "used-up".into(),
     }
 }
 
@@ -2503,6 +2594,7 @@ fn left_words(left: &Left) -> String {
     match left {
         Left::Share(share, _) => format!(" | {share}%"),
         Left::Words(words) => format!(" | {words}"),
+        Left::UsedUp { until, then } => format!(" | used up{}{}", until.as_ref().map(|until| format!(" until {until}")).unwrap_or_default(), then.as_ref().map(|then| format!(" → {then}")).unwrap_or_default()),
         Left::Asking | Left::Nothing => String::new(),
     }
 }
@@ -2663,7 +2755,7 @@ mod tests {
 
     #[test]
     fn a_list_longer_than_its_room_fades_at_the_edge_it_goes_on_past() {
-        let profile = |n: usize| Profile { id: format!("claude@{n}"), agent: Agent::Claude, title: format!("Claude Code · {n}"), name: format!("{n}"), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() };
+        let profile = |n: usize| Profile { id: format!("claude@{n}"), agent: Agent::Claude, title: format!("Claude Code · {n}"), name: format!("{n}"), arguments: String::new(), home: String::new(), model: String::new(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() };
         let offers = Offers { profiles: Some((0..14).map(profile).collect()), ..Offers::default() };
         let picker = AgentPicker::new(Connection::default(), offers, Use::Choose, Rect { x: 300, y: 60, width: 600, height: 40 });
         let size = (1280, 460);
@@ -2717,7 +2809,7 @@ mod tests {
 
     #[test]
     fn a_profile_taken_away_under_the_open_picker_leaves_the_keys_on_the_list_and_the_page_tells_what_it_follows() {
-        let work = |model: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: "Claude Code · Work".into(), name: "Work".into(), arguments: String::new(), home: String::new(), model: model.into(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() };
+        let work = |model: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: "Claude Code · Work".into(), name: "Work".into(), arguments: String::new(), home: String::new(), model: model.into(), effort: String::new(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() };
         let offers = |profiles: Vec<Profile>| Offers { profiles: Some(profiles), ..Offers::default() };
         let mut picker = AgentPicker::new(Connection::default(), offers(vec![work("claude-haiku-5-5")]), Use::Open { wide: true }, Rect::default());
         picker.at = Row::Account(0);
@@ -2804,7 +2896,7 @@ mod tests {
 
     #[test]
     fn the_line_under_the_columns_says_what_a_profile_starts_with_cut_where_it_ends_and_what_a_chat_goes_without() {
-        let profile = |id: &str, agent: Agent, arguments: &str, environment: &[&str]| Profile { id: id.into(), agent, title: agent.title().into(), name: String::new(), arguments: arguments.into(), home: String::new(), model: String::new(), effort: String::new(), environment: environment.iter().map(|name| (*name).to_owned()).collect(), program: String::new(), sign_in: String::new(), usage_of: String::new() };
+        let profile = |id: &str, agent: Agent, arguments: &str, environment: &[&str]| Profile { id: id.into(), agent, title: agent.title().into(), name: String::new(), arguments: arguments.into(), home: String::new(), model: String::new(), effort: String::new(), environment: environment.iter().map(|name| (*name).to_owned()).collect(), program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() };
         let long = format!("--add-dir {}", "/srv/shared/projects/orbit ".repeat(8));
         let profiles = vec![
             profile("claude", Agent::Claude, "--chrome", &[]),
@@ -2845,7 +2937,7 @@ mod tests {
 
     #[test]
     fn a_profile_told_anew_starts_under_the_plus_as_it_is_told_unless_another_model_or_effort_was_chosen_in_it() {
-        let work = |model: &str, effort: &str, name: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: format!("Claude Code · {name}"), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new() };
+        let work = |model: &str, effort: &str, name: &str| Profile { id: "claude@work".into(), agent: Agent::Claude, title: format!("Claude Code · {name}"), name: name.into(), arguments: String::new(), home: String::new(), model: model.into(), effort: effort.into(), environment: vec![], program: String::new(), sign_in: String::new(), usage_of: String::new(), ..Profile::default() };
         let offers = |profile: Profile| Offers { profiles: Some(vec![profile]), ..Offers::default() };
         let mut picker = AgentPicker::new(Connection::default(), offers(work("claude-haiku-5-5", "high", "Work")), Use::Open { wide: true }, Rect::default());
         picker.at = Row::Account(0);

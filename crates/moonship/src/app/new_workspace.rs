@@ -1958,6 +1958,7 @@ mod tests {
             program: String::new(),
             sign_in: String::new(),
             usage_of: String::new(),
+            ..Profile::default()
         };
         (card.agents, card.agent, card.profile, card.profiles) = (vec!["claude".into()], "claude".into(), "claude".into(), Some(vec![profile]));
         // A computer that told nothing of it: it starts as ever.
@@ -1994,6 +1995,7 @@ mod tests {
             program: String::new(),
             sign_in: String::new(),
             usage_of: String::new(),
+            ..Profile::default()
         };
         let mut card = card(true, true);
         (card.agents, card.profiles) = (vec!["claude".into()], Some(vec![work("claude-opus-5-5", "high", "")]));

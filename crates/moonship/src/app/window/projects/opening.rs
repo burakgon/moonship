@@ -598,6 +598,7 @@ impl Viewer {
                         bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
+                    self.fall_opened(id);
                     self.leave_document();
                     // With no previous terminal the sidebar already displays
                     // the first row, but the Core still needs an explicit focus.

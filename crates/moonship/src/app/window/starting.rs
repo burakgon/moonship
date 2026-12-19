@@ -545,6 +545,8 @@ impl Viewer {
         // As a chat where the card says so and the computer can; a profile
         // in Moonship's words.
         let profile = bar_profile(self.bar.as_ref(), &order.profile);
+        // A profile whose plan is used up starts its fallback, and says so.
+        let profile = self.fall_back_order(&card.connection.clone(), profile, &mut order);
         // One that is gone is never another: the card stays, and says so.
         if profile.is_none() && !order.profile.is_empty() {
             let mut card = card;
