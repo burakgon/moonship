@@ -239,7 +239,7 @@ internal fun TaskScreen(fleet: Fleet, page: TaskPage) {
                         Action(t(R.string.task_delete), Modifier.weight(1f).testTag("task-delete"), G.Trash, enabled = !page.busy && !running, danger = true) { page.deleting = true }
                     }
                     page.words?.let { Text(saidSentences(it), color = ink.muted, fontSize = 14.5.sp, lineHeight = 20.sp, modifier = Modifier.testTag("task-words")) }
-                    Text(t(R.string.tasks_edit_on_computer), color = ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp)
+                    Text(t(R.string.tasks_edit_on_computer, visibleText(host.profile.name)), color = ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp)
                 }
             }
             item("history-title") { Section(t(R.string.task_history)) }
