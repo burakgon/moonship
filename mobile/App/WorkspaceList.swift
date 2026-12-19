@@ -626,7 +626,7 @@ struct WorkspaceList: View {
                 ForEach(fleet.computers) { host in Text(verbatim: fleet.computerName(host)).tag(Optional(host.id)) }
             }
             Divider()
-            Button("Computers…", systemImage: "desktopcomputer") { fleet.panel = .connections }
+            Button("Add a Computer…", systemImage: "plus") { fleet.panel = .pairing }
         } label: {
             HStack(spacing: 6) {
                 Text(verbatim: front.map { fleet.computerName($0) } ?? String(localized: "Moonship"))

@@ -111,7 +111,7 @@ struct MainArea: View {
                 }
                 if !fleet.barHidden {
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                    ToolbarItem(placement: .topBarTrailing) { WorkspaceMenu(host: host, terminal: terminal) }
+                    ToolbarItem(placement: .topBarTrailing) { WorkspaceMenu(host: host, terminal: terminal, places: size != .compact) }
                 }
                 // Where the bars' buttons stand in a column at the side, as on
                 // a Duo's cover, the ones a thumb uses most stand at its foot.
@@ -189,30 +189,15 @@ struct WorkspaceHeading: View {
     }
 }
 
-/// "+42 −7": what changed in the workspace, a tap away from Changes. Only
-/// when there is something.
+/// "Changes 2": the one Changes button on every device (0.31), its count
+/// the files that changed.
 struct ChangesPill: View {
     let host: Computer
     let terminal: Terminal
     let open: () -> Void
-    @Environment(Fleet.self) private var fleet
 
     var body: some View {
-        let item = host.projects.row(for: terminal.id)?.workspace
-        let ship = item.flatMap { host.projects.ships[$0.id.key] }
-        if let ship, ship.shown {
-            Button {
-                open()
-            } label: {
-                ChangesCount(ship: ship).font(.subheadline.weight(.semibold)).padding(.horizontal, 4)
-            }
-            .accessibilityLabel("Changes")
-            .accessibilityValue(Text(verbatim: "+\(ship.added) −\(ship.removed)"))
-            .accessibilityIdentifier("changes-pill")
-        } else if item == nil || host.projects.catalog == nil {
-            Button("Changes", systemImage: "arrow.triangle.branch", action: open)
-                .tint(.primary).accessibilityIdentifier("changes-pill")
-        }
+        ChangesButton(host: host, terminal: terminal, open: open)
     }
 }
 
@@ -221,13 +206,15 @@ struct ChangesPill: View {
 struct WorkspaceMenu: View {
     let host: Computer
     let terminal: Terminal
+    /// The workspace's places too; off on a phone, where "N tabs" holds them.
+    var places = true
     @State private var work = WorkspaceWork()
 
     var body: some View {
         Menu {
-            WorkMenuItems(host: host, terminal: terminal, work: work)
+            if places { WorkMenuItems(host: host, terminal: terminal, work: work) }
             Section {
-                TerminalMenu(host: host, id: terminal.id)
+                TerminalMenu(host: host, id: terminal.id, places: places)
             } header: {
                 let place = WorkspaceHeading.place(host, terminal)
                 Text(verbatim: place.name + " · " + place.under)
@@ -259,8 +246,14 @@ struct ChangesButton: View {
 
     var body: some View {
         let ship = host.projects.row(for: terminal.id)?.workspace.flatMap { host.projects.ships[$0.id.key] }
-        Button("Changes", systemImage: "arrow.triangle.branch", action: open)
-            .badge(ship?.files ?? 0)
+        // "Changes 2": the word and how many files changed, no badge (0.31).
+        Button(action: open) {
+            HStack(spacing: 5) {
+                Image(systemName: "doc.on.doc")
+                if let files = ship?.files, files > 0 { Text("Changes \(files)") } else { Text("Changes") }
+            }
+            .fixedSize()
+        }
             .tint(.primary)
             .accessibilityValue(ship.map { Text(verbatim: "+\($0.added) −\($0.removed)") } ?? Text(verbatim: ""))
             .accessibilityIdentifier("changes-pill")

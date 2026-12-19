@@ -107,6 +107,9 @@ final class Fleet {
     let taskDraft = TaskDraft()
     /// The tab in front at the list's foot (0.31).
     var homeTab = HomeTab.agents
+    /// "New Tab" of the tabs' sheet: the strip opens its chooser once the
+    /// sheet is away.
+    var newTabRequested = false
     var taskBooks = [UUID: TaskBook]()
     var pendingClose: DeferredClose?
     var panel: Panel? {

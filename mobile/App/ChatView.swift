@@ -230,7 +230,8 @@ struct ChatRowView: View {
                 if files > 0 { changes(files, of: turn).padding(.trailing, 15) }
                 if let words {
                     // As far in as the words it copies.
-                    ChatCopyButton(words: words.copied).padding(.leading, -15).padding(.vertical, files > 0 ? -4 : -10)
+                    ChatCopyButton(words: words.copied, worded: true).padding(.leading, -8)
+                        .padding(.vertical, files > 0 ? -4 : -10)
                         .accessibilityIdentifier("chat-copy")
                     if feed.forkable(words),
                         let fork = feed.goOnWords(host: host, terminal: terminal, at: words.id, way: nil)
@@ -238,8 +239,13 @@ struct ChatRowView: View {
                         Button {
                             host.openAgent(words: fork)
                         } label: {
-                            Image(systemName: "arrow.triangle.branch").chatFont(size: 13.5, weight: .medium)
-                                .foregroundStyle(Ink.secondary).frame(width: 44, height: 44).contentShape(.rect)
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.triangle.branch")
+                                Text("Fork")
+                            }
+                            .chatFont(size: 13.5, weight: .medium)
+                            .foregroundStyle(Ink.secondary).padding(.horizontal, 8)
+                            .frame(minHeight: 44).contentShape(.rect)
                         }
                         .buttonStyle(.plain)
                         .padding(.vertical, files > 0 ? -4 : -10)
@@ -256,7 +262,7 @@ struct ChatRowView: View {
             fleet.panel = .changes(host.id, terminal.id)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch").chatFont(size: 13)
+                Image(systemName: "doc.on.doc").chatFont(size: 13)
                 files == 1 ? Text("1 file") : Text("\(files) files")
                 if let add = turn["add"]?.int, add > 0 {
                     Text(verbatim: "+\(add)").foregroundStyle(Ink.added)
