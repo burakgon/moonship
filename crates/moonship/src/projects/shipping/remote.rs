@@ -179,13 +179,16 @@ pub(crate) const UNSURE: &str = "Refresh this branch on GitHub to check whether 
 // Use the repository ID and two existing refs. No command here can push,
 // create a fork, interpret the text as flags, or read it from another file.
 impl Snapshot {
-    pub(super) fn create(
-        &self, gh: &Github, p: &Progress, draft: bool, title: &str, body: &str,
+    /// Opens it, into `base` where one is given: another pull request's
+    /// branch, to stack on it (0.31); else into the default branch.
+    pub(super) fn create_into(
+        &self, gh: &Github, p: &Progress, draft: bool, title: &str, body: &str, base: Option<&str>,
     ) -> Result<Pull, String> {
         let branch = &p.push.as_ref().ok_or(INVALID)?.target;
+        let into = base.unwrap_or(&self.base);
         let input = format!(
             r#"{{"repositoryId":{},"headRefName":{},"baseRefName":{},"draft":{draft},"title":{},"body":{}}}"#,
-            quoted(&self.repository), quoted(branch), quoted(&self.base), quoted(title), quoted(body),
+            quoted(&self.repository), quoted(branch), quoted(into), quoted(title), quoted(body),
         );
         let request = format!(r#"{{"query":{},"variables":{{"input":{input}}}}}"#, quoted(CREATE));
         let text = gh.graphql(&request, UNSURE)?;
@@ -195,7 +198,7 @@ impl Snapshot {
         let pr = parse_pull(&text, row, &gh.repo).ok_or(UNSURE)?;
         if root.get("errors").is_some() || flag(&text, row.get("isCrossRepository").ok_or(UNSURE)?) != Some(false)
             || row.get("headRefName").and_then(Value::as_str) != Some(branch)
-            || pr.base != self.base || pr.head != p.head
+            || pr.base != into || pr.head != p.head
         {
             return Err(UNSURE.into());
         }

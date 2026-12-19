@@ -20,7 +20,7 @@ const NOTE: usize = 64 << 10;
 
 /// The commands of this file, as `projects` names them.
 pub(crate) fn ours(command: &str) -> bool {
-    matches!(command, "pull-page" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "pull-shown" | "write" | "write-stop")
+    matches!(command, "pull-page" | "pull-more" | "pull-diff" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "pull-shown" | "write" | "write-stop")
 }
 
 /// The host of a workspace's branch, and the branch there.
@@ -58,10 +58,18 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             super::writer::run(id, &folder, profile, ask, how)
         }
         ("write-stop", []) => Ok(super::writer::stop(id)),
-        ("pull-watch", [on @ ("on" | "off")]) => {
+        // What the watcher tells this pull request's agent: as Settings say
+        // (`default`, or `on` from a window of before 0.31), or `off`,
+        // `failures`, `everything` for this one alone (0.31).
+        ("pull-watch", [on @ ("on" | "off" | "default" | "failures" | "everything")]) => {
             let note = Note::change(id, |note| {
-                note.watch = *on == "on";
-                if note.watch {
+                let was = note.level().to_owned();
+                note.tell = match *on {
+                    "on" | "default" => String::new(),
+                    level => (*level).to_owned(),
+                };
+                note.watch = note.level() != "off";
+                if note.watch && was == "off" {
                     // What was said before the eye opened is the person's
                     // to tell, by anyone.
                     for newest in [note.said.last(), note.vouched.last()].into_iter().flatten() {
@@ -78,7 +86,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 true
             });
             let note = note.ok_or("Moonship has not seen a pull request of this workspace yet. Open its page first.")?;
-            Ok(format!(r#"{{"version":1,"watch":{}}}"#, note.watch))
+            Ok(J::obj().with("version", 1u64).with("watch", note.level() != "off").with("tell", note.level()).with("own", !note.tell.is_empty()).text())
         }
         // The comments from outside the repository the person was shown on
         // the page (0.30): the page's line counts the others.
@@ -104,15 +112,45 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             if let Some(page) = &page {
                 Note::seen(id, &gh.repo, &branch, page, false);
             }
-            let note = Note::read(id).filter(|note| note.watch);
+            let note = Note::read(id).filter(|note| note.level() != "off");
             let outside = note.as_ref().zip(page.as_ref()).map_or(0, |(note, page)| note.unshown(page).len());
+            let level = Note::read(id).map_or_else(|| crate::settings::current().pull_tell.to_owned(), |note| note.level().to_owned());
+            let own = Note::read(id).is_some_and(|note| !note.tell.is_empty());
             Ok(J::obj()
                 .with("version", 1u64)
                 .with("pull", page.as_ref().map_or(J::Null, Page::json))
                 .with("watch", note.is_some())
                 .with("untold", note.as_ref().map_or("", |note| note.untold.as_str()))
                 .with("outside", outside)
+                // 0.31: what it tells, and whether this one says so itself.
+                .with("tell", level)
+                .with("own", own)
                 .text())
+        }
+        // 0.31: what the tab of a pull request shows beyond its page.
+        ("pull-more", [number]) => {
+            let number = number.parse::<u64>().map_err(|_| "Name a pull request by its number.")?;
+            let _permit = github::Permit::acquire()?;
+            let (gh, _) = host_of(&folder)?;
+            super::pull_more::more(&gh, number)
+        }
+        // 0.31: what a pull request changes, whole or of one of its
+        // commits, as GitHub prints it, for its Files tab.
+        ("pull-diff", [number, rest @ ..]) => {
+            let number = number.parse::<u64>().map_err(|_| "Name a pull request by its number.")?;
+            let commit = match rest {
+                [] => None,
+                [oid] if (7..=64).contains(&oid.len()) && oid.bytes().all(|b| b.is_ascii_hexdigit()) => Some(*oid),
+                _ => return Err("Name a commit by its hash.".into()),
+            };
+            let _permit = github::Permit::acquire()?;
+            let (gh, _) = host_of(&folder)?;
+            let path = match commit {
+                Some(oid) => format!("repos/{}/commits/{oid}", gh.repo),
+                None => format!("repos/{}/pulls/{number}", gh.repo),
+            };
+            let text = gh.diff(&path)?;
+            Ok(J::obj().with("version", 1u64).with("number", number).with("commit", commit.map_or(J::Null, J::from)).with("diff", text.as_str()).text())
         }
         ("pull-log", [job]) => {
             let _permit = github::Permit::acquire()?;
@@ -228,6 +266,27 @@ fn act_of(act: &str, words: &[&str]) -> Result<Act, String> {
         ("request" | "unrequest", [login]) => Act::Request { number: 0, login: (*login).to_owned(), asked: act == "request" },
         ("delete-branch", []) => Act::DeleteBranch(String::new()),
         ("rerun", [which @ ("failed" | "all")]) => Act::Rerun { runs: Vec::new(), checks: Vec::new(), failed: *which == "failed" },
+        // 0.31: the tab of a pull request.
+        ("label", [id, on @ ("on" | "off")]) => Act::Label { id: (*id).to_owned(), on: *on == "on" },
+        ("react", [subject, content, on @ ("on" | "off")]) if super::pull_more::CONTENTS.iter().any(|(word, _)| word == content) => {
+            Act::React { subject: (*subject).to_owned(), content: (*content).to_owned(), on: *on == "on" }
+        }
+        ("viewed", [path, on @ ("on" | "off")]) if !path.is_empty() && path.len() <= 4096 && !path.contains('\0') => Act::Viewed { path: (*path).to_owned(), on: *on == "on" },
+        ("edit-comment", [id, text]) => Act::EditComment { id: (*id).to_owned(), text: said(text)? },
+        ("delete-comment", [id]) => Act::DeleteComment((*id).to_owned()),
+        ("review", [event @ ("comment" | "approve" | "request-changes"), text]) => {
+            if text.len() > SAID || text.contains('\0') || *event == "request-changes" && text.trim().is_empty() {
+                return Err("Say what changes are needed: up to 24 KB.".into());
+            }
+            Act::Review { event: event.to_ascii_uppercase().replace('-', "_"), text: (*text).to_owned() }
+        }
+        ("line", [path, line, side @ ("left" | "right"), how @ ("add" | "now"), text]) => {
+            let line = line.parse::<u64>().ok().filter(|n| (1..1_000_000_000).contains(n)).ok_or("Name the line by its number.")?;
+            if path.is_empty() || path.len() > 4096 || path.contains('\0') {
+                return Err("Name the file by its path.".into());
+            }
+            Act::Line { path: (*path).to_owned(), line, side: side.to_ascii_uppercase(), text: said(text)?, now: *how == "now", number: 0, head: String::new() }
+        }
         _ => return Err(super::UNKNOWN.into()),
     })
 }
@@ -237,6 +296,7 @@ fn act_of(act: &str, words: &[&str]) -> Result<Act, String> {
 fn completed(act: Act, page: &Page) -> Result<Act, String> {
     Ok(match act {
         Act::Request { login, asked, .. } => Act::Request { number: page.number, login, asked },
+        Act::Line { path, line, side, text, now, .. } => Act::Line { path, line, side, text, now, number: page.number, head: page.head.clone() },
         Act::DeleteBranch(_) if page.branch_ref.is_empty() => return Err("Its branch is gone already, or yours to delete on GitHub only.".into()),
         Act::DeleteBranch(_) => Act::DeleteBranch(page.branch_ref.clone()),
         // As the host reruns them: a failed, cancelled or timed out check
@@ -484,6 +544,13 @@ pub(super) struct Note {
     /// Those the person was shown on the page, by id (0.30): the page's
     /// line counts every other, whatever was handed.
     pub shown: Vec<String>,
+    /// What the agent is told of this one where it says so itself: off,
+    /// failures or everything; empty for what Settings say (0.31).
+    pub tell: String,
+    /// Its place in the merge queue when last seen, and the head it left
+    /// the queue at without being merged (0.31).
+    pub queue: u64,
+    pub dequeued: String,
     /// Why the agent was not told what waits, where it was not: said on
     /// the page with a button that hands it over.
     pub untold: String,
@@ -561,6 +628,9 @@ impl Note {
             vouched: j.get("vouched").map(words).unwrap_or_default(),
             handed: j.get("handed").map(words).unwrap_or_default(),
             shown: j.get("shown").map(words).unwrap_or_default(),
+            tell: s("tell"),
+            queue: n("queue"),
+            dequeued: s("dequeued"),
             untold: s("untold"),
             missed: j.get("missed").map(words).unwrap_or_default(),
         })
@@ -595,6 +665,9 @@ impl Note {
             .with("untold", self.untold.as_str())
             .with("missed", list(&self.missed))
             .with("shown", list(&self.shown))
+            .with("tell", self.tell.as_str())
+            .with("queue", self.queue)
+            .with("dequeued", self.dequeued.as_str())
     }
 
     pub(super) fn write(&self, id: &str) {
@@ -719,7 +792,21 @@ impl Note {
         note.said = said;
         note.vouched = Self::others(page, true);
         note.seen = now();
+        // It left the merge queue without being merged.
+        if note.queue > 0 && page.queue == 0 && matches!(page.state, "open" | "draft") {
+            note.dequeued.clone_from(&page.head);
+        }
+        note.queue = page.queue;
         note
+    }
+
+    /// What the agent is told of it: its own word, else Settings' (0.31:
+    /// every pull request is watched, failures told by default).
+    pub(super) fn level(&self) -> &str {
+        match self.tell.as_str() {
+            "off" | "failures" | "everything" => &self.tell,
+            _ => crate::settings::current().pull_tell,
+        }
     }
 
     /// The change `what` as a window says it, in a sentence.

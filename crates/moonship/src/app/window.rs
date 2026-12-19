@@ -536,6 +536,7 @@ fn open(
         issues_page: None,
         pulls: Default::default(),
         pulls_page: None,
+        pulls_begun: None,
         projects_page: None,
         usage_popover: None,
         desk: Default::default(),
@@ -1202,6 +1203,9 @@ struct Viewer {
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
     pulls_page: Option<super::pulls_page::PullsPage>,
+    /// A workspace being started on a pull request's branch: what comes of
+    /// it, and what was asked (0.31).
+    pulls_begun: Option<(std::sync::mpsc::Receiver<Result<u32, String>>, super::pulls_page::Begin)>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
@@ -3662,6 +3666,8 @@ impl Viewer {
     fn draw(&mut self, view: View) {
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
+        // A pull request's diff, laid out while the window may still change.
+        let pull_files = self.draw_pull_files(view);
         // The card under a chat's name goes once another surface takes the
         // front: a page, a card, Settings, a file or a review (0.31).
         if self.has_dialog() {
@@ -3858,7 +3864,7 @@ impl Viewer {
         self.draw_issues_page(view, &mut over);
         self.draw_pulls_page(view, &mut over);
         self.draw_actions_page(view, &mut over);
-        self.draw_pull_page(view, &mut over);
+        self.draw_pull_page(view, &mut over, pull_files);
         self.draw_agent_picker_over_page(view, &mut over);
         self.draw_browser_more(view, &mut over);
         self.draw_projects_page(view, &mut over);

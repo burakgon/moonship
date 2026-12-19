@@ -1,0 +1,37 @@
+#!/bin/sh
+# A github.com account only inside this disposable home: it answers reads
+# from files and writes down every change it is asked for.
+set -eu
+[ "$PWD" = / ] && [ "$GH_HOST" = github.com ] && [ "$GH_PROMPT_DISABLED" = 1 ] || exit 1
+[ -z "${GH_REPO-}${GIT_DIR-}${MOONSHIP_TERMINAL-}" ] || exit 1
+if [ "$1 $2" = "auth status" ]; then
+    exit 0
+fi
+if [ "$1 $2" = "api --hostname" ]; then
+    # A REST change: its method, its path and what it sends.
+    [ "$4" = "--method" ] || { echo '{}'; exit 0; }
+    body=""
+    case " $* " in *" --input - "*) body=$(cat) ;; esac
+    printf 'REST %s %s %s\n' "$5" "$6" "$body" >> "$HOME/writes"
+    echo '{"id":1}'
+    exit 0
+fi
+[ "$1 $2" = "api graphql" ] || exit 1
+input=$(cat)
+case "$input" in
+    *'createPullRequest('*)
+        printf '%s\n' "$input" >> "$HOME/writes"
+        cp "$HOME/after" "$HOME/reply"
+        cat "$HOME/created" ;;
+    *'"query":"mutation'*)
+        printf '%s\n' "$input" >> "$HOME/writes"
+        case "$input" in
+            *'pullRequestReview{ id }'*) echo '{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"PRR_new"}}}}' ;;
+            *) echo '{"data":{}}' ;;
+        esac ;;
+    *'reviews(states:PENDING'*) cat "$HOME/pending" ;;
+    *'assignableUsers(first:100){nodes{login}} labels'*) cat "$HOME/choices" ;;
+    *viewerDefaultMergeMethod*) cat "$HOME/page" ;;
+    *'repository(owner:'*) cat "$HOME/reply" ;;
+    *) exit 1 ;;
+esac

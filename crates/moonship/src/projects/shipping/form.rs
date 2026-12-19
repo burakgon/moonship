@@ -1,5 +1,6 @@
 //! A confirmation names the workspace, its exact push preview, both
 //! GitHub refs and the offered form. Only the user supplies the final text.
+use crate::chat::js::J;
 use super::{CHANGED, TEXT, github, key, quoted, remote, ship};
 use crate::projects::{exchange, saved_folder, valid_title};
 use crate::{runtime::Runtime, sys, wire::Writer};
@@ -7,7 +8,7 @@ use std::fs::File;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
 
-const FIRST: &str = "Push this branch to GitHub before opening a pull request.";
+pub(crate) const FIRST: &str = "Push this branch to GitHub before opening a pull request.";
 const BASE: &str = "Publish the starting branch on GitHub or choose a different base in Terminal.";
 
 // A lost answer can precede the PR becoming visible. Serialize forms
@@ -60,6 +61,74 @@ fn offer(name: &str, subjects: &[String], template: &str) -> Result<(String, Str
     Ok((title.into(), body))
 }
 
+/// What the form asks besides its title and words (0.31): the branch it
+/// goes into, where not the default, its reviewers and its labels.
+#[derive(Default)]
+struct Wants {
+    base: Option<String>,
+    reviewers: Vec<String>,
+    labels: Vec<String>,
+}
+
+fn wants(options: &[&str]) -> Result<Wants, String> {
+    let mut wants = Wants::default();
+    let mut rest = options;
+    let login = |name: &str| (1..=39).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    loop {
+        match rest {
+            [] => return Ok(wants),
+            ["--base", base, more @ ..] if !base.is_empty() && base.len() <= 255 && !base.starts_with('-') && !base.contains(['\0', '\n', ' ', '~', '^', ':', '?', '*', '[', '\\']) && !base.contains("..") => {
+                wants.base = Some((*base).to_owned());
+                rest = more;
+            }
+            ["--reviewer", name, more @ ..] if login(name) && wants.reviewers.len() < 20 => {
+                wants.reviewers.push((*name).to_owned());
+                rest = more;
+            }
+            ["--label", name, more @ ..] if !name.trim().is_empty() && name.len() <= 100 && !name.contains(['\0', '\n']) && wants.labels.len() < 20 => {
+                wants.labels.push((*name).to_owned());
+                rest = more;
+            }
+            _ => return Err("The form asks for a base branch, reviewers by their logins and labels by their names.".into()),
+        }
+    }
+}
+
+/// What the form offers to choose (0.31): who may review, the labels, and
+/// the open issues, newest first; read from GitHub, never written.
+const CHOICES: &str = "query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\
+assignableUsers(first:100){nodes{login}} labels(first:100){nodes{name color}} \
+issues(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title}}} viewer{login}}";
+
+pub(super) fn choices(folder: &str) -> Result<String, String> {
+    let p = ship::progress(folder)?;
+    let push = p.push.as_ref().ok_or(p.reason)?;
+    let repo = github::repository(&push.destination).map_err(|_| "This branch does not go to GitHub.")?;
+    let _permit = github::Permit::acquire()?;
+    let gh = github::Github::connect(repo)?;
+    let (owner, name) = gh.repo.split_once('/').unwrap_or_default();
+    let request = J::obj().with("query", CHOICES).with("variables", J::obj().with("owner", owner).with("name", name)).text();
+    let text = gh.graphql(&request, "GitHub did not say who may review, nor its labels.")?;
+    read_choices(&text)
+}
+
+/// GitHub's answer as the form reads it: whatever it holds, a line each.
+fn read_choices(text: &str) -> Result<String, String> {
+    let told = J::parse(text).ok_or("GitHub's answer could not be read.")?;
+    if let Some(error) = told.arr("errors").first() {
+        let said: String = error.str("message").unwrap_or("it refused").chars().filter(|c| !c.is_control()).take(200).collect();
+        return Err(format!("GitHub said: {said}"));
+    }
+    let repo = told.get("data").and_then(|d| d.get("repository")).ok_or("GitHub's answer could not be read.")?;
+    let viewer = told.get("data").and_then(|d| d.get("viewer")).and_then(|v| v.str("login")).unwrap_or_default();
+    let clean = |s: &str, most: usize| s.chars().filter(|c| !c.is_control()).take(most).collect::<String>();
+    let nodes = |key: &str| repo.get(key).map(|k| k.arr("nodes").to_vec()).unwrap_or_default();
+    let reviewers: Vec<J> = nodes("assignableUsers").iter().filter_map(|u| u.str("login")).filter(|l| *l != viewer && !l.is_empty()).map(|l| J::from(clean(l, 39).as_str())).collect();
+    let labels: Vec<J> = nodes("labels").iter().filter_map(|l| Some(J::obj().with("name", clean(l.str("name")?, 100).as_str()).with("color", clean(l.str("color").unwrap_or_default(), 6).as_str()))).collect();
+    let issues: Vec<J> = nodes("issues").iter().filter_map(|i| Some(J::obj().with("number", i.num("number").filter(|n| *n >= 1. && *n < 1e10)?).with("title", clean(i.str("title").unwrap_or_default(), 300).as_str()))).collect();
+    Ok(J::obj().with("version", 1u64).with("reviewers", J::Arr(reviewers)).with("labels", J::Arr(labels)).with("issues", J::Arr(issues)).text())
+}
+
 pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, args: &[&str]) -> Result<String, String> {
     if let [_, _, title, body] = args
         && (!valid_title(title) || body.len() > TEXT || body.contains('\0'))
@@ -100,18 +169,47 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, args: &[&str]) 
     w.tag(1).bytes(&nonce).bytes(&push.fingerprint()).str(&repo).str(&server.repository).str(&server.base)
         .str(&server.start).str(&title).str(&body);
     let seen = key("pr", id, &w.finish());
-    let [given, mode, title, body] = args else {
+    let (fixed, options) = args.split_at(args.len().min(4));
+    let [given, mode, title, body] = fixed else {
+        // What goes in, as the form shows it folded (0.31): at the end.
+        let (commits, files) = p.going(folder, &server.start).unwrap_or_default();
+        let commits = commits.iter().map(|(short, subject)| format!(r#"{{"short":{},"title":{}}}"#, quoted(short), quoted(subject))).collect::<Vec<_>>().join(",");
+        let files = files.iter().map(|(path, added, removed)| format!(r#"{{"path":{},"added":{added},"removed":{removed}}}"#, quoted(path))).collect::<Vec<_>>().join(",");
         return Ok(format!(
-            r#"{{"version":1,"key":"{seen}","repo":{},"branch":{},"head":"{}","target":{},"base":{},"title":{},"body":{},"draft":false}}"#,
+            r#"{{"version":1,"key":"{seen}","repo":{},"branch":{},"head":"{}","target":{},"base":{},"title":{},"body":{},"draft":false,"commits":[{commits}],"files":[{files}]}}"#,
             quoted(&repo), quoted(&p.branch), push.head, quoted(&push.target), quoted(&server.base), quoted(&title), quoted(&body),
         ));
     };
+    let wants = wants(options)?;
     if *given != seen {
         return Err(CHANGED.into());
     }
     renew(&reservation)?;
-    match server.create(&gh, &p, *mode == "draft", title, body) {
-        Ok(pr) => Ok(answer(&pr, true)),
+    match server.create_into(&gh, &p, *mode == "draft", title, body, wants.base.as_deref()) {
+        Ok(pr) => {
+            // Its reviewers and labels, once it is open: what GitHub
+            // refuses of them is said, and the pull request stays open.
+            let mut refused = Vec::new();
+            let number = J::parse(&pr.json).and_then(|j| j.num("number")).filter(|n| *n >= 1. && *n < 1e10).map_or(0, |n| n as u64);
+            if number > 0 && !wants.reviewers.is_empty() {
+                let reviewers = J::obj().with("reviewers", J::Arr(wants.reviewers.iter().map(|r| J::from(r.as_str())).collect())).text();
+                if gh.rest("POST", &format!("repos/{}/pulls/{}/requested_reviewers", gh.repo, number), Some(&reviewers), "GitHub did not ask them for a review.").is_err() {
+                    refused.push("GitHub did not ask the reviewers.");
+                }
+            }
+            if number > 0 && !wants.labels.is_empty() {
+                let labels = J::obj().with("labels", J::Arr(wants.labels.iter().map(|l| J::from(l.as_str())).collect())).text();
+                if gh.rest("POST", &format!("repos/{}/issues/{}/labels", gh.repo, number), Some(&labels), "GitHub did not add the labels.").is_err() {
+                    refused.push("GitHub did not add the labels.");
+                }
+            }
+            let mut said = answer(&pr, true);
+            if !refused.is_empty() {
+                said.pop();
+                said.push_str(&format!(r#","refused":{}}}"#, quoted(&refused.join(" "))));
+            }
+            Ok(said)
+        }
         // The request may have succeeded. Only read again, never retry a write.
         Err(reason) => match remote::inspect(&gh, &p, false) {
             Ok(s) if s.repository == server.repository => s.pull.map(|pr| answer(&pr, false)).ok_or(reason),

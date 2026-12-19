@@ -1,7 +1,8 @@
 //! The page of pull requests in the window: the projects of the computer
 //! in front it reads, the Sidebar's count, and the page of one it opens.
 use super::*;
-use crate::app::pulls_page::{Outcome, Project, PullsPage, Row};
+use super::menu::{Menu, Offer};
+use crate::app::pulls_page::{Begin, Outcome, Project, PullsPage, Row};
 
 impl Viewer {
     /// The projects on GitHub the list reads: one each, with the workspace
@@ -27,6 +28,7 @@ impl Viewer {
         if self.pulls.wake() {
             view.request_frame();
         }
+        self.tend_pull_begun(view);
         if let Some(projects) = self.pulls_projects() {
             let connection = self.connection.clone();
             let free = self.key && self.pulls_row_shown();
@@ -79,7 +81,11 @@ impl Viewer {
         if PullsPage::stale(&self.pulls) {
             self.pulls.ask(&view.waker());
         }
-        self.pulls_page = Some(PullsPage::new(computer));
+        let mut page = PullsPage::new(computer);
+        if let Some(bar) = &self.bar {
+            page.workspaces = Self::on_branches(bar);
+        }
+        self.pulls_page = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
     }
@@ -102,6 +108,11 @@ impl Viewer {
         // its workspace (0.31).
         self.close_middle(view);
         self.open_pull_page_of(view, id, row.number, row.url);
+    }
+
+    /// The workspaces on branches: (project folder, branch, name).
+    fn on_branches(bar: &crate::app::sidebar::Bar) -> Vec<(String, String, String)> {
+        bar.projects.workspaces.iter().filter(|ws| !ws.branch.is_empty()).map(|ws| (ws.root.clone(), ws.branch.clone(), ws.name.clone())).collect()
     }
 
     pub(super) fn pulls_input(&mut self, view: View, event: &Event) -> bool {
@@ -130,15 +141,139 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
+        // The workspaces on its rows' branches, as the window knows them.
+        if let Some(bar) = &self.bar {
+            page.workspaces = Self::on_branches(bar);
+        }
         if !mine {
             return false;
         }
         match page.input(view, &mut self.pulls, event, room, self.glyphs.scale) {
             Outcome::Stay => {}
             Outcome::Close => self.close_pulls_page(view),
-            Outcome::Open(row) => self.open_pull_of(view, *row),
+            Outcome::Open(row, review) => {
+                self.open_pull_of(view, *row);
+                if review && let Some(page) = &mut self.pull_page {
+                    page.open_review();
+                }
+            }
+            Outcome::Start(row) => {
+                let agents = self.bar.as_ref().map(|bar| bar.projects.agents.clone()).unwrap_or_default();
+                if let Some(page) = &mut self.pulls_page {
+                    page.open_start(*row, agents);
+                }
+            }
+            Outcome::Begin(begin) => self.begin_pull_workspace(view, *begin),
+            Outcome::Url(url) => self.open(&url),
+            Outcome::Menu(under, items) => {
+                let mut menu = Menu::new();
+                for item in items {
+                    match item {
+                        Some((title, ticked, word)) => menu.choose(title, ticked, Offer::Pull(format!("list:{word}"))),
+                        None => menu.rule(),
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::SignIn(root) => self.sign_in_to_github(view, &root),
+            Outcome::Changes => {
+                self.close_pulls_page(view);
+                self.toggle_changes(view);
+            }
         }
         true
+    }
+
+    /// What a menu of the page of pull requests picked.
+    pub(super) fn pulls_pick(&mut self, view: View, word: &str) {
+        if let Some(page) = &mut self.pulls_page {
+            page.pick(&view.waker(), &mut self.pulls, word);
+            view.request_frame();
+        }
+    }
+
+    /// `gh auth login` in a Terminal of the project's folder, for the
+    /// person to sign in with GitHub's own program.
+    fn sign_in_to_github(&mut self, view: View, root: &str) {
+        let (mut argv, _, env) = self.connection.shell(&self.settings);
+        argv.extend(["-c".to_owned(), "gh auth login --hostname github.com; exec \"${SHELL:-/bin/sh}\" -l".to_owned()]);
+        self.close_pulls_page(view);
+        self.start_terminal(view, Request::Open { argv, cwd: root.to_owned(), env }, None);
+    }
+
+    /// Makes the workspace the sheet asked for, off the window's thread:
+    /// its project's branches read anew from GitHub, the pull request's
+    /// branch found among them, a workspace of its own from it with its
+    /// agent; then the pull request goes into the agent's field where the
+    /// sheet says so.
+    fn begin_pull_workspace(&mut self, view: View, begin: Begin) {
+        let Some(project) = self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == begin.row.root)) else {
+            if let Some(page) = &mut self.pulls_page {
+                page.start_ended(Some("This project is not on this computer any more.".into()));
+            }
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (connection, waker) = (self.connection.clone(), view.waker());
+        let branch = begin.row.branch.clone();
+        let (name, agent) = (begin.name.clone(), begin.agent.clone());
+        // The pull request as the agent's first message, where asked.
+        let row = &begin.row;
+        let task = (begin.tell && !agent.is_empty()).then(|| format!("Look at pull request #{} of {}, \"{}\": {} into {}. {}", row.number, row.project, row.title, row.branch, row.base, row.url));
+        let id = project.workspace.clone();
+        let _ = std::thread::Builder::new().name("pull-start".into()).spawn(move || {
+            let made = (|| -> Result<u32, String> {
+                // The remote's branches as they are now: the pull
+                // request's among them.
+                let _ = crate::app::projects::request(&connection, &["fetch", &id]);
+                let bases = crate::app::projects::request(&connection, &["bases", &id])?;
+                let bases = crate::chat::js::J::parse(&bases).ok_or("The computer's answer could not be read.")?;
+                let key = bases
+                    .arr("bases")
+                    .iter()
+                    .find(|b| b.str("detail") == Some("Remote branch") && b.str("name") == Some(branch.as_str()))
+                    .and_then(|b| b.str("key"))
+                    .ok_or_else(|| format!("{branch} is not among the project's branches on GitHub. Refresh, and try again."))?
+                    .to_owned();
+                let mut args = vec!["create", id.as_str(), name.as_str(), "--latest", key.as_str()];
+                if !agent.is_empty() {
+                    args.extend(["--agent", agent.as_str()]);
+                }
+                if let Some(task) = &task {
+                    args.extend(["--task", task.as_str()]);
+                }
+                let told = crate::app::projects::request(&connection, &args)?;
+                let told = crate::chat::js::J::parse(&told).ok_or("The computer's answer could not be read.")?;
+                told.num("terminal").filter(|n| *n >= 1. && *n < 4e9).map(|n| n as u32).ok_or_else(|| "The workspace was made, but its Terminal did not open. Open it from the list.".into())
+            })();
+            if tx.send(made).is_ok() {
+                waker.wake();
+            }
+        });
+        self.pulls_begun = Some((rx, begin));
+    }
+
+    /// What came of a workspace started on a pull request's branch.
+    pub(super) fn tend_pull_begun(&mut self, view: View) {
+        let Some((rx, _)) = &self.pulls_begun else { return };
+        let Ok(made) = rx.try_recv() else { return };
+        self.pulls_begun = None;
+        match made {
+            Ok(terminal) => {
+                if let Some(page) = &mut self.pulls_page {
+                    page.start_ended(None);
+                }
+                self.close_pulls_page(view);
+                let route = self.connection.clone();
+                self.visit_terminal(view, &route, terminal);
+            }
+            Err(why) => {
+                if let Some(page) = &mut self.pulls_page {
+                    page.start_ended(Some(why));
+                }
+            }
+        }
+        view.request_frame();
     }
 
     pub(super) fn draw_pulls_page(&self, view: View, over: &mut Vec<Mark<'_>>) {

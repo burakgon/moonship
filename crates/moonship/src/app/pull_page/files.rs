@@ -1,0 +1,425 @@
+//! The Files tab as the one-page diff (0.31, drawing `10d-pulls.html` 1,
+//! points 7 to 9): the diff page of the window given the pull request's
+//! patches as GitHub prints them (`pull-diff`), whole or of one commit, with
+//! the Viewed ticks kept on GitHub and "Changed since you viewed it". Under
+//! a line stand its review threads, and the field a "+" opens: "Add to
+//! review" puts the comment in the pending review, "Comment now" sends it
+//! alone. Read from GitHub's own Files changed and T3 Code's diff panel.
+use super::{Done, PullPage, Sent, Spot, Tab, tab};
+use crate::app::{
+    card::{Paint, tint},
+    changes::{Changes, Chosen, Diff, Filler, Gap, Given, Home, Outcome as Seen, Viewed, Who},
+    glyphs::Style,
+    look,
+    multiline::{Editor, wrap},
+    projects::request,
+    renderer::{Align, Mark},
+    sidebar::Rect,
+    theme::Theme,
+};
+use crate::chat::js::J;
+use crate::review::{Call, File};
+use desktop::window::{Event, KeyKind, MouseKind, View, modifiers};
+use std::{cell::{Cell, RefCell}, fmt::Write as _, rc::Rc};
+
+/// The gap of the field a "+" opened.
+const FIELD: u64 = u64::MAX - 1;
+/// The room a thread's or the field's card takes, at most, in points.
+const CARD: f64 = 560.;
+const LINE: f64 = 20.;
+
+/// What the page and the gaps under its lines share: the threads to show,
+/// the field being written, and what it asked to send.
+/// A thread under its line: its file, its line, and who said what.
+type Thread = (String, u32, Vec<(String, String)>);
+
+#[derive(Default)]
+pub(super) struct Shared {
+    /// path, line (the side after the change), and the comments: who and
+    /// what they said.
+    threads: Vec<Thread>,
+    field: Option<Field>,
+    /// Where the field was drawn last, for its keys.
+    field_at: Cell<Rect>,
+    hover: Cell<u8>,
+    /// What the field asked to send, until the page sends it.
+    sent: Option<Line>,
+    sending: bool,
+    says: Option<String>,
+}
+
+pub(super) struct Field {
+    path: String,
+    /// The line of the diff it stands under, and its number in the file.
+    after: u32,
+    line: u32,
+    old: bool,
+    editor: Editor,
+}
+
+pub(super) struct Line {
+    path: String,
+    line: u32,
+    old: bool,
+    now: bool,
+    text: String,
+}
+
+/// The diff page of the Files tab, and what it is of.
+pub(super) struct FilesView {
+    pub page: Changes,
+    /// The commit it shows, or the whole pull request.
+    pub of: Option<String>,
+    pub head: String,
+    /// The ticks it was given, to give it GitHub's again when they change.
+    ticks: Vec<(String, String)>,
+}
+
+/// The gaps the page lays out under lines: the threads, and the field.
+struct Comments(Rc<RefCell<Shared>>);
+
+/// The lines a text takes in a card of `CARD` points.
+fn rows(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        for range in wrap(line, CARD - 40., |s| Style::Message.wide(s)) {
+            out.push(line.get(range).unwrap_or_default().to_owned());
+        }
+    }
+    out.truncate(12);
+    out
+}
+
+fn thread_height(comments: &[(String, String)]) -> f64 {
+    comments.iter().map(|(_, body)| 24. + LINE * rows(body).len().max(1) as f64).sum::<f64>() + 20.
+}
+
+/// The field's parts in its gap: the card, the words, Cancel, Comment now
+/// and Add to review.
+fn field_parts(at: Rect, scale: f64) -> [Rect; 5] {
+    let px = |n: f64| (n * scale).round() as i32;
+    let left = px(56.);
+    let card = Rect { x: at.x + left, y: at.y + px(6.), width: (at.width - left - px(16.)).min(px(CARD)).max(px(160.)), height: at.height - px(12.) };
+    let words = Rect { x: card.x + px(10.), y: card.y + px(8.), width: card.width - px(20.), height: card.height - px(56.) };
+    let y = card.y + card.height - px(40.);
+    let add_w = look::button_wide("Add to review", false, scale);
+    let now_w = look::button_wide("Comment now", false, scale);
+    let cancel_w = look::button_wide("Cancel", false, scale);
+    let add = Rect { x: card.x + card.width - px(10.) - add_w, y, width: add_w, height: px(30.) };
+    let now = Rect { x: add.x - px(8.) - now_w, width: now_w, ..add };
+    let cancel = Rect { x: now.x - px(8.) - cancel_w, width: cancel_w, ..add };
+    [card, words, cancel, now, add]
+}
+
+impl Filler for Comments {
+    fn gaps(&self, file: &File, diff: &Diff) -> Vec<Gap> {
+        let shared = self.0.borrow();
+        let mut gaps: Vec<Gap> = shared
+            .threads
+            .iter()
+            .enumerate()
+            .filter(|(_, (path, ..))| *path == file.path)
+            .filter_map(|(k, (_, line, comments))| {
+                let after = diff.lines.iter().position(|l| l.new == Some(*line))?;
+                Some(Gap { key: k as u64, who: Who::Filler, after: after as u32, height: thread_height(comments) })
+            })
+            .collect();
+        if let Some(field) = shared.field.as_ref().filter(|field| field.path == file.path) {
+            gaps.push(Gap { key: FIELD, who: Who::Filler, after: field.after, height: 128. });
+        }
+        gaps
+    }
+
+    fn open(&mut self, chosen: Chosen) -> bool {
+        let mut shared = self.0.borrow_mut();
+        // Words being written for another line stay theirs.
+        if shared.field.as_ref().is_some_and(|field| !field.editor.field.value.trim().is_empty()) || shared.sending {
+            return true;
+        }
+        shared.field = Some(Field { path: chosen.path, after: chosen.last, line: chosen.numbers.1, old: chosen.old, editor: Editor::commit(String::new()) });
+        shared.says = None;
+        true
+    }
+
+    fn draw(&self, key: u64, at: Rect, clip: Rect, scale: f64, theme: &Theme, keys: bool, marks: &mut Vec<Mark<'static>>, words: Option<&mut String>) -> Option<Rect> {
+        let shared = self.0.borrow();
+        let c = theme.chrome;
+        let px = |n: f64| (n * scale).round() as i32;
+        let mut p = Paint { marks, scale };
+        p.marks.push(Mark::Clip(Some(clip)));
+        let mut caret = None;
+        let mut said = String::new();
+        if key == FIELD {
+            let Some(field) = &shared.field else { return None };
+            shared.field_at.set(at);
+            let [card, text, cancel, now, add] = field_parts(at, scale);
+            look::surface(&mut p, card, 8., theme.plane(2), false, theme);
+            look::edge(&mut p, card, 8., tint(theme.accent(), 0x90));
+            let at_caret = field.editor.draw_focused(&mut p, text, theme, "Leave a comment on this line", keys);
+            if keys {
+                caret = Some(at_caret);
+            }
+            let side = if field.old { "the line before the change" } else { "line" };
+            let note = shared.says.clone().unwrap_or_else(|| if shared.sending { "Sending…".to_owned() } else { format!("Comment on {side} {}", field.line) });
+            let note_r = Rect { x: card.x + px(10.), y: add.y, width: cancel.x - card.x - px(16.), height: add.height };
+            p.text(note_r, &note, Style::Note, Align::Start, if shared.says.is_some() { theme.danger() } else { c.tertiary });
+            let ready = !field.editor.field.value.trim().is_empty() && !shared.sending;
+            let hover = shared.hover.get();
+            look::button(&mut p, cancel, "Cancel", None, look::Kind::Quiet, look::State::hover(hover == 1), theme);
+            look::button(&mut p, now, "Comment now", None, look::Kind::Plain, look::State::hover(hover == 2 && ready).off(!ready), theme);
+            look::button(&mut p, add, "Add to review", None, look::Kind::Primary, look::State::hover(hover == 3 && ready).off(!ready), theme);
+            let _ = writeln!(said, "pr-files field {text} {}:{} text {}", field.path, field.line, field.editor.field.value.replace('\n', "⏎"));
+            let _ = writeln!(said, "pr-files cancel {cancel} Cancel");
+            let _ = writeln!(said, "pr-files now {now} Comment now{}", if ready { "" } else { " off" });
+            let _ = writeln!(said, "pr-files add {add} Add to review{}", if ready { "" } else { " off" });
+        } else if let Some((path, line, comments)) = shared.threads.get(key as usize) {
+            let left = px(56.);
+            let card = Rect { x: at.x + left, y: at.y + px(6.), width: (at.width - left - px(16.)).min(px(CARD)).max(px(160.)), height: at.height - px(12.) };
+            look::surface(&mut p, card, 8., theme.plane(1), false, theme);
+            look::edge(&mut p, card, 8., theme.edge());
+            let mut y = card.y + px(8.);
+            for (who, body) in comments {
+                p.text(Rect { x: card.x + px(12.), y, width: card.width - px(24.), height: px(20.) }, who, Style::Tab, Align::Start, c.label);
+                y += px(24.);
+                for row in rows(body) {
+                    p.text(Rect { x: card.x + px(12.), y, width: card.width - px(24.), height: px(LINE) }, &row, Style::Message, Align::Start, c.secondary);
+                    y += px(LINE);
+                }
+            }
+            let _ = writeln!(said, "pr-files thread {card} {path}:{line} {}", comments.iter().map(|(who, _)| who.as_str()).collect::<Vec<_>>().join(","));
+        }
+        p.marks.push(Mark::Clip(None));
+        if let Some(words) = words {
+            words.push_str(&said);
+        }
+        caret
+    }
+
+    fn input(&mut self, view: View, key: u64, at: Rect, event: &Event, scale: f64) -> Option<Seen> {
+        let mut shared = self.0.borrow_mut();
+        let at = if key == FIELD || key == u64::MAX { if at.width > 0 { at } else { shared.field_at.get() } } else { return Some(Seen::Stay) };
+        let [_, text, cancel, now, add] = field_parts(at, scale);
+        let sending = shared.sending;
+        let Some(field) = shared.field.as_mut() else { return Some(Seen::Stay) };
+        let ready = !field.editor.field.value.trim().is_empty() && !sending;
+        let mut send = None;
+        match event {
+            Event::Mouse(mouse) => {
+                if field.editor.mouse(mouse, text, scale) {
+                    return Some(Seen::Stay);
+                }
+                let over = [(1, cancel), (2, now), (3, add)].into_iter().find(|(_, r)| r.contains(mouse.x, mouse.y)).map_or(0, |(n, _)| n);
+                match mouse.kind {
+                    MouseKind::Moved => shared.hover.set(over),
+                    MouseKind::Up if mouse.button == 0 => match over {
+                        1 => shared.field = None,
+                        2 if ready => send = Some(true),
+                        3 if ready => send = Some(false),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            Event::Key(k) if k.kind == Some(KeyKind::Down) && !k.composing => {
+                let primary = k.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && k.modifiers & modifiers::CONTROL != 0;
+                match k.code {
+                    // Esc puts an empty field away; written words stay.
+                    0x35 if field.editor.field.value.trim().is_empty() => shared.field = None,
+                    0x35 => {}
+                    0x24 | 0x4c if primary && ready => send = Some(k.modifiers & modifiers::SHIFT != 0),
+                    _ => {
+                        let before = field.editor.field.value.clone();
+                        field.editor.key(view, k, text, scale);
+                        if field.editor.field.value != before {
+                            shared.says = None;
+                        }
+                    }
+                }
+            }
+            Event::Text(words) | Event::Paste(words) => {
+                field.editor.insert(words);
+            }
+            Event::Marked { text, selected } => {
+                field.editor.field.composing.clone_from(text);
+                field.editor.field.composing_cursor = *selected;
+            }
+            Event::Copy => {
+                if let Some(words) = field.editor.field.selected_text() {
+                    let _ = view.set_pasteboard_text(words);
+                }
+            }
+            _ => {}
+        }
+        if let (Some(now), Some(field)) = (send, shared.field.as_ref()) {
+            let line = Line { path: field.path.clone(), line: field.line, old: field.old, now, text: field.editor.field.value.trim().to_owned() };
+            shared.sent = Some(line);
+        }
+        Some(Seen::Stay)
+    }
+
+    fn typing(&self) -> bool {
+        self.0.borrow().field.is_some()
+    }
+}
+
+impl PullPage {
+    /// Reads the diff the tab shows where it has none, or one of another
+    /// commit or head; gives the gaps the threads as the page has them now.
+    pub(super) fn tend_files(&mut self, view: View) {
+        let Some(page) = &self.page else { return };
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.threads = page
+                .open_threads()
+                .filter(|thread| !thread.outdated)
+                .filter_map(|thread| Some((thread.path.clone(), u32::try_from(thread.line).ok()?, thread.comments.iter().map(|c| (c.author.clone(), c.body.clone())).collect())))
+                .collect();
+        }
+        // GitHub's ticks, once they change.
+        if let (Some(files), Some(more)) = (&mut self.files, &self.more)
+            && files.of.is_none()
+        {
+            let ticks: Vec<(String, String)> = more.files.iter().map(|f| (f.path.clone(), f.viewed.clone())).collect();
+            if ticks != files.ticks {
+                for (path, viewed) in &ticks {
+                    files.page.set_viewed(path, viewed == "viewed");
+                }
+                files.ticks = ticks;
+            }
+        }
+        if self.tab != Tab::Files || self.files_reading {
+            return;
+        }
+        let head = page.head.clone();
+        let current = self.files.as_ref().is_some_and(|files| files.head == head && files.of == self.files_want);
+        let refused = self.files_failed.as_ref().is_some_and(|(of, at_head, _)| *of == self.files_want && *at_head == head);
+        if current || refused {
+            return;
+        }
+        let number = self.number.to_string();
+        let commit = self.files_want.clone();
+        if self.work(view, move |connection, id| {
+            let mut args = vec!["pull-diff", id, number.as_str()];
+            if let Some(commit) = &commit {
+                args.push(commit);
+            }
+            let text = request(connection, &args).map_err(|why| if why == crate::projects::UNKNOWN { tab::OLDER.to_owned() } else { super::failed(why) }).and_then(|body| {
+                J::parse(&body).and_then(|j| j.str("diff").map(str::to_owned)).ok_or_else(|| tab::OLDER.to_owned())
+            });
+            Done::Diff(commit, head, text)
+        }) {
+            self.files_reading = true;
+        }
+    }
+
+    /// What the computer gave of the diff.
+    pub(super) fn take_diff(&mut self, of: Option<String>, head: String, answer: Result<String, String>) {
+        self.files_reading = false;
+        match answer {
+            Ok(text) => {
+                self.files_failed = None;
+                let viewed = self.more.as_ref().filter(|_| of.is_none()).map(|more| Viewed {
+                    files: more.files.iter().filter(|f| f.viewed == "viewed").map(|f| f.path.clone()).collect(),
+                    changed_since: more.files.iter().filter(|f| f.viewed == "changed").map(|f| f.path.clone()).collect(),
+                });
+                let ticks = self.more.as_ref().filter(|_| of.is_none()).map(|more| more.files.iter().map(|f| (f.path.clone(), f.viewed.clone())).collect()).unwrap_or_default();
+                let title = match &of {
+                    Some(oid) => {
+                        let title = self.more.as_ref().and_then(|m| m.commits.iter().find(|c| c.oid == *oid)).map(|c| c.title.clone()).unwrap_or_default();
+                        format!("{} {title}", oid.get(..7).unwrap_or(oid))
+                    }
+                    None => "All commits".to_owned(),
+                };
+                let home = Home { terminal: 0, workspace: self.id.clone(), project: String::new(), folder: String::new(), call: Call::workspace(&self.id).unwrap_or_else(|| Call::list(0, "")) };
+                let given = Given { title, patches: crate::app::changes::split(&text), viewed, comments: of.is_none(), filler: Some(Box::new(Comments(self.shared.clone()))) };
+                self.files = Some(FilesView { page: Changes::given(home, self.connection.clone(), given), of, head, ticks });
+            }
+            Err(reason) => self.files_failed = Some((of, head, reason)),
+        }
+    }
+
+    /// The body's room under the tabs, where the diff stands.
+    pub(super) fn files_room(&self, room: Rect, scale: f64) -> Option<Rect> {
+        if self.tab != Tab::Files || self.files.is_none() || self.page.is_none() {
+            return None;
+        }
+        Some(self.body_of(room, scale))
+    }
+
+    /// Draws the diff under the tabs: before the page's own head, so that
+    /// Review's card stands over it.
+    pub fn draw_files(&mut self, view: View, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'static>>) {
+        let Some(body) = self.files_room(room, scale) else { return };
+        let keys = self.focus.is_none() && self.review.is_none();
+        Paint { marks: &mut *marks, scale }.fill(body, 0., tint(theme.background, 0xff));
+        if let Some(files) = &mut self.files {
+            files.page.draw(view, body, scale, theme, keys, marks);
+        }
+    }
+
+    /// The diff's lines for the window's seam.
+    pub(super) fn describe_files(&self, room: Rect, scale: f64, theme: &Theme) -> String {
+        match (self.files_room(room, scale), &self.files) {
+            (Some(body), Some(files)) => files.page.describe(body, scale, theme),
+            _ => String::new(),
+        }
+    }
+
+    /// An event for the diff, where it is one: true where it took it.
+    pub(super) fn files_input(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> bool {
+        let Some(body) = self.files_room(room, scale) else { return false };
+        let keys = self.focus.is_none() && self.review.is_none();
+        let take = match event {
+            Event::Mouse(m) => body.contains(m.x, m.y) && self.review.is_none(),
+            Event::Scroll(s) => body.contains(s.x, s.y),
+            Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Copy => keys,
+            _ => false,
+        };
+        if !take {
+            return false;
+        }
+        let Some(files) = &mut self.files else { return false };
+        let seen = files.page.input(view, event, body, scale, theme);
+        if let Seen::Viewed { path, viewed } = seen
+            && let Some(n) = self.more.as_ref().and_then(|m| m.files.iter().position(|f| f.path == path))
+        {
+            if let Some(file) = self.more.as_mut().and_then(|m| m.files.get_mut(n)) {
+                file.viewed = if viewed { "viewed" } else { "unviewed" }.into();
+            }
+            self.act(view, Spot::Viewed(n), vec!["viewed".into(), path, if viewed { "on" } else { "off" }.into()]);
+        }
+        // What the field asked to send goes now.
+        let sent = self.shared.borrow_mut().sent.take();
+        if let Some(line) = sent {
+            self.shared.borrow_mut().sending = true;
+            let words = vec!["line".into(), line.path, line.line.to_string(), if line.old { "left" } else { "right" }.into(), if line.now { "now" } else { "add" }.into(), line.text.clone()];
+            self.act_sending(view, Spot::LineComment, words, Sent::Line(line.text));
+        }
+        view.request_frame();
+        true
+    }
+
+    /// What became of a comment on a line: sent, its field goes; refused,
+    /// it stays with why.
+    pub(super) fn line_sent(&mut self, text: Option<&str>, failed: Option<String>) {
+        let mut shared = self.shared.borrow_mut();
+        shared.sending = false;
+        match (text, failed) {
+            (_, Some(why)) => shared.says = Some(why),
+            (Some(text), None) if shared.field.as_ref().is_some_and(|field| field.editor.field.value.trim() == text) => shared.field = None,
+            _ => {}
+        }
+    }
+
+    /// Commits' "Show its changes", and the whole pull request again.
+    pub(super) fn show_commit(&mut self, view: View, oid: Option<String>) {
+        self.files_want = oid;
+        self.tab = Tab::Files;
+        self.chosen = true;
+        self.tend_files(view);
+    }
+}

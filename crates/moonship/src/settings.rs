@@ -15,8 +15,8 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 55] = [
-    "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
+pub const NAMES: [&str; 56] = [
+    "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
@@ -115,6 +115,12 @@ pub struct Settings {
     /// Whether this computer looks at GitHub every two minutes for the
     /// pull requests of its open workspaces.
     pub pull_watch: bool,
+    /// What the watcher tells a workspace's agent of its pull request
+    /// (0.31): off, failures (failed checks, changes asked for, comments,
+    /// a conflict) or everything (also passed checks, an approval, a drop
+    /// from the merge queue, a merge or a close). A pull request may say
+    /// otherwise in its own header.
+    pub pull_tell: &'static str,
     /// The profile that writes commit messages and pull requests; none
     /// for the workspace's own agent.
     pub writer: String,
@@ -166,6 +172,7 @@ impl Default for Settings {
             agent_updates: true,
             steps: Steps::Everything,
             pull_watch: true,
+            pull_tell: "failures",
             writer: String::new(),
             new_work_agent: String::new(),
             new_work_place: String::new(),
@@ -307,6 +314,14 @@ impl Settings {
             "chat-steps" => {
                 self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
             }
+            "pull-tell" => {
+                self.pull_tell = match value {
+                    "off" => "off",
+                    "failures" => "failures",
+                    "everything" => "everything",
+                    _ => return Err(format!("pull-tell is off, failures or everything, not {value:?}")),
+                };
+            }
             "pull-watch" => {
                 self.pull_watch = match value {
                     "on" => true,
@@ -397,6 +412,7 @@ impl Settings {
             "agent-updates" => self.agent_updates = now.agent_updates,
             "chat-steps" => self.steps = now.steps,
             "pull-watch" => self.pull_watch = now.pull_watch,
+            "pull-tell" => self.pull_tell = now.pull_tell,
             "writer" => self.writer.clone_from(&now.writer),
             "new-work-agent" => self.new_work_agent.clone_from(&now.new_work_agent),
             "new-work-place" => self.new_work_place.clone_from(&now.new_work_place),
@@ -438,6 +454,7 @@ impl fmt::Display for Settings {
         writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
         writeln!(f, "chat-steps = {}", self.steps.word())?;
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
+        writeln!(f, "pull-tell = {}", self.pull_tell)?;
         if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
         if self.new_work_agent.is_empty() { writeln!(f, "new-work-agent =")?; } else { writeln!(f, "new-work-agent = {}", self.new_work_agent)?; }
         if self.new_work_place.is_empty() { writeln!(f, "new-work-place =")?; } else { writeln!(f, "new-work-place = {}", self.new_work_place)?; }

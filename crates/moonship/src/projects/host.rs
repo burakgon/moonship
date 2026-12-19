@@ -193,6 +193,22 @@ pub(crate) enum Act {
     /// Runs its checks again: those that failed, or all; by the host's
     /// runs, and checks of other services by their own ids.
     Rerun { runs: Vec<String>, checks: Vec<String>, failed: bool },
+    /// A label of the repository on it, or off it, by the label's id (0.31).
+    Label { id: String, on: bool },
+    /// The reader's reaction on it, or on one of its comments (0.31).
+    React { subject: String, content: String, on: bool },
+    /// The reader's Viewed tick on one of its files, kept on the host (0.31).
+    Viewed { path: String, on: bool },
+    /// One of the reader's own comments, or a review's words, changed or
+    /// deleted (0.31).
+    EditComment { id: String, text: String },
+    DeleteComment(String),
+    /// The reader's review: COMMENT, APPROVE or REQUEST_CHANGES with its
+    /// words, taking the pending line comments with it (0.31).
+    Review { event: String, text: String },
+    /// A comment on a line of a file at the head seen: into the pending
+    /// review, or sent now (0.31). `side` is LEFT or RIGHT.
+    Line { path: String, line: u64, side: String, text: String, now: bool, number: u64, head: String },
 }
 
 /// A host of pull requests.

@@ -137,6 +137,8 @@ pub enum Part {
     Writer,
     /// Whether the computer looks at its workspaces' pull requests.
     PullWatch,
+    /// What the watcher tells a workspace's agent (0.31).
+    PullTell,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
     /// The card that sets up Moonship's skill and hook in the agents.
@@ -231,6 +233,8 @@ enum Row {
     GoOn,
     Writer,
     PullWatch,
+    /// What the watcher tells a workspace's agent (0.31).
+    PullTell,
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
@@ -387,7 +391,7 @@ impl Section {
             Section::Git => &[
                 ("Commits", &[Row::Writer, Row::Git(GitRow::Style), Row::Git(GitRow::Instructions), Row::Git(GitRow::Prefix), Row::Git(GitRow::OnDefault), Row::Git(GitRow::Hooks)]),
                 ("Diffs", &[Row::Git(GitRow::Layout), Row::Git(GitRow::Wrap), Row::Git(GitRow::Whitespace), Row::Git(GitRow::Files), Row::Git(GitRow::Colours)]),
-                ("Pull Requests", &[Row::PullWatch, Row::Git(GitRow::Drafts)]),
+                ("Pull Requests", &[Row::PullWatch, Row::PullTell, Row::Git(GitRow::Drafts)]),
             ],
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
@@ -504,6 +508,7 @@ impl Row {
             Row::GoOn => "Chats go on at a reset",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
+            Row::PullTell => "Tell the agent",
             Row::Profiles => "Agents",
             Row::Skill => "Moonship's skill and hook",
             Row::Shortcuts => "Keyboard shortcuts",
@@ -586,6 +591,7 @@ impl Row {
             Row::Projects => "projects workspaces folders branches cleanup worktrees",
             Row::Writer => "writer commit message pull request generate sparkle text agent model",
             Row::PullWatch => "pull requests github checks ci review merge watch poll status",
+            Row::PullTell => "pull requests tell agent failures everything checks passed approved merge queue closed merged comments conflicts",
             Row::Profiles => "profiles agents accounts models arguments quota login",
             Row::Skill => "skill hook claude codex set up mcp",
             Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
@@ -647,7 +653,8 @@ impl Row {
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
             Row::Writer => "When the message is left empty, or you press Write message. By default the workspace's own agent.".into(),
-            Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
+            Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
+            Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
@@ -707,6 +714,7 @@ impl Row {
             "chat-steps" => Row::Steps,
             "writer" => Row::Writer,
             "pull-watch" => Row::PullWatch,
+            "pull-tell" => Row::PullTell,
             "return-while-working" => Row::Return,
             "keybind" => Row::Shortcuts,
             "ghostty-keys" => Row::Ghostty,
@@ -758,6 +766,7 @@ impl Row {
             Part::GoOn => Row::GoOn,
             Part::Writer => Row::Writer,
             Part::PullWatch => Row::PullWatch,
+            Part::PullTell => Row::PullTell,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
             Part::Shortcuts => Row::Shortcuts,
@@ -1122,7 +1131,7 @@ impl Part {
     fn menu(self) -> bool {
         matches!(
             self,
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
         ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
@@ -1566,6 +1575,7 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
+            Part::PullTell => PULL_TELL.into_iter().map(|(value, name)| (name.to_owned(), value == settings.pull_tell, "pull-tell", value.to_owned())).collect(),
             Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
             Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
             Part::Return => [(false, "adds"), (true, "waits")]
@@ -1676,6 +1686,7 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Steps => settings.steps.name().into(),
+            Part::PullTell => PULL_TELL.into_iter().find(|(value, _)| *value == settings.pull_tell).map_or("Failures only", |(_, name)| name).into(),
             Part::Writer => writer_label(&settings.writer),
             Part::Scope => work().scope_name(),
             Part::NewAgent => work().agent_words(settings),
@@ -1960,6 +1971,7 @@ impl SettingsScreen {
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
                     Row::ChatWidth => controls.push(pop(Part::ChatWidth)),
                     Row::Steps => controls.push(pop(Part::Steps)),
+                    Row::PullTell => controls.push(pop(Part::PullTell)),
                     Row::Writer => controls.push(pop(Part::Writer)),
                     Row::Scope => controls.push(pop(Part::Scope)),
                     // A project's own has its Reset beside it.
@@ -2104,6 +2116,7 @@ impl SettingsScreen {
                     Row::OpenAs => vec![Part::OpenAs],
                     Row::ChatWidth => vec![Part::ChatWidth],
                     Row::Steps => vec![Part::Steps],
+                    Row::PullTell => vec![Part::PullTell],
                     Row::Return => vec![Part::Return],
                     Row::GoOn => vec![Part::GoOn],
                     Row::Shortcuts => vec![Part::Shortcuts],
@@ -2974,6 +2987,7 @@ impl SettingsScreen {
                 Part::OpenAs => "agents-open-as".to_owned(),
                 Part::ChatWidth => "chat-width".to_owned(),
                 Part::Steps => "chat-steps".to_owned(),
+                Part::PullTell => "pull-tell".to_owned(),
                 Part::Writer => "writer".to_owned(),
                 Part::Scope => "new-work-scope".to_owned(),
                 Part::NewAgent => "new-work-agent".to_owned(),
@@ -3237,6 +3251,21 @@ impl Work {
             _ => Vec::new(),
         }
     }
+}
+
+/// What the watcher may tell a workspace's agent of its pull requests, by
+/// the setting's word (0.31).
+const PULL_TELL: [(&str, &str); 3] = [("off", "Off"), ("failures", "Failures only"), ("everything", "Everything")];
+
+/// What each choice of "Tell the agent" covers, in words; an agent typed in
+/// a Terminal is never typed to.
+fn pull_tell_about(level: &str) -> String {
+    let covers = match level {
+        "off" => "Nothing is told to the agent; the list's marks and the alerts stay.",
+        "everything" => "Checks failed, changes asked for, new comments and conflicts with main; and checks passed, approved, left the merge queue, merged or closed.",
+        _ => "Checks failed, changes asked for, new comments and conflicts with main. Everything adds checks passed, approved, left the merge queue, merged or closed.",
+    };
+    format!("{covers} Each pull request may choose otherwise in its own head. An agent typed in a Terminal is no chat: its pull request shows a line with “Hand to” the agent, and Moonship never types by itself.")
 }
 
 #[cfg(test)]
@@ -3505,3 +3534,4 @@ mod tests {
         assert!(size.whole.y + size.whole.height > size.says[0].1.y + size.says[0].1.height && form.end.len() == 1 && form.end[0].1.y > size.whole.y);
     }
 }
+

@@ -124,7 +124,7 @@ fn the_page_sends_github_the_thread_the_head_and_the_run_that_were_seen() {
     assert!(!sent.contains("mergePullRequest"));
     // A failed check holds it: the strip offers to fix it, and a merge
     // past it is the arrow's, asked once more in words that name it.
-    assert!(app.scene().contains(" Fix the Failing Checks"), "{}", app.scene());
+    assert!(app.scene().contains(" to fix the checks"), "{}", app.scene());
     app.click("pr methods");
     see(&mut app, "Merge Anyway…");
     app.ask("context-choose Merge Anyway…");
