@@ -364,7 +364,16 @@ fn sidebar_of(frame: &[u8]) -> Told {
             at.row();
             at.u64();
         }
-        at.take(8 + 4 + 4);
+        // The notifications' revision and unread count; each plan's stop:
+        // its Terminal, case, time and limit; the flag again.
+        at.take(8 + 4);
+        for _ in 0..at.u32() {
+            at.u32();
+            at.str();
+            at.u64();
+            at.str();
+        }
+        at.take(4);
     }
     assert_eq!(at.1, frame.len(), "more in the Sidebar than it tells");
     Told { projects, named, since, clock, clock_end }
