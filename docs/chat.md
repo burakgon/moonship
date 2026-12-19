@@ -179,10 +179,15 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           waited and was taken back, or what came since where the Terminal goes on from
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
-    {"n":821,"draft":{"text","at","by","quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a client
-                                          last wrote it (0.29); `at` and `by` say when and who. An empty `text` with no
-                                          quotes or files is a field emptied: a client that holds older words for this
-                                          chat lets them go rather than bring them back
+    {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
+                                          client last wrote it (0.29); `at` and `by` say when and who, `after` its place
+                                          in the conversation. An empty `text` with no quotes or files is a field emptied:
+                                          a client that holds older words for this chat lets them go rather than bring
+                                          them back. A later message of the person's that says the same words (sent,
+                                          sending, waiting or unsure), from any client or the Terminal, takes the draft
+                                          along: the chat tells it emptied, at its start and at that message. What a
+                                          client that keeps no draft (0.28) changed or cleared without sending is not
+                                          known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
