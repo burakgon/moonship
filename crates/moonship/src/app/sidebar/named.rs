@@ -96,7 +96,18 @@ pub struct Rows {
     /// What each says at its right, in `Page::ALL`'s order, and whether in
     /// the waiting colour: "1 needs you", "12", "next 18:00". Empty where
     /// nothing is known.
-    pub words: [(String, bool); 3],
+    pub words: [(String, Tone); 3],
+}
+
+/// The ink of what a named row says at its right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tone {
+    #[default]
+    Plain,
+    /// Something waits on the person: "1 needs you".
+    Waits,
+    /// Something failed: "1 failed" (0.31).
+    Failed,
 }
 
 impl Default for Rows {
@@ -108,11 +119,16 @@ impl Default for Rows {
 impl Rows {
     /// Tells what a row says at its right: whether that changes it.
     pub fn tell(&mut self, page: Page, words: String, waits: bool) -> bool {
+        self.tell_in(page, words, if waits { Tone::Waits } else { Tone::Plain })
+    }
+
+    /// Tells what a row says at its right, in its tone.
+    pub fn tell_in(&mut self, page: Page, words: String, tone: Tone) -> bool {
         let said = &mut self.words[page as usize];
-        if *said == (words.clone(), waits) {
+        if *said == (words.clone(), tone) {
             return false;
         }
-        *said = (words, waits);
+        *said = (words, tone);
         true
     }
 }
@@ -131,17 +147,28 @@ pub fn open_page(pulls: bool, issues: bool, tasks: bool) -> Option<Page> {
     }
 }
 
-/// What the Scheduled tasks row says of this computer's tasks: how many
+/// What the Scheduled tasks row says of this computer's tasks: how many of
+/// those switched on failed their last run, in red (0.31); else how many
 /// run now, else when the next one runs; nothing where none is on.
-pub fn tasks_words() -> String {
+pub fn tasks_words() -> (String, Tone) {
+    use crate::tasks::store::End;
     let book = crate::tasks::store::read();
+    let failed = book
+        .tasks
+        .iter()
+        .filter(|task| task.on)
+        .filter(|task| crate::tasks::store::history(&task.id).iter().rev().find(|run| run.end != End::Running).is_some_and(|run| run.end == End::Failed))
+        .count();
+    if failed > 0 {
+        return (format!("{failed} failed"), Tone::Failed);
+    }
     let running = book.tasks.iter().filter(|task| crate::tasks::run::running(&task.id)).count();
     if running > 0 {
-        return format!("{running} running");
+        return (format!("{running} running"), Tone::Plain);
     }
-    let Some(next) = book.tasks.iter().filter_map(|task| task.next(&crate::tasks::schedule::Local)).min() else { return String::new() };
+    let Some(next) = book.tasks.iter().filter_map(|task| task.next(&crate::tasks::schedule::Local)).min() else { return (String::new(), Tone::Plain) };
     let now = crate::core::seconds();
-    format!("next {}", crate::plan_stop::clock(now)(u64::try_from(next).unwrap_or(0)))
+    (format!("next {}", crate::plan_stop::clock(now)(u64::try_from(next).unwrap_or(0))), Tone::Plain)
 }
 
 impl Bar {
@@ -242,10 +269,14 @@ impl Bar {
             p.text(Rect { x, width: (end - x).min(name + 1), ..r }, page.name(), Style::Title, Align::Start, c.label);
             // What its number means, where the row has room for it: the
             // name never gives way to it.
-            let (words, waits) = &self.named.words[page as usize];
+            let (words, tone) = &self.named.words[page as usize];
             let from = x + name + p.px(10.);
             if !words.is_empty() && self.wide(Style::Message, words) <= end - from {
-                let ink = if *waits { theme.status_label("blocked") } else { c.tertiary };
+                let ink = match tone {
+                    Tone::Waits => theme.status_label("blocked"),
+                    Tone::Failed => theme.status_label("error"),
+                    Tone::Plain => c.tertiary,
+                };
                 p.text(Rect { x: from, width: end - from, ..r }, words, Style::Message, Align::End, ink);
             }
             return true;

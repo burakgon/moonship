@@ -8,6 +8,7 @@ pub(super) mod panel;
 pub(super) mod tidy;
 pub mod foot_row;
 pub mod named;
+pub mod task_lines;
 mod tabs;
 mod actions;
 mod page_marks;
@@ -518,6 +519,8 @@ pub struct Bar {
     pub foot: super::foot::Foot,
     /// The named rows under the list (0.30).
     pub named: named::Rows,
+    /// The scheduled tasks of the computer in front, a row each (0.31).
+    pub tasks: Vec<task_lines::TaskLine>,
     /// The editor Open In opens the workspace in front with: none where
     /// none is found that reaches it.
     pub editor: Option<&'static str>,
@@ -581,6 +584,7 @@ impl Bar {
             update: None,
             foot: Default::default(),
             named: Default::default(),
+            tasks: Vec::new(),
             editor: None,
             pulls: Default::default(),
         }
@@ -785,6 +789,16 @@ impl Bar {
         let edge = self.px(size::EDGE);
         let x = if self.beside() { self.side() } else { edge };
         let end = self.panel_beside().map_or(self.size.0 as i32, |panel| panel.x) - edge;
+        Rect { x, y: edge, width: (end - x).max(1), height: (self.above() - 2 * edge).max(1) }
+    }
+
+    /// Where a page stands in the window's middle (0.31): the work card's
+    /// place with the right panel put away, as a page and the panel never
+    /// stand together.
+    pub fn middle(&self) -> Rect {
+        let edge = self.px(size::EDGE);
+        let x = if self.beside() { self.side() } else { edge };
+        let end = self.size.0 as i32 - edge;
         Rect { x, y: edge, width: (end - x).max(1), height: (self.above() - 2 * edge).max(1) }
     }
 

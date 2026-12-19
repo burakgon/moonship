@@ -567,12 +567,19 @@ fn the_button_follows_the_pull_request_on_github() {
     ship.app.choose("Refresh");
     ship.see(" View #128\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
-    // View, and the number, open its page in the window, not in a browser.
+    // View, and the number, open its page in the window, not in a browser:
+    // a tab of the workspace, which its cross closes and Esc does not
+    // (0.31).
     for opens in ["ship next", "ship pull"] {
         ship.app.click(opens);
         see(&mut ship.app, "\npr page ");
+        see(&mut ship.app, "\npull-tab ");
         ship.app.ask(ESCAPE);
-        until(|| !ship.app.scene().contains("\npr page "));
+        assert!(ship.app.scene().contains("\npr page "), "{}", ship.app.scene());
+        let scene = ship.app.scene();
+        let tab = scene.lines().find_map(|line| line.strip_prefix("pull-tab-close ")).and_then(|rest| rest.split(' ').next()).unwrap_or_default().to_owned();
+        ship.app.click(&format!("pull-tab-close {tab}"));
+        until(|| !ship.app.scene().contains("\npr page ") && !ship.app.scene().contains("\npull-tab "));
     }
     assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 0);
     // A file to commit comes first. The pull request stays in the menu.

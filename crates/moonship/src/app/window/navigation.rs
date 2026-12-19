@@ -86,9 +86,6 @@ impl Viewer {
             || self.finding.is_some()
             || self.agent_picker.is_some()
             || self.agents_card.is_some()
-            || self.tasks_page.is_some()
-            || self.issues_page.is_some()
-            || self.pulls_page.is_some()
             || self.projects_page.is_some()
             || self.renaming.is_some()
             || self.hooking.is_some()
@@ -99,7 +96,7 @@ impl Viewer {
     }
 
     pub(super) fn has_dialog(&self) -> bool {
-        self.tool_in_front() || self.changes.is_some() || self.files.is_some()
+        self.tool_in_front() || self.middle_open() || self.changes.is_some() || self.files.is_some()
     }
 
     /// Whether the list and the strip are out of reach: behind a card, or

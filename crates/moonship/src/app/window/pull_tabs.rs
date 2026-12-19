@@ -1,0 +1,181 @@
+//! A pull request as a tab of its workspace (0.31): in the workspace's
+//! strip after its Terminals and files, named by its number and title, with
+//! its own ×; beside the chat with ⌘D, as a file is; kept across a restart.
+//! The page in it is `PullPage`'s; the window holds which tabs there are,
+//! which is in front, and where it stands.
+use super::*;
+use crate::app::pull_page::PullPage;
+use crate::app::sidebar::documents::Document;
+
+/// The kind of what is kept of the tabs, one file for all.
+const KEPT: &str = "pull-tabs";
+
+/// A pull request's tab in a workspace's strip.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PullTab {
+    /// Its key among the documents' tabs.
+    pub tab: u64,
+    /// The computer and the workspace it is of.
+    pub computer: String,
+    pub workspace: String,
+    pub number: u64,
+    pub url: String,
+    /// Its share of the main area where it stands beside the chat, in
+    /// ten-thousandths, as a file's.
+    pub split: Option<u16>,
+}
+
+impl Viewer {
+    /// Whether a document's key is a pull request's tab.
+    pub(super) fn is_pull_tab(&self, key: u64) -> bool {
+        self.pull_tabs.iter().any(|tab| tab.tab == key)
+    }
+
+    /// The page of a workspace, where it waits behind its tab or was closed
+    /// a while ago, taken out to stand in front.
+    fn take_parked_pull(&mut self, id: &str) -> Option<PullPage> {
+        let at = self.pull_pages.iter().position(|page| page.id == id && page.connection.same(&self.connection))?;
+        Some(self.pull_pages.remove(at))
+    }
+
+    /// Makes sure the workspace `id` has the tab of pull request `number`,
+    /// and that its workspace is the one in front: the tab joins its strip.
+    pub(super) fn open_pull_tab(&mut self, view: View, id: &str, number: u64, url: &str) {
+        let computer = self.connection.name().to_owned();
+        match self.pull_tabs.iter_mut().find(|tab| tab.workspace == id && tab.computer == computer) {
+            Some(tab) => {
+                if number != 0 {
+                    tab.number = number;
+                }
+                if !url.is_empty() {
+                    url.clone_into(&mut tab.url);
+                }
+            }
+            None => self.pull_tabs.push(PullTab { tab: crate::app::files::next_tab(), computer: computer.clone(), workspace: id.to_owned(), number, url: url.to_owned(), split: None }),
+        }
+        self.keep_pull_tabs();
+        self.close_middle(view);
+        // Its workspace in front, at its first Terminal, as a press on its
+        // row brings it.
+        let in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).is_some_and(|ws| ws.id == id);
+        if !in_front && let Some(first) = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == id)).and_then(|ws| ws.terminals.first().copied()) {
+            self.show_on(view, &computer, first);
+        }
+    }
+
+    /// Brings the tab of `key` to the front: its page in the tab's room.
+    pub(super) fn show_pull_tab(&mut self, view: View, key: u64) {
+        let Some(tab) = self.pull_tabs.iter().find(|tab| tab.tab == key).cloned() else { return };
+        if self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection)) {
+            self.pull_focus = true;
+            return;
+        }
+        self.park_editor();
+        let page = match self.take_parked_pull(&tab.workspace) {
+            Some(page) => page,
+            None => PullPage::open(view, self.connection.clone(), tab.workspace.clone(), tab.number, tab.url.clone()),
+        };
+        self.pull_page = Some(page);
+        self.pull_focus = true;
+        self.tell_page_its_agent();
+        view.request_frame();
+    }
+
+    /// The page in front goes behind its tab; the tab stays.
+    pub(super) fn park_pull(&mut self) {
+        if let Some(page) = self.pull_page.take() {
+            self.pull_pages.insert(0, page);
+            // Every open tab keeps its page; closed ones are kept a while.
+            let open = self.pull_tabs.len();
+            self.pull_pages.truncate(PULLS_KEPT + open);
+        }
+    }
+
+    /// Closes the tab of `key`: its page is kept a while, with what was
+    /// written in it.
+    pub(super) fn close_pull_tab(&mut self, view: View, key: u64) {
+        let Some(at) = self.pull_tabs.iter().position(|tab| tab.tab == key) else { return };
+        let tab = self.pull_tabs.remove(at);
+        if self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection)) {
+            self.park_pull();
+            self.document_closed(key);
+        }
+        self.keep_pull_tabs();
+        native::set_pointer(Pointer::Arrow);
+        view.tool_tip(None);
+        view.request_frame();
+    }
+
+    /// ⌘D on the tab: beside the chat, or back.
+    pub(super) fn split_pull_tab(&mut self, key: u64) {
+        let docked = self.bar.as_ref().and_then(Bar::file_dock).is_some();
+        if let Some(tab) = self.pull_tabs.iter_mut().find(|tab| tab.tab == key) {
+            tab.split = if docked { None } else { Some(5000) };
+            self.pull_focus = true;
+        }
+        self.keep_pull_tabs();
+    }
+
+    /// The tabs of the workspace in front, for its strip.
+    pub(super) fn pull_documents(&self, workspace: Option<&str>) -> Vec<Document> {
+        let Some(workspace) = workspace else { return Vec::new() };
+        self.pull_tabs
+            .iter()
+            .filter(|tab| tab.workspace == workspace && tab.computer == self.connection.name())
+            .map(|tab| {
+                let in_front = self.pull_page.as_ref().is_some_and(|page| page.id == tab.workspace && page.connection.same(&self.connection));
+                let page = self.pull_page.iter().chain(&self.pull_pages).find(|page| page.id == tab.workspace && page.connection.same(&self.connection));
+                let name = page.map_or_else(|| if tab.number == 0 { "Pull request".to_owned() } else { format!("#{}", tab.number) }, PullPage::tab_name);
+                Document { key: tab.tab, review: false, pull: true, path: name, edited: false, active: in_front, split: tab.split }
+            })
+            .collect()
+    }
+
+    /// The room of the tab in front: the main area under the strip, or
+    /// its part beside the chat.
+    pub(super) fn pull_room(&self) -> Rect {
+        self.bar.as_ref().map_or_else(|| Rect { x: 0, y: 0, width: self.size.0 as i32, height: self.size.1 as i32 }, Bar::file_area)
+    }
+
+    /// Keeps the open tabs, so that they come back after a restart.
+    pub(super) fn keep_pull_tabs(&self) {
+        let Some(path) = crate::app::kept::path(KEPT, &["tabs"]) else { return };
+        let mut lines = String::new();
+        for tab in &self.pull_tabs {
+            let split = tab.split.map_or_else(String::new, |share| share.to_string());
+            lines.push_str(&format!("{}\t{}\t{}\t{}\t{}\n", tab.computer, tab.workspace, tab.number, split, tab.url));
+        }
+        let _ = crate::app::kept::put(&path, lines.as_bytes());
+    }
+
+    /// The tabs kept by the window before, as they were. Their pages open
+    /// once one is shown, and read their pull request anew.
+    pub(super) fn bring_back_pull_tabs(&mut self) {
+        let Some(path) = crate::app::kept::path(KEPT, &["tabs"]) else { return };
+        let Ok(Some(bytes)) = crate::app::kept::read(&path) else { return };
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            let mut parts = line.splitn(5, '\t');
+            let (Some(computer), Some(workspace), Some(number), Some(split), url) = (parts.next(), parts.next(), parts.next(), parts.next(), parts.next()) else { continue };
+            let Ok(number) = number.parse::<u64>() else { continue };
+            if workspace.is_empty() || self.pull_tabs.iter().any(|tab| tab.computer == computer && tab.workspace == workspace) {
+                continue;
+            }
+            let split = split.parse::<u16>().ok().filter(|share| (1..10000).contains(share));
+            self.pull_tabs.push(PullTab { tab: crate::app::files::next_tab(), computer: computer.to_owned(), workspace: workspace.to_owned(), number, url: url.unwrap_or_default().to_owned(), split });
+        }
+    }
+
+    /// Tabs of a workspace that is gone go with it.
+    pub(super) fn forget_pull_tabs(&mut self) {
+        let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) else { return };
+        let computer = self.connection.name().to_owned();
+        let before = self.pull_tabs.len();
+        self.pull_tabs.retain(|tab| tab.computer != computer || bar.keeps(&tab.workspace));
+        if self.pull_tabs.len() != before {
+            self.keep_pull_tabs();
+        }
+    }
+}
+
+/// How many closed pages are kept, with what was written on them.
+pub(super) const PULLS_KEPT: usize = 8;

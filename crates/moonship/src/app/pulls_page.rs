@@ -28,9 +28,6 @@ use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, mod
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const WIDE: f64 = 1100.;
-const HIGH: f64 = 760.;
-const MARGIN: f64 = 24.;
 const HEAD: f64 = 56.;
 const BAR: f64 = 52.;
 const ROW: f64 = 56.;
@@ -358,12 +355,10 @@ impl PullsPage {
         [("Needs you", needs), ("Yours", yours), ("Others", others)].into_iter().filter(|(_, rows)| !rows.is_empty()).collect()
     }
 
-    fn lay_out(&self, list: &PullList, size: (usize, usize), scale: f64) -> Layout {
+    fn lay_out(&self, list: &PullList, room: Rect, scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let sheet_w = (w - 2 * p(MARGIN)).min(p(WIDE)).max(p(320.));
-        let sheet_h = (h - 2 * p(MARGIN)).min(p(HIGH)).max(p(300.));
-        let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
+        // The page stands in the window's middle, in its room (0.31).
+        let sheet = room;
         let title = Rect { x: sheet.x + p(PAD), y: sheet.y, width: p(500.), height: p(HEAD) };
         let side = p(28.);
         let close = Rect { x: sheet.x + sheet.width - p(PAD) + p(6.) - side, y: sheet.y + (p(HEAD) - side) / 2, width: side, height: side };
@@ -482,9 +477,9 @@ impl PullsPage {
         }
     }
 
-    pub fn input(&mut self, view: View, list: &mut PullList, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+    pub fn input(&mut self, view: View, list: &mut PullList, event: &Event, room: Rect, scale: f64) -> Outcome {
         view.request_frame();
-        let l = self.lay_out(list, size, scale);
+        let l = self.lay_out(list, room, scale);
         match event {
             Event::Mouse(m) => {
                 let spot = self.at(list, &l, m.x, m.y);
@@ -596,10 +591,10 @@ impl PullsPage {
         Outcome::Stay
     }
 
-    pub fn draw(&self, list: &PullList, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
-        let l = self.lay_out(list, size, scale);
+    pub fn draw(&self, list: &PullList, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let l = self.lay_out(list, room, scale);
         let c = &theme.chrome;
-        the::page(&mut Paint { marks: &mut *marks, scale }, size, l.sheet, theme);
+        the::middle(&mut Paint { marks: &mut *marks, scale }, l.sheet, theme);
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         // The head: the page, how many and where, Refresh, and its close.
@@ -693,9 +688,9 @@ impl PullsPage {
     }
 
     /// The page in lines for the window's seam.
-    pub fn describe(&self, list: &PullList, size: (usize, usize), scale: f64) -> String {
+    pub fn describe(&self, list: &PullList, room: Rect, scale: f64) -> String {
         use std::fmt::Write as _;
-        let l = self.lay_out(list, size, scale);
+        let l = self.lay_out(list, room, scale);
         let mut out = String::new();
         let _ = writeln!(out, "pulls page {} {} open{}", l.sheet, list.rows.len(), if list.reading() { " reading" } else { "" });
         let _ = writeln!(out, "pulls button Refresh {}", l.refresh);

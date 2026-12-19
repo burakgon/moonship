@@ -171,6 +171,17 @@ impl Talks {
 
     /// How much of an agent's work every chat shows, from now on; whether
     /// that changed.
+    /// Closes the card under every chat's name, and the strip's lists:
+    /// another surface took the front (0.31). Whether one was open.
+    pub fn close_cards(&mut self) -> bool {
+        let mut closed = false;
+        for talk in self.talks.get_mut() {
+            closed |= talk.reading.card_open();
+            talk.reading.close();
+        }
+        closed
+    }
+
     pub fn show_steps(&mut self, steps: crate::settings::Steps) -> bool {
         if self.steps == steps {
             return false;

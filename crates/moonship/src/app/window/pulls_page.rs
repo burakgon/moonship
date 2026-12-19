@@ -98,18 +98,15 @@ impl Viewer {
         let on_branch = (!row.fork).then(|| bar.projects.workspaces.iter().find(|ws| ws.root == row.root && ws.branch == row.branch)).flatten();
         let id = on_branch.map(|ws| ws.id.clone()).or_else(|| self.pulls_projects().and_then(|projects| projects.into_iter().find(|p| p.root == row.root)).map(|p| p.workspace));
         let Some(id) = id else { return };
-        self.pulls_behind = self.pulls_page.take();
+        // The list leaves the middle: the pull request opens as a tab of
+        // its workspace (0.31).
+        self.close_middle(view);
         self.open_pull_page_of(view, id, row.number, row.url);
     }
 
-    /// The list again, where the page of one it opened closes.
-    pub(super) fn back_to_pulls(&mut self) {
-        if self.pull_page.is_none() && self.pulls_page.is_none() {
-            self.pulls_page = self.pulls_behind.take();
-        }
-    }
-
     pub(super) fn pulls_input(&mut self, view: View, event: &Event) -> bool {
+        // A press beside the page, on the sidebar or the bar, is theirs.
+        let (mine, room) = (self.for_middle(event), self.middle_room());
         let Some(page) = &mut self.pulls_page else { return false };
         match event {
             Event::Command(number) => match Command::numbered(*number) {
@@ -133,7 +130,10 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        match page.input(view, &mut self.pulls, event, self.size, self.glyphs.scale) {
+        if !mine {
+            return false;
+        }
+        match page.input(view, &mut self.pulls, event, room, self.glyphs.scale) {
             Outcome::Stay => {}
             Outcome::Close => self.close_pulls_page(view),
             Outcome::Open(row) => self.open_pull_of(view, *row),
@@ -143,7 +143,7 @@ impl Viewer {
 
     pub(super) fn draw_pulls_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.pulls_page {
-            if let Some(at) = page.draw(&self.pulls, self.size, self.glyphs.scale, &self.theme, over) {
+            if let Some(at) = page.draw(&self.pulls, self.middle_room(), self.glyphs.scale, &self.theme, over) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if PullsPage::turns(&self.pulls) {
@@ -153,6 +153,6 @@ impl Viewer {
     }
 
     pub(super) fn describe_pulls_page(&self) -> String {
-        self.pulls_page.as_ref().map(|page| page.describe(&self.pulls, self.size, self.glyphs.scale)).unwrap_or_default()
+        self.pulls_page.as_ref().map(|page| page.describe(&self.pulls, self.middle_room(), self.glyphs.scale)).unwrap_or_default()
     }
 }

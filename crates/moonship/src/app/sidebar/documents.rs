@@ -8,6 +8,8 @@ use std::fmt::Write as _;
 pub struct Document {
     pub key: u64,
     pub review: bool,
+    /// A pull request's tab (0.31): its name is in `path`, "#128 Title".
+    pub pull: bool,
     pub path: String,
     pub edited: bool,
     pub active: bool,
@@ -27,7 +29,7 @@ impl Document {
     /// from its neighbours. Keep the discriminating component at the left
     /// so it is still visible when the end of a tab is ellipsized.
     pub(super) fn label(&self, documents: &[Self]) -> &str {
-        if self.review {
+        if self.review || self.pull {
             return &self.path;
         }
         let parents = documents
@@ -130,6 +132,9 @@ impl Bar {
         Some(match self.document_at(x, y)? {
             Action::Select(key) => &self.document(key)?.path,
             Action::Close(key) if self.document(key)?.review => "Close review",
+            Action::Close(key) if self.document(key)?.pull => "Close pull request",
+            Action::Split(key) if self.document(key).is_some_and(|d| d.pull) && self.file_dock().is_some() => "Move the pull request back to its tab",
+            Action::Split(key) if self.document(key).is_some_and(|d| d.pull) => "Show the pull request beside the chat",
             Action::Close(_) => "Close file",
             Action::Split(_) if self.file_dock().is_some() => "Move the file back to its tab",
             Action::Split(_) => "Show the file beside the terminal",
@@ -146,7 +151,8 @@ impl Bar {
             let side = p.px(7.);
             p.fill(Rect { x: icon.x + (icon.width - side) / 2, y: icon.y + (icon.height - side) / 2, width: side, height: side }, 4., tint(theme.accent(), 255));
         } else {
-            p.sized(icon, if document.review { Icon::Branch } else { Icon::File }, 14., theme.chrome.secondary);
+            let mark = if document.review { Icon::Branch } else if document.pull { Icon::PullRequest } else { Icon::File };
+            p.sized(icon, mark, 14., theme.chrome.secondary);
         }
         let x = r.x + p.px(32.);
         p.text(Rect { x, width: r.x + r.width - p.px(10.) - x, ..r }, document.label(&self.documents), Style::Tab, Align::Start, ink);
@@ -159,6 +165,11 @@ impl Bar {
             let Some(d) = self.document(key) else { continue };
             if d.review {
                 let _ = writeln!(out, "review-tab changes {tab} {}\nreview-tab-close changes {cross} {}", d.active, d.active);
+                continue;
+            }
+            if d.pull {
+                let front = if d.active { "front" } else { "back" };
+                let _ = writeln!(out, "pull-tab pull{key} {tab} {front} {}\npull-tab-close pull{key} {cross}", d.path.replace(char::is_control, " "));
                 continue;
             }
             let path = d.path.replace(char::is_whitespace, "_");

@@ -23,9 +23,6 @@ use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, mod
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const WIDE: f64 = 1000.;
-const HIGH: f64 = 720.;
-const MARGIN: f64 = 24.;
 const HEAD: f64 = 56.;
 const LIST: f64 = 340.;
 const ROW: f64 = 52.;
@@ -1140,12 +1137,10 @@ fn profile_words(section: &Section, task: &J) -> String {
 }
 
 impl TasksPage {
-    fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
+    fn lay_out(&self, room: Rect, scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let sheet_w = (w - 2 * p(MARGIN)).min(p(WIDE)).max(p(320.));
-        let sheet_h = (h - 2 * p(MARGIN)).min(p(HIGH)).max(p(300.));
-        let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
+        // The page stands in the window's middle, in its room (0.31).
+        let sheet = room;
         let head = Rect { height: p(HEAD), ..sheet };
         let title = Rect { x: sheet.x + p(PAD), y: head.y, width: p(260.), height: head.height };
         // Esc in a cap, as Settings has it.
@@ -1649,10 +1644,10 @@ impl TasksPage {
         }
     }
 
-    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+    pub fn input(&mut self, view: View, event: &Event, room: Rect, scale: f64) -> Outcome {
         view.request_frame();
         let waker = view.waker();
-        let layout = self.lay_out(size, scale);
+        let layout = self.lay_out(room, scale);
         // Anything else done takes back an Esc that was to leave.
         let esc = matches!(event, Event::Key(key) if key.code == 0x35);
         let other = !esc && matches!(event, Event::Key(key) if key.kind == Some(KeyKind::Down)) || matches!(event, Event::Text(_) | Event::Paste(_)) || matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down);
@@ -2055,11 +2050,11 @@ fn own_settings(profile: Option<&Profile>) -> Option<String> {
 }
 
 impl TasksPage {
-    pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
-        let layout = self.lay_out(size, scale);
+    pub fn draw(&self, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let layout = self.lay_out(room, scale);
         let c = &theme.chrome;
         // A page as Settings is.
-        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, layout.sheet, theme);
+        crate::app::look::middle(&mut Paint { marks: &mut *marks, scale }, layout.sheet, theme);
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
@@ -2290,9 +2285,9 @@ impl TasksPage {
 
     /// The page in lines, for the window's seam: each thing a press can
     /// reach first by its name, then where it is.
-    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+    pub fn describe(&self, room: Rect, scale: f64) -> String {
         use std::fmt::Write as _;
-        let layout = self.lay_out(size, scale);
+        let layout = self.lay_out(room, scale);
         let mut out = String::new();
         let _ = writeln!(out, "tasks page {}", layout.sheet);
         let _ = writeln!(out, "tasks button New Task {}", layout.new);

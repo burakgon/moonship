@@ -26,6 +26,8 @@ mod agent_picker;
 mod agent_chosen;
 mod agents_card;
 mod tasks_page;
+mod middle;
+mod pull_tabs;
 mod issues_page;
 mod pulls_page;
 mod of_message;
@@ -532,7 +534,6 @@ fn open(
         issues_page: None,
         pulls: Default::default(),
         pulls_page: None,
-        pulls_behind: None,
         projects_page: None,
         usage_popover: None,
         desk: Default::default(),
@@ -575,6 +576,9 @@ fn open(
         pull_requests: Vec::new(),
         pull_page: None,
         pull_pages: Vec::new(),
+        pull_tabs: Vec::new(),
+        pull_tabs_read: false,
+        pull_focus: false,
         commit_writing: None,
         writer_tip: false,
         pull_marks: Default::default(),
@@ -1195,8 +1199,6 @@ struct Viewer {
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
     pulls_page: Option<super::pulls_page::PullsPage>,
-    /// The page of them, set aside while the page of one it opened is up.
-    pulls_behind: Option<super::pulls_page::PullsPage>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
@@ -1258,6 +1260,12 @@ struct Viewer {
     /// The page of a pull request, and those closed, with what was written.
     pull_page: Option<super::pull_page::PullPage>,
     pull_pages: Vec<super::pull_page::PullPage>,
+    /// The pull requests open as tabs of their workspaces (0.31), whether
+    /// those kept before were read, and whether the keys go to the one in
+    /// front rather than to the chat beside it.
+    pull_tabs: Vec<pull_tabs::PullTab>,
+    pull_tabs_read: bool,
+    pull_focus: bool,
     /// The agent writing a commit message, and whether the pointer's tip
     /// over its button is shown.
     commit_writing: Option<super::writer::Writing>,
@@ -1434,7 +1442,7 @@ impl Handler for Viewer {
         if claim_after && !navigating {
             self.claim_size();
         }
-        let covered = self.tool_in_front() || self.files.is_some() || self.changes.is_some();
+        let covered = self.tool_in_front() || self.middle_open() || self.files.is_some() || self.changes.is_some();
         if let Some(bar) = &mut self.bar {
             let behind = bar.peeking() || bar.panel_over().is_some();
             bar.browsers.sync(view, covered || behind, self.glyphs.scale, bar.dragging());
@@ -1552,8 +1560,11 @@ impl Viewer {
         // The Scheduled tasks row's words, as often as the servers are
         // looked for: this computer's tasks alone are read here (0.30).
         if found.is_some() || became_key {
-            let words = if here { super::sidebar::named::tasks_words() } else { String::new() };
-            changed |= bar.named.tell(super::sidebar::named::Page::Tasks, words, false);
+            let (words, tone) = if here { super::sidebar::named::tasks_words() } else { Default::default() };
+            changed |= bar.named.tell_in(super::sidebar::named::Page::Tasks, words, tone);
+            // A row a task in the list, in place of its runs' rows (0.31).
+            let tasks = if here { super::sidebar::task_lines::local(|id| bar.has_terminal(id)) } else { Vec::new() };
+            changed |= bar.tell_tasks(tasks);
         }
         if changed {
             view.request_frame();
@@ -2806,7 +2817,6 @@ impl Viewer {
             self.tasks_page = None;
             self.issues_page = None;
             self.pulls_page = None;
-            self.pulls_behind = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3605,6 +3615,12 @@ impl Viewer {
     fn draw(&mut self, view: View) {
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
+        // The card under a chat's name goes once another surface takes the
+        // front: a page, a card, Settings, a file or a review (0.31).
+        if self.has_dialog() {
+            self.close_chat_cards(view);
+        }
+
         self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();
