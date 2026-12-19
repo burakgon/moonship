@@ -3,14 +3,18 @@
 use super::*;
 
 /// GitHub CLI as a broken connection or a broken GitHub would answer: JSON
-/// cut short, nothing at all, a line of 200 KB, one after the other.
+/// cut short, nothing at all, a line of 200 KB, one after the other, or the
+/// one that `answer` names. Who asked is written down with what it got.
 const RUBBISH_GH: &str = r#"#!/bin/sh
 [ "$1 $2" = "auth status" ] && exit 0
 cat > /dev/null
 n=$(cat "$HOME/looks" 2>/dev/null || echo 0)
 n=$((n + 1))
 echo "$n" > "$HOME/looks"
-case $((n % 3)) in
+mode=$((n % 3))
+[ -f "$HOME/answer" ] && mode=$(cat "$HOME/answer")
+echo "$PPID $mode" >> "$HOME/answered"
+case $mode in
     1) printf '{"data":{"repository":{"pullRequest":{"id":"PR_1","number":12,"title":"Sea' ;;
     2) ;;
     0) head -c 200000 /dev/zero | tr '\000' '{' ;;
@@ -56,6 +60,29 @@ fn rubbish_from_github_leaves_the_core_answering_and_the_note_as_it_was() {
     assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
     let pulls = host.ok(&["projects", "pulls"]);
     assert!(pulls.contains(r#""number":12"#), "{pulls}");
+    // A look of its own against each answer ends with a code, never by a
+    // signal: one that died so every two minutes would leave a crash
+    // report on the computer each time.
+    for mode in ["1", "2", "0"] {
+        std::fs::write(host.0.join("answer"), mode).unwrap();
+        let mut look = host.command(&["projects", "pull-watch", "--once"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+        let pid = look.id();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let status = loop {
+            if let Some(status) = look.try_wait().unwrap() {
+                break status;
+            }
+            if std::time::Instant::now() > end {
+                let _ = look.kill();
+                panic!("the look of answer {mode} did not end");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        assert!(status.code().is_some(), "the look of answer {mode} ended by {status:?}");
+        let answered = std::fs::read_to_string(host.0.join("answered")).unwrap();
+        assert!(answered.lines().any(|line| line == format!("{pid} {mode}")), "the look {pid} never asked GitHub: {answered}");
+    }
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), before);
 }
 
 /// What GitHub answers for pull request #12: a check that failed, whose log
