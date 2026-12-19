@@ -215,8 +215,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
             return shipping::run(stream, args);
         }
         // The other Core sees its Bridge as the caller. Check this
-        // socket's process tree here too, before sending the request.
-        granted_here(&stream, true, "ship-access")?;
+        // socket's process tree here too, before sending the request,
+        // where a Core runs: it grants every caller but a Helper's own
+        // provider, so none is started for it.
+        if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
+            exchange(&mut local, false, &["ship-access"])?;
+        }
     }
     if let ["setup", folder, change @ ..] = args {
         // A person changes it, never a program in one of its Terminals.
@@ -293,7 +297,7 @@ pub(crate) fn saved_folder(stream: &mut UnixStream, id: &str) -> Result<String, 
 }
 
 /// Whether this computer's Core grants `word` to the process that asks, by
-/// its Terminals: a person, for settings, setups and files. Also for another
+/// its Terminals: a person, for settings, setups and files; also for another
 /// computer's project, whose Core sees only its Bridge. Never left unasked:
 /// where no Core runs here, as for a window of another computer alone, one
 /// is started to tell, as any command starts it; where none can be, refused.
