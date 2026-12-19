@@ -196,7 +196,7 @@ fn load(conn: &Connection, call: &Call, project: files::Key, path: &str) -> file
     };
     let (width, height, pixels) = crate::app::talk::pictures::upright(width, height, pixels, crate::chat::pictures::way(&data));
     let (width, height, pixels) = smaller(width, height, pixels);
-    let clear = pixels.chunks_exact(4).any(|px| px[3] < 255);
+    let clear = pixels.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
     seen.shown = Shown::Picture(given(width, height, pixels, clear));
     // The other pictures of its folder, to go through with the arrows.
     let folder = path.rsplit_once('/').map_or("", |(dir, _)| dir);
@@ -565,10 +565,7 @@ impl Files {
                     seen.wheel(view, body, s.dy * unit, b.scale);
                 }
             }
-            Event::Command(n) => match crate::app::menus::Command::numbered(*n) {
-                Some(crate::app::menus::Command::CloseTerminal) => a = Some(Action::Close),
-                _ => {}
-            },
+            Event::Command(n) if crate::app::menus::Command::numbered(*n) == Some(crate::app::menus::Command::CloseTerminal) => a = Some(Action::Close),
             Event::Mouse(m) => {
                 let hit = self.scene(b, theme, false).hit(m.x, m.y);
                 let Some(seen) = self.seen.as_deref_mut() else { return super::Outcome::Stay };

@@ -133,10 +133,10 @@ fn ago(then: u64, now: u64) -> String {
     let s = now.saturating_sub(then);
     let (n, unit) = match s {
         ..60 => return "just now".into(),
-        ..3600 => (s / 60, "minute"),
-        ..86_400 => (s / 3600, "hour"),
-        ..2_592_000 => (s / 86_400, "day"),
-        ..31_536_000 => (s / 2_592_000, "month"),
+        60..3600 => (s / 60, "minute"),
+        3600..86_400 => (s / 3600, "hour"),
+        86_400..2_592_000 => (s / 86_400, "day"),
+        2_592_000..31_536_000 => (s / 2_592_000, "month"),
         _ => (s / 31_536_000, "year"),
     };
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
