@@ -15,6 +15,7 @@ mod looking;
 pub mod markdown;
 mod model;
 mod question;
+mod under;
 pub(super) mod text;
 mod view;
 mod writing;
@@ -279,7 +280,7 @@ impl Talks {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {
                             (Some(composer::Press::Room), _) => talk.fullness(),
-                            (_, Some(Hit::Act(feed::Act::Copy(_)))) => Some("Copy".to_owned()),
+                            (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             _ => None,
                         }.as_deref());
                         talk.hover = lit;

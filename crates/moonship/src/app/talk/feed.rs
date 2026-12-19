@@ -4,6 +4,7 @@
 //! to the column's width, and kept until either changes.
 
 use super::asking::of_trust;
+use super::under::{self, Action, Under};
 use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::text::{self, Ink, Laid, Line, Run};
@@ -15,8 +16,8 @@ use std::rc::Rc;
 #[derive(Debug, Clone)]
 pub enum Body {
     /// What the person said; and a word under it when it may not have
-    /// arrived.
-    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool },
+    /// arrived; and the actions beside it, shown while the pointer is over.
+    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action> },
     /// The agent's words.
     Text { laid: Rc<Laid> },
     /// A finished turn folded, or a run of steps: its words, open or not.
@@ -41,8 +42,9 @@ pub enum Body {
     Given { laid: Rc<Laid>, tops: Vec<f64> },
     /// What a finished turn changed: a button that opens Changes.
     Summary { files: u64, add: u64, del: u64 },
-    /// The button that copies what a turn came to.
-    Foot,
+    /// The buttons under what a turn came to: Copy, and the actions of
+    /// other parts (`under`).
+    Foot { actions: Vec<Action> },
     /// An item of a kind this window does not know, by its title.
     Other { title: String },
     /// What was sent with a message, a chip for each file and a tile for
@@ -269,8 +271,10 @@ pub enum Act {
     More(String),
     Note(String, String),
     SendAgain(String),
-    /// Its words, or a step's command, into the clipboard.
+    /// A step's command into the clipboard.
     Copy(String),
+    /// An action on a message (`under`): its id and the action's.
+    Under(String, String),
 }
 
 #[derive(Debug, Clone)]
@@ -598,12 +602,13 @@ impl<'a> Builder<'a> {
             // right under its words.
             let last = inside.iter().rfind(|i| i.kind == "text" && i.inside.is_none());
             if let (Some(last), Some(row)) = (last, self.rows.last()) {
-                let act = Some(Act::Copy(last.id.clone()));
+                let actions = under::actions(self.c, last, Under::Answer);
+                let wide = under::width(&actions);
                 if matches!(row.body, Body::Summary { .. }) {
                     let (y, x) = (row.y, row.width + 6.);
-                    self.rows.push(Row { id: last.id.clone(), part: 6, y, height: 30., x, width: FOOT, body: Body::Foot, act, lay: None });
+                    self.rows.push(Row { id: last.id.clone(), part: 6, y, height: 30., x, width: wide, body: Body::Foot { actions }, act: None, lay: None });
                 } else if row.id == last.id {
-                    self.push(last, 6, Kind::Foot, 24., -6., FOOT, Body::Foot, act);
+                    self.push(last, 6, Kind::Foot, 24., -6., wide, Body::Foot { actions }, None);
                 }
             }
         } else {
@@ -764,7 +769,7 @@ impl<'a> Builder<'a> {
                 let state = item.str("state");
                 let (unsure, failed) = (state == "unsure", state == "failed");
                 let extra = if unsure || failed { 24. } else { 0. };
-                self.push(item, 0, Kind::Bubble, laid.height + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                self.push(item, 0, Kind::Bubble, laid.height + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said) }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
                 self.laid_by(Lay::Said(most));
             }
             "text" => {
@@ -1209,7 +1214,7 @@ pub fn words(row: &Row) -> String {
         Body::Answered { said, code, by, .. } => format!("{said} {code} · {by}"),
         Body::Given { laid, .. } => laid.lines.iter().map(line_text).collect::<Vec<_>>().join("\n"),
         Body::Summary { files, add, del } => format!("{files} files +{add} −{del}"),
-        Body::Foot => String::new(),
+        Body::Foot { .. } => String::new(),
         Body::Files { chips } => chips.iter().map(|c| if c.more > 0 { format!("+{}", c.more) } else { c.name.clone() }).collect::<Vec<_>>().join(", "),
     }
 }
@@ -1242,7 +1247,7 @@ mod tests {
                 Body::Fold { label, open } => format!("fold {label}{}", if *open { " open" } else { "" }),
                 Body::Step { verb, what, .. } => format!("step {verb} {what}"),
                 Body::Summary { files, .. } => format!("summary {files}"),
-                Body::Foot => "foot".into(),
+                Body::Foot { .. } => "foot".into(),
                 other => format!("{other:?}").split_whitespace().next().unwrap_or_default().to_owned(),
             })
             .collect()

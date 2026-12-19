@@ -656,6 +656,29 @@ impl Talk {
         !self.follow && end - self.top > FAR
     }
 
+    /// The words of item `id` into the clipboard, as they were written: what
+    /// was said, or what a step ran.
+    pub(super) fn copy_item(&mut self, id: &str) {
+        if let Some(text) = self.conv.get(id).map(|item| feed::copied(item).to_owned()).filter(|t| !t.is_empty()) {
+            self.copy(id.to_owned(), text);
+        }
+    }
+
+    /// What the pointer over a button says, where its sign alone would not.
+    pub fn tip_of(&self, act: &Act) -> Option<String> {
+        match act {
+            Act::Copy(_) => Some("Copy".to_owned()),
+            Act::Under(item, id) => {
+                let rows = &self.built.as_ref()?.1.rows;
+                rows.iter().filter(|r| r.id == *item).find_map(|r| match &r.body {
+                    Body::Foot { actions } | Body::Bubble { actions, .. } => actions.iter().find(|a| a.id == *id).map(|a| a.tip.clone()),
+                    _ => None,
+                })
+            }
+            _ => None,
+        }
+    }
+
     /// Puts words into the clipboard; the button of `what` says so.
     fn copy(&mut self, what: String, text: String) {
         self.wants.push(Want::Clipboard(text));
@@ -676,9 +699,9 @@ impl Talk {
         let row = rows.get(first).filter(|r| r.y <= at)?;
         match &row.body {
             Body::Step { what, .. } if !what.is_empty() => Some(row.id.clone()),
-            Body::Bubble { .. } | Body::Text { .. } | Body::Foot => Some(row.id.clone()),
+            Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } => Some(row.id.clone()),
             // The foot beside what it changed.
-            Body::Summary { .. } => rows.get(first + 1).filter(|r| matches!(r.body, Body::Foot)).map(|r| r.id.clone()),
+            Body::Summary { .. } => rows.get(first + 1).filter(|r| matches!(r.body, Body::Foot { .. })).map(|r| r.id.clone()),
             _ => None,
         }
     }
@@ -696,11 +719,8 @@ impl Talk {
                     Act::Note(id, action) => {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
-                    Act::Copy(id) => {
-                        if let Some(text) = self.conv.get(id).map(|item| feed::copied(item).to_owned()).filter(|t| !t.is_empty()) {
-                            self.copy(id.clone(), text);
-                        }
-                    }
+                    Act::Copy(id) => self.copy_item(id),
+                    Act::Under(item, action) => super::under::press(self, item, action),
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
                     Act::SendAgain(id) => {
@@ -803,7 +823,7 @@ impl Talk {
         }
         let built = &self.built.as_ref()?.1;
         let mut out: Vec<String> = vec![];
-        for (k, row) in built.rows.iter().enumerate().take(b.row + 1).skip(a.row).filter(|(_, row)| !matches!(row.body, Body::Foot)) {
+        for (k, row) in built.rows.iter().enumerate().take(b.row + 1).skip(a.row).filter(|(_, row)| !matches!(row.body, Body::Foot { .. })) {
             let from = if k == a.row { Some((a.line, a.char)) } else { None };
             let to = if k == b.row { Some((b.line, b.char)) } else { None };
             let item = self.conv.get(&row.id);
@@ -877,7 +897,7 @@ impl Talk {
         let copied = self.copied.as_ref().map(|(what, _)| what.as_str());
         // The last answer can be copied at a glance, those before it once the
         // pointer is over them.
-        let newest = built.rows.iter().rposition(|r| matches!(r.body, Body::Foot | Body::Bubble { .. })).filter(|&k| matches!(built.rows[k].body, Body::Foot));
+        let newest = built.rows.iter().rposition(|r| matches!(r.body, Body::Foot { .. } | Body::Bubble { .. })).filter(|&k| matches!(built.rows[k].body, Body::Foot { .. }));
         p.marks.push(Mark::Clip(Some(frame.feed)));
         let top = (f64::from(frame.feed.y) / scale - origin).max(0.);
         let first = built.rows.partition_point(|r| r.y + r.height < top);
@@ -946,8 +966,14 @@ impl Talk {
             let count = count.map_or(if missing { "missing".to_owned() } else { "nothing".to_owned() }, |(k, n)| format!("{k} of {n}"));
             let _ = writeln!(out, "talk-find {} 0 0 0 0 {count}{at} drawn {}", self.terminal, self.found_drawn);
         }
-        if let Some(Hit::Act(Act::Copy(id))) = &self.hover {
-            let _ = writeln!(out, "talk-copies {id} 0 0 0 0");
+        match &self.hover {
+            Some(Hit::Act(Act::Copy(id))) => {
+                let _ = writeln!(out, "talk-copies {id} 0 0 0 0");
+            }
+            Some(Hit::Act(Act::Under(id, action))) => {
+                let _ = writeln!(out, "talk-copies {id} 0 0 0 0 {action}");
+            }
+            _ => {}
         }
         let ready = self.ready.map_or("no".to_owned(), |d| format!("{:.1}", d.as_secs_f64() * 1000.));
         let _ = writeln!(
@@ -992,13 +1018,21 @@ impl Talk {
                 Body::Note { .. } => "note",
                 Body::Answered { .. } | Body::Given { .. } => "answered",
                 Body::Summary { .. } => "changes",
-                Body::Foot => "foot",
+                Body::Foot { .. } => "foot",
                 Body::Other { .. } => "other",
                 Body::Files { .. } => "files",
             };
             let words = feed::words(row).replace('\n', "⏎");
             let words: String = words.chars().take(160).collect();
             let _ = writeln!(out, "talk-{kind} {} {x} {y} {w} {h} {words}", row.id);
+            // Each action on a message, where it stands.
+            for (act, ax, ay, aw) in action_places(row) {
+                if let Act::Under(_, action) = &act {
+                    let px = |v: f64| (v * scale).round() as i32;
+                    let tip = self.tip_of(&act).unwrap_or_default();
+                    let _ = writeln!(out, "talk-under {}/{action} {} {} {} {} {tip}", row.id, x + px(ax), y + px(ay), px(aw), px(feed::FOOT));
+                }
+            }
             if let Body::Files { chips } = &row.body {
                 let px = |v: f64| (v * scale).round() as i32;
                 for chip in chips.iter().filter(|chip| chip.of.is_some()) {
@@ -1164,13 +1198,46 @@ fn note_button(actions: &[(String, String)], x: f64) -> Option<&str> {
 /// How long a button says that it copied.
 const COPIED: std::time::Duration = std::time::Duration::from_millis(1600);
 
-/// Where the button that copies a row's words is, in points from the row's
-/// corner: after a step's command, left of what a person said, in a foot.
-/// It is `feed::FOOT` wide and high.
+/// Where each action on a message stands, in points from its row's corner,
+/// and how wide it is; `feed::FOOT` high. Under an answer from the left,
+/// Copy first; beside what a person said from its bubble leftwards, Copy
+/// nearest it.
+fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
+    let act = |a: &super::under::Action| Act::Under(row.id.clone(), a.id.clone());
+    match &row.body {
+        Body::Foot { actions } => {
+            let mut at = 0.;
+            let top = (row.height - feed::FOOT) / 2.;
+            actions
+                .iter()
+                .map(|a| {
+                    let place = (act(a), at, top, a.width());
+                    at += a.width() + super::under::GAP;
+                    place
+                })
+                .collect()
+        }
+        Body::Bubble { actions, .. } => {
+            let mut at = -4.;
+            let top = (row.height.min(39.) - feed::FOOT) / 2.;
+            actions
+                .iter()
+                .map(|a| {
+                    at -= a.width();
+                    let place = (act(a), at, top, a.width());
+                    at -= super::under::GAP;
+                    place
+                })
+                .collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// Where the button that copies a step's command is, in points from the
+/// row's corner: after it. It is `feed::FOOT` wide and high.
 fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
-        Body::Foot => Some((0., (row.height - feed::FOOT) / 2.)),
-        Body::Bubble { .. } => Some((-feed::FOOT - 4., (row.height.min(39.) - feed::FOOT) / 2.)),
         Body::Step { verb, what, right, .. } if !what.is_empty() => {
             let (at, end) = feed::step_room(row.width, verb, right);
             Some((at + text::wide(Style::Mono, what).min(end - at - feed::FOOT).max(0.) + 1., 0.))
@@ -1186,7 +1253,12 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
     {
         return Some(Hit::Act(Act::Copy(row.id.clone())));
     }
-    if matches!(row.body, Body::Foot) {
+    for (act, left, top, width) in action_places(row) {
+        if (left..=left + width).contains(&x) && (top..=top + feed::FOOT).contains(&y) {
+            return Some(Hit::Act(act));
+        }
+    }
+    if matches!(row.body, Body::Foot { .. }) {
         return None;
     }
     // A file sent with a message opens as Files opens it, where the chat's
@@ -1283,8 +1355,31 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             p.sized(r, Icon::Copy, 14., if pressed { c.label } else { c.tertiary });
         }
     }
+    if near.over {
+        let actions: &[super::under::Action] = match &row.body {
+            Body::Foot { actions } | Body::Bubble { actions, .. } => actions,
+            _ => &[],
+        };
+        for ((act, left, top, width), action) in action_places(row).into_iter().zip(actions) {
+            let r = Rect { x: x + px(left), y: y + px(top), width: px(width), height: px(feed::FOOT) };
+            let pressed = hovered == Some(&act);
+            if pressed {
+                p.fill(r, 8., tint(c.label, 0x10));
+            }
+            let ink = if pressed { c.label } else { c.tertiary };
+            let done = action.id == super::under::COPY && near.copied == Some(row.id.as_str());
+            let icon = if done { Icon::Check } else { action.icon };
+            match &action.words {
+                None => p.sized(r, icon, 14., if done { c.label } else { ink }),
+                Some(words) => {
+                    p.sized(Rect { x: r.x + px(10.), width: px(14.), ..r }, icon, 14., ink);
+                    p.text(Rect { x: r.x + px(30.), width: r.width - px(34.), ..r }, words, Style::Note, Align::Start, if pressed { c.label } else { c.secondary });
+                }
+            }
+        }
+    }
     match &row.body {
-        Body::Bubble { laid, width, unsure, failed } => {
+        Body::Bubble { laid, width, unsure, failed, .. } => {
             let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
             p.fill(bubble, 16., tint(c.label, 0x14));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
@@ -1491,7 +1586,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(Rect { x: r.x + px(11. + 15. + 8.), width: r.width - px(11. + 15. + 8. + 10.), ..r }, &chip.name, Style::Entry, Align::Start, c.label);
             }
         }
-        Body::Foot => {}
+        Body::Foot { .. } => {}
         Body::Summary { files, add, del } => {
             let r = Rect { x, y, width: w, height: h };
             p.fill(r, 9., tint(c.label, if lit { 0x1c } else { 0x0f }));
