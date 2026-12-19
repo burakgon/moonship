@@ -35,6 +35,12 @@ use std::time::{Duration, Instant};
 /// How long a word of what was just done stays in the top line.
 const NOTICE: Duration = Duration::from_secs(4);
 
+/// Once, as a window opens: kept edits and notes nobody came back to for
+/// ninety days go where their file is gone; while it is there they stay.
+pub fn tidy_kept() {
+    unsaved::tidy();
+}
+
 /// Files and reviews share a window's tab order, independently of Core IDs.
 pub(super) fn next_tab() -> u64 {
     static NEXT_TAB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -214,6 +220,9 @@ pub struct Files {
     /// It is there while the view is: whether a view holds kept edits.
     holder: Arc<()>,
     watch: unsaved::Watch,
+    /// What is said of kept edits of the file just read that did not come
+    /// back, or of others that wait.
+    kept_words: Option<&'static str>,
     seeing: Option<(seen::Loading, bool)>,
     on_disk: bool,
     dialog: Dialog,
@@ -293,6 +302,7 @@ impl Files {
             unsaved: None,
             holder: Arc::new(()),
             watch: unsaved::Watch::default(),
+            kept_words: None,
             seeing: None,
             on_disk: false,
             dialog: Dialog::None,
@@ -698,11 +708,14 @@ impl Files {
                     self.say("Input too large while opening. Paste again.");
                 } else if let Some((kept, changed)) = kept {
                     self.take_edits(kept);
-                    self.say("Your edits are back.");
+                    let said = self.kept_words.take().unwrap_or("Your edits are back.");
+                    self.say(said);
                     if let Some(disk) = changed {
                         self.notice = None;
                         self.outside = Some(disk);
                     }
+                } else if let Some(words) = self.kept_words.take() {
+                    self.say(words);
                 }
                 return Outcome::Opened(previous,line);
             }

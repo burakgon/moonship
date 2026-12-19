@@ -57,10 +57,34 @@ pub fn put(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn get(path: &Path) -> Option<Vec<u8>> {
-    let file = OpenOptions::new().read(true).open(path).ok().filter(|file| file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() <= MOST))?;
+    read(path).ok().flatten()
+}
+
+/// What is kept at `path`: none where nothing is, an error where something
+/// is that could not be read.
+pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let file = match OpenOptions::new().read(true).open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        opened => opened?,
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > MOST {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     let mut bytes = Vec::new();
-    file.take(MOST).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    file.take(MOST).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+/// The folder of what is kept of a kind.
+pub fn place(kind: &str) -> Option<PathBuf> {
+    folder(kind)
+}
+
+/// Whether nobody came back to what is kept at `meta` for so long that,
+/// where what it was written on is gone, it may be taken away.
+pub fn old(meta: &fs::Metadata) -> bool {
+    meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > AGE)
 }
 
 /// Once, as the window opens.

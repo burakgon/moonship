@@ -414,9 +414,12 @@ fn open(
         bar.foot.on = settings.bar;
         bar
     });
-    for kind in ["notes", "forms", "edits", "file-notes"] {
+    for kind in ["notes", "forms"] {
         super::kept::tidy(kind);
     }
+    // What was typed in files and the notes on them go by age only where
+    // their file is gone.
+    super::files::tidy_kept();
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
