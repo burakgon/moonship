@@ -1727,7 +1727,7 @@ impl SettingsScreen {
         let mut out = format!("setting card {}{}\n", form.card, if form.most > 0 { " scrolls" } else { "" });
         let _ = writeln!(out, "setting close {}", form.close);
         let shown = if self.query().is_some() { "search".to_owned() } else { self.section.word() };
-        let _ = writeln!(out, "setting-page {shown}");
+        let _ = writeln!(out, "setting-page {shown} {}", form.crumb);
         for (part, r) in form.controls() {
             let name = match part {
                 Part::Look(Look::Auto) => "theme-auto".to_owned(),

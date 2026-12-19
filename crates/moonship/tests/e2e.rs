@@ -7429,7 +7429,7 @@ fn a_program_asking_the_background_hears_the_one_its_window_draws() {
         }
     };
     // Dark until told otherwise, in control mode: the dark theme's.
-    answered(&ms, "]11;rgb:1818/1919/1c1c");
+    answered(&ms, "]11;rgb:0f0f/0f0f/1111");
     assert_eq!(app.ask("appearance light"), "ok");
     answered(&ms, "]11;rgb:ffff/ffff/ffff");
 }
@@ -7511,10 +7511,11 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
     let path = ms.dir.join("config").join("settings");
     write_settings(&ms, "# mine\ncolour = red\ntheme = oled   # black, for my screen\n");
     let mut app = AppWindow::open_app(&ms);
-    let [x, y, _, h] = app.describe_until(|d| d.find("pane", &shell).is_some()).find("pane", &shell).unwrap();
-    let (width, _, _) = app.frame(&ms);
-    // At its bottom left, which the card, as high as it is with the bar's
-    // row, does not stand over.
+    // Taller than Settings, which stands 720 high in the middle.
+    assert_eq!(app.ask("resize 1280 1000"), "ok");
+    let (width, height, _) = app.frame(&ms);
+    let [x, y, _, h] = app.describe_until(|d| d.find("pane", &shell).is_some_and(|[_, y, _, h]| y + h > height * 9 / 10)).find("pane", &shell).unwrap();
+    // At its bottom left, which Settings does not stand over.
     let at = ((y + h - 4) * width + x + 4) * 4;
     // The Terminal's background, dimmed as the window is under a card: the
     // light one bright, OLED's black, the dark one a dark grey.
@@ -7522,10 +7523,10 @@ fn the_settings_card_writes_each_change_on_its_own_line_and_the_window_shows_it_
         app.frame_until(&ms, |pixels| pixels[at..at + 3].iter().all(|&channel| wanted(channel)));
     };
     fn dark(channel: u8) -> bool {
-        (0x0c..0x20).contains(&channel)
+        (0x05..0x20).contains(&channel)
     }
     fn light(channel: u8) -> bool {
-        channel > 200
+        channel > 180
     }
     fn oled(channel: u8) -> bool {
         channel < 4

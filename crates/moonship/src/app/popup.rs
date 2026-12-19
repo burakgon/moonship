@@ -482,10 +482,11 @@ impl Popup {
         }
     }
 
-    /// What it shows, as the window's tests read it.
+    /// What it shows, as the window's tests read it: each line a kind, a
+    /// name and a rectangle, then what it says (a row's name is its place).
     pub fn describe(&self, size: (usize, usize), scale_: f64) -> String {
         let layout = self.lay_out(size, scale_);
-        let mut out = format!("menu {}{}\n", layout.rect, if layout.most > 0 { " scrolls" } else { "" });
+        let mut out = format!("menu shown {}{}\n", layout.rect, if layout.most > 0 { " scrolls" } else { "" });
         for (at, (line, r)) in self.lines.iter().zip(&layout.lines).enumerate() {
             if r.y + r.height <= layout.view.y || r.y >= layout.view.y + layout.view.height {
                 continue;
@@ -499,14 +500,14 @@ impl Popup {
                         }
                     }
                     let key = if row.key.is_empty() { String::new() } else { format!(" | {}", row.key) };
-                    out.push_str(&format!("menu-row {r}{flags} {}{key}\n", row.title));
+                    out.push_str(&format!("menu-row {at} {r}{flags} {}{key}\n", row.title));
                 }
-                Line::Caption(words) => out.push_str(&format!("menu-caption {r} {words}\n")),
+                Line::Caption(words) => out.push_str(&format!("menu-caption {at} {r} {words}\n")),
                 Line::Rule => {}
             }
         }
         if let Some(sub) = &self.sub {
-            out.push_str(&sub.describe(size, scale_).replace("menu ", "sub-menu ").replace("menu-row ", "sub-menu-row "));
+            out.push_str(&sub.describe(size, scale_).lines().map(|line| format!("sub-{line}\n")).collect::<String>());
         }
         out
     }

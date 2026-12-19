@@ -300,6 +300,12 @@ impl Viewer {
                 self.close_menu(view);
                 return false;
             }
+            // And their right presses show what is there, wherever the
+            // menu before stood.
+            Event::Mouse(mouse) if self.control && mouse.kind == MouseKind::Down && mouse.button != 0 => {
+                self.close_menu(view);
+                return false;
+            }
             Event::Frame | Event::Appearance | Event::Visible(_) | Event::Browser { .. } | Event::Picture(_) | Event::Focus(true) | Event::Copy => return false,
             _ => {}
         }
@@ -394,12 +400,12 @@ impl Viewer {
         if let Some(menu) = &self.floating.menu {
             rows.push_str(&menu.describe(self.size, self.glyphs.scale));
         }
-        for (shown, r) in self.floating.toasts.iter().zip(self.toast_rects()) {
+        for (at, (shown, r)) in self.floating.toasts.iter().zip(self.toast_rects()).enumerate() {
             let action = shown.action.map(|(words, _)| format!(" | {words}")).unwrap_or_default();
-            rows.push_str(&format!("toast {r} {}{action}\n", shown.words));
+            rows.push_str(&format!("toast {at} {r} {}{action}\n", shown.words));
         }
         if let Some(theme) = &self.floating.sheet {
-            rows.push_str(&format!("look-sheet {}\n", theme.name));
+            rows.push_str(&format!("look-sheet {} 0 0 {} {}\n", theme.name, self.size.0, self.size.1));
         }
     }
 }

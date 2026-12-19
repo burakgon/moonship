@@ -3853,6 +3853,8 @@ impl Viewer {
                     MenuItem::Choice(shown, command) | MenuItem::Chosen(shown, command) if shown == title => Some(command),
                     _ => None,
                 });
+                // The menu the test chose from is put away, as a choice does.
+                self.close_menu(view);
                 match chosen {
                     Some(command) => {
                         self.handle(view, Event::Command(command));
