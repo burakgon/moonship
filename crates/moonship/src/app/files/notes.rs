@@ -23,7 +23,7 @@ use std::sync::Mutex;
 
 /// The name of their file, and the version of what it holds.
 const KIND: &str = "file-notes";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 /// The most lines one note is on, and notes a project keeps.
 const LINES: usize = 400;
 const MOST: usize = 200;
@@ -32,6 +32,8 @@ const SHOWN: usize = 6;
 const INTRO: &str = "Please review these notes against the current files. The quoted lines are as they were when I wrote each note.\n";
 const TOO_LONG: &str = "That is too much for one message. Shorten a note or choose fewer lines.";
 const NEWER: &str = "A newer Moonship keeps the notes of this project. Write them there.";
+const DELETED: &str = "Note deleted";
+const UNREADABLE: &str = "The notes of this project could not be read, so nothing is written over them.";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Note {
@@ -93,28 +95,33 @@ impl Note {
 #[derive(Debug, Default)]
 pub struct Book {
     pub notes: Vec<Note>,
-    /// What an agent was given last: there to bring back.
-    removed: Vec<(usize, Note)>,
+    /// What an agent was given last, and the note deleted last, each by
+    /// where it was: there to bring back.
+    sent: Vec<(usize, Note)>,
+    deleted: Option<(usize, Note)>,
     /// Its file is of a newer Moonship: nothing is written over it.
     newer: bool,
+    /// Its file is there and could not be read: nothing is written over it.
+    unreadable: bool,
     /// Something changed that its file does not have yet.
     changed: bool,
 }
 
-/// What a kept file holds.
+/// What a kept file holds: the notes, and the computer and folder of the
+/// project they are of (none in a file of the first version).
 #[derive(Debug, PartialEq, Eq)]
 enum Kept {
-    Notes(Vec<Note>),
+    Notes(Vec<Note>, Option<[String; 2]>),
     Newer,
     Rubbish,
 }
 
-fn encode(notes: &[Note]) -> Vec<u8> {
+fn encode(notes: &[Note], at: &[String; 2]) -> Vec<u8> {
     if notes.is_empty() {
         return Vec::new();
     }
     let mut w = Writer::default();
-    w.tag(VERSION).u32(notes.len() as u32);
+    w.tag(VERSION).str(&at[0]).str(&at[1]).u32(notes.len() as u32);
     notes.iter().for_each(|note| note.write(&mut w));
     w.finish()
 }
@@ -125,29 +132,42 @@ fn decode(bytes: &[u8]) -> Kept {
         return Kept::Rubbish;
     }
     let mut r = Reader(body);
-    match r.u8() {
-        Some(VERSION) => {}
+    let version = match r.u8() {
         Some(v) if v > VERSION => return Kept::Newer,
+        Some(v @ 1..=VERSION) => v,
         _ => return Kept::Rubbish,
-    }
+    };
     let notes = |mut r: Reader<'_>| {
+        let at = if version >= 2 { Some([r.str()?, r.str()?]) } else { None };
         let count = r.u32()? as usize;
         if count > MOST || count > r.0.len() / 40 {
             return None;
         }
         let notes = (0..count).map(|_| Note::read(&mut r)).collect::<Option<Vec<_>>>()?;
-        r.end(notes)
+        r.end(Kept::Notes(notes, at))
     };
-    notes(r).map_or(Kept::Rubbish, Kept::Notes)
+    notes(r).unwrap_or(Kept::Rubbish)
 }
 
 /// The books of the projects whose notes were read, by where they are
 /// kept: every window of the App has the same.
 static BOOKS: Mutex<Vec<(PathBuf, Book)>> = Mutex::new(Vec::new());
+/// The computer and folder of the project whose notes are kept at a place.
+static WHERE: Mutex<Vec<(PathBuf, [String; 2])>> = Mutex::new(Vec::new());
 
 /// Where the notes of the files of a project on a computer are kept.
 pub fn place(computer: &str, root: &str) -> Option<PathBuf> {
-    kept::path(KIND, &[computer, root])
+    let place = kept::path(KIND, &[computer, root])?;
+    let mut known = WHERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !known.iter().any(|(p, _)| *p == place) {
+        known.push((place.clone(), [computer.to_owned(), root.to_owned()]));
+    }
+    Some(place)
+}
+
+fn place_of(place: &Path) -> [String; 2] {
+    let known = WHERE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    known.iter().find(|(p, _)| p == place).map(|(_, at)| at.clone()).unwrap_or_default()
 }
 
 /// Does `f` to the notes kept at `place`, which are read first if they
@@ -157,10 +177,11 @@ fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
     let at = match books.iter().position(|(p, _)| p == place) {
         Some(at) => at,
         None => {
-            let book = match kept::get(place).map(|bytes| decode(&bytes)) {
-                Some(Kept::Notes(notes)) => Book { notes, ..Book::default() },
-                Some(Kept::Newer) => Book { newer: true, ..Book::default() },
-                _ => Book::default(),
+            let book = match kept::read(place).map(|bytes| bytes.map(|bytes| decode(&bytes))) {
+                Ok(None) => Book::default(),
+                Ok(Some(Kept::Notes(notes, _))) => Book { notes, ..Book::default() },
+                Ok(Some(Kept::Newer)) => Book { newer: true, ..Book::default() },
+                Ok(Some(Kept::Rubbish)) | Err(_) => Book { unreadable: true, ..Book::default() },
             };
             books.push((place.to_owned(), book));
             books.len() - 1
@@ -168,10 +189,35 @@ fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
     };
     let book = &mut books[at].1;
     let out = f(book);
-    if std::mem::take(&mut book.changed) && !book.newer {
-        let _ = kept::put(place, &encode(&book.notes));
+    if std::mem::take(&mut book.changed) && !book.newer && !book.unreadable {
+        let _ = kept::put(place, &encode(&book.notes, &place_of(place)));
     }
     out
+}
+
+/// Once, as a window opens: in a notes file nobody came back to for ninety
+/// days, the notes on files that are gone go, and the file with its last.
+/// Notes on a file that is there stay, and so do those of another computer.
+pub fn tidy() {
+    let Some(folder) = kept::place(KIND) else { return };
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let file = entry.path();
+        if !entry.metadata().is_ok_and(|meta| meta.is_file() && kept::old(&meta)) {
+            continue;
+        }
+        let Ok(Some(bytes)) = kept::read(&file) else { continue };
+        let Kept::Notes(mut notes, Some(at)) = decode(&bytes) else { continue };
+        let [computer, root] = &at;
+        if computer != "local" || root.is_empty() {
+            continue;
+        }
+        let gone = |path: &Path| matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        let before = notes.len();
+        notes.retain(|note| !gone(&Path::new(root).join(&note.path)));
+        if notes.len() != before {
+            let _ = kept::put(&file, &encode(&notes, &at));
+        }
+    }
 }
 
 /// How many notes on lines of files wait to be sent.
@@ -184,14 +230,29 @@ pub fn waiting(place: &Path) -> Vec<Note> {
     with(place, |book| book.notes.clone())
 }
 
-/// An agent has them in its prompt: they can be brought back.
-pub fn given(place: &Path) {
+/// An agent has them in its prompt: they can be brought back. How many.
+pub fn given(place: &Path) -> usize {
     with(place, |book| {
         if !book.notes.is_empty() {
-            book.removed = book.notes.drain(..).enumerate().collect();
+            book.sent = book.notes.drain(..).enumerate().collect();
             book.changed = true;
         }
-    });
+        book.sent.len()
+    })
+}
+
+/// The notes an agent was given last come back as they were, where they
+/// were: how many.
+pub fn bring_back(place: &Path) -> usize {
+    with(place, |book| {
+        let sent = std::mem::take(&mut book.sent);
+        let count = sent.len();
+        for (at, note) in sent {
+            book.notes.insert(at.min(book.notes.len()), note);
+        }
+        book.changed |= count > 0;
+        count
+    })
 }
 
 /// The words for an agent: the diff's notes, if there are any, and then
@@ -431,8 +492,10 @@ impl Files {
     /// there already, or what was typed for them and left.
     pub(super) fn add_note(&mut self) {
         let (Some(place), Some(e)) = (self.notes_place(), &self.editor) else { return };
-        if with(&place, |book| book.newer) {
-            return self.say(NEWER);
+        match with(&place, |book| (book.newer, book.unreadable)) {
+            (true, _) => return self.say(NEWER),
+            (_, true) => return self.say(UNREADABLE),
+            _ => {}
         }
         let (start, end) = e.line_span();
         if end - start + 1 > LINES {
@@ -482,7 +545,6 @@ impl Files {
             }
             bundle(None, &notes)?;
             (book.notes, book.changed) = (notes, true);
-            book.removed.clear();
             Ok(())
         });
         match done {
@@ -516,14 +578,33 @@ impl Files {
         let Some(place) = self.notes_place() else { return };
         with(&place, |book| {
             if index < book.notes.len() {
-                book.removed = vec![(index, book.notes.remove(index))];
+                book.deleted = Some((index, book.notes.remove(index)));
                 book.changed = true;
             }
         });
         if self.writing.as_ref().is_some_and(|w| w.index.is_some()) {
             self.writing = None;
         }
-        self.say("Note deleted");
+        self.say(DELETED);
+    }
+
+    /// Whether the head offers Undo for the note just deleted.
+    pub(super) fn note_undo(&self) -> bool {
+        self.notice() == Some(DELETED) && self.notes_place().is_some_and(|place| with(&place, |book| book.deleted.is_some()))
+    }
+
+    /// The note deleted last comes back as it was, where it was.
+    pub(super) fn undelete_note(&mut self) {
+        let Some(place) = self.notes_place() else { return };
+        let back = with(&place, |book| {
+            let (at, note) = book.deleted.take()?;
+            book.notes.insert(at.min(book.notes.len()), note);
+            book.changed = true;
+            Some(())
+        });
+        if back.is_some() {
+            self.say("Note brought back");
+        }
     }
 
     /// What the note being written does with an event, if it takes it.
@@ -600,6 +681,14 @@ impl Files {
 
     /// Lines of the screen in the description: the cards and the note
     /// being written.
+    /// The note being written, wherever it is written over.
+    pub(super) fn describe_writing(&self, b: Bounds, out: &mut String) {
+        use std::fmt::Write as _;
+        if let (Some(w), Some((sheet, _))) = (&self.writing, self.sheet(b)) {
+            let _ = writeln!(out, "file-note-writing {}-{} {sheet} {}", w.start + 1, w.end + 1, w.body.field.value.replace('\n', "⏎"));
+        }
+    }
+
     pub(super) fn describe_notes(&self, b: Bounds, out: &mut String) {
         use std::fmt::Write as _;
         let Some(e) = &self.editor else { return };
@@ -613,9 +702,6 @@ impl Files {
             stacked = (stacked.0 + card.rows, Some(card.line));
             let _ = writeln!(out, "file-note {}-{} {r} changed={} {}", card.note.start + 1, card.note.end + 1, card.note.changed, card.note.body.replace('\n', "⏎"));
         }
-        if let (Some(w), Some((sheet, _))) = (&self.writing, self.sheet(b)) {
-            let _ = writeln!(out, "file-note-writing {}-{} {sheet} {}", w.start + 1, w.end + 1, w.body.field.value.replace('\n', "⏎"));
-        }
         let waiting = self.notes_waiting();
         if waiting > 0 {
             let _ = writeln!(out, "file-notes-waiting {waiting}");
@@ -628,10 +714,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_notes_file_of_rubbish_is_none_and_one_of_a_newer_moonship_is_left_alone() {
+    fn a_notes_file_of_rubbish_or_of_a_newer_moonship_is_read_as_none_and_never_written_over() {
         let note = |n: usize| Note { path: "src/a b.rs".into(), start: n, end: n + 1, lines: vec!["one".into(), "two ✓".into()], body: "Why?".into(), changed: n == 3 };
-        let bytes = encode(&[note(0), note(3)]);
-        assert_eq!(decode(&bytes), Kept::Notes(vec![note(0), note(3)]));
+        let at = ["local".to_owned(), "/tmp/orbit".to_owned()];
+        let bytes = encode(&[note(0), note(3)], &at);
+        assert_eq!(decode(&bytes), Kept::Notes(vec![note(0), note(3)], Some(at)));
         // Cut anywhere, or one byte changed in its counts, it is rubbish.
         for end in 0..bytes.len() {
             assert_eq!(decode(&bytes[..end]), Kept::Rubbish, "{end}");
@@ -654,9 +741,15 @@ mod tests {
             book.changed = true;
         });
         assert_eq!(std::fs::read(&file).unwrap(), newer);
+        // One that could not be read is not written over either.
         let file = folder.join("rubbish");
         std::fs::write(&file, b"not notes").unwrap();
         assert_eq!(count(&file), 0);
+        with(&file, |book| {
+            book.notes.push(note(7));
+            book.changed = true;
+        });
+        assert_eq!(std::fs::read(&file).unwrap(), b"not notes");
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

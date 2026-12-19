@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod sent_notes;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -536,6 +537,7 @@ fn open(
         capture: None,
         marked: (String::new(), 0),
         copy_wanted: false,
+        sent_notes: None,
         stats: Stats::default(),
         // Tests see it still, as they see each frame they ask for.
         turning: !control,
@@ -1186,6 +1188,8 @@ struct Viewer {
     marked: (String, usize),
     /// The control channel waits for what Copy copies.
     copy_wanted: bool,
+    /// The notes on files an agent was just given, with Undo for a while.
+    sent_notes: Option<sent_notes::Sent>,
     /// What the App measures of itself, with `--control` only.
     stats: Stats,
     /// A working Agent's arc: whether it turns, as it does unless the
@@ -1642,6 +1646,9 @@ impl Viewer {
             return;
         }
         if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+            return;
+        }
+        if self.sent_notes_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -3250,6 +3257,7 @@ impl Viewer {
         }
         let mut rows = self.bar.as_ref().map(Bar::describe).unwrap_or_default();
         self.describe_opening(&mut rows);
+        self.describe_sent_notes(&mut rows);
         self.describe_link(&mut rows);
         self.describe_drops(&mut rows);
         if let Some(bar) = &self.bar {
@@ -3564,6 +3572,7 @@ impl Viewer {
         }
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
+        self.draw_sent_notes(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         self.draw_request(view, &mut over);

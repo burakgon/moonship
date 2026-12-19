@@ -39,6 +39,7 @@ const NOTICE: Duration = Duration::from_secs(4);
 /// ninety days go where their file is gone; while it is there they stay.
 pub fn tidy_kept() {
     unsaved::tidy();
+    notes::tidy();
 }
 
 /// Files and reviews share a window's tab order, independently of Core IDs.
@@ -117,6 +118,8 @@ enum Action {
     WordWrap,
     Note(u16),
     RemoveNote(u16),
+    /// The note just deleted comes back.
+    UndoNote,
     SaveNote,
     CancelNote,
     NoteBody,
@@ -1114,6 +1117,7 @@ impl Files {
             }
             Note(at) => self.edit_note(usize::from(at)),
             RemoveNote(at) => self.remove_note(usize::from(at)),
+            UndoNote => self.undelete_note(),
             SaveNote => self.save_note(),
             CancelNote => self.leave_note(),
             NoteBody => {}

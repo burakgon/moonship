@@ -379,6 +379,13 @@ impl Files {
             c.hit(SendNotes, send);
             end = send.x - p(10.);
         }
+        // A note just deleted, a press away from coming back.
+        if self.note_undo() && head.width >= p(420.) {
+            let width = (Style::Message.wide("Undo") * b.scale).ceil() as i32 + p(24.);
+            let undo = rect(end - width, middle(p(24.)), width, p(24.));
+            c.button(UndoNote, undo, "Undo", Style::Message, ch.label);
+            end = undo.x - p(8.);
+        }
         let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
         if self.outside.is_none() && e.doc.editable && (e.dirty() || saving) {
             if e.dirty() && !self.busy() && self.attached {
@@ -729,6 +736,8 @@ impl Files {
                 }
                 self.describe_notes(b, &mut out);
             }
+            // Written over rendered Markdown or a table as over the source.
+            self.describe_writing(b, &mut out);
         }
         for (a, r) in scene.hits {
             let key = format!("{a:?}").to_ascii_lowercase();
