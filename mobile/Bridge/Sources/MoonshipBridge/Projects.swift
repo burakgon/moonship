@@ -6,6 +6,9 @@ public struct ProjectID: Hashable, Sendable, Decodable {
     fileprivate static let key = CodingUserInfoKey(rawValue: "projectConnection")!
     let connection: UUID
     let value: String
+    /// The workspace's id as the computer's list names it (0.29: the rows'
+    /// marks and the bell).
+    public var word: String { value }
     /// The same on every connection, so a row keeps its place in a list.
     /// It never reaches a computer.
     public var key: Data { Data(value.utf8) }
@@ -162,10 +165,21 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
     /// those that sign in with one folder and the same variables. Its own
     /// id where it is alone, or where the computer does not say.
     public let usageOf: String
+    /// What starts in its place while its plan is used up (0.29): another
+    /// profile's id, or none.
+    public let fallback: String
+    /// No picker offers it (0.29); it stays set up, and its conversations
+    /// still resume.
+    public let hidden: Bool
+    /// The colour that marks it wherever it is named (0.29): blue, orange,
+    /// purple, teal, red, green, pink or yellow; "" for none.
+    public let colour: String
+
+    public static let colours = ["blue", "orange", "purple", "teal", "red", "green", "pink", "yellow"]
 
     public init(
         id: String, agent: String, title: String = "", name: String = "", arguments: String = "", model: String = "",
-        effort: String = "", usageOf: String = ""
+        effort: String = "", usageOf: String = "", fallback: String = "", hidden: Bool = false, colour: String = ""
     ) {
         self.id = id
         self.agent = agent
@@ -175,29 +189,46 @@ public struct AgentProfile: Sendable, Equatable, Identifiable, Decodable {
         self.model = model
         self.effort = effort
         self.usageOf = usageOf.isEmpty ? id : usageOf
+        self.fallback = fallback == id ? "" : fallback
+        self.hidden = hidden
+        self.colour = Self.colours.contains(colour) ? colour : ""
     }
 
     /// What follows the `@` of its id: none for the agent as it is.
     public var slug: String { id.firstIndex(of: "@").map { String(id[id.index(after: $0)...]) } ?? "" }
 
-    private enum Key: String, CodingKey { case id, agent, title, name, arguments, model, effort, usageOf }
+    private enum Key: String, CodingKey {
+        case id, agent, title, name, arguments, model, effort, usageOf, fallback, hidden, colour
+    }
 
-    /// One of an agent this app does not know, or without an id of that
-    /// agent's, is not read; members it does not know are left unread.
+    /// An agent's name as a computer gives it: a word of small letters,
+    /// digits and dashes. Agents the app has no mark of (Gemini CLI, Qwen
+    /// Code and others of 0.29) are read by the computer's own title.
+    public static func plainName(_ agent: String) -> Bool {
+        !agent.isEmpty && agent.utf8.count <= 32
+            && agent.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+    }
+
+    /// One without an id of its agent's is not read; members it does not
+    /// know are left unread.
     public init(from decoder: any Decoder) throws {
         let list = try decoder.container(keyedBy: Key.self)
         func text(_ key: Key) -> String { (try? list.decodeIfPresent(String.self, forKey: key)) ?? "" }
         let agent = text(.agent)
         let id = text(.id)
-        guard AgentName.interactive.contains(agent), id == agent || id.hasPrefix(agent + "@") && id.count > agent.count + 1,
+        guard Self.plainName(agent), id == agent || id.hasPrefix(agent + "@") && id.count > agent.count + 1,
             id.utf8.count <= 256, !id.contains(where: { $0.isWhitespace || $0.isNewline })
         else { throw BridgeFailure.malformed }
         // Another of the same agent, or none.
         let usageOf = text(.usageOf)
+        let fallback = text(.fallback)
+        let named = fallback.utf8.count <= 256 && !fallback.contains(where: { $0.isWhitespace || $0.isNewline })
         self.init(
-            id: id, agent: agent, title: text(.title), name: text(.name), arguments: text(.arguments),
-            model: text(.model), effort: text(.effort),
-            usageOf: usageOf == agent || usageOf.hasPrefix(agent + "@") && usageOf.utf8.count <= 256 ? usageOf : "")
+            id: id, agent: agent, title: String(text(.title).prefix(200)), name: text(.name),
+            arguments: text(.arguments), model: text(.model), effort: text(.effort),
+            usageOf: usageOf == agent || usageOf.hasPrefix(agent + "@") && usageOf.utf8.count <= 256 ? usageOf : "",
+            fallback: named ? fallback : "", hidden: (try? list.decodeIfPresent(Bool.self, forKey: .hidden)) == true,
+            colour: text(.colour))
     }
 
     /// The profiles of an answer to `profiles` (tag 62); nil where it has none.
