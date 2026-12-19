@@ -22,9 +22,11 @@ pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
-pub use transport::{Answer, Call, HIDE_SPACE, OURS, THEIRS, Trees, WHOLE, in_words, older, run, serve};
+pub use transport::{Answer, Ask, Call, HIDE_SPACE, OURS, THEIRS, Text, Trees, WHOLE, binary, in_words, older, run, serve};
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use {tests::Repo, transport::perform};
 
 type Result<T> = std::result::Result<T, &'static str>;
 const LIMIT: usize = 2 << 20;
@@ -495,4 +497,56 @@ fn apply(root: &Path, file: &File, seen: [u8; 32]) -> Result<()> {
     args.push("-");
     git(root, &args, Some(current.text.as_bytes()), APPLY_FAILED)?;
     Ok(())
+}
+
+/// A diff of many files, as `git diff` or `gh pr diff` print it, cut into
+/// one patch for each file (0.31, for a pull request's Files): what Git
+/// says of each file tells whether it was added, deleted or renamed. A
+/// file whose name cannot be read is left out.
+pub fn split(text: &str) -> Vec<Patch> {
+    let mut chunks: Vec<String> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("diff --git ") || chunks.is_empty() {
+            chunks.push(String::new());
+        }
+        if let Some(chunk) = chunks.last_mut() {
+            chunk.push_str(line);
+        }
+    }
+    chunks
+        .into_iter()
+        .filter(|chunk| chunk.starts_with("diff --git "))
+        .filter_map(|chunk| {
+            let head: Vec<&str> = chunk.lines().take_while(|line| !line.starts_with("@@ ")).collect();
+            let field = |prefix: &str| head.iter().find_map(|line| line.strip_prefix(prefix)).map(str::to_owned);
+            let plain = |name: Option<String>| name.filter(|name| name != "/dev/null");
+            let (old, new) = (plain(field("--- a/")).or_else(|| field("rename from ")), plain(field("+++ b/")).or_else(|| field("rename to ")));
+            let symmetric = || {
+                let rest = head.first()?.strip_prefix("diff --git a/")?;
+                let half = rest.len().checked_sub(3)? / 2;
+                let (a, b) = (rest.get(..half)?, rest.get(half + 3..)?);
+                (rest.get(half..half + 3) == Some(" b/") && a == b).then(|| a.to_owned())
+            };
+            let status = if field("new file mode ").is_some() {
+                'A'
+            } else if field("deleted file mode ").is_some() {
+                'D'
+            } else if field("rename from ").is_some() {
+                'R'
+            } else {
+                'M'
+            };
+            let path = match status {
+                'D' => old.clone(),
+                _ => new.clone(),
+            }
+            .or_else(symmetric)?;
+            if !valid_path(&path) {
+                return None;
+            }
+            let from = (status == 'R').then_some(old).flatten().filter(|from| valid_path(from));
+            let digest = sys::sha256(chunk.as_bytes());
+            Some(Patch { file: File { path, from, staged: false, status }, text: chunk, digest })
+        })
+        .collect()
 }

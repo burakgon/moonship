@@ -1,21 +1,12 @@
-//! Find in what changed: first in the file in view, then in the others, as
-//! one row of matches. A worker reads the files that are not here yet.
-use super::{Answer, Call, Changes, Connection, Diff, File, Kind, TextField, View, fold, review};
+//! Find through every file of the page: its count, the files it is in, a
+//! folded file opening when its match is gone to.
+use super::{Changes, Diff, Kind, TextField, View, fold, page::Load};
 use crate::app::search::search_line;
-use std::{
-    collections::BTreeMap,
-    ops::Range,
-    sync::{Arc, mpsc},
-    time::Duration,
-};
+use std::ops::Range;
 
 const MOST: usize = 10_000;
-/// How much of other files is kept for it, in bytes.
-const BUDGET: usize = 24 << 20;
-/// More keys may follow before other files are read.
-const PAUSE: Duration = Duration::from_millis(165);
 
-/// A match: in which file, counted from the one find began in, and where.
+/// A match: in which file of the page, which of its lines, and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Hit {
     pub file: usize,
@@ -39,29 +30,6 @@ fn find(diff: &Diff, file: usize, query: &str, limit: usize) -> Vec<Hit> {
     hits
 }
 
-struct Incoming {
-    file: usize,
-    page: Option<Arc<Diff>>,
-    hits: Vec<Hit>,
-    done: bool,
-}
-
-struct Job {
-    rx: mpsc::Receiver<Incoming>,
-    _alive: mpsc::Sender<()>,
-}
-
-#[derive(Default)]
-struct Results {
-    files: Vec<File>,
-    pages: BTreeMap<usize, Arc<Diff>>,
-    hits: Vec<Hit>,
-    focused: Option<usize>,
-    /// Not everything was looked through.
-    partly: bool,
-    job: Option<Job>,
-}
-
 #[derive(Default)]
 pub(super) struct Find {
     pub field: TextField,
@@ -69,180 +37,177 @@ pub(super) struct Find {
     pub typing: bool,
     /// The match has to come in sight with the next frame.
     pub reveal: bool,
-    results: Results,
+    hits: Vec<Hit>,
+    focused: Option<usize>,
+    /// Not everything was looked through: too many matches, or files not
+    /// read yet.
+    partly: bool,
 }
 
 impl Find {
     pub fn close(&mut self) {
-        (self.open, self.typing, self.reveal) = (false, false, false);
+        let field = std::mem::take(&mut self.field);
+        *self = Find { field, ..Find::default() };
         self.field.clear_composing();
-        self.results = Results::default();
     }
 
     pub fn current(&self) -> Option<&Hit> {
-        self.results.hits.get(self.results.focused?)
-    }
-
-    /// Whether another file is in view than the one it goes through.
-    pub fn stale(&self, file: Option<&File>) -> bool {
-        let here = self.current().map(|hit| &self.results.files[hit.file]).or(self.results.files.first());
-        !self.field.value.is_empty() && here != file
+        self.hits.get(self.focused?)
     }
 
     /// The matches in a line of a file, in their order.
-    pub fn row(&self, file: &File, line: usize) -> &[Hit] {
-        let hits = &self.results.hits;
-        let Some(file) = self.results.files.iter().position(|other| other == file) else { return &[] };
+    pub fn row(&self, file: usize, line: usize) -> &[Hit] {
+        let hits = &self.hits;
         let first = hits.partition_point(|hit| (hit.file, hit.line) < (file, line));
         let count = hits[first..].partition_point(|hit| (hit.file, hit.line) == (file, line));
         &hits[first..first + count]
     }
 
+    /// How many matches a file has.
+    pub fn in_file(&self, file: usize) -> usize {
+        if !self.open {
+            return 0;
+        }
+        let first = self.hits.partition_point(|hit| hit.file < file);
+        self.hits[first..].partition_point(|hit| hit.file == file)
+    }
+
+    fn files(&self) -> usize {
+        let mut files: Vec<usize> = self.hits.iter().map(|hit| hit.file).collect();
+        files.dedup();
+        files.len()
+    }
+
     pub fn status(&self) -> String {
-        let r = &self.results;
-        match (self.field.value.is_empty(), r.hits.len()) {
+        if !self.open {
+            return String::new();
+        }
+        match (self.field.value.is_empty(), self.hits.len()) {
             (true, _) => String::new(),
-            (_, 0) if r.job.is_some() => "Searching…".into(),
+            (_, 0) if self.partly => "Searching…".into(),
             (_, 0) => "No match".into(),
             (_, count) => {
-                let more = if r.job.is_some() { "…" } else if r.partly { "+" } else { "" };
-                format!("{} of {count}{more}", r.focused.map_or(0, |at| at + 1))
+                let more = if self.partly { "+" } else { "" };
+                let files = match self.files() {
+                    1 => "1 file".to_owned(),
+                    files => format!("{files} files"),
+                };
+                format!("{} of {count}{more} · {files}", self.focused.map_or(0, |at| at + 1))
             }
         }
     }
-}
 
-fn load(connection: &Connection, call: Call, file: &File) -> Option<Arc<Diff>> {
-    let stream = connection.stream(false).ok().filter(|_| !connection.stale() && !connection.retired())?;
-    let Answer::Preview(patch) = review::run(stream, connection.remote(), call).ok()? else { return None };
-    Diff::read(patch).ok().filter(|diff| diff.patch.file == *file).map(Arc::new)
-}
-
-fn cost(diff: &Diff) -> usize {
-    let lines: usize = diff.lines.iter().map(|line| line.text.capacity() + size_of_val(line)).sum();
-    diff.patch.text.len() + lines
+    /// What the list of files says of the matches.
+    pub fn files_words(&self) -> Option<String> {
+        if !self.open || self.hits.is_empty() {
+            return None;
+        }
+        let term = &self.field.value;
+        Some(match self.files() {
+            1 => format!("Matches of “{term}” are in 1 file."),
+            files => format!("Matches of “{term}” are in {files} files."),
+        })
+    }
 }
 
 impl Changes {
     pub(super) fn start_find(&mut self, view: View) {
         let open = std::mem::replace(&mut self.find.open, true);
         self.find.typing = true;
+        self.filtering = false;
         self.find.field.select_all();
         if !open {
             self.scan(view);
         }
+        self.dirty = true;
     }
 
-    /// Looks for what is written now. Files read for an earlier word are
-    /// not read again.
+    /// Looks for what is written now through every file read; those not
+    /// read yet are asked for.
     pub(super) fn scan(&mut self, view: View) {
-        let before = std::mem::take(&mut self.find.results);
+        let current = self.find.current().cloned();
         self.find.reveal = false;
-        (self.selected, self.anchor) = (None, None);
+        self.clear_choice();
         let term = fold(&self.find.field.value);
-        let Some(list) = self.list.clone() else { return };
-        let here = list.files.iter().position(|file| Some(file) == self.file.as_ref()).unwrap_or(0);
-        let files: Vec<File> = list.files[here..].iter().chain(&list.files[..here]).cloned().collect();
-        let mut pages: BTreeMap<_, _> = before
-            .pages
-            .into_values()
-            .filter_map(|page| Some((files.iter().position(|file| *file == page.patch.file)?, page)))
-            .collect();
-        // What is in view is looked through at once, if it has lines.
-        let hits = self.diff.as_ref().map_or_else(Vec::new, |diff| find(diff, 0, &term, MOST));
-        let next = usize::from(self.diff.is_some());
-        pages.extend(self.diff.clone().map(|diff| (0, diff)));
-        let left = MOST - hits.len();
-        let focused = (!hits.is_empty()).then_some(0);
-        self.find.results = Results { files: files.clone(), pages: pages.clone(), hits, focused, partly: left == 0, job: None };
+        let mut hits = Vec::new();
+        let mut partly = false;
+        for (at, section) in self.sections.iter().enumerate() {
+            match &section.load {
+                Load::Here(diff) => {
+                    let left = MOST.saturating_sub(hits.len());
+                    if left == 0 {
+                        partly = true;
+                        break;
+                    }
+                    hits.extend(find(diff, at, &term, left));
+                }
+                Load::Waiting if !term.is_empty() => {
+                    partly = true;
+                    if let Some(loader) = &self.reading {
+                        let _ = loader.want.send(at);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.find.partly = partly;
+        // The match gone to stays the one gone to, where it is still one.
+        let focused = current.and_then(|hit| hits.iter().position(|other| *other == hit)).or_else(|| {
+            // Otherwise the first at or under the page's top.
+            let front = self.front().unwrap_or(0);
+            hits.iter().position(|hit| hit.file >= front).or((!hits.is_empty()).then_some(0))
+        });
+        self.find.hits = hits;
+        self.find.focused = focused;
         self.show_hit();
-        if term.is_empty() || files.len() <= next || left == 0 {
+        self.dirty = true;
+        view.request_frame();
+    }
+
+    /// A file came while find is open: its matches join the others.
+    pub(super) fn find_more(&mut self, at: usize) {
+        let term = fold(&self.find.field.value);
+        if term.is_empty() {
             return;
         }
-        let (connection, call, wake) = (self.connection.clone(), self.call(), view.waker());
-        let (tx, rx) = mpsc::channel();
-        let (alive, gone) = mpsc::channel();
-        let work = move || {
-            let stopped = || matches!(gone.try_recv(), Err(mpsc::TryRecvError::Disconnected));
-            let (mut used, mut left, mut waited) = (0, left, false);
-            for (at, file) in files.iter().enumerate().skip(next) {
-                if stopped() {
-                    return;
-                }
-                let page = pages.remove(&at).or_else(|| {
-                    if !std::mem::replace(&mut waited, true) && gone.recv_timeout(PAUSE) == Err(mpsc::RecvTimeoutError::Disconnected) {
-                        return None;
-                    }
-                    load(&connection, call.select(&list, file), file)
-                });
-                let hits = page.as_ref().map_or_else(Vec::new, |page| find(page, at, &term, left));
-                left -= hits.len();
-                used += page.as_deref().map_or(0, cost);
-                let done = at + 1 == files.len() || used >= BUDGET || left == 0;
-                if stopped() || tx.send(Incoming { file: at, page, hits, done }).is_err() {
-                    return;
-                }
-                wake.wake();
-                if done {
-                    return;
-                }
-            }
-        };
-        let started = std::thread::Builder::new().name("find-changes".into()).spawn(work);
-        self.find.results.job = started.is_ok().then_some(Job { rx, _alive: alive });
-        self.find.results.partly = started.is_err();
-    }
-
-    pub(super) fn find_wake(&mut self, view: View) {
-        let r = &mut self.find.results;
-        let (mut came, mut first) = (false, false);
-        while let Some(job) = &r.job {
-            let Incoming { file, page, hits, done } = match job.rx.try_recv() {
-                Ok(incoming) => incoming,
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    (r.job, r.partly, came) = (None, true, true);
-                    break;
-                }
-            };
-            came = true;
-            match page {
-                Some(page) => _ = r.pages.insert(file, page),
-                None => r.partly = true,
-            }
-            if r.focused.is_none() && !hits.is_empty() {
-                (r.focused, first) = (Some(0), true);
-            }
-            r.hits.extend(hits);
-            if done {
-                r.job = None;
-                r.partly |= file + 1 < r.files.len() || r.hits.len() >= MOST;
-            }
+        let current = self.find.current().cloned();
+        self.find.hits.retain(|hit| hit.file != at);
+        if let Some(diff) = self.sections.get(at).and_then(|section| section.diff()) {
+            let left = MOST.saturating_sub(self.find.hits.len());
+            let more = find(diff, at, &term, left);
+            let place = self.find.hits.partition_point(|hit| hit.file < at);
+            self.find.hits.splice(place..place, more);
         }
-        if first {
+        self.find.partly = self.sections.iter().any(|section| matches!(section.load, Load::Waiting)) || self.find.hits.len() >= MOST;
+        let had = self.find.focused.is_some();
+        self.find.focused = match current {
+            Some(hit) => self.find.hits.iter().position(|other| *other == hit),
+            None => (!self.find.hits.is_empty()).then_some(0),
+        };
+        if !had && self.find.focused.is_some() {
             self.show_hit();
         }
-        if came {
-            view.request_frame();
-        }
     }
+
+    pub(super) fn find_wake(&mut self, _view: View) {}
 
     pub(super) fn step_hit(&mut self, back: bool) {
-        let r = &mut self.find.results;
-        let count = r.hits.len();
+        let count = self.find.hits.len();
         if count > 0 {
-            let at = r.focused.unwrap_or_default();
-            r.focused = Some(if back { at + count - 1 } else { at + 1 } % count);
+            let at = self.find.focused.unwrap_or_default();
+            self.find.focused = Some(if back { at + count - 1 } else { at + 1 } % count);
             self.show_hit();
         }
     }
 
-    /// Brings the match in view, with its file if it is in another one.
+    /// Brings the match in sight, its file opened where it was folded.
     fn show_hit(&mut self) {
-        let Some(hit) = self.find.current() else { return };
-        let Some(page) = self.find.results.pages.get(&hit.file).cloned() else { return };
-        if self.diff.as_ref().is_none_or(|diff| diff.patch.file != page.patch.file) {
-            self.turn_to(page);
+        let Some(file) = self.find.current().map(|hit| hit.file) else { return };
+        if let Some(section) = self.sections.get_mut(file)
+            && !section.open
+        {
+            section.open = true;
+            self.dirty = true;
         }
         self.find.reveal = true;
     }

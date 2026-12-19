@@ -600,6 +600,10 @@ pub fn key_text(key: &str, held: usize) -> String {
         "\u{1b}" => "⎋".to_owned(),
         "\t" => "⇥".to_owned(),
         " " => "Space".to_owned(),
+        "\u{f700}" => "↑".to_owned(),
+        "\u{f701}" => "↓".to_owned(),
+        "\u{f702}" => "←".to_owned(),
+        "\u{f703}" => "→".to_owned(),
         other => other.to_uppercase(),
     };
     let shift = held & modifiers::SHIFT != 0 || key.chars().all(|c| c.is_uppercase());

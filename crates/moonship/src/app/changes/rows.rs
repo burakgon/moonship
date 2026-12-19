@@ -1,44 +1,79 @@
 //! What is chosen, copied and noted are lines of the patch. A row on the
-//! screen can hold two pieces of them, or a piece of a note.
-use super::{Changes, Kind, diff, notes::Note};
-use crate::app::{glyphs::Style, multiline::wrap};
-use std::{collections::BTreeMap, ops::Range};
-
-/// How many rows of a long note are in sight.
-const NOTE: usize = 6;
+//! screen can hold two pieces of them.
+use super::{Kind, diff};
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Band {
     Full(usize),
     Pair(Option<usize>, Option<usize>),
-    /// Which note, and which row of it.
-    Note(usize, usize),
 }
 
 #[derive(Default)]
 pub(super) struct Display {
     pub bands: Vec<Band>,
     pub emphasis: Vec<Option<Range<usize>>>,
-    /// The rows of each note as they are written.
-    pub notes: Vec<Vec<String>>,
     positions: Vec<usize>,
     /// What it was laid out for.
     room: Option<Room>,
 }
 
-/// How much goes on a line, whether there are two columns, and which version
-/// of the notes it shows.
+/// How much goes on a line, whether lines are broken at spaces, and
+/// whether there are two columns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Room {
     pub columns: usize,
     pub paired: bool,
-    pub notes: f64,
-    pub edition: u64,
+    pub wrap: bool,
 }
 
 impl Display {
     pub fn at(&self, fragment: usize) -> usize {
         self.positions.get(fragment).copied().unwrap_or(self.bands.len())
+    }
+
+    pub fn room(&self) -> Option<Room> {
+        self.room
+    }
+
+    pub fn set_room(&mut self, room: Room) {
+        self.room = Some(room);
+    }
+
+    /// The band the last row of line `line` is on.
+    pub fn last_band(&self, rows: &[diff::Row], line: usize) -> usize {
+        let to = rows.partition_point(|row| row.line <= line);
+        let from = rows.partition_point(|row| row.line < line);
+        (from..to).map(|i| self.at(i)).max().unwrap_or_else(|| self.bands.len().saturating_sub(1))
+    }
+
+    /// The first band of line `line`.
+    pub fn first_band(&self, rows: &[diff::Row], line: usize) -> usize {
+        let from = rows.partition_point(|row| row.line < line);
+        let to = rows.partition_point(|row| row.line <= line);
+        (from..to).map(|i| self.at(i)).min().unwrap_or(0)
+    }
+
+    /// How many bands hold the first `lines` changed lines of a file.
+    pub fn bands_for_first(&self, diff: &diff::Diff, rows: &[diff::Row], lines: usize) -> usize {
+        let mut seen = 0;
+        for (at, line) in diff.lines.iter().enumerate() {
+            if matches!(line.kind, Kind::Add | Kind::Remove) {
+                seen += 1;
+                if seen == lines {
+                    return (self.last_band(rows, at) + 1).min(self.bands.len());
+                }
+            }
+        }
+        self.bands.len()
+    }
+
+    /// The line a band shows, the first of two.
+    pub fn line_of(&self, rows: &[diff::Row], band: usize) -> Option<usize> {
+        match *self.bands.get(band)? {
+            Band::Full(i) => rows.get(i).map(|row| row.line),
+            Band::Pair(before, after) => rows.get(before.or(after)?).map(|row| row.line),
+        }
     }
 
     fn push(&mut self, band: Band) {
@@ -50,7 +85,6 @@ impl Display {
                     self.positions[i] = y;
                 }
             }
-            Band::Note(..) => {}
         }
         self.bands.push(band);
     }
@@ -72,7 +106,7 @@ impl Display {
 
     /// Each block of removals is paired with its adjacent additions, one
     /// source line at a time. Pad only the shorter line, never the text.
-    fn align(diff: &diff::Diff, rows: &[diff::Row], paired: bool) -> Self {
+    pub fn align(diff: &diff::Diff, rows: &[diff::Row], paired: bool) -> Self {
         let lines = &diff.lines;
         let mut display = Self {
             positions: vec![0; rows.len()],
@@ -129,42 +163,6 @@ impl Display {
         }
         display
     }
-
-    /// A note follows the last row of its lines, also where the two halves
-    /// are of different heights. One whose lines went comes first.
-    fn with_notes<'a>(&mut self, rows: &[diff::Row], notes: impl Iterator<Item = (usize, &'a Note)>, room: f64) {
-        let mut after: BTreeMap<Option<usize>, Vec<usize>> = BTreeMap::new();
-        for (i, note) in notes {
-            let first = rows.partition_point(|row| row.line < note.start);
-            let last = rows.partition_point(|row| row.line <= note.end);
-            let place = self.positions.get(first..last).filter(|_| !note.lost).and_then(|rows| rows.iter().max().copied());
-            after.entry(place).or_default().push(i);
-            let mut lines: Vec<String> = wrap(&note.body, room.max(40.), |text| Style::Message.wide(text))
-                .into_iter()
-                .map(|row| note.body[row].trim_end().to_owned())
-                .collect();
-            if lines.len() > NOTE {
-                lines.truncate(NOTE);
-                lines[NOTE - 1].push('…');
-            }
-            self.notes.resize(self.notes.len().max(i + 1), Vec::new());
-            self.notes[i] = lines;
-        }
-        if after.is_empty() {
-            return;
-        }
-        let bands = std::mem::take(&mut self.bands).into_iter().map(Some);
-        for (i, band) in std::iter::once(None).chain(bands).enumerate() {
-            if let Some(band) = band {
-                self.push(band);
-            }
-            for note in after.remove(&i.checked_sub(1)).unwrap_or_default() {
-                for row in 0..self.notes[note].len() {
-                    self.push(Band::Note(note, row));
-                }
-            }
-        }
-    }
 }
 
 /// Find the smallest changed span without splitting a grapheme. Lines with
@@ -193,43 +191,6 @@ fn difference(old: &str, new: &str) -> (Option<Range<usize>>, Option<Range<usize
     (part(old), part(new))
 }
 
-impl Changes {
-    /// The line at the top of what is in sight.
-    pub(super) fn top_line(&self) -> usize {
-        let at = |band: &Band| match *band {
-            Band::Full(i) => Some(i),
-            Band::Pair(before, after) => before.or(after),
-            Band::Note(..) => None,
-        };
-        let row = self.display.bands.iter().skip(self.scroll.max(0.) as usize).find_map(at);
-        row.map_or(0, |i| self.rows[i].line)
-    }
-
-    /// The first and the last row of lines.
-    pub(super) fn rows_of(&self, first: usize, last: usize) -> (usize, usize) {
-        let from = self.rows.partition_point(|row| row.line < first);
-        let to = self.rows.partition_point(|row| row.line <= last);
-        let places = (from..to).map(|i| self.display.at(i));
-        (places.clone().min().unwrap_or(0), places.max().unwrap_or(0))
-    }
-
-    pub(super) fn prepare(&mut self, room: Room) {
-        if self.display.room == Some(room) {
-            return;
-        }
-        let Some(diff) = self.diff.clone() else { return };
-        let line = self.resume.take().unwrap_or_else(|| self.top_line());
-        if self.display.room.is_none_or(|before| before.columns != room.columns) {
-            self.rows = diff::wrap(&diff.lines, room.columns);
-        }
-        let mut display = Display::align(&diff, &self.rows, room.paired);
-        display.room = Some(room);
-        display.with_notes(&self.rows, self.notes_here(), room.notes);
-        self.display = display;
-        self.scroll = self.rows_of(line, line).0 as f64 + self.scroll.fract();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,19 +216,11 @@ mod tests {
         let file = crate::review::File { path: "a".into(), from: None, status: 'M', staged: false };
         let text = "new file mode 100644\n@@ -1,3 +1,4 @@\n-one old\n-two\n+1\n+two new\n+three\n ctx\n".into();
         let diff = diff::Diff::read(crate::review::Patch { file, text, digest: [0; 32] }).unwrap();
-        let rows = diff::wrap(&diff.lines[..], 4);
-        let mut display = Display::align(&diff, &rows, true);
+        let rows = diff::wrap(&diff.lines[..], 4, true);
+        let display = Display::align(&diff, &rows, true);
         // The row of each piece. What Git says first has none of its own.
         let places = |display: &Display, line| (0..rows.len()).filter(|&i| rows[i].line == line).map(|i| display.at(i)).collect::<Vec<_>>();
-        let note = |start, lost| Note { start, end: start, lost, body: "Why?\nAnd how?".into(), ..Note::default() };
         assert_eq!((places(&display, 0)[0], places(&display, 2), places(&display, 4)), (0, vec![0, 1], vec![0]));
-        display.with_notes(&rows, [(0, &note(2, false)), (1, &note(5, true))].into_iter(), 400.);
-        assert_eq!((places(&display, 2), places(&display, 4)), (vec![2, 3], vec![2]));
-        assert!(matches!(display.bands[..6], [Band::Note(1, 0), Band::Note(1, 1), Band::Pair(Some(_), Some(_)), Band::Pair(Some(_), None), Band::Note(0, 0), Band::Note(0, 1)]), "{:?}", display.bands);
-        assert_eq!(display.notes[0], ["Why?", "And how?"]);
-        let long = Note { body: "word ".repeat(400), ..note(2, false) };
-        let mut display = Display::align(&diff, &rows, false);
-        display.with_notes(&rows, std::iter::once((0, &long)), 120.);
-        assert!(display.notes[0].len() == NOTE && display.notes[0][NOTE - 1].ends_with('…'));
+        assert_eq!(display.last_band(&rows, 2), 1);
     }
 }

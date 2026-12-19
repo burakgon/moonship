@@ -1651,6 +1651,10 @@ impl Viewer {
             }
             Event::Wake => {
                 changes.wake(view);
+                // A file whose last block was resolved is marked so.
+                if let Some(step) = changes.merge_step() {
+                    self.merge_step(view, step);
+                }
                 return false;
             }
             Event::Mouse(_) | Event::Key(_) | Event::Scroll(_) | Event::Drop { .. } | Event::Paste(_) | Event::Text(_)
@@ -1699,6 +1703,11 @@ impl Viewer {
             Outcome::Menu(under) => self.review_menu(view, under),
             Outcome::Sources(under) => self.sources_menu(view, under),
             Outcome::Discard(files) => self.discard_changes(view, files),
+            Outcome::Stage(staging) => self.stage_change(view, staging),
+            Outcome::Show(shown, name) => self.open_change_source(view, shown, &name),
+            Outcome::Merge(step) => self.merge_step(view, step),
+            // Only a pull request's Files tab has these.
+            Outcome::Viewed { .. } | Outcome::Comment(_) => {}
         }
     }
 
