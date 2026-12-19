@@ -250,9 +250,11 @@ private fun Said(room: ChatRoom, item: ChatItem) {
             Box(Modifier.align(Alignment.BottomEnd)) { SaidMenu(room, item, menu) { menu = false } }
         }
         // Said elsewhere than in this chat: in the Terminal while it went on as one, or by a program in a Terminal.
-        val by = item.json.optString("by")
+        val by = (item.json.opt("by") as? String).orEmpty()
+        // Who sent it is said once: where the computer put its note over it (0.29), the bubble says it no more.
+        val told = remember(room.items, item.id) { noted(room.items, item) }
         // In a conversation that goes on in its Terminal nearly all is said there: only who else did is told.
-        if (by.isNotEmpty() && by != room.by && !(room.follows && by == "Terminal")) Text(if (by == "Terminal") t(R.string.chat_in_terminal) else by,
+        if (by.isNotEmpty() && by != room.by && !(room.follows && by == "Terminal") && !told) Text(if (by == "Terminal") t(R.string.chat_in_terminal) else by,
             Modifier.padding(top = 5.dp, end = 4.dp), color = ink.quiet, fontSize = 13.sp)
         when (item.state) {
             "unsure" -> Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

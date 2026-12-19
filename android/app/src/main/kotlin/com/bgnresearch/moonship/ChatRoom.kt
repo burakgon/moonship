@@ -607,6 +607,17 @@ private fun worked(item: ChatItem) = when (item.kind) {
     else -> false
 }
 
+/** Who sent a message the person did not write, as the computer names it (`chat::sender`): a scheduled task by its name,
+ * else its `by`; none for the person's own, nor for words typed into the agent's own Terminal (`by` "Terminal"). */
+internal fun sender(item: ChatItem): String? {
+    if (item.kind != "user") return null
+    item.json.optJSONObject("task")?.let { task -> (task.opt("name") as? String)?.let { return "Scheduled task “$it”" } }
+    return (item.json.opt("by") as? String)?.trim()?.takeIf { it.isNotEmpty() && it != "Terminal" }
+}
+
+/** Whether the computer put its note of who sent [item] over it (0.29, `<id>-task`): then the bubble says it no more. */
+internal fun noted(items: List<ChatItem>, item: ChatItem) = items.any { it.kind == "note" && it.id == item.id + "-task" }
+
 /** Why a message was not sent, as the window and `moonship chat read` say it (`chat::refusal`): its `why` without a leading
  * "It was not sent:" or "It was not sent.", its first letter made capital; none where it says no more than that. */
 internal fun refusal(why: String): String? {
