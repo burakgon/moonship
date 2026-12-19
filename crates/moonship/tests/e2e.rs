@@ -9970,7 +9970,8 @@ fn the_profiles_of_a_computer_are_told_and_changed_by_a_command_and_what_is_wron
     std::fs::write(&file, format!("{text}speed = fast\n")).unwrap();
     let wrong = ms.run(&["profiles"]);
     let said = String::from_utf8_lossy(&wrong.stderr).into_owned();
-    assert!(!wrong.status.success() && said.contains("profiles:12:") && said.contains("speed"), "{wrong:?}");
+    let line = format!("profiles:{}:", text.lines().count() + 1);
+    assert!(!wrong.status.success() && said.contains(&line) && said.contains("speed"), "{wrong:?}");
     assert!(String::from_utf8_lossy(&wrong.stdout).contains("[claude]\narguments = --chrome"), "{wrong:?}");
     // Taking the last one away leaves no file.
     std::fs::write(&file, "[codex@a]\nmodel = x\n").unwrap();
