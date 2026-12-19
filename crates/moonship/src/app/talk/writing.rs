@@ -407,6 +407,7 @@ impl Talk {
                 }
                 Press::Access | Press::Plan => super::access::Access::of(&self.conv.state).map_or(String::new(), |a| format!("{} | plan {}", a.shown, a.plan.as_ref().map_or("none", |p| if p.1 { "on" } else { "off" }))),
                 Press::Room => self.fullness().unwrap_or_default(),
+                Press::Plus if self.dock.folded => "folded".to_owned(),
                 Press::Go => self.conv.state.str("held").unwrap_or_default().to_owned(),
                 Press::Parked => self.composer.parked.to_string(),
                 _ => String::new(),
@@ -1536,6 +1537,7 @@ impl Talk {
         match press {
             Press::Field => {}
             Press::Room => self.reading.toggle_about(super::reading::Anchor::Ring),
+            Press::Plus if self.dock.folded => self.offer_folded(),
             Press::Plus => self.wants.push(Want::Choose),
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
@@ -1631,10 +1633,54 @@ impl Talk {
         }
     }
 
+    /// What "+" offers where the chips are folded into it, as on the
+    /// phones: files, the model with its effort, and what the agent may do
+    /// with planning first, or the agent's own mode.
+    fn offer_folded(&mut self) {
+        let state = &self.conv.state;
+        let shown = |id: &str| state.arr("options").iter().find(|o| o.str("id") == Some(id)).filter(|o| !o.flag("locked")).and_then(|o| o.str("shown").map(str::to_owned));
+        let mut lines = vec![("Add Pictures or Files…".to_owned(), false, "fold:files".to_owned())];
+        let mut rule = true;
+        let mut group = |lines: &mut Vec<(String, bool, String)>| {
+            if std::mem::take(&mut rule) {
+                lines.push((String::new(), false, "-".to_owned()));
+            }
+        };
+        if let Some(model) = shown("model") {
+            group(&mut lines);
+            let effort = shown("effort").filter(|e| !e.is_empty()).map_or(String::new(), |e| format!(" · {e}"));
+            lines.push((format!("{}{effort}…", crate::app::text_field::visible(&model)), false, "fold:model".to_owned()));
+        }
+        match super::access::Access::of(state).filter(|a| !a.locked) {
+            Some(access) => {
+                lines.push((String::new(), false, "-".to_owned()));
+                lines.extend(access.menu().into_iter().map(|(title, holds, id)| (title, holds, format!("access:{id}"))));
+                if let Some((_, on, _)) = &access.plan {
+                    lines.push(("Plan First".to_owned(), *on, "fold:plan".to_owned()));
+                }
+            }
+            None => {
+                if let Some(mode) = shown("mode") {
+                    group(&mut lines);
+                    lines.push((format!("{}…", crate::app::text_field::visible(&mode)), false, "fold:mode".to_owned()));
+                }
+            }
+        }
+        let plus = self.hit_place(&Press::Plus);
+        self.wants.push(Want::Pick(self.terminal, lines, plus));
+    }
+
     /// A choice of a menu the chat asked the window for, by its key.
     pub fn picked(&mut self, key: &str) {
         let (what, n) = key.split_once(':').map_or((key, None), |(what, n)| (what, n.parse::<usize>().ok()));
         match (what, n) {
+            ("fold", _) => match key.strip_prefix("fold:").unwrap_or_default() {
+                "files" => self.wants.push(Want::Choose),
+                "model" => self.wants.push(Want::Menu(self.terminal, "model".into(), self.hit_place(&Press::Plus))),
+                "mode" => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.hit_place(&Press::Plus))),
+                "plan" => self.dock_press(Press::Plan),
+                _ => {}
+            },
             ("access", _) => {
                 let id = key.strip_prefix("access:").unwrap_or_default().to_owned();
                 self.choose("mode", &id);

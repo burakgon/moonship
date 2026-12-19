@@ -91,7 +91,7 @@ impl Access {
     /// How wide its chip and switch are, in points.
     pub fn width(&self, narrow: bool) -> f64 {
         let chip = if self.choices.is_empty() { 0. } else if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &self.shown) + if self.locked { 0. } else { 7. + 10. } + 8. } + 4.;
-        let plan = if self.plan.is_some() { 8. + 26. + 6. + text::wide(Style::Quiet, plan_words(narrow)) + 8. } else { 0. };
+        let plan = if self.plan.is_some() { 8. + crate::app::theme::scale::SWITCH.0 + 6. + text::wide(Style::Quiet, plan_words(narrow)) + 8. } else { 0. };
         chip + plan
     }
 
@@ -107,7 +107,12 @@ impl Access {
             let wide = if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &self.shown) + if self.locked { 0. } else { 7. + 10. } + 8. };
             r = Rect { x, width: px(wide), ..chip };
             let lit = hover == Some(&Press::Access) && !self.locked;
-            p.fill(r, 8., if lit { tint(c.label, 0x1c) } else { c.tile });
+            // The window's chip: the control's face and its edge.
+            p.fill(r, crate::app::theme::scale::CONTROL, t.over());
+            if lit {
+                p.fill(r, crate::app::theme::scale::CONTROL, t.over());
+            }
+            crate::app::look::edge(p, r, crate::app::theme::scale::CONTROL, t.edge());
             // A dot in the colour of how much it may do unasked.
             let ink = match self.current {
                 Some("full") => c.status[4],
@@ -131,15 +136,15 @@ impl Access {
         let plan = self.plan.as_ref().map(|(_, on, _)| {
             let words = plan_words(narrow);
             let w = text::wide(Style::Quiet, words);
-            let s = Rect { x, width: px(8. + 26. + 6. + w + 8.), ..chip };
-            if hover == Some(&Press::Plan) && !self.locked {
-                p.fill(s, 8., tint(c.label, 0x10));
+            let side = crate::app::theme::scale::SWITCH.0;
+            let s = Rect { x, width: px(8. + side + 6. + w + 8.), ..chip };
+            let lit = hover == Some(&Press::Plan) && !self.locked;
+            if lit {
+                p.fill(s, crate::app::theme::scale::CONTROL, t.over());
             }
-            // The switch: a track with its knob at the end it is set to.
-            let track = Rect { x: s.x + px(8.), y: s.y + (s.height - px(16.)) / 2, width: px(26.), height: px(16.) };
-            p.fill(track, 8., if *on { tint(t.accent(), 0xff) } else { tint(c.label, 0x30) });
-            let knob = Rect { x: if *on { track.x + track.width - px(14.) } else { track.x + px(2.) }, y: track.y + px(2.), width: px(12.), height: px(12.) };
-            p.fill(knob, 6., tint([0xff; 3], 0xff));
+            // The window's switch.
+            let track = crate::app::look::switch_at(s.x + px(8. + side), s.y + s.height / 2, scale);
+            crate::app::look::switch(p, track, *on, crate::app::look::State::hover(lit).off(self.locked), t);
             p.text(Rect { x: track.x + track.width + px(6.), width: px(w) + 2, ..s }, words, Style::Quiet, Align::Start, if *on { c.label } else { c.secondary });
             s
         });
