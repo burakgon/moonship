@@ -95,15 +95,17 @@ by. What Pi streams comes as items: its thinking, words, steps (an edit's patch 
 shows, a note when it retries or compacts (`"of":"compact"` with `from` and `to` in tokens). Its models and thinking
 levels are its options, its context and what the conversation used (`usage`) its state; `can` has "compact". Stop is
 Pi's `abort`, and what waited in its queue comes back to the chat's. What an extension asks (select, confirm, input,
-editor) is a card; a confirmation allowed "for the rest of this chat" is not asked again. A message of one line that
-begins with `!`, with nothing attached, runs as a command as in Pi's own prompt, `!!` without its output going to the
-model; any other is words. A picture is read only where it is a file of at most 50 MB; any other goes by its path. Signed out (no provider it can
+editor) is a card; a confirmation allowed "for the rest of this chat" is not asked again. `can` has "shell": a line
+the person typed after a `!` (`{"do":"shell"}`, below) runs as a command as in Pi's own prompt, in a turn of its own,
+`!!` without its output going to the model; a message is words, one that begins with `!` too. A picture is read only
+where it is a file of at most 50 MB; any other goes by its path. Signed out (no provider it can
 use, or Pi's own words for a key or a sign-in that failed), the message is not sent and `"signin":true` shows the
 Terminal. `moonship chat --agent pi --resume ID` goes on with a conversation Pi keeps; `form terminal` puts `pi
 --session ID` in the Terminal once Pi rests. Pi typed into a shell tells its conversation itself (OSC 7577, `pi --session
 ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads Pi's file of it as it grows, types a
-message into Pi's prompt as for Claude Code, and stops it with one Esc. As Pi's prompt runs all of what begins with
-`!`, a message there that begins with `!` and has more lines or files is refused, not typed.
+message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
+its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
+refused, not typed.
 
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
 and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
@@ -502,7 +504,8 @@ changed."). One change to a file at a time; a file another program changed meanw
     {"key","do":"shell","command"}                                   the line runs in the chat's folder as the agent's own
                                                                      `!` runs it, and the agent is told it: a `step` item
                                                                      with "verb":"run","by":"you"; Claude Code takes the
-                                                                     line and its output with the next message. A client
+                                                                     line and its output with the next message, as Pi
+                                                                     does. A message is never run, for any agent. A client
                                                                      sends it only for one line whose `!` the person
                                                                      typed into the empty field; a text with a line
                                                                      break, or one pasted, quoted or brought back, is

@@ -34,11 +34,16 @@ fn pi_streams_its_turn_offers_its_own_models_and_a_stop_gives_back_what_waited_i
     send(&mut client, "run the bench");
     let ran = quiet(&mut client);
     assert!(ran.contains(r#""title":"Ran""#) && ran.contains(r#""what":"cargo bench""#) && ran.contains(r#""out":"bench ok""#), "{ran}");
-    // A line that begins with `!` runs as a command, as in Pi's prompt.
-    send(&mut client, "!!ls -a");
-    let ran = quiet(&mut client);
-    assert!(ran.contains(r#""what":"ls -a""#) && ran.contains(r#""out":"ran ls -a\n""#) && ran.contains(r#""exit":0"#), "{ran}");
+    // A line typed after a `!` in the field runs as a command, as in Pi's
+    // prompt; `!!` keeps its output from the model.
+    let ran = client.ask_lines(r#"{"do":"shell","command":"!ls -a"}"#).join("\n") + &quiet(&mut client);
+    assert!(ran.contains(r#""what":"ls -a""#) && ran.contains(r#""by":"you""#) && ran.contains(r#""out":"ran ls -a\n""#) && ran.contains(r#""exit":0"#), "{ran}");
     assert!(log(&ms).contains("bash ls -a hidden"), "{}", log(&ms));
+    // A message is words, one that begins with `!` too: a paste, a draft
+    // or a message from the queue runs nothing.
+    send(&mut client, "!pwd");
+    let said = quiet(&mut client);
+    assert!(said.contains(r#""text":"You said: !pwd""#) && log(&ms).contains("prompt !pwd") && !log(&ms).contains("bash pwd"), "{said}\n{}", log(&ms));
     // Its own models and levels, chosen as Pi takes them.
     let chosen = client.ask_lines(r#"{"do":"option","id":"model","value":"stand/argon"}"#).join("\n");
     let chosen = chosen + &client.until(|l| l.contains(r#""value":"stand/argon""#)).join("\n");
@@ -137,7 +142,7 @@ fn a_pi_typed_into_a_shell_is_shown_as_a_chat_and_a_message_from_it_is_typed_int
 }
 
 #[test]
-fn a_command_goes_into_pi_in_its_terminal_only_alone_on_its_line_and_without_files() {
+fn a_command_goes_into_pi_in_its_terminal_only_as_a_line_typed_after_a_bang_and_never_as_a_message() {
     let ms = agents();
     write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
     let id = ms.open(&["pi"]);
@@ -148,17 +153,21 @@ fn a_command_goes_into_pi_in_its_terminal_only_alone_on_its_line_and_without_fil
         std::thread::sleep(Duration::from_millis(20));
     }
     let (mut client, _) = Client::reach(&ms, &id);
-    // Pi's prompt would run all of either, the file's path too: refused,
-    // nothing typed.
+    // Pi's prompt would run all of any message that begins with `!`, the
+    // file's path too: refused, nothing typed. A message is words.
     let file = field(&client.ask(r#"{"do":"file","name":"run.sh","type":"text/x-sh","bytes":3}"#), "file").unwrap();
     client.ask(&format!(r#"{{"do":"part","file":"{file}","data":"bHMK"}}"#));
     // Refused as it is sent: the answer comes after.
-    let with = client.ask_lines(&format!(r#"{{"do":"send","text":"!sh","files":["{file}"]}}"#)).join("\n");
-    assert!(with.contains(r#""why":"Send a command without files.""#), "{with}");
-    let lines = client.ask_lines(r#"{"do":"send","text":"!echo one\necho two"}"#).join("\n");
-    assert!(lines.contains(r#""why":"In its Terminal, Pi runs"#), "{lines}");
-    // One line alone is typed, and Pi runs it.
-    send(&mut client, "!echo alone");
+    for message in [format!(r#"{{"do":"send","text":"!sh","files":["{file}"]}}"#), r#"{"do":"send","text":"!echo one\necho two"}"#.to_owned(), r#"{"do":"send","text":"!echo pasted"}"#.to_owned()] {
+        let refused = client.ask_lines(&message).join("\n");
+        assert!(refused.contains(r#""why":"In its Terminal, Pi runs a message that begins with ! as a command."#), "{refused}");
+    }
+    // A line typed after a `!` in the field is typed with its `!`, and Pi
+    // runs it; two lines never.
+    let two = client.ask(r#"{"do":"shell","command":"echo one\necho two"}"#);
+    assert!(two.contains(r#""error":"Write the command after the !, on one line.""#), "{two}");
+    let ran = client.ask(r#"{"do":"shell","command":"echo alone"}"#);
+    assert!(ran.contains(r#""ok":true"#), "{ran}");
     let ran = ms.dir.join("home/pi-ran");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !std::fs::read_to_string(&ran).unwrap_or_default().contains("echo alone") {
