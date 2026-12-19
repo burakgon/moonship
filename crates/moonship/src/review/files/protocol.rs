@@ -222,15 +222,19 @@ pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
 }
 
 fn local(mut core: UnixStream, call: Call) -> Result<Answer> {
-    static ACTIVE: AtomicUsize = AtomicUsize::new(0);
-    struct Permit;
+    // Reads that go on by themselves have permits of their own: those that
+    // hang on a dead mount never take one that Open or Save needs.
+    static FRONT: AtomicUsize = AtomicUsize::new(0);
+    static BACK: AtomicUsize = AtomicUsize::new(0);
+    struct Permit(&'static AtomicUsize);
     impl Drop for Permit {
         fn drop(&mut self) {
-            ACTIVE.fetch_sub(1, Ordering::Relaxed);
+            self.0.fetch_sub(1, Ordering::Relaxed);
         }
     }
-    let n = ACTIVE.fetch_add(1, Ordering::Relaxed);
-    let _guard = Permit;
+    let active = if call.acting().is_some_and(manage::Act::background) { &BACK } else { &FRONT };
+    let n = active.fetch_add(1, Ordering::Relaxed);
+    let _guard = Permit(active);
     if n >= 4 {
         return Err(Issue::Busy);
     }

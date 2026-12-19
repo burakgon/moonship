@@ -362,6 +362,7 @@ impl Files {
             (false, _) => Some(("Terminal changed. Copy your draft.".to_owned(), true)),
             (_, Some(issue)) => Some((issue.message().to_owned(), true)),
             _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
+            _ if self.watch.missed > 0 => Some(("Can’t look at the file on disk now. Trying again.".to_owned(), false)),
             _ if !e.doc.editable => Some(("Read only".to_owned(), false)),
             _ if let Some(sorted) = self.table.as_ref().and_then(|t| t.sort_words()) => Some((sorted, false)),
             _ => None,

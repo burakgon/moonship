@@ -23,6 +23,10 @@ const VERSION: u8 = 1;
 const EVERY: Duration = Duration::from_secs(1);
 /// How often the file in front is looked at on its computer.
 const WATCH: Duration = Duration::from_secs(2);
+/// A look not answered by then is given up, and the next one waits longer.
+const GIVE_UP: Duration = Duration::from_secs(12);
+/// The longest wait between looks that were not answered.
+const LONGEST: Duration = Duration::from_secs(60);
 
 /// What was last kept of a file's edits.
 pub(super) struct Kept {
@@ -37,6 +41,8 @@ pub(super) struct Kept {
 pub(super) struct Watch {
     reply: Option<mpsc::Receiver<files::Result<Answer>>>,
     at: Option<Instant>,
+    /// Looks in a row that could not look: given up, or refused.
+    pub missed: u32,
     /// The file's path and how it was on disk at the last look.
     stamp: Option<(String, Key)>,
 }
@@ -147,13 +153,31 @@ impl Files {
     /// the window is in front; a change there reads it again.
     pub fn watch(&mut self, view: View, key: bool) {
         self.tend_margin(view, key);
+        self.watching(Some(view), key);
+    }
+
+    fn watching(&mut self, view: Option<View>, key: bool) {
+        // What is typed is kept first, whatever a look does.
+        self.keep_edits(view, false);
         if let Some(reply) = &self.watch.reply {
             let answer = match reply.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Empty) if self.watch.at.is_some_and(|at| at.elapsed() < GIVE_UP) => return,
+                Err(mpsc::TryRecvError::Empty) => {
+                    // The next look waits from now.
+                    self.watch.at = Some(Instant::now());
+                    Err(files::Issue::Busy)
+                }
                 Ok(answer) => answer,
                 Err(mpsc::TryRecvError::Disconnected) => Err(files::Issue::Offline),
             };
             self.watch.reply = None;
+            let missed = matches!(answer, Err(files::Issue::Busy | files::Issue::Offline | files::Issue::Update));
+            if missed != (self.watch.missed > 0)
+                && let Some(view) = view
+            {
+                view.request_frame();
+            }
+            self.watch.missed = if missed { self.watch.missed.saturating_add(1) } else { 0 };
             let path = self.editor.as_ref().map(|e| e.doc.path.clone());
             let before = self.watch.stamp.take().filter(|(p, _)| Some(p) == path.as_ref()).map(|(_, stamp)| stamp);
             match answer {
@@ -161,26 +185,33 @@ impl Files {
                     if let Some(path) = path {
                         self.watch.stamp = Some((path, info.stamp));
                     }
-                    if before.is_some_and(|b| b != info.stamp) && self.pending.is_none() && self.outside.is_none() {
+                    if before.is_some_and(|b| b != info.stamp) && self.pending.is_none() && self.outside.is_none()
+                        && let Some(view) = view
+                    {
                         self.quiet_check = true;
                         self.request(view, Job::Check);
                     }
                 }
                 // Gone or out of reach: reading it again says which.
-                Err(files::Issue::Gone | files::Issue::Changed | files::Issue::Access) if before.is_some() && self.pending.is_none() => {
+                Err(files::Issue::Gone | files::Issue::Changed | files::Issue::Access)
+                    if before.is_some() && self.pending.is_none()
+                        && let Some(view) = view =>
+                {
                     self.quiet_check = true;
                     self.request(view, Job::Check);
                 }
                 _ => {}
             }
         }
-        self.keep_edits(Some(view), false);
+        let Some(view) = view else { return };
         let Some(c) = self.catalog.as_ref().filter(|c| c.whole) else { return };
         let Some(path) = self.editor.as_ref().map(|e| e.doc.path.clone()) else { return };
         if !key || self.pending.is_some() || self.opening.is_some() || !self.attached || self.question.is_some() {
             return;
         }
-        if let Some(left) = self.watch.at.and_then(|at| WATCH.checked_sub(at.elapsed())) {
+        // Longer each time it could not look, up to a minute.
+        let wait = WATCH.saturating_mul(1 << self.watch.missed.min(5)).min(LONGEST);
+        if let Some(left) = self.watch.at.and_then(|at| wait.checked_sub(at.elapsed())) {
             view.waker().wake_after(left + Duration::from_millis(20));
             return;
         }
@@ -202,6 +233,7 @@ impl Files {
             self.watch.reply = Some(rx);
         }
         view.waker().wake_after(WATCH + Duration::from_millis(20));
+        view.waker().wake_after(GIVE_UP + Duration::from_millis(20));
     }
 }
 
@@ -222,6 +254,23 @@ mod tests {
         let mut other = bytes.clone();
         other[0] = 2;
         assert_eq!(decode(&other), None);
+    }
+
+    #[test]
+    fn what_is_typed_is_kept_while_a_look_at_the_disk_has_not_answered() {
+        use crate::{app::{connection::Connection, files::editor::Editor}, review::files::Document};
+        let folder = std::env::temp_dir().join(format!("ms-kept-{}", std::process::id()));
+        crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
+        let mut editor = Editor::new(Document { path: "notes.md".into(), text: "saved\n".into(), revision: [3; 32], crlf: false, editable: true }, 1);
+        editor.field.value = "saved, and typed since\n".into();
+        file.editor = Some(editor);
+        // A look out on a computer, or on a mount, that does not answer.
+        let (_held, reply) = mpsc::channel();
+        file.watch.reply = Some(reply);
+        file.watching(None, true);
+        assert_eq!(file.kept_edits("notes.md"), Some(([3; 32], "saved, and typed since\n".to_owned())));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

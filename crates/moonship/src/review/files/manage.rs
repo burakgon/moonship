@@ -254,6 +254,12 @@ impl Act {
         matches!(self, Act::Save { .. } | Act::Make { .. } | Act::Move { .. } | Act::Duplicate { .. } | Act::Trash { .. } | Act::Restore { .. })
     }
 
+    /// Whether it is a read that goes on by itself, not one a person waits
+    /// for.
+    pub fn background(&self) -> bool {
+        matches!(self, Act::List { .. } | Act::Folder { .. } | Act::Look { .. } | Act::Read { .. } | Act::Base { .. } | Act::Blame { .. } | Act::Lines { .. } | Act::Find { .. })
+    }
+
     /// The most an answer to it can be.
     pub fn most(&self) -> usize {
         match self {
