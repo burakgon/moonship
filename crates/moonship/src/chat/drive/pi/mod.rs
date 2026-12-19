@@ -1024,7 +1024,7 @@ impl Driver for Pi {
         for file in message.files {
             let path = file.str("path").unwrap_or_default();
             let kind = file.str("type").unwrap_or_default();
-            match super::picture(path, kind)? {
+            match super::picture_bytes(path, kind, crate::chat::talk::FILE_MAX) {
                 Some(bytes) => images.push(J::obj().with("type", "image").with("data", crate::resume::encoded(&bytes)).with("mimeType", kind)),
                 None => text += &format!("\n\n[Attached file: {path}]"),
             }

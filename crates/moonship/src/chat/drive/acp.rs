@@ -967,7 +967,7 @@ impl Driver for Acp {
         for file in message.files {
             let path = file.str("path").unwrap_or_default();
             let kind = file.str("type").unwrap_or_default();
-            match super::picture(path, if self.images { kind } else { "" })? {
+            match super::picture_bytes(path, if self.images { kind } else { "" }, crate::chat::talk::FILE_MAX) {
                 Some(bytes) => prompt.push(J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))),
                 None => text += &format!("\n\n[Attached file: {path}]"),
             }

@@ -368,12 +368,12 @@ pub trait Driver {
     }
 }
 
-/// A mode of the agent's as a choice of the field's one permission control
-/// (0.29): in Moonship's words for every agent, by its `kind` ("ask",
-/// "edits", "auto" or "full"), with what it means for this agent.
 /// A picture a message names, read only where its kind says it is one and
 /// it is a file of at most `most` bytes: kind and size are looked at
-/// before a byte is read, and no more than that is read.
+/// before a byte is read, and no more than that is read. Every driver reads
+/// a picture through it: Claude Code's of at most 5 MB, as Claude takes
+/// one, the others' of at most `FILE_MAX`, as an upload is. None where it
+/// is no picture, no file here or larger: it then goes by its path.
 pub fn picture_bytes(path: &str, kind: &str, most: u64) -> Option<Vec<u8>> {
     use std::io::Read;
     if !kind.starts_with("image/") {
@@ -388,6 +388,9 @@ pub fn picture_bytes(path: &str, kind: &str, most: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= most).then_some(bytes)
 }
 
+/// A mode of the agent's as a choice of the field's one permission control
+/// (0.29): in Moonship's words for every agent, by its `kind` ("ask",
+/// "edits", "auto" or "full"), with what it means for this agent.
 pub fn access_choice(id: &str, kind: &str, about: &str) -> J {
     let name = match kind {
         "ask" => "Ask First",
@@ -403,37 +406,4 @@ pub fn access_choice(id: &str, kind: &str, about: &str) -> J {
 /// switch by the control.
 pub fn plan_choice(id: &str, about: &str) -> J {
     J::obj().with("id", id).with("name", "Plan First").with("about", about).with("plan", true)
-}
-
-/// The most a picture sent with a message may be, as Claude takes one.
-pub const PICTURE_MOST: u64 = 5 << 20;
-
-/// A picture sent with a message, read only once it is known to be a file
-/// of its own of at most `PICTURE_MOST`; none where it is no picture or no
-/// file here, so that it goes by its path. Larger, it is refused with words
-/// before the turn starts.
-pub fn picture(path: &str, kind: &str) -> Result<Option<Vec<u8>>, String> {
-    use std::io::Read;
-    if !kind.starts_with("image/") {
-        return Ok(None);
-    }
-    let Ok(meta) = std::fs::metadata(path) else { return Ok(None) };
-    if !meta.is_file() {
-        return Ok(None);
-    }
-    let name = std::path::Path::new(path).file_name().map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
-    let large = || format!("The picture {name} is larger than {} MB. Send a smaller one.", PICTURE_MOST >> 20);
-    if meta.len() > PICTURE_MOST {
-        return Err(large());
-    }
-    let Ok(file) = std::fs::File::open(path) else { return Ok(None) };
-    let mut bytes = Vec::new();
-    // What it grew to since is not read past the limit.
-    if file.take(PICTURE_MOST + 1).read_to_end(&mut bytes).is_err() {
-        return Ok(None);
-    }
-    if bytes.len() as u64 > PICTURE_MOST {
-        return Err(large());
-    }
-    Ok(Some(bytes))
 }
