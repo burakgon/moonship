@@ -22,7 +22,7 @@ mod drafts;
 pub(crate) mod panel;
 mod question;
 mod reading;
-mod under;
+pub(crate) mod under;
 mod queue;
 pub(crate) mod slash;
 pub(crate) mod takeback;
@@ -456,11 +456,16 @@ impl Talks {
                 // which quotes it in this chat's field (0.29).
                 let right = m.button == 1 || cfg!(target_os = "macos") && m.button == 0 && m.modifiers & modifiers::CONTROL != 0;
                 if m.kind == MouseKind::Down && right && !in_dock {
+                    let at = crate::app::sidebar::Rect { x: m.x as i32, y: m.y as i32, width: 1, height: 1 };
                     if talk.selection.is_some() {
                         let lines = vec![(String::new(), false, "@copy".to_owned()), (String::new(), false, "@add-to-chat".to_owned())];
-                        let at = crate::app::sidebar::Rect { x: m.x as i32, y: m.y as i32, width: 1, height: 1 };
                         talk.wants.push(Want::Pick(talk.terminal, lines, at));
+                    } else if let Some(item) = talk.message_at(&frame, m.x, m.y) {
+                        // On a message: its menu (`under::Message`).
+                        talk.wants.push(Want::Message(talk.terminal, item, at));
                     }
+                    // Either menu opens now, not at the next press.
+                    Self::hand_over(view, talk, &mut self.wants);
                     return Some(None);
                 }
                 if (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {

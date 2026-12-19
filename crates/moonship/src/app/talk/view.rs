@@ -309,6 +309,9 @@ pub enum Want {
     /// A file of this computer outside the chat's folder, to read as text
     /// (0.29, parity).
     Text(String),
+    /// The menu of a message of the chat in a Terminal, right-clicked: the
+    /// person's, an answer or a note, by its item, at a place (0.29).
+    Message(u32, String, Rect),
 }
 
 impl Talk {
@@ -829,6 +832,19 @@ impl Talk {
             Body::Summary { .. } => rows.get(first + 1).filter(|r| matches!(r.body, Body::Foot { .. })).map(|r| r.id.clone()),
             _ => None,
         }
+    }
+
+    /// The message whose menu a right click at a point opens: one of the
+    /// person's, the words of an answer, or a note (0.29).
+    pub fn message_at(&mut self, frame: &Frame, x: f64, y: f64) -> Option<String> {
+        if !rect_has(frame.feed, x, y) {
+            return None;
+        }
+        let (height, _) = self.settle(frame);
+        let at = y / frame.scale - self.origin(frame, height);
+        let rows = &self.built.as_ref()?.1.rows;
+        let row = rows.get(rows.partition_point(|r| r.y + r.height < at)).filter(|r| r.y <= at)?;
+        matches!(row.body, Body::Bubble { .. } | Body::Text { .. } | Body::Foot { .. } | Body::Note { .. }).then(|| row.id.clone())
     }
 
     /// Does what a press on `hit` does.

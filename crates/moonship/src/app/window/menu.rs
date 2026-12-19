@@ -109,6 +109,9 @@ pub(super) enum Offer {
     Pick(u32, String),
     /// What goes on from the chat of a Terminal (0.29).
     Takeback(u32, Command),
+    /// What a message's menu does to message `item` of the chat of a
+    /// Terminal, in the word of the action (0.29, `window/of_message.rs`).
+    Message(u32, String, String),
     /// Since 0.29: the one picker for what the project of that workspace
     /// always starts with; and where the work of the project at that root
     /// always goes, in the words of `moonship profiles always`.
@@ -1024,6 +1027,7 @@ impl Viewer {
                 self.talks.picked(&self.connection, id, &key);
                 view.request_frame();
             }
+            Offer::Message(id, item, action) => self.message_action(view, id, &item, &action),
             _ => {}
         }
     }

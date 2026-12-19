@@ -218,7 +218,7 @@ const ARROWS: [K; 2] = [k(UP, 0), k(DOWN, 0)];
 const PAGES: [K; 4] = [k(PAGE_UP, 0), k(PAGE_DOWN, 0), k(HOME, 0), k(END, 0)];
 
 /// Every place, in the order the page shows them.
-pub static PLACES: [Place; 34] = [
+pub static PLACES: [Place; 36] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
@@ -673,6 +673,34 @@ pub static PLACES: [Place; 34] = [
             row(&[k(SPACE, 0)], "Choose the way to sign in").when("on a way to sign in"),
             row(&[RET], "Go to the value, then keep it and go to the next row").when("in a variable"),
             row(&[ESC], "Leave the field, then ask before the form goes, then close"),
+        ],
+    },
+    Place {
+        word: "scheduled-tasks",
+        name: "Scheduled Tasks",
+        source: Source::Copied("app/tasks_page.rs:1741 (input)"),
+        rows: &[
+            row(&TABS, "Go to the next control, or the one before"),
+            row(&ARROWS, "Go from task to task").when("with no form open"),
+            row(&[RET, k(SPACE, 0)], "Press the control in focus"),
+            row(&[RET], "Change the task chosen").when("with no form open and nothing in focus"),
+            row(&[RET], "Keep what was written and leave the field").when("in a field"),
+            row(&[k(RETURN, COMMAND)], "Make the task").when("in the form of a new task").ctrl(),
+            row(&[ESC], "Leave the field, then the question, then the form, asking before new words go, then the page"),
+        ],
+    },
+    Place {
+        word: "issues",
+        name: "Issues",
+        source: Source::Copied("app/issues_page.rs:1242 (input)"),
+        rows: &[
+            row(&TABS, "Go to the next control, or the one before"),
+            row(&ARROWS, "Go from issue to issue").when("with no new issue open, where no field has the keys"),
+            row(&[RET, k(SPACE, 0)], "Press the control in focus"),
+            row(&[RET], "Find the issues with the words").when("in Search"),
+            row(&[RET], "Go to the new issue's words").when("in its title"),
+            row(&[k(RETURN, COMMAND)], "Send the comment, or make the issue").when("in a comment or a new issue's words").ctrl(),
+            row(&[ESC], "Leave the field, then the new issue, asking before its words go, then the page"),
         ],
     },
     Place {
