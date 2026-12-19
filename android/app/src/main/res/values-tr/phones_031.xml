@@ -139,4 +139,5 @@
     <string name="task_last_missed">Son: kaçırıldı</string>
     <string name="task_last_skipped">Son: atlandı</string>
     <string name="task_last_asks">Son: sizi bekliyor</string>
+    <string name="new_workspace_title">Yeni Çalışma Alanı</string>
 </resources>

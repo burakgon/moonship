@@ -385,6 +385,23 @@ internal fun StartSheet(fleet: Fleet, form: StartForm) {
     if (form.choosing && form.host.agentProfiles != null) StartPicker(form)
 }
 
+/** New Workspace beside the work on a wide screen (0.31): its name and Cancel at its head, then the form. */
+@Composable
+internal fun StartColumn(fleet: Fleet, form: StartForm) {
+    androidx.activity.compose.BackHandler { if (fleet.panel === form) fleet.back() }
+    Column(Modifier.fillMaxSize().imePadding().testTag("new-workspace-sheet")) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ if (fleet.panel === form) fleet.back() }, Modifier.testTag("start-cancel")) { Text(t(R.string.cancel), color = ink.tint) }
+            Text(t(R.string.new_workspace_title), Modifier.weight(1f).semantics { heading() }, color = ink.text, fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 18.dp)) {
+            if (form.picking) BranchList(form) else Form(fleet, form)
+        }
+    }
+    if (form.choosing && form.host.agentProfiles != null) StartPicker(form)
+}
+
 @Composable
 private fun Form(fleet: Fleet, form: StartForm) {
     val focus = remember { FocusRequester() }

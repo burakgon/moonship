@@ -139,4 +139,5 @@
     <string name="task_last_missed">Last: missed</string>
     <string name="task_last_skipped">Last: skipped</string>
     <string name="task_last_asks">Last: asks you</string>
+    <string name="new_workspace_title">New Workspace</string>
 </resources>

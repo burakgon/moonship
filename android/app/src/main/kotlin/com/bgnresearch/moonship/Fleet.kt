@@ -114,6 +114,8 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     var panelFiles by mutableStateOf(false)
     /** What a wide screen's third column shows (0.31): changes, pull, about or files. */
     var panelOf by mutableStateOf("changes")
+    /** A wide screen has room for a form beside the work (0.31): New Workspace and a task's form stand there, not in a sheet. */
+    var besideRoom by mutableStateOf(false)
     /** The page under a sheet. */
     val below get() = pages.lastOrNull { it !is Overlay }
     var searchFocus by mutableStateOf(false)

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -300,6 +301,19 @@ internal fun TaskSheet(fleet: Fleet, form: TaskForm) {
                 .padding(start = 18.dp, end = 18.dp, top = if (crowded) 4.dp else 0.dp, bottom = 18.dp)) {
                 TaskFormBody(fleet, form)
             }
+        }
+    }
+    if (form.picking) TaskAgents(form)
+}
+
+/** The same form as a column beside the work on a wide screen: its head, then what it asks, scrolling. */
+@Composable
+internal fun TaskColumn(fleet: Fleet, form: TaskForm) {
+    androidx.activity.compose.BackHandler { form.cancel() }
+    Column(Modifier.fillMaxSize().imePadding().testTag("task-form")) {
+        TaskFormHead(form)
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 18.dp)) {
+            TaskFormBody(fleet, form)
         }
     }
     if (form.picking) TaskAgents(form)

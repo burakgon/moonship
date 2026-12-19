@@ -221,11 +221,11 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                         }
                     }
                     when (page) {
-                        is StartForm -> StartSheet(fleet, page)
+                        is StartForm -> if (!fleet.besideRoom) StartSheet(fleet, page)
                         is DeleteWorkspace -> DeleteSheet(fleet, page)
                         is ResumeSheet -> ResumeSheetScreen(fleet, page)
                         is NewTab -> NewTabSheet(fleet, page)
-                        is TaskForm -> TaskSheet(fleet, page)
+                        is TaskForm -> if (!fleet.besideRoom) TaskSheet(fleet, page)
                         else -> Unit
                     }
                 }
