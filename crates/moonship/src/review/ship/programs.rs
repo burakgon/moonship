@@ -15,6 +15,10 @@ use std::time::Duration;
 /// Where a repository's settings run programs that were not allowed.
 pub(crate) const UNALLOWED: &str =
     "This repository’s own Git settings run programs. Moonship runs none of them until you allow it in the Moonship window on a computer.";
+/// Where a remote in a folder of this computer, which a push runs Git in,
+/// has settings of its own that run programs: there is no panel of it to
+/// allow them in.
+pub(crate) const REMOTE_PROGRAMS: &str = "The remote’s folder has Git settings of its own that run programs. Push to it in Terminal.";
 
 /// One setting of the repository's own that names a program.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +44,8 @@ pub(crate) struct Programs {
     pub before: Option<Vec<(String, String)>>,
     /// The repository's settings file.
     pub file: String,
+    /// A repository with no work tree, as a remote in a folder is.
+    pub bare: bool,
 }
 
 impl Programs {
@@ -191,14 +197,26 @@ struct Read {
     /// The work trees whose files can be settings: this one, and the main
     /// checkout of a linked worktree.
     tops: Vec<PathBuf>,
-    /// What Git names a file relative to: the top, where it goes first.
+    /// What Git names a file relative to: the top, where it goes first,
+    /// or the Git folder of a repository with no work tree.
     cwd: PathBuf,
     own: Vec<PathBuf>,
     raw: String,
+    bare: bool,
 }
 
 fn read_settings(root: &str) -> Result<Read> {
-    let paths = bare_read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"])?;
+    // A remote in a folder has no work tree, and Git asked for one fails:
+    // its Git folder, where Git goes first there, stands for its top, and
+    // no file can be a work tree's.
+    let (paths, bare) = match bare_read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]) {
+        Ok(paths) => (paths, false),
+        Err(_) => {
+            let paths = bare_read(root, &["rev-parse", "--path-format=absolute", "--is-bare-repository", "--git-dir", "--git-common-dir"])?;
+            let Some(("true", rest)) = paths.split_once('\n') else { return Err(super::READ) };
+            (format!("{}\n{rest}", rest.lines().next().unwrap_or_default()), true)
+        }
+    };
     let mut lines = paths.lines();
     let (Some(top), Some(git), Some(common), None) = (lines.next(), lines.next(), lines.next(), lines.next()) else { return Err(super::READ) };
     if ![top, git, common].iter().all(|path| safe(path) && Path::new(path).is_absolute()) {
@@ -206,13 +224,13 @@ fn read_settings(root: &str) -> Result<Read> {
     }
     let raw = bare_read(root, &["config", "--null", "--show-origin", "--show-scope", "--list"])?;
     let own = vec![Path::new(common).join("config"), Path::new(git).join("config.worktree"), Path::new(git).join("config")];
-    let mut tops = vec![PathBuf::from(top)];
-    if let Some(main) = Path::new(common).parent().filter(|_| common.ends_with("/.git"))
+    let mut tops = if bare { Vec::new() } else { vec![PathBuf::from(top)] };
+    if let Some(main) = Path::new(common).parent().filter(|_| !bare && common.ends_with("/.git"))
         && !tops.iter().any(|top| top == main)
     {
         tops.push(main.to_path_buf());
     }
-    Ok(Read { top: PathBuf::from(top), tops, cwd: PathBuf::from(top), own, raw })
+    Ok(Read { top: PathBuf::from(top), tops, cwd: PathBuf::from(top), own, raw, bare })
 }
 
 /// The fingerprint of a set: each setting, and every file it is written in
@@ -247,14 +265,14 @@ fn project(root: &str) -> String {
 fn judged(read: &Read) -> Programs {
     let listed = listed(&read.raw, &read.tops, &read.cwd);
     if listed.is_empty() {
-        return Programs { file: read.own.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), ..Programs::default() };
+        return Programs { file: read.own.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), bare: read.bare, ..Programs::default() };
     }
     let hash = fingerprint(&listed, &read.cwd, &read.own);
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     let kept = crate::projects::actions::allowed_programs(&project(&read.top.to_string_lossy()));
     let allowed = kept.iter().any(|p| p.hash == hex);
     let before = (!allowed).then(|| kept.first().map(|p| p.set.clone())).flatten();
-    Programs { listed, hash, allowed, before, file: read.own.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() }
+    Programs { listed, hash, allowed, before, file: read.own.first().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), bare: read.bare }
 }
 
 /// The repository's settings that run programs, as they are now.

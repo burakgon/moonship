@@ -735,3 +735,17 @@ fn git_lfs_as_it_installs_itself_asks_nothing_and_its_own_agents_are_asked_for()
         assert_eq!(discard_preview(root).err(), Some(UNALLOWED));
     });
 }
+
+#[test]
+fn a_remote_in_a_folder_is_read_without_a_work_tree_and_its_own_programs_send_the_push_to_terminal() {
+    isolated(|repo, root| {
+        quiet(repo);
+        let (server, _) = remote(repo);
+        repo.save("a", "one\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "first"]);
+        assert!(push_preview(root).is_ok());
+        repo.git(&["--git-dir", &server, "config", "core.hooksPath", "/usr/local/share/team-hooks"]);
+        assert_eq!(push_preview(root).err(), Some(super::programs::REMOTE_PROGRAMS));
+    });
+}

@@ -458,13 +458,15 @@ fn a_reason_is_only_given_for_a_step_somebody_can_want() {
     assert_eq!(told(), nothing);
     commit("Loose");
     assert!(told().1.contains("Check out a branch"), "{told:?}", told = told());
-    // So does what this repository may not run by itself.
-    git(&repo, &["config", "http.proxy", "http://example.invalid"]);
+    // So do programs that this repository's own settings run, until they
+    // are allowed. A setting that runs nothing asks nothing.
+    git(&repo, &["config", "http.postBuffer", "524288000"]);
+    git(&repo, &["config", "core.sshCommand", "ssh -i team.key"]);
     git(&repo, &["switch", "-q", "main"]);
-    assert!(told().1.contains("external Git command"), "{told:?}", told = told());
+    assert!(told().1.contains("run programs"), "{told:?}", told = told());
     git(&repo, &["update-ref", "refs/remotes/origin/main", "main"]);
     assert_eq!(told(), nothing);
-    git(&repo, &["config", "--unset", "http.proxy"]);
+    git(&repo, &["config", "--unset", "core.sshCommand"]);
     // What is under way has to be finished, whatever changed.
     git(&repo, &["switch", "-q", "main"]);
     std::fs::write(repo.join(".git/MERGE_HEAD"), "busy").unwrap();

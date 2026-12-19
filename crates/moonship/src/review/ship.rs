@@ -271,7 +271,7 @@ fn settings(root: &str, hook_dir: &str, hooks: &[&str]) -> Result<(Config, Setti
     // person allowed exactly those settings.
     let programs = programs(root)?;
     if !programs.clear() {
-        return Err(UNALLOWED);
+        return Err(if programs.bare { programs::REMOTE_PROGRAMS } else { UNALLOWED });
     }
     let raw = read(root, &["config", "--null", "--show-scope", "--list"])?;
     let config = Config::parse(&raw)?;
