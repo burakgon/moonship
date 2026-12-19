@@ -564,6 +564,8 @@ pub fn kind_icon(kind: Kind, theme: &Theme) -> (Icon, Option<[u8; 3]>) {
         Kind::Done => (Icon::Complete, Some(status[3])),
         Kind::Asks => (Icon::Question, Some(status[2])),
         Kind::Failed => (Icon::Problem, Some(status[4])),
+        // A plan's stop is no failure: a clock, in the warning colour.
+        Kind::Limit => (Icon::Clock, Some(status[2])),
         Kind::Checks => (Icon::PullRequest, None),
         Kind::Tasks => (Icon::Clock, None),
     }

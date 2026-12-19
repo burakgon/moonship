@@ -1586,10 +1586,15 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             shown += found_in(laid, found, p, t, x, y, scale);
             text::paint(laid, p, t, x, y, clip, hover, pans);
         }
-        Body::Fold { label, open } => {
+        Body::Fold { label, open, warn } => {
             let r = Rect { x, y, width: w, height: h };
             let width = text::wide(Style::Fold, label);
-            p.text(Rect { width: px(width) + 2, ..r }, label, Style::Fold, Align::Start, if lit { c.label } else { c.secondary });
+            let ink = match (lit, *warn) {
+                (true, _) => c.label,
+                (false, true) => t.status_label("blocked"),
+                (false, false) => c.secondary,
+            };
+            p.text(Rect { width: px(width) + 2, ..r }, label, Style::Fold, Align::Start, ink);
             // A long message's opens down and closes up; the rest point to
             // what they open.
             let icon = match (row.part == 7, *open) {
