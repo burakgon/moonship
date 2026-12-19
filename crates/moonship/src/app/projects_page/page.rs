@@ -799,7 +799,13 @@ impl ProjectsPage {
             Some(Ok(about)) => about.clone(),
             _ => About::default(),
         };
-        // Its name and its mark.
+        // The sections of 0.31's page, in the jump row's order: New work,
+        // Setup, Variables, Actions, Git hooks, Cleanup, then Remove.
+        self.work_parts(form, section, root, &listed, &told, &all, &about);
+    }
+
+    /// Its name, colour and mark: after Cleanup, before Remove (0.31).
+    fn name_parts(&self, form: &mut Form, root: &str, listed: &Listed, told: &Told) {
         form.caption("Name and mark");
         let folder_name = seam_name(root).to_owned();
         let r = form.row("Name", FIELD, CONTROL, self.says(&super::key_of(Control::Name), format!("What the list and Search call it. Empty goes by its folder’s name, {folder_name}.")));
@@ -817,9 +823,6 @@ impl ProjectsPage {
         }
         let r = form.row("Mark", 96., CONTROL, self.says(&super::key_of(Control::Mark), "The letters on its tile: up to two, or an emoji.".into()));
         self.field(form, Control::Mark, &listed.letters, r);
-        // The sections of 0.31's page, in the jump row's order: New work,
-        // Setup, Variables, Actions, Git hooks, Cleanup, then Remove.
-        self.work_parts(form, section, root, &listed, &told, &all, &about);
     }
 
     /// A project whose folder is not there: where it was found, or a field
@@ -1183,7 +1186,7 @@ impl ProjectsPage {
                     form.y += form.px(CONTROL + 2.);
                     if open {
                         for line in failure.git.lines().take(12) {
-                            form.words(line, Ink::Secondary, Style::Code, 3);
+                            form.words(line, Ink::Secondary, Style::Code, 8);
                             form.y -= form.px(6.);
                         }
                         form.y += form.px(6.);
@@ -1927,7 +1930,7 @@ impl ProjectsPage {
                     if count > 0 {
                         p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &count.to_string(), Style::Quiet, Align::End, c.secondary);
                     }
-                    let line = match &section.cleanup {
+                    let line = match &section.can_go {
                         None => "Looking for what can go…".to_owned(),
                         Some(Err(_)) => "What can go could not be read".to_owned(),
                         Some(Ok(_)) if count == 0 => "Nothing can go now".to_owned(),
@@ -2444,7 +2447,7 @@ impl Failure {
         let has = |words: &[&str]| words.iter().any(|word| low.contains(word));
         let (reason, line, sign_in) = if has(&["could not resolve host", "connection timed out", "failed to connect", "network is unreachable", "connection refused", "operation timed out", "could not connect", "connection reset", "unable to access"]) && !has(&["403", "401", "not found"]) {
             ("The network did not answer.", "The repository’s host could not be reached from this computer. Check the connection, then try again.", false)
-        } else if has(&["authentication failed", "could not read username", "could not read password", "permission denied", "terminal prompts disabled", "host key verification failed", "403", "401"]) {
+        } else if has(&["authentication failed", "could not read username", "could not read password", "could not read from remote repository", "permission denied", "terminal prompts disabled", "host key verification failed", "403", "401"]) {
             ("This account cannot read it: sign in with GitHub.", "The host asked who is cloning and did not take the answer. Signed in with an account that may read it, the clone goes through.", github)
         } else if has(&["not found", "does not exist", "does not appear to be a git repository", "no such repository"]) {
             ("No repository at that address.", if github { "GitHub answered, but nothing is there, or it is private and this account cannot read it." } else { "The host answered, but no repository is there. Check the address." }, github)

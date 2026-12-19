@@ -128,6 +128,8 @@ impl ProjectsPage {
         Self::caption_aside(form, "Cleanup", "When a workspace is proposed to go, and what can go now.");
         self.rule_rows(form, all, Some(told));
         self.cleanup_box(form, section, Some(root), name);
+        // Its name, colour and mark.
+        self.name_parts(form, root, listed, told);
         // Remove from Moonship.
         form.caption("Remove");
         if self.removing {
@@ -166,12 +168,15 @@ impl ProjectsPage {
             Some(Ok(Some(_))) if !from.is_empty() => format!("Runs once in each new workspace, in its folder. Proposed by {from}; it runs only once ticked."),
             Some(Ok(Some(_))) => "Runs once in each new workspace, in its folder. Unticked, it does not run.".to_owned(),
         };
-        let r = form.row("Setup command", FIELD - 60., CONTROL, self.says("setup", line));
+        // The field leaves room for the tick, and for Saved beside it.
+        let words = "The agent waits for it";
+        let w = wide(Style::Quiet, words, form.scale) + form.px(30.);
+        let (_, column) = form.column();
+        let room = f64::from(column - w - form.px(14. + 84.)) / form.scale;
+        let r = form.row("Setup command", (FIELD - 60.).min(room.max(160.)), CONTROL, self.says("setup", line));
         self.field(form, Control::Setup, "pnpm install", r);
         if matches!(setup, Some(Ok(Some(_)))) {
             let x = r.x + r.width + form.px(if self.state_of("setup").is_some() { 84. } else { 14. });
-            let words = "The agent waits for it";
-            let w = wide(Style::Quiet, words, form.scale) + form.px(30.);
             form.push(Part::Check(Spot::SetupOn, on, words.into()), Rect { x, y: r.y, width: w, height: r.height });
         }
     }
@@ -368,7 +373,7 @@ impl ProjectsPage {
     /// What can go now, of one project or of all, with Review….
     pub(super) fn cleanup_box(&self, form: &mut Form, section: &Section, of: Option<&str>, name: &str) {
         let (count, bytes, more) = cleanup_of(section, of);
-        let said = match (&section.cleanup, count) {
+        let said = match (&section.can_go, count) {
             (None, _) => "Looking for workspaces that can go…".to_owned(),
             (Some(Err(why)), _) => why.clone(),
             (Some(Ok(_)), 0) => format!("No workspace of {} can go now.", visible(name)),
@@ -425,7 +430,7 @@ impl ProjectsPage {
 /// What can go of a project (or of all): how many, how much room, whether
 /// there is more than was counted.
 pub(super) fn cleanup_of(section: &Section, of: Option<&str>) -> (usize, u64, bool) {
-    let Some(Ok(cleanup)) = &section.cleanup else { return (0, 0, false) };
+    let Some(Ok(cleanup)) = &section.can_go else { return (0, 0, false) };
     let items = cleanup.items.iter().filter(|gone| !gone.why.is_empty() && of.is_none_or(|root| gone.root == root));
     items.fold((0, 0, false), |(n, bytes, more), gone| (n + 1, bytes.saturating_add(gone.bytes), more || gone.more))
 }

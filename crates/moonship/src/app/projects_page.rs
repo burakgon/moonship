@@ -303,6 +303,9 @@ pub struct Section {
     pub setups: HashMap<String, Result<Option<(String, bool, String)>, String>>,
     /// Of each project, its actions and what its files propose (0.31).
     pub actions: HashMap<String, Result<crate::app::actions::Told, String>>,
+    /// What can go of all its projects, for the list's row and each
+    /// project's Cleanup (0.31); the Cleanup page keeps its own.
+    pub can_go: Option<Result<Cleanup, String>>,
 }
 
 impl Section {
@@ -326,6 +329,7 @@ impl Section {
             starts: None,
             setups: HashMap::new(),
             actions: HashMap::new(),
+            can_go: None,
         }
     }
 
@@ -390,6 +394,8 @@ enum Asked {
     ActionsAdd(String),
     /// A `.env` file read, for the variables of a project.
     Import(String),
+    /// What can go of all projects, for the list's row.
+    CanGo,
 }
 
 struct Answer {
@@ -590,8 +596,8 @@ impl ProjectsPage {
                     self.ask(at, Asked::Actions(root.clone()), words(&["actions", &root]), waker);
                 }
                 // What can go, for the list's row and the Cleanup section.
-                if section.cleanup.is_none() {
-                    self.look_again(waker);
+                if section.can_go.is_none() {
+                    self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
                 }
             }
             Pick::Add => {
@@ -608,8 +614,8 @@ impl ProjectsPage {
                 }
             }
             Pick::All => {
-                if section.cleanup.is_none() {
-                    self.look_again(waker);
+                if section.can_go.is_none() {
+                    self.ask(at, Asked::CanGo, words(&["cleanup", "all"]), waker);
                 }
             }
         }
@@ -786,6 +792,10 @@ impl ProjectsPage {
                 }
             }
             Asked::Deleted(id) => {
+                // What can go is counted again.
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.can_go = None;
+                }
                 if let Some((done, _)) = &mut self.deleting {
                     *done += 1;
                 }
@@ -795,6 +805,10 @@ impl ProjectsPage {
                 self.deleted.insert(id, said.map(|_| ()));
             }
             Asked::DeletedAll => {
+                // What can go is counted again.
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.can_go = None;
+                }
                 self.deleting = None;
                 let failed = self.deleted.values().filter(|said| said.is_err()).count();
                 let gone = self.deleted.len() - failed;
@@ -981,6 +995,12 @@ impl ProjectsPage {
                 }
                 if let Some(section) = self.sections.get_mut(at) {
                     section.actions.insert(root, told);
+                }
+            }
+            Asked::CanGo => {
+                let cleanup = said.and_then(|body| read_cleanup(&body).ok_or_else(|| "The computer told nothing Moonship can read.".to_owned()));
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.can_go = Some(cleanup);
                 }
             }
             Asked::Import(root) => {
