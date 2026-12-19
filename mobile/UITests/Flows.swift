@@ -6038,9 +6038,14 @@ final class Flows: XCTestCase {
             if count.waitForExistence(timeout: 4) {
                 count.tap()
                 // A row says its icon, its name and its line: "›_, orbit sh, Idle".
-                let row = app.buttons.matching(NSPredicate(
+                let row = app.descendants(matching: .any).matching(NSPredicate(
                     format: "identifier BEGINSWITH 'tabs-row-' AND (label == %@ OR label ENDSWITH %@)", name, " " + name)).firstMatch
-                if row.waitForExistence(timeout: 5) { row.tap() } else { putAway() }
+                if row.waitForExistence(timeout: 8) {
+                    row.tap()
+                } else {
+                    print("MEASURE tabs sheet rows: \(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tabs-row-'")).allElementsBoundByIndex.map(\.label))")
+                    putAway()
+                }
             }
         }
         XCTAssertTrue(tab.waitForExistence(timeout: 15), app.debugDescription)
