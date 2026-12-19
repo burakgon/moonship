@@ -1147,7 +1147,7 @@ impl Voice {
             match self.pick() {
                 Some(language) => language,
                 None => {
-                    self.say("Choose a language to talk in, in Settings, Voice.", true, Some(("Open Voice Settings", SETTINGS)), Some(target), now);
+                    self.say("Choose a language to talk in.", true, Some(("Open Voice Settings", SETTINGS)), Some(target), now);
                     return;
                 }
             }
