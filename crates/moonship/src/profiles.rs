@@ -105,6 +105,9 @@ pub struct Start {
     /// The folder its agent keeps its own in, where that is not its usual
     /// one: Moonship is set up there as it is in that one.
     pub keeps: Option<PathBuf>,
+    /// Since 0.30: the names of its locked variables, whose values the
+    /// Core reads away from its loop and adds to `env` before the start.
+    pub locked: Vec<String>,
 }
 
 /// The profile of the Terminal a new one stands in for, and the arguments
@@ -319,11 +322,17 @@ impl Profile {
     }
 
     /// The same with the values of its locked variables, `secrets`, after
-    /// the others.
+    /// the others; those it names locked are its own whether given or not.
     fn environment_kept(&self, extras: &str, secrets: Vec<(String, String)>) -> Vec<(String, String)> {
         let mut env = self.variables();
-        env.extend(secrets);
-        let keep = env.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(",");
+        env.extend(secrets.into_iter().filter(|(name, _)| self.secret_names().contains(name)));
+        let mut keep: Vec<String> = env.iter().map(|(name, _)| name.clone()).collect();
+        for name in self.secret_names() {
+            if !keep.contains(&name) {
+                keep.push(name);
+            }
+        }
+        let keep = keep.join(",");
         env.push((VARIABLE.to_owned(), self.id()));
         env.extend(self.runs().map(|program| (PROGRAM.to_owned(), program.to_string_lossy().into_owned())));
         let arguments = [self.arguments.as_str(), extras].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
@@ -648,11 +657,11 @@ impl Profiles {
     /// where the file changes how it starts. None for anything else: a
     /// shell, another program, an agent as it is installed.
     pub fn start(&self, argv: &[String], through: Option<Through>, opener: &str) -> Result<Option<Start>, String> {
-        // A locked value is read here, where its agent starts, and a start
-        // without it is none: it would sign in as nobody, or as another.
+        // A locked value is named here and read by the Core alone, away
+        // from its loop, where it starts the agent: whoever only asks which
+        // profile a start goes through never reaches the Keychain.
         let started = |profile: &Profile, argv: Vec<String>, extras: &str, chosen| -> Result<Start, String> {
-            let secrets = profile.secret_values().map_err(|why| format!("{} did not start: {why}", profile.title()))?;
-            Ok(Start { id: profile.id(), extras: extras.to_owned(), chosen, argv, env: profile.environment_kept(extras, secrets), home: profile.lives(), keeps: profile.keeps() })
+            Ok(Start { id: profile.id(), extras: extras.to_owned(), chosen, argv, env: profile.environment_kept(extras, Vec::new()), home: profile.lives(), keeps: profile.keeps(), locked: profile.secret_names() })
         };
         if let Some(through) = through {
             // One that is gone since leaves the agent as it is installed.
@@ -2233,11 +2242,14 @@ mod tests {
         assert!(value(&locked, "claude@work", "ANTHROPIC_API_KEY").is_err());
         let listed = Profiles::parse(&locked).json(&[Agent::Claude]);
         assert!(listed.contains(r#""environment":["HTTPS_PROXY","ANTHROPIC_API_KEY"]"#) && listed.contains(r#""secret":["ANTHROPIC_API_KEY"]"#) && !listed.contains("sk-2"), "{listed}");
-        // A start gets it, after the plain ones, and keeps it as the profile's.
+        // A start names it, keeps it as the profile's, and reads it not:
+        // the Core does, away from its loop.
         let profiles = Profiles::parse(&locked);
         let start = profiles.start(&["claude@work".to_owned()], None, "").unwrap().unwrap();
-        assert!(start.env.contains(&("ANTHROPIC_API_KEY".to_owned(), "sk-2".to_owned())), "{:?}", start.env);
+        assert_eq!(start.locked, ["ANTHROPIC_API_KEY"]);
+        assert!(!start.env.iter().any(|(_, value)| value == "sk-2"), "{:?}", start.env);
         assert!(start.env.iter().any(|(name, value)| name == KEEP && value.contains("ANTHROPIC_API_KEY")));
+        assert_eq!(profiles.of("claude@work").unwrap().secret_values().unwrap(), [("ANTHROPIC_API_KEY".to_owned(), "sk-2".to_owned())]);
         // A program asks for what runs it and does not get it; a person does.
         assert!(!profiles.runs("claude@work", false).unwrap().contains("sk-2"));
         assert!(profiles.runs("claude@work", true).unwrap().contains("ANTHROPIC_API_KEY=sk-2"));

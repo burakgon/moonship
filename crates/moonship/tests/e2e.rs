@@ -9887,6 +9887,31 @@ read line
 "#;
 
 #[test]
+fn a_start_through_a_profile_with_a_locked_value_waits_for_it_and_is_made_once_with_it() {
+    let ms = Moonship::with_agents();
+    let dir = ms.dir.display().to_string();
+    write_program(&ms.dir.join("bin/claude"), PROFILED.as_bytes());
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    // A locked value: named in the profiles file, kept apart from it, read
+    // by the Core away from its loop; the starts that come while it is
+    // read wait for it, and each is made once.
+    std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {dir}/homes/work\nenvironment = HTTPS_PROXY=http://proxy\nsecret = NOTE\n")).unwrap();
+    std::fs::write(ms.dir.join("config/profile-secrets"), "claude@work NOTE locked value\n").unwrap();
+    let ran = || std::fs::read_to_string(ms.dir.join("home/ran")).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    let reported = |id: &str| ms.wait_for_screen(id, |rows| rows.iter().any(|row| row.starts_with("reported")));
+    let (a, b) = (ms.open(&["claude@work"]), ms.open(&["claude@work"]));
+    assert_ne!(a, b);
+    reported(&a);
+    reported(&b);
+    let ran = ran();
+    assert_eq!(ran.len(), 2, "{ran:?}");
+    assert!(ran.iter().all(|line| line.contains(" note=locked value proxy=http://proxy profile=claude@work ")), "{ran:?}");
+    // The file every client reads names it, and never holds its value.
+    assert!(!std::fs::read_to_string(ms.dir.join("config/profiles")).unwrap().contains("locked value"));
+    assert!(!ms.ok(&["profiles", "--json"]).contains("locked value"));
+}
+
+#[test]
 fn an_agent_starts_as_its_profile_says_wherever_it_is_started_and_goes_on_so_after_a_reboot() {
     use std::os::unix::fs::PermissionsExt;
     let ms = Moonship::with_agents();
