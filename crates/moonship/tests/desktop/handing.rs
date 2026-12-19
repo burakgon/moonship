@@ -499,3 +499,28 @@ fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
     assert!(given.contains("notes.txt#2") && given.contains("Why second?") && !given.contains('\r'), "{given:?}");
     until(|| sent_card(&mut app).as_deref() == Some("1 note sent"));
 }
+
+#[test]
+fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_and_reach_it() {
+    let host = Client::new();
+    project(&host);
+    // A second workspace in the project's folder, with a Codex typed in
+    // its shell.
+    let list = host.ok(&["projects", "list"]);
+    let orbit = list.split(r#""id":""#).nth(1).and_then(|rest| rest.split('"').next()).unwrap().to_owned();
+    let shared = host.ok(&["projects", "share", &orbit, "Second look"]);
+    assert!(shared.contains(r#""terminal":2}"#), "{shared}");
+    let program = host.0.join(".local/bin/codex");
+    host.ok(&["write", "2", &format!("'{}' 'Typed Codex' idle\r", program.display())]);
+    until(|| host.ok(&["status"]).lines().any(|line| line.starts_with("2\t")));
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    file_note(&mut app, 2, "Why second?");
+    app.click("file sendnotes");
+    assert_eq!(app.menu(), ["Typed Codex", "New Codex"]);
+    app.choose("Typed Codex");
+    takes(&mut app, &host, "2", &["notes.txt#2", "Why second?"]);
+    until(|| sent_card(&mut app).as_deref() == Some("1 note sent"));
+}

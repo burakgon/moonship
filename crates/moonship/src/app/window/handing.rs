@@ -53,11 +53,22 @@ impl Viewer {
         here.into_iter()
             .filter_map(|id| {
                 let facts = bar.terminal_facts(id)?;
-                let agent = !facts.status.is_empty() || agents::Agent::offered(facts.agent()).is_some();
-                let runs = agent && facts.exited.is_none() && !facts.conversation;
-                runs.then(|| (id, facts.attention_status() == "blocked"))
+                runs(facts).then(|| (id, facts.attention_status() == "blocked"))
             })
             .collect()
+    }
+
+    /// The Agents of the other workspaces in the folder of Terminal `id`'s,
+    /// the last looked at first: what words say of its files is the same
+    /// for them (0.29).
+    fn agents_sharing(&self, id: u32) -> Vec<u32> {
+        let Some(bar) = &self.bar else { return Vec::new() };
+        let Some(ws) = bar.projects.workspace(id).filter(|ws| !ws.folder.is_empty()) else { return Vec::new() };
+        let others = bar.projects.workspaces.iter().filter(|other| other.id != ws.id && other.folder == ws.folder);
+        let mut there: Vec<u32> = others.flat_map(|other| other.terminals.iter().copied()).collect();
+        bar.projects.latest_first(&mut there);
+        there.retain(|&id| bar.terminal_facts(id).is_some_and(runs));
+        there
     }
 
     /// What the one Agent that words would go to is called.
@@ -69,12 +80,14 @@ impl Viewer {
     }
 
     /// Gives words to the Agent of this workspace, or asks which: one of
-    /// several, or a new one where none runs.
+    /// several, of those of the workspaces in its folder after its own, or
+    /// a new one where none runs.
     pub(super) fn ask_agent(&mut self, view: View, id: u32, words: Words) {
         match self.agents_beside(id).as_slice() {
             &[(agent, _)] => self.hand(view, agent, words),
             agents => {
-                let agents: Vec<u32> = agents.iter().map(|&(id, _)| id).collect();
+                let mut agents: Vec<u32> = agents.iter().map(|&(id, _)| id).collect();
+                agents.extend(self.agents_sharing(id));
                 if !self.offer_agents(view, &agents, &words) {
                     self.opening_failed(view, "No coding agent on this computer. Help → Set Up Agents… says how to add one.");
                 }
@@ -197,4 +210,12 @@ impl Viewer {
         }
         self.handed(view, given);
     }
+}
+
+/// Whether a Terminal's facts are of an Agent that runs and can be given
+/// words: one that tells its status, or one in its own program that tells
+/// none, as a Codex typed in its shell; not a consultation.
+fn runs(facts: &wire::Facts) -> bool {
+    let agent = !facts.status.is_empty() || agents::Agent::offered(facts.agent()).is_some();
+    agent && facts.exited.is_none() && !facts.conversation
 }
