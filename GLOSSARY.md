@@ -14,7 +14,7 @@ _Avoid_: session, block, space, workspace, process
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
-The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the bar at the bottom, Go ▸ Computers… or a computer's heading.
+The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the Sidebar's foot or the bar at the bottom, Go ▸ Computers…, a computer's heading, or Computers and Phones in Settings.
 
 **Project**
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
@@ -23,7 +23,7 @@ A folder on one computer. A Git repository groups its main checkout and linked w
 A task’s saved place on one computer: its name, the folder it starts in and its Terminals. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
 **Task**
-What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it.
+What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it. Not a **Scheduled task**, said on a clock, nor an **Issue**, which a Task can start from.
 _Avoid_: prompt, issue, ticket
 
 **Setup** (of a project)
@@ -31,30 +31,31 @@ The one command that a new workspace of a project runs first, where its agent wi
 _Avoid_: setup script, bootstrap, init, hook
 
 **Next step**
-What the Changes panel offers on its button: commit, push, open a pull request, view it, or delete the workspace.
+What the Changes panel's button offers: the one step that comes next for the branch, in this order of need: continue a merge or a rebase, commit, pull, push, push replacing the remote branch, **Update from main**, open a pull request or view it, or delete the workspace. The other steps stand under the arrow beside it, each dim with why where it cannot be taken yet.
 _Avoid_: action, workflow
 
 **Forget** (a workspace)
-Take a closed workspace off the list. Its folder, branch and files stay.
+Take a closed workspace off the list. Its folder, branch and files stay. Not **Archived**, which keeps the workspace whole on a page of its own.
 _Avoid_: remove, close, archive
 
 **Delete** (a workspace)
-Close its Terminals and take it off the list. If Moonship made its folder, the folder goes too, and so does the branch made with it once all commits are elsewhere. Uncommitted files move to Git’s stash first. Any other folder stays.
+Close its Terminals and take it off the list. If Moonship made its folder, the folder goes too, and so does the branch made with it once all commits are elsewhere. Uncommitted files move to Git’s stash first. Any other folder stays. Clean Up Workspaces… proposes many at once, by the **Cleanup rule**.
 _Avoid_: remove, discard, clean up
 
 **Sidebar**:
-The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024).
+The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
 The card between the Sidebar and the optional right panel. It shows the tabs and Panes of the workspace in front, its files and its changes.
+_Avoid_: canvas, viewport, stage
 
 **Right panel**:
 Changes or Files of the workspace in front, beside the Main area.
 _Avoid_: inspector, drawer
 
 **Bar at the bottom**:
-One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; Computers and Settings then stand at the Sidebar's foot.
+One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers, the bell of **Notifications** and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; those buttons then stand at the Sidebar's foot.
 _Avoid_: status bar, footer
 
 **Kept awake**:
@@ -62,9 +63,8 @@ A computer whose Core holds off idle sleep while any Agent there works, in a Ter
 _Avoid_: caffeinated, no sleep
 
 **Search**:
-The one field that finds workspaces, tabs, files, commands and Development servers on every connected computer.
-_Avoid_: quick open, command palette, switcher
-_Avoid_: canvas, viewport, stage
+The one field that finds workspaces, tabs, files, commands, settings, Development servers and conversations by what was said in them, on every connected computer; an issue's number or address offers the issue. A **Sign** typed first keeps it to one kind of thing.
+_Avoid_: quick open, command palette, switcher; **Find in Project** (words in the files)
 
 **Development server**:
 A program of the work on a computer that listens on one of its ports: one that runs in a Terminal there, or below one, or works in the folder of a project or workspace there. What a computer runs for itself, such as the build daemons of Gradle and Kotlin, is none.
@@ -99,7 +99,7 @@ A way to go through a Terminal's screen and scrollback and select text with the 
 _Avoid_: mark mode, visual mode
 
 **Theme**:
-The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, OLED) or one imported from a Ghostty or iTerm2 file. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
+The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, Slate, OLED) or one imported from a Ghostty or iTerm2 file. Dark is a neutral grey; Slate is the blue-grey dark that Moonship had before 0.29; OLED is true black. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
 _Avoid_: color scheme, palette (for the user's word)
 
 ### Agents
@@ -117,7 +117,7 @@ The Status of an Agent that is waiting for the user: a permission, a question or
 _Avoid_: needs input, waiting, attention
 
 **Done**:
-The Status of an Agent that has finished and whose result the user has not looked at yet.
+The Status of an Agent that has finished and whose result the user has not looked at yet. Not **Marked Done**, the user's mark on a row.
 _Avoid_: complete, finished
 
 **Reported Status**:
@@ -165,8 +165,8 @@ A conversation with an **Agent** in a **Helper**. Its opener and the user can ta
 _Avoid_: keystroke, broadcast, job
 
 **Alert**:
-A short sound the App plays when an Agent's Status changes in a way the user should hear. Alerts never speak.
-_Avoid_: notification, ping, beep
+How a computer tells the user that a **Notification** came, as Settings says for each kind: a sound, a banner or the number on the Dock. Alerts never speak. A **Muted** row and **Quiet hours** ring none.
+_Avoid_: ping, beep; notification (for the sound or the banner)
 
 ### What runs underneath
 
@@ -191,7 +191,7 @@ A newer version of Moonship that BGN Research signed, fetched from the feed of i
 _Avoid_: upgrade, patch, OTA
 
 **Agent update**:
-A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents.
+A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents. A missing agent is installed only from the **Welcome page**, at the user's press, with its makers' own line in a Terminal they watch (ADR-0027).
 _Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
 
 **Restore**:
