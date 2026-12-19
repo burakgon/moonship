@@ -1749,26 +1749,30 @@ impl Dirs {
 }
 
 /// Moonship's own folder for what Git is given and tells, for copies of an
-/// index and of files it reads: in the runtime folder, private to this user
-/// (0700). Tests keep theirs in their own temporary folder.
+/// index and of files it reads: in its state folder, on a disk (the runtime
+/// folder may be a small one in memory), private to this user (0700) in a
+/// folder of theirs nobody else may write. Tests keep theirs in their own
+/// temporary folder.
 fn scratch() -> Result<PathBuf, String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    // In a runtime folder that is this user's alone, as the Core checks it.
     #[cfg(not(test))]
-    let dir = {
-        let runtime = crate::runtime::Runtime::locate();
-        runtime.ensure_private().map_err(|e| format!("Moonship's runtime folder, {}, could not be used ({e}).", runtime.dir.display()))?;
-        runtime.dir.join("checkpoints")
-    };
+    let state = crate::restore::path().and_then(|p| p.parent().map(Path::to_path_buf)).ok_or("Moonship has no folder of its own to keep files in a while in: HOME is not set.")?;
     #[cfg(test)]
-    let dir = tests::scratch_dir();
+    let state = tests::scratch_dir();
+    let dir = state.join("temporary");
     let words = |e: std::io::Error| format!("Moonship's folder for temporary files, {}, could not be written ({e}).", dir.display());
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(words)?;
-    let meta = std::fs::symlink_metadata(&dir).map_err(words)?;
-    if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.permissions().mode() & 0o077 != 0 {
+    let mine = |meta: std::fs::Metadata, open: u32| meta.is_dir() && meta.uid() == crate::sys::uid() && meta.permissions().mode() & open == 0;
+    if !mine(std::fs::metadata(&state).map_err(words)?, 0o022) || !mine(std::fs::symlink_metadata(&dir).map_err(words)?, 0o077) {
         return Err(format!("Moonship's folder for temporary files, {}, is not private to this user.", dir.display()));
     }
     Ok(dir)
+}
+
+/// Why no checkpoint can be kept by this program, where Moonship's folder
+/// for temporary files cannot be used.
+pub fn scratch_refused() -> Option<String> {
+    scratch().err()
 }
 
 /// Removes what a chat's program that ended part way left in Moonship's
@@ -2056,6 +2060,10 @@ fn through_files(command: &mut std::process::Command, input: Option<&[u8]>, time
         pause = (pause * 2).min(Duration::from_millis(5));
     };
     if !(status.success() || (one_is_fine && status.code() == Some(1))) {
+        // Git that could not write what it tells: the folder is full.
+        if crate::sys::free_bytes(&folder).is_ok_and(|free| free < FULL) {
+            return Err(format!("Moonship's folder for temporary files, {}, is full.", folder.display()));
+        }
         return Err(failure.to_owned());
     }
     let mut bytes = Vec::new();
@@ -2075,6 +2083,9 @@ fn stop(child: &mut std::process::Child) {
     let _ = crate::sys::signal_group(group, crate::sys::SIGKILL);
     let _ = child.wait();
 }
+
+/// Less free than this, and a disk counts as full.
+const FULL: u64 = 1 << 20;
 
 /// What a command that told more than it may is failed with.
 const LARGE: &str = "Git told more than can be read.";

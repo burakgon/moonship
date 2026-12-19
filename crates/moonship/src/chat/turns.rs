@@ -94,7 +94,15 @@ impl Turns {
         let spawned = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
             // What a program of before that ended part way left.
             super::checkpoint::sweep_scratch();
-            let mut repo = Repo::of(&folder).filter(|repo| match repo.keeps(home.as_deref()) {
+            // No folder for temporary files: no checkpoint at all, said
+            // where the folder is in Git.
+            let refused = super::checkpoint::scratch_refused();
+            if let Some(why) = &refused
+                && folder.ancestors().any(|f| f.join(".git").symlink_metadata().is_ok())
+            {
+                let _ = found.set(why.clone());
+            }
+            let mut repo = refused.is_none().then(|| Repo::of(&folder)).flatten().filter(|repo| match repo.keeps(home.as_deref()) {
                 Ok(()) => true,
                 Err(why) => {
                     let _ = found.set(why);
