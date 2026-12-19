@@ -386,7 +386,7 @@ fn tasks_changed(words: &[&str]) -> bool {
 /// What of issues shows on GitHub or throws a draft away, not yet marked as
 /// a program's.
 fn issues_public(words: &[&str]) -> bool {
-    matches!(words.get(1), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "drop-draft"))) && !words.contains(&crate::tasks::BY_PROGRAM)
+    matches!(words.get(1), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "drop-draft" | "assignee" | "milestone" | "edit"))) && !words.contains(&crate::tasks::BY_PROGRAM)
 }
 
 /// A request as the table reads it: its tag, and its words.
@@ -698,11 +698,11 @@ mod tests {
         }
         // What shows on GitHub, or throws a draft away, goes on marked;
         // reading an issue is anyone's.
-        for verb in ["new", "comment", "close", "reopen", "assign", "unassign", "label", "drop-draft"] {
+        for verb in ["new", "comment", "close", "reopen", "assign", "unassign", "label", "drop-draft", "assignee", "milestone", "edit"] {
             assert_eq!(for_program(&projects(&["issues", verb, "/p", "41"]), Who::Program(Some(3))), Ok(Some(projects(&["issues", verb, "/p", "41", "--by-program"]))), "{verb}");
         }
         assert_eq!(for_program(&projects(&["issues", "comment", "/p", "41", "Seen.", "--by-program"]), Who::Unseen), Ok(None));
-        for read in [&["issues", "list", "/p"][..], &["issues", "view", "/p", "41"], &["issues", "drafts", "/p"]] {
+        for read in [&["issues", "list", "/p"][..], &["issues", "view", "/p", "41"], &["issues", "drafts", "/p"], &["issues", "people", "/p"]] {
             assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
         }
         // Who asks is told to anyone; a run's turn is a person's to take.

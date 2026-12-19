@@ -186,6 +186,7 @@ pub fn go(task_id: &str, token: &str) -> Result<(), String> {
     let _ = store::note(&task.id, &run);
     let (end, mut why) = work(&task, &mut run).unwrap_or_else(|why| (End::Failed, why));
     if matches!(task.place, Place::New { .. }) && run.terminal != 0 {
+        run.files = changed_files(&run);
         wind_up(&mut run, &mut why);
     }
     finish(&task, &mut run, end, &why);
@@ -384,7 +385,12 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
         Place::Conversation { agent, id, .. } => resume(agent, id)?,
     };
     run.terminal = terminal;
-    run.workspace = workspace_of(terminal).unwrap_or_default();
+    let (workspace, made_in) = workspace_folder(terminal).unwrap_or_default();
+    run.workspace = workspace;
+    // Where it made its own, what its files are counted against.
+    if matches!(task.place, Place::New { .. }) {
+        run.base = head_of(&made_in);
+    }
     let _ = store::note(&task.id, run);
     let mut chat = Chat::reach(terminal)?;
     run.chat = chat.hello.str("chat").unwrap_or_default().chars().take(64).collect();
@@ -542,12 +548,41 @@ fn create(task: &Task, folder: &str, branch: &str, mode: Option<&str>) -> Result
     Err("Nine workspaces of this task's runs of this minute still stand: delete some first.".into())
 }
 
-/// The workspace a Terminal is in, by its id: what the run made.
-fn workspace_of(terminal: u32) -> Option<String> {
+/// The workspace a Terminal is in, by its id, and its folder: what the
+/// run made.
+fn workspace_folder(terminal: u32) -> Option<(String, String)> {
     let stream = crate::cli::connect().ok()?;
     let list = J::parse(&crate::projects::run(stream, false, &["list"]).ok()?)?;
     let found = list.arr("workspaces").iter().find(|w| w.arr("terminals").iter().any(|t| t.as_num() == Some(f64::from(terminal))))?;
-    Some(found.str("id")?.chars().take(64).collect())
+    Some((found.str("id")?.chars().take(64).collect(), found.str("folder").unwrap_or_default().to_owned()))
+}
+
+/// The commit a workspace's folder stands at: none where it is no
+/// repository or has no commit yet.
+fn head_of(folder: &str) -> String {
+    if folder.is_empty() {
+        return String::new();
+    }
+    crate::projects::tools::git(Path::new(folder), &["rev-parse", "--verify", "--quiet", "HEAD"], GIT_READ).map(|head| head.trim().to_owned()).filter(|head| head.len() >= 40 && head.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or_default()
+}
+
+/// How long a reading of the run's repository may take.
+const GIT_READ: Duration = Duration::from_secs(20);
+
+/// How many files a run changed in the workspace it made, against the
+/// commit it began at: committed or not, and new files Git does not
+/// ignore. Git is read as the Core reads it, with no hook, filter or
+/// program of the repository's. None where that cannot be read.
+fn changed_files(run: &Run) -> Option<u32> {
+    if run.base.is_empty() {
+        return None;
+    }
+    let folder = workspace_folder(run.terminal).map(|(_, folder)| folder).filter(|folder| !folder.is_empty())?;
+    let folder = Path::new(&folder);
+    let tracked = crate::projects::tools::git(folder, &["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", &run.base, "--"], GIT_READ)?;
+    let new = crate::projects::tools::git(folder, &["ls-files", "--others", "--exclude-standard", "-z"], GIT_READ)?;
+    let all: std::collections::BTreeSet<&str> = tracked.split('\0').chain(new.split('\0')).filter(|name| !name.is_empty()).collect();
+    u32::try_from(all.len()).ok()
 }
 
 /// The Terminal of the conversation: where it is open, or a new one that
@@ -572,6 +607,14 @@ fn follow(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, own: bool)
     run.message = message.chars().take(64).collect();
     let _ = store::note(&task.id, run);
     let result = following(task, run, chat, message, own);
+    // What the agent said last in the turn the words began, whatever
+    // ended it: the page shows its first line, and the whole where it
+    // failed.
+    if let Some((turn, _)) = chat.turn_of(message, own)
+        && let Some(answer) = chat.answer_in(&turn)
+    {
+        run.answer = answer;
+    }
     if chat.state_of(message) == Some("waiting") {
         if chat.ask(J::obj().with("do", "drop").with("id", message)).is_ok() {
             run.waits = false;
@@ -1117,6 +1160,13 @@ impl Chat {
     /// Whether the agent said anything in the turn.
     fn said_in(&self, turn: &str) -> bool {
         self.items.iter().any(|i| i.str("turn") == Some(turn) && i.str("kind") == Some("text") && i.str("text").is_some_and(|t| !t.trim().is_empty()))
+    }
+
+    /// The agent's last words in the turn: its last text, at most
+    /// `store::ANSWER` characters of it.
+    fn answer_in(&self, turn: &str) -> Option<String> {
+        let text = self.items.iter().rev().find(|i| i.str("turn") == Some(turn) && i.str("kind") == Some("text") && i.str("text").is_some_and(|t| !t.trim().is_empty()))?.str("text")?;
+        Some(text.trim().chars().take(store::ANSWER).collect())
     }
 
     /// What went wrong in the turn, as its last note of trouble says.

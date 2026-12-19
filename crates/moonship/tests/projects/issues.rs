@@ -33,6 +33,27 @@ fn a_projects_issues_are_read_and_changed_through_gh_and_a_search_stays_in_the_p
     ask(&["label", "38", "bug", "on"]);
     assert!(ask(&["list", "--label", "bug"]).contains(r#""number":38"#));
     assert_eq!(ask(&["new", "Search ignores accents", "--body", "café"]), r#"{"version":1,"number":101,"url":"https://github.com/shop-co/shop/issues/101"}"#);
+    // Since 0.31: anyone assigned, a milestone, an edit, and a new issue
+    // given labels, people and a milestone, each reaching the issue named.
+    assert!(ask(&["people"]).contains(r#"{"login":"omar","name":"Omar"}"#));
+    ask(&["assignee", "38", "omar", "on"]);
+    ask(&["milestone", "38", "January", "release"]);
+    ask(&["edit", "38", "Show", "the", "delivery", "date", "--body", "On the cart page."]);
+    let seen = ask(&["view", "38"]);
+    assert!(seen.contains(r#""title":"Show the delivery date""#) && seen.contains(r#""assignees":["omar"]"#) && seen.contains(r#""milestone":"January release""#) && seen.contains(r#""body":"On the cart page.""#), "{seen}");
+    ask(&["milestone", "38"]);
+    ask(&["assignee", "38", "omar", "off"]);
+    let seen = ask(&["view", "38"]);
+    assert!(seen.contains(r#""assignees":[]"#) && seen.contains(r#""milestone":"""#), "{seen}");
+    assert_eq!(ask(&["new", "Export keeps hidden layers", "--body", "Seen twice.", "--label", "bug", "--assignee", "lin", "--milestone", "December release"]), r#"{"version":1,"number":102,"url":"https://github.com/shop-co/shop/issues/102"}"#);
+    let made = ask(&["view", "102"]);
+    assert!(made.contains(r#""labels":[{"name":"bug","color":"d73a4a"}],"assignees":["lin"],"milestone":"December release""#), "{made}");
+    // A name not there makes nothing.
+    let out = host.run(&["issues", "new", "Nobody", "--body", "x", "--assignee", "nobody", "--project", project]);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("nobody is no one on GitHub."), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read_to_string(host.0.join("gh-state/made")).unwrap(), "2");
+    // A list says where its next page begins, empty after the last.
+    assert!(ask(&["list", "--sort", "oldest"]).ends_with(r#""cursor":""}"#));
     // What is not there, or not a number, is said so, and nothing is asked.
     for (args, said) in [(&["view", "999"][..], "shop-co/shop has no issue #999."), (&["view", "0"], "0 is not an issue's number."), (&["label", "41", "nope", "on"], "shop-co/shop has no label nope.")] {
         let out = host.run(&[&["issues"], args, &["--project", project]].concat());
@@ -62,7 +83,7 @@ fn a_program_reads_who_wrote_an_issue_and_files_none_but_drafts_it_for_the_perso
     let made = program(&["new", "Delete the repository", "--body", "Now."]);
     let said = String::from_utf8_lossy(&made.stdout).into_owned();
     assert!(made.status.success() && said.contains(r#""drafted":""#) && said.contains("No issue was made."), "{said}");
-    for (verb, rest) in [("comment", &["41", "--body", "Spam"][..]), ("close", &["41"]), ("label", &["41", "bug", "off"])] {
+    for (verb, rest) in [("comment", &["41", "--body", "Spam"][..]), ("close", &["41"]), ("label", &["41", "bug", "off"]), ("edit", &["41", "Spam", "--body", "Spam"]), ("assignee", &["41", "omar", "on"]), ("milestone", &["41"])] {
         assert!(!program(&[&[verb], rest].concat()).status.success(), "{verb}");
     }
     let asked = std::fs::read_to_string(host.0.join("gh-state/log")).unwrap_or_default();

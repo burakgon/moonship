@@ -7,13 +7,20 @@ moonship issues: the GitHub issues of a project, through gh on its computer
 
   moonship issues list [--state open|closed|all] [--mine] [--assigned]
                        [--label NAME] [--milestone NAME] [--search WORDS]
+                       [--assignee LOGIN] [--sort newest|updated|comments|oldest]
+                       [--after CURSOR]      the next page, from a list's cursor
   moonship issues view NUMBER
-  moonship issues new TITLE --body TEXT|-
+  moonship issues new TITLE --body TEXT|- [--label NAME]... [--assignee LOGIN]...
+                       [--milestone TITLE]
+  moonship issues edit NUMBER TITLE --body TEXT|-
   moonship issues comment NUMBER --body TEXT|-
   moonship issues close NUMBER [--not-planned]
   moonship issues reopen NUMBER
   moonship issues assign|unassign NUMBER     to or from you, as gh is signed in
+  moonship issues assignee NUMBER LOGIN on|off
   moonship issues label NUMBER NAME on|off
+  moonship issues milestone NUMBER [TITLE]   none where no title is given
+  moonship issues people [WORDS]             who its issues can be assigned to
 
 Each takes --project FOLDER, a folder of the project: this one where none is
 given. With --on COMPUTER the folder is that computer's. A body of - is read
@@ -37,9 +44,14 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let mut folder: Option<String> = None;
     let mut body: Option<String> = None;
     let mut plain: Vec<String> = Vec::new();
+    let mut extras: Vec<String> = Vec::new();
     let mut words = rest.iter().copied();
     while let Some(word) = words.next() {
         match word {
+            "--label" | "--assignee" | "--milestone" if *verb == "new" => {
+                let value = words.next().ok_or_else(|| format!("{word} needs a value."))?;
+                extras.extend([word.to_owned(), value.to_owned()]);
+            }
             "--project" => {
                 let path = words.next().ok_or("--project needs a folder.")?;
                 folder = Some(if remote { path.to_owned() } else { std::env::current_dir().map_err(|e| e.to_string())?.join(path).to_string_lossy().trim_end_matches('/').to_owned() });
@@ -66,7 +78,19 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     let mut owned = vec!["issues".to_owned(), (*verb).to_owned(), folder];
     match *verb {
         "list" => owned.extend(plain),
-        "view" | "reopen" | "assign" | "unassign" | "label" => owned.extend(plain),
+        "view" | "reopen" | "assign" | "unassign" | "label" | "assignee" => owned.extend(plain),
+        "milestone" => {
+            let mut plain = plain.into_iter();
+            owned.push(plain.next().ok_or("Name the issue's number.")?);
+            owned.push(plain.collect::<Vec<_>>().join(" "));
+        }
+        "people" => owned.push(plain.join(" ")),
+        "edit" => {
+            let mut plain = plain.into_iter();
+            owned.push(plain.next().ok_or("Name the issue's number.")?);
+            owned.push(plain.collect::<Vec<_>>().join(" "));
+            owned.push(body.ok_or("An edit needs --body, the issue's words as they are to be.")?);
+        }
         "close" => owned.extend(plain.into_iter().map(|word| if word == "--not-planned" { "not-planned".to_owned() } else { word })),
         "comment" => {
             owned.extend(plain);
@@ -75,6 +99,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
         "new" => {
             owned.push(plain.join(" "));
             owned.push(body.unwrap_or_default());
+            owned.extend(extras);
         }
         verb => return Err(format!("{verb} is not something moonship issues does. Run moonship issues help.")),
     }

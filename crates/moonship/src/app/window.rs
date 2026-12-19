@@ -599,6 +599,7 @@ fn open(
         asking: Default::default(),
         foot_of: None,
         looking: Default::default(),
+        task_rows: Default::default(),
         look: None,
         updates: Default::default(),
         writing: Default::default(),
@@ -1308,6 +1309,9 @@ struct Viewer {
     /// the look under way.
     looking: super::foot::Looking,
     look: Option<super::servers::Servers>,
+    /// The scheduled tasks of the computer in front, as the list's rows of
+    /// them and the Scheduled tasks row read them (0.31).
+    pub(super) task_rows: super::task_rows::TaskRows,
     /// The Terminals that update agents on the computer in front.
     updates: super::foot::Updates,
     /// What a chat's field waits for from elsewhere (0.29).
@@ -1546,14 +1550,21 @@ impl Viewer {
             view.waker().wake_after(wait);
         }
         let here = !self.connection.remote();
+        // The tasks of the computer in front, asked as often as the
+        // servers are looked for (0.31).
+        if on && (found.is_some() || became_key) {
+            self.task_rows.tend(&self.connection, &view.waker(), became_key);
+        }
+        let told = self.task_rows.poll();
         let Some(bar) = &mut self.bar else { return };
         let awake = bar.kept_awake().then_some(here);
         let mut changed = bar.tell_foot_end(found.clone(), awake);
-        // The Scheduled tasks row's words, as often as the servers are
-        // looked for: this computer's tasks alone are read here (0.30).
-        if found.is_some() || became_key {
-            let words = if here { super::sidebar::named::tasks_words() } else { String::new() };
-            changed |= bar.named.tell(super::sidebar::named::Page::Tasks, words, false);
+        // The Scheduled tasks row's words: "1 failed" in trouble's colour
+        // where a task's last run failed, else as in 0.30.
+        if told || found.is_some() || became_key {
+            let next = if here { super::sidebar::named::tasks_words() } else { String::new() };
+            let (words, failed) = super::task_rows::words(self.task_rows.rows(), next);
+            changed |= bar.named.tell(super::sidebar::named::Page::Tasks, words, failed);
         }
         if changed {
             view.request_frame();

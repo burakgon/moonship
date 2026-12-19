@@ -4,15 +4,15 @@
 use super::github::{Github, Permit};
 // GitHub's times, read as the pull requests' host reads them.
 use super::host::seconds;
-use super::issues::{Act, BODY, COMMENTS, FIRST, Filter, Issue, Issues, Label, Listing, Note, TITLE, Viewed, pictures};
+use super::issues::{Act, BODY, COMMENTS, Extras, FIRST, Filter, Issue, Issues, Label, Listing, Note, Person, TITLE, Viewed, pictures};
 use crate::chat::js::J;
 
 const FAILED: &str = "GitHub did not answer about its issues. Check this computer's connection and try again.";
 const UNREAD: &str = "GitHub gave an answer about its issues that could not be read.";
 
-const LIST: &str = "query($q:String!,$n:Int!,$owner:String!,$name:String!){viewer{login}\
+const LIST: &str = "query($q:String!,$n:Int!,$after:String,$owner:String!,$name:String!){viewer{login}\
 repository(owner:$owner,name:$name){labels(first:100,orderBy:{field:NAME,direction:ASC}){nodes{id name color}}milestones(first:50,states:OPEN){nodes{title}}}\
-search(type:ISSUE,query:$q,first:$n){issueCount nodes{...on Issue{id number title state url createdAt updatedAt author{login}\
+search(type:ISSUE,query:$q,first:$n,after:$after){issueCount pageInfo{hasNextPage endCursor}nodes{...on Issue{id number title state url createdAt updatedAt author{login}\
 labels(first:10){nodes{id name color}}assignees(first:5){nodes{login}}comments{totalCount}milestone{title}}}}}";
 
 const VIEW: &str = "query($owner:String!,$name:String!,$n:Int!,$c:Int!){viewer{login id}\
@@ -52,6 +52,19 @@ impl GithubIssues {
 
     fn read(&self, number: u64) -> Result<J, String> {
         self.ask(VIEW, self.owner_name().with("n", number).with("c", COMMENTS))
+    }
+
+    /// GitHub's own id of someone, by login.
+    fn user(&self, login: &str) -> Result<String, String> {
+        let data = self.ask("query($l:String!){user(login:$l){id}}", J::obj().with("l", login))?;
+        data.get("user").and_then(|u| u.str("id")).map(str::to_owned).ok_or_else(|| format!("{login} is no one on GitHub."))
+    }
+
+    /// The id of an open milestone of the repository, by its title.
+    fn milestone(&self, title: &str) -> Result<String, String> {
+        let data = self.ask("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){milestones(first:100,states:OPEN){nodes{id title}}}}", self.owner_name())?;
+        let all = data.get("repository").map_or(&[][..], |r| nodes(r, "milestones"));
+        all.iter().find(|m| m.str("title") == Some(title)).and_then(|m| m.str("id")).map(str::to_owned).ok_or_else(|| format!("{} has no open milestone {title}.", self.gh.repo))
     }
 }
 
@@ -108,8 +121,22 @@ fn issue(node: &J) -> Option<Issue> {
 }
 
 impl Issues for GithubIssues {
+    fn people(&self, words: &str) -> Result<Vec<Person>, String> {
+        let query = "query($owner:String!,$name:String!,$q:String){repository(owner:$owner,name:$name){assignableUsers(first:30,query:$q){nodes{login name}}}}";
+        let words = if words.is_empty() { J::Null } else { J::from(words) };
+        let data = self.ask(query, self.owner_name().with("q", words))?;
+        let found = data.get("repository").map_or(&[][..], |r| nodes(r, "assignableUsers"));
+        Ok(found.iter().filter_map(|p| Some(Person { login: line(p.str("login")?, 40), name: line(p.str("name").unwrap_or_default(), 100) })).collect())
+    }
+
     fn list(&self, filter: &Filter) -> Result<Listing, String> {
-        let mut q = format!("repo:{} is:issue sort:updated-desc", self.gh.repo);
+        let sort = match filter.sort {
+            "newest" => "created-desc",
+            "comments" => "comments-desc",
+            "oldest" => "created-asc",
+            _ => "updated-desc",
+        };
+        let mut q = format!("repo:{} is:issue sort:{sort}", self.gh.repo);
         if filter.state != "all" {
             q.push_str(&format!(" is:{}", filter.state));
         }
@@ -125,11 +152,15 @@ impl Issues for GithubIssues {
         if let Some(milestone) = &filter.milestone {
             q.push_str(&format!(" milestone:\"{milestone}\""));
         }
+        if let Some(login) = &filter.assignee {
+            q.push_str(&format!(" assignee:{login}"));
+        }
         if !filter.words.is_empty() {
             q.push(' ');
             q.push_str(&filter.words);
         }
-        let data = self.ask(LIST, self.owner_name().with("q", q).with("n", FIRST))?;
+        let after = filter.after.as_deref().map_or(J::Null, J::from);
+        let data = self.ask(LIST, self.owner_name().with("q", q).with("n", FIRST).with("after", after))?;
         let search = data.get("search").ok_or(UNREAD)?;
         let repository = data.get("repository");
         Ok(Listing {
@@ -139,6 +170,7 @@ impl Issues for GithubIssues {
             issues: search.arr("nodes").iter().filter_map(issue).collect(),
             labels: repository.map(labels).unwrap_or_default(),
             milestones: repository.map_or(&[][..], |r| nodes(r, "milestones")).iter().filter_map(|m| m.str("title").map(|t| line(t, 200))).collect(),
+            cursor: search.get("pageInfo").filter(|p| p.flag("hasNextPage")).and_then(|p| p.str("endCursor")).filter(|c| c.len() <= 200 && c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'=' | b'+' | b'/' | b'_' | b'-'))).map(str::to_owned),
         })
     }
 
@@ -166,6 +198,19 @@ impl Issues for GithubIssues {
                     ("mutation($i:RemoveAssigneesFromAssignableInput!){removeAssigneesFromAssignable(input:$i){clientMutationId}}", input)
                 }
             }
+            Act::Assignee(login, on) => {
+                let input = J::obj().with("assignableId", id).with("assigneeIds", J::Arr(vec![J::from(self.user(login)?)]));
+                if *on {
+                    ("mutation($i:AddAssigneesToAssignableInput!){addAssigneesToAssignable(input:$i){clientMutationId}}", input)
+                } else {
+                    ("mutation($i:RemoveAssigneesFromAssignableInput!){removeAssigneesFromAssignable(input:$i){clientMutationId}}", input)
+                }
+            }
+            Act::Milestone(title) => {
+                let milestone = if title.is_empty() { J::Null } else { J::from(self.milestone(title)?) };
+                ("mutation($i:UpdateIssueInput!){updateIssue(input:$i){clientMutationId}}", J::obj().with("id", id).with("milestoneId", milestone))
+            }
+            Act::Edit(title, words) => ("mutation($i:UpdateIssueInput!){updateIssue(input:$i){clientMutationId}}", J::obj().with("id", id).with("title", title.as_str()).with("body", words.as_str())),
             Act::Label(name, on) => {
                 let all = repository.map(labels).unwrap_or_default();
                 let label = all.iter().find(|l| l.name == *name && !l.id.is_empty()).ok_or_else(|| format!("{} has no label {name}.", self.gh.repo))?;
@@ -180,10 +225,25 @@ impl Issues for GithubIssues {
         self.ask(mutation, J::obj().with("i", input)).map(|_| ())
     }
 
-    fn file(&self, title: &str, words: &str) -> Result<(u64, String), String> {
-        let data = self.ask("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id}}", self.owner_name())?;
-        let repo = data.get("repository").and_then(|r| r.str("id")).ok_or(UNREAD)?.to_owned();
-        let made = self.ask("mutation($i:CreateIssueInput!){createIssue(input:$i){issue{number url}}}", J::obj().with("i", J::obj().with("repositoryId", repo).with("title", title).with("body", words)))?;
+    fn file(&self, title: &str, words: &str, extras: &Extras) -> Result<(u64, String), String> {
+        let data = self.ask("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){id labels(first:100){nodes{id name color}}}}", self.owner_name())?;
+        let repository = data.get("repository");
+        let repo = repository.and_then(|r| r.str("id")).ok_or(UNREAD)?.to_owned();
+        let mut input = J::obj().with("repositoryId", repo).with("title", title).with("body", words);
+        // Each named thing is found first: none is made or left out unsaid.
+        if !extras.labels.is_empty() {
+            let all = repository.map(labels).unwrap_or_default();
+            let ids = extras.labels.iter().map(|name| all.iter().find(|l| l.name == *name && !l.id.is_empty()).map(|l| J::from(l.id.as_str())).ok_or_else(|| format!("{} has no label {name}.", self.gh.repo))).collect::<Result<Vec<_>, _>>()?;
+            input = input.with("labelIds", J::Arr(ids));
+        }
+        if !extras.assignees.is_empty() {
+            let ids = extras.assignees.iter().map(|login| self.user(login).map(J::from)).collect::<Result<Vec<_>, _>>()?;
+            input = input.with("assigneeIds", J::Arr(ids));
+        }
+        if let Some(title) = &extras.milestone {
+            input = input.with("milestoneId", self.milestone(title)?);
+        }
+        let made = self.ask("mutation($i:CreateIssueInput!){createIssue(input:$i){issue{number url}}}", J::obj().with("i", input))?;
         let issue = made.get("createIssue").and_then(|c| c.get("issue")).ok_or(UNREAD)?;
         let number = issue.num("number").filter(|n| *n >= 1. && *n < 9e15).ok_or(UNREAD)? as u64;
         Ok((number, issue.str("url").unwrap_or_default().to_owned()))

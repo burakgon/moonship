@@ -538,7 +538,18 @@ pub struct Run {
     pub waits: bool,
     /// Its message in its chat, by the chat's id of it.
     pub message: String,
+    /// The agent's last answer in the run's turn, at most `ANSWER`
+    /// characters of it (0.31).
+    pub answer: String,
+    /// How many files the run changed in a workspace of its own, where
+    /// that was counted (0.31).
+    pub files: Option<u32>,
+    /// The commit its workspace began at, while it runs: never kept.
+    pub base: String,
 }
+
+/// The most of an agent's answer a run keeps.
+pub const ANSWER: usize = 4000;
 
 impl Run {
     pub fn new(slot: i64, how: &str, began: i64) -> Run {
@@ -561,11 +572,14 @@ impl Run {
             met: String::new(),
             waits: false,
             message: String::new(),
+            answer: String::new(),
+            files: None,
+            base: String::new(),
         }
     }
 
     pub fn json(&self) -> J {
-        J::obj()
+        let run = J::obj()
             .with("run", self.id.as_str())
             .with("slot", self.slot as f64)
             .with("how", self.how.as_str())
@@ -583,7 +597,13 @@ impl Run {
             .with("session", self.session.as_str())
             .with("met", self.met.as_str())
             .with("waits", self.waits)
-            .with("message", self.message.as_str())
+            .with("message", self.message.as_str());
+        // Since 0.31, at the end: an older reader passes them by.
+        let run = if self.answer.is_empty() { run } else { run.with("answer", self.answer.as_str()) };
+        match self.files {
+            Some(files) => run.with("files", u64::from(files)),
+            None => run,
+        }
     }
 
     pub fn read(j: &J) -> Option<Run> {
@@ -608,6 +628,9 @@ impl Run {
             met: j.str("met").unwrap_or_default().chars().take(200).collect(),
             waits: j.flag("waits"),
             message: j.str("message").filter(|m| m.len() <= 64 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).unwrap_or_default().to_owned(),
+            answer: j.str("answer").unwrap_or_default().chars().take(ANSWER).collect(),
+            files: j.num("files").filter(|n| (0.0..=f64::from(u32::MAX)).contains(n)).map(|n| n as u32),
+            base: String::new(),
         })
     }
 }
