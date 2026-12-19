@@ -96,25 +96,29 @@ Every agent has a row in the list, under its project and the computer it is on: 
 
 Agents tell Moonship what they do themselves. It is never guessed from what a screen shows.
 
+Mark a row Done when you have finished with it, snooze it until later or archive a workspace: each comes back by itself when its agent asks you something. The bell at the list’s foot keeps every notification of the computer, the same in every window. You choose what rings for each kind, a sound of your own, a banner or the Dock’s number, and the hours when nothing does.
+
 ## Review it and ship it
 
-**Changes** stands beside the terminal with the files, the commits and one button for what comes next: commit, push, open the pull request, view it, delete the workspace.
+**Changes** stands beside the terminal with the files, the commits and one button for what comes next: commit, pull, push, update from main, open the pull request, view it, delete the workspace.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/changes-dark.png">
   <img src="docs/images/changes-light.png" alt="A diff in the middle with a note on one line, and the changed files at the right.">
 </picture>
 
-Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. When the work is merged, Delete removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
+Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. Settle a conflict one file at a time or hand it to the agent. A discard goes to Git’s stash first, with Undo, and a push that replaces the remote branch never goes over what someone else pushed. When the work is merged, Delete removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
+
+The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed in your agent’s field, for you to send.
 
 ## Find anything
 
-**⌘P** searches workspaces, tabs, files, commands and development servers, on every connected computer, in one field. On Linux it is **Ctrl+Shift+O**.
+**⌘P** searches workspaces, tabs, files, commands, settings, development servers and what was said in your conversations, on every connected computer, in one field. On Linux it is **Ctrl+Shift+O**. **Find in Project** finds words in every file of the project, and every key can be yours.
 
 ## Work from anywhere
 
 - **On your other computers.** Add a computer with its SSH address. If Moonship is not on it yet, one press puts it there. Its workspaces stand in the same list, and everything on this page works there. If the connection breaks, the programs go on and their last screen stays in view. [How to connect computers](docs/bridges.md).
-- **On your phone.** Scan a code in **Computers** and the same list is on your iPhone, iPad or Android device. Answer an agent on the train, read the diff, push, and start the next task. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
+- **On your phone.** Scan a code in **Computers** and the same list is on your iPhone, iPad or Android device. Answer an agent on the train, read the diff, push, and start the next task. On a wide or folding phone the list and the work stand side by side. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
 
 ## Nothing dies
 
@@ -149,7 +153,7 @@ moonship browser open http://localhost:3000
 
 ## A browser beside the terminal
 
-Chromium is part of Moonship. ⌘-click a link, or open a development server of any connected computer. Point at an element or mark up a screenshot, and your agent gets it. [More about the browser](docs/browser.md).
+Chromium is part of Moonship. ⌘-click a link, or open a development server of any connected computer. Point at an element or mark up a screenshot, and your agent gets it. On a Mac, browser profiles keep sign-ins apart, a private page keeps nothing, and Import Cookies… brings your sign-ins from Chrome, Safari, Firefox and others, for the sites you tick. [More about the browser](docs/browser.md).
 
 ## Fast and small
 
@@ -186,7 +190,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 - **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off.
 - **Updates you can read first.** **Check for Updates…** shows what is new before you install it. Your terminals keep running through it. Only a version signed by BGN Research is installed.
-- **Your look.** Light, dark and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it.
+- **Your look.** Light, dark, slate and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it, and Settings finds any setting by the words you would use for it.
 - **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. Chromium takes most of the space: about 300 MiB on disk.
 
 ## Build it yourself
