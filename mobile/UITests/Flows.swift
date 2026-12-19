@@ -6013,7 +6013,7 @@ final class Flows: XCTestCase {
         let named = NSPredicate(format: "label == %@ OR label ENDSWITH %@", name, " " + name)
         let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
             .containing(named).firstMatch
-        let listShown = { app.buttons["new-workspace"].firstMatch.exists && app.buttons["new-workspace"].firstMatch.isHittable }
+        let listShown = { self.app.buttons["new-workspace"].firstMatch.exists && self.app.buttons["new-workspace"].firstMatch.isHittable }
         if !tab.exists || !tab.isHittable, !listShown() { showList() }
         if !tab.exists || !tab.isHittable, listShown() {
             // From the list: its row, else the workspace it was opened in.
