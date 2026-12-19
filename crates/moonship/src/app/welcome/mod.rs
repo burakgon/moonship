@@ -1208,7 +1208,12 @@ impl Welcome {
         let gap = px(14.);
         let side = at.width < px(420.);
         let card_w = if side { at.width } else { (at.width - gap) / 2 };
-        let card_h = px(248.);
+        const CHAT: &str = "The conversation as messages: answers, steps and changes drawn, pictures in and out.";
+        const TERMINAL: &str = "The agent's own screen, exactly as its makers ship it. Every agent has one.";
+        // As high as the longer of the two says in its lines, up to three.
+        let room = card_w - px(28.);
+        let lines = [CHAT, TERMINAL].iter().map(|words| wrap(words, Style::Note, room, scale, 3).len()).max().unwrap_or(2).max(2);
+        let card_h = px(214.) + lines as i32 * px(17.);
         let mut end = at.y;
         for (n, chat) in [true, false].into_iter().enumerate() {
             let r = if side { Rect { x: at.x, y: at.y + n as i32 * (card_h + gap), width: card_w, height: card_h } } else { Rect { x: at.x + n as i32 * (card_w + gap), y: at.y, width: card_w, height: card_h } };
@@ -1230,11 +1235,7 @@ impl Welcome {
                 preview(p, picture, chat, theme);
             }
             let title_words = if chat { "Chat" } else { "Terminal" };
-            let words = if chat {
-                "The conversation as messages: answers, steps and changes drawn, pictures in and out."
-            } else {
-                "The agent's own screen, exactly as its makers ship it. Every agent has one."
-            };
+            let words = if chat { CHAT } else { TERMINAL };
             pen.text(Rect { x: picture.x + px(2.), y: picture.y + picture.height + px(12.), width: picture.width - px(28.), height: px(18.) }, title_words, Style::Name, Align::Start, |t| t.chrome.label);
             if chosen {
                 let tick = Rect { x: r.x + r.width - px(12. + 20.), y: picture.y + picture.height + px(11.), width: px(20.), height: px(20.) };
@@ -1243,7 +1244,7 @@ impl Welcome {
                     p.sized(tick, Icon::Check, 11., [0xff, 0xff, 0xff]);
                 }
             }
-            pen.lines(Rect { x: picture.x + px(2.), y: picture.y + picture.height + px(34.), width: picture.width - px(4.), height: 0 }, words, Style::Note, |t| t.chrome.secondary, 2);
+            pen.lines(Rect { x: picture.x + px(2.), y: picture.y + picture.height + px(34.), width: picture.width - px(4.), height: 0 }, words, Style::Note, |t| t.chrome.secondary, 3);
             pen.layout.words.push((part.clone(), format!("{title_words}{}", if chosen { " chosen" } else { "" })));
             pen.layout.parts.push((part, r));
             end = r.y + r.height;
