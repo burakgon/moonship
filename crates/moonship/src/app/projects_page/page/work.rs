@@ -348,7 +348,16 @@ impl ProjectsPage {
                 form.words("This repository’s hooks and Git settings may run programs when Moonship commits or pushes. You allowed them.", Ink::Secondary, Style::Message, 3);
                 let y = form.y;
                 let stop = form.button(Spot::Act(Act::StopAllowing), "Ask again before running them", Look::Plain, form.x, y);
-                let what = form.button(Spot::Act(Act::WhatRuns), if self.what_runs { "Hide what runs" } else { "What runs…" }, Look::Quiet, stop.x + stop.width + form.px(8.), y);
+                // Beside it where it fits, else under it.
+                let words = if self.what_runs { "Hide what runs" } else { "What runs…" };
+                let beside = stop.x + stop.width + form.px(8.);
+                let (x, y) = if beside + wide(Style::Entry, words, form.scale) + form.px(24. + 24.) <= form.x + form.w {
+                    (beside, y)
+                } else {
+                    form.y += form.px(CONTROL + 6.);
+                    (form.x, form.y)
+                };
+                let what = form.button(Spot::Act(Act::WhatRuns), words, Look::Quiet, x, y);
                 if self.on_way.contains("stop-allowing") {
                     form.push(Part::Spinner, Rect { x: what.x + what.width + form.px(8.), width: form.px(16.), ..what });
                 }
