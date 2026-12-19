@@ -1,8 +1,9 @@
 //! What an agent's own program shows for its commands, in its chat (0.29,
 //! part `parity`): panels over the field for its status, what fills its
 //! context, its MCP servers, memory files, sub-agents, rules, to-dos and a
-//! review; its keys (Shift-Tab for its modes, ⌥T for thinking, ⌃B to put a
-//! command in the background, ⌃T for the to-dos); and a line that begins
+//! review; its keys (⌥T for thinking, ⌃B to put a command in the
+//! background, ⌃T for the to-dos; Shift-Tab is the field's, `next_access`,
+//! which never lands on Full Access); and a line that begins
 //! with `!`, run in the workspace. Each panel opens from the `/` list, from
 //! the tab's menu and from the View menu (FOR-NEIGHBOURS.md of `parity`).
 
@@ -164,9 +165,8 @@ pub fn look(at: &str) -> J {
     J::obj().with("do", "look").with("at", at)
 }
 
-/// Mode keys of the chats of every agent, before the field has them:
-/// Shift-Tab steps through the agent's modes as its program does, ⌥T turns
-/// thinking on or off, ⌃B puts what runs in the background, ⌃T shows the
+/// Mode keys of the chats of every agent, before the field has them: ⌥T
+/// turns thinking on or off, ⌃B puts what runs in the background, ⌃T shows the
 /// to-dos, and Esc with nothing written stops a line run with `!`.
 pub fn key(talk: &mut Talk, key: &Key) -> bool {
     if key.composing || key.repeat {
@@ -175,8 +175,6 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
     let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
     let can = |talk: &Talk, what: &str| talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what));
     match (key.code, held) {
-        // Shift-Tab, as `\u{19}` comes with it on a Mac.
-        (0x30, modifiers::SHIFT) if talk.composer.menu.is_none() => step_mode(talk),
         (_, modifiers::OPTION) if key.base.eq_ignore_ascii_case("t") && thinking_key(key) => {
             let Some(thinking) = option(talk, "thinking") else { return false };
             let on = thinking.str("value") == Some("off");
@@ -232,29 +230,6 @@ fn option<'t>(talk: &'t Talk, id: &str) -> Option<&'t J> {
 /// Whether a line the person ran with `!` runs now.
 fn shell_runs(talk: &Talk) -> bool {
     talk.conv.items.iter().rev().take(40).any(|i| i.kind == "step" && i.str("by") == "you" && i.str("state") == "doing")
-}
-
-/// The agent's next mode, in the order its own program steps through
-/// them: Claude Code's default, edits, plan, auto, full; Codex's default
-/// and plan; another's as it lists them.
-fn step_mode(talk: &mut Talk) -> bool {
-    let Some(mode) = option(talk, "mode") else { return false };
-    if mode.flag("locked") {
-        return false;
-    }
-    let ids: Vec<&str> = mode.arr("choices").iter().filter_map(|c| c.str("id")).filter(|id| *id != "dontAsk").collect();
-    if ids.len() < 2 {
-        return false;
-    }
-    const ORDER: [&str; 5] = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"];
-    let mut order: Vec<&str> = ORDER.iter().copied().filter(|id| ids.contains(id)).collect();
-    order.extend(ids.iter().copied().filter(|id| !ORDER.contains(id)));
-    let now = mode.str("value").unwrap_or_default();
-    let next = order.iter().position(|id| *id == now).map_or(0, |at| (at + 1) % order.len());
-    let Some(next) = order.get(next).map(|id| (*id).to_owned()) else { return false };
-    // The control below the field shows the mode it is in now.
-    talk.choose("mode", &next);
-    true
 }
 
 /// A line that begins with `!`: run in the workspace where the chat's
