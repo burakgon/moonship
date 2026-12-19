@@ -19,7 +19,7 @@ pub use publish::{Push, push, push_preview, replace};
 mod switch;
 pub(crate) use switch::{branches, switch};
 mod sync;
-pub(crate) use sync::{SLOW, Way, bring, bring_preview, fetch};
+pub(crate) use sync::{SLOW, UNREACHABLE, Way, bring, bring_preview, fetch};
 #[cfg(test)]
 pub(super) mod tests;
 #[cfg(test)]
@@ -140,6 +140,10 @@ fn command(root: &str) -> Command {
         "maintenance.auto=false",
         "-c",
         "gc.auto=0",
+        // A submodule has settings of its own, which no gate reads: no
+        // step goes into one, whatever the person set.
+        "-c",
+        "submodule.recurse=false",
     ]);
     for (key, _) in std::env::vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
@@ -198,6 +202,25 @@ fn oid(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// Whether a setting of the repository's own names a program that Git runs
+/// by itself in a step of the panel: an SSH or proxy command, a password
+/// prompt, a credential helper, a hook, a filter, a merge driver, a signing
+/// program, an HTTP setting, or a program of a remote's other end. The
+/// others cannot run in these steps: every diff is made without textconv
+/// and external diff, Git's editors and pagers are off, an alias never
+/// stands for one of Git's own commands, `ext::` is no protocol they may
+/// use, and no step goes into a submodule.
+fn names_a_program(key: &str, value: &str) -> bool {
+    let under = |section: &str, names: &[&str]| key.starts_with(section) && names.iter().any(|name| key.ends_with(name));
+    matches!(key, "core.sshcommand" | "core.gitproxy" | "core.askpass" | "core.alternaterefscommand")
+        || key == "core.fsmonitor"
+            && !matches!(value.to_ascii_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0")
+        || ["credential.", "hook.", "filter.", "http."].iter().any(|section| key.starts_with(section))
+        || under("merge.", &[".driver"])
+        || under("gpg.", &[".program", ".defaultkeycommand"])
+        || under("remote.", &[".receivepack", ".uploadpack", ".vcs"])
+}
+
 struct Config(Vec<(String, String)>);
 
 impl Config {
@@ -207,27 +230,9 @@ impl Config {
         while let Some(scope) = fields.next() {
             let entry = fields.next().ok_or(READ)?;
             let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
-            if matches!(scope, "local" | "worktree")
-                && (matches!(
-                    key,
-                    "core.sshcommand"
-                        | "core.gitproxy"
-                        | "core.askpass"
-                        | "core.alternaterefscommand"
-                ) || key == "core.fsmonitor"
-                    && !matches!(
-                        value.to_ascii_lowercase().as_str(),
-                        "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0"
-                    )
-                    || key.starts_with("credential.")
-                    || key.starts_with("hook.")
-                    || key.starts_with("filter.")
-                    || key.starts_with("http.")
-                    || key.starts_with("gpg.")
-                        && (key.ends_with(".program") || key.ends_with(".defaultkeycommand"))
-                    || key.starts_with("remote.")
-                        && (key.ends_with(".receivepack") || key.ends_with(".vcs")))
-            {
+            // What an included file holds is listed with the scope of the
+            // file that includes it, and judged as that file is.
+            if matches!(scope, "local" | "worktree") && names_a_program(key, value) {
                 return Err(UNTRUSTED);
             }
             values.push((key.to_owned(), value.to_owned()));
@@ -581,15 +586,24 @@ fn told(cmd: &mut Command, input: Option<&[u8]>, timeout: Duration) -> (Result<(
                 Err(_) => *pipe = None,
             }
         }
-        if out.is_none() && err.is_none() {
-            match child.try_wait() {
-                Ok(Some(status)) => break if status.success() { Ok(()) } else { Err(READ) },
-                Ok(None) => {}
-                Err(_) => break Err(READ),
-            }
+        if moved {
+            continue;
         }
-        if !moved {
-            std::thread::sleep(Duration::from_millis(3));
+        if out.is_none() && err.is_none() && stdin.is_none() {
+            // All it said is read: what is left is its end.
+            break match super::ended(&mut child, deadline) {
+                Ok(Some(status)) if status.success() => Ok(()),
+                Ok(Some(_)) | Err(_) => Err(READ),
+                Ok(None) => Err(super::BUSY),
+            };
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        // Nothing moves now: wait on the pipes themselves until one does,
+        // or the time is up.
+        let wanted = [(out.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (err.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLIN), (stdin.as_ref().map(AsRawFd::as_raw_fd), crate::sys::POLLOUT)];
+        let mut pipes: Vec<crate::sys::PollFd> = wanted.into_iter().filter_map(|(fd, events)| Some(crate::sys::PollFd { fd: fd?, events, revents: 0 })).collect();
+        if crate::sys::poll(&mut pipes, left).is_err() {
+            break Err(READ);
         }
     };
     if result.is_err() && matches!(child.try_wait(), Ok(None)) {

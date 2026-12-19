@@ -489,6 +489,40 @@ pub fn set_cloexec(fd: RawFd, on: bool) -> io::Result<()> {
     check(unsafe { fcntl(fd, F_SETFD, flags) }).map(drop)
 }
 
+/// `struct pollfd`, the same on macOS and Linux.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PollFd {
+    pub fd: c_int,
+    pub events: i16,
+    pub revents: i16,
+}
+
+pub const POLLIN: i16 = 0x1;
+pub const POLLOUT: i16 = 0x4;
+
+/// Waits until one of `fds` can be read or written, or its other end is
+/// closed, for at most `timeout`; an interrupted wait finds none.
+pub fn poll(fds: &mut [PollFd], timeout: Duration) -> io::Result<usize> {
+    #[cfg(target_os = "macos")]
+    type Count = c_uint;
+    #[cfg(target_os = "linux")]
+    type Count = c_ulong;
+    unsafe extern "C" {
+        #[link_name = "poll"]
+        fn poll_fds(fds: *mut PollFd, count: Count, timeout: c_int) -> c_int;
+    }
+    // Rounded up, so that a wait never ends just before its time.
+    let ms = timeout.as_nanos().div_ceil(1_000_000).min(c_int::MAX as u128) as c_int;
+    let count = Count::try_from(fds.len()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: the kernel writes at most `count` entries, all within `fds`.
+    match check(unsafe { poll_fds(fds.as_mut_ptr(), count, ms) }) {
+        Ok(n) => Ok(n as usize),
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(0),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn set_nonblocking(fd: RawFd) -> io::Result<()> {
     // SAFETY: as in `set_cloexec`.
     let flags = check(unsafe { fcntl(fd, F_GETFL) })?;
