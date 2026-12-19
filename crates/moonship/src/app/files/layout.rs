@@ -177,17 +177,6 @@ impl Canvas<'_> {
         self.p.text(r, title, style, Align::Center, ink);
         self.hit(a, r)
     }
-    /// A button with the key that presses it, at its end.
-    pub(super) fn button_key(&mut self, a: Action, r: Rect, title: &str, key: &str) {
-        let over = self.hover == Some(a);
-        let ch = &self.theme.chrome;
-        self.p.fill(r, 8., tint(ch.label, if over { 0x20 } else { 0x12 }));
-        let wide = (Style::Message.wide(key) * self.p.scale).ceil() as i32;
-        let pad = self.px(12.);
-        self.p.text(rect(r.x + pad, r.y, r.width - wide - pad * 2 - self.px(6.), r.height), title, Style::Message, Align::Start, ch.label);
-        self.p.text(rect(right(r) - pad - wide, r.y, wide, r.height), key, Style::Message, Align::End, ch.tertiary);
-        self.hit(a, r)
-    }
     /// Choices of which one is chosen, side by side up to `end`: where
     /// they begin.
     pub(super) fn segments(&mut self, end: i32, y: i32, height: i32, items: &[(Action, &str, bool)]) -> i32 {
@@ -368,17 +357,30 @@ impl Files {
             let modes = [(Source, "Source", self.table.is_none()), (TableView, "Table", self.table.is_some())];
             end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
         }
-        // The notes that wait, on lines of files and on the diff, as the
-        // Changes panel has them.
-        let waiting = self.notes_waiting();
-        if waiting > 0 && self.outside.is_none() && head.width >= p(420.) {
-            let words = if waiting == 1 { "Send 1 note…".to_owned() } else { format!("Send {waiting} notes…") };
-            let width = (Style::Branch.wide(&words) * b.scale).ceil() as i32 + p(20.);
-            let send = rect(end - width, middle(p(24.)), width, p(24.));
-            c.p.fill(send, 7., tint(ch.label, if self.hover == Some(SendNotes) { 0x20 } else { 0x12 }));
-            c.p.text(send, &words, Style::Branch, Align::Center, ch.label);
-            c.hit(SendNotes, send);
-            end = send.x - p(10.);
+        // The notes of the project, on lines of files and of its diffs:
+        // their list, and Send to the agent of the workspace (0.31).
+        if self.outside.is_none() {
+            use crate::app::line_notes::head;
+            let room = (end - head.x - p(260.)).max(0);
+            let (parts, start) = head::lay_out(&self.notes_head, end, middle(p(26.)), room, b.scale);
+            let hover = match self.hover {
+                Some(NotesList) => Some(head::Part::List),
+                Some(NotesSend) => Some(head::Part::Send),
+                Some(NotesMore) => Some(head::Part::More),
+                _ => None,
+            };
+            head::draw(&mut c.p, &parts, hover, c.theme);
+            for (part, r, _) in &parts {
+                c.hit(match part {
+                    head::Part::List => NotesList,
+                    head::Part::Send => NotesSend,
+                    head::Part::More => NotesMore,
+                }, *r);
+            }
+            if !parts.is_empty() {
+                end = start - p(10.);
+            }
+            *self.notes_parts.borrow_mut() = parts;
         }
         // A note just deleted, a press away from coming back.
         if self.note_undo() && head.width >= p(420.) {
@@ -741,6 +743,7 @@ impl Files {
             }
             // Written over rendered Markdown or a table as over the source.
             self.describe_writing(b, &mut out);
+            crate::app::line_notes::head::describe(&self.notes_parts.borrow(), &mut out);
         }
         for (a, r) in scene.hits {
             let key = format!("{a:?}").to_ascii_lowercase();

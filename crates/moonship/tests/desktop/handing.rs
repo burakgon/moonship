@@ -53,15 +53,12 @@ fn note(app: &mut App, text: &str) {
     see(app, "change-note 0 ");
 }
 
-/// The review no longer shows notes an agent was given, and brings them
-/// back when asked.
+/// A note an agent was given stays on its lines, sent, until it is
+/// resolved (0.31): the review still shows it.
 #[track_caller]
-fn gave_its_notes(app: &mut App) {
+fn kept_its_notes(app: &mut App) {
     app.ask("review-changes");
     see(app, "change-line 2 ");
-    assert!(!app.scene().contains("change-note 0 "), "{}", app.scene());
-    app.click("change more");
-    app.choose("Bring Back the Note");
     see(app, "change-note 0 ");
 }
 
@@ -113,7 +110,7 @@ fn notes_of_a_review_go_to_the_one_agent_of_the_workspace_and_wait_there_for_ret
     app.ask("commit  Thanks.");
     until(|| given(&host, &codex).ends_with("Thanks."));
     assert!(host.ok(&["read", "1"]).trim().is_empty());
-    gave_its_notes(&mut app);
+    kept_its_notes(&mut app);
 }
 
 #[test]
@@ -141,7 +138,7 @@ fn of_several_agents_in_a_workspace_the_one_chosen_gets_the_words_and_the_others
 }
 
 #[test]
-fn notes_that_were_not_sent_are_there_for_the_next_window_until_an_agent_has_them() {
+fn notes_that_were_not_sent_are_there_for_the_next_window_and_stay_once_sent() {
     let host = Client::new();
     project(&host);
     let codex = agent(&host, "Codex", "idle");
@@ -165,10 +162,12 @@ fn notes_that_were_not_sent_are_there_for_the_next_window_until_an_agent_has_the
     app.click("change ask");
     takes(&mut app, &host, &codex, &["notes.txt", "Why twice?", "And this"]);
     drop(app);
+    // Sent, they are still on their lines for the next window, until
+    // they are resolved; none waits to be sent.
     let mut app = window(&host, "quiet");
     app.ask("review-changes");
-    see(&mut app, "change-line 2 ");
-    assert!(!app.scene().contains("change-note "), "{}", app.scene());
+    see(&mut app, "change-note 1 ");
+    assert!(!app.scene().contains("change ask "), "{}", app.scene());
 }
 
 #[test]
@@ -184,7 +183,7 @@ fn where_no_agent_works_a_new_one_starts_in_the_folder_with_the_words_in_its_pro
     uncovered(&mut app, "2");
     assert_eq!(host.ok(&["projects", "list"]).matches(r#""terminals":[1,2]"#).count(), 1);
     assert!(host.ok(&["read", "1"]).trim().is_empty());
-    gave_its_notes(&mut app);
+    kept_its_notes(&mut app);
 }
 
 #[test]
@@ -302,7 +301,8 @@ fn file_note(app: &mut App, line: usize, text: &str) {
     see(app, &format!("\nfile-note {line}-{line} "));
 }
 
-/// The notes on lines of the file in front, by their lines and words.
+/// The notes on lines of the file in front, by their lines, their state
+/// (open, sent, resolved, folded) and their words.
 fn file_notes(app: &mut App) -> Vec<String> {
     let scene = app.scene();
     let notes = scene.lines().filter_map(|line| line.strip_prefix("file-note ")).filter(|line| !line.starts_with("writing"));
@@ -334,7 +334,7 @@ fn pasted(host: &Client, id: &str, pastes: usize) -> String {
 }
 
 #[test]
-fn notes_on_lines_of_a_file_reach_the_agent_and_undo_brings_back_every_note_they_took_for_six_seconds() {
+fn notes_on_lines_reach_the_agent_stay_sent_on_their_lines_and_undo_makes_them_wait_again() {
     let host = Client::new();
     project(&host);
     let codex = agent(&host, "Codex", "idle");
@@ -346,25 +346,25 @@ fn notes_on_lines_of_a_file_reach_the_agent_and_undo_brings_back_every_note_they
     file_note(&mut app, 2, "Why second?");
     file_note(&mut app, 3, "And third");
     see(&mut app, "file-notes-waiting 3\n");
-    app.click("file sendnotes");
+    // The head names the agent; its one press sends.
+    see(&mut app, "\nnotes-head send ");
+    assert!(app.scene().contains(" Send 3 notes to Codex\n") && app.scene().contains(" Notes (3)\n"), "{}", app.scene());
+    app.click("file notessend");
     // One paste with every note, and no Return.
     takes(&mut app, &host, &codex, &["Why this line?", "notes.txt#2", "> Second", "Why second?", "notes.txt#3", "> Third", "And third"]);
     assert!(!given(&host, &codex).contains('\r'), "{:?}", given(&host, &codex));
     uncovered(&mut app, &codex);
     until(|| sent_card(&mut app).is_some());
     assert_eq!(sent_card(&mut app).as_deref(), Some("3 notes added to the message"));
-    // Undo, within its time: each note is back as it was, the diff's too.
+    // Undo, within its time: each note waits to be sent again.
     app.click("button notes-sent-undo");
     assert_eq!(sent_card(&mut app), None);
     app.click("file-tab notes.txt");
     see(&mut app, "file-note 3-3 ");
-    assert_eq!(file_notes(&mut app), ["2-2 Why second?", "3-3 And third"]);
-    app.ask("review-changes");
-    see(&mut app, "change-note 0 ");
-    // Sent again and left: once its time is up, nothing brings them back.
-    app.click("file-tab notes.txt");
+    assert_eq!(file_notes(&mut app), ["2-2 open Why second?", "3-3 open And third"]);
     see(&mut app, "file-notes-waiting 3\n");
-    app.click("file sendnotes");
+    // Sent again and left: they stay on their lines, sent, and none waits.
+    app.click("file notessend");
     assert_eq!(pasted(&host, &codex, 2).matches("Why second?").count(), 2);
     until(|| sent_card(&mut app).is_some());
     let shown = std::time::Instant::now();
@@ -375,23 +375,26 @@ fn notes_on_lines_of_a_file_reach_the_agent_and_undo_brings_back_every_note_they
     }
     assert!(shown.elapsed() >= std::time::Duration::from_secs(5), "{:?}", shown.elapsed());
     app.click("file-tab notes.txt");
-    see(&mut app, "file-line 3 ");
-    assert_eq!(file_notes(&mut app), Vec::<String>::new());
-    // Nor are they on the disk for the next window.
+    see(&mut app, "file-note 3-3 ");
+    assert_eq!(file_notes(&mut app), ["2-2 sent Why second?", "3-3 sent And third"]);
+    assert!(!app.scene().contains("file-notes-waiting") && !app.scene().contains("notes-head send"), "{}", app.scene());
+    // Resolved, one folds to a line and leaves the count.
+    app.click("file resolvenote(2)");
+    see(&mut app, " Notes (2)\n");
+    assert_eq!(file_notes(&mut app), ["2-2 sent Why second?", "3-3 resolved folded And third"]);
+    // As they are for the next window.
     drop(app);
     let mut app = window(&host, "quiet");
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
-    see(&mut app, "file-line 3 ");
-    assert_eq!(file_notes(&mut app), Vec::<String>::new());
-    assert!(!app.scene().contains("file-notes-waiting"), "{}", app.scene());
+    see(&mut app, "file-note 3-3 ");
+    assert_eq!(file_notes(&mut app), ["2-2 sent Why second?", "3-3 resolved folded And third"]);
     app.ask("review-changes");
-    see(&mut app, "change-line 2 ");
-    assert!(!app.scene().contains("change-note "), "{}", app.scene());
+    see(&mut app, "change-note 0 ");
 }
 
 #[test]
-fn notes_of_the_diff_alone_sent_from_a_file_say_no_notes_of_files_were_sent() {
+fn a_note_on_the_diff_goes_from_a_file_with_those_of_the_files_and_only_what_waits_goes() {
     let host = Client::new();
     project(&host);
     let codex = agent(&host, "Codex", "idle");
@@ -402,28 +405,19 @@ fn notes_of_the_diff_alone_sent_from_a_file_say_no_notes_of_files_were_sent() {
     for (line, words) in [(1, "One"), (2, "Two"), (3, "Three")] {
         file_note(&mut app, line, words);
     }
-    app.click("file sendnotes");
+    app.click("file notessend");
     takes(&mut app, &host, &codex, &["One", "Two", "Three"]);
     until(|| sent_card(&mut app).as_deref() == Some("3 notes added to the message"));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
-    while sent_card(&mut app).is_some() {
-        assert!(std::time::Instant::now() < deadline, "the card stays: {}", app.scene());
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-    // Later, a note on the diff alone, sent from the file.
+    // Later, a note on the diff, sent from the file: it goes alone, as the
+    // others were sent already, and the card says so.
     note(&mut app, "Only the diff");
     app.click("file-tab notes.txt");
     see(&mut app, "file-notes-waiting 1\n");
-    app.click("file sendnotes");
-    assert!(pasted(&host, &codex, 2).contains("Only the diff"));
-    // No card: no note on a file went, and none is there to bring back.
-    for _ in 0..10 {
-        assert_eq!(sent_card(&mut app), None, "{}", app.scene());
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    app.click("file-tab notes.txt");
-    see(&mut app, "file-line 3 ");
-    assert_eq!(file_notes(&mut app), Vec::<String>::new());
+    app.click("file notessend");
+    let given = pasted(&host, &codex, 2);
+    let second = given.rsplit("\x1b[200~").next().unwrap_or_default();
+    assert!(second.contains("Only the diff") && !second.contains("Two"), "{second:?}");
+    until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
 }
 
 #[test]
@@ -451,9 +445,11 @@ fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_f
     app.click("file-split right");
     see(&mut app, "\nfile-split merge ");
     file_note(&mut app, 2, "Why second?");
-    app.click("file sendnotes");
-    assert_eq!(app.menu(), ["New Codex"]);
-    app.choose("New Codex");
+    // No agent runs here: Send offers where the notes may go.
+    see(&mut app, " Send 1 note to…\n");
+    app.click("file notessend");
+    assert_eq!(app.menu(), ["New Chat with Codex", "Copy Notes as Text"]);
+    app.choose("New Chat with Codex");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let waits = |app: &mut App, done: &dyn Fn(&str) -> bool| loop {
         let scene = app.scene();
@@ -495,8 +491,9 @@ fn notes_on_a_file_go_to_an_agent_in_its_own_program_that_tells_no_status() {
     see(&mut app, "file-line 2 ");
     file_note(&mut app, 2, "Why second?");
     // It is the workspace's one agent: the words go to it, in its prompt,
-    // and the note leaves its card only then.
-    app.click("file sendnotes");
+    // and the note is marked sent only then.
+    see(&mut app, " Send 1 note to Codex\n");
+    app.click("file notessend");
     let given = pasted(&host, &codex, 1);
     assert!(given.contains("notes.txt#2") && given.contains("Why second?") && !given.contains('\r'), "{given:?}");
     until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
@@ -520,9 +517,9 @@ fn notes_on_a_file_are_offered_to_an_agent_of_another_workspace_in_its_folder_an
     app.click("explorer-file notes.txt");
     see(&mut app, "file-line 2 ");
     file_note(&mut app, 2, "Why second?");
-    app.click("file sendnotes");
-    assert_eq!(app.menu(), ["Typed Codex", "New Codex"]);
-    app.choose("Typed Codex");
+    app.click("file notesmore");
+    assert_eq!(app.menu(), ["Codex · Typed Codex", "New Terminal with Codex", "Copy Notes as Text"]);
+    app.choose("Codex · Typed Codex");
     takes(&mut app, &host, "2", &["notes.txt#2", "Why second?"]);
     until(|| sent_card(&mut app).as_deref() == Some("1 note added to the message"));
 }

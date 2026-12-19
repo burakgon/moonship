@@ -141,6 +141,13 @@ pub(super) enum Offer {
     ProjectStart(usize, String, String),
     /// A link in a Terminal, opened as a ⌘-click opens it.
     Link(u32, String),
+    /// A note of a project's store, gone to, resolved or taken back; the
+    /// list of notes again with the resolved ones; and where the notes
+    /// that wait go (0.31, `window/notes_menu.rs`).
+    NoteGo(std::path::PathBuf, u64),
+    NoteResolve(std::path::PathBuf, u64, bool),
+    NotesResolved(std::path::PathBuf, Rect),
+    NotesTo(super::handing::NotesTo),
 }
 
 /// What a chat's menu does.
@@ -223,6 +230,16 @@ impl Menu {
     pub(super) fn line(&mut self, line: &str) {
         if let Some(look) = self.last_look() {
             look.line = line.to_owned();
+        }
+    }
+
+    /// The last item does a second thing too, written at its right as a
+    /// link: as a note's "Resolve" (0.31).
+    pub(super) fn aside(&mut self, words: &str, offer: Offer) {
+        let number = FIRST + self.offers.len() as isize;
+        self.offers.push(offer);
+        if let Some(look) = self.last_look() {
+            look.aside = Some((words.to_owned(), number));
         }
     }
 
@@ -1031,6 +1048,7 @@ impl Viewer {
             Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
             Offer::Copy(text) => self.copy_and_say(view, &text),
             Offer::Link(id, uri) => self.open_link(view, id, &uri),
+            Offer::NoteGo(..) | Offer::NoteResolve(..) | Offer::NotesResolved(..) | Offer::NotesTo(_) => self.take_notes_offer(view, offer),
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),

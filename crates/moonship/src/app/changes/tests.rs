@@ -55,10 +55,22 @@ fn note(ui: &mut Changes, line: usize, text: &str) {
     ui.write(None);
     ui.writing_mut().unwrap().body.insert(text);
     ui.save_note();
+    ui.keep_notes();
+}
+
+/// A folder of the test's own for what is kept, the project's store of
+/// notes among it.
+fn own_store(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("ms-diff-notes-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+    folder
 }
 
 #[test]
 fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
+    let folder = own_store("lines");
     let mut ui = sample();
     note(&mut ui, 2, "Is this meant?");
     assert_eq!((ui.review.notes[0].title.as_str(), ui.selected), ("src/İş.rs#3", None));
@@ -69,6 +81,7 @@ fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
     // It changes the line itself: the note stays, and what it was about.
     ui.take(want("src/İş.rs"), false, page("src/İş.rs", 3, OTHER));
     assert!(words(&mut ui).contains(" Is this meant? | its lines changed\n"), "{}", words(&mut ui));
+    ui.keep_notes();
     let sent = ui.noted().unwrap();
     assert!(sent.contains("\n1. src/İş.rs#4\n> +new\n\nIs this meant?\n"), "{sent}");
     // And back again, as after an undo.
@@ -78,6 +91,7 @@ fn a_note_goes_along_with_its_lines_and_says_when_they_are_gone() {
     ui.take(want("src/pane.rs"), false, page("src/pane.rs", 5, FIRST));
     let words = words(&mut ui);
     assert!(!words.contains("change-note") && words.contains(" Send 1 note…\n"), "{words}");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[test]
@@ -135,6 +149,7 @@ fn another_version_leaves_the_place_and_another_diff_begins_at_its_top() {
 
 #[test]
 fn a_note_belongs_to_the_diff_it_was_written_on() {
+    let folder = own_store("belongs");
     let mut ui = sample();
     note(&mut ui, 2, "On disk");
     let source = |key, branch| Some(Source { key: [key; 32], name: "Draw faster".into(), branch, turn: None });
@@ -154,6 +169,7 @@ fn a_note_belongs_to_the_diff_it_was_written_on() {
     assert_eq!(ui.notes_here().map(|(at, _)| at).collect::<Vec<_>>(), [2]);
     let sent = ui.noted().unwrap();
     assert!(sent.contains("2. src/İş.rs#3 (old), in the commit “Draw faster”\n") && sent.contains(", in Draw faster\n"), "{sent}");
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[test]
@@ -183,73 +199,37 @@ fn what_was_typed_for_a_note_is_never_lost() {
     assert!(ui.writing().unwrap().problem.is_some() && ui.review.notes.len() == 1);
 }
 
+// Replaced in 0.31: closed reviews no longer keep notes by workspace; the
+// project's store does, which the test below and `line_notes`' tests hold.
 #[test]
-fn closed_reviews_keep_their_notes_for_their_workspace() {
+fn a_closed_review_leaves_its_notes_and_what_was_typed_in_the_store_and_one_resolved_leaves_the_diff() {
+    let folder = own_store("closed");
     let mut ui = sample();
-    note(&mut ui, 2, "Why?");
-    let (origin, connection) = (ui.origin(), ui.connection.clone());
-    let mut books = Notebooks::default();
-    books.store(ui);
-    let again = |workspace: &str, connection: &Connection| {
-        let mut ui = sample();
-        ui.home.workspace = workspace.into();
-        ui.connection = connection.clone();
-        ui
-    };
-    for (mut other, kept) in [(again("atlas", &connection), 0), (again("orbit", &Connection::default()), 0), (again("orbit", &connection), 1)] {
-        books.restore(&mut other);
-        assert_eq!(other.review.notes.len(), kept);
-        books.store(other);
-    }
-    // An agent has them now. They can be brought back.
-    books.given(&origin);
-    let mut ui = again("orbit", &connection);
-    books.restore(&mut ui);
-    assert!(ui.review.notes.is_empty());
-    let offers = |ui: &Changes| ui.offers().into_iter().map(|(title, _)| title).collect::<Vec<_>>();
-    assert_eq!(offers(&ui), ["Copy Patch", "Copy Path", "Open File", "Next Change", "Previous Change", "Bring Back the Note"]);
-    ui.review.bring_back();
+    note(&mut ui, 2, "Kept");
     ui.select(1, false);
-    assert_eq!(offers(&ui), ["Copy Lines", "Copy Path", "Open File", "Next Change", "Previous Change", "İş.rs#3   Why?", "Delete Note"]);
-    books.store(ui);
-    books.prune(&connection, |workspace| workspace != "orbit");
-    let mut ui = again("orbit", &connection);
-    books.restore(&mut ui);
-    assert!(ui.review.notes.is_empty() && ui.review.removed.is_empty());
-}
-
-#[test]
-fn notes_are_there_once_the_row_of_a_review_has_its_name_and_those_written_since_stay() {
-    let mut kept = sample();
-    note(&mut kept, 2, "Kept");
-    let connection = kept.connection.clone();
+    ui.write(None);
+    ui.writing_mut().unwrap().body.insert("Typed, not added");
     let mut books = Notebooks::default();
-    books.store(kept);
-    // Opened as a window has just opened: its row only stands for its
-    // Terminals until the computer tells of its workspaces.
+    books.store(ui);
+    // Another review of the same folder: the note, and the typed words
+    // again for the same lines.
     let mut ui = sample();
-    (ui.connection, ui.home.workspace) = (connection, "local-1".into());
     books.restore(&mut ui);
-    assert!(ui.review.notes.is_empty());
-    note(&mut ui, 1, "Since");
-    for _ in 0..3 {
-        ui.review.remove(0);
-        ui.review.bring_back();
-    }
-    ui.write(Some(0));
-    ui.writing_mut().unwrap().body.insert(" then");
-    let (edition, sent) = (ui.review.edition, ui.origin());
-    ui.home.workspace = "orbit".into();
-    books.settle(&mut ui);
-    // Notes that were on their way to an agent meanwhile are this one's.
-    assert!(sent.is(&ui) && ui.origin().is(&ui));
-    ui.home.terminal += 1;
-    assert!(!sent.is(&ui) && ui.origin().is(&ui));
     let words = |ui: &Changes| ui.review.notes.iter().map(|note| note.body.clone()).collect::<Vec<_>>();
-    assert_eq!(words(&ui), ["Kept", "Since"]);
-    assert!(ui.review.edition > edition);
-    ui.save_note();
-    assert_eq!(words(&ui), ["Kept", "Since then"]);
+    assert_eq!(words(&ui), ["Kept"]);
+    ui.select(1, false);
+    ui.write(None);
+    assert_eq!(ui.writing().unwrap().body.field.value, "Typed, not added");
+    ui.leave_note();
+    // Resolved in the list of notes: it goes from the diff, and stays in
+    // the store.
+    let place = ui.notes_store().unwrap();
+    let id = ui.review.notes[0].id;
+    assert!(crate::app::line_notes::resolve(&place, id, true));
+    ui.keep_notes();
+    assert!(ui.review.notes.is_empty());
+    assert_eq!(crate::app::line_notes::with(&place, |book| book.notes.len()), 1);
+    let _ = std::fs::remove_dir_all(folder);
 }
 
 #[test]

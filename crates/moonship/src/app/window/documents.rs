@@ -54,25 +54,13 @@ impl Editors {
         }
     }
 
-    /// An Agent has the notes of this review in its prompt.
+    /// The notes of these reviews changed in the store: they read it again.
     pub fn given(&mut self, origin: &Origin) {
         for review in self.reviews.iter_mut().filter(|review| origin.is(review)) {
-            review.give_notes();
             review.keep_notes();
         }
     }
 
-    /// The notes of this review an Agent was given come back (0.29).
-    pub fn bring_back(&mut self, origin: &Origin) {
-        for review in self.reviews.iter_mut().filter(|review| origin.is(review)) {
-            review.bring_back_notes();
-        }
-    }
-
-    /// The reviews behind what is in front.
-    pub fn reviews(&self) -> impl Iterator<Item = &Changes> {
-        self.reviews.iter()
-    }
 
     pub fn review(&self, key: u64) -> Option<&Changes> {
         self.reviews.iter().find(|review| review.tab == key)

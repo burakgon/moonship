@@ -57,6 +57,8 @@ pub(super) struct Look {
     pub(super) line: String,
     /// Its sub-menu: as drawn, and its items.
     pub(super) sub: Option<(Vec<Line>, Vec<MenuItem>)>,
+    /// A second thing it does, by its words and number (0.31).
+    pub(super) aside: Option<(String, isize)>,
 }
 
 /// The lines a menu's items are drawn as.
@@ -107,6 +109,7 @@ pub(super) fn lines(items: &[MenuItem], looks: &[(usize, Look)]) -> Vec<Line> {
             title,
             tick,
             what,
+            aside: look.and_then(|look| look.aside.clone()).map(|(words, number)| (words, What::Command(number))),
         }));
     }
     while matches!(lines.last(), Some(Line::Rule)) {

@@ -14,7 +14,6 @@ use crate::review::{self, Answer, Call, File, List};
 use desktop::window::View;
 use diff::{Diff, Kind, Row, visible};
 pub use notes::{Notebooks, Origin};
-pub use notes::{waiting, waiting_count};
 use std::{
     sync::{Arc, mpsc},
     time::{Duration, Instant},
@@ -643,6 +642,8 @@ impl Changes {
         self.diff = Some(next.clone());
         let Some(place) = self.place() else { return };
         self.review.settle(&place, &next);
+        // The store has them where they are now (0.31).
+        self.keep_notes();
         if let Some(note) = self.wanted.take().and_then(|at| self.review.notes.get(at)).filter(|note| note.place == place) {
             self.resume = Some(note.start.saturating_sub(ABOVE));
         }

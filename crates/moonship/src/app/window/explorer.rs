@@ -1042,7 +1042,7 @@ impl Viewer {
             self.explorer.focused = false;
         }
         self.tend_tree(view);
-        self.count_diff_notes();
+        self.tell_files_notes();
         let keys = self.explorer.focused;
         let key = self.key && self.changes.is_none();
         if let Some(file) = &mut self.files {

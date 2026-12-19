@@ -1,9 +1,8 @@
-//! The notes an agent was just given, when notes on lines of files were
-//! among them: said at the foot of what is in front for a few seconds,
-//! with Undo, which brings back every note the message took as it was,
-//! the diff's too. They go only once the words are in the agent's prompt
-//! or its chat's field; words cancelled, refused or gone elsewhere leave
-//! them where they were.
+//! The notes an agent was just given: said at the foot of what is in front
+//! for a few seconds, with Undo, which makes every note the message took
+//! wait to be sent again. They are marked sent only once the words are in
+//! the agent's prompt or its chat's field; words cancelled, refused or gone
+//! elsewhere leave them waiting.
 use super::*;
 use crate::app::card::Paint;
 use std::cell::Cell;
@@ -35,17 +34,19 @@ impl Sent {
 
 impl Viewer {
     /// Words for an Agent are in its prompt or its field: the notes they
-    /// held leave now, the diff's and those on files, and only those that
-    /// were in them. Said, with Undo, where notes on files went.
+    /// held are marked sent now, and only those that were in them; they
+    /// stay on their lines until they are resolved. Said, with Undo.
     pub(super) fn handed(&mut self, view: View, given: handing::Given) {
-        let diff: usize = given.diff.iter().map(|origin| crate::app::changes::waiting_count(origin, self.changes.iter().chain(self.editors.reviews()), &self.notebooks)).sum();
+        let count: usize = given.files.iter().map(crate::app::line_notes::given).sum();
         for origin in &given.diff {
             self.words_given(origin);
         }
-        let files: usize = given.files.iter().map(crate::app::files::notes::given).sum();
-        if files > 0 {
+        if count > 0 {
             let places = given.files.into_iter().map(|message| message.place).collect();
-            self.sent_notes = Some(Sent { places, diff: given.diff, count: files + diff, since: Cell::new(None), waker: view.waker() });
+            self.sent_notes = Some(Sent { places, diff: given.diff, count, since: Cell::new(None), waker: view.waker() });
+        }
+        if let Some(f) = self.files.as_deref_mut() {
+            f.notes_changed();
         }
         view.request_frame();
     }
@@ -105,7 +106,10 @@ impl Viewer {
             && let Some(sent) = self.sent_notes.take()
         {
             for place in &sent.places {
-                crate::app::files::notes::bring_back(place);
+                crate::app::line_notes::bring_back(place);
+            }
+            if let Some(f) = self.files.as_deref_mut() {
+                f.notes_changed();
             }
             for origin in &sent.diff {
                 self.words_taken_back(origin);

@@ -644,12 +644,12 @@ mod tests {
         editor.field.value = "saved, and typed since\n".into();
         file.editor = Some(editor);
         file.keep_edits(None, true);
-        file.writing = Some(Writing { start: 0, end: 0, body: multiline::Editor::new("Why?".into()), index: None, problem: None });
+        file.writing = Some(Writing { start: 0, end: 0, body: multiline::Editor::new("Why?".into()), id: None, problem: None });
         file.save_note();
         // Nobody came back to either for a hundred days.
         let kept = || {
             let mut all = Vec::new();
-            for kind in [KIND, "file-notes"] {
+            for kind in [KIND, crate::app::line_notes::KIND] {
                 for entry in fs::read_dir(folder.join(kind)).into_iter().flatten().flatten().filter(|e| e.file_name() != RUNS) {
                     match fs::read_dir(entry.path()) {
                         Ok(inside) => all.extend(inside.flatten().map(|e| e.path())),
