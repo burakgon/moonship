@@ -1295,6 +1295,9 @@ impl Core {
             }
             // Asked by a Bridge of this computer for the peer of its socket.
             Request::Who { pid } => Reply::Text { text: self.who(Some(pid)).word() },
+            // Asked by this computer's App as it starts: one of a newer
+            // version hands this Core off to its own file (`forward`).
+            Request::CoreVersion => Reply::Text { text: env!("CARGO_PKG_VERSION").into() },
             Request::Layout => Reply::Sidebar(self.sidebar()),
             Request::Join { id, target, side } => {
                 let side = layout::side_from_code(side).ok_or("no such side");
