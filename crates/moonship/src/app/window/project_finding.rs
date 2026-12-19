@@ -1,7 +1,6 @@
 //! Find in Project over the window: opened on the project of the tab in
 //! front, put away with its words kept, and where a line found leads.
 use super::*;
-use crate::app::picker;
 use crate::app::project_find::{Outcome, Place, ProjectFind};
 
 impl Viewer {
@@ -136,8 +135,10 @@ impl Viewer {
     pub(super) fn draw_project_find(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let Some(card) = self.project_find.as_ref().filter(|card| card.open) else { return };
         let area = ProjectFind::card(self.size, self.glyphs.scale);
-        picker::behind(self.size, &self.theme, marks);
-        crate::app::card::frame(area, self.glyphs.scale, &self.theme, marks);
+        // A card over the window: what floats, over its scrim.
+        let mut p = crate::app::card::Paint { marks: &mut *marks, scale: self.glyphs.scale };
+        crate::app::look::scrim(&mut p, self.size, &self.theme);
+        crate::app::look::float(&mut p, area, crate::app::look::Float::Card, &self.theme);
         if let Some(at) = card.draw(area, self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
