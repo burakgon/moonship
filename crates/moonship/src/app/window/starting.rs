@@ -20,6 +20,9 @@ pub(super) enum Wanted {
 
 type Added = mpsc::Receiver<Result<Workspace, String>>;
 
+/// Said on a card that holds an issue's words, of the person's own.
+const KEPT_ASIDE: &str = "Your earlier draft is kept, and comes back once this one is started or left.";
+
 #[derive(Default)]
 pub(super) struct Starting {
     card: Option<NewWorkspace>,
@@ -33,6 +36,9 @@ pub(super) struct Starting {
     files: Vec<String>,
     /// The profile chosen on it by hand, the same: it comes back with them.
     chosen: Option<String>,
+    /// What was written before an issue's words took the card: it comes
+    /// back once that card is sent or left.
+    aside: Option<(String, Vec<String>, Option<String>)>,
     /// The profile whose sign-in a Return on it opened, signed out then.
     signing: Option<String>,
     starts: Vec<Start>,
@@ -99,7 +105,11 @@ impl Starting {
     }
 
     fn keep_words(&mut self) {
-        let words = self.card.as_ref().map_or(self.draft.as_str(), |card| card.composer.text());
+        // The person's words are kept, not an issue's over them.
+        let words = match &self.aside {
+            Some((aside, ..)) => aside.as_str(),
+            None => self.card.as_ref().map_or(self.draft.as_str(), |card| card.composer.text()),
+        };
         if words != self.written && Self::words_file().is_some_and(|path| kept::put(&path, words.as_bytes()).is_ok()) {
             self.written = words.to_owned();
         }
@@ -153,6 +163,11 @@ impl Viewer {
     /// issue starts a workspace: the card up before is put away first.
     pub(super) fn new_workspace_with(&mut self, view: View, project: &str, words: String, files: Vec<String>) {
         self.put_card_away(view);
+        // What was written before is kept aside, also an earlier window's.
+        let earlier = (self.starting.take_words(), self.starting.take_files(), self.starting.chosen.take());
+        if self.starting.aside.is_none() && (!earlier.0.trim().is_empty() || !earlier.1.is_empty()) {
+            self.starting.aside = Some(earlier);
+        }
         self.starting.draft = words;
         self.starting.files = files;
         self.new_workspace_of(view, project);
@@ -187,7 +202,8 @@ impl Viewer {
         }
         let draft = (self.starting.take_words(), self.starting.take_files());
         let chosen = self.starting.chosen.take();
-        let card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen);
+        let kept = self.starting.aside.is_some().then_some(KEPT_ASIDE);
+        let card = NewWorkspace::open(view, bar, self.connection.clone(), source, here, draft).with_form(self.settings.chat).with_chosen(chosen).with_kept_note(kept);
         self.starting.card = Some(card.signing_in(self.starting.signing.as_deref()));
         self.starting.auto = false;
         self.pressed = None;
@@ -212,6 +228,10 @@ impl Viewer {
             self.starting.files = card.paths();
             self.starting.draft = card.composer.text().to_owned();
             self.starting.chosen = card.chosen_by_hand();
+            // An issue's card left: what was written before it is back.
+            if let Some((draft, files, chosen)) = self.starting.aside.take() {
+                (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
+            }
         }
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
@@ -562,6 +582,10 @@ impl Viewer {
             view.request_frame();
             return;
         }
+        // An issue's card sent: what was written before it is back.
+        if let Some((draft, files, chosen)) = self.starting.aside.take() {
+            (self.starting.draft, self.starting.files, self.starting.chosen) = (draft, files, chosen);
+        }
         let program = match &profile {
             Some(profile) => crate::app::new_tab::start_words(profile, order.chat, "", "").remove(0),
             None => self.program_for(&order.agent, Some(order.chat)),
@@ -672,7 +696,12 @@ impl Viewer {
     fn reopen(&mut self, view: View, start: Start) {
         let Some(bar) = &self.bar else { return };
         let says = start.failed().unwrap_or_default().to_owned();
-        self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says));
+        // What was begun since is kept aside while this card is up.
+        if self.starting.aside.is_none() && (!self.starting.draft.trim().is_empty() || !self.starting.files.is_empty()) {
+            self.starting.aside = Some((std::mem::take(&mut self.starting.draft), std::mem::take(&mut self.starting.files), self.starting.chosen.take()));
+        }
+        let kept = self.starting.aside.is_some().then_some(KEPT_ASIDE);
+        self.starting.card = Some(NewWorkspace::again(view, bar, self.connection.clone(), start.order, says).with_kept_note(kept));
         view.request_frame();
     }
 

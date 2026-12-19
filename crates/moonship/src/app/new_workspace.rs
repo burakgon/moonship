@@ -267,6 +267,9 @@ pub struct NewWorkspace {
     branches: Option<Picker>,
     /// What became of the last try.
     says: Option<String>,
+    /// A line of what is kept while this card is up, as an issue's card
+    /// says that the draft before it is.
+    kept_note: Option<&'static str>,
     hover: Option<Part>,
     held: Option<Part>,
     focus: Part,
@@ -405,6 +408,7 @@ impl NewWorkspace {
             known: Known::Nothing,
             branches: None,
             says: None,
+            kept_note: None,
             hover: None,
             held: None,
             focus: Part::Words,
@@ -518,6 +522,12 @@ impl NewWorkspace {
     /// What stands in the way of a start, in the card.
     pub fn refused(&mut self, says: String) {
         self.says = Some(says);
+    }
+
+    /// With a line of what is kept while it is up.
+    pub fn with_kept_note(mut self, note: Option<&'static str>) -> Self {
+        self.kept_note = note;
+        self
     }
 
     /// Opening agents as chats, as the settings say.
@@ -1055,7 +1065,7 @@ impl NewWorkspace {
         if !self.tasks && !self.agent.is_empty() {
             return Some((format!("Update Moonship on {} to start its agents with a task.", self.computer()), false));
         }
-        None
+        self.kept_note.map(|note| (note.to_owned(), false))
     }
 
     fn computer(&self) -> &str {
@@ -1745,6 +1755,7 @@ mod tests {
             lost: false,
             branches: None,
             says: None,
+            kept_note: None,
             hover: None,
             held: None,
             focus: Part::Words,

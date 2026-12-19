@@ -83,3 +83,30 @@ fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture()
     assert!(words.contains(" text Issue #41: Checkout button does nothing on Safari⏎⏎On Safari 18 the **Pay** button") && words.ends_with("⏎⏎Closes #41"), "{words}");
     assert!(scene.contains(" checkout.jpg | "), "{scene}");
 }
+
+#[test]
+fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
+    let host = Client::new();
+    orbit(&host);
+    let mut app = window(&host);
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    app.ask("commit Half a thought");
+    // The issue's words take the page, and it says the others are kept.
+    app.ask("command 402");
+    see(&mut app, "\nissues row #41 ");
+    app.click("issues row #41");
+    see(&mut app, "#41 · Open · opened");
+    app.click("issues button Start a Workspace");
+    see(&mut app, "new-note plain ");
+    let scene = app.scene();
+    assert!(scene.contains("Your earlier draft is kept") && scene.contains(" text Issue #41: "), "{scene}");
+    // Left, the page has what was written before it again.
+    app.click("workspace local.Orbit");
+    until(|| !app.scene().contains("new-workspace page "));
+    app.ask("command 81");
+    see(&mut app, "new-workspace page ");
+    let scene = app.scene();
+    let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
+    assert!(words.ends_with(" text Half a thought"), "{words}");
+}
