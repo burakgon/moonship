@@ -4,10 +4,10 @@ A project often needs the same variables in every shell, agent and command of it
 
 From 0.29 a project has **variables**, on its page in the window:
 
-- **They are kept on the computer that has the project**, in a file beside the projects' own, read and written for its owner alone. They are never written into the repository and never told to a phone.
+- **They are kept on the computer that has the project**, in a file beside the projects' own, read and written for its owner alone. They are never written into the repository and never told to a phone. Where that file cannot be read, Moonship says why and changes nothing in it until it reads again.
 - **Every Terminal, agent, action and setup started in a folder of the project is given them**: the project's own folder and every workspace of it.
 - **Where a profile sets the same name, the profile's value wins.** The project's are set first and the profile's after them, and the row says so.
-- **Only a person changes them, or reads a value that may be a key.** A program in a Terminal, an agent too, reads the others with the project's other settings, and is refused the rest: "A program in a Terminal cannot change a project's settings or read its variables. Use the App." A project's variables reach every one of its Terminals, so a program that could change them could change what every other one runs with.
+- **Only a person changes them, or reads a value that may be a key.** A program in a Terminal, an agent too, reads the others with the project's other settings, and is refused the rest: "A program in a Terminal cannot change a project's settings or read its variables. Use the App." A shell inside tmux or screen counts as a program, and so does a caller Moonship cannot see. A project's variables reach every one of its Terminals, so a program that could change them could change what every other one runs with.
 - **A value that may be a key is shown as ADR-0030 shows a profile's**: dots and an eye, which asks for that one value.
 - **Names that Moonship and the Terminal use themselves** are refused with why, as a profile's are: those beginning with `MOONSHIP_`, and `TERM`, `COLORTERM`, `TERM_PROGRAM` and their like.
 
