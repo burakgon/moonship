@@ -27,13 +27,14 @@ my %issues = (
   35 => ['Images load slowly on the product list', 'omar', "The product list loads every image at full size. Use the thumbnails.", 'performance', 1, ''],
 );
 my @order = (41, 38, 35);
+for my $i (1 .. (slurp('made') || 0)) { $issues{100 + $i} = [slurp("new-$i"), 'mira', slurp("body-$i"), '', 0, '']; unshift @order, 100 + $i; }
 my %labels = (bug => 'd73a4a', feature => 'a2eeef', performance => 'fbca04', 'good first issue' => '7057ff');
 my $labels = join(',', map { sprintf('{"id":"L_%s","name":"%s","color":"%s"}', $_ =~ s/ /_/gr, $_, $labels{$_}) } sort keys %labels);
 
 sub state { my $n = shift; return -f "$dir/closed-$n" ? 'CLOSED' : 'OPEN'; }
-sub labels_of { my $n = shift; my $extra = slurp("labels-$n"); my @l = ($issues{$n}[3], grep { length } split /\n/, $extra); my %off = map { $_ => 1 } grep { length } split /\n/, slurp("unlabels-$n"); return grep { !$off{$_} } @l; }
+sub labels_of { my $n = shift; my $extra = slurp("labels-$n"); my @l = grep { length } ($issues{$n}[3], split /\n/, $extra); my %off = map { $_ => 1 } grep { length } split /\n/, slurp("unlabels-$n"); return grep { !$off{$_} } @l; }
 sub assignees { my $n = shift; return -f "$dir/assigned-$n" ? '{"login":"mira"}' : ''; }
-sub comments { my $n = shift; my @c; push @c, sprintf('{"author":{"login":"omar"},"createdAt":"2026-12-17T09:%02d:00Z","body":"I see it too, on an iPad.","bodyHTML":"<p>I see it too.</p>"}', $_) for 1 .. $issues{$n}[4]; for my $line (grep { length } split /\n/, slurp("comments-$n")) { push @c, sprintf('{"author":{"login":"mira"},"createdAt":"2026-12-19T08:00:00Z","body":"%s","bodyHTML":""}', $line); } return @c; }
+sub comments { my $n = shift; my @c; push @c, sprintf('{"author":{"login":"omar"},"createdAt":"2026-12-17T09:%02d:00Z","body":"I see it too, on an iPad.","bodyHTML":"<p>I see it too.</p>"}', $_) for 1 .. $issues{$n}[4]; for my $line (grep { length } split /\n/, slurp("comments-$n")) { push @c, sprintf('{"author":{"login":"mira"},"createdAt":"2026-12-18T21:00:00Z","body":"%s","bodyHTML":""}', $line); } return @c; }
 sub node {
   my ($n, $full) = @_;
   my ($title, $author, $body, $label, $count, $html) = @{$issues{$n}};
@@ -46,8 +47,7 @@ sub node {
 
 if ($in =~ /search\(type:ISSUE/) {
   my ($q) = $in =~ /"q":"((?:[^"\\]|\\.)*)"/;
-  my @shown = grep { $q =~ /is:closed/ ? state($_) eq 'CLOSED' : state($_) eq 'OPEN' } (@order, map { 100 + $_ } 1 .. (slurp('made') || 0));
-  @shown = grep { exists $issues{$_} } @shown;
+  my @shown = grep { $q !~ /is:(open|closed)/ || ($q =~ /is:closed/ ? state($_) eq 'CLOSED' : state($_) eq 'OPEN') } @order;
   @shown = grep { $issues{$_}[1] eq 'mira' } @shown if $q =~ /author:\@me/;
   @shown = grep { -f "$dir/assigned-$_" } @shown if $q =~ /assignee:\@me/;
   if ($q =~ /label:\\"([^\\]+)\\"/) { my $want = $1; @shown = grep { my $n = $_; grep { $_ eq $want } labels_of($n) } @shown; }
@@ -75,6 +75,7 @@ if ($in =~ /search\(type:ISSUE/) {
   my $made = (slurp('made') || 0) + 1; put('made', $made);
   my ($title) = $in =~ /"title":"((?:[^"\\]|\\.)*)"/;
   add("new-$made", $title);
+  my ($body) = $in =~ /"body":"((?:[^"\\]|\\.)*)"/; add("body-$made", $body // '');
   printf('{"data":{"createIssue":{"issue":{"number":%d,"url":"https://github.com/shop-co/shop/issues/%d"}}}}', 100 + $made, 100 + $made);
 } elsif ($in =~ /repository\(owner:\$owner,name:\$name\)\{id\}/) {
   print '{"data":{"repository":{"id":"R_shop"}}}';

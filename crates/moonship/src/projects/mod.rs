@@ -6,6 +6,7 @@ mod creation;
 mod deletion;
 mod github;
 pub(crate) mod issues;
+mod github_issues;
 mod names;
 mod resuming;
 pub(crate) mod setup;
