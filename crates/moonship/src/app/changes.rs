@@ -854,6 +854,7 @@ impl Changes {
             self.diff = Some(diff.clone());
         }
         self.review.settle(&place, &diff);
+        self.keep_notes();
         if let Some(given) = &mut self.given
             && let Some(filler) = &mut given.filler
         {
