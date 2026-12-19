@@ -83,8 +83,8 @@ pub struct Composer {
     /// The agent's commands, once asked: name, what it does, what follows.
     pub commands: Option<Vec<(String, String, String)>>,
     pub asked_commands: bool,
-    /// The chat the draft belongs to, and the draft as last kept.
-    chat: Option<String>,
+    /// Where the draft is kept, and the draft as last kept.
+    disk: Option<DraftFiles>,
     kept: String,
     /// When the field last changed here, in milliseconds since 1970; and
     /// the draft as the chat's program last had it, whoever wrote it.
@@ -202,14 +202,30 @@ fn written_at(path: &std::path::Path) -> Option<f64> {
     Some(since.as_secs_f64() * 1000.)
 }
 
-/// Where drafts are kept: beside the restore file, a file for each chat.
-fn draft_path(chat: &str, extension: &str) -> Option<PathBuf> {
-    if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return None;
+/// Where a chat's draft is kept on this computer: whole, and its words
+/// alone, as 0.28 keeps them.
+#[derive(Debug, Clone)]
+struct DraftFiles {
+    whole: PathBuf,
+    words: PathBuf,
+}
+
+impl DraftFiles {
+    /// Those of `chat` in `folder`.
+    fn in_folder(folder: &std::path::Path, chat: &str) -> DraftFiles {
+        DraftFiles { whole: folder.join(format!("{chat}.json")), words: folder.join(format!("{chat}.txt")) }
     }
-    #[cfg(test)]
-    std::env::var_os("MOONSHIP_RESTORE")?;
-    Some(crate::restore::path()?.parent()?.join("drafts").join(format!("{chat}.{extension}")))
+
+    /// Those of `chat`: beside the restore file, a pair for each chat. A
+    /// test keeps none but in its own folder.
+    fn of(chat: &str) -> Option<DraftFiles> {
+        if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            return None;
+        }
+        #[cfg(test)]
+        std::env::var_os("MOONSHIP_RESTORE")?;
+        Some(Self::in_folder(&crate::restore::path()?.parent()?.join("drafts"), chat))
+    }
 }
 
 impl Composer {
@@ -219,7 +235,12 @@ impl Composer {
     /// draft's, or none where the draft says they were written, are what
     /// 0.28 left in the field since.
     pub fn new(chat: Option<&str>) -> Composer {
-        let (whole_at, words_at) = (chat.and_then(|c| draft_path(c, "json")), chat.and_then(|c| draft_path(c, "txt")));
+        Self::with_disk(chat.and_then(DraftFiles::of))
+    }
+
+    /// The same, with the draft kept in `disk`.
+    fn with_disk(disk: Option<DraftFiles>) -> Composer {
+        let (whole_at, words_at) = (disk.as_ref().map(|d| d.whole.clone()), disk.as_ref().map(|d| d.words.clone()));
         // A file there that says nothing this one reads, empty or cut short
         // by a loss of power, is not known, and nothing is taken for gone.
         let whole = match read_kept(whole_at) {
@@ -261,7 +282,7 @@ impl Composer {
             menu: None,
             commands: None,
             asked_commands: false,
-            chat: chat.map(str::to_owned),
+            disk,
             kept: String::new(),
             at: 0.,
             synced: None,
@@ -403,28 +424,28 @@ impl Composer {
     /// cannot be written, the whole says it has none before they go; where
     /// that fails too, both stay as they were, an older pair.
     fn write(&self, whole: &str) -> Written {
-        let Some(chat) = self.chat.as_deref() else { return Written::Nowhere };
-        let (Some(path), Some(words)) = (draft_path(chat, "json"), draft_path(chat, "txt")) else { return Written::Nowhere };
+        let Some(disk) = &self.disk else { return Written::Nowhere };
+        let (path, words) = (&disk.whole, &disk.words);
         let failed = |e: std::io::Error| Written::Failed(e.to_string());
         // One notion of empty for both: words are kept only beside a draft.
         if self.empty() && self.editing.is_none() {
             // The words go first: a window that ends between leaves a draft
             // that says they were written, read as emptied.
-            if let Err(e) = gone(&words).and_then(|()| gone(&path)) {
+            if let Err(e) = gone(words).and_then(|()| gone(path)) {
                 return failed(e);
             }
             return Written::Yes;
         }
         let mut draft = J::parse(whole).unwrap_or_else(J::obj).with("at", self.at);
         let text = self.text();
-        if !text.is_empty() && put(&words, text.as_bytes()).is_ok() {
+        if !text.is_empty() && put(words, text.as_bytes()).is_ok() {
             draft.set("words", true);
-            return put(&path, draft.text().as_bytes()).map_or_else(failed, |()| Written::Yes);
+            return put(path, draft.text().as_bytes()).map_or_else(failed, |()| Written::Yes);
         }
-        if let Err(e) = put(&path, draft.text().as_bytes()) {
+        if let Err(e) = put(path, draft.text().as_bytes()) {
             return failed(e);
         }
-        let _ = gone(&words);
+        let _ = gone(words);
         Written::Yes
     }
 
