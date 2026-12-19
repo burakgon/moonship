@@ -1143,6 +1143,13 @@ impl Talk {
     }
 
     fn after_edit(&mut self) {
+        // Emptied, the field's words from now on are written with the card
+        // in front of the person.
+        if self.composer.empty()
+            && let Some(a) = self.asking.as_mut()
+        {
+            a.before = false;
+        }
         super::panels::edited(self);
         if self.composer.token().is_some_and(|(files, _, _)| !files) && self.composer.commands.is_none() && !self.composer.asked_commands {
             self.composer.asked_commands = true;

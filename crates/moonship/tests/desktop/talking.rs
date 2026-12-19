@@ -2843,3 +2843,65 @@ fn a_held_queue_is_said_only_while_something_waits_in_it() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     assert!(!app.scene().contains("\ntalk-dock go "), "{}", app.scene());
 }
+
+/// Words written before a question existed never answer it (0.30.0's
+/// lab: the third of three messages typed at once became the first
+/// turn's "no"). What was in the field when the card came goes on Return
+/// as a message that waits its turn; the card stays open until its own
+/// choice answers it; then the messages go, in the order typed.
+#[test]
+fn words_written_before_a_card_wait_their_turn_and_never_answer_it() {
+    let host = Client::new();
+    let script = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"write notes/u1.txt: quick 1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":0}]}
+{"after":0,"hold":true,"set":[{"id":"q0","kind":"ask","turn":"i2","of":"allow","title":"Begin?","code":"true","choices":[{"id":"allow","name":"Allow","main":true}],"state":"open"}]}
+{"after":3000,"hold":true,"set":[{"id":"q3","kind":"ask","turn":"i2","of":"allow","title":"Write notes/u1.txt?","code":"quick 1","choices":[{"id":"allow","name":"Allow","main":true},{"id":"deny","name":"Don’t Allow","no":true}],"state":"open"}]}
+{"after":0,"set":[{"id":"q4","kind":"text","turn":"i2","text":"Wrote it."}]}
+{"after":0,"end":"done"}
+"#;
+    let id = play(&host, script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-ask q0 ");
+    host.ok(&["chat", "answer", &id, "q0", "allow"]);
+    until(|| !app.scene().contains("\ntalk-ask q0 "));
+    // Before the card: the second goes and waits, the third stands written.
+    let read = || host.ok(&["chat", "read", &id, "--json"]);
+    let line = |all: &str, text: &str| all.lines().find(|l| l.contains(&format!(r#""text":"{text}""#))).map(str::to_owned);
+    app.ask("commit write notes/u2.txt: quick 2");
+    until(|| composer(&mut app) == "write notes/u2.txt: quick 2");
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    let started = std::time::Instant::now();
+    while line(&read(), "write notes/u2.txt: quick 2").is_none() {
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "the second did not go: {}\n{}", app.scene(), read());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    app.ask("commit write notes/u3.txt: quick 3");
+    assert!(answer_of(&host, &id, "q3").is_none() && !app.scene().contains("talk-ask q3"), "the card came before the words were written: the test proves nothing");
+    see(&mut app, "\ntalk-ask q3 ");
+    // Past the card's guard, Return sends the words it found there.
+    std::thread::sleep(std::time::Duration::from_millis(1700));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| line(&read(), "write notes/u3.txt: quick 3").is_some());
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(answer_of(&host, &id, "q3").is_none(), "words written before the card answered it: {:?}", answer_of(&host, &id, "q3"));
+    let all = read();
+    for text in ["write notes/u2.txt: quick 2", "write notes/u3.txt: quick 3"] {
+        assert!(line(&all, text).is_some_and(|l| l.contains(r#""state":"waiting""#)), "{text}: {all}");
+    }
+    assert_eq!(composer(&mut app), "");
+    assert!(app.scene().contains("\ntalk-ask q3 "), "{}", app.scene());
+    assert!(app.scene().contains("It waits its turn: it goes once the question above is answered."), "{}", app.scene());
+    // Its own choice answers it, with no words; then they go, in order.
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| answer_of(&host, &id, "q3").is_some());
+    assert!(!answer_of(&host, &id, "q3").unwrap_or_default().contains(r#""words""#));
+    until(|| {
+        let all = read();
+        ["write notes/u2.txt: quick 2", "write notes/u3.txt: quick 3"].iter().all(|text| line(&all, text).is_some_and(|l| l.contains(r#""state":"sent""#)))
+    });
+    let all = read();
+    let at = |text: &str| all.lines().position(|l| l.contains(&format!(r#""text":"{text}""#)));
+    assert!(at("write notes/u1.txt: quick 1") < at("write notes/u2.txt: quick 2") && at("write notes/u2.txt: quick 2") < at("write notes/u3.txt: quick 3"), "{all}");
+}

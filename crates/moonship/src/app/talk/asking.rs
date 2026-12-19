@@ -26,6 +26,8 @@ const ALLOW_KEY: &str = if cfg!(target_os = "linux") { "Ctrl+⏎" } else { "⌘�
 /// a rest from typing ends that, for one who types on.
 pub const GUARD: Duration = Duration::from_millis(1500);
 const PAUSE: Duration = Duration::from_millis(700);
+/// What the field says of words written before a card, sent while it asks.
+const WAITS: &str = "It waits its turn: it goes once the question above is answered.";
 /// How soon after an answer given here the next card is the one awaited,
 /// and how long that one takes no press: a double click is for the one it
 /// began on.
@@ -69,6 +71,9 @@ pub struct Asking {
     pub guarded: bool,
     /// Whether it follows one answered here.
     pub next: bool,
+    /// Words stood in the field when it came: written before it, they are
+    /// a message that waits its turn, and never its answer.
+    pub before: bool,
     /// Why the answer given was not taken.
     pub said: Option<String>,
     /// An approval's command: the first of its rows in sight, how many
@@ -241,7 +246,8 @@ impl Talk {
         let next = self.answer_sent.is_some_and(|at| now.duration_since(at) < NEXT);
         // What was typed for the card before it is no typing on.
         let guarded = self.typed.is_some_and(|t| now.duration_since(t) < GUARD && self.answer_sent.is_none_or(|sent| t > sent));
-        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, ..Asking::default() });
+        let before = !self.composer.empty();
+        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, ..Asking::default() });
     }
 
     /// Whether the card came under a press meant for the one before: a
@@ -346,7 +352,9 @@ impl Talk {
             return self.wants.push(Want::Terminal(self.terminal));
         }
         // What is written for the agent itself is no part of such an answer.
-        let no = !trust && self.choices().iter().any(|c| c.0 == choice && c.3);
+        // Nor is what was written before the card came.
+        let before = self.asking.as_ref().is_some_and(|a| a.before);
+        let no = !trust && !before && self.choices().iter().any(|c| c.0 == choice && c.3);
         let words = if no { self.composer.text().trim().to_owned() } else { String::new() };
         let mut request = J::obj().with("do", "answer").with("ask", ask).with("choice", choice);
         if !words.is_empty() {
@@ -413,6 +421,8 @@ impl Talk {
 
     /// A key for a card; whether it took it.
     pub fn card_key(&mut self, key: &Key, scale: f64) -> bool {
+        // The card the key meets is the one in the conversation now.
+        self.follow_ask();
         let Some(ask) = self.open_ask().cloned() else { return false };
         // What is pressed while an answer is on its way is for no other, nor
         // is what meant the card before.
@@ -447,6 +457,18 @@ impl Talk {
             if key.code == 0x35 && !key.composing && held & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0 && self.composer.text().trim().is_empty() {
                 if !self.held_back() && !key.repeat && let Some((no, ..)) = self.choices().into_iter().find(|c| c.3) {
                     self.allow(&no);
+                }
+                return true;
+            }
+            // Words written before the card came are a message of their
+            // own: Return sends them to wait their turn.
+            if enter && held & modifiers::SHIFT == 0 && self.asking.as_ref().is_some_and(|a| a.before) && !self.composer.empty() {
+                if !key.repeat {
+                    self.send(true);
+                    self.composer.warning = Some(WAITS.to_owned());
+                    if let Some(a) = self.asking.as_mut() {
+                        a.before = false;
+                    }
                 }
                 return true;
             }
