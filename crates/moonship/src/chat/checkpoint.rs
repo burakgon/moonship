@@ -24,7 +24,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// An untracked file larger than this is not kept.
 pub const FILE_MOST: u64 = 10 << 20;
@@ -148,6 +148,21 @@ impl Stamp {
     }
 }
 
+/// The empty blob, as SHA-1 and SHA-256 name it.
+const EMPTY: [&str; 2] = ["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"];
+
+/// What came of reading a file into Git's store.
+enum Read {
+    Blob(String),
+    /// No longer there.
+    Gone,
+    Unreadable,
+}
+
+/// Why no checkpoint is kept of a repository past what a listing of its
+/// files holds (about a million files).
+pub const TOO_MANY: &str = "This folder's Git repository has too many files to keep at every message.";
+
 /// What the person's index tells of a file: as `git ls-files -s -v
 /// --debug` lists it. Its times, inode and size are as Git keeps them, in 32
 /// bits.
@@ -263,11 +278,14 @@ impl Repo {
     }
 
     /// The tree of the work tree as it is now, written into the object
-    /// store through an index of Moonship's own, kept by nothing yet. Each
-    /// file goes in byte for byte as it is (`hash-object --no-filters`):
-    /// none of the repository's filters runs, nor a line end changes. One
-    /// that is still as it was when it was last read, by Moonship or by the
-    /// person's Git, is not read again.
+    /// store through an index of Moonship's own, kept by nothing yet: a copy
+    /// of the person's index, with what differs from it in the scope written
+    /// over it. Each file goes in byte for byte as it is (`hash-object
+    /// --no-filters`): none of the repository's filters runs, nor a line end
+    /// changes. One that is still as it was when it was last read, by
+    /// Moonship or by the person's Git, is not read again. A file that
+    /// vanished meanwhile is gone; one that cannot be read is left out and
+    /// named.
     fn snapshot(&self) -> Result<Taken, String> {
         let head = self.head();
         let scope = self.spec();
@@ -275,16 +293,38 @@ impl Repo {
             if self.text(&["rev-parse", "--show-object-format"], &[]).is_ok_and(|f| f == "sha256") { "0".repeat(64) } else { "0".repeat(40) }
         }));
         let filemode = self.text(&["config", "--bool", "core.fileMode"], &[]).map_or(true, |v| v != "false");
-        let autocrlf = self.text(&["config", "core.autocrlf"], &[]).is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "input"));
-        // The person's index, read and never written: what it tracks here,
-        // and what Git last knew of each file.
-        let listed = run_capped(&self.top, &["ls-files", "-z", "-s", "-v", "--debug", "--", scope.as_str()], &[], None, LONG, LISTED_MOST)?;
+        // As Git reads it: `yes`, `on` and `1` are true too.
+        let autocrlf = self.text(&["config", "--type=bool-or-str", "core.autocrlf"], &[]).is_ok_and(|v| matches!(v.to_ascii_lowercase().as_str(), "true" | "input"));
+        // When the person's index was last written: a file changed within
+        // that tick Git cannot tell from one it read then.
         let index_time = std::fs::symlink_metadata(self.git_dir.join("index")).ok().map(|m| {
             use std::os::unix::fs::MetadataExt;
             (m.mtime() as u32, m.mtime_nsec() as u32)
         });
+        // The person's index, copied and never written: what the tree begins
+        // as, what it tracks here, and what Git last knew of each file. One
+        // that cannot be read as a copy is begun from HEAD.
+        let index = Scratch::new()?;
+        let env = [("GIT_INDEX_FILE", index.0.as_path())];
+        let mut listed = if std::fs::copy(self.git_dir.join("index"), &index.0).is_ok() { self.listed(&scope, &env) } else { Err(String::new()) };
+        if let Err(why) = &listed {
+            if why == TOO_MANY {
+                return Err(TOO_MANY.into());
+            }
+            let _ = std::fs::remove_file(&index.0);
+            match &head {
+                Some(head) => self.git(&["read-tree", head], &env, None)?,
+                None => self.git(&["read-tree", "--empty"], &env, None)?,
+            };
+            listed = self.listed(&scope, &env);
+        }
+        let listed = listed?;
         let mut tracked: Vec<Tracked> = Vec::new();
+        let mut conflicted: HashSet<String> = HashSet::new();
         for entry in listing(&listed) {
+            if entry.stage != 0 {
+                conflicted.insert(entry.path.clone());
+            }
             match tracked.last_mut() {
                 // The stages of a conflict, one path: the work tree's file
                 // is what is kept.
@@ -296,40 +336,53 @@ impl Repo {
                 _ => tracked.push(entry),
             }
         }
-        let others = self.git(&["ls-files", "-z", "--others", "--exclude-standard", "--", scope.as_str()], &[], None)?;
-        let mut dirs = Dirs::default();
         let mut taken = Taken { head: head.clone(), ..Taken::default() };
+        // New files: past what a listing holds, too many to keep.
+        let others = match run_capped(&self.top, &["ls-files", "-z", "--others", "--exclude-standard", "--", scope.as_str()], &env, None, LONG, LISTED_MOST) {
+            Err(why) if why == LARGE => {
+                taken.new_left = true;
+                Vec::new()
+            }
+            other => other?,
+        };
+        let mut dirs = Dirs::default();
         let mut seen: HashMap<String, Stamp> = HashMap::new();
-        // What each path of the scope is in the tree: a blob, the index's
-        // entry as it is, or nothing.
+        // What each path of the scope is in the tree: a blob, one to read,
+        // the index's entry as it is, gone, or nothing (a new file not kept);
+        // with whether the index tracks it.
         enum Is {
             Blob(String, Stamp),
             Hash(Stamp),
             AsIndexed,
             Gone,
+            Nothing,
         }
-        let mut is: Vec<(String, Is)> = Vec::new();
+        let mut is: Vec<(String, Is, bool)> = Vec::new();
         let mut seedable: Vec<usize> = Vec::new();
         let known = self.known.borrow();
         for entry in &tracked {
             if entry.mode == "160000" {
                 // A repository inside, as a commit of its own: as indexed.
-                is.push((entry.path.clone(), Is::AsIndexed));
+                is.push((entry.path.clone(), Is::AsIndexed, true));
                 continue;
             }
             let meta = dirs.below(&self.top, &entry.path).then(|| std::fs::symlink_metadata(self.top.join(&entry.path)).ok()).flatten();
-            let Some(mut stamp) = meta.as_ref().and_then(Stamp::of) else {
+            let Some(raw) = meta.as_ref().and_then(Stamp::of) else {
                 // Not there: gone, but for what a sparse checkout keeps out.
                 let absent = meta.is_none();
-                is.push((entry.path.clone(), if absent && entry.skip && entry.stage == 0 { Is::AsIndexed } else { Is::Gone }));
+                is.push((entry.path.clone(), if absent && entry.skip && entry.stage == 0 { Is::AsIndexed } else { Is::Gone }, true));
                 continue;
             };
+            // The disk as it is, for telling a change meanwhile; the mode the
+            // index gives it where the disk's exec bit is not to be trusted,
+            // for the tree.
+            seen.insert(entry.path.clone(), raw);
+            let mut stamp = raw;
             if !filemode && stamp.mode != 0o120000 {
                 stamp.mode = if entry.mode == "100755" { 0o100755 } else { 0o100644 };
             }
-            seen.insert(entry.path.clone(), stamp);
             if let Some((was, oid)) = known.get(&entry.path).filter(|(was, _)| *was == stamp) {
-                is.push((entry.path.clone(), Is::Blob(oid.clone(), *was)));
+                is.push((entry.path.clone(), Is::Blob(oid.clone(), *was), true));
                 continue;
             }
             // As the person's Git last read it, and not since: its blob is
@@ -342,25 +395,23 @@ impl Repo {
                     && (ctime_s, ctime_n) == (stamp.ctime.0 as u32, stamp.ctime.1 as u32)
                     && ino == stamp.ino as u32
                     && size == stamp.size as u32
-                    // Changed within the same tick as the index was written,
-                    // Git cannot tell: read again.
                     && index_time.is_some_and(|index| (mtime_s, mtime_n) < index)
             });
             if as_read && entry.stage == 0 && !autocrlf {
                 seedable.push(is.len());
-                is.push((entry.path.clone(), Is::Blob(entry.oid.clone(), stamp)));
+                is.push((entry.path.clone(), Is::Blob(entry.oid.clone(), stamp), true));
                 continue;
             }
-            is.push((entry.path.clone(), Is::Hash(stamp)));
+            is.push((entry.path.clone(), Is::Hash(stamp), true));
         }
         drop(known);
         // Those the person's Git read through a filter or a line-end change
         // are read again, as they are.
         if !seedable.is_empty() {
-            let paths: Vec<&str> = seedable.iter().filter_map(|&n| is.get(n).map(|(p, _)| p.as_str())).collect();
+            let paths: Vec<&str> = seedable.iter().filter_map(|&n| is.get(n).map(|(p, _, _)| p.as_str())).collect();
             let converted = self.converted(&paths)?;
             for &n in &seedable {
-                if let Some((path, what)) = is.get_mut(n)
+                if let Some((path, what, _)) = is.get_mut(n)
                     && converted.contains(path.as_str())
                     && let Is::Blob(_, stamp) = what
                 {
@@ -368,8 +419,23 @@ impl Repo {
                 }
             }
         }
+        // A blob is a file's bytes only where it is as large: a line end Git
+        // changed when the file was added, under settings since changed, is
+        // not, and the file is read.
+        if !seedable.is_empty() {
+            let ids: Vec<&str> = seedable.iter().filter_map(|&n| if let Some((_, Is::Blob(oid, _), _)) = is.get(n) { Some(oid.as_str()) } else { None }).collect();
+            let sizes = self.sizes(&ids).unwrap_or_default();
+            for &n in &seedable {
+                if let Some((_, what, _)) = is.get_mut(n)
+                    && let Is::Blob(oid, stamp) = what
+                    && sizes.get(oid.as_str()) != Some(&stamp.size)
+                {
+                    *what = Is::Hash(*stamp);
+                }
+            }
+        }
         // Tracked files too large to read are left as the index has them.
-        for (path, what) in is.iter_mut() {
+        for (path, what, _) in is.iter_mut() {
             if let Is::Hash(stamp) = what
                 && stamp.size > FILE_MOST
             {
@@ -387,11 +453,12 @@ impl Repo {
             if path.ends_with('/') || !safe_path(path) || !dirs.below(&self.top, path) {
                 continue;
             }
-            let Some(mut stamp) = std::fs::symlink_metadata(self.top.join(path)).ok().as_ref().and_then(Stamp::of) else { continue };
+            let Some(raw) = std::fs::symlink_metadata(self.top.join(path)).ok().as_ref().and_then(Stamp::of) else { continue };
+            seen.insert(path.to_owned(), raw);
+            let mut stamp = raw;
             if !filemode && stamp.mode != 0o120000 {
                 stamp.mode = 0o100644;
             }
-            seen.insert(path.to_owned(), stamp);
             if stamp.size > FILE_MOST {
                 taken.left.push(path.to_owned());
                 continue;
@@ -401,30 +468,39 @@ impl Repo {
         }
         if new.len() > NEW_MOST || bytes > NEW_BYTES_MOST {
             taken.new_left = true;
-            new.clear();
         }
-        let known = self.known.borrow();
-        for (path, stamp) in &new {
-            match known.get(path).filter(|(was, _)| was == stamp) {
-                Some((_, oid)) => is.push((path.clone(), Is::Blob(oid.clone(), *stamp))),
-                None => is.push((path.clone(), Is::Hash(*stamp))),
+        if !taken.new_left {
+            let known = self.known.borrow();
+            for (path, stamp) in new {
+                let what = match known.get(&path).filter(|(was, _)| *was == stamp) {
+                    Some((_, oid)) => Is::Blob(oid.clone(), stamp),
+                    None => Is::Hash(stamp),
+                };
+                is.push((path, what, false));
             }
         }
-        drop(known);
-        // Read what must be: one Git process for all.
-        let wanted: Vec<(String, Stamp)> = is.iter().filter_map(|(p, what)| if let Is::Hash(stamp) = what { Some((p.clone(), *stamp)) } else { None }).collect();
-        let blobs = self.hash(&wanted)?;
+        // Read what must be: one Git process for all, or fewer at a time
+        // where one of them cannot be read.
+        let wanted: Vec<(String, Stamp)> = is.iter().filter_map(|(p, what, _)| if let Is::Hash(stamp) = what { Some((p.clone(), *stamp)) } else { None }).collect();
+        let mut reads = self.hash(&wanted)?.into_iter();
+        for (path, what, tracked) in is.iter_mut() {
+            let Is::Hash(stamp) = what else { continue };
+            *what = match reads.next() {
+                Some(Read::Blob(oid)) => Is::Blob(oid, *stamp),
+                Some(Read::Gone) if *tracked => Is::Gone,
+                Some(Read::Gone) => Is::Nothing,
+                _ => {
+                    taken.left.push(path.clone());
+                    if *tracked { Is::AsIndexed } else { Is::Nothing }
+                }
+            };
+        }
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         {
+            // One changed in the last seconds may change again within the
+            // same tick: read again next time.
             let mut known = self.known.borrow_mut();
-            for ((path, stamp), oid) in wanted.iter().zip(&blobs) {
-                // One changed in the last seconds may change again within the
-                // same tick: read again next time.
-                if stamp.mtime.0 < now - 2 {
-                    known.insert(path.clone(), (*stamp, oid.clone()));
-                }
-            }
-            for (path, what) in &is {
+            for (path, what, _) in &is {
                 if let Is::Blob(oid, stamp) = what
                     && stamp.mtime.0 < now - 2
                 {
@@ -432,34 +508,30 @@ impl Repo {
                 }
             }
         }
-        let mut blobs = blobs.into_iter();
+        // Lines only for what differs from the copy: a stage-0 line takes an
+        // entry's place, and a removal comes first only where the stages of a
+        // conflict are to go. An empty file is written anew all the same: one
+        // only meant to be added (`git add -N`) is not in a tree its entry
+        // gives.
+        let indexed: HashMap<&str, (&str, &str)> = tracked.iter().filter(|t| t.stage == 0 && !EMPTY.contains(&t.oid.as_str())).map(|t| (t.path.as_str(), (t.mode.as_str(), t.oid.as_str()))).collect();
         let mut info = Vec::new();
-        let single: HashSet<&str> = tracked.iter().filter(|t| t.stage == 0).map(|t| t.path.as_str()).collect();
-        for (path, what) in &is {
+        for (path, what, _) in &is {
             let line = |mode: &str, oid: &str| format!("{mode} {oid}\t{path}\0");
             match what {
-                Is::AsIndexed => {
-                    // The index's entry as it is, but where a conflict or a
-                    // file too large to read left no single one.
-                    if !single.contains(path.as_str()) {
+                Is::AsIndexed if conflicted.contains(path) && !indexed.contains_key(path.as_str()) => info.extend_from_slice(line("0", &zero).as_bytes()),
+                Is::Gone => info.extend_from_slice(line("0", &zero).as_bytes()),
+                Is::Blob(oid, stamp) if indexed.get(path.as_str()) != Some(&(stamp.mode_text(), oid.as_str())) => {
+                    if conflicted.contains(path) {
                         info.extend_from_slice(line("0", &zero).as_bytes());
                     }
-                }
-                Is::Gone => info.extend_from_slice(line("0", &zero).as_bytes()),
-                Is::Blob(oid, stamp) => {
-                    info.extend_from_slice(line("0", &zero).as_bytes());
                     info.extend_from_slice(line(stamp.mode_text(), oid).as_bytes());
                 }
-                Is::Hash(stamp) => {
-                    let Some(oid) = blobs.next() else { return Err("Git read fewer files than it was given.".into()) };
-                    info.extend_from_slice(line("0", &zero).as_bytes());
-                    info.extend_from_slice(line(stamp.mode_text(), &oid).as_bytes());
-                }
+                _ => {}
             }
         }
         // A conflict outside the scope leaves no tree to write: those paths
         // are left out of it.
-        let unmerged = self.git(&["ls-files", "-z", "-u"], &[], None)?;
+        let unmerged = self.git(&["ls-files", "-z", "-u"], &env, None)?;
         let mut outside = HashSet::new();
         for record in unmerged.split(|&b| b == 0).filter(|r| !r.is_empty()) {
             let text = String::from_utf8_lossy(record);
@@ -470,19 +542,8 @@ impl Repo {
                 info.extend_from_slice(format!("0 {zero}\t{path}\0").as_bytes());
             }
         }
-        // The person's index as a start, for what is outside the scope; one
-        // that cannot be read as a copy is begun from HEAD.
-        let index = Scratch::new()?;
-        let env = [("GIT_INDEX_FILE", index.0.as_path())];
-        let update = |info: &[u8]| if info.is_empty() { Ok(Vec::new()) } else { self.git(&["update-index", "-z", "--index-info"], &env, Some(info)) };
-        let copied = std::fs::copy(self.git_dir.join("index"), &index.0).is_ok();
-        if !(copied && update(&info).is_ok()) {
-            let _ = std::fs::remove_file(&index.0);
-            match &head {
-                Some(head) => self.git(&["read-tree", head], &env, None)?,
-                None => self.git(&["read-tree", "--empty"], &env, None)?,
-            };
-            update(&info)?;
+        if !info.is_empty() {
+            self.git(&["update-index", "-z", "--index-info"], &env, Some(&info))?;
         }
         taken.tree = self.text(&["write-tree"], &env)?;
         if !object_id(&taken.tree) {
@@ -492,31 +553,116 @@ impl Repo {
         Ok(taken)
     }
 
+    /// What the copy of the index at `env` tracks in the scope, as
+    /// `git ls-files -s -v --debug` tells it; `TOO_MANY` past what a
+    /// listing holds.
+    fn listed(&self, scope: &str, env: &[(&str, &Path)]) -> Result<Vec<u8>, String> {
+        run_capped(&self.top, &["ls-files", "-z", "-s", "-v", "--debug", "--", scope], env, None, LONG, LISTED_MOST).map_err(|why| if why == LARGE { TOO_MANY.to_owned() } else { why })
+    }
+
+    /// The size of each blob of `ids` that is in Git's store, read from its
+    /// header.
+    fn sizes(&self, ids: &[&str]) -> Result<HashMap<String, u64>, String> {
+        let mut sizes = HashMap::new();
+        for chunk in ids.chunks(100_000) {
+            let input: String = chunk.iter().map(|id| format!("{id}\n")).collect();
+            let out = run_capped(&self.top, &["cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"], &[], Some(input.as_bytes()), LONG, LISTED_MOST)?;
+            for line in String::from_utf8_lossy(&out).lines() {
+                let mut fields = line.split(' ');
+                if let (Some(id), Some("blob"), Some(Ok(size))) = (fields.next(), fields.next(), fields.next().map(str::parse::<u64>)) {
+                    sizes.insert(id.to_owned(), size);
+                }
+            }
+        }
+        Ok(sizes)
+    }
+
     /// Of `paths`, those whose blob is not their bytes as they are: a filter,
     /// a line-end change, `ident` or an encoding of the work tree applies
     /// to them. Git only reads what the attributes say; nothing runs.
     fn converted(&self, paths: &[&str]) -> Result<HashSet<String>, String> {
-        let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
-        let out = run_capped(&self.top, &["check-attr", "-z", "--stdin", "filter", "text", "eol", "crlf", "ident", "working-tree-encoding"], &[], Some(&input), LONG, LISTED_MOST)?;
         let mut converted = HashSet::new();
-        let mut fields = out.split(|&b| b == 0);
-        while let (Some(path), Some(attr), Some(value)) = (fields.next(), fields.next(), fields.next()) {
-            let value = String::from_utf8_lossy(value);
-            let converts = match attr {
-                b"eol" => value != "unspecified",
-                b"ident" => value == "set",
-                _ => value != "unspecified" && value != "unset",
-            };
-            if converts {
-                converted.insert(String::from_utf8_lossy(path).into_owned());
+        for chunk in paths.chunks(20_000) {
+            let input: Vec<u8> = chunk.iter().flat_map(|p| p.bytes().chain([0])).collect();
+            let out = run_capped(&self.top, &["check-attr", "-z", "--stdin", "filter", "text", "eol", "crlf", "ident", "working-tree-encoding"], &[], Some(&input), LONG, LISTED_MOST)?;
+            let mut fields = out.split(|&b| b == 0);
+            while let (Some(path), Some(attr), Some(value)) = (fields.next(), fields.next(), fields.next()) {
+                let value = String::from_utf8_lossy(value);
+                let converts = match attr {
+                    b"eol" => value != "unspecified",
+                    b"ident" => value == "set",
+                    _ => value != "unspecified" && value != "unset",
+                };
+                if converts {
+                    converted.insert(String::from_utf8_lossy(path).into_owned());
+                }
             }
         }
         Ok(converted)
     }
 
     /// Writes the bytes of each file of `files` as a blob, as they are, and
-    /// tells their names in order. A link's blob is where it points.
-    fn hash(&self, files: &[(String, Stamp)]) -> Result<Vec<String>, String> {
+    /// tells what came of each, in order. Where Git cannot read them all at
+    /// once, those it cannot are found: one no longer there is gone, one that
+    /// cannot be opened unreadable. Git's own trouble is an error.
+    fn hash(&self, files: &[(String, Stamp)]) -> Result<Vec<Read>, String> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        if let Ok(blobs) = self.hash_all(files) {
+            return Ok(blobs.into_iter().map(Read::Blob).collect());
+        }
+        let mut reads = Vec::with_capacity(files.len());
+        for chunk in files.chunks(64) {
+            if let Ok(blobs) = self.hash_all(chunk) {
+                reads.extend(blobs.into_iter().map(Read::Blob));
+                continue;
+            }
+            // Each as it can be opened now, then those that can, together or
+            // alone.
+            let opened: Vec<Option<Read>> = chunk
+                .iter()
+                .map(|(path, stamp)| {
+                    let full = self.top.join(path);
+                    let open = if stamp.mode == 0o120000 { std::fs::read_link(&full).map(drop) } else { std::fs::File::open(&full).map(drop) };
+                    match open {
+                        Ok(()) => None,
+                        Err(_) if std::fs::symlink_metadata(&full).is_err() => Some(Read::Gone),
+                        Err(_) => Some(Read::Unreadable),
+                    }
+                })
+                .collect();
+            let readable: Vec<(String, Stamp)> = chunk.iter().zip(&opened).filter(|(_, read)| read.is_none()).map(|(one, _)| one.clone()).collect();
+            let blobs = match self.hash_all(&readable) {
+                Ok(blobs) => blobs.into_iter().map(Read::Blob).collect(),
+                Err(_) => {
+                    let mut each = Vec::with_capacity(readable.len());
+                    for one in &readable {
+                        each.push(match self.hash_all(std::slice::from_ref(one)).map(|mut b| b.pop()) {
+                            Ok(Some(oid)) => Read::Blob(oid),
+                            _ if std::fs::symlink_metadata(self.top.join(&one.0)).is_err() => Read::Gone,
+                            Err(why) => return Err(why),
+                            Ok(None) => return Err("Git did not read every file.".into()),
+                        });
+                    }
+                    each
+                }
+            };
+            let mut blobs: std::vec::IntoIter<Read> = blobs.into_iter();
+            for read in opened {
+                reads.push(match read {
+                    Some(read) => read,
+                    None => blobs.next().ok_or("Git did not read every file.")?,
+                });
+            }
+        }
+        Ok(reads)
+    }
+
+    /// Writes the bytes of each file of `files` as a blob, as they are, and
+    /// tells their names in order: all, or an error. A link's blob is where
+    /// it points.
+    fn hash_all(&self, files: &[(String, Stamp)]) -> Result<Vec<String>, String> {
         if files.is_empty() {
             return Ok(Vec::new());
         }
@@ -860,7 +1006,7 @@ impl Repo {
         }
         let rules: Vec<String> = rules.into_iter().collect();
         let found = self.entries(tree, &rules)?;
-        let staged: Vec<(String, bool, Entry)> = rules.iter().filter_map(|p| found.get(p).filter(|e| matches!(e.mode.as_str(), "100644" | "100755")).map(|e| (p.clone(), true, e.clone()))).collect();
+        let staged: Vec<(String, bool, Entry)> = rules.iter().filter_map(|p| found.get(p).filter(|e| matches!(e.mode.as_str(), "100644" | "100755") && e.size.is_some_and(|s| s <= FILE_MOST)).map(|e| (p.clone(), true, e.clone()))).collect();
         let blobs = Aside::new(&self.git_dir, "moonship-blobs")?;
         self.read_blobs(&blobs.0, &staged)?;
         let mirror = Aside::new(&self.git_dir, "moonship-rules")?;
@@ -874,7 +1020,7 @@ impl Repo {
         let input: Vec<u8> = paths.iter().flat_map(|p| p.bytes().chain([0])).collect();
         let mut command = command(&mirror.0);
         command.args(["check-ignore", "--no-index", "-z", "--stdin"]).env("GIT_DIR", &self.git_dir).env("GIT_WORK_TREE", &mirror.0);
-        let out = crate::review::capture(&mut command, Some(&input), LONG, OUT_MOST, true, "Git could not read the rules of then.").map_err(str::to_owned)?;
+        let out = through_files(&mut command, Some(&input), LONG, OUT_MOST, true, "Git could not read the rules of then.")?;
         ignored.extend(out.split(|&b| b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()));
         Ok(ignored)
     }
@@ -1269,10 +1415,15 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> Result<Scratch, String> {
+        Scratch::named("moonship-index")
+    }
+
+    /// A file named `label` and a random tag, in the temporary folder.
+    fn named(label: &str) -> Result<Scratch, String> {
         let mut bytes = [0u8; 8];
         crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
         let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Scratch(std::env::temp_dir().join(format!("moonship-index-{name}"))))
+        Ok(Scratch(std::env::temp_dir().join(format!("{label}-{name}"))))
     }
 }
 
@@ -1349,6 +1500,11 @@ struct Dirs(HashMap<PathBuf, bool>);
 impl Dirs {
     /// Whether every folder `path` (from the top) is in is a real folder.
     fn below(&mut self, top: &Path, path: &str) -> bool {
+        let Some((parent, _)) = path.rsplit_once('/') else { return true };
+        // Its folder was found real for a file before it.
+        if self.0.get(&top.join(parent)) == Some(&true) {
+            return true;
+        }
         let mut at = top.to_path_buf();
         let mut parts: Vec<&str> = path.split('/').collect();
         parts.pop();
@@ -1423,6 +1579,9 @@ fn command(folder: &Path) -> Command {
         }
     }
     command.env("LC_ALL", "C").env("GIT_TERMINAL_PROMPT", "0").env("GIT_NO_LAZY_FETCH", "1").env("GIT_OPTIONAL_LOCKS", "0");
+    // Tests read no configuration of the computer they run on.
+    #[cfg(test)]
+    tests::own_git(&mut command);
     command
 }
 
@@ -1436,7 +1595,7 @@ fn run(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option<&[u8]>
     for (name, value) in env {
         command.env(name, value);
     }
-    crate::review::capture(&mut command, input, timeout, OUT_MOST, false, "Git could not keep the files.").map_err(str::to_owned)
+    through_files(&mut command, input, timeout, OUT_MOST, false, "Git could not keep the files.")
 }
 
 /// As `run`, with what it may tell up to `cap`.
@@ -1446,14 +1605,14 @@ fn run_capped(folder: &Path, args: &[&str], env: &[(&str, &Path)], input: Option
     for (name, value) in env {
         command.env(name, value);
     }
-    crate::review::capture(&mut command, input, timeout, cap, false, "Git could not keep the files.").map_err(str::to_owned)
+    through_files(&mut command, input, timeout, cap, false, "Git could not keep the files.")
 }
 
 /// As `run`, where an exit of 1 says "none" (check-ignore).
 fn run_none_is_one(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, String> {
     let mut command = command(folder);
     command.args(args);
-    crate::review::capture(&mut command, input, LONG, OUT_MOST, true, "Git could not read its rules.").map_err(str::to_owned)
+    through_files(&mut command, input, LONG, OUT_MOST, true, "Git could not read its rules.")
 }
 
 /// Runs Git to write a commit of Moonship's, whoever the person is to Git.
@@ -1463,8 +1622,76 @@ fn run_as_moonship(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result
     for (name, value) in [("GIT_AUTHOR_NAME", "Moonship"), ("GIT_AUTHOR_EMAIL", "checkpoints@moonship.invalid"), ("GIT_COMMITTER_NAME", "Moonship"), ("GIT_COMMITTER_EMAIL", "checkpoints@moonship.invalid")] {
         command.env(name, value);
     }
-    crate::review::capture(&mut command, input, SHORT, OUT_MOST, false, "Git could not keep the files.").map_err(str::to_owned)
+    through_files(&mut command, input, SHORT, OUT_MOST, false, "Git could not keep the files.")
 }
+
+/// Runs `command` to its end and tells what it printed: what it is given
+/// and what it tells go through files of Moonship's own, not pipes, so that
+/// a long listing goes at the speed of the disk. One that takes longer than
+/// `timeout` is asked to stop, then stopped, as one that tells more than
+/// `cap` bytes is (`LARGE`). It failed unless it ended well, or with 1 where
+/// `one_is_fine`.
+fn through_files(command: &mut std::process::Command, input: Option<&[u8]>, timeout: Duration, cap: usize, one_is_fine: bool, failure: &str) -> Result<Vec<u8>, String> {
+    use std::io::{Read as _, Seek, Write};
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let open = |path: &Path| std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path).map_err(|_| failure.to_owned());
+    let given = Scratch::named("moonship-given")?;
+    let stdin = match input {
+        Some(bytes) => {
+            let mut file = open(&given.0)?;
+            file.write_all(bytes).and_then(|()| file.rewind()).map_err(|_| failure.to_owned())?;
+            Stdio::from(file)
+        }
+        None => Stdio::null(),
+    };
+    let told = Scratch::named("moonship-told")?;
+    let mut out = open(&told.0)?;
+    let into = out.try_clone().map_err(|_| failure.to_owned())?;
+    let mut child = command.process_group(0).stdin(stdin).stdout(into).stderr(Stdio::null()).spawn().map_err(|_| failure.to_owned())?;
+    let deadline = Instant::now() + timeout;
+    let mut pause = Duration::from_micros(250);
+    let status = loop {
+        let over = out.metadata().is_ok_and(|m| m.len() > cap as u64);
+        match child.try_wait() {
+            Ok(Some(_)) if over => return Err(LARGE.to_owned()),
+            Ok(Some(status)) => break status,
+            Ok(None) if !over && Instant::now() < deadline => {}
+            // Only one that still runs is stopped: the number of one that
+            // ended may be another's.
+            Ok(None) => {
+                stop(&mut child);
+                return Err(if over { LARGE.to_owned() } else { failure.to_owned() });
+            }
+            Err(_) => return Err(failure.to_owned()),
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(5));
+    };
+    if !(status.success() || (one_is_fine && status.code() == Some(1))) {
+        return Err(failure.to_owned());
+    }
+    let mut bytes = Vec::new();
+    out.rewind().and_then(|()| out.read_to_end(&mut bytes)).map_err(|_| failure.to_owned())?;
+    Ok(bytes)
+}
+
+/// Git takes its lock files along when it is asked to stop; killed, it
+/// leaves them. Asked first, then killed a second later.
+fn stop(child: &mut std::process::Child) {
+    let group = child.id() as crate::sys::Pid;
+    let _ = crate::sys::signal_group(group, crate::sys::SIGTERM);
+    let until = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = crate::sys::signal_group(group, crate::sys::SIGKILL);
+    let _ = child.wait();
+}
+
+/// What a command that told more than it may is failed with.
+const LARGE: &str = "Git told more than can be read.";
 
 #[cfg(test)]
 pub(crate) mod tests;
