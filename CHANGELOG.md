@@ -59,6 +59,7 @@
 - OpenCode is a chat, and so are Gemini CLI, Qwen Code, Kimi, Droid, Auggie and Cline where they are installed: each with its plan, its steps and edits, the leave it asks on cards, its models and its modes. A folder it does not trust yet asks first, with Trust and Go On.
 - Resume a Conversation… (⌘Y) lists Pi’s and OpenCode’s conversations too, and resumes one as a chat or in a Terminal.
 - The model picker names Pi’s models as Pi does.
+- OpenCode and the agents that speak ACP are chats alone: they do not go on in a Terminal, and an OpenCode chat takes no profile arguments. GitHub Copilot and Cursor are not chats yet.
 - From a shell: moonship open -- chat:pi, chat:opencode or chat:gemini.
 
 ### When a plan runs out
@@ -131,7 +132,7 @@
 ### A page for every project
 
 - File ▸ Projects…, Project Settings… in a project’s menu, or Open Projects in Settings opens the Projects page: every project of the computer, and All Projects, which each project follows unless its own page says otherwise.
-- A project’s page sets its name, colour and mark in the list, where its workspaces go, how their branches are named and the branch new work starts from.
+- A project’s page sets its name, colour and mark in the list, where its workspaces go, how their branches are named and the branch new work starts from. Its actions and its own profile are set from the Run button and the project’s menu, not yet on the page.
 - Project variables are NAME and value rows given to every Terminal, agent, action and setup of the project, pasted from a .env file if you like. A profile’s value wins. They stay on that computer, never in the repository and never on a phone.
 - Only you change a project’s settings or read a hidden value, in the window or in a shell of your own. A program in a Terminal, an agent too, cannot, and a shell inside tmux or screen counts as a program. Where the settings file cannot be read, Moonship says why and changes nothing in it.
 - Brought along: a new workspace can have the project’s node_modules, target or other ignored folders, copied at almost no cost in room on APFS and on Linux disks that can, or linked.
@@ -249,26 +250,16 @@
 
 ### Not in this release
 
-- Pull requests and issues are GitHub’s alone.
-- Talking instead of typing, browser profiles, private pages, Import Cookies and Point at Elements are on a Mac alone.
-- Moonship keeps no list of the agents’ MCP servers of its own: an agent’s servers are in the MCP Servers panel of its chat.
-- There is no webhook server, no board and no bots. A scheduled task runs on a clock, never on an event such as a failed check or a pull request opened.
-- There are no projects of several repositories yet, no pane for a phone simulator, no notifications pushed to a phone, no Windows app, no folding in the editor and no diff of pictures.
-- GitHub Copilot and Cursor are not chats yet. OpenCode asks no questions of its own in a chat, and its chat takes no profile arguments. A chat of OpenCode, or of another agent that speaks ACP, cannot go on in a Terminal.
-- An agent in a Terminal, and Antigravity, tell no time when a plan starts anew, so there they do not go on at the reset.
-- An Antigravity chat has no Fork from Here, nor panels for its servers, memory, permissions or sub-agents: those are in its own program, in the Terminal.
-- A fork stays in its workspace, a continuation is always a chat, and Changes shows one turn at a time, from the card under its answer.
-- Checkpoints keep no ignored files, no file over 10 MB, and no new files when more than 20,000 are new at once; a folder outside Git has none.
-- Find in Project replaces nothing and takes no regular expressions. Shortcuts take no key sequences and no double-tapped modifiers.
-- An action runs nothing when an agent’s turn ends, and is not typed into a Terminal without running. Open In has no command of your own.
-- The pull request page has no labels or reactions, does not edit or delete a posted comment, and does not approve or review another person’s pull request.
-- Issues are read one project at a time, the first 50 by the filters, and an issue’s title and words are not edited in the window.
-- A scheduled task is made on its page or with moonship tasks, not from a message of a chat, and an issue is filed on its page, not from a message or a note.
-- Discard takes whole files: some lines of a file are not discarded alone.
-- Rows of the list are not dragged into another order, and a workspace does not nest under the one it was made from.
-- A project’s actions and its profile are not on its page yet. Its variables come from no secret store such as the keychain.
-- A PDF opens page by page on a Mac alone.
-- The phone apps have no browser profiles, Files editor tools, Projects page, Welcome page, shortcuts of your own, Find in Project, talking instead of typing through Moonship, ! lines, marking up a picture or the new Settings page.
+- Pull requests and issues are GitHub’s alone, and a scheduled task is never started by an event on GitHub.
+- Talking instead of typing, and browser profiles, are on a Mac alone. Point at Elements does not reach inside a frame of another site, such as a video or a payment form.
+- Moonship does not manage the agents’ MCP servers: each agent’s are in the MCP Servers panel of its chat.
+- Cookies come from another browser only when you import them.
+- The keys of a place, as against a menu command’s, cannot be changed yet.
+- The phone apps do not show the card that allows a repository’s own Git programs: a step that needs it says to allow them in the Moonship window on a computer.
+- No diff of pictures, no discarding of chosen lines, and no folding of JSON.
+- Rows of the list are not dragged into another order, and none nest under another.
+- No settings for movement or for the size of the window’s text and controls.
+- No projects of several repositories, no pane for a phone simulator, no notifications pushed to a phone, no Windows app, no plug-ins, no bots and no board.
 
 ## 0.28.0 · 2026-12-19
 
