@@ -259,11 +259,16 @@ fn messages_waiting_for_a_pi_whose_terminal_is_closed_are_not_sent_and_are_shown
     assert!(!std::fs::read_to_string(ms.dir.join("home/pi-ran")).unwrap_or_default().contains("three"));
 }
 
-/// A Pi whose Terminal closed while a message waited for it, and the
-/// Terminal where Pi goes on with its conversation: the message's id.
-fn closed_while_one_waits(ms: &Moonship) -> (String, String) {
+/// The conversation of the typed Pi stand-in.
+const TYPED: &str = "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6";
+
+/// A Pi whose Terminal closed while a message waited for it, after a turn
+/// of its conversation (Resume a Conversation lists it): the message's id.
+fn closed_while_one_waits(ms: &Moonship) -> String {
     let id = pi_terminal(ms, &[]);
     let (mut client, _) = Client::reach(ms, &id);
+    ms.ok(&["write", &id, "hello\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("You said: hello")));
     ms.ok(&["write", &id, "ask\r"]);
     client.until(|l| l.contains(r#""phase":"asking""#));
     let waiting = send(&mut client, "kept through two chats");
@@ -271,7 +276,7 @@ fn closed_while_one_waits(ms: &Moonship) -> (String, String) {
     ms.ok(&["close", &id]);
     client.until(|l| item(l, &waiting).is_some_and(|i| i.contains(r#""state":"failed""#)));
     assert!(client.ends(), "the chat of a closed Terminal went on");
-    (pi_terminal(ms, &["--session", "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6"]), waiting)
+    waiting
 }
 
 /// That message, as the first lines of a chat show it: not sent, and why.
@@ -287,7 +292,8 @@ fn shown_not_sent(lines: &[String], waiting: &str) {
 #[test]
 fn a_message_not_sent_that_a_chat_took_in_is_kept_again_when_that_chat_ends_and_the_next_one_shows_it() {
     let ms = agents();
-    let (again, waiting) = closed_while_one_waits(&ms);
+    let waiting = closed_while_one_waits(&ms);
+    let again = pi_terminal(&ms, &["--session", TYPED]);
     // Its chat, whose minute is a second, shows the message; nobody looks
     // for a while, and it ends.
     let mut second = Follower::start(&ms, &again, 1000);
@@ -305,13 +311,28 @@ fn a_message_not_sent_that_a_chat_took_in_is_kept_again_when_that_chat_ends_and_
 #[test]
 fn a_message_not_sent_that_a_chat_took_in_is_shown_by_the_next_one_also_when_that_chat_was_killed() {
     let ms = agents();
-    let (again, waiting) = closed_while_one_waits(&ms);
+    let waiting = closed_while_one_waits(&ms);
+    let again = pi_terminal(&ms, &["--session", TYPED]);
     let second = Follower::start(&ms, &again, 60_000);
     let (mut looked, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
     shown_not_sent(&first, &waiting);
     drop(second);
     assert!(looked.ends(), "the killed chat went on");
     let (_, first) = Client::reach(&ms, &again);
+    shown_not_sent(&first, &waiting);
+}
+
+/// The conversation of a typed Pi whose Terminal closed while a message
+/// waited, resumed as a chat as Resume a Conversation does: the chat, in a
+/// Terminal of its own, shows the message not sent, with its reason.
+#[test]
+fn a_message_that_waited_when_a_typed_pis_terminal_closed_is_shown_by_the_chat_its_conversation_is_resumed_in() {
+    let ms = agents();
+    let waiting = closed_while_one_waits(&ms);
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi.pl").as_bytes());
+    let opened = ms.ok(&["projects", "resume", "pi", TYPED, "chat"]).trim().to_owned();
+    let terminal = opened.strip_prefix(r#"{"version":1,"terminal":"#).and_then(|rest| rest.strip_suffix('}')).unwrap_or_else(|| panic!("{opened}")).to_owned();
+    let (_, first) = Client::hello(&ms, &terminal, r#"{"hello":1,"app":"test","last":100}"#);
     shown_not_sent(&first, &waiting);
 }
 
