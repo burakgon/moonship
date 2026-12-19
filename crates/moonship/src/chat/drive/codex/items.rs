@@ -65,6 +65,9 @@ fn ran(item: &J, done: bool, folder: &str) -> J {
     } else if item.str("source") == Some("userShell") {
         // A line the person ran with ! (0.29).
         step("run", ("Running", "You ran"), &command, state).with("by", "you")
+    } else if state == "refused" {
+        // Codex did not run it: never "Ran".
+        step("run", ("Running", "Not run"), &command, state)
     } else {
         step("run", ("Running", "Ran"), &command, state)
     };
@@ -122,7 +125,35 @@ fn changed(item: &J, done: bool, folder: &str) -> J {
     } else {
         ("Editing", "Edited")
     };
-    step("edit", titles, &paths.join(", "), state(item, done)).with("add", add).with("del", del).with("diff", diff)
+    let state = state(item, done);
+    // Codex did not make it: never "Edited".
+    let titles = if state == "refused" { ("Editing", "Not made") } else { titles };
+    step("edit", titles, &paths.join(", "), state).with("add", add).with("del", del).with("diff", diff)
+}
+
+/// A step Codex's own reviewer judged (`item/autoApprovalReview/completed`,
+/// told before the step's end): one it refused says so, one whose review
+/// failed or ran out of time says that, each with the reviewer's words.
+/// Codex refuses what a review that failed was asked, and calls it denied
+/// (guardian-reviewer `completion.rs`).
+pub fn reviewed(step: &mut J, review: &J) {
+    if step.str("kind") != Some("step") {
+        return;
+    }
+    let why = review.str("rationale").map(str::trim).unwrap_or_default();
+    let failed = why.starts_with("Automatic approval review failed");
+    let (title, state) = match review.str("status") {
+        Some("denied") if !failed => ("Refused by Codex’s reviewer", "refused"),
+        Some("denied" | "timedOut") => ("Not run, Codex’s review failed", "failed"),
+        Some("aborted") => ("Not run, its review was stopped", "stopped"),
+        _ => return,
+    };
+    let title = if step.str("verb") == Some("edit") { title.replace("Not run", "Not made") } else { title.to_owned() };
+    step.set("title", title);
+    step.set("state", state);
+    if !why.is_empty() && step.str("out").is_none_or(str::is_empty) {
+        step.set("out", why);
+    }
 }
 
 /// The words a tool gave.
@@ -583,6 +614,24 @@ mod tests {
     }
 
     #[test]
+    fn a_step_codexs_reviewer_refused_or_failed_to_review_says_so_and_never_ran() {
+        let refused = || item(&J::parse(r#"{"type":"commandExecution","id":"c","command":"echo x > /tmp/out","commandActions":[],"status":"declined"}"#).unwrap(), true, "/w").unwrap();
+        let review = |line: &str| {
+            let mut step = refused();
+            reviewed(&mut step, &J::parse(line).unwrap());
+            step.text()
+        };
+        let denied = review(r#"{"status":"denied","riskLevel":"high","rationale":"It writes outside the workspace."}"#);
+        assert!(denied.contains(r#""title":"Refused by Codex’s reviewer""#) && denied.contains(r#""state":"refused""#) && denied.contains(r#""out":"It writes outside the workspace.""#), "{denied}");
+        let failed = review(r#"{"status":"denied","riskLevel":null,"rationale":"Automatic approval review failed: the model did not answer."}"#);
+        assert!(failed.contains(r#""title":"Not run, Codex’s review failed""#) && failed.contains(r#""state":"failed""#) && failed.contains("did not answer"), "{failed}");
+        let late = review(r#"{"status":"timedOut","rationale":"Automatic approval review timed out."}"#);
+        assert!(late.contains(r#""title":"Not run, Codex’s review failed""#), "{late}");
+        // Allowed, it is what Codex then says of it.
+        assert!(review(r#"{"status":"approved"}"#).contains(r#""title":"Not run""#));
+    }
+
+    #[test]
     fn a_command_is_told_as_a_person_writes_it_and_one_that_looks_by_what_it_looks_at() {
         let ran = |rest: &str, done| told(&format!(r#"{{"type":"commandExecution","id":"c",{rest}}}"#), done);
         assert_eq!(
@@ -599,6 +648,7 @@ mod tests {
         // One a person ran is their command, whatever it does.
         assert!(ran(&format!(r#"{search},"source":"userShell","status":"completed""#), true).contains(r#""title":"You ran","what":"rg -n todo src""#));
         assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""state":"refused""#));
+        assert!(ran(r#""command":"rm x","commandActions":[],"status":"declined""#, true).contains(r#""title":"Not run""#));
     }
 
     #[test]

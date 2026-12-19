@@ -171,6 +171,15 @@ pub struct Joined {
     open: HashMap<String, Open>,
     /// The last plan, if nothing came after it.
     planned: bool,
+    /// What Codex's reviewer said of each step it judged, by the step,
+    /// until the step's end.
+    reviews: HashMap<String, J>,
+    /// A turn of Plan First was begun where nothing can be written, which
+    /// the thread keeps until it is told what the person chose again.
+    planning: bool,
+    /// What the thread was told it may do last, other than in Plan First:
+    /// its approval policy, reviewer and sandbox, as Codex said them.
+    told: Option<(J, J, J)>,
     asks: HashMap<String, Ask>,
     /// The conversations of its sub-agents, with the name of each.
     kin: HashMap<String, String>,
@@ -281,6 +290,9 @@ impl Joined {
             trouble: false,
             open: HashMap::new(),
             planned: false,
+            reviews: HashMap::new(),
+            planning: false,
+            told: None,
             asks: HashMap::new(),
             kin: HashMap::new(),
             helping: HashMap::new(),
@@ -747,7 +759,10 @@ impl Joined {
         }
         self.planned = item.str("type") == Some("plan");
         self.compacting &= item.str("type") != Some("contextCompaction");
-        let shown = items::item(item, true, &self.folder);
+        let mut shown = items::item(item, true, &self.folder);
+        if let (Some(shown), Some(review)) = (shown.as_mut(), self.reviews.remove(id)) {
+            items::reviewed(shown, &review);
+        }
         self.tell_turn(turn);
         match shown {
             Some(mut shown) => {
@@ -867,6 +882,12 @@ impl Joined {
             "thread/reverted" => self.over = true,
             "item/started" => self.began(params.get("item").cloned().unwrap_or_default(), turn),
             "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn),
+            // Codex's reviewer judged a step: told before the step's end.
+            "item/autoApprovalReview/completed" => {
+                if let (Some(target), Some(review)) = (params.str("targetItemId"), params.get("review")) {
+                    self.reviews.insert(target.to_owned(), review.clone());
+                }
+            }
             "item/agentMessage/delta" | "item/plan/delta" | "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => self.grows(id, "text", more),
             "item/reasoning/summaryPartAdded" if params.num("summaryIndex").is_some_and(|n| n > 0.0) && self.open.get(id).is_some_and(|open| open.told) => self.grows(id, "text", "\n\n"),
             "item/commandExecution/outputDelta" => self.grows(id, "out", more),
@@ -981,6 +1002,13 @@ impl Joined {
             return;
         }
         self.tell_turn(&id);
+        // Planned where nothing could be written: the thread takes back
+        // what the person chose, for a Codex in a Terminal that shares it.
+        if self.planning && self.socket.is_some() {
+            let mut params = self.thread();
+            self.chosen_again(&mut params);
+            self.call("thread/settings/update", params, For::Choice);
+        }
         // Words it began and left for what it was told meanwhile are not in
         // its conversation.
         let words = |open: &Open| matches!(open.item.str("type"), Some("agentMessage" | "reasoning" | "plan"));
@@ -1034,9 +1062,14 @@ impl Joined {
         self.mode = settings.get("collaborationMode").and_then(|m| m.str("mode")).unwrap_or("default").to_owned();
         if let Some(approval) = settings.get("approvalPolicy") {
             let sandbox = settings.get("sandboxPolicy").or_else(|| settings.get("sandbox")).cloned().unwrap_or_default();
-            self.access = access_of(approval, settings.str("approvalsReviewer"), &sandbox).to_owned();
-            if self.access_next.as_deref() == Some(self.access.as_str()) {
-                self.access_next = None;
+            // Plan First's own, which Moonship set: the person's choice stays.
+            let planning = self.planning && approval.as_str() == Some(PLANNING.0) && matches!(sandbox.str("type").or_else(|| sandbox.as_str()), Some("readOnly" | "read-only"));
+            if !planning {
+                self.access = access_of(approval, settings.str("approvalsReviewer"), &sandbox).to_owned();
+                self.told = Some((approval.clone(), settings.get("approvalsReviewer").cloned().unwrap_or(J::Null), sandbox));
+                if self.access_next.as_deref() == Some(self.access.as_str()) {
+                    self.access_next = None;
+                }
             }
         }
         if self.mode != "plan" {
@@ -1195,13 +1228,40 @@ impl Joined {
             if let Some(mode) = going.with {
                 params.set("collaborationMode", self.mode_of(mode));
             }
-            // What it may do unasked, chosen since: from this turn on.
-            if let Some((approval, reviewer, sandbox)) = self.access_next.as_deref().and_then(policy_of) {
+            if going.with.map_or(self.mode == "plan", |mode| mode == "plan") {
+                // Plan First holds whatever the model does.
+                let (approval, reviewer, sandbox) = PLANNING;
                 params.set("approvalPolicy", approval);
                 params.set("approvalsReviewer", reviewer);
                 params.set("sandboxPolicy", J::obj().with("type", sandbox));
+                self.planning = true;
+            } else if self.access_next.is_some() || self.planning {
+                // What it may do unasked, chosen since or before planning:
+                // from this turn on.
+                self.chosen_again(&mut params);
             }
             self.call("turn/start", params, For::Message(going.uuid));
+        }
+    }
+
+    /// Tells `params` what the person chose Codex may do unasked, or what
+    /// the thread had before Plan First where that was Codex's own.
+    fn chosen_again(&mut self, params: &mut J) {
+        self.planning = false;
+        if let Some((approval, reviewer, sandbox)) = policy_of(self.access_next.as_deref().unwrap_or(&self.access)) {
+            params.set("approvalPolicy", approval);
+            params.set("approvalsReviewer", reviewer);
+            params.set("sandboxPolicy", J::obj().with("type", sandbox));
+        } else if let Some((approval, reviewer, sandbox)) = self.told.clone() {
+            let sandbox = match sandbox.as_str() {
+                Some(named) => J::obj().with("type", if named == "read-only" { "readOnly" } else if named == "workspace-write" { "workspaceWrite" } else { "dangerFullAccess" }),
+                None => sandbox,
+            };
+            params.set("approvalPolicy", approval);
+            if !matches!(reviewer, J::Null) {
+                params.set("approvalsReviewer", reviewer);
+            }
+            params.set("sandboxPolicy", sandbox);
         }
     }
 
@@ -1786,13 +1846,22 @@ fn in_turn(shown: &J, turn: &str) -> J {
 }
 
 /// Moonship's words for what Codex may do unasked, with what each means
-/// for Codex (0.29).
+/// for Codex (0.29), as its sandbox and approval policy for each do it
+/// (`exec_policy.rs`: in a sandbox, a command runs unasked and one it stops
+/// fails, unless Codex asks to go further).
 const ACCESS: [(&str, &str, &str); 4] = [
-    ("ask", "Ask First", "Reads and runs what changes nothing; asks before anything else"),
-    ("edits", "Accept Edits", "Edits and runs commands in the workspace and the temporary folders; asks before going beyond them"),
+    ("ask", "Ask First", "Reads and runs commands where they can change nothing; asks you before an edit, and when Codex wants a command to go further"),
+    ("edits", "Accept Edits", "Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network"),
     ("auto", "Auto", "Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you"),
     ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),
 ];
+
+/// What Codex may do in a turn of Plan First, whatever the model does: it
+/// reads, and nothing can be written, nor is anyone asked to allow more.
+/// Codex's own Plan mode is words to the model alone: it sets no sandbox
+/// (`collaboration_mode_presets.rs`, `templates/plan.md`), and a write in it
+/// went through where the person had chosen Accept Edits.
+const PLANNING: (&str, &str, &str) = ("never", "user", "readOnly");
 
 /// How Codex is told a choice: its approval policy, who reviews what it
 /// asks, and its sandbox, as T3 Code's `codexRuntimeModeTurnDefaults` and

@@ -169,6 +169,17 @@ fn what_codex_may_do_unasked_is_chosen_in_the_words_of_every_agent_and_goes_with
     // Planning leaves it as it was and comes back to it.
     let planned = client.ask_lines(r#"{"do":"option","id":"mode","value":"plan"}"#);
     assert!(planned.last().unwrap().contains(r#""ok":true"#), "{planned:?}");
+    // Planned where nothing can be written, whatever the model does: Codex's
+    // own Plan mode is words to the model alone. The thread takes back what
+    // was chosen once the turn ends, and the next turn runs with it.
+    send(&mut client, "plan the frames");
+    turn(&mut client, "done");
+    let lines = |of: &str| log(&ms).lines().filter(|line| line.starts_with(of)).map(str::to_owned).collect::<Vec<_>>();
+    let plan = lines("turn/start ").last().cloned().unwrap_or_default();
+    assert!(plan.contains("approvalPolicy=never approvalsReviewer=user") && plan.contains(r#"sandboxPolicy={"type":"readOnly"}"#), "{}", log(&ms));
+    logs(&ms, r#"approvalPolicy=never approvalsReviewer=user sandboxPolicy={"type":"dangerFullAccess"}"#);
+    let back = lines("thread/settings/update ").last().cloned().unwrap_or_default();
+    assert!(back.contains(r#"sandboxPolicy={"type":"dangerFullAccess"}"#), "{}", log(&ms));
 }
 
 #[test]
