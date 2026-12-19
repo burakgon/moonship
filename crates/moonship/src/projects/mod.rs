@@ -36,7 +36,7 @@ const REPLY_LIMIT: usize = 8 << 20;
 /// The verbs of 0.29 that go to the worker of a workspace's changes, as
 /// ship, commit, push and pr do.
 fn shipping_verb(verb: &str) -> bool {
-    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve")
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve" | "programs" | "allow-programs")
 }
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
@@ -270,6 +270,12 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         // socket's process tree here too, before sending the request.
         if let Some(mut local) = crate::cli::local_connection(false).map_err(|_| UPDATE)? {
             exchange(&mut local, false, &["ship-access"])?;
+            // Only a person allows what a repository's settings run, as
+            // only a person sets a project's setup.
+            if args.first() == Some(&"allow-programs") {
+                exchange(&mut local, false, &["setup-access"])
+                    .map_err(|_| "A program in a Terminal cannot allow what a repository’s settings run. Allow it in the Moonship window.".to_owned())?;
+            }
         }
     }
     if let ["setup", folder, change @ ..] = args {

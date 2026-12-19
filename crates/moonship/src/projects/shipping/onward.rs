@@ -20,6 +20,76 @@ fn confirmed(core: &mut UnixStream, id: &str, folder: &str, given: &str, seen: &
     Ok(())
 }
 
+/// Files by name in a sentence: a few, then how many more.
+fn named(paths: &[String]) -> String {
+    const NAMED: usize = 6;
+    let mut names: Vec<String> = paths.iter().take(NAMED).map(|path| format!("“{}”", ship::shown(path))).collect();
+    if paths.len() > NAMED {
+        names.push(format!("and {} more", paths.len() - NAMED));
+    }
+    names.join(", ")
+}
+
+/// Why going on, or going back, would not be done: the files in the way.
+fn held_by(action: &str, p: &ship::Resume) -> Result<(), String> {
+    if action == "continue" && p.operation == ship::Operation::Rebase && !p.unstaged.is_empty() {
+        return Err(format!("Git will not go on while these files have changes that are not staged: {}. Stage or stash them, then Continue.", named(&p.unstaged)));
+    }
+    if action == "abort" && !p.lost.is_empty() {
+        return Err(format!("Aborting the rebase would throw away these files, which are not saved anywhere: {}. Commit or stash them, then Abort.", named(&p.lost)));
+    }
+    Ok(())
+}
+
+/// The repository's own settings that run programs, as the panel's card and
+/// the phones show them: each whole, the file it is in, whether it changes
+/// with what is pulled, and what it was when last allowed.
+pub(super) fn programs_json(folder: &str) -> Result<String, String> {
+    let p = ship::programs(folder)?;
+    let before = p.before.as_deref().unwrap_or_default();
+    let list: Vec<String> = p
+        .listed
+        .iter()
+        .map(|program| {
+            let was = before.iter().find(|(key, _)| *key == program.key).map(|(_, value)| value);
+            let was = match was {
+                Some(value) if *value == program.value => "null".to_owned(),
+                Some(value) => quoted(value),
+                None if p.before.is_some() => r#""""#.to_owned(),
+                None => "null".to_owned(),
+            };
+            format!(
+                r#"{{"key":{},"value":{},"file":{},"moves":{},"was":{was}}}"#,
+                quoted(&program.key), quoted(&program.value), quoted(&program.file), program.moves,
+            )
+        })
+        .collect();
+    let gone: Vec<String> = before.iter().filter(|(key, _)| !p.listed.iter().any(|program| program.key == *key)).map(|(key, _)| quoted(key)).collect();
+    Ok(format!(
+        r#"{{"version":1,"hash":"{}","allowed":{},"file":{},"list":[{}],"gone":[{}]}}"#,
+        p.hex(), p.clear(), quoted(&p.file), list.join(","), gone.join(","),
+    ))
+}
+
+/// The words of a refusal where the repository's settings run programs
+/// that were not allowed: which settings, and where to allow them.
+pub(super) fn unallowed(folder: &str) -> String {
+    let keys: Vec<String> = ship::programs(folder).map(|p| p.listed.iter().map(|program| program.key.clone()).collect()).unwrap_or_default();
+    let mut unique: Vec<String> = Vec::new();
+    for key in keys {
+        if !unique.contains(&key) {
+            unique.push(key);
+        }
+    }
+    if unique.is_empty() {
+        return ship::UNALLOWED.into();
+    }
+    format!(
+        "This repository’s own Git settings run programs: {}. Moonship runs none of them until you allow it in the Changes panel of a Moonship window: Allow for This Repository.",
+        unique.join(", "),
+    )
+}
+
 fn way(action: &str) -> ship::Way {
     if action == "pull" { ship::Way::Pull } else { ship::Way::Update }
 }
@@ -46,17 +116,22 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         }
         ("continue" | "abort", []) => {
             let p = ship::resume_preview(folder)?;
+            held_by(action, &p)?;
             // Since 0.29 also the commands a rebase still runs between its
-            // commits, which going on runs.
-            let commands = if action == "continue" { list(&p.commands) } else { String::new() };
+            // commits, which going on runs: each once and whole, how many
+            // times it runs, how many runs there are in all, and whether
+            // they could all be told.
+            let going = action == "continue";
+            let commands: Vec<String> = p.commands.iter().filter(|_| going).map(|(command, times)| format!(r#"{{"command":{},"times":{times}}}"#, quoted(command))).collect();
             Ok(format!(
-                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"resolved":[{}],"unresolved":[{}],"hooks":{},"commands":[{commands}]}}"#,
+                r#"{{"version":1,"key":"{}","operation":"{}","onto":{},"branch":{},"resolved":[{}],"unresolved":[{}],"hooks":{},"commands":[{}],"runs":{},"whole":{}}}"#,
                 key(action, id, &p.fingerprint()), p.operation.word(), quoted(&p.onto), quoted(&p.branch), list(&p.resolved), list(&p.unresolved),
-                action == "continue" && p.hooks,
+                going && p.hooks, commands.join(","), if going { p.runs } else { 0 }, !going || p.whole,
             ))
         }
         ("continue" | "abort", [given]) => {
             let p = ship::resume_preview(folder)?;
+            held_by(action, &p)?;
             confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
             Ok(message(if action == "continue" { ship::proceed(p)? } else { ship::abort(p)? }))
         }
@@ -87,8 +162,9 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             ))
         }
         ("restore", [stash]) => {
-            let count = ship::restore(folder, stash)?;
-            Ok(message(if count == 1 { "Brought back 1 file.".into() } else { format!("Brought back {count} files.") }))
+            let (count, lost) = ship::restore(folder, stash)?;
+            let words = if count == 1 { "Brought back 1 file.".into() } else { format!("Brought back {count} files.") };
+            Ok(message(words + &ship::not_put_back(&lost)))
         }
         ("amend", []) => {
             let p = ship::amend_preview(folder)?;
@@ -120,6 +196,16 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             let p = ship::resume_preview(folder)?;
             confirmed(core, id, folder, given, &key(action, id, &p.fingerprint()))?;
             Ok(message(ship::settle(p, path, how)?))
+        }
+        // Since 0.29: the repository's own settings that run programs, and
+        // whether they were allowed; and a person's Allow of them, as they
+        // were shown.
+        ("programs", []) => Ok(programs_json(folder)?),
+        ("allow-programs", [shown]) => {
+            super::super::exchange(core, false, &["setup-access"])
+                .map_err(|_| "A program in a Terminal cannot allow what a repository’s settings run. Allow it in the Moonship window.".to_owned())?;
+            ship::allow(folder, shown)?;
+            Ok(message("Allowed for this repository: Moonship runs its settings’ programs as Git does.".into()))
         }
         ("refused", []) => {
             let said = ship::refused(folder);

@@ -157,7 +157,7 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
     let (remote, target) = p.push.as_ref().map_or(("", ""), |s| (s.remote.as_str(), s.target.as_str()));
     let pr = server.as_ref().and_then(|s| s.pull.as_ref()).map_or("null", |pr| pr.json.as_str());
     let own = if p.base == p.branch { None } else { review::own(folder, &p.head, &p.base).unwrap_or_default() };
-    Ok(format!(
+    let body = format!(
         concat!(
             r#"{{"version":1,"workspace":{},"git":{},"branch":{},"head":{},"base":{},"files":{},"added":{},"removed":{},"#,
             r#""linesComplete":{},"ahead":{},"published":{},"remote":{},"target":{},"repo":{},"refresh":{},"checked":{},"#,
@@ -172,7 +172,13 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         kept(folder, git, &p.branch),
         // A branch with nothing of its own, as its base is: its newest commits.
         if own.as_ref().is_some_and(|own| !own.commits.is_empty()) || !git { String::new() } else { recent(folder, &p.head) },
-    ))
+    );
+    // Since 0.29, at the end: the repository's own settings that run
+    // programs, where a person has not allowed them yet.
+    match ship::programs(folder).ok().filter(|programs| git && !programs.clear()) {
+        Some(_) => Ok(format!(r#"{},"programs":{}}}"#, body.strip_suffix('}').unwrap_or(&body), super::onward::programs_json(folder)?)),
+        None => Ok(body),
+    }
 }
 
 /// What was kept in Git's stash when the person last switched away from

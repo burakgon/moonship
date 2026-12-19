@@ -11,6 +11,9 @@ const PUBLISHED: &str = "This branch is on its remote already. Update by merging
 const TOUCHING: &str = "Commit or discard the changed files that the incoming commits change too, then try again.";
 const FAILED: &str = "Git did not bring the commits in. Look at the folder in Terminal.";
 pub(crate) const UNREACHABLE: &str = "The remote did not answer without a password or a prompt.";
+/// A look that did not reach the remote, for a reason that can pass: no
+/// network, a name that did not resolve, a server that is down. Since 0.29.
+pub(crate) const OFFLINE: &str = "The remote could not be reached.";
 /// A look at the remote that took longer than it was given: the next one is
 /// given more.
 pub(crate) const SLOW: &str = "The remote took longer to answer than it was given.";
@@ -211,8 +214,9 @@ pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
         return Ok(String::new());
     }
     let valid = remote.starts_with(|c: char| c.is_ascii_alphanumeric()) && remote.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b));
-    // A program of the remote's own runs on this computer: never unasked.
-    if !valid || config.get(&format!("remote.{remote}.uploadpack")).is_some() || config.get(&format!("remote.{remote}.proxy")).is_some() {
+    // A program the repository names for the remote's other end runs only
+    // once a person allowed it: until then the look runs Git's own.
+    if !valid {
         return Err(UNREACHABLE);
     }
     let url = read(root, &["remote", "get-url", "--", &remote]).map_err(|_| UNREACHABLE)?;
@@ -233,9 +237,35 @@ pub(crate) fn fetch(root: &str, seconds: u64) -> Result<String> {
             "-c", "fetch.recurseSubmodules=false",
             "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", &remote,
         ]);
-    match capture(&mut git, None, Duration::from_secs(seconds.clamp(30, 180)), LIMIT, false, UNREACHABLE) {
-        Ok(_) => Ok(format!("Looked at {remote}.")),
+    let (looked, said) = told(&mut git, None, Duration::from_secs(seconds.clamp(30, 180)));
+    match looked {
+        Ok(()) => Ok(format!("Looked at {remote}.")),
         Err(reason) if reason == super::super::BUSY => Err(SLOW),
-        Err(_) => Err(UNREACHABLE),
+        Err(_) if sign_in(&said) => Err(UNREACHABLE),
+        Err(_) => Err(OFFLINE),
     }
+}
+
+/// Whether what Git said of a look is that the remote wants a sign-in, or
+/// a key, that it did not have: asked again by itself, it would say the
+/// same. Anything else, such as no network, can pass.
+pub(crate) fn sign_in(said: &str) -> bool {
+    let said = said.to_ascii_lowercase();
+    [
+        "permission denied",
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+        "authentication failed",
+        "invalid username or password",
+        "host key verification failed",
+        "returned error: 401",
+        "returned error: 403",
+        "repository not found",
+        "access denied",
+        "no such identity",
+        "too many authentication failures",
+    ]
+    .iter()
+    .any(|sign| said.contains(sign))
 }

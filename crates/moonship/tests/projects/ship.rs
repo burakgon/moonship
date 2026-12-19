@@ -1002,3 +1002,39 @@ fn a_newer_unfetched_base_does_not_block_the_first_push() {
     assert_eq!(field(&changed, "next"), "none", "{changed}");
     assert!(field(&changed, "reason").contains("remote"));
 }
+
+/// A repository whose own settings run programs: the panel's answer lists
+/// them, each step names them, and only a person allows them, after which
+/// Git runs them as it does.
+#[test]
+fn a_repositorys_own_programs_are_listed_and_only_a_person_allows_them() {
+    let (host, repo, id) = with_files();
+    let mark = host.0.join("filtered");
+    git(&repo, &["config", "filter.x.clean", &format!("touch '{}'; cat", mark.display())]);
+    std::fs::write(repo.join(".git/info/attributes"), "* filter=x\n").unwrap();
+    std::fs::write(repo.join("kept"), "two\n").unwrap();
+    let status = host.ok(&["projects", "ship", &id]);
+    assert!(status.contains(r#""programs":{"version":1,"hash":""#) && status.contains(r#""key":"filter.x.clean""#), "{status}");
+    assert_eq!(integer(&status, "files"), 1);
+    let said = host.fails(&["projects", "discard", &id]);
+    assert!(said.contains("filter.x.clean") && said.contains("Allow for This Repository"), "{said}");
+    let listed = host.ok(&["projects", "programs", &id]);
+    let hash = field(&listed, "hash").to_owned();
+    assert!(!mark.exists());
+    // A program in a Terminal cannot allow them.
+    let out = host.0.join("inside");
+    let line = format!(
+        "HOME='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' '{bin}' projects allow-programs '{id}' '{hash}' > '{out}' 2>&1; echo \"exit $?\" >> '{out}'",
+        home = host.0.display(), bin = env!("CARGO_BIN_EXE_moonship"), out = out.display()
+    );
+    host.ok(&["open", "--", "/bin/sh", "-c", &line]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|t| t.contains("exit")));
+    let said = std::fs::read_to_string(&out).unwrap();
+    assert!(said.contains("cannot allow") && !said.contains("exit 0"), "{said}");
+    assert!(host.ok(&["projects", "ship", &id]).contains(r#""programs":"#));
+    // A person can, and Git runs them as it does from then on.
+    host.ok(&["projects", "allow-programs", &id, &hash]);
+    let status = host.ok(&["projects", "ship", &id]);
+    assert!(!status.contains(r#""programs":"#), "{status}");
+    assert!(mark.exists());
+}

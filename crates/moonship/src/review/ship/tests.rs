@@ -347,8 +347,8 @@ fn previews_refuse_embedded_credentials_unsafe_helpers_and_multiple_destinations
             "filter.local.clean",
         ] {
             repo.git(&["config", cmd, "!touch marker"]);
-            assert_eq!(commit_preview(root), Err(UNTRUSTED));
-            assert_eq!(push_preview(root), Err(UNTRUSTED));
+            assert_eq!(commit_preview(root), Err(UNALLOWED));
+            assert_eq!(push_preview(root), Err(UNALLOWED));
             repo.git(&["config", "--unset", cmd]);
         }
         assert!(!repo.0.join("marker").exists());

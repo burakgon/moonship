@@ -129,6 +129,12 @@ const HAND: &str = "That file was changed after it was settled. Put it back in T
 const NOT_PAUSED: &str = "Git is not in the middle of a merge, a rebase, a cherry-pick or a revert here.";
 const STILL: &str = "Resolve the files still in conflict first, or hand them to the agent.";
 const ON_FAILED: &str = "Git did not go on. Look at the files and the hooks in Terminal.";
+/// Git refuses to go on with a rebase while a file it tracks has changes
+/// that are not staged; the Core names them where it answers.
+pub(crate) const UNSTAGED: &str = "Git will not go on while files have changes that are not staged. Stage or stash them, then Continue.";
+/// Aborting a rebase sets every file back as it was: what was written
+/// since it stopped, or a file that is in the way, would go.
+pub(crate) const IN_THE_WAY: &str = "Aborting would throw away files that are not saved anywhere. Commit or stash them, then Abort.";
 const BACK_FAILED: &str = "Git did not abort. Look at the folder in Terminal.";
 const NOT_WHOLE: &str = "The text the file had before could not be given back whole, so it stays as it is.";
 
@@ -394,6 +400,35 @@ enum Back {
     Marked,
 }
 
+/// Takes away what an Undo of a Moonship that ended in its middle left
+/// beside these files: only where that Moonship is gone.
+fn sweep<'a>(root: &str, paths: impl Iterator<Item = &'a str>) {
+    let mut folders: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    for path in paths {
+        let file = Path::new(root).join(path);
+        let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else { continue };
+        let start = format!(".{}.moonship-", name.to_string_lossy());
+        match folders.iter_mut().find(|(known, _)| known == folder) {
+            Some((_, starts)) => starts.push(start),
+            None => folders.push((folder.to_path_buf(), vec![start])),
+        }
+    }
+    for (folder, starts) in folders.iter().take(64) {
+        let Ok(entries) = fs::read_dir(folder) else { continue };
+        for entry in entries.flatten().take(10_000) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(pid) = starts.iter().find_map(|start| name.strip_prefix(start.as_str())) else { continue };
+            let Ok(pid) = pid.parse::<i32>() else { continue };
+            let gone = pid > 0
+                && pid != std::process::id() as i32
+                && crate::sys::signal_process(pid, 0).is_err_and(|error| error.raw_os_error() == Some(3));
+            if gone {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
 /// Makes what Undo gives back, whole, beside the file; or nothing.
 fn ready(root: &str, path: &str, text: Option<&str>, runs: bool) -> Result<Back> {
     let file = Path::new(root).join(path);
@@ -442,7 +477,7 @@ fn unsettle(preview: &Resume, path: &str) -> Result<String> {
     let took = preview.settled.get(at).map_or(Took::Edited, |(_, took, _)| *took);
     let same = match took {
         Took::Deleted => !there,
-        _ => there && read(root, &["diff", "--quiet", "--no-ext-diff", "--", &format!(":(literal){path}")]).is_ok(),
+        _ => there && read(root, &["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--", &format!(":(literal){path}")]).is_ok(),
     };
     if !same {
         return Err(HAND);
@@ -543,8 +578,21 @@ pub(crate) struct Resume {
     /// Going on runs the repository's hooks, as a commit does.
     pub hooks: bool,
     /// The commands a rebase still runs between its commits, as `git
-    /// rebase --exec` or an edited list put them there.
-    pub commands: Vec<String>,
+    /// rebase --exec` or an edited list put them there: each once, whole,
+    /// with how many times it runs.
+    pub commands: Vec<(String, usize)>,
+    /// How many times a command runs in all.
+    pub runs: usize,
+    /// Whether every command is in `commands` as it is written: where one
+    /// is too long to read or there are too many, none is.
+    pub whole: bool,
+    /// The files Git tracks whose changes are not staged, beside those in
+    /// conflict: a rebase does not go on while there are any.
+    pub unstaged: Vec<String>,
+    /// What aborting a rebase would throw away that is not the rebase's
+    /// own: files changed since it stopped, and files in the way of
+    /// setting them back.
+    pub lost: Vec<String>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -585,24 +633,46 @@ const HOOKS: &[&str] = &[
     "post-applypatch",
 ];
 
-/// The most commands of a rebase's list that are told, each cut short.
-const COMMANDS: usize = 100;
+/// The most different commands of a rebase's list that are told, and the
+/// longest: a list beyond either is continued in Terminal, where it can be
+/// read, and never told in part.
+const COMMANDS: usize = 200;
+const LONGEST: usize = 4096;
 
-/// The commands a paused rebase still runs between its commits, and its
-/// list as a whole, so that a list changed after the question was shown
-/// makes another key.
-fn todo(root: &str) -> (Vec<String>, [u8; 32]) {
-    let Some(list) = dir(root).and_then(|git| fs::read(git.join("rebase-merge/git-rebase-todo")).ok()) else { return (Vec::new(), [0; 32]) };
-    let commands = String::from_utf8_lossy(&list)
-        .lines()
-        .filter_map(|line| {
-            let (word, command) = line.trim_start().split_once([' ', '\t'])?;
-            matches!(word, "exec" | "x").then(|| command.trim().chars().filter(|c| !c.is_control()).take(200).collect::<String>())
-        })
-        .filter(|command| !command.is_empty())
-        .take(COMMANDS)
-        .collect();
-    (commands, crate::sys::sha256(&list))
+/// What a paused rebase's list still runs between its commits.
+#[derive(Default)]
+struct Todo {
+    commands: Vec<(String, usize)>,
+    runs: usize,
+    whole: bool,
+    /// The list as a whole, so that a list changed after the question was
+    /// shown makes another key.
+    seal: [u8; 32],
+}
+
+fn todo(root: &str) -> Todo {
+    let Some(list) = dir(root).and_then(|git| fs::read(git.join("rebase-merge/git-rebase-todo")).ok()) else { return Todo { whole: true, ..Todo::default() } };
+    let mut todo = Todo { whole: true, seal: crate::sys::sha256(&list), ..Todo::default() };
+    for line in String::from_utf8_lossy(&list).lines() {
+        let Some((word, command)) = line.trim_start().split_once([' ', '\t']) else { continue };
+        let command = command.trim();
+        if !matches!(word, "exec" | "x") || command.is_empty() {
+            continue;
+        }
+        todo.runs += 1;
+        let command = shown(command);
+        if let Some((_, times)) = todo.commands.iter_mut().find(|(known, _)| *known == command) {
+            *times += 1;
+        } else if todo.commands.len() < COMMANDS && command.chars().count() <= LONGEST {
+            todo.commands.push((command, 1));
+        } else {
+            todo.whole = false;
+        }
+    }
+    if !todo.whole {
+        todo.commands.clear();
+    }
+    todo
 }
 
 pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
@@ -622,11 +692,18 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
         seen.extend(super::discard::stamp(&Path::new(root).join(path)));
     }
     let resolved = paused.conflicts.iter().filter(|path| !paused.unresolved.contains(path)).cloned().collect();
-    let (commands, todo) = if operation == Operation::Rebase { todo(root) } else { (Vec::new(), [0; 32]) };
+    let todo = if operation == Operation::Rebase { todo(root) } else { Todo { whole: true, ..Todo::default() } };
+    let ours = |path: &String| paused.conflicts.contains(path) || paused.settled.iter().any(|(settled, _, _)| settled == path);
+    let unstaged: Vec<String> = changed(root, &[])?.into_iter().filter(|path| !paused.conflicts.contains(path)).collect();
+    let lost = if operation == Operation::Rebase { lost(root, &paused, &unstaged, ours)? } else { Vec::new() };
     Ok(Resume {
         hooks: settings.hooks,
-        commands,
-        todo,
+        commands: todo.commands,
+        runs: todo.runs,
+        whole: todo.whole,
+        unstaged,
+        lost,
+        todo: todo.seal,
         settings,
         kinds: paused.conflicts.iter().cloned().zip(paused.kinds.iter().copied()).collect(),
         settled: paused.settled,
@@ -640,6 +717,118 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
         head,
         status: crate::sys::sha256(&seen),
     })
+}
+
+/// The files Git tracks that differ between the index and the folder, or
+/// with `against`, between that commit and both.
+fn changed(root: &str, against: &[&str]) -> Result<Vec<String>> {
+    let mut args = vec!["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all"];
+    args.extend_from_slice(against);
+    args.push("--");
+    let names = read(root, &args)?;
+    Ok(names.split('\0').filter(|name| !name.is_empty()).map(str::to_owned).collect())
+}
+
+/// What `git rebase --abort` would throw away that is not the rebase's own.
+/// It sets the folder back as the branch was, by force: a file changed
+/// and not staged since the rebase stopped goes, and so does a file Git
+/// does not track that is where the branch has one. At a stop where nothing
+/// was in conflict, what is staged is the person's too.
+fn lost(root: &str, paused: &Paused, unstaged: &[String], ours: impl Fn(&String) -> bool) -> Result<Vec<String>> {
+    let mut lost: Vec<String> = unstaged.iter().filter(|path| !ours(path)).cloned().collect();
+    if paused.conflicts.is_empty() && paused.settled.is_empty() {
+        for path in changed(root, &["--cached", "HEAD"])? {
+            if !lost.contains(&path) {
+                lost.push(path);
+            }
+        }
+    }
+    let Some(git) = dir(root) else { return Err(READ) };
+    // The branch as it was before the rebase began, where the abort goes.
+    let before = small(&git.join("rebase-merge/orig-head")).or_else(|| small(&git.join("rebase-apply/orig-head"))).filter(|head| oid(head)).ok_or(READ)?;
+    let tracked = read(root, &["ls-files", "-z", "--cached"])?;
+    let tracked: std::collections::HashSet<&str> = tracked.split('\0').collect();
+    let names = read(root, &["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=A", "HEAD", &before, "--"])?;
+    for path in names.split('\0').filter(|name| !name.is_empty() && !tracked.contains(name)) {
+        if fs::symlink_metadata(Path::new(root).join(path)).is_ok() && !lost.iter().any(|kept| kept == path) {
+            lost.push(path.to_owned());
+        }
+    }
+    lost.sort();
+    Ok(lost)
+}
+
+/// The step of a rebase that it stopped at, as its list of what was done
+/// says it: its word and the rest of its line.
+fn stopped_at(root: &str) -> Option<(String, String)> {
+    let git = dir(root)?;
+    if git.join("rebase-apply").is_dir() {
+        // Git's older kind applies patches one by one, and stops only at
+        // one that does not apply.
+        return Some(("pick".into(), String::new()));
+    }
+    let done = fs::read(git.join("rebase-merge/done")).ok()?;
+    let text = String::from_utf8_lossy(&done);
+    let line = text.lines().map(str::trim).rfind(|line| !line.is_empty() && !line.starts_with('#'))?;
+    let (word, rest) = line.split_once([' ', '\t']).unwrap_or((line, ""));
+    Some((word.to_owned(), rest.trim().to_owned()))
+}
+
+/// Whether a stopped pick's change is already in the branch, so that
+/// leaving it out loses nothing: Git stopped at a pick, and the index and
+/// the folder are as the last commit is.
+fn already_in(root: &str, operation: Operation) -> bool {
+    let picked = match operation {
+        Operation::Rebase => stopped_at(root).is_some_and(|(word, _)| matches!(word.as_str(), "pick" | "p")),
+        Operation::CherryPick => dir(root).is_some_and(|git| git.join("CHERRY_PICK_HEAD").is_file()),
+        _ => false,
+    };
+    picked && read(root, &["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all", "HEAD", "--"]).is_ok()
+}
+
+/// A character that draws as nothing or as blank space, or turns the
+/// text around it: a control, a format character, a space other than the
+/// plain one, a tag or a variation selector.
+pub(crate) fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{a0}' | '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{600}'..='\u{605}' | '\u{6dd}' | '\u{70f}' | '\u{890}' | '\u{891}' | '\u{8e2}'
+                | '\u{115f}' | '\u{1160}' | '\u{1680}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+                | '\u{2000}'..='\u{200f}' | '\u{2028}'..='\u{202f}' | '\u{205f}'..='\u{206f}' | '\u{3000}' | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+                | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
+/// A command a rebase ran, as one line a person can read whole: no control,
+/// format or direction characters, each shown by its number instead.
+pub(crate) fn shown(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        // A run of spaces could push the rest of a line out of sight: it is
+        // said by its length.
+        if c == ' ' && chars.peek() == Some(&' ') {
+            let mut run = 1;
+            while chars.next_if_eq(&' ').is_some() {
+                run += 1;
+            }
+            if run > 3 {
+                let _ = std::fmt::Write::write_fmt(&mut out, format_args!(" ⟨{run} spaces⟩ "));
+            } else {
+                out.extend(std::iter::repeat_n(' ', run));
+            }
+            continue;
+        }
+        if hidden(c) {
+            let _ = std::fmt::Write::write_fmt(&mut out, format_args!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// A command that goes on with an operation: never an editor, and the
@@ -660,6 +849,9 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
     if !preview.unresolved.is_empty() {
         return Err(STILL);
     }
+    if preview.operation == Operation::Rebase && !preview.unstaged.is_empty() {
+        return Err(UNSTAGED);
+    }
     if !preview.resolved.is_empty() {
         let names: Vec<u8> = preview.resolved.iter().flat_map(|path| [":(literal)", path.as_str(), "\0"]).flat_map(str::bytes).collect();
         let mut git = command(&root);
@@ -678,15 +870,19 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
     if went.is_err() {
         let head = read(&root, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"]).unwrap_or_default();
         let still = paused(&root);
-        // A commit whose changes the other side has already is left out,
-        // as Git itself suggests.
-        let empty = read(&root, &["diff", "--cached", "--quiet", "--ignore-submodules=all"]).is_ok();
+        // A commit whose changes the branch has already is left out, as Git
+        // itself suggests: only where leaving it out throws nothing away,
+        // since a rebase leaves it out by setting every file back.
         let skips = matches!(preview.operation, Operation::Rebase | Operation::CherryPick)
-            && still.operation == Some(preview.operation) && still.conflicts.is_empty() && empty;
+            && still.operation == Some(preview.operation) && still.conflicts.is_empty() && already_in(&root, preview.operation);
         // A rebase that went on to its next commit and stopped there again.
         let further = still.operation == Some(preview.operation) && !still.conflicts.is_empty() && head.trim() != preview.head;
+        // Or at one of its commands, which failed: what it changed stays.
+        let command = (still.operation == Some(Operation::Rebase)).then(|| stopped_at(&root)).flatten().filter(|(word, _)| matches!(word.as_str(), "exec" | "x"));
         if skips {
             update(onward(&root).args([verb, "--skip"]), None, 120, ON_FAILED)?;
+        } else if let Some((_, command)) = command {
+            return Ok(format!("The rebase stopped where its command “{}” failed. What it changed is kept: look at it, then Continue.", shown(&command)));
         } else if !further && preview.hooks_said(&said) {
             super::refusal::keep(&root, &said);
             return Err(super::REFUSED);
@@ -715,6 +911,11 @@ pub(crate) fn abort(preview: Resume) -> Result<String> {
     let root = preview.root.clone();
     if resume_preview(&root).map_err(|_| STALE)? != preview {
         return Err(STALE);
+    }
+    // A rebase is aborted by setting every file back by force: never over
+    // what is the person's. The others set back only what is theirs.
+    if !preview.lost.is_empty() {
+        return Err(IN_THE_WAY);
     }
     let verb = preview.operation.word();
     update(onward(&root).args(["-c", "core.hooksPath=/dev/null", verb, "--abort"]), None, 60, BACK_FAILED)?;
@@ -761,6 +962,7 @@ pub(crate) fn settle(preview: Resume, path: &str, how: Settle) -> Result<String>
     if resume_preview(&root).map_err(|_| STALE)? != preview {
         return Err(STALE);
     }
+    sweep(&root, preview.settled.iter().map(|(file, _, _)| file.as_str()).chain(preview.kinds.iter().map(|(file, _)| file.as_str())).chain([path]));
     if how == Settle::Undo {
         return unsettle(&preview, path);
     }

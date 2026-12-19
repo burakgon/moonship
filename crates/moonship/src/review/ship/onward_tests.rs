@@ -51,7 +51,7 @@ fn discarded_files_are_kept_in_the_stash_and_undo_brings_them_back_as_they_were(
         repo.save("a", "typed meanwhile\n");
         assert!(restore(root, &kept).is_err());
         repo.git(&["checkout", "--", "a"]);
-        assert_eq!(restore(root, &kept).unwrap(), 2);
+        assert_eq!(restore(root, &kept).unwrap(), (2, vec![]));
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "one changed twice\n");
         assert_eq!(repo.git(&["show", ":a"]), "one changed\n");
         assert_eq!(fs::read_to_string(repo.0.join("new")).unwrap(), "a new file\n");
@@ -314,7 +314,7 @@ fn a_repository_whose_own_settings_run_a_program_is_never_discarded_in() {
         fs::write(repo.0.join(".git/info/attributes"), "* filter=x\n").unwrap();
         repo.save("a", "changed\n");
 
-        assert_eq!(discard_preview(root).err(), Some(UNTRUSTED));
+        assert_eq!(discard_preview(root).err(), Some(UNALLOWED));
         assert!(!ran.exists());
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "changed\n");
     });
@@ -438,10 +438,10 @@ fn a_merge_driver_the_repository_names_never_runs_through_update_or_restore() {
 
         let update = bring_preview(root, Way::Update).and_then(|preview| bring(preview, false));
         assert!(!ran.exists(), "Update ran the driver: {update:?}");
-        assert_eq!(update.err(), Some(UNTRUSTED));
+        assert_eq!(update.err(), Some(UNALLOWED));
         let back = restore(root, &kept);
         assert!(!ran.exists(), "Restore ran the driver: {back:?}");
-        assert_eq!(back.err(), Some(UNTRUSTED));
+        assert_eq!(back.err(), Some(UNALLOWED));
         assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "mine, again\n");
         assert!(repo.git(&["stash", "list"]).contains("Discarded from x"));
     });
@@ -449,11 +449,11 @@ fn a_merge_driver_the_repository_names_never_runs_through_update_or_restore() {
 
 /// Discard, Restore, Resolve, Continue and Abort each read the repository's
 /// own settings first, and a key read before they named a program acts on
-/// nothing.
+/// nothing until a person allowed it; what the panel reads goes on.
 #[test]
-fn every_step_on_a_paused_merge_and_on_the_stash_refuses_a_program_the_repository_names() {
+fn every_step_on_a_paused_merge_and_on_the_stash_waits_until_the_repository_s_programs_are_allowed() {
     isolated(|repo, root| {
-        quiet(repo);
+        allowed_in_git(repo);
         repo.save("a", "base\n");
         repo.save("b", "base\n");
         repo.git(&["add", "a", "b"]);
@@ -479,24 +479,259 @@ fn every_step_on_a_paused_merge_and_on_the_stash_refuses_a_program_the_repositor
         for (key, attribute) in [("filter.x.clean", "* filter=x\n"), ("merge.x.driver", "* merge=x\n"), ("remote.origin.uploadpack", "")] {
             repo.git(&["config", key, &program]);
             fs::write(repo.0.join(".git/info/attributes"), attribute).unwrap();
-            assert_eq!(discard_preview(root).err(), Some(UNTRUSTED), "{key}");
-            assert_eq!(restore(root, &kept).err(), Some(UNTRUSTED), "{key}");
-            assert_eq!(resume_preview(root).err(), Some(UNTRUSTED), "{key}");
+            assert_eq!(discard_preview(root).err(), Some(UNALLOWED), "{key}");
+            assert_eq!(restore(root, &kept).err(), Some(UNALLOWED), "{key}");
+            assert_eq!(resume_preview(root).err(), Some(UNALLOWED), "{key}");
             assert!(settle(before.clone(), "a", Settle::Theirs).is_err(), "{key}");
             assert!(proceed(before.clone()).is_err(), "{key}");
             assert!(abort(before.clone()).is_err(), "{key}");
             assert!(!ran.exists(), "{key}");
             assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "both\n", "{key}");
-            // Reading what is paused runs a status, as any Git program does:
-            // only with the settings plain again.
-            repo.git(&["config", "--unset", key]);
+            // Reading what is paused runs a status, with each of them off.
             assert_eq!(paused(root).operation, Some(Operation::Merge), "{key}");
+            assert!(!ran.exists(), "{key}");
+            repo.git(&["config", "--unset", key]);
         }
         fs::remove_file(repo.0.join(".git/info/attributes")).unwrap();
-        // With the settings plain again, the same steps go.
+        // Allowed by a person, the same steps go.
+        repo.git(&["config", "merge.x.driver", &program]);
+        assert_eq!(resume_preview(root).err(), Some(UNALLOWED));
+        allow(root, &programs(root).unwrap().hex()).unwrap();
         proceed(resume_preview(root).unwrap()).unwrap();
         assert_eq!(repo.git(&["show", "HEAD:a"]), "both\n");
-        assert_eq!(restore(root, &kept).unwrap(), 1);
+        assert_eq!(restore(root, &kept).unwrap(), (1, vec![]));
         assert_eq!(fs::read_to_string(repo.0.join("b")).unwrap(), "kept\n");
+    });
+}
+
+/// Git run as a person runs it in Terminal, whatever it answers.
+fn typed(repo: &Repo, args: &[&str]) -> std::process::Output {
+    std::process::Command::new("/usr/bin/git")
+        .current_dir(&repo.0)
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_EDITOR", "true")
+        .output()
+        .unwrap()
+}
+
+/// A branch of three commits on a base that moved, as `git rebase` finds it.
+fn three_on_a_moved_base(repo: &Repo) {
+    quiet(repo);
+    for name in ["a", "b", "c", "d"] {
+        repo.save(name, "base\n");
+    }
+    repo.git(&["add", "a", "b", "c", "d"]);
+    repo.git(&["commit", "-qm", "base"]);
+    repo.git(&["branch", "main"]);
+    for name in ["a", "b", "c"] {
+        repo.save(name, "mine\n");
+        repo.git(&["commit", "-qam", name]);
+    }
+    repo.git(&["checkout", "-q", "main"]);
+    repo.save("d", "theirs\n");
+    repo.git(&["commit", "-qam", "theirs"]);
+    repo.git(&["checkout", "-q", "topic"]);
+}
+
+#[test]
+fn continue_at_an_edit_stop_keeps_what_is_not_staged_and_says_why_it_did_not_go_on() {
+    isolated(|repo, root| {
+        three_on_a_moved_base(repo);
+        // Stops after the first commit, for it to be changed.
+        let stop = typed(repo, &["-c", "sequence.editor=perl -pi -e 's/^pick/edit/ if $. == 1'", "rebase", "-i", "main"]);
+        assert!(stop.status.success(), "{}", String::from_utf8_lossy(&stop.stderr));
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        repo.save("a", "typed at the stop, not staged\n");
+
+        let went = resume_preview(root).and_then(proceed);
+        assert_eq!(went, Err(paused::UNSTAGED));
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "typed at the stop, not staged\n");
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        assert_eq!(resume_preview(root).unwrap().unstaged, ["a"]);
+        // Nor does Abort set it back.
+        assert_eq!(resume_preview(root).and_then(abort), Err(paused::IN_THE_WAY));
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "typed at the stop, not staged\n");
+
+        // Staged, it goes into the commit the stop was for, and the rebase on.
+        repo.git(&["add", "a"]);
+        proceed(resume_preview(root).unwrap()).unwrap();
+        assert_eq!(paused(root).operation, None);
+        assert_eq!(repo.git(&["show", "HEAD~2:a"]), "typed at the stop, not staged\n");
+    });
+}
+
+#[test]
+fn a_rebase_whose_second_command_fails_stops_there_and_keeps_what_the_command_changed() {
+    isolated(|repo, root| {
+        three_on_a_moved_base(repo);
+        // The first run fails with nothing changed; the second changes a
+        // file and fails; the others pass.
+        let count = repo.0.join(".git/runs");
+        let command = format!(
+            "n=$(cat '{0}' 2>/dev/null || echo 0); n=$((n + 1)); echo $n > '{0}'; [ $n -eq 1 ] && exit 1; [ $n -eq 2 ] && {{ echo by the second run >> d; exit 1; }}; exit 0",
+            count.display()
+        );
+        let first = typed(repo, &["rebase", "-x", &command, "main"]);
+        assert!(!first.status.success());
+        assert_eq!(fs::read_to_string(&count).unwrap().trim(), "1");
+        let at_first = resume_preview(root).unwrap();
+        assert!(at_first.unstaged.is_empty() && at_first.runs == 2 && at_first.commands.len() == 1, "{at_first:?}");
+
+        let said = proceed(at_first).unwrap();
+        assert!(said.contains("failed"), "{said}");
+        assert_eq!(fs::read_to_string(&count).unwrap().trim(), "2");
+        assert_eq!(paused(root).operation, Some(Operation::Rebase));
+        assert_eq!(fs::read_to_string(repo.0.join("d")).unwrap(), "theirs\nby the second run\n");
+    });
+}
+
+/// What a person allows is kept in the disposable home's state folder,
+/// which is the repository in a test: no change of the work either.
+fn allowed_in_git(repo: &Repo) {
+    fs::write(repo.0.join(".git/info/exclude"), ".gitconfig\n.local/\n").unwrap();
+}
+
+/// A program that leaves a mark in Git's own folder when it runs, then
+/// does what it is for.
+fn marking(repo: &Repo, name: &str, then: &str) -> (std::path::PathBuf, String) {
+    let mark = repo.0.join(".git").join(name);
+    let program = format!("touch '{}'; {then}", mark.display());
+    (mark, program)
+}
+
+fn keys(programs: &programs::Programs) -> Vec<&str> {
+    let mut keys: Vec<&str> = programs.listed.iter().map(|program| program.key.as_str()).collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[test]
+fn a_filter_a_merge_driver_and_an_fsmonitor_of_the_repository_run_only_once_a_person_allowed_them() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.save("b", "base\n");
+        repo.git(&["add", "a", "b"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "main"]);
+        repo.git(&["config", "branch.topic.moonshipBase", "main"]);
+        repo.save("a", "mine\n");
+        repo.git(&["commit", "-qam", "mine"]);
+        repo.git(&["checkout", "-q", "main"]);
+        repo.save("a", "theirs\n");
+        repo.git(&["commit", "-qam", "theirs"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        // The repository's own: a filter, a merge driver that takes their
+        // side, and an fsmonitor hook.
+        let (filtered, filter) = marking(repo, "filtered", "cat");
+        let (merged, driver) = marking(repo, "merged", "cp %B %A");
+        let (watched, _) = marking(repo, "watched", "");
+        let hook = repo.0.join(".git/watch");
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", watched.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        repo.git(&["config", "filter.x.clean", &filter]);
+        repo.git(&["config", "merge.x.driver", &driver]);
+        repo.git(&["config", "core.fsmonitor", hook.to_str().unwrap()]);
+        fs::write(repo.0.join(".git/info/attributes"), "* filter=x merge=x\n").unwrap();
+        // A file typed in: a status cleans it with the filter.
+        repo.save("b", "typed\n");
+        let ran = || [&filtered, &merged, &watched].map(|mark| mark.exists());
+
+        // Not allowed: the panel still reads the branch and its files, no
+        // step goes, and none of them ran.
+        let asked = programs(root).unwrap();
+        assert_eq!(keys(&asked), ["core.fsmonitor", "filter.x.clean", "merge.x.driver"]);
+        assert!(!asked.allowed && asked.before.is_none());
+        assert_eq!(progress(root).err(), Some(UNALLOWED));
+        let read = Progress::stuck(root, "topic".into(), UNALLOWED);
+        assert_eq!(read.changes.files.len(), 1);
+        assert_eq!(discard_preview(root).err(), Some(UNALLOWED));
+        assert_eq!(bring_preview(root, Way::Update).err(), Some(UNALLOWED));
+        assert_eq!(ran(), [false; 3]);
+
+        // A person allows them as they were shown: Git runs them as its own.
+        allow(root, &asked.hex()).unwrap();
+        assert!(programs(root).unwrap().allowed);
+        assert!(progress(root).is_ok());
+        assert!(filtered.exists() && watched.exists(), "{:?}", ran());
+        repo.save("b", "base\n");
+        bring(bring_preview(root, Way::Update).unwrap(), false).unwrap();
+        assert!(merged.exists());
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "theirs\n");
+    });
+}
+
+#[test]
+fn a_changed_setting_or_a_changed_file_it_includes_is_asked_for_again_with_what_it_was() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["config", "credential.helper", "store"]);
+        // A file of the work tree, included: it changes with what is pulled.
+        fs::write(repo.0.join(".git/info/exclude"), ".gitconfig\n.local/\nshared.gitconfig\n").unwrap();
+        repo.save("shared.gitconfig", "[filter \"y\"]\n\tsmudge = cat\n");
+        repo.git(&["config", "include.path", "../shared.gitconfig"]);
+        repo.save("a", "changed\n");
+        let first = programs(root).unwrap();
+        assert_eq!(keys(&first), ["credential.helper", "filter.y.smudge", "include.path"]);
+        let moves: Vec<(&str, bool)> = first.listed.iter().map(|program| (program.key.as_str(), program.moves)).collect();
+        assert!(moves.contains(&("include.path", true)) && moves.contains(&("filter.y.smudge", true)) && moves.contains(&("credential.helper", false)), "{moves:?}");
+        allow(root, &first.hex()).unwrap();
+        assert!(discard_preview(root).is_ok());
+
+        // What the included file says changes: asked again.
+        repo.save("shared.gitconfig", "[filter \"y\"]\n\tsmudge = cat\n# and more\n");
+        let again = programs(root).unwrap();
+        assert!(!again.allowed && again.hex() != first.hex());
+        assert_eq!(discard_preview(root).err(), Some(UNALLOWED));
+        allow(root, &again.hex()).unwrap();
+
+        // A value that changes, with what it was when it was allowed.
+        repo.git(&["config", "credential.helper", "cache"]);
+        let changed = programs(root).unwrap();
+        assert!(!changed.allowed);
+        let before = changed.before.clone().unwrap();
+        assert!(before.contains(&("credential.helper".to_owned(), "store".to_owned())), "{before:?}");
+        // The yes to what was shown before is no yes to what is there now.
+        assert!(allow(root, &again.hex()).is_err());
+        assert_eq!(discard_preview(root).err(), Some(UNALLOWED));
+        // As it was again, it is allowed again, with nothing asked.
+        repo.git(&["config", "credential.helper", "store"]);
+        assert!(programs(root).unwrap().allowed);
+        assert!(discard_preview(root).is_ok());
+    });
+}
+
+#[test]
+fn git_lfs_as_it_installs_itself_asks_nothing_and_its_own_agents_are_asked_for() {
+    isolated(|repo, root| {
+        allowed_in_git(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        for (key, value) in [
+            ("filter.lfs.clean", "git-lfs clean -- %f"),
+            ("filter.lfs.smudge", "git-lfs smudge -- %f"),
+            ("filter.lfs.process", "git-lfs filter-process"),
+            ("filter.lfs.required", "true"),
+            ("http.postBuffer", "524288000"),
+        ] {
+            repo.git(&["config", key, value]);
+        }
+        repo.save("a", "changed\n");
+        assert!(programs(root).unwrap().listed.is_empty());
+        assert!(discard_preview(root).is_ok());
+        // A transfer agent of the repository's own runs where git-lfs
+        // fetches: asked for.
+        repo.git(&["config", "lfs.standalonetransferagent", "agent"]);
+        repo.git(&["config", "lfs.customtransfer.agent.path", "./agent"]);
+        let asked = programs(root).unwrap();
+        assert_eq!(keys(&asked), ["lfs.customtransfer.agent.path", "lfs.standalonetransferagent"]);
+        assert!(asked.listed.iter().any(|program| program.key == "lfs.customtransfer.agent.path" && program.moves));
+        assert_eq!(discard_preview(root).err(), Some(UNALLOWED));
     });
 }

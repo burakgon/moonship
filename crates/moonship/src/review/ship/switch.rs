@@ -96,7 +96,14 @@ pub(crate) fn branches(root: &str) -> Result<Branches> {
 /// gets a branch here that follows it, or, with `new`, a branch made here
 /// from the commit that is checked out. With `keep` the changed files go to
 /// Git's stash first, named for the branch they were changed on.
-pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Result<String> {
+pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> std::result::Result<String, String> {
+    // Other stash entries that went from the list while its own came back,
+    // and could not be put back: said, each by its commit.
+    let mut lost = Vec::new();
+    switched(preview, to, new, keep, &mut lost).map_err(|reason| format!("{reason}{}", super::discard::not_put_back(&lost)))
+}
+
+fn switched(preview: Branches, to: &str, new: bool, keep: bool, lost: &mut Vec<String>) -> Result<String> {
     let root = preview.state.root.clone();
     if branches(&root).map_err(|_| STALE)? != preview {
         return Err(STALE);
@@ -134,7 +141,7 @@ pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Resu
         let mut git = command(&root);
         git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &kept]);
         update(&mut git, None, 60, KEEP_FAILED)?;
-        entry = Some(super::discard::pushed(&root, &before, &kept).ok_or(KEEP_FAILED)?);
+        entry = Some(super::discard::pushed(&root, &before, &preview.current, &kept).ok_or(KEEP_FAILED)?);
     }
     let mut git = command(&root);
     git.args(&args);
@@ -144,7 +151,8 @@ pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Resu
         // comes back. On another, it stays where it is, and that is said.
         let current = read(&root, &["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
         let home = current.trim() == format!("refs/heads/{}", preview.current);
-        if home && super::discard::restore(&root, &entry).is_ok() {
+        if home && let Ok((_, went)) = super::discard::restore(&root, &entry) {
+            *lost = went;
             return Err(FAILED);
         }
         return Err(STASHED);

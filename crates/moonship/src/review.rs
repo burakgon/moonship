@@ -82,8 +82,6 @@ fn git_command(folder: &Path) -> Command {
             "--no-optional-locks",
             "--literal-pathspecs",
             "-c",
-            "core.fsmonitor=false",
-            "-c",
             "core.hooksPath=/dev/null",
             "-c",
             "color.ui=false",
@@ -91,6 +89,9 @@ fn git_command(folder: &Path) -> Command {
             "core.quotePath=true",
         ])
         .env("LC_ALL", "C");
+    // No program of the repository's own settings runs before a person
+    // allowed it, nor the fsmonitor unless its hook was.
+    cmd.args(ship::programs::neutral(&folder.to_string_lossy()));
     for (k, _) in std::env::vars_os() {
         if k.as_encoded_bytes().starts_with(b"GIT_") {
             cmd.env_remove(k);

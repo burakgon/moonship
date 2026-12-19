@@ -123,7 +123,7 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     let mut git = command(&root);
     git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &message, "--pathspec-from-file=-", "--pathspec-file-nul"]);
     update(&mut git, Some(&names), 60, KEEP_FAILED)?;
-    let kept = pushed(&root, &before, &message).ok_or(KEEP_FAILED)?;
+    let kept = pushed(&root, &before, &preview.branch, &message).ok_or(KEEP_FAILED)?;
     Ok((kept, chosen.len()))
 }
 
@@ -148,39 +148,54 @@ pub(super) fn ids(root: &str) -> Vec<String> {
     entries(root).into_iter().map(|(id, _)| id).collect()
 }
 
-/// The entry a `stash push` just made, by its commit: the newest one that
-/// was not there `before` and says what it was asked to say. Another entry
-/// that came meanwhile, from an agent or another window, is never taken
-/// for it, nor an older one that says the same.
-pub(super) fn pushed(root: &str, before: &[String], message: &str) -> Option<String> {
-    entries(root).into_iter().find(|(id, said)| !before.contains(id) && said.ends_with(message)).map(|(id, _)| id)
+/// The entry a `stash push` just made on `branch`, by its commit: the
+/// newest one that was not there `before` and says what it was asked to
+/// say, as Git words it for that branch. Another entry that came meanwhile,
+/// from an agent or another window, even of a workspace of the same name
+/// on another branch, is never taken for it, nor an older one.
+pub(super) fn pushed(root: &str, before: &[String], branch: &str, message: &str) -> Option<String> {
+    let said = format!("On {}: {message}", if branch.is_empty() { "(no branch)" } else { branch });
+    entries(root).into_iter().find(|(id, words)| !before.contains(id) && *words == said).map(|(id, _)| id)
 }
 
 /// Drops one stash entry by its commit. Git drops by place, so the place is
-/// read just before, and if what went was another entry, which came in
-/// that moment, that one is stored again and the place read anew: no
-/// entry is ever lost, and the one asked for goes.
-fn drop_entry(root: &str, id: &str) {
+/// read just before, and what went is read after: an entry of another,
+/// which came in that moment and went in its place, is stored again and
+/// the place read anew, and the one asked for goes. The commits of entries
+/// that went and could not be stored again, which the person is told.
+fn drop_entry(root: &str, id: &str) -> Vec<String> {
+    let mut lost = Vec::new();
     for _ in 0..3 {
-        let Some(at) = entries(root).iter().position(|(entry, _)| entry == id) else { return };
-        let Ok(said) = capture(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "drop", &format!("stash@{{{at}}}")]), None, Duration::from_secs(20), LIMIT, false, BACK_FAILED) else { return };
-        let said = String::from_utf8_lossy(&said);
-        let Some(went) = said.trim_end().strip_suffix(')').and_then(|said| said.rsplit_once('(')).map(|(_, went)| went.to_owned()) else { return };
-        if went == id || !oid(&went) {
-            return;
+        let before = entries(root);
+        let Some(at) = before.iter().position(|(entry, _)| entry == id) else { break };
+        let dropped = capture(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "drop", "--quiet", &format!("stash@{{{at}}}")]), None, Duration::from_secs(20), LIMIT, false, BACK_FAILED);
+        let after = ids(root);
+        // Each entry that went, other than the one asked for, by its commit
+        // and its words: so too where Git said it failed.
+        for (went, said) in before.iter().filter(|(entry, _)| entry != id && !after.contains(entry)) {
+            // With the words it had, as `git stash list` showed them.
+            let store = || update(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "store", "--quiet", "-m", said, went]), None, 20, BACK_FAILED);
+            // Another Git can hold the stash's lock for a moment.
+            let stored = store().or_else(|_| {
+                std::thread::sleep(Duration::from_millis(200));
+                store()
+            });
+            if stored.is_err() && !lost.contains(went) {
+                lost.push(went.clone());
+            }
         }
-        let message = read(root, &["log", "-1", "--no-show-signature", "--format=%s", &went, "--"]).unwrap_or_default();
-        if update(command(root).args(["-c", "core.hooksPath=/dev/null", "stash", "store", "--quiet", "-m", message.trim(), &went]), None, 20, BACK_FAILED).is_err() {
-            return;
+        if dropped.is_err() || !after.contains(&id.to_owned()) {
+            break;
         }
     }
+    lost
 }
 
 /// The paths a stash entry holds: its changes to tracked files and the new
 /// files it kept.
 fn held(root: &str, id: &str) -> Result<Vec<String>> {
     let mut paths: Vec<String> = Vec::new();
-    let tracked = read(root, &["diff", "--name-only", "-z", "--no-renames", &format!("{id}^1"), id, "--"])?;
+    let tracked = read(root, &["diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", &format!("{id}^1"), id, "--"])?;
     paths.extend(tracked.split_terminator('\0').map(str::to_owned));
     if read(root, &["rev-parse", "--quiet", "--verify", &format!("{id}^3^{{commit}}")]).is_ok() {
         let new = read(root, &["ls-tree", "-r", "-z", "--name-only", &format!("{id}^3"), "--"])?;
@@ -191,7 +206,9 @@ fn held(root: &str, id: &str) -> Result<Vec<String>> {
 
 /// Brings back what a discard kept, by the commit it answered: only while
 /// none of its files changed again, so that nothing meets in a conflict.
-pub(crate) fn restore(root: &str, id: &str) -> Result<usize> {
+/// How many files, and the commits of other stash entries that went from
+/// the list meanwhile and could not be put back.
+pub(crate) fn restore(root: &str, id: &str) -> Result<(usize, Vec<String>)> {
     if !oid(id) {
         return Err(GONE);
     }
@@ -216,6 +233,12 @@ pub(crate) fn restore(root: &str, id: &str) -> Result<usize> {
     };
     apply(true).or_else(|_| apply(false))?;
     // The entry goes only now, and only it.
-    drop_entry(root, id);
-    Ok(paths.len())
+    let lost = drop_entry(root, id);
+    Ok((paths.len(), lost))
+}
+
+/// What the person is told of stash entries that went from the list and
+/// could not be put back, each by its commit, which brings it back.
+pub(crate) fn not_put_back(lost: &[String]) -> String {
+    lost.iter().map(|commit| format!(" Your stash entry {commit} could not be put back: git stash store {commit} brings it back.")).collect()
 }
