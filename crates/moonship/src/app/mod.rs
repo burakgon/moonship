@@ -55,6 +55,8 @@ mod text_field;
 mod text_keys;
 mod undo;
 pub mod window;
+mod actions;
+mod editors;
 
 use std::path::Path;
 

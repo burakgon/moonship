@@ -131,6 +131,9 @@ impl Moonship {
             .env("MOONSHIP_RUNTIME_DIR", self.dir.join("run"))
             .env("MOONSHIP_SETTINGS", self.dir.join("config").join("settings"))
             .env("MOONSHIP_RESTORE", self.dir.join("state").join("restore"))
+            // The editors Open In finds: none but a test's stand-ins, never
+            // those of whoever runs the tests.
+            .env("MOONSHIP_EDITORS", self.dir.join("editors"))
             // Nothing keeps the computer awake for a test, but the
             // stand-in one names in `awake-tool`.
             .env("MOONSHIP_AWAKE_TOOL", std::fs::read_to_string(self.dir.join("awake-tool")).unwrap_or_default().trim())

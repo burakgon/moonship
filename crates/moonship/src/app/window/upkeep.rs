@@ -47,6 +47,8 @@ struct Plan {
     commits: u32,
     lost: Vec<String>,
     more: u32,
+    /// actions: the project's actions that run before it is deleted.
+    runs: Vec<String>,
 }
 
 impl Plan {
@@ -66,6 +68,7 @@ impl Plan {
             commits: number("commits")?,
             lost: names.iter().map(|name| Some(crate::app::text_field::visible(name.as_str()?))).collect::<Option<_>>()?,
             more: number("more")?,
+            runs: projects::array(&value, "runs").map(|names| names.iter().filter_map(|n| Some(crate::app::text_field::visible(n.as_str()?))).take(5).collect()).unwrap_or_default(),
         })
     }
 
@@ -87,6 +90,11 @@ impl Plan {
             [] => {}
             [one] => lines.push((Tone::Busy, format!("{one} is still working there."))),
             many => lines.push((Tone::Busy, format!("{} agents are still working there.", many.len()))),
+        }
+        match &self.runs[..] {
+            [] => {}
+            [one] => lines.push((Tone::Busy, format!("{one} runs first: if it fails, nothing is deleted."))),
+            [first @ .., last] => lines.push((Tone::Busy, format!("{} and {last} run first: if one fails, nothing is deleted.", first.join(", ")))),
         }
         lines.push((Tone::Plain, match self.fate.as_str() {
             "deleted" if self.branch.is_empty() => "Its folder goes.".into(),

@@ -47,6 +47,20 @@ pub enum Goal {
     /// A conversation of an agent on the computer it was found on, to go on
     /// with: as a chat, in a Terminal, or as agents open.
     Resume(Connection, Conversation, Option<bool>),
+    /// A project's action to run in a workspace, by their ids.
+    Action(String, String),
+}
+
+/// An action Search offers to run: "Run Test in orbit".
+pub struct Run {
+    pub workspace: String,
+    /// The workspace's name.
+    pub place: String,
+    pub id: String,
+    pub name: String,
+    pub icon: Icon,
+    /// Of the workspace in front: found by its name alone.
+    pub front: bool,
 }
 
 /// What is looked through.
@@ -201,6 +215,30 @@ impl Finder {
         };
         this.find();
         this
+    }
+
+    /// The actions of the workspaces of the computer in front.
+    pub fn with_actions(mut self, runs: Vec<Run>) -> Self {
+        if matches!(self.scope, Scope::Servers | Scope::Conversations) {
+            return self;
+        }
+        for Run { workspace, place, id, name, icon, front } in runs {
+            let title = format!("Run {name} in {place}");
+            let words = [fold(&title), fold(if front { "action run script" } else { "action run script workspace" }), fold(&format!("{name} {place} dev test lint build"))];
+            self.commands.push(Entry {
+                goal: Goal::Action(workspace, id),
+                face: Face::Icon(icon),
+                name: title,
+                aside: String::new(),
+                end: String::new(),
+                state: Default::default(),
+                inferred: false,
+                words,
+                tab: false,
+            });
+        }
+        self.find();
+        self
     }
 
     /// The agents of the computer in front, or its profiles where it has
