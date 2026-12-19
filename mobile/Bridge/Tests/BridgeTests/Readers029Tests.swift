@@ -186,4 +186,78 @@ private func line(_ json: String) -> [String: ChatValue] {
         chat.apply(line(#"{"hello":1,"chat":"c","epoch":"e2"}"#))
         #expect(chat.draft == nil && chat.hello?.from == nil)
     }
+
+    @Test func aProjectsActionsAndItsPullRequestAreReadMemberByMember() throws {
+        // Actions: one without a name and one whose name is a number are
+        // left out; a "when" it does not know runs when pressed.
+        let actions = try #require(ProjectActions(.object(line(#"""
+            {"version":1,"actions":[
+              {"id":"dev","name":"Dev","command":"pnpm dev","icon":"play","source":"own","on":false},
+              {"name":7,"command":"x"},{"command":"y"},
+              {"id":"seed","name":"Seed","command":"make seed","source":"repository","when":"made","on":false,"later":1},
+              {"id":"odd","name":"Odd","command":"z","when":"sometimes"}],
+             "last":"dev","proposed":[],"file":".moonship/actions.json"}
+            """#))))
+        #expect(actions.actions.map(\.id) == ["dev", "seed", "odd"] && actions.last == "dev" && !actions.broken)
+        #expect(actions.actions[1].asks && !actions.actions[0].asks && actions.actions[2].when == "")
+        #expect(ProjectActions(.object(line(#"{"version":1,"actions":"none"}"#))) == nil)
+
+        // A page: checks without names, threads without ids and unknown
+        // methods go; what is missing reads as nothing.
+        let answer = ChatValue.object(line(#"""
+            {"version":1,"watch":true,"untold":"Two checks failed since the agent was told.","pull":{
+              "id":"PR_1","number":12,"title":"Draw less","url":"https://example.com/p/12","state":"open",
+              "branch":"orbit","base":"main","head":"abc","mergeable":"yes","review":"required",
+              "checks_state":"failing","methods":["squash","fast-forward",3],"write":true,
+              "added":10,"removed":-4,"files":"two",
+              "checks":[{"name":"build","state":"failing","job":"9","required":true},{"state":"passing"},
+                        {"name":"lint","state":"passing","seconds":"slow"}],
+              "threads":[{"id":"T1","path":"a.rs","line":3,"resolved":false,"comments":[{"id":"c","author":"ada","body":"Why?"}]},
+                         {"path":"b.rs"},{"id":"T2","resolved":true}],
+              "unknown":{"deep":[1,2]}}}
+            """#))
+        let page = try #require(PullPage(answer: answer))
+        #expect(page.number == 12 && page.head == "abc" && page.methods == ["squash"] && page.write)
+        #expect(page.removed == 0 && page.files == 0 && page.host == "GitHub" && page.watch)
+        #expect(page.checks.map(\.name) == ["build", "lint"] && page.failing.map(\.job) == ["9"])
+        #expect(page.checks[1].seconds == 0)
+        #expect(page.threads.map(\.id) == ["T1", "T2"] && page.openThreads.map(\.id) == ["T1"])
+        #expect(page.threads[0].comments.first?.author == "ada")
+        #expect(page.untold.hasPrefix("Two checks") && page.page?.host == "example.com")
+        // None, or one without a number or head, is no page.
+        #expect(PullPage(answer: .object(line(#"{"version":1,"pull":null,"watch":false}"#))) == nil)
+        #expect(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":0,"head":"a"}}"#))) == nil)
+        #expect(PullPage(answer: .object(line(#"{"version":1,"pull":{"number":4}}"#))) == nil)
+        // A page that is no web address opens nothing.
+        #expect(PullPage(answer: .object(line(#"{"pull":{"number":4,"head":"a","url":"file:///etc"}}"#)))?.page == nil)
+
+        // The watcher's list: rows without a workspace or a number go.
+        let notes = PullNote.list(.object(line(#"""
+            {"version":1,"pulls":[{"workspace":"w1","number":12,"state":"open","checks":"failing","conflict":true},
+              {"workspace":"","number":3},{"number":4},{"workspace":"w2","number":"5"},
+              {"workspace":"w3","number":7}]}
+            """#)))
+        #expect(notes.keys.sorted() == ["w1", "w3"] && notes["w1"]?.conflict == true && notes["w3"]?.state == "open")
+        #expect(PullNote.list(.object(line(#"{"version":1}"#))).isEmpty)
+    }
+
+    @Test func aProjectAnswerIsTheComputersWordsOrItsObject() throws {
+        func frame(_ tag: UInt8, _ body: Data) -> Data {
+            var data = Data([tag])
+            withUnsafeBytes(of: UInt32(body.count).littleEndian) { data.append(contentsOf: $0) }
+            data.append(body)
+            return data
+        }
+        let told = try ProjectAnswer.read(frame(18, Data(#"{"version":1,"text":"Fix it"}"#.utf8)))
+        #expect(told["text"]?.string == "Fix it")
+        #expect(throws: BridgeFailure.self) { try ProjectAnswer.read(frame(18, Data("[1]".utf8))) }
+        #expect(throws: BridgeFailure.self) { try ProjectAnswer.read(frame(18, Data("not json".utf8))) }
+        #expect(throws: BridgeFailure.self) { try ProjectAnswer.read(frame(9, Data())) }
+        do {
+            _ = try ProjectAnswer.read(frame(4, Data("No such pull request.".utf8)))
+            Issue.record("A refusal reads as one.")
+        } catch BridgeFailure.remote(let words) {
+            #expect(words == "No such pull request.")
+        }
+    }
 }
