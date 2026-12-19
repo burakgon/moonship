@@ -21,6 +21,22 @@ pub const OUT_OF_REACH: &str = "Moonship could not reach the Terminal for a minu
 /// gone with it: longer than any update takes.
 const AWAY: Duration = Duration::from_secs(60);
 
+/// [`ALONE`] and [`AWAY`], as this program takes them: in a build for
+/// tests `MOONSHIP_FOLLOW_MINUTE_MS` gives both, so that a test need not
+/// wait a minute; a release build has nothing that reads it.
+#[cfg(debug_assertions)]
+fn minutes() -> (Duration, Duration) {
+    match std::env::var("MOONSHIP_FOLLOW_MINUTE_MS").ok().and_then(|ms| ms.parse().ok()) {
+        Some(ms) => (Duration::from_millis(ms), Duration::from_millis(ms)),
+        None => (ALONE, AWAY),
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn minutes() -> (Duration, Duration) {
+    (ALONE, AWAY)
+}
+
 /// What the Terminal's program does, as the Core tells it.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Told {
@@ -48,6 +64,9 @@ pub struct Watch {
     alone: Option<Instant>,
     /// Since when the Core could not be reached, every time it was asked.
     away: Option<Instant>,
+    /// How long it waits for a client, and for the Core.
+    alone_for: Duration,
+    away_for: Duration,
     /// The follower's last turn, and whether something of it waited on the
     /// Terminal then: it stays for that with nobody there.
     served: Instant,
@@ -81,13 +100,14 @@ impl Watch {
     pub fn open(terminal: u32) -> Result<(Watch, Told), String> {
         let mut reached = core().ok_or("Moonship is not running.")?;
         let told = ask(&mut reached, terminal).map_err(|e| e.to_string())??;
-        Ok((Watch::with(terminal, Some(reached), core, Instant::now()), told))
+        let (alone_for, away_for) = minutes();
+        Ok((Watch { alone_for, away_for, ..Watch::with(terminal, Some(reached), core, Instant::now()) }, told))
     }
 
     /// One that asks `core`, and reaches the Core anew by `reach`, with
     /// nobody there since `now`.
     fn with(terminal: u32, core: Option<UnixStream>, reach: fn() -> Option<UnixStream>, now: Instant) -> Watch {
-        Watch { terminal, core, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, served: now, busy: false }
+        Watch { terminal, core, reach, next: now, pause: EVERY, clients: 0, alone: Some(now), away: None, alone_for: ALONE, away_for: AWAY, served: now, busy: false }
     }
 
     /// One whose Core is `core` alone, from `now`: none is reached anew.
@@ -122,7 +142,7 @@ impl Watch {
     /// Whether the Core has not been reached for longer than an update
     /// takes, however often it was asked: the Terminal is gone with it.
     pub fn lost(&self, now: Instant) -> bool {
-        self.away.is_some_and(|since| now >= since + AWAY)
+        self.away.is_some_and(|since| now >= since + self.away_for)
     }
 
     /// Whether the Core says Terminal `terminal` is gone, by `reason`.
@@ -179,7 +199,7 @@ impl Watch {
 
     /// Whether the last client has been gone for long enough.
     pub fn left(&self, now: Instant) -> bool {
-        self.alone.is_some_and(|since| now >= since + ALONE)
+        self.alone.is_some_and(|since| now >= since + self.alone_for)
     }
 
     /// When the follower looks again, always after its last turn: at the
@@ -189,7 +209,7 @@ impl Watch {
     pub fn wake(&self) -> Instant {
         match self.alone {
             _ if self.clients > 0 || self.busy => self.next,
-            Some(since) if since + ALONE > self.served => since + ALONE,
+            Some(since) if since + self.alone_for > self.served => since + self.alone_for,
             _ => self.served + SLOWEST,
         }
     }
