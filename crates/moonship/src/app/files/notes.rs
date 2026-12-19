@@ -599,6 +599,12 @@ fn settle(at: &mut FileAt, lines: &[&str]) -> bool {
 
 /// "not sent", "sent 14:02", "sent 18 Dec".
 pub fn sent_words(note: &Note) -> String {
+    sent_at(note.sent)
+}
+
+/// The same, of when a note was sent (0: not yet).
+pub fn sent_at(sent: u64) -> String {
+    let note = Note { sent, ..Note::default() };
     if note.sent == 0 {
         return "not sent".into();
     }

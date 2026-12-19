@@ -68,6 +68,12 @@ enum Action {
     Comment,
     Note(usize),
     Remove(usize),
+    /// A note resolved, taken back, or a resolved one shown whole or folded
+    /// again; the head's notes, by their part (0.31).
+    Resolve(usize),
+    Unresolve(usize),
+    ShowNote(usize),
+    NotesHead(crate::app::line_notes::head::Part),
     /// The chosen lines go to an Agent as they are.
     Quote,
     Body,
@@ -195,6 +201,9 @@ pub enum Outcome {
     Show(Option<Shown>, String),
     /// A step of a paused merge, rebase or cherry-pick (the conflict view).
     Merge(conflicts::Step),
+    /// A press on the head's notes: their list, Send, or Send's chevron
+    /// (0.31, `line_notes::head`).
+    Notes(crate::app::line_notes::head::Press),
 }
 
 /// One file, or one change of it, for the index.
@@ -308,6 +317,10 @@ pub struct Changes {
     pub connection: Connection,
     /// What the one Agent of the workspace is called.
     pub agent: Option<String>,
+    /// What the head says of the project's notes, as the window counts
+    /// them, and where it drew them last (0.31).
+    pub notes_head: crate::app::line_notes::head::Shown,
+    notes_parts: std::cell::RefCell<Vec<(crate::app::line_notes::head::Part, Rect, String)>>,
     /// Two columns, where there is room for them.
     pub split: bool,
     source: Option<Source>,
@@ -390,6 +403,8 @@ impl Changes {
             home,
             connection,
             agent: None,
+            notes_head: Default::default(),
+            notes_parts: Default::default(),
             split: false,
             source: None,
             seen: None,
@@ -1181,6 +1196,18 @@ impl Changes {
                 self.write(Some(at));
             }
             Remove(at) => self.review.remove(at),
+            Resolve(at) => self.resolve_note(at, true),
+            Unresolve(at) => self.resolve_note(at, false),
+            ShowNote(at) => self.show_note(at),
+            NotesHead(part) => {
+                use crate::app::line_notes::head::{Part, press};
+                let under = self.notes_parts.borrow().iter().find(|(p, ..)| *p == part).map(|(_, r, _)| *r);
+                // With no agent to name, Send offers where they may go.
+                let part = if part == Part::Send && self.notes_head.agent.is_none() { Part::More } else { part };
+                if let Some(under) = under {
+                    return Outcome::Notes(press(part, under));
+                }
+            }
             Save => self.save_note(),
             Cancel => self.leave_note(),
             Delete => {

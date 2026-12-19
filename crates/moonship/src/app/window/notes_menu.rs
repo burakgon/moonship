@@ -22,7 +22,14 @@ impl Viewer {
     /// A press on the notes of the file's head.
     pub(super) fn notes_pressed(&mut self, view: View, press: Press) {
         let Some(f) = self.files.as_deref() else { return };
-        let (id, connection, place) = (f.id, f.connection.clone(), f.notes_place());
+        let (id, place) = (f.id, f.notes_place());
+        self.notes_press(view, id, place, press);
+    }
+
+    /// A press on the notes of a head, a file's or a diff's: of the project
+    /// whose notes are at `place`, Terminal `id`'s.
+    pub(super) fn notes_press(&mut self, view: View, id: u32, place: Option<PathBuf>, press: Press) {
+        let connection = self.connection.clone();
         match press {
             Press::List(under) => {
                 if let Some(place) = place {
@@ -30,7 +37,7 @@ impl Viewer {
                 }
             }
             Press::Send => self.send_notes(view, id, connection, place, NotesTo::Named),
-            Press::More(under) => self.notes_send_menu(view, id, under),
+            Press::More(under) => self.notes_send_menu(view, id, place, under),
         }
     }
 
@@ -40,7 +47,7 @@ impl Viewer {
         let mut notes = line_notes::with(&place, |book| book.notes.clone());
         // By file and line, as they are read.
         notes.sort_by(|a, b| (a.path(), a.span().0).cmp(&(b.path(), b.span().0)));
-        let shown = self.files.as_deref().map(|f| f.notes_head.clone()).unwrap_or_default();
+        let shown = self.notes_shown(&place);
         let mut menu = Menu::new();
         menu.caption(&line_notes::head::caption(&shown));
         for note in notes.iter().filter(|note| !note.resolved) {
@@ -71,10 +78,10 @@ impl Viewer {
     /// Send's chevron: the running agents of the workspace, the one Send
     /// names ticked; a new chat with each agent there is; the notes as
     /// text.
-    fn notes_send_menu(&mut self, view: View, id: u32, under: Rect) {
+    fn notes_send_menu(&mut self, view: View, id: u32, place: Option<PathBuf>, under: Rect) {
+        let waiting = place.as_ref().map_or(0, |place| line_notes::waiting(place).len());
         let Some(bar) = &self.bar else { return };
         let named = self.notes_target(id).map(|(agent, _)| agent);
-        let waiting = self.files.as_deref().map_or(0, |f| f.notes_head.waiting);
         let mut menu = Menu::new();
         menu.caption(&if waiting == 1 { "Send 1 note to".to_owned() } else { format!("Send {waiting} notes to") });
         let focus = bar.focus();
@@ -93,15 +100,15 @@ impl Viewer {
             })
             .collect();
         for (agent, title) in rows {
-            menu.choose(title, Some(agent) == named, Offer::NotesTo(NotesTo::Agent(agent)));
+            menu.choose(title, Some(agent) == named, Offer::NotesTo(id, place.clone(), NotesTo::Agent(agent)));
         }
         menu.rule();
         let how = if self.settings.chat { "New Chat with" } else { "New Terminal with" };
         for agent in agents::AGENTS.into_iter().filter(|agent| self.connection.available(*agent)) {
-            menu.add(format!("{how} {}", agent.title()), Offer::NotesTo(NotesTo::New(agent)));
+            menu.add(format!("{how} {}", agent.title()), Offer::NotesTo(id, place.clone(), NotesTo::New(agent)));
         }
         menu.rule();
-        menu.add("Copy Notes as Text", Offer::NotesTo(NotesTo::Copy));
+        menu.add("Copy Notes as Text", Offer::NotesTo(id, place, NotesTo::Copy));
         self.offer_at(view, menu, Some(under));
     }
 
@@ -114,11 +121,13 @@ impl Viewer {
                 if let Some(f) = self.files.as_deref_mut() {
                     f.notes_changed();
                 }
+                if let Some(changes) = self.changes.as_mut() {
+                    changes.keep_notes();
+                }
             }
             Offer::NotesResolved(place, under) => self.notes_list(view, place, under, true),
-            Offer::NotesTo(to) => {
-                let Some(f) = self.files.as_deref() else { return };
-                let (id, connection, place) = (f.id, f.connection.clone(), f.notes_place());
+            Offer::NotesTo(id, place, to) => {
+                let connection = self.connection.clone();
                 self.send_notes(view, id, connection, place, to);
             }
             _ => {}
@@ -126,18 +135,40 @@ impl Viewer {
         view.request_frame();
     }
 
-    /// Goes to a note: its file opened at its lines, a resolved one shown
-    /// whole.
+    /// What a head says of the notes at `place`.
+    fn notes_shown(&self, place: &std::path::Path) -> line_notes::head::Shown {
+        let (unresolved, waiting, resolved) = line_notes::with(place, |book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved()));
+        line_notes::head::Shown { unresolved, waiting, resolved, agent: None }
+    }
+
+    /// Goes to a note: a file's opened at its lines, a resolved one shown
+    /// whole; a diff's in the diff, its file unfolded.
     fn go_to_note(&mut self, view: View, place: &std::path::Path, id: u64) {
         let Some(note) = line_notes::with(place, |book| book.notes.iter().find(|n| n.id == id).cloned()) else { return };
-        let Some(f) = self.files.as_deref_mut() else { return };
-        let here = f.editor_path().is_some_and(|path| path == note.path());
-        if here {
+        let (start, _) = note.span();
+        if let line_notes::At::Diff(_) = &note.at {
+            if self.changes.is_none() {
+                let name = note.path().rsplit('/').next().unwrap_or_default().to_owned();
+                self.open_review(view, Some(crate::app::changes::Shown::File(note.path().to_owned())), &name);
+            }
+            if let Some(changes) = self.changes.as_mut() {
+                changes.go_to(view, note.path(), Some(start));
+            }
+            return;
+        }
+        let Some(f) = self.files.as_deref_mut() else {
+            let Some(id_) = self.changes.as_ref().map(|c| c.home.terminal) else { return };
+            self.open_file(view, id_, note.path().to_owned(), start + 1);
+            if let Some(f) = self.files.as_deref_mut() {
+                f.go_to_note(id);
+            }
+            return;
+        };
+        if f.editor_path().is_some_and(|path| path == note.path()) {
             f.go_to_note(id);
             return;
         }
         let file = f.id;
-        let (start, _) = note.span();
         self.open_file(view, file, note.path().to_owned(), start + 1);
         if let Some(f) = self.files.as_deref_mut() {
             f.go_to_note(id);

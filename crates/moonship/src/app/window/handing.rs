@@ -193,6 +193,22 @@ impl Viewer {
         }
     }
 
+    /// What the head of the diff in front says of the notes of its project:
+    /// read again with every frame, as its notes are its own to change.
+    pub(super) fn tell_changes_notes(&mut self) {
+        let Some(changes) = self.changes.as_ref() else { return };
+        let (id, place) = (changes.home.terminal, changes.notes_store());
+        let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
+        let (unresolved, waiting, resolved) = place.as_ref().map_or((0, 0, 0), |place| crate::app::line_notes::with(place, counts));
+        let agent = self.notes_target(id).map(|(_, name)| name);
+        if let Some(changes) = self.changes.as_mut() {
+            changes.notes_head = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent };
+            // What changed in the store elsewhere (sent, resolved in the
+            // list, written on a file) shows here at once.
+            changes.keep_notes();
+        }
+    }
+
     /// The diff's notes were given, or taken back: the reviews read the
     /// store again, wherever they are (0.31: the store marks them).
     pub(super) fn words_given(&mut self, origin: &Origin) {

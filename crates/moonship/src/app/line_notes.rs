@@ -156,7 +156,7 @@ impl Note {
             At::File(at) if at.start == at.end => format!("{name}:{}", at.start + 1),
             At::File(at) => format!("{name}:{}–{}", at.start + 1, at.end + 1),
             // A diff's lines are named by the title it made of them.
-            At::Diff(at) => at.title.rsplit('/').next().unwrap_or(&at.title).replace('#', ":"),
+            At::Diff(at) => at.title.rsplit('/').next().unwrap_or(&at.title).replace("–#", "–").replace('#', ":"),
         }
     }
 

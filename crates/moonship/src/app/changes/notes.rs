@@ -40,6 +40,9 @@ pub(super) struct Note {
     pub body: String,
     /// Which note of the store it is; 0 until the store has it.
     pub id: u64,
+    /// As the store has it: resolved, and when it was sent (0: not yet).
+    pub resolved: bool,
+    pub sent: u64,
 }
 
 impl Note {
@@ -77,7 +80,7 @@ impl Note {
         };
         let place = Place { from, path: at.path.clone(), staged: at.staged };
         let (title, within, quote) = (at.title.clone(), at.within.clone(), at.quote.clone());
-        Some(Note { place, digest: at.digest, start: at.start, end: at.end, lines: at.lines.clone(), lost: at.lost, title, within, quote, body: kept.body.clone(), id: kept.id })
+        Some(Note { place, digest: at.digest, start: at.start, end: at.end, lines: at.lines.clone(), lost: at.lost, title, within, quote, body: kept.body.clone(), id: kept.id, resolved: kept.resolved, sent: kept.sent })
     }
 
     fn write(&self, w: &mut Writer) {
@@ -132,6 +135,8 @@ pub(super) struct Review {
     /// The store it is kept in, and the store's edition it read last.
     store: Option<PathBuf>,
     seen: u64,
+    /// The resolved notes shown whole, by their ids; the others folded.
+    pub unfolded: std::collections::HashSet<u64>,
 }
 
 impl Review {
@@ -304,7 +309,7 @@ impl Changes {
     }
 
     /// What changed of the notes here goes to the store, and what changed
-    /// there comes here: those on lines of diffs, not resolved. A store
+    /// there comes here: those on lines of diffs, resolved or not. A store
     /// that cannot be read, or is a newer Moonship's, is never written over.
     pub fn keep_notes(&mut self) {
         let Some(place) = self.notes_store() else { return };
@@ -346,7 +351,7 @@ impl Changes {
         review.seen = line_notes::with(place, |book| {
             let mut kept = Vec::with_capacity(book.notes.len() + review.notes.len());
             for old in std::mem::take(&mut book.notes) {
-                let ours = matches!(old.at, line_notes::At::Diff(_)) && !old.resolved;
+                let ours = matches!(old.at, line_notes::At::Diff(_));
                 if !ours {
                     kept.push(old);
                 } else if let Some(note) = review.notes.iter().find(|note| note.id == old.id) {
@@ -368,12 +373,12 @@ impl Changes {
         });
     }
 
-    /// The notes of the store on lines of diffs, not resolved, as they are
-    /// there now; the one being written stays, by its id.
+    /// The notes of the store on lines of diffs as they are there now; the
+    /// one being written stays, by its id.
     fn take_store(&mut self, place: &std::path::Path) {
         let review = &mut self.review;
         let (notes, drafts, edition) = line_notes::with(place, |book| {
-            let notes: Vec<Note> = book.notes.iter().filter(|note| !note.resolved).filter_map(Note::of).collect();
+            let notes: Vec<Note> = book.notes.iter().filter_map(Note::of).collect();
             let drafts: Vec<Note> = book.drafts.iter().filter_map(Note::of).collect();
             (notes, drafts, book.edition)
         });
@@ -533,8 +538,10 @@ impl Changes {
             .filter(|(_, note)| note.place == place)
             .filter(|(i, _)| self.review.editor.as_ref().is_none_or(|editor| editor.index != Some(*i) || editor.note.place != place))
             .map(|(i, note)| {
-                let rows = note_rows(&note.body, room).len();
-                super::Gap { key: i as u64, who: super::Who::Notes, after: if note.lost { 0 } else { note.end as u32 }, height: rows as f64 * line + 22. }
+                // A resolved note folds to one line; any other has its head,
+                // its words, and where its lines are gone, a line that says so.
+                let rows = if self.folded(note) { 1 } else { 1 + note_rows(&note.body, room).len() + usize::from(note.lost) };
+                super::Gap { key: i as u64, who: super::Who::Notes, after: if note.lost { 0 } else { note.end as u32 }, height: rows as f64 * line + 14. }
             })
             .collect();
         if let Some(editor) = self.review.editor.as_ref().filter(|editor| editor.note.place == place) {
@@ -598,7 +605,7 @@ impl Changes {
                 c.say(format_args!("change delete"), delete, "Delete");
                 c.hit(Action::Delete, delete);
             }
-            let words = editor.problem.map_or(format!("{lines} · ⏎ adds it"), str::to_owned);
+            let words = editor.problem.map_or(format!("{lines} · {} adds it", if cfg!(target_os = "macos") { "⌘⏎" } else { "Ctrl ⏎" }), str::to_owned);
             let ink = if editor.problem.is_some() { c.theme.status_label("error") } else { chrome.tertiary };
             let room = cancel.x - c.px(8.) - left - if editor.index.is_some() { c.px(80.) } else { 0 };
             c.p.text(Rect { x: left, width: room.max(0), ..row }, &words, Style::Message, Align::Start, ink);
@@ -608,32 +615,96 @@ impl Changes {
             return keys.then_some(caret);
         }
         let note = self.review.notes.get(key as usize)?;
-        let lines = note_rows(&note.body, f64::from(rect.width) / g.scale - 140.);
+        let index = key as usize;
         let left = g.number * 2 + c.px(16.);
-        let card = Rect { x: rect.x + left, y: rect.y + c.px(4.), width: (rect.width - left - c.px(16.)).min(c.px(560.)), height: rect.height - c.px(8.) };
-        let over = matches!(c_hover(c), Some(Action::Note(i) | Action::Remove(i)) if i == key as usize);
-        c.p.fill(card, 8., tint(accent, if over { 0x26 } else { 0x16 }));
+        let card = Rect { x: rect.x + left, y: rect.y + c.px(4.), width: (rect.width - left - c.px(16.)).min(c.px(720.)), height: rect.height - c.px(8.) };
+        let diff = self.sections.get(_at).and_then(|section| section.diff());
+        let lines = lines_words(note.start, note.end, diff.map(|d| &**d));
+        let lines = format!("{}{}", lines[..1].to_lowercase(), &lines[1..]);
+        let sent = crate::app::files::notes::sent_at(note.sent);
+        let (pad, top, step) = (c.px(12.), c.px(3.), c.px(super::scene::LINE));
+        let row = move |n: usize| Rect { x: card.x + pad, y: card.y + top + n as i32 * step, width: card.width - 2 * pad, height: step };
+        let link = look::link_ink(c.theme);
+        let button = |c: &mut super::scene::Canvas<'_>, x: i32, action: Action, what: &str, words: &str, ink: crate::app::theme::Rgb| -> i32 {
+            let head = row(0);
+            let width = c.wide(Style::Message, words) + c.px(16.);
+            let r = Rect { x: x - width, y: head.y + (head.height - c.px(20.)) / 2, width, height: c.px(20.) };
+            if c.hover_is(action) {
+                c.p.fill(r, 6., c.theme.over());
+            }
+            c.p.text(r, words, Style::Message, Align::Center, ink);
+            c.say(format_args!("change-{what} {key}"), r, words);
+            c.hit(action, r);
+            r.x - c.px(4.)
+        };
+        if self.folded(note) {
+            // Resolved: one line, and Show.
+            c.p.fill(card, 8., tint(chrome.label, 0x08));
+            let x = button(c, end(card) - c.px(6.), Action::ShowNote(index), "show", "Show", link);
+            c.p.sized(Rect { x: card.x + c.px(10.), y: card.y, width: c.px(13.), height: card.height }, Icon::Check, 12., chrome.tertiary);
+            let said = format!("Resolved note on {lines} · {sent}");
+            c.p.text(Rect { x: card.x + c.px(30.), y: card.y, width: x - card.x - c.px(36.), height: card.height }, &said, Style::Note, Align::Start, chrome.tertiary);
+            c.say(format_args!("change-note {key}"), clip, &format!("resolved folded {}", flat(&note.body)));
+            return None;
+        }
+        let over = matches!(c_hover(c), Some(Action::Note(i)) if i == index);
+        c.p.fill(card, 8., tint(accent, if over { 0x22 } else { 0x14 }));
         look::edge(&mut c.p, card, 8., tint(accent, 0x50));
-        c.p.sized(Rect { x: card.x + c.px(8.), y: card.y + c.px(3.), width: c.px(14.), height: c.px(18.) }, Icon::Pencil, 12., accent);
-        for (n, text) in lines.iter().enumerate() {
-            let row = Rect { x: card.x + c.px(28.), y: card.y + c.px(2.) + n as i32 * c.px(super::scene::LINE), width: card.width - c.px(60.), height: c.px(super::scene::LINE) };
-            c.p.text(row, &super::visible(text), Style::Message, Align::Start, chrome.label);
+        // A press on it opens it; its buttons are found first.
+        c.hit(Action::Note(index), Rect { y: clip.y.max(card.y), height: (clip.y + clip.height).min(card.y + card.height) - clip.y.max(card.y), ..card });
+        let mut x = end(card) - c.px(6.);
+        if note.resolved {
+            x = button(c, x, Action::ShowNote(index), "hide", "Hide", chrome.secondary);
+            x = button(c, x, Action::Remove(index), "remove", "Delete", chrome.secondary);
+            x = button(c, x, Action::Unresolve(index), "unresolve", "Unresolve", chrome.secondary);
+        } else {
+            x = button(c, x, Action::Resolve(index), "resolve", "Resolve", link);
+            let head = row(0);
+            c.p.sized(Rect { x: x - c.px(10.), y: head.y, width: c.px(13.), height: head.height }, Icon::Check, 12., link);
+            x -= c.px(14.);
+            x = button(c, x, Action::Remove(index), "remove", "Delete", chrome.secondary);
+            x = button(c, x, Action::Note(index), "edit", "Edit", chrome.secondary);
         }
+        let whose = if note.resolved { "Resolved note" } else { "Your note" };
+        let head = row(0);
+        c.p.text(Rect { width: x - head.x - c.px(8.), ..head }, &format!("{whose} · {lines} · {sent}"), Style::Note, Align::Start, chrome.tertiary);
+        let words = note_rows(&note.body, f64::from(card.width - c.px(24.)) / g.scale);
+        for (n, text) in words.iter().enumerate() {
+            c.p.text(row(n + 1), &super::visible(text), Style::Message, Align::Start, chrome.label);
+        }
+        let state = if note.resolved { "resolved" } else if note.sent > 0 { "sent" } else { "open" };
         let gone = if note.lost { " | its lines changed" } else { "" };
-        c.say(format_args!("change-note {key}"), clip, &format!("{}{gone}", flat(&note.body)));
-        c.hit(Action::Note(key as usize), Rect { y: clip.y.max(card.y), height: (clip.y + clip.height).min(card.y + card.height) - clip.y.max(card.y), ..card });
+        c.say(format_args!("change-note {key}"), clip, &format!("{state} {}{gone}", flat(&note.body)));
         if note.lost {
-            let words = "Its lines changed";
-            let width = c.wide(Style::Message, words);
-            c.p.text(Rect { x: end(card) - width - c.px(36.), width, y: card.y + c.px(2.), height: c.px(super::scene::LINE) }, words, Style::Message, Align::Start, chrome.tertiary);
-        }
-        if over {
-            let cross = Rect { x: end(card) - c.px(28.), y: card.y + c.px(2.), width: c.px(22.), height: c.px(18.) };
-            c.p.sized(cross, Icon::Close, 12., if c.hover_is(Action::Remove(key as usize)) { chrome.label } else { chrome.secondary });
-            c.say(format_args!("change-remove {key}"), cross, "");
-            c.hit(Action::Remove(key as usize), cross);
+            c.p.text(row(words.len() + 1), "Its lines have changed since it was written.", Style::Note, Align::Start, c.theme.status_label("blocked"));
         }
         None
+    }
+}
+
+impl Changes {
+    /// Whether a note shows folded: resolved, and not asked to show whole.
+    fn folded(&self, note: &Note) -> bool {
+        note.resolved && !self.review.unfolded.contains(&note.id)
+    }
+
+    /// Resolves the note at `at`, or takes that back, in the store.
+    pub(super) fn resolve_note(&mut self, at: usize, resolved: bool) {
+        let Some(id) = self.review.notes.get(at).map(|note| note.id) else { return };
+        if let Some(place) = self.notes_store() {
+            line_notes::resolve(&place, id, resolved);
+            self.review.unfolded.remove(&id);
+            self.keep_notes();
+        }
+    }
+
+    /// A resolved note shown whole, or folded again.
+    pub(super) fn show_note(&mut self, at: usize) {
+        let Some(id) = self.review.notes.get(at).map(|note| note.id) else { return };
+        if !self.review.unfolded.remove(&id) {
+            self.review.unfolded.insert(id);
+        }
+        self.review.edition += 1;
     }
 }
 

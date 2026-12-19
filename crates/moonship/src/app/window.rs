@@ -1696,6 +1696,10 @@ impl Viewer {
             Outcome::Stage(staging) => self.stage_change(view, staging),
             Outcome::Show(shown, name) => self.open_change_source(view, shown, &name),
             Outcome::Merge(step) => self.merge_step(view, step),
+            Outcome::Notes(press) => {
+                let place = changes.notes_store();
+                self.notes_press(view, id, place, press);
+            }
             // Only a pull request's Files tab has these.
             Outcome::Viewed { .. } | Outcome::Comment(_) => {}
         }

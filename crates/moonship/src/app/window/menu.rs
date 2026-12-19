@@ -144,7 +144,7 @@ pub(super) enum Offer {
     NoteGo(std::path::PathBuf, u64),
     NoteResolve(std::path::PathBuf, u64, bool),
     NotesResolved(std::path::PathBuf, Rect),
-    NotesTo(super::handing::NotesTo),
+    NotesTo(u32, Option<std::path::PathBuf>, super::handing::NotesTo),
 }
 
 /// What a chat's menu does.
@@ -1048,7 +1048,7 @@ impl Viewer {
             Offer::CloseDocument(key) => self.document_action(view, Document::Close(key)),
             Offer::Copy(text) => self.copy_and_say(view, &text),
             Offer::Link(id, uri) => self.open_link(view, id, &uri),
-            Offer::NoteGo(..) | Offer::NoteResolve(..) | Offer::NotesResolved(..) | Offer::NotesTo(_) => self.take_notes_offer(view, offer),
+            Offer::NoteGo(..) | Offer::NoteResolve(..) | Offer::NotesResolved(..) | Offer::NotesTo(..) => self.take_notes_offer(view, offer),
             Offer::Ask(id, words) if there(&id) => self.hand(view, id, (*words).clone()),
             Offer::AskNew(agent, words) => self.hand_to_new(view, agent, (*words).clone()),
             Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),

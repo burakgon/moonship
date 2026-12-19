@@ -421,15 +421,30 @@ impl Changes {
         let mut caret = None;
         // The chip keeps its room at the left; what has none is left out.
         let floor = bar.x + c.px(140.);
-        // The notes waiting, until the notes' own head is joined here.
-        let notes = self.notes_waiting();
-        if notes > 0 && self.given.as_ref().is_none_or(|given| !given.comments) {
-            let words = if notes == 1 { "Send 1 note…".into() } else { format!("Send {notes} notes…") };
-            let width = c.button_wide(&words, false, None);
-            if right - width - c.px(8.) >= floor {
-                right -= width + c.px(8.);
-                c.button(Action::Send, "ask", at(right, width), &words, None, None, Look::Plain);
+        // The project's notes: their list, and Send to the agent it names
+        // (0.31, `line_notes::head`); not in a pull request's Files.
+        if self.given.as_ref().is_none_or(|given| !given.comments) {
+            use crate::app::line_notes::head::{self, Part};
+            let room = (right - c.px(8.) - floor).max(0);
+            let (parts, start) = head::lay_out(&self.notes_head, right - c.px(8.), mid, room, c.p.scale);
+            let hover = match c.hover() {
+                Some(Action::NotesHead(part)) => Some(part),
+                _ => None,
+            };
+            head::draw(&mut c.p, &parts, hover, c.theme);
+            for (part, r, words) in &parts {
+                let name = match part {
+                    Part::List => "list",
+                    Part::Send => "send",
+                    Part::More => "more",
+                };
+                c.say(format_args!("notes-head {name}"), *r, words);
+                c.hit(Action::NotesHead(*part), *r);
             }
+            if !parts.is_empty() {
+                right = start;
+            }
+            *self.notes_parts.borrow_mut() = parts;
         }
         if !self.sections.is_empty() {
             // The folds, in words, where there is room for them.

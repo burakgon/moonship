@@ -1069,6 +1069,7 @@ impl Viewer {
         }
         self.tend_tree(view);
         self.tell_files_notes();
+        self.tell_changes_notes();
         self.explorer.finding = self.project_find.as_ref().is_some_and(|find| find.open);
         let keys = self.explorer.focused;
         let key = self.key && self.changes.is_none();

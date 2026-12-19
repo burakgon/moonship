@@ -198,7 +198,8 @@ impl Changes {
         if let (Some(editor), Some(field)) = (self.writing_mut(), field) {
             let action = match key.code {
                 0x35 if !key.composing => Some(Action::Cancel),
-                _ if enter && !shift => (!key.repeat).then_some(Action::Save),
+                // ⌘⏎ adds it, as on a file; ⏎ begins another line (0.31).
+                _ if enter && primary => (!key.repeat).then_some(Action::Save),
                 _ => {
                     editor.problem = (!editor.body.key(view, key, field, scale)).then_some(TOO_LONG);
                     None
