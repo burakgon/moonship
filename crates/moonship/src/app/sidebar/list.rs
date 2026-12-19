@@ -1650,6 +1650,8 @@ impl Bar {
             let ink = match said.state {
                 State::Waiting | State::PlanNeedsYou if !said.inferred => theme.status_label("blocked"),
                 State::Failed if !said.inferred => theme.status_label("error"),
+                // Stopped with Ctrl-Z is more than at rest, and no failure.
+                State::Quiet if said.line == crate::core::STOPPED_JOB => c.secondary,
                 State::Quiet => c.tertiary,
                 _ => c.secondary,
             };

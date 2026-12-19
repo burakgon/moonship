@@ -126,12 +126,15 @@ struct Terminal {
 }
 
 /// The program in front of a Terminal's shell, and the agent it is. One that
-/// starts another is looked at a few times.
+/// starts another is looked at a few times. A job Ctrl-Z stopped stays the
+/// one in front, until `fg` brings it back.
 #[derive(Default)]
 struct Typed {
     front: Pid,
     looks: u8,
     agent: Option<Agent>,
+    /// Whether the agent is a job its shell holds stopped.
+    stopped: bool,
 }
 
 /// A socket with what is half read and what is still owed.
@@ -657,8 +660,12 @@ impl Core {
     fn find_typed(&mut self, id: u32) {
         let shell = SHELLS.contains(&self.layout.program(id));
         let Some(t) = self.terminals.get_mut(&id).filter(|t| shell && !t.ended && t.exit_status.is_none()) else { return };
-        let was = t.typed.agent;
-        let front = sys::process(t.pid).filter(|top| top.foreground != t.pid || !SHELLS.contains(&top.name.as_str())).map_or(0, |top| top.foreground);
+        let (was, stopped) = (t.typed.agent, t.typed.stopped);
+        let top = sys::process(t.pid);
+        let prompt = top.as_ref().is_some_and(|top| top.foreground == t.pid && SHELLS.contains(&top.name.as_str()));
+        // What Ctrl-Z stopped gave its shell the terminal, and stays.
+        let job = if prompt { sys::stopped_job(t.pid) } else { None };
+        let front = job.or(top.filter(|_| !prompt).map(|top| top.foreground)).unwrap_or(0);
         if t.typed.front != front {
             t.typed = Typed { front, ..Typed::default() };
         }
@@ -666,7 +673,8 @@ impl Core {
             t.typed.looks += 1;
             t.typed.agent = Agent::in_front(front);
         }
-        if t.typed.agent != was {
+        t.typed.stopped = job.is_some() && t.typed.agent.is_some();
+        if t.typed.agent != was || t.typed.stopped != stopped {
             self.changed.insert(id);
         }
     }
@@ -2118,6 +2126,10 @@ impl Core {
         if program.foreground != t.pid {
             self.memory_changed |= self.layout.set_front(id, Some(program.foreground));
             false
+        } else if self.layout.front(id).is_some_and(|job| sys::holds_stopped(t.pid, job)) {
+            // Ctrl-Z stopped it and gave its shell the terminal: it is not
+            // gone, `fg` brings it back.
+            false
         } else if self.layout.set_front(id, None) {
             self.program_gone(id);
             true
@@ -2863,8 +2875,12 @@ fn only_tells_the_place(title: &str, user: &str, host: &str) -> bool {
 /// What the Sidebar shows of a Terminal.
 fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
     let agent = agent(id, t, layout).filter(|_| !left(id, t, layout));
-    let (status, kind, mut app, message, inferred) =
+    let (mut status, mut kind, mut app, mut message, mut inferred) =
         agent.map(|a| (a.status, a.kind, a.app, a.message, a.inferred)).unwrap_or_default();
+    // Ctrl-Z stopped it: it does nothing and asks nothing until `fg`.
+    if t.typed.stopped && t.exit_status.is_none() {
+        (status, kind, message, inferred) = ("idle".into(), String::new(), STOPPED_JOB.into(), false);
+    }
     if app.is_empty() && let Some(typed) = t.typed.agent {
         app = typed.word().into();
     }
@@ -2905,11 +2921,14 @@ fn phase(id: u32, t: &Terminal, layout: &Layout) -> Option<Phase> {
     if t.exit_status.is_some() {
         return (status.is_some() || asks).then_some(Phase::Ended);
     }
-    if left(id, t, layout) {
+    if left(id, t, layout) && !t.typed.stopped {
         return None;
     }
     if asks {
         return Some(Phase::Asks);
+    }
+    if t.typed.stopped {
+        return Some(Phase::Rests);
     }
     Some(match status? {
         vt::Status::Idle | vt::Status::Done => Phase::Rests,
@@ -3075,6 +3094,9 @@ const GRACE: Duration = Duration::from_secs(2);
 /// What an Agent asks before it starts in a folder that is new to it.
 /// Nothing else tells that it waits there, with its first message unread.
 pub const TRUST_QUESTION: &str = "Asks whether you trust this folder";
+
+/// What an agent's row says of it while its shell holds it stopped.
+pub const STOPPED_JOB: &str = "Stopped with Ctrl-Z · type fg";
 
 impl Terminal {
     /// Whether its program reports by itself, was written to, or has had

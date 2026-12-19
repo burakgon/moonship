@@ -212,6 +212,31 @@ fn an_agent_typed_to_a_shell_has_a_row_while_it_is_there_before_it_says_a_word()
     agent_reads(&mut app, &name, "quiet front - Codex | ");
 }
 
+/// One that Ctrl-Z stopped is still there: its row stays and says so, as
+/// no failure, rings nothing, and works again once `fg` brings it back.
+#[test]
+fn an_agent_typed_to_a_shell_keeps_its_row_while_ctrl_z_stops_it_and_rings_nothing() {
+    let host = Client::new();
+    terminal_in(&host, "Atlas", "Notes");
+    install_in(&host, "codex", "#!/bin/sh\nprintf '\\033]7501;state=working:app=codex:msg=UmVhZGluZw\\007'\nread x\nprintf '\\033]7501;state=done:app=codex:msg=QWxsIGRvbmU\\007'\nread x\nexit 0\n");
+    std::fs::create_dir_all(host.0.join("Orbit")).unwrap();
+    let opened = host.command(&["open", "--", "/bin/sh"]).current_dir(host.0.join("Orbit")).output().unwrap();
+    let id = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
+    host.ok(&["focus", "1"]);
+    let mut app = window(&host, "1280 800");
+    let name = format!("local.{id}");
+    host.ok(&["write", &id, &format!("{}\r", host.0.join("codex").display())]);
+    agent_reads(&mut app, &name, "working back now Codex | Reading");
+    host.ok(&["write", &id, "\u{1a}"]);
+    agent_reads(&mut app, &name, "quiet back now Codex | Stopped with Ctrl-Z · type fg");
+    host.ok(&["write", &id, "fg\r"]);
+    agent_reads(&mut app, &name, "working back now Codex | Reading");
+    assert_eq!(app.ask("alerts").trim(), "ok");
+    host.ok(&["write", &id, "\r"]);
+    agent_reads(&mut app, &name, "done back now Codex | All done");
+    until(|| app.ask("alerts").starts_with(&format!("ok done {id} ")));
+}
+
 /// What a project's line says of it: whether it is folded, how many agents
 /// are there and the state that asks most.
 fn fold(app: &mut App, name: &str) -> String {
