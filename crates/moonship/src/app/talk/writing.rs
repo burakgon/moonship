@@ -1445,6 +1445,11 @@ impl Talk {
     /// A choice of a menu the window showed for an option.
     pub fn choose(&mut self, option: &str, value: &str) {
         self.ask(J::obj().with("do", "option").with("id", option).with("value", value));
+        // Codex is told what it may do with each turn it starts: one that
+        // runs keeps what it had.
+        if option == "mode" && self.working() && self.conv.hello.str("agent") == Some("codex") {
+            self.composer.warning = Some("Codex takes this with your next message; what it does now keeps what it had.".to_owned());
+        }
     }
 
     /// The next of what the agent may do, as Shift-Tab goes round them in
