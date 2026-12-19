@@ -181,8 +181,11 @@ fn look() {
         if !Note::read(&open.id).is_some_and(|now| now.watch && keys.iter().any(|key| !now.told.contains(key))) {
             continue;
         }
-        let told = match agent {
-            Some(agent) => tell(agent.id, &text),
+        // Where no Terminal tells of an agent, the first is asked all the
+        // same: what holds a chat there now is found at the moment of
+        // telling.
+        let told = match agent.map(|agent| agent.id).or_else(|| open.terminals.iter().copied().min()) {
+            Some(terminal) => tell(terminal, &text),
             None => Told::No("The agent was not told: no agent runs in a Terminal of this workspace.".into()),
         };
         // Only the watcher's own fields, onto the note as it is now.
