@@ -1073,12 +1073,15 @@ impl Chat {
 
     /// Where its agent's plan stopped turn `turn`, which is no failure, as
     /// the chat tells it (`"by":"plan"` on the turn, its state's
-    /// `planStop`): the words of it. The chat marks the turn a moment after
-    /// it ends, so a failed turn is waited for that long.
+    /// `planStop`): the words of it. The chat marks the turn and tells its
+    /// state a moment after it ends, so a failed turn is waited for that
+    /// long.
     fn plan_stopped(&mut self, turn: &str) -> Option<String> {
         let marked = |chat: &Chat| chat.items.iter().any(|i| i.str("id") == Some(turn) && i.str("by") == Some("plan"));
-        let until = Instant::now() + Duration::from_secs(1);
-        while !marked(self) && Instant::now() < until && matches!(self.pump(Duration::from_millis(200)), Ok(true)) {}
+        // Its state tells which way it waits a moment after.
+        let told = |chat: &Chat| marked(chat) && crate::plan_stop::PlanStop::of_state(&chat.state).is_some();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !told(self) && Instant::now() < until && matches!(self.pump(Duration::from_millis(200)), Ok(true)) {}
         if !marked(self) {
             return None;
         }
