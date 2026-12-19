@@ -1540,7 +1540,23 @@ impl Shipping {
                 );
                 asked.check = Some("Public: anyone can see it".into());
                 asked.lines.push((false, "It is private, seen by you and those you invite, unless you tick Public.".into()));
-                Outcome::Ask(asked)
+                // What would go with it that looks like a key is named first.
+                work.run(view, Some(Doing::Reading), move |connection, id| match request(connection, &["publish", id]) {
+                    Ok(body) => {
+                        let found: Vec<String> = projects_read(&body)
+                            .and_then(|root| projects_array(&root, "secrets").map(|list| list.iter().filter_map(|path| path.as_str().map(visible)).collect()))
+                            .unwrap_or_default();
+                        if !found.is_empty() {
+                            let shown = found.iter().take(5).cloned().collect::<Vec<_>>().join(", ");
+                            let more = if found.len() > 5 { format!(" and {} more", found.len() - 5) } else { String::new() };
+                            asked.lines.insert(1, (true, format!("Its commits hold files that look like keys: {shown}{more}. They go to GitHub with it, and stay in its history.")));
+                        }
+                        Done::Ask(Box::new(asked))
+                    }
+                    Err(reason) if reason == projects::UNKNOWN => Done::Failed(OLDER_STEP.into()),
+                    Err(reason) => Done::Failed(reason),
+                });
+                Outcome::Stay
             }
             Step::Init => Outcome::Ask(asking(
                 Asked::Init,

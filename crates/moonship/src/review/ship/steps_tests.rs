@@ -131,7 +131,7 @@ fn a_folder_becomes_a_repository_with_a_first_commit_and_its_env_files_left_out(
         let files = git(&["ls-files"]);
         let branch = git(&["branch", "--show-current"]);
         let _ = fs::remove_dir_all(&outside);
-        assert!(said.as_deref().is_ok_and(|said| said.contains(".env files were left out")), "{said:?}");
+        assert!(said.as_deref().is_ok_and(|said| said.contains("1 file that looks like a key was left out: .env.")), "{said:?}");
         assert_eq!(files, "src/main.rs\n");
         assert_eq!(branch, "main\n");
         // The home folder is never made one.
@@ -180,5 +180,81 @@ fn a_revert_and_a_checkout_run_no_hook_of_the_repository_before_it_is_allowed() 
         assert!(steps::cherry_pick(root, &second, "nothing").is_err());
         assert!(!mark.exists());
         assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "one\ntwo\n");
+    });
+}
+
+#[test]
+fn a_drop_never_takes_another_stash_made_between_the_look_and_the_drop() {
+    isolated(|repo, root| {
+        two_commits(repo);
+        repo.save("a.txt", "mine\n");
+        steps::stash(root, "Mine").unwrap();
+        let mine = steps::stashes(root).unwrap()[0].hash.clone();
+        // An agent stashes its own after the panel read the list.
+        repo.save("a.txt", "the agent's\n");
+        repo.git(&["stash", "push", "-q", "-m", "The agent's"]);
+        let agents = repo.git(&["rev-parse", "stash@{0}"]).trim().to_owned();
+        // The list the drop was asked from is the old one: by its place,
+        // stash@{0} is the agent's now. Nothing of it may go.
+        let before: Vec<String> = steps::stashes(root).unwrap().into_iter().map(|stash| stash.hash).collect();
+        steps::stash_drop(root, &mine).unwrap();
+        let after: Vec<String> = steps::stashes(root).unwrap().into_iter().map(|stash| stash.hash).collect();
+        assert!(after.contains(&agents) && !after.contains(&mine), "{before:?} {after:?}");
+        // Applied by its commit, wherever it is in the list.
+        repo.save("a.txt", "mine\n");
+        steps::stash(root, "Mine again").unwrap();
+        let again = steps::stashes(root).unwrap()[0].hash.clone();
+        repo.save("b.txt", "unrelated\n");
+        repo.git(&["stash", "push", "-q", "-u", "-m", "Between"]);
+        steps::stash_apply(root, &again).unwrap();
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "mine\n");
+        assert!(!repo.0.join("b.txt").exists());
+    });
+}
+
+#[test]
+fn a_drop_that_git_does_at_another_place_puts_that_stash_back_and_drops_nothing() {
+    isolated(|repo, root| {
+        two_commits(repo);
+        repo.save("a.txt", "mine\n");
+        steps::stash(root, "Mine").unwrap();
+        repo.save("a.txt", "theirs\n");
+        steps::stash(root, "Theirs").unwrap();
+        // The person's look found "Mine" at stash@{1}; another stash comes
+        // before the drop and moves it to stash@{2}.
+        let mine = steps::stashes(root).unwrap()[1].hash.clone();
+        let raced = steps::stash_drop_at(root, &mine, "stash@{0}");
+        assert_eq!(raced, Err(steps::MOVED));
+        let after: Vec<String> = steps::stashes(root).unwrap().into_iter().map(|stash| stash.message).collect();
+        assert_eq!(after.len(), 2, "{after:?}");
+        assert!(after.iter().any(|message| message.ends_with("Theirs")) && after.iter().any(|message| message.ends_with("Mine")), "{after:?}");
+    });
+}
+
+#[test]
+fn a_first_commit_leaves_out_what_looks_like_a_key_and_publish_names_one_in_its_history() {
+    isolated(|_, _| {
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let run = home.parent().unwrap();
+        assert!(run.ancestors().all(|at| !at.join(".git").exists()), "This case makes a folder in its TMPDIR, {}, which must be outside every repository.", run.display());
+        fs::write(home.join(".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.invalid\n").unwrap();
+        let folder = run.join(format!("ms-keys-{}", std::process::id()));
+        fs::create_dir_all(folder.join("deploy")).unwrap();
+        for (name, text) in [("src.rs", "fn main() {}\n"), ("id_rsa", "-----BEGIN KEY-----\n"), ("deploy/server.pem", "pem\n"), (".npmrc", "//registry:_authToken=x\n"), ("deploy/service-account-prod.json", "{}\n"), ("notes.md", "no key\n")] {
+            fs::write(folder.join(name), text).unwrap();
+        }
+        let root = folder.to_str().unwrap();
+        let said = steps::init(root);
+        let git = |args: &[&str]| String::from_utf8(std::process::Command::new("/usr/bin/git").current_dir(&folder).args(args).output().unwrap().stdout).unwrap();
+        let committed = git(&["ls-files"]);
+        // A key committed by the person afterwards is named before a publish.
+        git(&["add", "id_rsa"]);
+        git(&["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "On purpose"]);
+        let named = steps::secrets_to_push(root);
+        let _ = fs::remove_dir_all(&folder);
+        assert_eq!(committed, "notes.md\nsrc.rs\n");
+        assert!(said.as_deref().is_ok_and(|said| said.contains("4 files that look like keys were left out")), "{said:?}");
+        assert_eq!(named, Ok(vec!["id_rsa".to_owned()]));
+        assert!(steps::secret_like("a/b/client_secret_123.json") && !steps::secret_like("src/keyboard.rs"));
     });
 }
