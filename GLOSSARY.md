@@ -133,7 +133,7 @@ A Tab whose program is `moonship chat`: the conversation with an **Agent** drawn
 _Avoid_: thread, session, transcript (for the whole)
 
 **Form**:
-How a conversation with an Agent is shown in its Tab: as a chat or in its **Terminal**, the Agent's own program. An Agent that goes on in its Terminal only looks different as a chat: Moonship joins the server the Agent runs for itself, or reads its transcript and types there what is written. A **Chat** holds its Terminal itself, so its other form starts the Agent's own program, with the Agent's own resume.
+How a conversation with an Agent is shown in its Tab: as a chat or in its **Terminal**, the Agent's own program. An Agent that goes on in its Terminal only looks different as a chat: Moonship joins the server the Agent runs for itself, or reads its transcript and types there what is written. A **Chat** holds its Terminal itself, so its other form starts the Agent's own program, with the Agent's own resume. Both forms hold one conversation: one begun or taken up by hand in a Chat's Terminal is the Chat's when the user comes back, where the Agent says which it holds.
 _Avoid_: mode, view
 
 **Card**:
@@ -259,7 +259,7 @@ The protocol an agent's chat mode speaks. Any agent that speaks it can be a **Ch
 _Avoid_: ACP server (for the agent)
 
 **Command line** (in a chat):
-A message that begins with `!` in a Pi **Chat**, run as a command as Pi's own prompt runs it; with `!!` its output is kept from the Agent.
+A line that runs in the workspace, as the Agent's own program runs one, in every **Chat** whose Agent can run a line: `!` typed as the first key in the empty field makes the field one, and it says so before Return. Only a key press makes one: words that begin with `!` and come pasted, dictated, queued or handed over are words. In Pi, `!!` runs it without the Agent reading what it printed.
 _Avoid_: shell escape, bang command
 
 **Panel** (of a chat):
@@ -301,7 +301,7 @@ The Agent that writes a commit message, or a pull request's title and descriptio
 _Avoid_: generate, AI commit
 
 **Eye** (of a pull request):
-Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent, without a press, of failed checks, new comments and a conflict, once per change (ADR-0034).
+Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent through its **Chat**, without a press, of failed checks, new comments and a conflict, once per change (ADR-0034). New comments are those of the repository's owner, members and collaborators; others, a bot's too, are counted on the page and go only with Hand to the Agent.
 _Avoid_: autofix, autopilot
 
 ### Projects, actions and files
@@ -368,7 +368,7 @@ Words found in the files of the **Project** in front, on its computer, each at i
 _Avoid_: grep, global search
 
 **Sign**:
-A character typed first in **Search** that keeps it to one kind of thing: `>` commands and settings, `@` conversations, `#` a tab, `:` a Development server, `?` the signs.
+A character typed first in **Search** that keeps it to one kind of thing: `>` commands and settings, `@` conversations, `#` a tab by its number, as `#3`, `:` a Development server, `?` the signs.
 _Avoid_: prefix, mode
 
 ### The list and what rings
@@ -390,7 +390,7 @@ A **Workspace** or Agent whose **Notifications** ring no **Alert** and count now
 _Avoid_: silenced, do not disturb
 
 **Notification**:
-An entry of the bell's list: what finished, asked or failed, a pull request's checks, a **Scheduled task**'s run. It is kept by the **Core** of the computer where it happened, the same in every window and phone, and rings as an **Alert**.
+An entry of the bell's list: what finished, asked or failed, a pull request's checks, a **Scheduled task**'s run. It is kept by the **Core** of the computer where it happened, the same in every window and phone, and rings as an **Alert**. One a **Program** posted says which Terminal it came from, as From Terminal 3, in the list and on the banner.
 _Avoid_: alert (for the entry), inbox, event
 
 **Quiet hours**:
@@ -421,7 +421,7 @@ A GitHub issue of a **Project**'s repository, as its Issues page shows it: its w
 _Avoid_: ticket, task
 
 **Welcome page**:
-The page of first steps, shown at a first start and from Help ▸ Welcome…: the agents, chat or terminal, the look, alerts, the `moonship` command, a first Project and other devices. Each step can be skipped.
+The page of first steps, shown at a first start and from Help ▸ Welcome…: the agents, with those that are a **Chat** through the **Agent Client Protocol** under More agents, chat or terminal, the look, alerts, the `moonship` command, a first Project and other devices. Each step can be skipped.
 _Avoid_: onboarding, wizard
 
 **Browser profile**:
@@ -471,6 +471,10 @@ _Avoid_: holder, supervisor, watchdog
 **App**:
 The desktop window. It is one client of the Core: closing, updating or restarting it leaves every Terminal untouched.
 _Avoid_: GUI, frontend
+
+**Person** and **Program**:
+Who a request came from, as the **Core** tells it: the user in the **App**, on a phone or in a shell of their own, or a program in a Moonship Terminal, an Agent too. Where the Core cannot see who asked, it was a Program. What only a Person may do, such as changing a **Profile** or allowing what runs by itself, is refused to a Program; one that leaves its Terminal's session on purpose passes, as the check guards an Agent's ordinary commands and is no wall against a program of the user's account.
+_Avoid_: human, user (for the asker), trusted caller
 
 **Handoff**:
 The moment a running Core or Keeper passes every Terminal, intact, to a process running its next version: screen, scrollback and output produced during the switch included.
