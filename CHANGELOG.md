@@ -2,6 +2,14 @@
 
 ## 0.29.0 · 2026-12-19
 
+- In a chat: read a conversation, not a log; write on while the agent works; take a turn back; the agent’s own commands; and Pi, OpenCode and agents that speak ACP as chats.
+- In Changes: Git to the end of the branch, and each pull request on a page in the window.
+- In the list: who needs you, rows marked Done, snoozed or archived, and every notification at the bell.
+- In Settings and every menu: a new look, with a search for any setting.
+- On your phone: two columns on a wide screen, and the work first on a short one.
+- Under Go: scheduled tasks on a clock, and a project’s GitHub issues.
+- At the first start, and in Help: a Welcome page that finds your agents and installs a missing one.
+
 ### Read a conversation, not a log
 
 - A chat has a head with its name, and at its right how much of the agent’s work shows: Everything, Hide What Worked or Only Messages. Chats show, in Settings, is the same choice.
