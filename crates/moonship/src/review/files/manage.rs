@@ -15,17 +15,22 @@
 use super::*;
 use crate::wire::{Reader, Writer};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-/// The trash of the computer, or, where `MOONSHIP_TRASH` names a folder,
-/// that folder: a lab's, so that what a lab puts in the trash never goes
-/// to the trash of whoever runs it.
+/// The trash of the computer, or a lab's: what a lab puts in the trash
+/// never goes to the trash of whoever runs it.
 #[cfg(not(test))]
 mod trash {
+    use super::bin::{Bin, bin};
     use std::path::{Path, PathBuf};
-    fn stand_in() -> Option<PathBuf> {
-        std::env::var_os("MOONSHIP_TRASH").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_dir())
+    fn here(item: &Path) -> Bin {
+        let control = std::env::args_os().any(|arg| arg == "--control");
+        bin(std::env::var_os("MOONSHIP_TRASH"), control, cfg!(debug_assertions), item, crate::sys::uid(), &super::bin::temporary())
     }
     pub fn trash(path: &Path) -> Result<PathBuf, String> {
-        let Some(place) = stand_in() else { return desktop::trash::trash(path) };
+        let place = match here(path) {
+            Bin::Real => return desktop::trash::trash(path),
+            Bin::None => return Err("no trash for this item here".into()),
+            Bin::Lab(place) => place,
+        };
         let name = path.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
         for n in 1..1000 {
             let to = place.join(if n == 1 { name.to_owned() } else { format!("{name} {n}") });
@@ -37,15 +42,58 @@ mod trash {
         Err("full".into())
     }
     pub fn trashed(item: &Path) -> bool {
-        match stand_in() {
-            Some(place) => item.parent() == Some(place.as_path()),
-            None => desktop::trash::trashed(item),
+        match here(item) {
+            Bin::Lab(place) => item.parent() == Some(place.as_path()),
+            Bin::Real => desktop::trash::trashed(item),
+            Bin::None => false,
         }
     }
     pub fn forget(item: &Path) {
-        if stand_in().is_none() {
+        if here(item) == Bin::Real {
             desktop::trash::forget(item);
         }
+    }
+}
+
+/// Which trash an item goes to in this process. `MOONSHIP_TRASH`, a lab's
+/// folder, is read only by a development build or under `--control`, and
+/// where it is read and set, it is that folder or no trash at all. Under
+/// `--control` without it, and in a development build for an item in a
+/// temporary folder, where labs and tests work, there is no trash either:
+/// nothing a lab forgets sends its files to the person's Trash.
+pub(super) mod bin {
+    use std::ffi::OsString;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+    #[derive(Debug, PartialEq, Eq)]
+    pub enum Bin {
+        /// The person's own.
+        Real,
+        Lab(PathBuf),
+        /// None: nothing moves.
+        None,
+    }
+    pub fn bin(variable: Option<OsString>, control: bool, development: bool, item: &Path, uid: u32, temporary: &[PathBuf]) -> Bin {
+        if control || development {
+            if let Some(place) = variable.map(PathBuf::from) {
+                let own = place.is_absolute() && std::fs::symlink_metadata(&place).is_ok_and(|m| m.is_dir() && m.uid() == uid);
+                return if own { Bin::Lab(place) } else { Bin::None };
+            }
+            if control || temporary.iter().any(|t| item.starts_with(t)) {
+                return Bin::None;
+            }
+        }
+        Bin::Real
+    }
+    /// The temporary folders of this computer.
+    #[cfg_attr(test, allow(dead_code))]
+    pub fn temporary() -> Vec<PathBuf> {
+        let mut all: Vec<PathBuf> = ["/private/tmp", "/tmp", "/var/folders", "/private/var/folders", "/var/tmp"].map(PathBuf::from).into();
+        if let Some(own) = std::env::var_os("TMPDIR").map(PathBuf::from).filter(|p| p.is_absolute() && p.components().count() > 1) {
+            all.extend(std::fs::canonicalize(&own).ok());
+            all.push(own);
+        }
+        all
     }
 }
 
