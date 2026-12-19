@@ -155,6 +155,10 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     std::fs::write(host.0.join("chat.jsonl"), script).unwrap();
     let out = host.command(&["open", "--", env!("CARGO_BIN_EXE_moonship"), "chat", "--play", host.0.join("chat.jsonl").to_str().unwrap()]).current_dir(folder).output().unwrap();
     assert!(out.status.success(), "{out:?}");
+    // The chat in front, and Claude Code's restart asked about before.
+    host.ok(&["focus", "2"]);
+    std::fs::create_dir_all(host.0.join("state")).unwrap();
+    std::fs::write(host.0.join("state/claude-hook"), "no\n").unwrap();
     let mut app = window(&host);
     // Its menu has what its row has, then Repeat This….
     let menu = app.menu_of("talk-said i1");
