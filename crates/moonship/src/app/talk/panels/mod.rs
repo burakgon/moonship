@@ -177,8 +177,8 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
         (_, modifiers::OPTION) if key.base.eq_ignore_ascii_case("t") && thinking_key(key) => {
             let Some(thinking) = option(talk, "thinking") else { return false };
             let on = thinking.str("value") == Some("off");
+            // The model's chip says "Thinking Off" while it is.
             talk.choose("thinking", if on { "on" } else { "off" });
-            talk.composer.warning = Some(if on { "It thinks before it answers.".into() } else { "It answers without thinking first.".into() });
             true
         }
         (_, modifiers::CONTROL) if key.base.eq_ignore_ascii_case("b") && can(talk, "background") && talk.conv.running().is_some() => {
@@ -207,6 +207,18 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
 /// the field.
 fn thinking_key(key: &Key) -> bool {
     key.characters.is_empty() || key.characters == "†" || key.characters.eq_ignore_ascii_case("t")
+}
+
+/// The effort's words on the model's chip, with "Thinking Off" while the
+/// agent answers without thinking first.
+pub fn with_thinking(effort: Option<String>, thinking: Option<&J>) -> Option<String> {
+    if thinking.and_then(|t| t.str("value")) != Some("off") {
+        return effort;
+    }
+    Some(match effort {
+        Some(effort) => format!("{effort} · Thinking Off"),
+        None => "Thinking Off".to_owned(),
+    })
 }
 
 fn option<'t>(talk: &'t Talk, id: &str) -> Option<&'t J> {

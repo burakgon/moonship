@@ -616,6 +616,7 @@ impl Composer {
         let mode_o = option("mode").filter(|_| access.is_none());
         // An effort left as it is by default says nothing.
         let effort = option("effort").and_then(|e| e.str("shown").filter(|s| !s.is_empty()).map(str::to_owned));
+        let effort = super::panels::with_thinking(effort, option("thinking").as_ref());
         // How full the conversation is, where the agent tells it and there
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
