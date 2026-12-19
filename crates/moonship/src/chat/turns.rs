@@ -6,6 +6,7 @@
 use super::checkpoint::{Repo, Restored, Taken};
 use super::js::J;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+use std::sync::{Arc, OnceLock};
 
 /// How long a message waits for the files to be kept before it goes
 /// anyway; one that waited longer may find the agent's first changes in the
@@ -13,6 +14,16 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 pub const AHEAD_MOST: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long the files kept ahead of a message count for the turn it begins.
 const AHEAD_KEPT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// What must hold before files are written, asked on the thread, as it
+/// may wait: why they are not, if they are not to be.
+pub struct Check(pub Box<dyn FnOnce() -> Result<(), String> + Send>);
+
+impl std::fmt::Debug for Check {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Check")
+    }
+}
 
 /// What the thread is asked.
 #[derive(Debug)]
@@ -22,7 +33,10 @@ enum Job {
     Began { turn: String },
     Ended { turn: String, checkpoint: J, began: f64 },
     /// Files back to tree `to`, for the request `key`.
-    Restore { key: String, to: String, what: String },
+    Restore { key: String, to: String, what: String, check: Option<Check> },
+    /// A going back from tree `back` to tree `to` undone, for the request
+    /// `key`: only what it changed, where it is still as it left it.
+    Undo { key: String, back: String, to: String, what: String, check: Option<Check> },
 }
 
 /// What the thread did.
@@ -44,17 +58,35 @@ pub struct Turns {
     done: Receiver<Done>,
     /// Asked and not done yet.
     owed: usize,
+    /// Why no checkpoints are kept in a repository that is in Git, once
+    /// the thread found that none are.
+    off: Arc<OnceLock<String>>,
 }
 
 impl Turns {
     /// The checkpoints of conversation `conversation`, whose files are in
     /// `folder`. A folder outside Git has none: nothing is ever done.
     pub fn new(conversation: &str, folder: &str) -> Turns {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|h| h.is_absolute());
+        Turns::at(conversation, folder, home)
+    }
+
+    /// As `new`, with `home` as the home folder: a repository whose work
+    /// tree is it, or the whole disk, has no checkpoints (`off` says why).
+    pub fn at(conversation: &str, folder: &str, home: Option<std::path::PathBuf>) -> Turns {
         let (jobs, asked) = channel::<Job>();
         let (tell, done) = channel();
+        let off = Arc::new(OnceLock::new());
+        let found = off.clone();
         let (conversation, folder) = (conversation.to_owned(), std::path::PathBuf::from(folder));
         let _ = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
-            let repo = Repo::of(&folder);
+            let repo = Repo::of(&folder).filter(|repo| match repo.keeps(home.as_deref()) {
+                Ok(()) => true,
+                Err(why) => {
+                    let _ = found.set(why);
+                    false
+                }
+            });
             let mut began: std::collections::HashMap<String, (Taken, u64)> = std::collections::HashMap::new();
             let mut ahead: Option<(Taken, std::time::Instant)> = None;
             for job in asked {
@@ -96,10 +128,17 @@ impl Turns {
                         }
                         Some(Done::Turn { turn, checkpoint: told_now, counts })
                     }
-                    Job::Restore { key, to, what } => {
+                    Job::Restore { key, to, what, check } => {
                         let result = match &repo {
-                            Some(repo) => repo.restore(&conversation, &to, &what),
-                            None => Err("This folder is not in a Git repository, so it has no checkpoints.".into()),
+                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.restore(&conversation, &to, &what)),
+                            None => Err(none(&found)),
+                        };
+                        Some(Done::Restored { key, result })
+                    }
+                    Job::Undo { key, back, to, what, check } => {
+                        let result = match &repo {
+                            Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.undo(&conversation, &back, &to, &what)),
+                            None => Err(none(&found)),
                         };
                         Some(Done::Restored { key, result })
                     }
@@ -109,7 +148,13 @@ impl Turns {
                 }
             }
         });
-        Turns { jobs, done, owed: 0 }
+        Turns { jobs, done, owed: 0, off }
+    }
+
+    /// Why this conversation keeps no checkpoints though its folder is in
+    /// Git, once that is known.
+    pub fn off(&self) -> Option<&str> {
+        self.off.get().map(String::as_str)
     }
 
     /// Keeps the files as they are, for the turn a message about to go
@@ -126,10 +171,16 @@ impl Turns {
         self.ask(Job::Ended { turn: turn.to_owned(), checkpoint, began });
     }
 
-    /// Takes the files back to tree `to`; told as `Done::Restored` with
-    /// `key`.
-    pub fn restore(&mut self, key: &str, to: &str, what: &str) {
-        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned() });
+    /// Takes the files back to tree `to`, once `check` holds; told as
+    /// `Done::Restored` with `key`.
+    pub fn restore(&mut self, key: &str, to: &str, what: &str, check: Option<Check>) {
+        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned(), check });
+    }
+
+    /// Undoes a going back that took the files from tree `back` to tree
+    /// `to`, once `check` holds; told as `Done::Restored` with `key`.
+    pub fn undo(&mut self, key: &str, back: &str, to: &str, what: &str, check: Option<Check>) {
+        self.ask(Job::Undo { key: key.to_owned(), back: back.to_owned(), to: to.to_owned(), what: what.to_owned(), check });
     }
 
     fn ask(&mut self, job: Job) {
@@ -163,6 +214,14 @@ impl Turns {
             }
         }
         all
+    }
+}
+
+/// Why files cannot be taken back where there are no checkpoints.
+fn none(off: &OnceLock<String>) -> String {
+    match off.get() {
+        Some(why) => format!("This conversation keeps no checkpoints of its files. {why}"),
+        None => "This folder is not in a Git repository, so it has no checkpoints.".into(),
     }
 }
 
@@ -208,7 +267,7 @@ mod tests {
         let [Done::Turn { turn, checkpoint: ended, counts }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
         assert_eq!((turn.as_str(), *counts), ("t1", Some((2, 2, 1))));
         assert!(ended.str("after").is_some_and(|after| after != before) && ended.get("base").is_none());
-        turns.restore("k1", &before, "back");
+        turns.restore("k1", &before, "back", None);
         let [Done::Restored { key, result: Ok(restored) }] = &wait(&mut turns, 1)[..] else { panic!("not restored") };
         assert_eq!((key.as_str(), restored.changed), ("k1", 2));
         assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
@@ -222,7 +281,7 @@ mod tests {
         let mut turns = Turns::new("c10", dir.to_str().unwrap());
         turns.began("t1");
         turns.ended("t1", J::Null, 0.0);
-        turns.restore("k", "0000000000000000000000000000000000000000", "back");
+        turns.restore("k", "0000000000000000000000000000000000000000", "back", None);
         let done = wait(&mut turns, 3);
         assert!(matches!(done[..], [Done::Nothing, Done::Nothing, Done::Restored { result: Err(_), .. }]));
         let _ = std::fs::remove_dir_all(&dir);

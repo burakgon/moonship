@@ -92,13 +92,13 @@ fn going_back_takes_the_rest_away_until_an_undo_brings_each_item_back_as_it_was_
     let (journal, head, seen) = Journal::open(&dir.join("c.jsonl")).unwrap();
     let mut talk = Talk::with(&chat, head, journal, seen);
     assert_eq!(ids(&talk).len(), 4);
-    talk.undo_back(&mut driver).unwrap();
+    talk.undo_back(&mut driver, None).unwrap();
     assert_eq!(driver.undone, 1);
     let after: Vec<J> = ["u2", "t2", "s2", "r2", "u3", "t3", "r3"].iter().map(|id| talk.item(id).unwrap()).collect();
     assert_eq!(before, after);
     assert_eq!(ids(&talk), ["u1", "t1", "r1", "u2", "t2", "s2", "r2", "u3", "t3", "r3"]);
     assert!(talk.rewound().is_none());
-    assert!(talk.undo_back(&mut driver).is_err());
+    assert!(talk.undo_back(&mut driver, None).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -115,7 +115,7 @@ fn a_message_after_going_back_makes_it_final_and_the_note_loses_its_undo() {
     assert!(talk.rewound().is_none());
     assert!(talk.item(&note).unwrap().get("action").is_none());
     assert!(talk.item("u3").is_none() && talk.item("r3").is_none());
-    assert!(talk.undo_back(&mut driver).is_err());
+    assert!(talk.undo_back(&mut driver, None).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

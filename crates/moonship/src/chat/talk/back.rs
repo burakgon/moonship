@@ -24,6 +24,20 @@ pub enum Mark {
     Ended { turn: String, checkpoint: J, began: f64 },
 }
 
+/// What taking the files back did, for the conversation to tell.
+#[derive(Debug, Clone, Default)]
+pub struct Files {
+    /// The checkpoint the files were kept in just before: what an undo
+    /// brings back.
+    pub before: String,
+    /// The checkpoint they were taken back to.
+    pub to: String,
+    /// Those that stayed as they are.
+    pub stayed: Vec<String>,
+    /// Those that could not be written or removed, and stay as they were.
+    pub failed: Vec<String>,
+}
+
 /// A going back the person asked for, before it is done.
 #[derive(Debug, Clone)]
 pub struct Back {
@@ -118,10 +132,9 @@ impl Talk {
     /// Goes back to before the message of `back`: it and all that came
     /// after go from the conversation, the agent goes back as well, and a
     /// note says so with an undo. `files` is what taking the files back
-    /// did, where it was asked: the checkpoint the files were kept in just
-    /// before, and those that stayed as they are. The message's words and
-    /// files are the answer, for the field.
-    pub fn go_back(&mut self, back: Back, files: Option<(String, Vec<String>)>, driver: &mut dyn Driver) -> Result<J, String> {
+    /// did, where it was asked. The message's words and files are the
+    /// answer, for the field.
+    pub fn go_back(&mut self, back: Back, files: Option<Files>, driver: &mut dyn Driver) -> Result<J, String> {
         let was = J::obj()
             .with("session", self.head.get("session").cloned().unwrap_or(J::Null))
             .with("begun", self.head.get("begun").cloned().unwrap_or(J::Null))
@@ -147,9 +160,13 @@ impl Talk {
         let quoted = if first.is_empty() { "your message".to_owned() } else { format!("“{}”", first.chars().take(60).collect::<String>()) };
         let mut text = format!("Went back to before {quoted}.");
         match &files {
-            Some((_, stayed)) if stayed.is_empty() => text.push_str(" The files were taken back too."),
-            Some((_, stayed)) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as they are: {}.", count(stayed.len(), "file"), list(stayed))),
+            Some(files) if files.stayed.is_empty() => text.push_str(" The files were taken back too."),
+            Some(files) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as they are: {}.", count(files.stayed.len(), "file"), list(&files.stayed))),
             None => text.push_str(" The files stay as they are."),
+        }
+        if let Some(files) = files.as_ref().filter(|f| !f.failed.is_empty()) {
+            let one = files.failed.len() == 1;
+            text.push_str(&format!(" {} could not be taken back and {}: {}.", capital(&count(files.failed.len(), "file")), if one { "stays as it was" } else { "stay as they were" }, list(&files.failed)));
         }
         let note = format!("back-{}", self.new_id());
         self.put(J::obj().with("id", note.as_str()).with("kind", "note").with("tone", "plain").with("text", text.as_str()).with("action", J::obj().with("id", "undo").with("name", "Undo")));
@@ -158,8 +175,9 @@ impl Talk {
             .with("note", note)
             .with("items", J::Arr(places.iter().map(|(id, (at, len))| J::Arr(vec![J::from(id.as_str()), J::from(*at as f64), J::from(f64::from(*len))])).collect()))
             .with("was", was);
-        if let Some((kept, _)) = &files {
-            record.set("files", kept.as_str());
+        if let Some(files) = &files {
+            record.set("files", files.before.as_str());
+            record.set("to", files.to.as_str());
         }
         self.set_head("rewound", record);
         Ok(J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())))
@@ -173,8 +191,9 @@ impl Talk {
 
     /// Undoes the going back that waits: what went comes back, the agent
     /// goes on where it was, and the note goes. The files are the host's
-    /// to bring back first.
-    pub fn undo_back(&mut self, driver: &mut dyn Driver) -> Result<(), String> {
+    /// to bring back first; `files` is what that did: a note names those
+    /// it left as they are.
+    pub fn undo_back(&mut self, driver: &mut dyn Driver, files: Option<&crate::chat::checkpoint::Restored>) -> Result<(), String> {
         let record = self.rewound().cloned().ok_or("There is nothing to undo: a message went since.")?;
         if self.running.is_some() || driver.busy() {
             return Err("It works now: stop it first.".into());
@@ -203,7 +222,34 @@ impl Talk {
             self.put(item);
         }
         self.set_head("rewound", J::Null);
+        if let Some(files) = files {
+            let since = &files.changed_since;
+            let other: Vec<String> = files.kept_as_they_are.iter().chain(&files.failed).filter(|p| !since.contains(p)).cloned().collect();
+            let mut text = String::new();
+            if !since.is_empty() {
+                text.push_str(&format!(" {} changed since {} as {} {}: {}.", capital(&count(since.len(), "file")), if since.len() == 1 { "stays" } else { "stay" }, they(since.len()), if since.len() == 1 { "is" } else { "are" }, list(since)));
+            }
+            if !other.is_empty() {
+                text.push_str(&format!(" {} could not be put back and {} as {} {}: {}.", capital(&count(other.len(), "file")), if other.len() == 1 { "stays" } else { "stay" }, they(other.len()), if other.len() == 1 { "is" } else { "are" }, list(&other)));
+            }
+            if !text.is_empty() {
+                let id = format!("undone-{}", self.new_id());
+                let text = format!("The going back was undone.{text}");
+                self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+            }
+        }
         Ok(())
+    }
+
+    /// Says once that this conversation's turns cannot be taken back with
+    /// their files, and why.
+    pub fn checkpoints_off(&mut self, why: &str) {
+        const NOTE: &str = "checkpoints-off";
+        if self.ids.contains_key(NOTE) {
+            return;
+        }
+        let text = format!("Turns here cannot be taken back with their files. {why}");
+        self.put(J::obj().with("id", NOTE).with("kind", "note").with("tone", "plain").with("text", text));
     }
 
     /// A message goes after a going back: it is final, and its note says
@@ -285,6 +331,16 @@ fn head_of(chat: &str) -> Option<J> {
 
 fn count(n: usize, what: &str) -> String {
     if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// "it" for one, "they" for more.
+fn they(n: usize) -> &'static str {
+    if n == 1 { "it" } else { "they" }
 }
 
 /// The first few of `names`, and how many more.

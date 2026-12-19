@@ -299,3 +299,143 @@ fn a_deleted_workspace_takes_the_checkpoints_of_its_conversations_along_and_no_o
     assert!(!refs.contains("in-ws"), "{refs}");
     assert!(refs.contains("refs/moonship/checkpoints/elsewhere"), "{refs}");
 }
+
+#[test]
+fn a_file_git_ignored_before_a_turn_rewrote_the_rules_is_never_taken_away() {
+    let lab = Lab::new("rules");
+    lab.write(".gitignore", "target/\n*.log\n.env\n");
+    lab.git(&["commit", "-q", "-am", "ignore the secrets"]);
+    lab.write(".env", "TOKEN=the person's\n");
+    lab.write("run.log", "a log\n");
+    let repo = lab.repo();
+    let then = repo.take("c20", "turn i1 began").unwrap();
+    // The turn rewrites the rules: neither is ignored now, and both are kept
+    // in the checkpoint of just before the going back.
+    lab.write(".gitignore", "target/\n");
+    let back = repo.restore("c20", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read(".gitignore").as_deref(), Some("target/\n*.log\n.env\n"));
+    assert_eq!(lab.read(".env").as_deref(), Some("TOKEN=the person's\n"));
+    assert_eq!(lab.read("run.log").as_deref(), Some("a log\n"));
+    assert!(back.kept_as_they_are.contains(&".env".to_owned()) && back.kept_as_they_are.contains(&"run.log".to_owned()), "{back:?}");
+    // A conversation in a folder of it: the rules above that folder are
+    // not taken back, and those of then are asked all the same.
+    lab.write("app/main.rs", "fn main() {}\n");
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "app"]);
+    lab.write("app/.env", "TOKEN=the app's\n");
+    let app = Repo::of(&lab.dir.join("app")).unwrap();
+    let then = app.take("c26", "turn i1 began").unwrap();
+    lab.write(".gitignore", "target/\n");
+    app.restore("c26", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("app/.env").as_deref(), Some("TOKEN=the app's\n"));
+    assert_eq!(lab.read(".gitignore").as_deref(), Some("target/\n"));
+}
+
+#[test]
+fn an_undo_takes_back_only_what_the_going_back_changed_and_leaves_what_changed_since() {
+    let lab = Lab::new("undo");
+    let repo = lab.repo();
+    let then = repo.take("c21", "turn i1 began").unwrap();
+    lab.write("src/a.rs", "fn a() { by the turn }\n");
+    lab.write("README", "orbit, by the turn\n");
+    lab.write("src/b.rs", "fn b() {}\n");
+    let back = repo.restore("c21", &then.tree, "back to i1").unwrap();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+    assert!(lab.read("src/b.rs").is_none());
+    // The person works on: one of those files changes, a new one comes.
+    lab.write("src/a.rs", "fn a() { the person's }\n");
+    lab.write("notes.md", "the person's\n");
+    let undone = repo.undo("c21", &back.before.tree, &then.tree, "undo").unwrap();
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { the person's }\n"));
+    assert_eq!(lab.read("notes.md").as_deref(), Some("the person's\n"));
+    assert_eq!(lab.read("README").as_deref(), Some("orbit, by the turn\n"));
+    assert_eq!(lab.read("src/b.rs").as_deref(), Some("fn b() {}\n"));
+    assert_eq!(undone.changed_since, ["src/a.rs"]);
+}
+
+#[test]
+fn a_file_git_cannot_give_back_leaves_every_file_as_it_is() {
+    let lab = Lab::new("unread");
+    let repo = lab.repo();
+    lab.write("src/a.rs", "fn a() { kept then }\n");
+    let then = repo.take("c22", "turn i1 began").unwrap();
+    lab.write("src/a.rs", "fn a() { by the turn }\n");
+    lab.write("src/new.rs", "fn new() {}\n");
+    // The blob of then is gone from the store.
+    let blob = lab.git(&["rev-parse", &format!("{}:src/a.rs", then.tree)]);
+    std::fs::remove_file(lab.dir.join(".git/objects").join(&blob[..2]).join(&blob[2..])).unwrap();
+    let restored = repo.restore("c22", &then.tree, "back to i1");
+    assert_eq!(lab.read("src/new.rs").as_deref(), Some("fn new() {}\n"));
+    assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() { by the turn }\n"));
+    assert!(restored.is_err());
+}
+
+#[test]
+fn a_file_that_cannot_be_written_is_named_and_the_rest_can_be_undone() {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("unwritable");
+    let repo = lab.repo();
+    lab.write("locked/a.txt", "then\n");
+    let then = repo.take("c23", "turn i1 began").unwrap();
+    lab.write("locked/a.txt", "by the turn\n");
+    lab.write("README", "orbit, by the turn\n");
+    lab.write("src/new.rs", "fn new() {}\n");
+    let locked = lab.dir.join("locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let back = repo.restore("c23", &then.tree, "back to i1");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let back = back.unwrap();
+    assert_eq!(back.failed, ["locked/a.txt"]);
+    assert_eq!(lab.read("README").as_deref(), Some("orbit\n"));
+    assert!(lab.read("src/new.rs").is_none());
+    // What it was just before is kept: an undo brings it back.
+    repo.undo("c23", &back.before.tree, &then.tree, "undo").unwrap();
+    assert_eq!(lab.read("README").as_deref(), Some("orbit, by the turn\n"));
+    assert_eq!(lab.read("src/new.rs").as_deref(), Some("fn new() {}\n"));
+    assert_eq!(lab.read("locked/a.txt").as_deref(), Some("by the turn\n"));
+}
+
+#[test]
+fn a_repository_of_the_whole_home_folder_keeps_no_checkpoints() {
+    let lab = Lab::new("home");
+    let repo = lab.repo();
+    assert!(repo.keeps(Some(&lab.dir)).is_err());
+    assert!(repo.keeps(Some(&lab.dir.join("src"))).is_ok() && repo.keeps(None).is_ok());
+    let mut turns = crate::chat::turns::Turns::at("c24", lab.dir.join("src").to_str().unwrap(), Some(lab.dir.clone()));
+    turns.began("t1");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut done = Vec::new();
+    while done.is_empty() && std::time::Instant::now() < until {
+        done.extend(turns.take());
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(matches!(done[..], [crate::chat::turns::Done::Nothing]), "{done:?}");
+    assert!(turns.off().is_some_and(|why| why.contains("home folder")));
+    assert_eq!(lab.git(&["for-each-ref", "refs/moonship"]), "");
+}
+
+#[test]
+fn no_filter_of_the_repository_runs_and_files_go_back_byte_for_byte() {
+    let lab = Lab::new("filters");
+    let ran = lab.dir.with_extension("ran");
+    let _ = std::fs::remove_file(&ran);
+    let mark = |what: &str| format!("echo {what} >> '{}'; tr a-z A-Z", ran.display());
+    lab.git(&["config", "filter.loud.clean", &mark("clean")]);
+    lab.git(&["config", "filter.loud.smudge", &mark("smudge")]);
+    lab.git(&["config", "filter.loud.process", &format!("sh -c \"echo process >> '{}'\"", ran.display())]);
+    lab.write(".gitattributes", "*.txt filter=loud\n");
+    lab.write("notes.txt", "lower case\r\nand more\n");
+    let repo = lab.repo();
+    let then = repo.take("c25", "turn i1 began").unwrap();
+    assert_eq!(lab.git(&["cat-file", "-p", &format!("{}:notes.txt", then.tree)]), "lower case\r\nand more");
+    lab.write("notes.txt", "by the turn\n");
+    repo.restore("c25", &then.tree, "back to i1").unwrap();
+    assert_eq!(std::fs::read(lab.dir.join("notes.txt")).unwrap(), b"lower case\r\nand more\n");
+    let side = lab.dir.with_extension("side");
+    let _ = std::fs::remove_dir_all(&side);
+    let head = lab.git(&["rev-parse", "HEAD"]);
+    repo.branch_at("c25", &side, "moonship/side", &head, &then.tree).unwrap();
+    assert_eq!(std::fs::read(side.join("notes.txt")).unwrap(), b"lower case\r\nand more\n");
+    let _ = std::fs::remove_dir_all(&side);
+    assert!(!ran.exists(), "{}", std::fs::read_to_string(&ran).unwrap_or_default());
+}
