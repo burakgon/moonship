@@ -123,10 +123,8 @@ static NSString *sourceOf(NSDictionary *stack) {
   return [NSString stringWithFormat:@"%@:%.0f", top[@"url"], pageNumber(top[@"lineNumber"]) + 1];
 }
 
-static NSString *shortText(NSString *s) {
-  if (![s isKindOfClass:NSString.class])
-    return @"";
-  return s.length <= 2048 ? s : [s substringToIndex:2048];
+static NSString *shortText(id s) {
+  return pageText(s, 2048) ?: @"";
 }
 
 // Tells whether a frame plays sound: an audio or video element playing,
@@ -667,7 +665,7 @@ void forgetDeadElementFolders(void) {
     if (!self.picking)
       return;
     if ([event isEqual:@"Overlay.inspectNodeRequested"])
-      self.picked = info[@"backendNodeId"];
+      self.picked = [info[@"backendNodeId"] isKindOfClass:NSNumber.class] ? info[@"backendNodeId"] : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
       [self stopPicking];
     });
