@@ -87,6 +87,10 @@ fn look() {
         let number = before.as_ref().filter(|note| note.branch == branch && note.repo == gh.repo && matches!(note.state.as_str(), "open" | "draft")).map(|note| note.number);
         let Ok(Some(page)) = gh.page(&branch, number) else { continue };
         let (_, mut note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
+        #[cfg(any())]
+        if before.as_ref().is_none_or(|was| note.event > was.event) {
+            post(open, &note);
+        }
         // The eye closes with the pull request: one reopened is the
         // person's to watch again.
         if note.watch && !matches!(page.state, "open" | "draft") {
@@ -120,6 +124,31 @@ fn look() {
             note.write(&open.id);
         }
     }
+}
+
+/// A change, into the bell's list of this computer, which every window
+/// and phone rings as the person's settings say: written against the
+/// sidebar part's `crate::notifications` (feature/0290-sidebar,
+/// FOR-NEIGHBOURS.md) and left off until the two are joined. Then the
+/// window's `pull_alert` rings nothing itself any more, and a merge marks
+/// the workspace's rows Done with `Why::Merged` through `done`.
+#[cfg(any())]
+fn post(open: &Open, note: &Note) {
+    use crate::notifications::{Kind, New};
+    let title = match note.what.as_str() {
+        "failing" => "Checks failed",
+        "review" => "A review came",
+        "conflict" => "It conflicts with its base",
+        "merged" => "Merged",
+        _ => return,
+    };
+    let new = New::new(Kind::Checks, title)
+        .body(note.news.clone())
+        .workspace(open.id.clone())
+        .terminal(open.terminals.first().copied().unwrap_or(0))
+        .link(note.url.clone())
+        .key(format!("pr-{}:{}#{}:{}", note.what, note.repo, note.number, note.event));
+    let _ = crate::cli::ask_running(&crate::notifications::request(&new));
 }
 
 /// How many tells of comments alone come in a row at most.
