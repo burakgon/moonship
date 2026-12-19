@@ -195,15 +195,17 @@ impl Talk {
 
     /// Words of one's own on a card that is gone: not told, they are in the
     /// composer, if nothing else is.
-    pub(super) fn keep_own(&mut self, over: &Asking) {
-        let Some(own) = over.own.get(over.question).filter(|own| own.on && !own.blank()) else { return };
-        let words = own.words.field.value.trim().to_owned();
+    /// Every question's, also words left in their row: none is ever
+    /// dropped (0.30.2). What the field held and holds after, where they
+    /// went there.
+    pub(super) fn keep_own(&mut self, over: &Asking) -> Option<(String, String)> {
         if over.told {
-            self.own_told = Some((over.ask.clone(), words));
-        } else if self.composer.empty() {
-            self.composer.set(&words);
-            self.composer.keep();
+            let own = over.own.get(over.question).filter(|own| !own.blank())?;
+            self.own_told = Some((over.ask.clone(), own.words.field.value.trim().to_owned()));
+            return None;
         }
+        let words: Vec<&str> = over.own.iter().filter(|own| !own.blank()).map(|own| own.words.field.value.trim()).collect();
+        self.words_to_field(&words.join("\n\n"))
     }
 
     /// Chooses choice `n` of the question shown: one alone, or one more of

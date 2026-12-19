@@ -185,6 +185,12 @@ pub struct Talk {
     pub(super) own_place: Rect,
     pub(super) own_caret: Option<Rect>,
     pub(super) own_told: Option<(String, String)>,
+    /// The question shown last, a question the agent no longer shows that
+    /// stays in sight a moment, and questions that went with what was
+    /// chosen and written for them, should they be asked again (0.30.2).
+    pub(super) shown_ask: Option<super::model::Item>,
+    pub(super) lingering: Option<(super::model::Item, Instant)>,
+    pub(super) left: Vec<super::answers::Left>,
     pub(super) spin: u8,
     /// A form asked for while it worked, to ask for once it stopped.
     pub(super) form_after_stop: Option<&'static str>,
@@ -343,6 +349,9 @@ impl Talk {
             own_place: Rect::default(),
             own_caret: None,
             own_told: None,
+            shown_ask: None,
+            lingering: None,
+            left: Vec::new(),
             spin: 0,
             form_after_stop: None,
             card_cap: std::cell::Cell::new(None),
@@ -500,6 +509,11 @@ impl Talk {
                             changed.items |= self.conv.whole(&value).items;
                         }
                     } else {
+                        // Another connection, maybe to another program: it
+                        // has had no draft of this field yet (0.30.2).
+                        if value.get("hello").is_some() {
+                            self.composer.synced = None;
+                        }
                         let c = self.conv.apply(&value);
                         changed.items |= c.items;
                         changed.state |= c.state;

@@ -5,7 +5,7 @@
 
 use super::chips::{self, Fill, Parked};
 use super::panel::{self, Panel};
-use super::composer::{Drag, Editing, File, Kept, Press, QueueShown, Shown};
+use super::composer::{Composer, Drag, Editing, File, Kept, Press, QueueShown, Shown};
 use super::slash::{self, Facts, Run};
 use super::view::{Frame, Talk, Want};
 use crate::app::{card::Paint, sidebar::Rect, theme::Theme};
@@ -1224,6 +1224,9 @@ impl Talk {
         }
         let text = theirs.text();
         let ours = self.composer.shared().text();
+        // A program that told no draft has none to take the field's place:
+        // one started anew, or one that keeps none (0.30.2).
+        let told = self.conv.draft.is_some();
         if text == ours {
             self.composer.synced = Some(text);
             if since.is_some() {
@@ -1234,9 +1237,13 @@ impl Talk {
         // The program's copy of what this window kept before 0.28 changed
         // or sent it is never taken again, and nothing of it is lost.
         let stale = since.as_deref().is_some_and(|was| !was.is_empty() && remote.str("text") == Some(was));
-        let takes = !stale && self.composer.takes_theirs(remote.num("at").unwrap_or(0.));
+        let takes = told && !stale && self.composer.takes_theirs(remote.num("at").unwrap_or(0.));
+        // Words here the program never had lose only to a newer draft, and
+        // are put aside then (0.30.2).
+        let unsynced = self.composer.synced.as_deref() != Some(ours.as_str());
         let loser = match (&since, takes) {
-            (None, _) => None,
+            (None, true) => (unsynced && !self.composer.empty()).then(|| self.composer.draft()),
+            (None, false) => None,
             (Some(_), true) => (!self.composer.empty()).then(|| self.composer.draft()),
             (Some(_), false) => (!stale && !chips::says_nothing(&theirs)).then(|| theirs.clone()),
         };
@@ -1282,6 +1289,47 @@ impl Talk {
             self.composer.unsaid.get_or_insert_with(Instant::now);
             self.say_draft(true);
         }
+    }
+
+    /// The Terminal this chat follows shows another conversation now: the
+    /// field is that one's, as kept for it (0.30.2). Words written for the
+    /// one before are never lost with it: put aside, or here.
+    pub fn conversation_changed(&mut self) {
+        // A waiting message being changed stays with what it was taken from.
+        if self.composer.editing.is_some() {
+            return;
+        }
+        let mut next = Composer::new(self.session.as_deref());
+        next.project = self.composer.project.clone();
+        next.return_waits = self.composer.return_waits;
+        // What was sent and not yet answered comes back here if it did not go.
+        next.in_flight = std::mem::take(&mut self.composer.in_flight);
+        let before = std::mem::replace(&mut self.composer, next);
+        self.hand_over(before);
+    }
+
+    /// What the field of another conversation of this Terminal held: put
+    /// aside in the project's list, or, where it cannot be, after what
+    /// stands here; the field says which. Its own copy is let go of then.
+    pub fn hand_over(&mut self, mut before: Composer) {
+        if before.empty() || before.editing.is_some() {
+            return;
+        }
+        let draft = before.draft();
+        if self.composer.text() == before.text() && self.composer.files.len() == before.files.len() {
+            return;
+        }
+        match self.put_aside(draft.clone()) {
+            Ok(()) => self.composer.say("This Terminal shows another conversation now: what you wrote for the one before was put aside (/drafts).".into()),
+            Err(_) => {
+                self.composer.add(&draft);
+                self.composer.keep();
+                self.composer.say("This Terminal shows another conversation now: what you wrote for the one before stands here.".into());
+            }
+        }
+        before.clear();
+        before.keep();
+        self.composer.unsaid.get_or_insert_with(Instant::now);
     }
 
     /// Opens a panel over the field in place of the one open, if any;

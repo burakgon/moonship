@@ -282,6 +282,24 @@ sub line {
         tells($shown, places($shown, 0 .. $#{ $shown->{steps} }));
         return printed('wound back');
     }
+    # Moves of the agent while a question stands: a step of work done meanwhile, a sub-agent that works, the
+    # question gone for a moment and asked again, a second conversation's lock held for a while (as a sub-agent's).
+    if ($line eq '/tick') { step($shown, 'GENERIC', 'DONE', tool => ['run_command', { CommandLine => 'date' }], generic => { args => { CommandLine => 'date' } }); return printed('ticked') }
+    if ($line eq '/kid') {
+        my $child = begun(uuid(), role => 'Researcher');
+        step($shown, 'INVOKE_SUBAGENT', 'DONE', tool => ['invoke_subagent', { Prompt => 'look around' }], invokeSubagent => { subagents => [{ typeName => 'self', role => $child->{role}, initialPrompt => 'look around' }], results => [{ conversationId => $child->{id} }] });
+        said($child, { items => [{ text => 'look around' }] });
+        return printed('a sub-agent works');
+    }
+    if ($line eq '/blink') {
+        my ($n) = keys %{ $shown->{open} };
+        my $asks = $shown->{steps}[$n]{requestedInteraction};
+        now($shown, $n, 'RUNNING', requestedInteraction => undef);
+        after(0.5, sub { now($shown, $n, 'WAITING', requestedInteraction => $asks) });
+        return printed('blinked');
+    }
+    if ($line eq '/twolocks') { open $main::kidlock, ">", "$data/presence/" . uuid() . ".lock" or die; return printed('two locks') }
+    if ($line eq '/onelock') { close $main::kidlock; return printed('one lock') }
     if ($line eq '/away') { return away() }
     if ($line eq '/back') { opens(); return printed('the server is back') }
     if ($line eq '/odd') { $odd = 1; return printed('it answers otherwise') }

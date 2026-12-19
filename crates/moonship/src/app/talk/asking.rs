@@ -83,6 +83,8 @@ pub struct Asking {
     pub code_rows: usize,
     pub code_shown: usize,
     pub seen_end: bool,
+    /// What makes the question the same one, whatever its id (0.30.2).
+    pub print: String,
 }
 
 /// The most rows of a command an approval shows at once, the least it
@@ -213,7 +215,13 @@ impl Approval {
 
 impl Talk {
     /// The card the chat asks with now: the oldest open ask.
+    /// A question the agent no longer tells stays a moment (0.30.2).
     pub fn open_ask(&self) -> Option<&super::model::Item> {
+        self.live_ask().or_else(|| self.lingering_ask())
+    }
+
+    /// The card the chat's program tells now.
+    fn live_ask(&self) -> Option<&super::model::Item> {
         self.conv.state.arr("asks").iter().filter_map(|id| id.as_str()).find_map(|id| self.conv.get(id)).filter(|i| i.str("state") == "open")
     }
 
@@ -233,21 +241,44 @@ impl Talk {
 
     /// Keeps where the person is in the card asked now; a new card starts
     /// guarded when keys came just before it.
+    /// The same question told anew, under another id or after a moment
+    /// it was not told, goes on with what was chosen and written for it;
+    /// one that went leaves its words in the field (0.30.2).
     pub fn follow_ask(&mut self) {
-        let now = self.open_ask().map(|ask| (ask.id.clone(), ask.j.arr("questions").len()));
-        if self.asking.as_ref().map(|a| &a.ask) == now.as_ref().map(|(id, _)| id) {
+        match self.live_ask().cloned() {
+            Some(live) => {
+                self.lingering = None;
+                self.shown_ask = Some(live);
+            }
+            None if self.lingering.is_none() => self.linger(),
+            None => {
+                if self.lingering_ask().is_none() {
+                    self.lingering = None;
+                }
+            }
+        }
+        let now = self.open_ask().map(|ask| (ask.id.clone(), ask.j.arr("questions").len(), super::answers::print(&ask.j)));
+        if self.asking.as_ref().map(|a| &a.ask) == now.as_ref().map(|(id, ..)| id) {
             return;
         }
         if let Some(over) = self.asking.take() {
-            self.keep_own(&over);
+            let carried = self.carry_or_leave(over, now.as_ref().map(|(id, _, print)| (id.as_str(), print.as_deref())));
+            if carried.is_some() {
+                self.asking = carried;
+                return;
+            }
         }
-        let Some((id, questions)) = now else { return };
+        let Some((id, questions, print)) = now else { return };
+        if let Some(asking) = print.as_deref().and_then(|print| self.taken_up(&id, print)) {
+            self.asking = Some(asking);
+            return;
+        }
         let now = Instant::now();
         let next = self.answer_sent.is_some_and(|at| now.duration_since(at) < NEXT);
         // What was typed for the card before it is no typing on.
         let guarded = self.typed.is_some_and(|t| now.duration_since(t) < GUARD && self.answer_sent.is_none_or(|sent| t > sent));
         let before = !self.composer.empty();
-        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, ..Asking::default() });
+        self.asking = Some(Asking { ask: id, chosen: vec![vec![]; questions], own: (0..questions).map(|_| Own::default()).collect(), since: Some(now), guarded, next, before, print: print.unwrap_or_default(), ..Asking::default() });
     }
 
     /// Whether the card came under a press meant for the one before: a
@@ -271,10 +302,17 @@ impl Talk {
             Some(a) if question => (a.said, a.told) = (Some(why), false),
             _ => {
                 let own = self.own_told.take().filter(|(ask, _)| request.str("ask") == Some(ask)).map(|(_, words)| words);
-                if let Some(words) = request.str("words").map(str::to_owned).or(own).filter(|_| self.composer.empty()) {
-                    self.composer.set(&words);
-                }
+                let words = request.str("words").map(str::to_owned).or(own);
                 self.composer.warning = Some(why);
+                // Never dropped: after what stands in the field, if anything.
+                if let Some(words) = words {
+                    if self.composer.empty() {
+                        self.composer.set(&words);
+                        self.composer.keep();
+                    } else if !self.composer.text().contains(words.trim()) {
+                        let _ = self.words_to_field(&words);
+                    }
+                }
             }
         }
     }
