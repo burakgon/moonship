@@ -56,7 +56,9 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
         self.id = id
         self.kind = kind
         self.at = fields["at"]?.number ?? 0
-        self.fields = fields
+        // A member written as null is none: `"turn": null` is an item of no
+        // turn (0.29), `"in": null` of no step.
+        self.fields = fields.filter { $0.value != .null }
     }
 
     /// An item from its JSON object, as the program writes it.

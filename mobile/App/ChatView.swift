@@ -366,25 +366,31 @@ struct ChatBubble: View {
                     Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
                 }
             case _ where item.state == "unsure" || item.state == "failed" || item.state == "waiting" && feed.over:
-                // "It may have arrived." or "It was not sent.", and the message once more
-                // while the conversation goes on.
-                HStack(spacing: 10) {
-                    Text(
-                        verbatim: item.state == "waiting"
-                            ? String(localized: "Not sent.")
-                            : ChatWords.local(
-                                item["why"]?.string
-                                    ?? (item.state == "unsure" ? "It may have arrived." : String(localized: "Not sent.")))
-                    )
-                    .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failed)
-                    if !feed.over {
-                        Button("Send Again") {
-                            if let chat = terminal.conversation { feed.send(item.text, after: false, chat: chat) }
+                // "It may have arrived." or "Not sent.", and the message once more while the
+                // conversation goes on; over it, as the window, why it was not sent (0.29).
+                VStack(alignment: .trailing, spacing: 4) {
+                    if item.state == "failed", let why = ChatRefusal.why(item["why"]?.string.map { String($0.prefix(400)) }) {
+                        Text(verbatim: ChatWords.sentences(why)).foregroundStyle(Ink.secondary)
+                            .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("chat-not-sent-why")
+                    }
+                    HStack(spacing: 10) {
+                        Text(
+                            verbatim: item.state == "unsure"
+                                ? ChatWords.local(item["why"]?.string ?? "It may have arrived.")
+                                : String(localized: "Not sent.")
+                        )
+                        .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failed)
+                        if !feed.over {
+                            Button("Send Again") {
+                                if let chat = terminal.conversation { feed.send(item.text, after: false, chat: chat) }
+                            }
+                            .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
                         }
-                        .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
                     }
                 }
                 .font(.caption)
+                .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
             default: EmptyView()
             }
             // Who wrote it, where it was someone else: a followed conversation is written to in its Terminal.
@@ -653,8 +659,9 @@ struct ChatNote: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: ChatWords.sentences(item.text)).chatFont(size: 15)
                 .foregroundStyle(
+                    // A plain one is quiet, as the window has it.
                     item["tone"]?.string == "bad"
-                        ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)
+                        ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : Ink.secondary)
             // What more there is to say: the end of what failed, say.
             if let more = item["more"]?.string, !more.isEmpty {
                 Text(verbatim: ChatWords.sentences(more)).chatFont(size: 14.5).foregroundStyle(Ink.secondary)

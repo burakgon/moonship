@@ -337,16 +337,32 @@ final class ChatFeed {
                 if item["end"]?.string != nil, lastWords[item.id] == nil, !open { foot(item) }
             case _ where folded:
                 // Folded: only what the person decided, the turn's last words, its failure and its files,
-                // and that it could not be recorded: what to know before taking it back.
+                // and that it could not be recorded: what to know before taking it back. As the
+                // window: what was cut or begun again, a compaction, a note with its action, and
+                // where what worked is hidden, a step that went wrong.
                 if ChatAsk.decided(item) { rows.append(.ask(item)) }
                 if item.kind == "text", lastWords[turn?.id ?? ""] == item.id { rows.append(.text(item)) }
-                if item.kind == "note", turn?["end"]?.string == "failed" || Self.unrecorded(item) {
-                    rows.append(.note(item))
+                if item.kind == "note" {
+                    if item["of"]?.string == "compact" {
+                        rows.append(.compacted(item))
+                    } else if turn?["end"]?.string == "failed" || Self.unrecorded(item) || item["action"] != nil
+                        || ["cut", "again"].contains(item["of"]?.string ?? "")
+                    {
+                        rows.append(.note(item))
+                    }
+                }
+                if item.kind == "step", shows == .hide, item.state != "doing", Self.wentWrong(item) {
+                    rows.append(.steps(id: item.id, folded: [], shown: [item]))
                 }
             case "text": rows.append(.text(item))
             case "thought":
                 // While a turn runs, a finished thought under five seconds is no line of its own.
                 if shows != .messages, !(quick(item) && turn != nil && !finished) { rows.append(.thought(item)) }
+            case "step" where item["by"]?.string == "you" && item.turn == nil:
+                // A line the person ran (`!`, Pi's and Codex's): a line of its own, the person's,
+                // never folded with what the agent did.
+                flushSteps(open: false)
+                rows.append(.steps(id: item.id, folded: [], shown: lines(item)))
             case "step":
                 if !(item.state == "doing" && asking.contains(item.id)) { steps.append(item) }
             case "plan": break
@@ -364,6 +380,13 @@ final class ChatFeed {
         flushSteps(open: state?.phase == "working")
         if state?.phase == "compacting" { rows.append(.compacting) }
         return rows
+    }
+
+    /// A step that failed, was stopped or refused, or a command that ended
+    /// with another code than 0: in sight in a folded turn, as the window.
+    static func wentWrong(_ item: ChatItem) -> Bool {
+        item.kind == "step"
+            && (["failed", "stopped", "refused"].contains(item.state ?? "") || (item["exit"]?.number).map { $0 != 0 } == true)
     }
 
     /// A note that its turn could not be recorded, or its new files kept:
