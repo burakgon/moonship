@@ -1056,28 +1056,4 @@ mod tests {
         assert_eq!(words, ["Claude Code"]);
         assert!((alone - named).abs() <= 2, "{alone} {named}");
     }
-
-    #[test]
-    fn a_draft_the_chat_would_not_keep_stays_in_the_field_when_the_chat_comes_back() {
-        let mut c = Composer::new(None);
-        c.set("the words around a long quote");
-        c.at = 2_000.;
-        // Told to the chat's program, as `say_draft` tells it.
-        c.synced = Some(c.shared().text());
-        c.draft_refused("A draft says at most 1 MB.");
-        assert!(c.warning.as_deref().is_some_and(|w| w.contains("kept on this computer only")), "{:?}", c.warning);
-        // The program says hello again with the older draft it kept: the
-        // field keeps its words, and so it does where theirs is newer.
-        assert!(!c.takes_theirs(1_000.));
-        assert!(!c.takes_theirs(3_000.));
-        // Said once.
-        c.warning = None;
-        c.draft_refused("A draft says at most 1 MB.");
-        assert!(c.warning.is_none());
-        // Once the program took one again, a newer draft of another window
-        // takes the place of an untouched field, as before.
-        c.refused = None;
-        c.synced = Some(c.shared().text());
-        assert!(c.takes_theirs(3_000.));
-    }
 }

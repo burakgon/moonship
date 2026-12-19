@@ -433,6 +433,50 @@ fn a_draft_sent_in_0_28_after_a_step_back_stays_gone_and_words_written_there_com
     assert_eq!(composer(&mut app), "written in 0.28");
 }
 
+/// The chat's program would not keep the field's draft: the field says so
+/// once and keeps its words, also over a draft a phone tells, which the
+/// words written here then take the place of. Once the program keeps them,
+/// a phone's later draft takes the field's place again.
+#[test]
+fn a_draft_the_chat_would_not_keep_stays_in_the_field_over_a_phones_until_it_is_kept() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let chat = chat_of(&host, &id);
+    // Where the program keeps the draft, beside its journal, stands a
+    // folder: it cannot keep one.
+    let journal = format!("{chat}.jsonl");
+    let mut folders = vec![host.0.clone()];
+    let mut kept = None;
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.file_name().is_some_and(|n| *n == *journal) {
+                kept = Some(path.with_extension("").join("draft.json"));
+            }
+        }
+    }
+    let kept = kept.unwrap_or_else(|| panic!("no {journal} in {}", host.0.display()));
+    std::fs::create_dir_all(&kept).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit kept here alone");
+    see(&mut app, "This draft is kept on this computer only, not with your other windows and phones: ");
+    std::fs::remove_dir(&kept).unwrap();
+    let (_, answer) = phone(&host, &id, Some(r#"{"key":"phone","do":"draft","text":"a phone's words"}"#));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    phones_told(&host, &id, "kept here alone");
+    assert_eq!(composer(&mut app), "kept here alone");
+    let (_, answer) = phone(&host, &id, Some(r#"{"key":"phone","do":"draft","text":"a phone's later words"}"#));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while composer(&mut app) != "a phone's later words" {
+        assert!(std::time::Instant::now() < deadline, "the field holds {:?}", composer(&mut app));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_turkish_keyboard_types_its_signs_in_the_field() {
     let host = Client::new();
