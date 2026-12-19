@@ -964,3 +964,38 @@ A day of the month is from 1 to 31.	Ayın günü 1 ile 31 arasındadır.
 There is no conversation %1$s of %2$s here.	Burada %2$s ajanının %1$s konuşması yok.
 A conversation of %s cannot go on as a chat here, so a task cannot add a message to it.	%s konuşması burada sohbet olarak sürdürülemez, bu yüzden görev ona mesaj ekleyemez.
 %s cannot run as a chat on this computer, so a task cannot say what it may do.	%s bu bilgisayarda sohbet olarak çalışamaz, bu yüzden görev ne yapabileceğini söyleyemez.
+%s can work again	%s yeniden çalışabilir
+Its %s renewed.	%s yenilendi.
+A banked reset of %1$s ends today at %2$s	%1$s için biriktirilmiş bir sıfırlama bugün saat %2$s olunca bitiyor
+A banked reset of %1$s ends tomorrow at %2$s	%1$s için biriktirilmiş bir sıfırlama yarın saat %2$s olunca bitiyor
+A banked reset of %1$s ends in %2$s	%1$s için biriktirilmiş bir sıfırlamanın bitmesine %2$s kaldı
+%1$s banked resets of %2$s end today at %3$s	%2$s için biriktirilmiş %1$s sıfırlama bugün saat %3$s olunca bitiyor
+%1$s banked resets of %2$s end tomorrow at %3$s	%2$s için biriktirilmiş %1$s sıfırlama yarın saat %3$s olunca bitiyor
+%1$s banked resets of %2$s end in %3$s	%2$s için biriktirilmiş %1$s sıfırlamanın bitmesine %3$s kaldı
+%s banked. Use it or it is gone.	%s biriktirilmiş hak var. Kullanın, yoksa gider.
+%s banked. Use them or they are gone.	%s biriktirilmiş hak var. Kullanın, yoksa giderler.
+Its week renewed.	Haftalık sınırı yenilendi.
+Its 5-hour window renewed.	5 saatlik sınırı yenilendi.
+Its month renewed.	Aylık sınırı yenilendi.
+Its limit renewed.	Sınırı yenilendi.
+Its %s week renewed.	%s haftalık sınırı yenilendi.
+Its %s 5 hours renewed.	%s 5 saatlik sınırı yenilendi.
+Its %s month renewed.	%s aylık sınırı yenilendi.
+Its %s limit renewed.	%s sınırı yenilendi.
+Its 5-hour window and week renewed.	5 saatlik ve haftalık sınırları yenilendi.
+Its 5-hour window and month renewed.	5 saatlik ve aylık sınırları yenilendi.
+Its week and month renewed.	Haftalık ve aylık sınırları yenilendi.
+Its 5-hour window, week and month renewed.	5 saatlik, haftalık ve aylık sınırları yenilendi.
+Its week and %s week renewed.	Haftalık ve %s haftalık sınırları yenilendi.
+Its 5-hour window and %s week renewed.	5 saatlik ve %s haftalık sınırları yenilendi.
+Its 5-hour window, week and %s week renewed.	5 saatlik, haftalık ve %s haftalık sınırları yenilendi.
+A banked reset of %1$s ends in %2$sm	%1$s için biriktirilmiş bir sıfırlamanın bitmesine %2$s dakika kaldı
+A banked reset of %1$s ends in %2$sh	%1$s için biriktirilmiş bir sıfırlamanın bitmesine %2$s saat kaldı
+A banked reset of %1$s ends in %2$sh %3$sm	%1$s için biriktirilmiş bir sıfırlamanın bitmesine %2$s saat %3$s dakika kaldı
+A banked reset of %1$s ends in %2$sd	%1$s için biriktirilmiş bir sıfırlamanın bitmesine %2$s gün kaldı
+A banked reset of %1$s ends in %2$sd %3$sh	%1$s için biriktirilmiş bir sıfırlamanın bitmesine %2$s gün %3$s saat kaldı
+%1$s banked resets of %2$s end in %3$sm	%2$s için biriktirilmiş %1$s sıfırlamanın bitmesine %3$s dakika kaldı
+%1$s banked resets of %2$s end in %3$sh	%2$s için biriktirilmiş %1$s sıfırlamanın bitmesine %3$s saat kaldı
+%1$s banked resets of %2$s end in %3$sh %4$sm	%2$s için biriktirilmiş %1$s sıfırlamanın bitmesine %3$s saat %4$s dakika kaldı
+%1$s banked resets of %2$s end in %3$sd	%2$s için biriktirilmiş %1$s sıfırlamanın bitmesine %3$s gün kaldı
+%1$s banked resets of %2$s end in %3$sd %4$sh	%2$s için biriktirilmiş %1$s sıfırlamanın bitmesine %3$s gün %4$s saat kaldı

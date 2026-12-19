@@ -65,8 +65,15 @@ struct HomeTabBar: View {
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
 
+    /// The bell's own unread where it was read with the kinds named (0.31),
+    /// else the Sidebar's count, which leaves the new kinds out.
     private var unread: Int {
-        fleet.computers.filter(\.keepsList).reduce(0) { $0 + Int($1.layout.list?.unread ?? 0) }
+        fleet.computers.filter(\.keepsList).reduce(0) { $0 + Int($1.inboxUnread ?? $1.layout.list?.unread ?? 0) }
+    }
+
+    /// Each computer's list as it changes: its unread read anew.
+    private var revisions: [UInt64] {
+        fleet.computers.filter { $0.keepsList && $0.online }.map { $0.layout.list?.revision ?? 0 }
     }
 
     var body: some View {
@@ -101,6 +108,9 @@ struct HomeTabBar: View {
         }
         .padding(.horizontal, 4).padding(.top, 4)
         .background(theme.backdrop)
+        .task(id: revisions) {
+            for host in fleet.computers where host.keepsList && host.online { _ = await host.notices() }
+        }
         .overlay(alignment: .top) { Rectangle().fill(Ink.rule).frame(height: 1 / 3) }
     }
 }

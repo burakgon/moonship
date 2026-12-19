@@ -7,8 +7,9 @@ import org.json.JSONObject
  * a pull request's checks or a scheduled task. */
 data class Notice(
     val number: Long,
-    /** done, asks, failed, limit (a plan's stop: "Claude Code reached its 5-hour limit"), checks or tasks; another word of a
-     * later version is kept as it came. */
+    /** done, asks, failed, limit (a plan's stop: "Claude Code reached its 5-hour limit"), checks, tasks, and since 0.31
+     * renewed (a limit that ran out renewed) and resets (a banked reset about to end); another word of a later version is kept
+     * as it came. */
     val kind: String,
     val title: String,
     val body: String,
@@ -59,6 +60,21 @@ class ListRefusal(val words: String) : Exception(words)
 /** The list's requests (`Request::List`, tag 130, 0.29): put a row away or bring it back, mute it, read the bell. Only for a
  * computer whose Sidebar tells the list ([Sidebar.list]): an older Core does not know the tag. */
 class ListBook(private val send: suspend (Request) -> Reply) {
+    /** Whether the computer takes the kinds this phone knows (0.31); a Core before them refuses the longer words once, and
+     * is asked without them from then on. */
+    var namesKinds = true
+        private set
+
+    /** Asks with `kinds` and the words this phone knows, and again without where a Core of before 0.31 refuses them. */
+    private suspend fun withKinds(vararg words: String): Reply {
+        if (namesKinds) {
+            val reply = send(Request.list(*words, "kinds", KINDS))
+            if (reply !is Reply.Failed || !reply.reason.startsWith("moonship list rows")) return reply
+            namesKinds = false
+        }
+        return send(Request.list(*words))
+    }
+
     /** `{"done":true}` where it was done, false where there was nothing to do; the Core's words where it refused. */
     private suspend fun act(vararg words: String): Boolean = when (val reply = send(Request.list(*words))) {
         is Reply.Text -> try {
@@ -80,14 +96,26 @@ class ListBook(private val send: suspend (Request) -> Reply) {
     suspend fun mute(row: ListRow, on: Boolean) = act("mute", row.word, if (on) "on" else "off")
     suspend fun read(number: Long) = act("read", number.toString())
     suspend fun unread(number: Long) = act("unread", number.toString())
-    suspend fun readAll() = act("read", "all")
+    suspend fun readAll(): Boolean = when (val reply = withKinds("read", "all")) {
+        is Reply.Text -> try {
+            (boundedJson(reply.text.encodeToByteArray(), MIB) as? JSONObject)?.opt("done") == true
+        } catch (_: Exception) {
+            false
+        }
+        is Reply.Failed -> throw ListRefusal(reply.reason.take(400))
+        else -> throw LinkException(Failure.Invalid)
+    }
 
-    suspend fun notices(): Notices? = when (val reply = send(Request.list("notifications"))) {
+    /** The list, with its own unread count of every kind this phone names: the Sidebar's counts the six of before 0.31. */
+    suspend fun notices(): Notices? = when (val reply = withKinds("notifications")) {
         is Reply.Text -> Notices.of(reply.text)
         is Reply.Failed -> throw ListRefusal(reply.reason.take(400))
         else -> throw LinkException(Failure.Invalid)
     }
 }
+
+/** The kinds of notification this phone knows and shows (0.31), as `kinds` names them. */
+const val KINDS = "done,asks,failed,checks,tasks,limit,renewed,resets"
 
 /** A whole number of at least 0, or none. */
 private fun JSONObject.whole(key: String): Long? = (opt(key) as? Number)?.let { n ->

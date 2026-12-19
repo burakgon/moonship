@@ -151,4 +151,7 @@
     <!-- A question's own answer kept by what it asks (0.31, the window's 0.30.2). -->
     <string name="chat_question_moved">The question went before it was answered: what you wrote for it is in the field.</string>
     <string name="chat_question_lingers">The agent is not asking this right now. Answer once it asks again; what you chose and wrote stays.</string>
+    <!-- The two kinds of notification of 0.31, said for a notice's sign. -->
+    <string name="notice_renewed">A limit renewed</string>
+    <string name="notice_resets">A banked reset is about to end</string>
 </resources>

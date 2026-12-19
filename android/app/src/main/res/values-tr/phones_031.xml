@@ -151,4 +151,7 @@
     <!-- A question's own answer kept by what it asks (0.31, the window's 0.30.2). -->
     <string name="chat_question_moved">Soru yanıtlanmadan gitti: onun için yazdıklarınız alanda.</string>
     <string name="chat_question_lingers">Ajan şu an bunu sormuyor. Yeniden sorunca yanıtlayın; seçtikleriniz ve yazdıklarınız kalır.</string>
+    <!-- The two kinds of notification of 0.31, said for a notice's sign. -->
+    <string name="notice_renewed">Bir sınır yenilendi</string>
+    <string name="notice_resets">Biriktirilmiş bir sıfırlama bitmek üzere</string>
 </resources>

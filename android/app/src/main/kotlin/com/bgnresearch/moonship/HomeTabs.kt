@@ -86,7 +86,10 @@ internal fun TabPage(fleet: Fleet, compact: Boolean, list: @Composable () -> Uni
 /** The bar of the five tabs; Inbox with how many notices are unread, in a red badge after its word. */
 @Composable
 internal fun TabBar(fleet: Fleet) {
-    val unread = fleet.saved.filter { it.board.able }.sumOf { it.board.marks?.unread ?: 0 }
+    val able = fleet.saved.filter { it.board.able }
+    // The badge is the list's own count (0.31): read whenever a computer's list moved.
+    LaunchedEffect(able.map { it.board.marks?.notices }) { for (host in able) host.board.readNotices() }
+    val unread = able.sumOf { it.board.unread }
     Column(Modifier.fillMaxWidth().background(ink.base)) {
         HorizontalDivider(color = ink.hairline)
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 2.dp).testTag("tab-bar"), verticalAlignment = Alignment.CenterVertically) {
