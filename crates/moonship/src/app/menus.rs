@@ -691,9 +691,9 @@ pub const APP: [Menu; 7] = [
             Do("Pane Above", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Pane Below", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
             Separator,
-            Do("Scheduled Tasks", Command::ScheduledTasks as isize, "s", COMMAND | OPTION),
+            Do("Scheduled Tasks", Command::ScheduledTasks as isize, "k", COMMAND | OPTION),
             Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),
-            Do("Issues", Command::Issues as isize, "i", COMMAND | OPTION),
+            Do("Issues", Command::Issues as isize, "e", COMMAND | OPTION),
             Do("New Issue…", Command::NewIssue as isize, "", 0),
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
