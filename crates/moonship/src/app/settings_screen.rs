@@ -873,6 +873,9 @@ const NAV: f64 = 232.;
 const NAV_NARROW: f64 = 52.;
 /// The column the groups stand in, at most.
 const COLUMN: f64 = 720.;
+/// The narrowest column whose rows have their controls beside their
+/// words; in a narrower one a control stands under them.
+const STACK: f64 = 300.;
 
 pub struct SettingsScreen {
     /// The Shortcuts page, while it shows in place of the rows.
@@ -1358,15 +1361,28 @@ impl SettingsScreen {
         };
         let (mut sections, mut captions) = (Vec::new(), Vec::new());
         let mut y = if narrow { nav.y + px(12.) } else { search.y + search.height + px(10.) };
-        // In a short window the list of icons closes up to stay on the page.
+        // In a short window the list of icons closes up to stay on the
+        // page, every section in it down to the smallest window: the gaps
+        // between its groups go first, then the rows are lower, at least
+        // 12 points.
         let listed = listed();
-        let step = if narrow { ((nav.y + nav.height - y - px(32.)) / listed.len().max(1) as i32).clamp(px(20.), px(28.)) } else { px(28.) };
+        let (mut groups, mut was) = (0, None);
+        for (_, caption) in &listed {
+            if *caption != was {
+                groups += i32::from(caption.is_some());
+                was = *caption;
+            }
+        }
+        let rows = listed.len().max(1) as i32;
+        let room = (nav.y + nav.height - y - px(8.)).max(0);
+        let step = if narrow { ((room - groups * px(8.)) / rows).min(room / rows).clamp(px(12.), px(28.)) } else { px(28.) };
+        let gap = if groups > 0 { ((room - step * rows) / groups).clamp(0, px(8.)) } else { 0 };
         let mut under = None;
         for (section, caption) in listed {
             if caption != under {
                 if let Some(caption) = caption {
                     if narrow {
-                        y += (step - px(18.)).max(px(2.));
+                        y += gap;
                     } else {
                         captions.push((caption, Rect { x: nav.x + px(20.), y: y + px(8.), width: nav.width - px(40.), height: px(20.) }));
                         y += px(28.);
@@ -1401,7 +1417,12 @@ impl SettingsScreen {
             y += px(28.);
             let top = y;
             for (i, &row) in group.iter().enumerate() {
-                let room = (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.));
+                // In a column too narrow for words beside a control, the
+                // control stands under its row's words, as wide as it
+                // wants; a switch and what rings keep their place.
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends);
+                let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
+                let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
                 // Laid out on a middle at 0 first: the row's height follows
                 // from how many lines its words take beside its controls.
                 let at = |end: i32, width: i32, height: f64| Rect { x: end - width, y: -px(height) / 2, width, height: px(height) };
@@ -1483,23 +1504,28 @@ impl SettingsScreen {
                     first = r.x;
                     state = Some(r);
                 }
-                let words = row.line(now.settings).map(|line| wrap(vec![line], first - x - px(16.))).unwrap_or_default();
+                // Where the words end: before the controls, or the row's end.
+                let end = if stack { x + inner + px(12.) } else { first };
+                let words = row.line(now.settings).map(|line| wrap(vec![line], end - x - px(16.))).unwrap_or_default();
                 let lines_high = px(QUIET) * words.len() as i32;
-                let tall = if words.is_empty() {
-                    px(ROW)
+                let (tall, mid, dx) = if stack {
+                    // The words, then the controls from the row's start.
+                    let above = px(AIR + TITLE + 8.) + lines_high;
+                    (above + px(CONTROL + AIR), y + above + px(CONTROL) / 2, x - first)
                 } else {
-                    (px(AIR + TITLE + AIR) + lines_high).max(px(ROW))
+                    let tall = if words.is_empty() { px(ROW) } else { (px(AIR + TITLE + AIR) + lines_high).max(px(ROW)) };
+                    (tall, y + tall / 2, 0)
                 };
-                let mid = y + tall / 2;
+                let shift = |r: Rect| Rect { x: r.x + dx, y: r.y + mid, ..r };
                 for (_, r) in &mut controls {
-                    r.y += mid;
+                    *r = shift(*r);
                 }
-                value = value.map(|r| Rect { y: r.y + mid, ..r });
-                track = track.map(|r| Rect { y: r.y + mid, ..r });
-                let state = state.map(|r| Rect { y: r.y + mid, ..r });
-                let label_w = first - x - px(12.);
-                let label = if words.is_empty() { Rect { x, y, width: label_w, height: tall } } else { Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) } };
-                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: first - x - px(16.), height: px(QUIET) })).collect();
+                value = value.map(shift);
+                track = track.map(shift);
+                let state = state.map(shift);
+                let label_w = end - x - px(12.);
+                let label = if words.is_empty() && !stack { Rect { x, y, width: label_w, height: tall } } else { Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) } };
+                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: end - x - px(16.), height: px(QUIET) })).collect();
                 let says: Vec<_> = wrap(self.says(Some(row)), inner).into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + tall - px(6.) + px(LINE) * i as i32, width: inner, height: px(LINE) })).collect();
                 let high = tall + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(4.) };
                 let rule = (i > 0).then_some(Rect { x: cx, y, width: column, height: line });
@@ -2094,7 +2120,9 @@ impl SettingsScreen {
             }
             let ink = if on { c.label } else { c.secondary };
             if form.narrow {
-                p.sized(r, section.icon(), 15., ink);
+                // As large as the row lets it be, in a short window.
+                let points = (f64::from(r.height) / p.scale - 3.).clamp(11., 15.);
+                p.sized(r, section.icon(), points, ink);
             } else {
                 p.sized(Rect { x: r.x + p.px(10.), width: p.px(15.), ..r }, section.icon(), 15., ink);
                 p.text(Rect { x: r.x + p.px(34.), width: r.width - p.px(40.), ..r }, section.title(), Style::Quiet, Align::Start, ink);
@@ -2447,6 +2475,15 @@ mod tests {
                 }
                 card.typing = None;
                 card.focus = None;
+            }
+        }
+        // Down to the smallest window every section stands in the list,
+        // whatever parts this computer has.
+        for (w, h) in [(320., 200.), (320., 240.)] {
+            for scale in [1., 2.] {
+                let form = on(Section::About).form(&now, ((w * scale) as usize, (h * scale) as usize), scale);
+                let bottom = form.card.y + form.card.height;
+                assert!(form.sections.iter().all(|(_, r)| r.y >= form.card.y && r.y + r.height <= bottom), "{w}x{h}@{scale}: {:?}", form.sections);
             }
         }
     }
