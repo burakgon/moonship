@@ -323,6 +323,9 @@ class Request private constructor(
             // GitHub's own answers through the computer, as long as a window waits for them (0.31).
             "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
             "write-stop", "replace", "replace-undo", "pr-choices", "commits", "upload-part", "find", "issues" -> 80_000L
+            // A Git step the window lets run 200 seconds (a merge, a rebase, a switch of a large tree, the hooks); its preview
+            // takes less.
+            "pull", "update", "continue", "abort", "amend", "switch", "discard", "restore", "resolve", "fetch", "branches", "refused" -> 205_000L
             "create", "delete", "push", "commit" -> 155_000L
             else -> 20_000L
         }

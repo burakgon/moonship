@@ -146,4 +146,5 @@
     <string name="more_version_update">Moonship %1$s · Orada güncelleyin</string>
     <string name="more_version_before">0.29’dan eski Moonship · Orada güncelleyin</string>
     <string name="slash_on_computer">Bilgisayarınızda</string>
+    <string name="pull_still_reading">Hâlâ GitHub’dan okunuyor…</string>
 </resources>
