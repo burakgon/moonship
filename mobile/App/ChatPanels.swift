@@ -391,28 +391,10 @@ struct ChatMenuItems: View {
                 }
             }
         }
-        Menu {
-            ForEach(ChatShows.allCases) { choice in
-                Button {
-                    ChatShows.choose(choice)
-                } label: {
-                    Label {
-                        Text(choice.title)
-                        Text(choice.about)
-                    } icon: {
-                        if choice == feed.shows { Image(systemName: "checkmark") }
-                    }
-                }
-                .accessibilityIdentifier("chat-shows-" + choice.rawValue)
-            }
-        } label: {
-            Label {
-                Text("Chats Show")
-                Text(feed.shows.title)
-            } icon: {
-                Image(systemName: "text.line.first.and.arrowtriangle.forward")
-            }
+        Button("Chats Show: \(feed.shows.title)…", systemImage: "text.line.first.and.arrowtriangle.forward") {
+            feed.sheet = .shows
         }
+        .accessibilityIdentifier("chat-menu-shows")
         if feed.lastWholeTurn != nil, !feed.isSide {
             if feed.state?.can.contains("fork") == true {
                 Button("Fork Conversation", systemImage: "arrow.triangle.branch") {
@@ -447,6 +429,8 @@ struct ChatSheets: ViewModifier {
             case .about: ChatAbout(host: host, terminal: terminal, feed: feed)
             case .running: ChatRunningSheet(feed: feed)
             case .continueWith: ChatContinueSheet(host: host, terminal: terminal, feed: feed)
+            case .access: ChatAccessSheet(feed: feed)
+            case .shows: ChatShowsSheet(feed: feed)
             }
         }
     }

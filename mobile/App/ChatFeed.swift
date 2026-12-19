@@ -477,10 +477,12 @@ enum ChatShows: String, CaseIterable, Identifiable {
 /// The chat's own sheets.
 enum ChatSheet: Identifiable, Equatable {
     case panel(ChatPanel)
-    case about, running, continueWith
+    case about, running, continueWith, access, shows
     var id: String {
         switch self {
         case .panel(let panel): "panel-" + panel.rawValue
+        case .access: "access"
+        case .shows: "shows"
         case .about: "about"
         case .running: "running"
         case .continueWith: "continue"

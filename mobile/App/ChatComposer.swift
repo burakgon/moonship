@@ -113,7 +113,6 @@ struct ChatComposer: View {
     @State private var commands: [(name: String, about: String, hint: String)] = []
     @State private var paths: [String]?
     /// Full Access, asked once before it is given.
-    @State private var askingFull: ChatAccess.Choice?
     /// The width the field's card has: under 340 the agent's mark never
     /// stands in the row.
     @State private var width: CGFloat = 400
@@ -275,19 +274,7 @@ struct ChatComposer: View {
             #endif
         }
         .onChange(of: text) { UserDefaults.standard.set(text, forKey: "chat-draft-" + chat) }
-        .alert(
-            Text("Give \(feed.agentName) Full Access?"),
-            isPresented: Binding(get: { askingFull != nil }, set: { if !$0 { askingFull = nil } }),
-            presenting: askingFull
-        ) { choice in
-            Button("Give Full Access", role: .destructive) {
-                feed.fullAccessAsked = true
-                feed.ask(["do": "option", "id": "mode", "value": choice.id])
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { choice in
-            Text(verbatim: ChatAccessItems.warning(choice))
-        }
+
 
         .photosPicker(isPresented: $picking, selection: $photos, maxSelectionCount: 4, matching: .images)
         .onChange(of: photos) {
@@ -354,15 +341,14 @@ struct ChatComposer: View {
                     }
                 }
                 if let access {
-                    Menu {
-                        ChatAccessItems(feed: feed, access: access) { askingFull = $0 }
+                    Button {
+                        feed.sheet = .access
                     } label: {
                         Label(
-                            title: {
-                                Text("What It May Do")
-                                Text(verbatim: access.shown + (access.plan?.on == true ? " · Plan First" : ""))
-                            }, icon: { Image(systemName: "hand.raised") })
+                            String(localized: "What It May Do: \(access.shown + (access.plan?.on == true ? " · Plan First" : ""))…"),
+                            systemImage: "hand.raised")
                     }
+                    .accessibilityIdentifier("chat-plus-access")
                 }
                 if !optionsLabel.isEmpty {
                     Button("Model and Mode", systemImage: "slider.horizontal.3") { options = true }
@@ -379,11 +365,12 @@ struct ChatComposer: View {
             plus
             if let model = shown("model") { modelChip(model) }
             if let access {
-                Menu {
-                    ChatAccessItems(feed: feed, access: access) { askingFull = $0 }
+                Button {
+                    feed.sheet = .access
                 } label: {
                     ChatAccessLabel(access: access)
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(Text("What it may do"))
                 .accessibilityValue(Text(verbatim: access.shown + (access.plan?.on == true ? ", Plan First" : "")))
                 .accessibilityIdentifier("chat-access")

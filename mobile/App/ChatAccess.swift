@@ -75,10 +75,14 @@ struct ChatAccess: Equatable {
 /// The choices of what the agent may do, for a menu: each with what it
 /// means for this agent, and Plan First as a switch. Full Access goes
 /// through `full` once.
-struct ChatAccessItems: View {
+/// What the agent may do, as a sheet: each choice with the line that says
+/// what it lets the agent do, before it is chosen (a menu's item on a phone
+/// shows no such line), and Plan First as a switch with its own.
+struct ChatAccessSheet: View {
     let feed: ChatFeed
-    let access: ChatAccess
-    let full: (ChatAccess.Choice) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+    @State private var askingFull: ChatAccess.Choice?
 
     static func warning(_ choice: ChatAccess.Choice) -> String {
         choice.about.isEmpty
@@ -87,44 +91,125 @@ struct ChatAccessItems: View {
     }
 
     var body: some View {
-        Section {
-            ForEach(access.choices) { choice in
-                Button {
-                    if choice.kind == "full" && choice.kind != access.current && !feed.fullAccessAsked {
-                        full(choice)
-                    } else {
-                        feed.ask(["do": "option", "id": "mode", "value": choice.id])
+        NavigationStack {
+            List {
+                if let access = ChatAccess(feed.state) {
+                    Section {
+                        ForEach(access.choices) { choice in
+                            Button {
+                                if choice.kind == "full" && choice.kind != access.current && !feed.fullAccessAsked {
+                                    askingFull = choice
+                                } else {
+                                    feed.ask(["do": "option", "id": "mode", "value": choice.id])
+                                    dismiss()
+                                }
+                            } label: {
+                                ChatChoiceRow(
+                                    name: choice.name, about: ChatWords.local(choice.about),
+                                    ink: ChatAccess.ink(choice.kind), chosen: choice.kind == access.current)
+                            }
+                            .buttonStyle(.plain).disabled(access.locked)
+                            .accessibilityIdentifier("chat-access-" + choice.kind)
+                        }
+                    } header: {
+                        Text("What \(feed.agentName) may do unasked")
                     }
-                } label: {
-                    Label {
-                        Text(verbatim: choice.name)
-                        if !choice.about.isEmpty { Text(verbatim: ChatWords.local(choice.about)) }
-                    } icon: {
-                        if choice.kind == access.current { Image(systemName: "checkmark") }
+                    if let plan = access.plan {
+                        Section {
+                            Toggle(
+                                isOn: Binding(
+                                    get: { plan.on },
+                                    set: { feed.ask(["do": "option", "id": "mode", "value": $0 ? plan.id : plan.back]) })
+                            ) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Plan First")
+                                    Text("It plans and changes nothing until you agree.")
+                                        .font(.footnote).foregroundStyle(Ink.secondary)
+                                }
+                            }
+                            .disabled(access.locked)
+                            .accessibilityIdentifier("chat-access-plan")
+                        }
                     }
                 }
-                .disabled(access.locked)
-                .accessibilityIdentifier("chat-access-" + choice.kind)
             }
-        } header: {
-            Text("What \(feed.agentName) may do unasked")
+            .sheetTitle("What It May Do")
         }
-        if let plan = access.plan {
-            Section {
-                Button {
-                    feed.ask(["do": "option", "id": "mode", "value": plan.on ? plan.back : plan.id])
-                } label: {
-                    Label {
-                        Text("Plan First")
-                        Text("It plans and changes nothing until you agree.")
-                    } icon: {
-                        if plan.on { Image(systemName: "checkmark") }
+        .fittedSheet()
+        .sheetGround(theme.raisedSheet)
+        .alert(
+            Text("Give \(feed.agentName) Full Access?"),
+            isPresented: Binding(get: { askingFull != nil }, set: { if !$0 { askingFull = nil } }),
+            presenting: askingFull
+        ) { choice in
+            Button("Give Full Access", role: .destructive) {
+                feed.fullAccessAsked = true
+                feed.ask(["do": "option", "id": "mode", "value": choice.id])
+                dismiss()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { choice in
+            Text(verbatim: Self.warning(choice))
+        }
+    }
+}
+
+/// How much a chat shows, for every chat on the phone, each way with its line.
+struct ChatShowsSheet: View {
+    let feed: ChatFeed
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(ChatShows.allCases) { choice in
+                        Button {
+                            ChatShows.choose(choice)
+                            dismiss()
+                        } label: {
+                            ChatChoiceRow(
+                                name: String(localized: choice.title), about: String(localized: choice.about), ink: nil,
+                                chosen: choice == feed.shows)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("chat-shows-" + choice.rawValue)
                     }
+                } footer: {
+                    Text("For every chat on this phone.")
                 }
-                .disabled(access.locked)
-                .accessibilityIdentifier("chat-access-plan")
             }
+            .sheetTitle("Chats Show")
         }
+        .fittedSheet()
+        .sheetGround(theme.raisedSheet)
+    }
+}
+
+/// A choice with its line under it, and a check where it is the one chosen.
+struct ChatChoiceRow: View {
+    let name: String
+    let about: String
+    let ink: Color?
+    let chosen: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            if let ink { Circle().fill(ink).frame(width: 8, height: 8) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name).font(.body.weight(chosen ? .semibold : .regular))
+                if !about.isEmpty {
+                    Text(verbatim: about).font(.footnote).foregroundStyle(Ink.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 8)
+            if chosen { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Ink.working) }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 }
 

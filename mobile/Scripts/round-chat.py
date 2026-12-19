@@ -7,11 +7,16 @@
                  panels' answers (Status, Context, MCP Servers)
   limit FILE     a conversation whose plan ran out: the five-hour limit
                  until 40 minutes from now
+  transcripts HOME FOLDER
+                 three past conversations of a project, as Claude Code writes
+                 them under HOME/.claude/projects, for the New Workspace's band
 
 Stand-in names only: no computer, account or folder of anyone's."""
 
 import json
+import os
 import sys
+import time
 
 MODES = {
     "id": "mode",
@@ -175,7 +180,37 @@ def limit():
     ]
 
 
+PAST = [
+    ("4b1d6a52-0f3e-4c3a-9d6b-1e2f3a4b5c6d", "Fold the field's row on the cover screen", "Cover screen field"),
+    ("8e2c7f10-5a6b-4d3c-8e9f-0a1b2c3d4e5f", "Measure how many chat lines the cover shows", "Chat lines on the cover"),
+    ("c3d4e5f6-7a8b-4c9d-a0b1-c2d3e4f5a6b7", "Write the release notes for the phones", "Phones' release notes"),
+]
+
+
+def transcripts(home, folder):
+    folder = os.path.realpath(folder)
+    # Claude Code's name for a folder: every other character a dash.
+    name = "".join(c if c.isascii() and c.isalnum() else "-" * (len(c.encode("utf-16-le")) // 2) for c in folder)
+    where = os.path.join(home, ".claude", "projects", name)
+    os.makedirs(where, exist_ok=True)
+    now = time.time()
+    for hours, (session, words, title) in enumerate(PAST, start=1):
+        head = {"parentUuid": None, "isSidechain": False, "cwd": folder, "sessionId": session, "entrypoint": "cli"}
+        lines = [
+            dict(head, type="user", message={"role": "user", "content": words}),
+            dict(head, type="assistant", message={"role": "assistant", "content": [{"type": "text", "text": "Done."}]}),
+            {"type": "ai-title", "aiTitle": title, "sessionId": session},
+        ]
+        path = os.path.join(where, session + ".jsonl")
+        with open(path, "w", encoding="utf-8") as out:
+            out.write("\n".join(json.dumps(line) for line in lines) + "\n")
+        os.utime(path, (now - hours * 3600, now - hours * 3600))
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "transcripts":
+        transcripts(sys.argv[2], sys.argv[3])
+        sys.exit(0)
     which, path = sys.argv[1], sys.argv[2]
     lines = {"waiting": waiting, "limit": limit}[which]()
     with open(path, "w", encoding="utf-8") as out:

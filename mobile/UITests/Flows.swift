@@ -6117,6 +6117,15 @@ final class Flows: XCTestCase {
         let stop = app.buttons.matching(identifier: "chat-stop").allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(stop, app.debugDescription)
         stop?.tap()
+        // A message sent now joined the turn at work; one that begins a turn
+        // is one the conversation goes back to.
+        XCTAssertTrue(said("Stopped after").waitForExistence(timeout: 10), app.debugDescription)
+        let again = "Measure the inner screen too"
+        field.tap()
+        field.typeText(again)
+        button("chat-send").tap()
+        XCTAssertTrue(said("You said, " + again).waitForExistence(timeout: 10), app.debugDescription)
+        keyboardDown()
         let edit = app.buttons["chat-edit-from-here"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 15), app.debugDescription)
         edit.tap()
@@ -6124,16 +6133,16 @@ final class Flows: XCTestCase {
         XCTAssertTrue(keep.waitForExistence(timeout: 5), app.debugDescription)
         capture("Walk, edit from here", fold: false)
         keep.tap()
-        XCTAssertTrue(holds(field, changed, timeout: 10), app.debugDescription)
-        XCTAssertTrue(said("You said, " + changed).waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(holds(field, again, timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("You said, " + again).waitForNonExistence(timeout: 10), app.debugDescription)
         let undo = app.buttons["note-action-undo"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 10), app.debugDescription)
         capture("Walk, gone back", fold: false)
         undo.tap()
-        XCTAssertTrue(said("You said, " + changed).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(said("You said, " + again).waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(
             XCTWaiter().wait(
-                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "NOT (value CONTAINS %@)", changed), object: field)],
+                for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "NOT (value CONTAINS %@)", again), object: field)],
                 timeout: 5) == .completed, "The field kept the words Undo took back.")
         capture("Walk, brought back", fold: false)
     }
@@ -6370,9 +6379,9 @@ final class Flows: XCTestCase {
             capture("Full Access asks", fold: false)
             let cancel = app.buttons["Cancel"].firstMatch
             if cancel.exists { cancel.tap() }
-        } else {
-            putAway()
+            sleep(1)
         }
+        if element("chat-access-plan").exists || full.exists { putAway() }
         // Sent now, stopped, gone back to, and brought back.
         let now = app.buttons["chat-queue-now-0"].firstMatch
         if now.waitForExistence(timeout: 4) {
@@ -6384,6 +6393,12 @@ final class Flows: XCTestCase {
             sleep(2)
             capture("Chat, stopped", fold: false)
         }
+        // A message that begins a turn, to go back to.
+        field.tap()
+        field.typeText("Measure the inner screen too")
+        button("chat-send").tap()
+        sleep(1)
+        keyboardDown()
         let edit = app.buttons["chat-edit-from-here"].firstMatch
         if edit.waitForExistence(timeout: 10) {
             edit.tap()

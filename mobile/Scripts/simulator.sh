@@ -257,6 +257,8 @@ if [[ "${MS_TEST_CHAT_PLAY:-}" == round ]]; then
             >"$where/.moonship/actions.json"
         fixture projects actions "$where" add Tests "cargo test" --icon test >/dev/null
         fixture projects actions "$where" add Serve "npm run dev" --icon play >/dev/null
+        # Its last conversations, for New Workspace with the keyboard up.
+        python3 -I "$round_chat" transcripts "$MS_TEST_DIR" "$where"
     fi
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/waiting.jsonl")
     fixture rename "$played" "Waiting"

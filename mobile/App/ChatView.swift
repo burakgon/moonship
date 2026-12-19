@@ -8,6 +8,7 @@ struct ChatView: View {
     let terminal: Terminal
     let feed: ChatFeed
     @Environment(\.theme) private var theme
+    @Environment(Fleet.self) private var fleet
     /// The feed's list: where it is, and the way to its end.
     @State private var list = ChatListControl()
     @FocusState private var composing: Bool
@@ -51,7 +52,11 @@ struct ChatView: View {
                 }
             VStack(spacing: 0) {
                 ChatQueue(feed: feed, host: host, terminal: terminal, typing: composing)
-                ChatWorkStrip(feed: feed).frame(maxWidth: measure)
+                // On a short screen with the keyboard up, one line stands over
+                // the field: what waits. What runs comes back with the keyboard.
+                if !(composing && fleet.short && !feed.queued.isEmpty) {
+                    ChatWorkStrip(feed: feed).frame(maxWidth: measure)
+                }
                 ChatBlocked(host: host, terminal: terminal, feed: feed).frame(maxWidth: measure)
             }
             .onGeometryChange(for: CGFloat.self) {
