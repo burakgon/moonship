@@ -273,6 +273,8 @@ struct IssuePage: View {
     @State private var busy: String?
     @State private var notice: String?
     @State private var comment = ""
+    /// Start was pressed and the issue's pictures are on their way.
+    @State private var getting = false
 
     var body: some View {
         List {
@@ -332,10 +334,11 @@ struct IssuePage: View {
                     fleet.select(host, id)
                 }
                 .fontWeight(.semibold)
-                Button("Start Another", systemImage: "plus") { start(issue) }
+                Button(getting ? "Getting Its Pictures…" : "Start Another", systemImage: "plus") { start(issue) }
+                    .disabled(getting)
             } else {
-                Button("Start a Workspace", systemImage: "plus") { start(issue) }
-                    .fontWeight(.semibold).accessibilityIdentifier("issue-start")
+                Button(getting ? "Getting Its Pictures…" : "Start a Workspace", systemImage: "plus") { start(issue) }
+                    .fontWeight(.semibold).accessibilityIdentifier("issue-start").disabled(getting)
             }
             Menu {
                 if issue.open {
@@ -427,15 +430,23 @@ struct IssuePage: View {
 
     /// The New Workspace sheet with the issue's words in its field: its
     /// title names the workspace and its branch, its last line closes it.
+    /// The pictures of its words go with them, fetched first by the phone
+    /// as the window fetches them; one that does not come stays on GitHub.
     private func start(_ issue: Issue) {
-        guard let item = host.projects.groups.first(where: { $0.primary?.root == project.root })?.primary else { return }
-        let draft = fleet.startDraft
-        draft.computer = host.id
-        draft.source = item
-        draft.row = nil
-        draft.put(issue.firstWords)
-        draft.problem = nil
-        fleet.panel = .newWorkspace(host.id, item)
+        guard host.projects.groups.contains(where: { $0.primary?.root == project.root }), !getting else { return }
+        getting = !issue.pictureAddresses.isEmpty
+        Task {
+            let files = await IssuePictures.fetch(issue.pictureAddresses)
+            getting = false
+            guard let item = host.projects.groups.first(where: { $0.primary?.root == project.root })?.primary else { return }
+            let draft = fleet.startDraft
+            draft.computer = host.id
+            draft.source = item
+            draft.row = nil
+            draft.put(issue.firstWords, files: files)
+            draft.problem = nil
+            fleet.panel = .newWorkspace(host.id, item)
+        }
     }
 
     private func read() async {
@@ -563,5 +574,88 @@ private struct NewIssueForm: View {
             case .failure(let why): refused = IssueWords.refusal(why.words)
             }
         }
+    }
+}
+
+/// An issue's pictures, fetched by the phone as the window fetches them
+/// (`issues_page.rs`): from GitHub's hosts alone, by https also where an
+/// address leads, four at once, each in 30 seconds and up to 20 MB, at most
+/// 24 and 64 MB in all. What is no picture is left out.
+enum IssuePictures {
+    static let most = 24
+    static let eachBytes = 20_000_000
+    static let allBytes = 64 << 20
+    static let atOnce = 4
+
+    static func fetch(_ addresses: [String]) async -> [Attachment] {
+        let addresses = Array(addresses.filter(Issue.pictureHost).prefix(most))
+        guard !addresses.isEmpty else { return [] }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 30
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.httpShouldSetCookies = false
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        var found = [Int: Attachment]()
+        await withTaskGroup(of: (Int, Attachment?).self) { group in
+            var next = 0
+            while next < min(atOnce, addresses.count) {
+                let (at, address) = (next, addresses[next])
+                group.addTask { (at, await one(address, session: session)) }
+                next += 1
+            }
+            while let (at, file) = await group.next() {
+                found[at] = file
+                if next < addresses.count {
+                    let (at, address) = (next, addresses[next])
+                    group.addTask { (at, await one(address, session: session)) }
+                    next += 1
+                }
+            }
+        }
+        var bytes = 0
+        return addresses.indices.compactMap { at in
+            guard let file = found[at] ?? nil, bytes + file.bytes.count <= allBytes else { return nil }
+            bytes += file.bytes.count
+            return file
+        }
+    }
+
+    /// One picture, named as its address names it.
+    private static func one(_ address: String, session: URLSession) async -> Attachment? {
+        guard let url = URL(string: address) else { return nil }
+        do {
+            let (file, response) = try await session.download(for: URLRequest(url: url), delegate: HttpsOnly())
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard let response = response as? HTTPURLResponse, response.statusCode == 200,
+                response.url?.scheme == "https",
+                let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= eachBytes
+            else { return nil }
+            return try Attachment.image(try Data(contentsOf: file), named: name(address))
+        } catch {
+            return nil
+        }
+    }
+
+    /// The last part of its address, of letters, digits, dots, dashes and
+    /// underscores, without its extension: the picture's own bytes say
+    /// which it is.
+    static func name(_ address: String) -> String {
+        let path = address.split(whereSeparator: { $0 == "?" || $0 == "#" }).first ?? ""
+        let last = path.split(separator: "/").last ?? ""
+        let kept = String(last.filter { $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) }.prefix(80))
+        let stem = kept.split(separator: ".", omittingEmptySubsequences: false).dropLast().joined(separator: ".")
+        let name = kept.contains(".") ? stem : kept
+        return name.isEmpty || name.hasPrefix(".") ? "picture" : name
+    }
+}
+
+/// Every step of a picture's address stays on https.
+private final class HttpsOnly: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        request.url?.scheme == "https" ? request : nil
     }
 }

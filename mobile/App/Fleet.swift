@@ -102,6 +102,10 @@ final class Fleet {
 
     /// What is being written in New workspace, kept while the sheet is closed.
     let startDraft = StartDraft()
+    /// A scheduled task's form as it is being written (0.30), and each
+    /// computer's tasks as last read.
+    let taskDraft = TaskDraft()
+    var taskBooks = [UUID: TaskBook]()
     var pendingClose: DeferredClose?
     var panel: Panel? {
         didSet {

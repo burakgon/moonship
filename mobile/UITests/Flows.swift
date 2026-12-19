@@ -6182,6 +6182,7 @@ final class Flows: XCTestCase {
         if parts.contains("work") { workPictures() }
         if parts.contains("terminal") { terminalPictures() }
         if parts.contains("tasks") { taskPictures(turkish ? ", Turkish" : "") }
+        if parts.contains("form") { formPictures(turkish ? ", Turkish" : "") }
         if parts.contains("issues") { issuePictures() }
         if parts.contains("pull") { pullPictures(turkish ? ", Turkish" : "") }
         if parts.contains("cut") { cutPictures() }
@@ -6213,6 +6214,88 @@ final class Flows: XCTestCase {
         sleep(1)
         capture("A task's history" + said, fold: false)
         putAway()
+        if element("tasks-page").exists { putAway() }
+    }
+
+    /// The task form (0.30): a new task with the keyboard up on its words,
+    /// then further down When with the next runs its computer gives, Where,
+    /// what the agent may do and its limits; a task opened with Edit; and a
+    /// chat's message repeated as a task.
+    private func formPictures(_ said: String) {
+        let turkish = !said.isEmpty
+        backToList()
+        let tasks = app.buttons["list-tasks"].firstMatch
+        guard tasks.waitForExistence(timeout: 6) else { return XCTFail(app.debugDescription) }
+        tasks.tap()
+        let new = app.buttons["task-new"].firstMatch
+        guard new.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
+        new.tap()
+        let form = element("task-form")
+        guard form.waitForExistence(timeout: 10) else { return XCTFail(app.debugDescription) }
+        let name = element("task-form-name")
+        if name.waitForExistence(timeout: 5) {
+            name.tap()
+            name.typeText(turkish ? "Gece incelemesi" : "Nightly review")
+        }
+        let words = element("task-form-words")
+        if words.waitForExistence(timeout: 5) {
+            words.tap()
+            words.typeText(
+                turkish
+                    ? "Bugün değişenleri oku, yarın bakılacakları yaz."
+                    : "Read what changed today and write down what to look at tomorrow.")
+        }
+        XCTAssertTrue(element("task-form-next").waitForExistence(timeout: 15), app.debugDescription)
+        sleep(2)
+        capture("A new task, the keyboard up" + said, fold: false)
+        for (shown, title) in [
+            ("task-form-kind", "when it runs"), ("task-form-where", "where it runs"),
+            ("task-form-may-ask", "what the agent may do"), ("task-form-catch-up", "its limits"),
+        ] {
+            let row = element(shown)
+            for _ in 0..<5 where !(row.exists && row.isHittable && row.frame.maxY < form.frame.maxY - 80) {
+                form.swipeUp(velocity: .slow)
+            }
+            sleep(1)
+            capture("A new task, " + title + said, fold: false)
+        }
+        button("task-form-cancel").tap()
+        let nightly = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH 'task-' AND label CONTAINS 'Nightly tests'")
+        ).firstMatch
+        if nightly.waitForExistence(timeout: 10) {
+            nightly.tap()
+            let edit = app.buttons["task-edit"].firstMatch
+            if edit.waitForExistence(timeout: 10) {
+                edit.tap()
+                XCTAssertTrue(form.waitForExistence(timeout: 10), app.debugDescription)
+                sleep(3)
+                capture("Editing a task" + said, fold: false)
+                button("task-form-cancel").tap()
+            }
+            putAway()
+        }
+        if element("tasks-page").exists { putAway() }
+        // Repeat This… of a message the person wrote, where a chat has one.
+        openPlayed("Waiting")
+        keyboardDown()
+        let message = self.said("Now make the cover screen")
+        guard message.waitForExistence(timeout: 15) else { return }
+        message.press(forDuration: 1.2)
+        let again = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Repeat This…", "Bunu Tekrarla…")
+        ).firstMatch
+        guard again.waitForExistence(timeout: 5) else {
+            capture("A message's menu" + said, fold: false)
+            return putAway()
+        }
+        capture("A message's menu" + said, fold: false)
+        again.tap()
+        if form.waitForExistence(timeout: 10) {
+            sleep(3)
+            capture("A message repeated as a task" + said, fold: false)
+            button("task-form-cancel").tap()
+        }
         if element("tasks-page").exists { putAway() }
     }
 

@@ -62,9 +62,14 @@ extension ChatFeed {
     }
 
     /// A file for a message: its bytes in parts under 3 MB, then its id.
+    func upload(_ attachment: Attachment) async throws -> String { try await session.upload(attachment) }
+}
+
+extension ChatSession {
+    /// A file for a message: its bytes in parts under 3 MB, then its id.
     func upload(_ attachment: Attachment) async throws -> String {
         let type = UTType(filenameExtension: (attachment.name as NSString).pathExtension)?.preferredMIMEType
-        let answer = try await session.request([
+        let answer = try await request([
             "do": "file", "name": attachment.name, "type": type ?? "application/octet-stream",
             "bytes": attachment.bytes.count,
         ])
@@ -72,12 +77,44 @@ extension ChatFeed {
         var offset = 0
         while offset < attachment.bytes.count {
             let end = min(attachment.bytes.count, offset + (2 << 20))
-            try await session.request([
+            try await request([
                 "do": "part", "file": id, "data": attachment.bytes[offset..<end].base64EncodedString(),
             ])
             offset = end
         }
         return id
+    }
+}
+
+/// The first message of a chat started with pictures, as the window sends
+/// it (`first_message.rs`): once the chat's program is there, over a line
+/// of its own, the pictures first in parts, then the words with them.
+@MainActor
+enum ChatFirstMessage {
+    /// How long the chat's program may take to be there: a setup runs in
+    /// it first, and an agent can be slow to start.
+    static let coming = Duration.seconds(90)
+
+    static func send(_ words: String, files: [Attachment], to terminal: TerminalID, over bridge: Bridge) async throws {
+        let session = ChatSession(terminal: terminal, app: "iphone " + Diagnostics.version, by: UIDevice.current.name, last: 1)
+        defer { session.disconnect() }
+        let until = ContinuousClock.now + coming
+        var lost = 0
+        while !session.ready {
+            guard ContinuousClock.now < until else { throw ChatFailure.none }
+            if !session.connected { try session.connect(bridge) }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        // A line lost on the way is opened again, a few times: what had no
+        // answer goes again with its key.
+        session.onFailure = { [weak session] _ in
+            lost += 1
+            guard lost <= 3, let session else { return }
+            try? session.connect(bridge)
+        }
+        var ids = [String]()
+        for file in files { ids.append(try await session.upload(file)) }
+        try await session.request(["do": "send", "text": words, "files": ids, "when": "now"])
     }
 }
 

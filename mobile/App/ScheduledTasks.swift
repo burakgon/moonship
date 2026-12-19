@@ -17,6 +17,10 @@ final class TaskBook {
     /// The computer's clock: its time and its offset from UTC, in seconds.
     var now: Double = 0
     var zone = 0
+    /// When that time was told, on this phone's clock.
+    @ObservationIgnored private var toldAt = Date.now
+    /// The computer is of before scheduled tasks.
+    var older = false
     var runs = [String: [TaskRun]]()
     /// The task an order is on, while it goes.
     var busy: String?
@@ -32,7 +36,9 @@ final class TaskBook {
         case .success(let answer):
             if let book = ScheduledTasks(answer) {
                 now = answer["now"]?.number ?? Date.now.timeIntervalSince1970
+                toldAt = .now
                 zone = max(-86_400, min(answer["zone"]?.int ?? TimeZone.current.secondsFromGMT(), 86_400))
+                older = false
                 state = .ready(book)
             } else {
                 state = .failed(String(localized: "Its answer could not be read."))
@@ -40,8 +46,18 @@ final class TaskBook {
         case .failure(let why):
             // A list read before stays through a read that did not come.
             if case .ready = state { return }
+            older = TaskWords.older(why.words)
             state = .failed(TaskWords.refusal(why.words))
         }
+    }
+
+    /// The computer's time now, as far as this phone can tell it.
+    var clock: Double { now > 0 ? now + Date.now.timeIntervalSince(toldAt) : Date.now.timeIntervalSince1970 }
+
+    /// "2026-12-20": the computer's day today.
+    var today: String {
+        let day = TaskTime.calendar(zone).dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: clock))
+        return TaskForm.day(year: day.year ?? 2026, month: day.month ?? 1, day: day.day ?? 1)
     }
 
     func history(_ id: String, on host: Computer) async {
@@ -77,13 +93,18 @@ enum TaskWords {
     /// What a computer said where it did not do what was asked; one of
     /// before 0.29 knows no tasks.
     static func refusal(_ words: String) -> String {
-        if words == "Unknown Projects command." || words == "Update Moonship on that computer to use Scheduled Tasks there." {
+        if older(words) {
             return String(localized: "Update Moonship on that computer to use Scheduled Tasks there.")
         }
         if words == "This computer's Moonship is still an earlier version: restart it to use scheduled tasks." {
             return String(localized: "This computer's Moonship is still an earlier version: restart it to use scheduled tasks.")
         }
         return ChatWords.sentences(words)
+    }
+
+    /// What a computer of before scheduled tasks answers them.
+    static func older(_ words: String) -> Bool {
+        words == "Unknown Projects command." || words == "Update Moonship on that computer to use Scheduled Tasks there."
     }
 
     static func end(_ end: String) -> String {
@@ -134,8 +155,15 @@ enum TaskWords {
     static func when(
         _ task: ScheduledTask, now: Double, zone: Int, words: ChatWords = .shared, bundle: Bundle = .main
     ) -> String {
-        let said = words.local(task.whenWords)
-        guard said == task.whenWords, let shape = task.shape, !shape.at.isEmpty else { return said }
+        when(task.whenWords, shape: task.shape, now: now, zone: zone, words: words, bundle: bundle)
+    }
+
+    static func when(
+        _ whenWords: String, shape: ScheduledTask.Shape?, now: Double, zone: Int, words: ChatWords = .shared,
+        bundle: Bundle = .main
+    ) -> String {
+        let said = words.local(whenWords)
+        guard said == whenWords, let shape, !shape.at.isEmpty else { return said }
         switch shape.kind {
         case "weekly":
             // Monday first, as the window says them.
@@ -316,9 +344,12 @@ enum TaskTime {
 /// Every connected computer's tasks, a section each.
 struct ScheduledTasksPage: View {
     @Environment(Fleet.self) private var fleet
-    @State private var books = [UUID: TaskBook]()
+    /// The form's sheet, shown while the fleet's draft is open: a moment
+    /// after this page came, where it came with it ("Repeat This…").
+    @State private var forming = false
 
     private var hosts: [Computer] { fleet.computers.filter { $0.online && $0.profile.mode == .moonship } }
+    private var books: [UUID: TaskBook] { fleet.taskBooks }
 
     var body: some View {
         List {
@@ -330,14 +361,37 @@ struct ScheduledTasksPage: View {
                     TaskSection(host: host, book: book, named: hosts.count > 1)
                 }
             }
-            Section {
-                Text("Tasks are made and edited in Moonship on the computer they run on.")
-                    .font(.footnote).foregroundStyle(Ink.secondary)
-            }
         }
         .sheetTitle("Scheduled Tasks")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                // On the first computer that takes tasks; the form offers the others.
+                let host = hosts.first { books[$0.id]?.older != true } ?? hosts.first
+                Button("New Task", systemImage: "plus") { if let host { fleet.newTask(on: host) } }
+                    .disabled(host?.canInteract != true)
+                    .accessibilityIdentifier("task-new")
+            }
+        }
+        // The form over the page, kept by the fleet: it stays through a turn
+        // of the screen and the fold, and comes back as it was left.
+        .sheet(
+            isPresented: Binding(
+                get: { forming },
+                set: {
+                    forming = $0
+                    if !$0 { fleet.taskDraft.open = false }
+                })
+        ) {
+            TaskFormSheet()
+        }
+        .onChange(of: fleet.taskDraft.open) { _, open in forming = open }
+        .task {
+            guard fleet.taskDraft.open, !forming else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            forming = fleet.taskDraft.open
+        }
         .task(id: hosts.map(\.id)) {
-            for host in hosts where books[host.id] == nil { books[host.id] = TaskBook() }
+            for host in hosts { _ = fleet.taskBook(host) }
             // Read again while the page is open: a run's end comes by itself.
             while !Task.isCancelled {
                 await withTaskGroup(of: Void.self) { group in
@@ -459,16 +513,19 @@ struct TaskPage: View {
                 head(task)
                 facts(task)
                 history(task)
-                Section {
-                    Text("This task is edited in Moonship on \(fleet.computerName(host)).")
-                        .font(.footnote).foregroundStyle(Ink.secondary)
-                }
             } else {
                 Text("This task is no longer there.").foregroundStyle(Ink.secondary)
             }
         }
         .navigationTitle(Text(verbatim: book.task(id)?.name ?? ""))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Edit") { if let task = book.task(id) { fleet.editTask(task, on: host) } }
+                    .disabled(book.task(id) == nil || !host.canInteract)
+                    .accessibilityIdentifier("task-edit")
+            }
+        }
         .task {
             await book.history(id, on: host)
             if case .conversation(let agent, let session, _) = book.task(id)?.place {
@@ -630,28 +687,7 @@ struct TaskPage: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// What a run in its conversation goes with, as the window says it.
-    private var runsWith: (words: String, ink: Color) {
-        let runs = String(localized: "Runs with what that conversation has when the time comes")
-        guard let now = conversation else {
-            return (asked ? String(localized: "\(runs); what it has now could not be read.") : runs + ".", Ink.secondary)
-        }
-        if !now.open { return (String(localized: "\(runs). It is closed now, and opens as its agent's own settings say."), Ink.secondary) }
-        if now.follows {
-            return (
-                String(
-                    localized:
-                        "\(runs). It goes on in its agent's own program now, where a task cannot add a message: go on with it as a chat there."
-                ), Ink.waitingText
-            )
-        }
-        let mode = ChatWords.local(now.mode)
-        if now.full {
-            return (String(localized: "\(runs); now: \(mode.isEmpty ? String(localized: "Full access") : mode): the task's words run without asking."), Ink.waitingText)
-        }
-        let has = [mode, ChatWords.local(now.model)].filter { !$0.isEmpty }
-        return has.isEmpty ? (runs + ".", Ink.secondary) : (String(localized: "\(runs); now: \(has.joined(separator: ", "))."), .primary)
-    }
+    private var runsWith: (words: String, ink: Color) { TaskWords.runsWith(conversation, asked: asked) }
 
     private func next(_ task: ScheduledTask) -> String {
         guard let at = task.next else { return task.on ? String(localized: "No more runs") : String(localized: "Off") }
@@ -680,5 +716,31 @@ struct TaskPage: View {
         let title = host.agentProfiles?.first { $0.id == id }?.title ?? AgentName.title(id)
         return ([title, task.model, task.effort.isEmpty ? "" : EffortWords.name(task.effort)].filter { !$0.isEmpty })
             .joined(separator: " · ")
+    }
+}
+
+extension TaskWords {
+    /// What a run in its conversation goes with, as the window says it:
+    /// what the conversation has `now`, where it was `asked`.
+    static func runsWith(_ conversation: TaskConversationNow?, asked: Bool) -> (words: String, ink: Color) {
+        let runs = String(localized: "Runs with what that conversation has when the time comes")
+        guard let now = conversation else {
+            return (asked ? String(localized: "\(runs); what it has now could not be read.") : runs + ".", Ink.secondary)
+        }
+        if !now.open { return (String(localized: "\(runs). It is closed now, and opens as its agent's own settings say."), Ink.secondary) }
+        if now.follows {
+            return (
+                String(
+                    localized:
+                        "\(runs). It goes on in its agent's own program now, where a task cannot add a message: go on with it as a chat there."
+                ), Ink.waitingText
+            )
+        }
+        let mode = ChatWords.local(now.mode)
+        if now.full {
+            return (String(localized: "\(runs); now: \(mode.isEmpty ? String(localized: "Full access") : mode): the task's words run without asking."), Ink.waitingText)
+        }
+        let has = [mode, ChatWords.local(now.model)].filter { !$0.isEmpty }
+        return has.isEmpty ? (runs + ".", Ink.secondary) : (String(localized: "\(runs); now: \(has.joined(separator: ", "))."), .primary)
     }
 }

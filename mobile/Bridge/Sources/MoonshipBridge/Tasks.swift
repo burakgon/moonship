@@ -68,6 +68,10 @@ public struct ScheduledTask: Equatable, Sendable, Identifiable {
     /// Why its runs cannot start with its profile, in the computer's words.
     public let barred: String
     public let files: Int
+    /// What the task was as the computer told it (0.30), which an edit
+    /// names: one changed elsewhere since is refused. Empty from a computer
+    /// that does not tell it.
+    public let edited: String
     /// When it runs next, in seconds since 1970; nil where no run comes.
     public let next: Double?
     public let last: TaskRun?
@@ -108,6 +112,7 @@ public struct ScheduledTask: Equatable, Sendable, Identifiable {
         overlap = ["skip", "queue", "stop"].contains(value["overlap"]?.string ?? "") ? text("overlap") : "skip"
         barred = text("barred", 1000)
         files = min((value["files"]?.array ?? []).count, 100)
+        edited = (value["edited"]?.string).flatMap { $0.utf8.count <= 64 && $0.allSatisfy(\.isHexDigit) ? $0 : nil } ?? ""
         next = value["next"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         last = value["last"].flatMap(TaskRun.init)
     }
@@ -125,18 +130,43 @@ public struct ScheduledTask: Equatable, Sendable, Identifiable {
         public let at: String
         /// The days of a week it runs on: bit 0 Sunday to bit 6 Saturday.
         public let days: Int
+        /// An every's interval as the form writes it, "30m" or "2h"; a
+        /// monthly's day, 1 to 31, else 0; a cron's line (0.30).
+        public let every: String
+        public let day: Int
+        public let cron: String
+
+        public init(kind: String, date: DateComponents? = nil, at: String = "", days: Int = 0, every: String = "", day: Int = 0, cron: String = "") {
+            self.kind = kind
+            self.date = date
+            self.at = at
+            self.days = days & 0x7f
+            self.every = every
+            self.day = day
+            self.cron = cron
+        }
 
         init?(_ value: ChatValue) {
             guard let kind = value["kind"]?.string, !kind.isEmpty, kind.utf8.count <= 16 else { return nil }
             self.kind = kind
             let at = value["at"]?.string ?? ""
-            let clock = at.split(separator: ":").compactMap { Int($0) }
-            self.at = at.count == 5 && clock.count == 2 && (0..<24).contains(clock[0]) && (0..<60).contains(clock[1]) ? at : ""
+            self.at = Self.clock(at) ? at : ""
             let day = (value["date"]?.string ?? "").split(separator: "-").compactMap { Int($0) }
             date =
                 day.count == 3 && (1...9999).contains(day[0]) && (1...12).contains(day[1]) && (1...31).contains(day[2])
                 ? DateComponents(year: day[0], month: day[1], day: day[2]) : nil
             days = (value["days"]?.int ?? 0) & 0x7f
+            let every = value["every"]?.string ?? ""
+            self.every = TaskForm.interval(every) != nil ? every : ""
+            self.day = (value["day"]?.int).flatMap { (1...31).contains($0) ? $0 : nil } ?? 0
+            let cron = value["cron"]?.string ?? ""
+            self.cron = cron.utf8.count <= 200 && !cron.contains(where: \.isNewline) ? cron : ""
+        }
+
+        /// A time of day as the computer writes it: "09:30".
+        static func clock(_ at: String) -> Bool {
+            let clock = at.split(separator: ":").compactMap { Int($0) }
+            return at.count == 5 && clock.count == 2 && (0..<24).contains(clock[0]) && (0..<60).contains(clock[1])
         }
     }
 }
@@ -286,6 +316,9 @@ public struct Issue: Equatable, Sendable, Identifiable {
     public let commentCount: Int
     public let body: String
     public let pictures: Int
+    /// The addresses of its words' pictures, on GitHub's hosts alone: they
+    /// go with a workspace started from it.
+    public let pictureAddresses: [String]
     public let comments: [Comment]
     public var id: Int { number }
     public var open: Bool { state == "open" }
@@ -307,6 +340,10 @@ public struct Issue: Equatable, Sendable, Identifiable {
         assignees = Array((value["assignees"]?.strings ?? []).prefix(20).map { String($0.prefix(100)) })
         body = text("body", 65_536)
         pictures = min((value["pictures"]?.array ?? []).count, 100)
+        pictureAddresses = Array(
+            (value["pictures"]?.array ?? []).compactMap(\.string).filter(Self.pictureHost).reduce(into: [String]()) {
+                if !$0.contains($1) { $0.append($1) }
+            }.prefix(24))
         if let list = value["comments"]?.array {
             comments = list.prefix(40).enumerated().map { at, comment in
                 Comment(
@@ -319,6 +356,22 @@ public struct Issue: Equatable, Sendable, Identifiable {
             comments = []
             commentCount = max(0, min(value["comments"]?.int ?? 0, 1_000_000))
         }
+    }
+
+    /// Whether an address is one of GitHub's for pictures, as the window's
+    /// `picture_host`: nothing is fetched from anywhere else. Its host as a
+    /// reader of addresses finds it too, so that no two readings differ.
+    public static func pictureHost(_ address: String) -> Bool {
+        guard address.hasPrefix("https://"), address.utf8.count <= 4096,
+            address.unicodeScalars.allSatisfy({ $0.isASCII && $0.value > 0x20 && $0.value < 0x7F && $0 != "\\" })
+        else { return false }
+        let rest = address.dropFirst(8)
+        let host = String(rest.prefix { !"/?#".contains($0) })
+        guard !host.contains("@"), !host.contains(":"), URL(string: address)?.host() == host else { return false }
+        return [
+            "private-user-images.githubusercontent.com", "user-images.githubusercontent.com", "camo.githubusercontent.com",
+            "raw.githubusercontent.com", "objects.githubusercontent.com",
+        ].contains(host) || rest.hasPrefix("github.com/user-attachments/") || host == "github.com" && rest.contains("/assets/")
     }
 
     /// The words a workspace started from it begins with, as the window's:

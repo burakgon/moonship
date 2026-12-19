@@ -56,24 +56,32 @@ struct StartChipLabel: View {
 /// The picker of a new workspace: every profile of the computer with what
 /// its plan has left, and a Terminal alone; under them what the one chosen
 /// starts with; at its foot that profile's windows. What is chosen is kept
-/// at once; nothing goes to the computer until the workspace starts.
+/// at once; nothing goes to the computer until the workspace starts. A
+/// scheduled task's form (0.30) offers the profiles that start as a chat
+/// there, and no Terminal.
 struct StartPicker: View {
     let computer: Computer
-    @Environment(Fleet.self) private var fleet
+    /// The profile chosen, by its id; "" for a Terminal alone.
+    let agent: Binding<String>
+    /// The model and effort chosen for it; nil for the profile's own.
+    let model: Binding<ModelSelection?>
+    var chatsOnly = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
-    private var draft: StartDraft { fleet.startDraft }
-    /// Every profile but those hidden from pickers; the one chosen stays.
+    /// Every profile but those hidden from pickers, of an agent that can
+    /// be a chat there where only those go; the one chosen stays.
     private var profiles: [AgentProfile] {
-        let chosen = fleet.startAgent(on: computer, in: draft.source?.root)
-        return (computer.agentProfiles ?? []).filter { !$0.hidden || $0.id == chosen }
+        let chosen = agent.wrappedValue
+        return (computer.agentProfiles ?? []).filter {
+            (!$0.hidden && (!chatsOnly || computer.canChat($0.agent))) || $0.id == chosen
+        }
     }
     /// The account chosen; none for a Terminal alone.
     private var profile: AgentProfile? {
-        let chosen = fleet.startAgent(on: computer, in: draft.source?.root)
+        let chosen = agent.wrappedValue
         return computer.agentProfiles?.first { $0.id == chosen }
     }
     private var choices: ProfileChoices? {
@@ -86,12 +94,13 @@ struct StartPicker: View {
                 VStack(alignment: .leading, spacing: 0) {
                     SheetLabel(Text("Agent"))
                     ForEach(profiles) { row($0) }
-                    terminalRow
+                    if !chatsOnly { terminalRow }
                     if let profile, let choices {
                         ProfileStartsWith(
                             choices: choices,
                             chosen: Binding(
-                                get: { draft.model ?? AgentStarts.own(profile, models: true) }, set: { draft.model = $0 }))
+                                get: { model.wrappedValue ?? AgentStarts.own(profile, models: true) },
+                                set: { model.wrappedValue = $0 }))
                         foot(profile)
                     }
                 }
@@ -133,8 +142,8 @@ struct StartPicker: View {
         let arguments = profile.arguments.trimmingCharacters(in: .whitespacesAndNewlines)
         return Button {
             // Another profile starts at its own model; the same keeps what was chosen.
-            if !chosen { draft.model = nil }
-            draft.agent = profile.id
+            if !chosen { model.wrappedValue = nil }
+            agent.wrappedValue = profile.id
         } label: {
             HStack(spacing: 12) {
                 ProfileTile(profile: profile, size: 26 * min(scale, 1.5)).opacity(off ? 0.5 : 1)
@@ -176,8 +185,8 @@ struct StartPicker: View {
     private var terminalRow: some View {
         let chosen = profile == nil
         return Button {
-            draft.agent = ""
-            draft.model = nil
+            agent.wrappedValue = ""
+            model.wrappedValue = nil
         } label: {
             HStack(spacing: 12) {
                 AgentTile(agent: nil, size: 26 * min(scale, 1.5))

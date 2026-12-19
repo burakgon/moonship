@@ -147,7 +147,7 @@ struct ChatRowView: View {
     var body: some View {
         switch row {
         case .user(let item):
-            ChatBubble(item: item, terminal: terminal, feed: feed)
+            ChatBubble(item: item, terminal: terminal, feed: feed, repeatThis: repeats(item) ? { repeatAsTask(item) } : nil)
         case .turn(let item, let open, let pictures, let steps):
             if let ms = item["ms"]?.int, item["end"] != nil {
                 VStack(alignment: .leading, spacing: 4) {
@@ -290,6 +290,19 @@ struct ChatRowView: View {
     private func toggle(_ id: String) {
         if feed.opened.contains(id) { feed.opened.remove(id) } else { feed.opened.insert(id) }
     }
+
+    /// What a person said, offered as a scheduled task's words where its
+    /// computer keeps tasks and this agent goes on as a chat there, as the
+    /// window offers it.
+    private func repeats(_ item: ChatItem) -> Bool {
+        guard host.profile.mode == .moonship, let agent = feed.hello?.agent, host.canChat(agent) else { return false }
+        return !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func repeatAsTask(_ item: ChatItem) {
+        guard let agent = feed.hello?.agent else { return }
+        fleet.repeatAsTask(item.text, on: host, terminal: terminal.id, agent: agent)
+    }
 }
 
 /// What a person said: on the right, at most 84 % wide.
@@ -297,6 +310,9 @@ struct ChatBubble: View {
     let item: ChatItem
     let terminal: Terminal
     let feed: ChatFeed
+    /// "Repeat This…": a scheduled task with its words (0.30), where the
+    /// computer can add a task's message to this conversation.
+    var repeatThis: (() -> Void)? = nil
     @Environment(\.theme) private var theme
     @Environment(\.chatWidth) private var width
 
@@ -320,6 +336,10 @@ struct ChatBubble: View {
                         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
                         if feed.editable(item) {
                             Button("Edit from Here", systemImage: "pencil") { feed.rewinding = item }
+                        }
+                        if let repeatThis {
+                            Divider()
+                            Button("Repeat This…", systemImage: "clock.arrow.circlepath", action: repeatThis)
                         }
                     }
                     // At most 84 % of the feed's width.
