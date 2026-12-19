@@ -16,6 +16,8 @@ use super::{About, All, Control, Ink, Listed, Pick, ProjectsPage, Section, Told,
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, Waker, modifiers};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod work;
+
 const WIDE: f64 = 900.;
 const HIGH: f64 = 660.;
 const MARGIN: f64 = 24.;
@@ -64,6 +66,10 @@ pub enum Spot {
     Private(bool),
     PublishAs(bool),
     Act(Act),
+    /// A section of the project's page, from the jump row (0.31).
+    Jump(&'static str),
+    /// Whether the setup runs before the agent.
+    SetupOn,
 }
 
 /// What a button does.
@@ -100,6 +106,21 @@ pub enum Act {
     Details(String),
     /// gh's sign in, in a Terminal of the computer.
     SignIn,
+    /// The "…" at the end of a project's head.
+    More,
+    /// The branch new work starts from, given back to the default.
+    ResetStart,
+    /// The branch name's pattern, given back to all projects'.
+    ResetBranch,
+    /// An action of the project in the Edit Actions sheet; a new one.
+    EditAction(String),
+    AddAction,
+    /// What the project's files propose, kept all at once.
+    AddFound,
+    ImportEnv,
+    AddVariable,
+    /// What the allowed Git settings run, shown or folded.
+    WhatRuns,
 }
 
 impl Act {
@@ -130,6 +151,15 @@ impl Act {
             Act::EditAddress(_) => "edit-address".into(),
             Act::Details(_) => "details".into(),
             Act::SignIn => "sign-in".into(),
+            Act::More => "more".into(),
+            Act::ResetStart => "reset-start".into(),
+            Act::ResetBranch => "reset-branch".into(),
+            Act::EditAction(_) => "edit-action".into(),
+            Act::AddAction => "add-action".into(),
+            Act::AddFound => "add-found".into(),
+            Act::ImportEnv => "import-env".into(),
+            Act::AddVariable => "add-variable".into(),
+            Act::WhatRuns => "what-runs".into(),
         }
     }
 }
@@ -158,6 +188,14 @@ pub enum Outcome {
     Reveal(String),
     /// Signing in to GitHub with gh, in a Terminal of the computer in front.
     SignIn,
+    /// The menu of a project's "…", under it: what it holds is the page's
+    /// `more_menu`.
+    More(Rect),
+    /// The Edit Actions sheet of a project of the computer in front: its
+    /// root, its name, its own folder's row, and the action to show.
+    Actions(String, String, String, Option<String>),
+    /// Import .env…: a file to choose.
+    ImportEnv,
 }
 
 /// How a button looks.
@@ -197,6 +235,10 @@ enum Part {
     Meter(i64),
     Rule,
     Repo(String, bool, String),
+    /// A box to tick, with its words beside it (0.31).
+    Check(Spot, bool, String),
+    /// What a section is about, at the right of its caption (0.31).
+    Aside(String),
 }
 
 impl Part {
@@ -209,6 +251,7 @@ impl Part {
             Part::Cross(at) => Some(Spot::Unset(*at)),
             Part::Tick(id, _, true) => Some(Spot::Tick(id.clone())),
             Part::Repo(name, ..) => Some(Spot::Repo(name.clone())),
+            Part::Check(spot, ..) => Some(spot.clone()),
             _ => None,
         }
     }
@@ -235,6 +278,8 @@ pub struct Layout {
     foot: Vec<(Part, Rect)>,
     /// For a computer of before 0.29: its sentence, in the body.
     earlier: Option<Rect>,
+    /// Pixels to a point.
+    scale: f64,
 }
 
 impl Layout {
@@ -480,6 +525,7 @@ impl ProjectsPage {
             detail_full: 0,
             foot: Vec::new(),
             earlier: None,
+            scale,
         };
         let Some(section) = self.section() else { return layout };
         if section.earlier {
@@ -493,6 +539,10 @@ impl ProjectsPage {
         let rows_view = Rect { x: list.x + px(10.), y: list.y + px(10.), width: list.width - px(20.), height: (add.y - px(8.) - list.y - px(10.)).max(0) };
         let mut picks = vec![Pick::All];
         picks.extend(section.projects.iter().map(|p| Pick::Project(p.root.clone())));
+        // What can go, in its own row after the projects (0.31).
+        if !section.projects.is_empty() {
+            picks.push(Pick::Cleanup(None));
+        }
         let mut ry = rows_view.y - px(self.list_top);
         for pick in picks {
             layout.rows.push((pick, Rect { x: rows_view.x, y: ry, width: rows_view.width, height: px(ROW) }));
@@ -691,9 +741,27 @@ impl ProjectsPage {
             _ => String::new(),
         };
         let gh = matches!(about, Some(Ok(about)) if about.gh);
-        let publish = (known && remote.is_empty() && gh && listed.git && self.publishing.is_none()).then_some((Spot::Act(Act::Publish), "Publish to GitHub…", Look::Plain));
-        let line = if remote.is_empty() { shown.clone() } else { format!("{shown}  ·  {}", remote_shown(&remote)) };
-        self.head(form, Part::Tile(Some(listed.hue), listed.letters.clone()), &listed.name, &line, publish);
+        let _ = gh;
+        // The head as drawn: its default branch, how many workspaces, which
+        // computer; the folder and its remote under it; "…" at its end.
+        let default = match about {
+            Some(Ok(about)) if !about.default.is_empty() => format!("Default branch {} · ", about.default),
+            _ => String::new(),
+        };
+        let count = match listed.workspaces {
+            0 => String::new(),
+            1 => "1 workspace · ".to_owned(),
+            n => format!("{n} workspaces · "),
+        };
+        let line = format!("{default}{count}on {}", section.title);
+        self.head(form, Part::Tile(Some(listed.hue), listed.letters.clone()), &listed.name, &line, Some((Spot::Act(Act::More), "⋯", Look::Plain)));
+        let place = if remote.is_empty() { shown.clone() } else { format!("{shown}  ·  {}", remote_shown(&remote)) };
+        let r = Rect { x: form.x, y: form.y - form.px(8.), width: form.w, height: form.px(16.) };
+        form.push(Part::Words(fit_path(&place, Style::Note, form.w, form.scale), Ink::Tertiary, Style::Note), r);
+        form.y += form.px(14.);
+        if known && !listed.missing {
+            self.jump_row(form, section, root);
+        }
         match about {
             None => {
                 form.words("Reading the project…", Ink::Tertiary, Style::Message, 1);
@@ -747,87 +815,9 @@ impl ProjectsPage {
         }
         let r = form.row("Mark", 96., CONTROL, self.says(&super::key_of(Control::Mark), "The letters on its tile: up to two, or an emoji.".into()));
         self.field(form, Control::Mark, &listed.letters, r);
-        // Its workspaces: first what new work starts with and where it
-        // goes, as a start asks them first, where its computer keeps them.
-        form.caption("New workspaces");
-        // What new work starts with and where it goes (0.31): this
-        // project's own, marked so with Reset, or all projects'.
-        if section.starts.is_some() {
-            self.default_rows(form, Some((root, &listed.name)), listed.git);
-        }
-        let line = if told.workspaces.is_empty() {
-            format!("Follows All Projects: {}.", all.workspaces_place())
-        } else {
-            format!("This project’s own. Empty follows All Projects: {}.", all.workspaces_place())
-        };
-        let r = form.row("Folder", FIELD, CONTROL, self.says(&super::key_of(Control::Workspaces), line));
-        self.field(form, Control::Workspaces, all.workspaces_place(), r);
-        let pattern = self.fields.get(&Control::Branch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
-        let follows = if told.branch.is_none() { "Follows All Projects. " } else { "" };
-        let r = form.row("Branch name", FIELD, CONTROL, self.says(&super::key_of(Control::Branch), format!("{follows}{}", branch_line(&pattern, if about.user.is_empty() { &all.user } else { &about.user }))));
-        self.field(form, Control::Branch, all.branch_pattern(), r);
-        let default = if about.default.is_empty() { "its default branch".to_owned() } else { about.default.clone() };
-        let start = if told.start.is_empty() { format!("{default} (its default)") } else { told.start.clone() };
-        let r = form.row("Starts from", 240., CONTROL, self.says("start", "The branch new work begins from, as it is on its remote where it has one.".into()));
-        form.push(Part::Select(Spot::Start, start), r);
-        if let Some(state) = self.state_of("start") {
-            form.push(state, Rect { x: r.x + r.width + form.px(10.), y: r.y, width: card::saved_wide(form.scale), height: r.height });
-        }
-        // What comes along.
-        form.caption("Copied into new workspaces");
-        self.along_parts(form, &told, &about);
-        // Its variables.
-        form.caption("Variables");
-        self.env_parts(form);
-        // What its repository's own Git settings run, where a person
-        // allowed it: each setting whole, and the way to stop.
-        if let Some(allowed) = section.programs.get(root).filter(|allowed| !allowed.is_empty()) {
-            form.caption("Git hooks");
-            form.words("Allowed for this repository: Moonship runs what its own Git settings and hooks name, as Git does.", Ink::Secondary, Style::Message, 3);
-            for (key, value) in allowed {
-                let shown = format!("{} = {}", crate::review::ship::shown(key), crate::review::ship::shown(value));
-                form.words(&shown, Ink::Label, Style::Code, 64);
-            }
-            let y = form.y;
-            let stop = form.button(Spot::Act(Act::StopAllowing), "Ask Again Before Running Them", Look::Plain, form.x, y);
-            if self.on_way.contains("stop-allowing") {
-                form.push(Part::Spinner, Rect { x: stop.x + stop.width + form.px(8.), width: form.px(16.), ..stop });
-            }
-            form.y += form.px(CONTROL + 8.);
-            if let Some((key, why)) = &self.refused
-                && key == "stop-allowing"
-            {
-                form.words(why, Ink::Blocked, Style::Message, 3);
-            }
-        }
-        // Cleanup.
-        form.caption("Cleanup");
-        self.rule_rows(form, &all, Some(&told));
-        let (x, _) = form.column();
-        let y = form.y;
-        form.button(Spot::Act(Act::CleanUp), "Clean Up Workspaces…", Look::Plain, x, y);
-        form.y += form.px(CONTROL + 8.);
-        // Remove from Moonship.
-        form.caption("Remove");
-        form.words("Remove from Moonship forgets this project, its rows in the list and its settings here. Nothing on disk is deleted: its folder and its workspaces stay where they are.", Ink::Secondary, Style::Message, 3);
-        let y = form.y;
-        if self.removing {
-            form.words(&format!("Remove {} from Moonship?", listed.name), Ink::Label, Style::Quiet, 1);
-            let y = form.y;
-            let cancel = form.button(Spot::Act(Act::Cancel), "Cancel", Look::Plain, form.x, y);
-            let remove = form.button(Spot::Act(Act::RemoveNow), "Remove", Look::Danger, cancel.x + cancel.width + form.px(8.), y);
-            if self.on_way.contains("remove") {
-                form.push(Part::Spinner, Rect { x: remove.x + remove.width + form.px(8.), width: form.px(16.), ..remove });
-            }
-        } else {
-            form.button(Spot::Act(Act::Remove), "Remove from Moonship…", Look::Plain, form.x, y);
-        }
-        form.y += form.px(CONTROL + 8.);
-        if let Some((key, why)) = &self.refused
-            && key == "remove"
-        {
-            form.words(why, Ink::Blocked, Style::Message, 3);
-        }
+        // The sections of 0.31's page, in the jump row's order: New work,
+        // Setup, Variables, Actions, Git hooks, Cleanup, then Remove.
+        self.work_parts(form, section, root, &listed, &told, &all, &about);
     }
 
     /// A project whose folder is not there: where it was found, or a field
@@ -877,7 +867,6 @@ impl ProjectsPage {
 
     /// The folders a new workspace can bring along, and how.
     fn along_parts(&self, form: &mut Form, told: &Told, about: &About) {
-        form.words("Folders Git ignores, as node_modules, are not in a new workspace. Bring along what it needs to start, so that nothing is installed or built again.", Ink::Secondary, Style::Message, 3);
         let mut rows: Vec<(String, Option<(u64, bool)>)> = about.candidates.iter().map(|(path, bytes, more)| (path.clone(), Some((*bytes, *more)))).collect();
         for (path, _) in &told.shared {
             if !rows.iter().any(|(known, _)| known == path) {
@@ -917,19 +906,29 @@ impl ProjectsPage {
             }
         }
         form.y += form.px(4.);
-        let copy = if about.cheap {
-            "Copy gives each workspace a folder of its own at almost no cost in room: the copy shares the disk’s blocks until one of the two changes.".to_owned()
-        } else if copied > 0 {
-            format!("Copy gives each workspace a folder of its own. This disk cannot share blocks, so each copy takes its full size: {} for each new workspace now.", size(copied, false))
-        } else {
-            "Copy gives each workspace a folder of its own. This disk cannot share blocks, so each copy takes its full size.".to_owned()
-        };
-        form.words(&copy, Ink::Secondary, Style::Note, 3);
+        // What Off, Copy and Link do is in their tooltips (0.31); what
+        // costs room on this disk is said here.
+        if !about.cheap && copied > 0 {
+            form.words(&format!("This disk cannot share blocks, so each copy takes its full size: {} for each new workspace now.", size(copied, false)), Ink::Secondary, Style::Note, 2);
+        }
         if !about.cheap && copied > crate::projects::bring::PLAIN_MOST {
             form.words(&format!("Copied byte by byte, {} takes longer than a new workspace waits: Moonship begins none until these are a Link or left out.", size(copied, false)), Ink::Blocked, Style::Note, 3);
         }
-        form.words("Link puts a link to this project’s folder in the workspace: nothing is copied, but every workspace then changes that one folder, and a build in one is seen in all of them.", Ink::Secondary, Style::Note, 3);
-        form.words("Files that .worktreeinclude names are copied as well, as before.", Ink::Tertiary, Style::Note, 1);
+        form.words("Files that .worktreeinclude names are copied as well.", Ink::Tertiary, Style::Note, 1);
+    }
+
+    /// What a control does, for its tooltip: Off, Copy and Link of a
+    /// folder; the "…" of a project's head.
+    fn tip(&self, spot: &Spot) -> Option<String> {
+        let cheap = self.root().and_then(|root| self.section()?.about.get(root)?.as_ref().ok()).is_some_and(|about| about.cheap);
+        Some(match spot {
+            Spot::Share(_, "off") => "Off: a new workspace is without it, and builds or installs it again.".into(),
+            Spot::Share(_, "copy") if cheap => "Copy: each workspace gets a folder of its own at almost no cost in room; the copy shares the disk’s blocks until one of the two changes.".into(),
+            Spot::Share(_, "copy") => "Copy: each workspace gets a folder of its own. This disk cannot share blocks, so each copy takes its full size.".into(),
+            Spot::Share(_, "link") => "Link: a link to this project’s folder. Nothing is copied, but every workspace changes that one folder, and a build in one is seen in all.".into(),
+            Spot::Act(Act::More) => format!("More for {}", self.root().and_then(|root| self.section()?.listed(root)).map_or("this project", |listed| listed.name.as_str())),
+            _ => return None,
+        })
     }
 
     /// A row of choices on one ground, each as wide as its share.
@@ -990,7 +989,13 @@ impl ProjectsPage {
             form.words("Keeping what was pasted…", Ink::Tertiary, Style::Note, 1);
         }
         form.y += form.px(4.);
-        form.words("Every Terminal, agent, action and setup in this project’s workspaces is given these. Where a profile sets the same name, the profile’s value wins. Paste NAME=value lines or a whole .env file into a name.", Ink::Secondary, Style::Note, 3);
+        let y = form.y;
+        let add = form.button(Spot::Act(Act::AddVariable), "+ Add variable", Look::Plain, form.x, y);
+        if self.section().is_some_and(|section| section.here && !section.connection.remote()) || cfg!(test) {
+            form.button(Spot::Act(Act::ImportEnv), "Import .env…", Look::Plain, add.x + add.width + form.px(8.), y);
+        }
+        form.y += form.px(CONTROL + 8.);
+        form.words("Where a profile sets the same name, the profile’s value wins. A value that looks like a key is shown as dots until its eye. Paste NAME=value lines into a name to add them all.", Ink::Secondary, Style::Note, 3);
     }
 
     fn add_parts(&self, section: &Section, form: &mut Form) {
@@ -1466,7 +1471,10 @@ impl ProjectsPage {
             Spot::Ignore(kind) => self.adding.ignore = kind,
             Spot::Private(private) => self.adding.private = private,
             Spot::PublishAs(private) => self.publishing = Some(private),
+            Spot::Act(Act::More) => return Outcome::More(layout.rect(&Spot::Act(Act::More)).unwrap_or_default()),
             Spot::Act(act) => return self.act(act, waker),
+            Spot::Jump(name) => self.jump(name, layout),
+            Spot::SetupOn => self.setup_on(waker),
         }
         Outcome::Stay
     }
@@ -1575,6 +1583,29 @@ impl ProjectsPage {
                 }
             }
             Act::SignIn => return Outcome::SignIn,
+            Act::More => return Outcome::More(Rect::default()),
+            Act::ResetStart => {
+                if let Some(root) = root {
+                    self.change(Some(root), "start", vec![String::new()], "start".into(), waker);
+                }
+            }
+            Act::ResetBranch => {
+                if let Some(root) = root {
+                    self.fields.insert(Control::Branch, TextField::new(String::new(), false));
+                    self.filled.insert(Control::Branch, String::new());
+                    self.change(Some(root), "branch", vec!["--follow".into()], super::key_of(Control::Branch), waker);
+                }
+            }
+            Act::EditAction(id) => return self.actions_outcome(Some(id)),
+            Act::AddAction => return self.actions_outcome(None),
+            Act::AddFound => self.add_found(waker),
+            Act::ImportEnv => return Outcome::ImportEnv,
+            Act::AddVariable => {
+                if let Some(last) = self.env.len().checked_sub(1) {
+                    self.focus = Some(Spot::Field(Control::EnvName(super::field_at(last))));
+                }
+            }
+            Act::WhatRuns => self.what_runs = !self.what_runs,
         }
         Outcome::Stay
     }
@@ -1762,6 +1793,10 @@ impl ProjectsPage {
                             Some(spot) if spot.pressable() => Pointer::Link,
                             _ => Pointer::Arrow,
                         });
+                        if spot != self.hover {
+                            let tip = spot.as_ref().and_then(|spot| self.tip(spot));
+                            view.tool_tip(tip.as_deref());
+                        }
                         self.hover = spot;
                     }
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) && self.inside.is_some() => return Outcome::Stay,
@@ -1853,7 +1888,7 @@ impl ProjectsPage {
         p.marks.push(Mark::Clip(Some(Rect { x: view.x, y: view.y - edge, width: view.width, height: view.height + 2 * edge })));
         for (pick, r) in &layout.rows {
             let spot = Spot::Row(pick.clone());
-            let chosen = *pick == self.chosen || matches!((&self.chosen, pick), (Pick::Cleanup(Some(root)), Pick::Project(other)) if root == other) || matches!((&self.chosen, pick), (Pick::Cleanup(None), Pick::All));
+            let chosen = *pick == self.chosen || matches!((&self.chosen, pick), (Pick::Cleanup(Some(root)), Pick::Project(other)) if root == other);
             if chosen || lit(&spot) {
                 p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
@@ -1865,8 +1900,31 @@ impl ProjectsPage {
                     let Some(listed) = section.listed(root) else { continue };
                     draw_tile(&mut p, tile, Some(listed.hue), &listed.letters, theme);
                     p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &visible(&listed.name), Style::Quiet, Align::Start, c.label);
-                    let (line, ink) = if listed.missing { ("Its folder is missing".to_owned(), theme.status_label("blocked")) } else { (fit_path(&section.shown(root), Style::Message, text.width, scale), c.tertiary) };
+                    let (line, ink) = if listed.missing {
+                        ("Its folder is missing".to_owned(), theme.status_label("blocked"))
+                    } else if listed.workspaces > 1 {
+                        (format!("{} workspaces · {}", listed.workspaces, fit_path(&section.shown(root), Style::Message, text.width - p.px(90.), scale)), c.tertiary)
+                    } else {
+                        (fit_path(&section.shown(root), Style::Message, text.width, scale), c.tertiary)
+                    };
                     p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, ink);
+                }
+                Pick::Cleanup(_) => {
+                    draw_tile(&mut p, tile, None, "", theme);
+                    p.sized(tile, Icon::Trash, 14., c.secondary);
+                    let (count, bytes, more) = work::cleanup_of(section, None);
+                    let count_w = if count > 0 { wide(Style::Quiet, &count.to_string(), scale) + p.px(4.) } else { 0 };
+                    p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), width: text.width - count_w, ..text }, "Clean up workspaces", Style::Quiet, Align::Start, c.label);
+                    if count > 0 {
+                        p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &count.to_string(), Style::Quiet, Align::End, c.secondary);
+                    }
+                    let line = match &section.cleanup {
+                        None => "Looking for what can go…".to_owned(),
+                        Some(Err(_)) => "What can go could not be read".to_owned(),
+                        Some(Ok(_)) if count == 0 => "Nothing can go now".to_owned(),
+                        Some(Ok(_)) => format!("{count} can go · {}", super::size(bytes, more)),
+                    };
+                    p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, c.tertiary);
                 }
                 _ => {
                     draw_tile(&mut p, tile, None, "", theme);
@@ -1920,6 +1978,14 @@ impl ProjectsPage {
             // Settings writes its groups', a column's label in the
             // secondary ink.
             Part::Caption(words) => p.text(r, words, Style::Headline, Align::Start, c.label),
+            Part::Aside(words) => p.text(r, &visible(words), Style::Note, Align::End, c.secondary),
+            Part::Check(spot, on, words) => {
+                let side = p.px(scale::CHECK);
+                let square = Rect { x: r.x, y: r.y + (r.height - side) / 2, width: side, height: side };
+                the::check(p, square, *on, State { hover: lit(spot), pressed: false, off: false, focus: focused(spot) }, theme);
+                let x = square.x + side + p.px(8.);
+                p.text(Rect { x, width: (r.x + r.width - x).max(0), ..r }, words, Style::Quiet, Align::Start, c.label);
+            }
             Part::Column(words) => p.text(r, words, Style::Caption, Align::Start, c.secondary),
             Part::Label(words) => p.text(r, words, Style::Quiet, Align::Start, c.secondary),
             Part::Rule => p.fill(r, 0., theme.edge()),
@@ -2098,6 +2164,10 @@ impl ProjectsPage {
                     let missing = if listed.missing { " missing" } else { "" };
                     let _ = writeln!(out, "projects-row {} {r}{chosen}{missing} | {} | {} | {}", seam_name(root), listed.name, listed.letters, crate::projects::settings::COLORS.get(listed.hue).copied().unwrap_or_default());
                 }
+                Pick::Cleanup(_) => {
+                    let (count, bytes, more) = work::cleanup_of(section, None);
+                    let _ = writeln!(out, "projects-row cleanup {r}{chosen} | Clean up workspaces | {count} | {}", super::size(bytes, more));
+                }
                 _ => {
                     let _ = writeln!(out, "projects-row all {r}{chosen} | All Projects");
                 }
@@ -2121,6 +2191,13 @@ impl ProjectsPage {
                 }
                 Part::Caption(words) => {
                     let _ = writeln!(out, "projects-caption {r}{hidden} | {words}");
+                }
+                Part::Aside(words) => {
+                    let _ = writeln!(out, "projects-aside {r}{hidden} | {words}");
+                }
+                Part::Check(spot, on, words) => {
+                    let what = if *spot == Spot::SetupOn { "setup-runs" } else { "check" };
+                    let _ = writeln!(out, "projects-check {what} {r} {}{}{hidden} | {words}", if *on { "on" } else { "off" }, focused(spot));
                 }
                 Part::Label(words) => {
                     let _ = writeln!(out, "projects-label {r}{hidden} | {words}");
@@ -2148,6 +2225,7 @@ impl ProjectsPage {
                         Spot::Ignore(kind) => format!("ignore-{kind}"),
                         Spot::Private(private) => format!("visibility-{}", if *private { "private" } else { "public" }),
                         Spot::PublishAs(private) => format!("publish-{}", if *private { "private" } else { "public" }),
+                        Spot::Jump(name) => format!("jump-{name}"),
                         _ => continue,
                     };
                     let _ = writeln!(out, "projects-choice {what} {r}{}{}{hidden} | {words}", if *chosen { " chosen" } else { "" }, focused(spot));

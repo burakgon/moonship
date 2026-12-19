@@ -141,6 +141,8 @@ pub(super) enum Offer {
     ProjectStart(usize, String, String),
     /// A link in a Terminal, opened as a ⌘-click opens it.
     Link(u32, String),
+    /// A choice of the "…" of a project's page, by its word (0.31).
+    ProjectMore(&'static str),
 }
 
 /// What a chat's menu does.
@@ -940,6 +942,7 @@ impl Viewer {
             Offer::CleanUp(workspace) => self.clean_up_project_of(view, &workspace),
             Offer::AddProjectOn(computer) => self.open_projects(view, crate::app::projects_page::Pick::Add, Some(computer)),
             Offer::ProjectStart(section, root, branch) => self.project_start(view, section, root, branch),
+            Offer::ProjectMore(word) => self.project_more(view, word),
             Offer::Card(change) => self.change_card(view, change),
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),

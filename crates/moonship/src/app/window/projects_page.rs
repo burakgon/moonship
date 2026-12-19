@@ -129,6 +129,15 @@ impl Viewer {
             },
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
             Event::Drop { .. } => return true,
+            // Import .env…'s file, chosen.
+            Event::Files(paths) if page.importing => {
+                page.importing = false;
+                if let Some(path) = paths.first() {
+                    page.import_env_file(path.clone(), &view.waker());
+                }
+                view.request_frame();
+                return true;
+            }
             _ => return false,
         }
         match page.input(view, event, self.size, self.glyphs.scale) {
@@ -170,6 +179,27 @@ impl Viewer {
             }
             Outcome::Reveal(folder) => self.reveal(&folder),
             Outcome::SignIn => self.github_sign_in(view),
+            Outcome::More(under) => {
+                let mut menu = Menu::new();
+                for (title, word) in page.more_menu() {
+                    menu.choose(title, false, Offer::ProjectMore(word));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::Actions(root, project, workspace, id) => self.edit_actions_of(view, root, project, workspace, id),
+            Outcome::ImportEnv => {
+                if let Some(page) = &mut self.projects_page {
+                    page.importing = true;
+                }
+                if self.control {
+                    // The seam gives the file as the panel would: `agents-program PATH`.
+                } else if let Err(reason) = view.choose_files("Choose a .env file to import", "Import") {
+                    if let Some(page) = &mut self.projects_page {
+                        page.importing = false;
+                    }
+                    self.opening_failed(view, &format!("Cannot ask for a file: {reason}"));
+                }
+            }
             Outcome::OpenFolder => {
                 let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
                 self.close_projects_page(view);
@@ -268,7 +298,8 @@ fn listed(bar: &Bar) -> Vec<Listed> {
             let last = bar.projects.last_start.as_ref().filter(|last| last.carries);
             let always = last.and_then(|last| last.always(&ws.root)).map(str::to_owned);
             let goes = last.and_then(|last| last.always_in_folder(&ws.root));
-            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes }
+            let workspaces = bar.projects.workspaces.iter().filter(|other| other.root == ws.root).count();
+            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git, always, goes, workspaces }
         })
         .collect()
 }

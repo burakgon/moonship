@@ -52,3 +52,34 @@ impl Viewer {
         self.start_terminal(view, Request::Open { argv, cwd: start, env }, None);
     }
 }
+
+impl Viewer {
+    /// A choice of the "…" of a project's page.
+    pub(super) fn project_more(&mut self, view: View, word: &'static str) {
+        let (size, scale) = (self.size, self.glyphs.scale);
+        let Some(page) = &mut self.projects_page else { return };
+        let outcome = page.more_chosen(word, &view.waker(), size, scale);
+        if let crate::app::projects_page::Outcome::Reveal(folder) = outcome {
+            self.reveal(&folder);
+        }
+        view.request_frame();
+    }
+
+    /// Edit… and Add action on a project's page: the Edit Actions sheet of
+    /// that project, over Settings, which goes.
+    pub(super) fn edit_actions_of(&mut self, view: View, root: String, project: String, workspace: String, id: Option<String>) {
+        self.close_projects_page(view);
+        self.close_settings(view, false);
+        if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
+            page.choose(id);
+            return self.page_asks(view, crate::app::actions::page::Outcome::Stay);
+        }
+        self.agents_card = None;
+        self.usage_popover = None;
+        self.finding = None;
+        self.desk.page = Some(crate::app::actions::page::Page::new(root, project, workspace, id));
+        self.pressed = None;
+        self.forget_pointer(view);
+        self.page_asks(view, crate::app::actions::page::Outcome::Ask(vec![vec![]]));
+    }
+}
