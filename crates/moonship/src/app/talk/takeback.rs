@@ -135,7 +135,9 @@ pub fn press(talk: &mut Talk, item: &str, id: &str) {
 
 /// A command typed in the field that the window does: `/btw` and `/side`
 /// with a question, `/fork`. Whether it was one; it is then not sent, and
-/// the field is empty.
+/// the field is empty. Where the write part's `/` list is joined, its
+/// `window/slash.rs` arm calls `side_question` and `fork_conversation`
+/// instead, and this goes.
 pub fn slash(talk: &mut Talk) -> bool {
     let text = talk.composer.text().trim().to_owned();
     let (name, rest) = text.split_once(char::is_whitespace).unwrap_or((text.as_str(), ""));
@@ -167,7 +169,9 @@ pub fn changes(talk: &mut Talk, turn: &str) -> bool {
 }
 
 /// Words put in the field from outside: what stood there stays after them,
-/// a blank line between, and is never lost.
+/// a blank line between, and is never lost. Where the write part is joined,
+/// its `Talk::fill` with `Fill { text, kept: files, replace: true, .. }`
+/// takes this one's place, and the message's files come along as kept.
 pub fn fill(talk: &mut Talk, text: &str) {
     let since = talk.composer.text().trim().to_owned();
     let both = if since.is_empty() || since == text.trim() { text.to_owned() } else { format!("{text}\n\n{since}") };
@@ -177,7 +181,8 @@ pub fn fill(talk: &mut Talk, text: &str) {
 }
 
 /// A quote of words from elsewhere, in the field: each line marked, as a
-/// message quotes.
+/// message quotes. Where the write part is joined, its `Fill::quote` (a
+/// chip) takes this one's place.
 pub fn quote(talk: &mut Talk, from: &str, text: &str) {
     let quoted = quoted(from, text);
     let since = talk.composer.text().trim_end().to_owned();
