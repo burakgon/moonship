@@ -11834,10 +11834,10 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
-    // Under Settings, with it: what the App itself is set up by, and what
-    // it sets up.
+    // Under Settings, with it: what the App itself is set up by, its
+    // keys, and what it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Settings…\t") && app_menu[at - 1].starts_with("item Keyboard Shortcuts…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 

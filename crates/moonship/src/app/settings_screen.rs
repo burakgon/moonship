@@ -127,7 +127,7 @@ enum Row {
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Shortcuts, Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Shortcuts]),
     ("Agents", &[Row::Profiles, Row::Skill]),
 ];
 
@@ -787,11 +787,11 @@ impl SettingsScreen {
             Part::Command,
             Part::Folder,
             Part::Option,
-            Part::Shortcuts,
             Part::Sounds,
             Part::Awake,
             Part::Updates,
             Part::OpenAs,
+            Part::Shortcuts,
             Part::Profiles,
             Part::Agents,
             Part::File,
@@ -1420,7 +1420,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..17 {
+        for _ in 0..18 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1430,8 +1430,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..16], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[16], Part::Look(Look::Dark));
+        assert_eq!(seen[12..17], [Part::OpenAs, Part::Shortcuts, Part::Profiles, Part::Agents, Part::File]);
+        assert_eq!(seen[17], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

@@ -121,11 +121,7 @@ impl Chord {
     pub fn pressed_as(&self) -> Chord {
         #[cfg(target_os = "linux")]
         {
-            let gtk_names = self.named().is_some() && !matches!(self.key.as_str(), " " | "\u{7f}" | "\u{f728}" | "\u{1b}")
-                || function(&self.key) == Some(11)
-                || self.key.len() == 1 && self.key.as_bytes()[0].is_ascii_alphanumeric()
-                || [",", "/", "+", "=", "-", "[", "]"].contains(&self.key.as_str());
-            if gtk_names {
+            if self.gtk_names() {
                 return desktop::window::linux_keys(&self.menu_key(), self.held).map_or(Chord { key: String::new(), held: 0 }, |(key, held)| Chord::of_menu(&key, held));
             }
             if self.held & COMMAND != 0 {
@@ -133,6 +129,15 @@ impl Chord {
             }
         }
         self.clone()
+    }
+
+    /// Whether Linux's menus can name the key, and so match it themselves.
+    #[cfg(target_os = "linux")]
+    fn gtk_names(&self) -> bool {
+        self.named().is_some() && !matches!(self.key.as_str(), " " | "\u{7f}" | "\u{f728}" | "\u{1b}")
+            || function(&self.key) == Some(11)
+            || self.key.len() == 1 && self.key.as_bytes()[0].is_ascii_alphanumeric()
+            || [",", "/", "+", "=", "-", "[", "]"].contains(&self.key.as_str())
     }
 
     /// Whether the two are pressed the same on this computer.
@@ -143,13 +148,16 @@ impl Chord {
         }
     }
 
-    /// Whether a key pressed is this one, as the keyboard types it.
+    /// Whether a key pressed is this one, as the keyboard types it. Linux's
+    /// menus match the keys they name themselves, and leave a field the
+    /// keys that edit text: those here only as a Mac's menus name them.
     fn is(&self, key: &Key) -> bool {
-        let this = self.pressed_as();
-        if this.key.is_empty() {
-            return false;
+        #[cfg(target_os = "linux")]
+        if !self.gtk_names() {
+            let this = self.pressed_as();
+            return !this.key.is_empty() && this.is_as_pressed(key);
         }
-        this.is_as_pressed(key)
+        self.is_as_pressed(key)
     }
 
     fn is_as_pressed(&self, key: &Key) -> bool {
@@ -1130,7 +1138,8 @@ mod tests {
         let map = Keymap::of(&["super+e=new_split:down".into()], &["super+e=new_split:right".into(), "super+r=new_split:right".into(), "super+x=write_scrollback_file".into()]);
         assert_eq!(map.command(&Chord { key: "e".into(), held: COMMAND }), Some(Command::NewPaneBelow));
         assert_eq!(map.keys(Command::NewPaneRight)[0], Chord { key: "r".into(), held: COMMAND });
-        assert_eq!(map.command(&Chord { key: "x".into(), held: COMMAND }), None);
+        let x = Chord { key: "x".into(), held: COMMAND };
+        assert_eq!(map.command(&x), Keymap::default().command(&x));
     }
 
     #[test]
