@@ -163,8 +163,8 @@ fn the_fields_of_a_computer_keep_their_captions_while_they_are_typed_in_when_add
     app.click("computers-add");
     see(&mut app, "\ncomputers-caption address ");
     let scene = app.scene();
-    assert_eq!(says(&scene, "computers-caption address ").as_deref(), Some("SSH ADDRESS"));
-    assert_eq!(says(&scene, "computers-caption name ").as_deref(), Some("NAME IN THE LIST"));
+    assert_eq!(says(&scene, "computers-caption address ").as_deref(), Some("SSH address"));
+    assert_eq!(says(&scene, "computers-caption name ").as_deref(), Some("Name in the list"));
     assert_eq!(says(&scene, "computers-example address ").as_deref(), Some("dev@studio.local, or a name from ~/.ssh/config"));
     assert_eq!(says(&scene, "computers-hint plain ").as_deref(), Some("Moonship signs in with your own SSH; your keys stay where they are. If Moonship is not on that computer yet, it asks before it installs it there."));
     // Typed in, each caption stays over its field; the example goes.
@@ -191,8 +191,8 @@ fn the_fields_of_a_computer_keep_their_captions_while_they_are_typed_in_when_add
     app.choose("Edit…");
     see(&mut app, " edit\n");
     let scene = app.scene();
-    assert_eq!(says(&scene, "computers-caption address ").as_deref(), Some("SSH ADDRESS"));
-    assert_eq!(says(&scene, "computers-caption name ").as_deref(), Some("NAME IN THE LIST"));
+    assert_eq!(says(&scene, "computers-caption address ").as_deref(), Some("SSH address"));
+    assert_eq!(says(&scene, "computers-caption name ").as_deref(), Some("Name in the list"));
     assert!(scene.contains(" fixed text build"), "{scene}");
     assert_eq!(says(&scene, "computers-hint plain ").as_deref(), Some("Moonship signs in with your own SSH; your keys stay where they are."));
 }
@@ -200,7 +200,7 @@ fn the_fields_of_a_computer_keep_their_captions_while_they_are_typed_in_when_add
 #[cfg(debug_assertions)]
 #[test]
 fn a_phones_card_says_over_which_network_the_phone_reaches_this_computer_and_what_that_takes() {
-    let here = if cfg!(target_os = "linux") { "THIS COMPUTER" } else { "THIS MAC" };
+    let here = if cfg!(target_os = "linux") { "this computer" } else { "this Mac" };
     let near = if cfg!(target_os = "linux") { "this computer" } else { "this Mac" };
     for sample in ["example", "one"] {
         let host = Client::new();
@@ -210,7 +210,7 @@ fn a_phones_card_says_over_which_network_the_phone_reaches_this_computer_and_wha
         app.click("computers-phone");
         see(&mut app, "\ncomputers-code ");
         let scene = app.scene();
-        assert_eq!(says(&scene, "computers-way-caption network ").as_deref(), Some(format!("THE PHONE REACHES {here} OVER").as_str()));
+        assert_eq!(says(&scene, "computers-way-caption network ").as_deref(), Some(format!("The phone reaches {here} over").as_str()));
         assert_eq!(says(&scene, "computers-way-line network ").as_deref(), Some(format!("Works while the phone is on the same network as {near}.").as_str()));
         let (caption, line) = (rect_of(&scene, "computers-way-caption network "), rect_of(&scene, "computers-way-line network "));
         if sample == "one" {

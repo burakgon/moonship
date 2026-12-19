@@ -527,7 +527,8 @@ impl NewWorkspace {
         // The conversations to go on with: the first one and the one under
         // the pointer can be resumed.
         if let Some(recent) = &form.recent {
-            let heading = format!("Recent in {}", self.label(Part::Project)).to_uppercase();
+            // Nothing is in capitals but a key cap.
+            let heading = format!("Recent in {}", self.label(Part::Project));
             p.text(Rect { width: recent.all.x - recent.heading.x, ..recent.heading }, &heading, Style::Caption, Align::Start, c.tertiary);
             let ink = if self.hover == Some(Part::All) { c.label } else { c.secondary };
             p.text(recent.all, &all(), Style::Message, Align::End, ink);

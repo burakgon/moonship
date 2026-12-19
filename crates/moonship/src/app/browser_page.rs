@@ -364,9 +364,11 @@ impl BrowserPage {
             }
             *y += px(after);
         };
+        // A part's title, as Settings writes its groups' ("Theme",
+        // "Text"): nothing is in capitals but a key cap.
         let caption = |layout: &mut Layout, y: &mut i32, text: &str| {
-            layout.words.push((Rect { x, y: *y, width: detail.width, height: px(16.) }, text.to_uppercase(), 3));
-            *y += px(24.);
+            layout.words.push((Rect { x, y: *y, width: detail.width, height: px(20.) }, text.to_owned(), 3));
+            *y += px(28.);
         };
         let label = |layout: &mut Layout, y: i32, text: &str| layout.words.push((Rect { x, y, width: control_x - x - px(8.), height: px(CONTROL) }, text.into(), 0));
         let button = |text: &str| wide(Style::Tab, text, scale) + px(24.);
@@ -1040,7 +1042,7 @@ impl BrowserPage {
             let (style, ink) = match tone {
                 1 => (Style::Message, c.tertiary),
                 2 => (Style::Message, theme.status_label("error")),
-                3 => (Style::Caption, c.tertiary),
+                3 => (Style::Headline, c.label),
                 _ => (Style::Entry, c.label),
             };
             let of_detail = r.x >= layout.detail.x;

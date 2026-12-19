@@ -2184,10 +2184,12 @@ impl AgentPicker {
         let rule = p.px(0.5).max(1);
         let heading = |p: &mut Paint<'_, '_>, column: Rect, words: &str| {
             let r = Rect { x: column.x + p.px(PAD + 10.), y: column.y + p.px(PAD), width: column.width - p.px(2. * (PAD + 10.)), height: p.px(HEADING) };
-            p.text(r, words, Style::Caption, Align::Start, c.tertiary);
+            // A column's label as it is written, in the secondary ink:
+            // nothing is in capitals but a key cap.
+            p.text(r, words, Style::Caption, Align::Start, c.secondary);
         };
         if self.columns() && !self.opens() {
-            heading(p, layout.agent, "AGENT");
+            heading(p, layout.agent, "Agent");
         }
         for &(row, r) in &layout.rows {
             // On "New profile…" the keys are there alone: the row chosen
@@ -2252,9 +2254,9 @@ impl AgentPicker {
         p.fill(Rect { x: effort.x, y: effort.y, width: rule, height: effort.height }, 0., c.rule);
         p.fill(Rect { x: line.x, y: line.y, width: line.width, height: rule }, 0., c.rule);
         if self.account(self.at).is_some() {
-            heading(p, model, "MODEL");
+            heading(p, model, "Model");
             if !layout.efforts.is_empty() || !layout.models.is_empty() {
-                heading(p, effort, "EFFORT");
+                heading(p, effort, "Effort");
             }
         }
         for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
@@ -2313,17 +2315,19 @@ impl AgentPicker {
         p.fill(Rect { y: head.y + head.height - rule, height: rule, ..head }, 0., c.rule);
         let heading = |p: &mut Paint<'_, '_>, column: Rect, words: &str| {
             let r = Rect { x: column.x + p.px(PAD + 10.), y: column.y + p.px(PAD), width: column.width - p.px(2. * (PAD + 10.)), height: p.px(HEADING) };
-            p.text(r, words, Style::Caption, Align::Start, c.tertiary);
+            // A column's label as it is written, in the secondary ink:
+            // nothing is in capitals but a key cap.
+            p.text(r, words, Style::Caption, Align::Start, c.secondary);
         };
         if let Some(band) = layout.band {
             p.marks.push(Mark::Clip(Some(band)));
         }
         if let Some(model) = layout.model {
-            heading(p, model, "MODEL");
+            heading(p, model, "Model");
         }
         if let Some(effort) = layout.effort {
             p.fill(Rect { width: rule, ..effort }, 0., c.rule);
-            heading(p, effort, "EFFORT");
+            heading(p, effort, "Effort");
         }
         for (choices, column) in [(&layout.models, Column::Model), (&layout.efforts, Column::Effort)] {
             for (choice, r) in choices {

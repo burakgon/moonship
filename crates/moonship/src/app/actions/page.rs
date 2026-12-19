@@ -701,7 +701,7 @@ impl Page {
             y += p(34.);
             if !told.proposed.is_empty() {
                 y += p(12.);
-                l.words.push(("FOUND IN THE PROJECT".into(), Rect { x: list.x + p(10.), y, width: list.width - p(10.), height: p(14.) }, Style::Caption, Ink::Tertiary));
+                l.words.push(("Found in the project".into(), Rect { x: list.x + p(10.), y, width: list.width - p(10.), height: p(14.) }, Style::Caption, Ink::Tertiary));
                 y += p(18.);
                 let keep_h = if self.ticks.is_empty() { 0 } else { p(40.) };
                 let bottom = list.y + list.height - keep_h;
@@ -737,8 +737,11 @@ impl Page {
     fn lay_out_form(&self, l: &mut Layout, r: Rect, scale: f64) {
         let p = |n: f64| px(n, scale);
         let mut y = r.y;
+        // A field's label: a word as it is written, in the secondary ink,
+        // at the size of Settings' group headings. Nothing is in capitals
+        // but a key cap.
         let caption = |l: &mut Layout, y: &mut i32, x: i32, width: i32, words: &str| {
-            l.words.push((words.to_uppercase(), Rect { x, y: *y, width, height: p(14.) }, Style::Caption, Ink::Tertiary));
+            l.words.push((words.to_owned(), Rect { x, y: *y, width, height: p(14.) }, Style::Caption, Ink::Secondary));
             *y += p(18.);
         };
         // A note under its control: on a second line where one is too

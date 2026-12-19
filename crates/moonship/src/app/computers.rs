@@ -471,7 +471,8 @@ struct Way {
 
 /// What stands over the way a phone reaches this computer.
 fn way_caption() -> String {
-    format!("The phone reaches {} over", if cfg!(target_os = "linux") { "this computer" } else { "this Mac" }).to_uppercase()
+    // Nothing is in capitals but a key cap.
+    format!("The phone reaches {} over", if cfg!(target_os = "linux") { "this computer" } else { "this Mac" })
 }
 
 impl Layout {
@@ -1406,7 +1407,8 @@ impl Computers {
             let text = if field == Spot::Address { &form.address } else { &form.name };
             // Its caption over it, which stays while it is typed in.
             if layout.captions {
-                p.text(caption_of(r, scale), &if field == Spot::Address { ADDRESS } else { NAME }.to_uppercase(), Style::Caption, Align::Start, c.tertiary);
+                // A field's label as it is written, in the secondary ink.
+                p.text(caption_of(r, scale), if field == Spot::Address { ADDRESS } else { NAME }, Style::Caption, Align::Start, c.secondary);
             }
             if fixed {
                 p.text(room, &visible(&text.value), Style::Body, Align::Start, c.secondary);
@@ -1440,7 +1442,7 @@ impl Computers {
         }
         let label = self.networks().into_iter().find(|(_, on)| *on).map_or("", |(name, _)| name);
         if let Some(way) = &layout.way {
-            p.text(way.caption, &way_caption(), Style::Caption, Align::Start, c.tertiary);
+            p.text(way.caption, &way_caption(), Style::Caption, Align::Start, c.secondary);
             if let Some(r) = way.name {
                 p.text(r, label, Style::Tab, Align::Start, c.label);
             }
@@ -1513,7 +1515,7 @@ impl Computers {
                         _ => "",
                     };
                     if layout.captions {
-                        let _ = writeln!(out, "computers-caption {word} {} {}", caption_of(r, scale), if spot == Spot::Address { ADDRESS } else { NAME }.to_uppercase());
+                        let _ = writeln!(out, "computers-caption {word} {} {}", caption_of(r, scale), if spot == Spot::Address { ADDRESS } else { NAME });
                     }
                     let _ = writeln!(out, "computers-field {word} {r}{how}{}{} text {}", focus(&spot), field.describe(), visible(&field.value));
                     if spot == Spot::Address && field.value.is_empty() && field.composing.is_empty() {
@@ -1709,7 +1711,7 @@ mod tests {
         let said: Vec<&str> = layout.lines.iter().map(|(line, _)| line.as_str()).collect();
         assert_eq!(said.join(" "), "Moonship signs in with your own SSH; your keys stay where they are. If Moonship is not on that computer yet, it asks before it installs it there.");
         let described = card.describe(&machines, (1280, 800), 1.);
-        assert!(described.contains(&format!("\ncomputers-caption address {over_address} SSH ADDRESS\n")) && described.contains(&format!("\ncomputers-caption name {over_name} NAME IN THE LIST\n")), "{described}");
+        assert!(described.contains(&format!("\ncomputers-caption address {over_address} SSH address\n")) && described.contains(&format!("\ncomputers-caption name {over_name} Name in the list\n")), "{described}");
         assert!(described.contains(" dev@studio.local, or a name from ~/.ssh/config\n"), "{described}");
         // Edit keeps that saving connects it again.
         card.edit(&machines[0]);
