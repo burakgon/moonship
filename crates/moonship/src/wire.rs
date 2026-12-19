@@ -74,6 +74,19 @@ impl WindowSize {
     }
 }
 
+/// How every refusal of a `WriteFor` whose agent is not in front ends.
+pub const BEHIND: &str = " is stopped or behind another program: bring it to the front and try again.";
+
+/// A `WriteFor` whose conversation is not the one the Terminal tells of.
+pub const ELSEWHERE: &str = "The Terminal shows something else now.";
+
+/// Why words for `agent`, a title such as Claude Code, are not typed in
+/// Terminal `id`: it is stopped, as Ctrl-Z stops it, or another program has
+/// the Terminal in front.
+pub fn behind(agent: &str, id: u32) -> String {
+    format!("{agent} in Terminal {id}{BEHIND}")
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Request {
     /// The App checks the kernel-reported peer of its browser socket
@@ -186,6 +199,12 @@ pub enum Request {
     /// with `mark` (not 0) was not heard yet. A Core of before answers
     /// `Failed`.
     Held { id: u32, pid: u32, mark: u64 },
+    /// Input for the agent of the conversation in Terminal `id`, process
+    /// `pid`, as if typed: written only while its process group has the
+    /// Terminal in front, as a follower types words for it. Refused
+    /// otherwise, with words that end in `BEHIND`: what would be typed then
+    /// lands on its shell's command line, or in another program.
+    WriteFor { id: u32, pid: i32, bytes: Vec<u8> },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -475,6 +494,7 @@ impl Request {
     pub const VERSIONS_TAG: u8 = 65;
     pub const HELD_TAG: u8 = 66;
     pub const LIST_TAG: u8 = 130;
+    pub const WRITE_FOR_TAG: u8 = 67;
 
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -533,6 +553,7 @@ impl Request {
             Request::Versions { profile, fresh } => w.tag(Self::VERSIONS_TAG).str(profile).u32(u32::from(*fresh)),
             Request::Held { id, pid, mark } => w.tag(Self::HELD_TAG).u32(*id).u32(*pid).u64(*mark),
             Request::List(words) => w.tag(Self::LIST_TAG).strs(words),
+            Request::WriteFor { id, pid, bytes } => w.tag(Self::WRITE_FOR_TAG).u32(*id).u32(*pid as u32).bytes(bytes),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
                 if let Some(size) = size {
@@ -684,6 +705,7 @@ impl Request {
             Self::VERSIONS_TAG => Request::Versions { profile: r.str()?, fresh: r.u32()? != 0 },
             Self::HELD_TAG => Request::Held { id: r.u32()?, pid: r.u32()?, mark: r.u64()? },
             Self::LIST_TAG => Request::List(r.strs()?),
+            Self::WRITE_FOR_TAG => Request::WriteFor { id: r.u32()?, pid: r.u32()? as i32, bytes: r.bytes()?.to_vec() },
             42 => {
                 let id = r.u32()?;
                 if r.0.is_empty() {
@@ -1195,6 +1217,7 @@ mod tests {
             (65, Request::Versions { profile: "codex@work".into(), fresh: false }),
             (66, Request::Held { id: 7, pid: 4242, mark: 99 }),
             (130, Request::List(vec!["snooze".into(), "0123456789abcdef0123456789abcdef".into(), "1766400000".into()])),
+            (67, Request::WriteFor { id: 7, pid: 4242, bytes: b"\x1b[200~hi\x1b[201~".to_vec() }),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),
             (51, Request::Capabilities),

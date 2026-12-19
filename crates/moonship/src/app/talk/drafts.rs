@@ -1,7 +1,8 @@
 //! The drafts put aside in a project (⌘S), as a panel over the field: the
 //! newest first, each with when it was put aside and what goes with it;
 //! a press or Return takes one up in the field, × or ⌘⌫ lets it go (Ctrl+
-//! Backspace on Linux), with Undo in its place until the list closes.
+//! Backspace on Linux), with Undo in its place until the list closes or
+//! the App quits.
 
 use super::chips::{Parked, parked_changes};
 use super::panel::{Do, Panel, Reply};
@@ -20,6 +21,32 @@ use std::fmt::Write as _;
 
 /// What names it among panels.
 pub const OF: &str = "drafts";
+
+/// Drafts let go in lists still open, of every list of this App: each by
+/// its list, computer and project. A list that closes lets its own go; an
+/// App that quits, also for an update, lets them all go. Only a crash or
+/// a loss of power keeps them.
+static PENDING: std::sync::Mutex<Vec<(u64, String, String, J)>> = std::sync::Mutex::new(Vec::new());
+
+/// Lets go every draft let go in a list still open: the App quits.
+pub fn let_go_pending() {
+    let pending = std::mem::take(&mut *PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    let mut projects: Vec<(&str, &str)> = pending.iter().map(|(_, c, p, _)| (c.as_str(), p.as_str())).collect();
+    projects.sort_unstable();
+    projects.dedup();
+    for (computer, project) in projects {
+        let drafts: Vec<J> = pending.iter().filter(|(_, c, p, _)| c == computer && p == project).map(|(_, _, _, d)| d.clone()).collect();
+        Parked::of(computer, project).let_go(&drafts);
+    }
+}
+
+/// Keeps what list `list` has let go among those an App that quits lets
+/// go.
+fn pending(list: u64, going: &[(String, String, J)]) {
+    let mut pending = PENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    pending.retain(|(l, ..)| *l != list);
+    pending.extend(going.iter().map(|(c, p, d)| (list, c.clone(), p.clone(), d.clone())));
+}
 
 /// Its line of words over the rows, a row, and what is round them, in
 /// points.
@@ -67,13 +94,17 @@ pub struct Drafts {
     hits: Vec<(Spot, Rect)>,
     pressed: Option<Spot>,
     /// Those let go, each with Undo in its place: they leave the list on
-    /// the disk once it closes, and stay there where the window ends.
+    /// the disk once it closes or the App quits.
     going: Vec<J>,
+    /// Which list this is, among those an App that quits lets go of.
+    list: u64,
 }
 
 impl Drafts {
     pub fn new(computer: &str, project: &str) -> Drafts {
-        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None, going: vec![] };
+        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None, going: vec![], list: 0 };
+        static LISTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        drafts.list = LISTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         drafts.read();
         drafts
     }
@@ -122,7 +153,14 @@ impl Drafts {
         if let Some(draft) = self.drafts.get(n).filter(|_| !self.going(n)) {
             self.going.push(draft.clone());
         }
+        self.pending();
         Reply::taken()
+    }
+
+    /// What this list let go, among those an App that quits lets go of.
+    fn pending(&self) {
+        let going: Vec<(String, String, J)> = self.going.iter().map(|d| (self.computer.clone(), self.project.clone(), d.clone())).collect();
+        pending(self.list, &going);
     }
 
     fn undo(&mut self, n: usize) -> Reply {
@@ -130,6 +168,7 @@ impl Drafts {
             let text = draft.text();
             self.going.retain(|g| g.text() != text);
         }
+        self.pending();
         Reply::taken()
     }
 
@@ -346,11 +385,11 @@ impl Panel for Drafts {
     }
 }
 
-/// The list closes: those let go leave it on the disk, in one write. A
-/// window that ends first keeps them.
+/// The list closes: those let go leave it on the disk, in one write.
 impl Drop for Drafts {
     fn drop(&mut self) {
         if !self.going.is_empty() {
+            pending(self.list, &[]);
             Parked::of(&self.computer, &self.project).let_go(&self.going);
         }
     }

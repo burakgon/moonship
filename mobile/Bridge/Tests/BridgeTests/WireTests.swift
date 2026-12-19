@@ -169,11 +169,13 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
     let now = try sidebar(told.data)
     #expect(now.profiles == [7: "claude@work", 9: "agy@work"])
     #expect(now.ordered == before.ordered && now.since == before.since && now.clock == before.clock)
-    // What a computer to come writes after them is left unread.
+    // What a computer to come writes after them is left unread: since 0.26
+    // the awake flag, and since 0.29 the list, which these bytes are not.
     var more = told
     more.u32(1)
     more.string("later")
-    #expect(try sidebar(more.data) == now)
+    let later = try sidebar(more.data)
+    #expect(later.profiles == now.profiles && later.since == now.since && later.awake && later.list == nil)
     // Cut anywhere inside it, one Terminal twice or a profile without a name: refused.
     for cut in 1..<(told.data.count - head.data.count) {
         #expect(throws: BridgeFailure.malformed) { try Reply.decode(told.data.dropLast(cut)) }
@@ -214,8 +216,10 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
 @Test func aComputersListCarriesItsProfilesAndOneOfBeforeNone() throws {
     let before = try ProjectCatalog(reading: Data(#"{"version":1,"workspaces":[],"agents":["claude"]}"#.utf8))
     #expect(before.profiles == nil)
-    // Members it does not know are left unread; an agent it does not know,
-    // or an id that is not of its agent, leaves that profile out.
+    // Members it does not know are left unread; an agent's name that is no
+    // plain word, or an id that is not of its agent, leaves that profile
+    // out. Since 0.29 an agent the app has no name of (Grok here) is read
+    // by the computer's title.
     let json = #"""
         {"version":1,"workspaces":[],"agents":["claude","codex"],"profiles":[
         {"id":"claude","agent":"claude","title":"Claude Code","name":"","program":"","home":"","arguments":"","environment":[],"model":"","effort":""},
@@ -227,12 +231,12 @@ private func frame(_ payload: Data) -> Data { Data(little: UInt32(payload.count)
         ],"profileProblems":[{"line":3,"problem":"no"}]}
         """#
     let list = try #require(try ProjectCatalog(reading: Data(json.utf8)).profiles)
-    #expect(list.map(\.id) == ["claude", "claude@work", "codex"])
+    #expect(list.map(\.id) == ["claude", "claude@work", "grok", "codex"])
     #expect(list[1] == AgentProfile(
         id: "claude@work", agent: "claude", title: "Claude Code · Work", name: "Work", arguments: "--chrome",
-        model: "claude-haiku-5-5", effort: "high"))
-    #expect(list[1].slug == "work" && list[0].slug == "" && list[2].title == "Codex")
-    #expect(list.map(\.usageOf) == ["claude", "claude@work", "codex"])
+        model: "claude-haiku-5-5", effort: "high", colour: "blue"))
+    #expect(list[1].slug == "work" && list[0].slug == "" && list[2].title == "Grok" && list[3].title == "Codex")
+    #expect(list.map(\.usageOf) == ["claude", "claude@work", "grok", "codex"])
     // Whose plan reading each one's is (0.27); one of another agent's is its own.
     let reading = #"""
         {"version":1,"workspaces":[],"agents":["claude"],"profiles":[

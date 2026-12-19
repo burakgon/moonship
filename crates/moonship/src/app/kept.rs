@@ -14,8 +14,18 @@ pub const MOST: u64 = 4 << 20;
 /// What nobody came back to for so long is taken away.
 const AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
+// A unit test's own folder for what is kept, on its thread alone.
+#[cfg(test)]
+thread_local! {
+    pub static TESTS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn folder(kind: &str) -> Option<PathBuf> {
     // A unit test must never meet what the user has written.
+    #[cfg(test)]
+    if let Some(own) = TESTS.with(|t| t.borrow().clone()) {
+        return Some(own.join(kind));
+    }
     #[cfg(test)]
     std::env::var_os("MOONSHIP_RESTORE")?;
     Some(crate::restore::path()?.parent()?.join(kind))
@@ -73,6 +83,23 @@ pub fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
         return Err(format!("it is larger than {} MB", MOST >> 20));
     }
     Ok(Some(bytes))
+}
+
+/// What is kept at `path`, where it is there and can be read whole (as the
+/// files part reads it).
+pub fn get(path: &Path) -> Option<Vec<u8>> {
+    read(path).ok().flatten()
+}
+
+/// The folder of what is kept of a kind.
+pub fn place(kind: &str) -> Option<PathBuf> {
+    folder(kind)
+}
+
+/// Whether nobody came back to what is kept at `meta` for so long that,
+/// where what it was written on is gone, it may be taken away.
+pub fn old(meta: &fs::Metadata) -> bool {
+    meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > AGE)
 }
 
 /// The files kept of a kind, as `path` names them.

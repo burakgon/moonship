@@ -63,6 +63,8 @@ mod talking;
 mod upkeep;
 #[path = "versions.rs"]
 mod versions;
+#[path = "welcome.rs"]
+mod welcome;
 
 /// The rectangle of the card of a list in front, as the scene tells it.
 #[track_caller]

@@ -322,6 +322,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         print "\e[r\e[2J\e[1;" . ($rows - 12) . "r";
         $draw->();
     };
+    # Brought back with fg: its modes again, which its shell took back
+    # while it was stopped, as a program of the whole screen sets them.
+    local $SIG{CONT} = sub {
+        local ($!, $?);
+        return unless $box;
+        system('stty', '-icanon', '-echo', '-ixon') if -t STDIN;
+        print "\e[?2004h";
+        $draw->();
+    };
     my $read = sub { my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n };
     while ($read->(my $key)) {
         if ($key eq "\e") {

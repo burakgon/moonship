@@ -101,7 +101,7 @@ impl Viewer {
                 return true;
             }
             // A field typed in says a moment that it was kept.
-            if let ("command" | "folder", Some(card)) = (name, &mut self.screen) {
+            if let ("command" | "folder" | "voice-words", Some(card)) = (name, &mut self.screen) {
                 card.saved(name);
                 view.waker().wake_after(crate::app::card::SAVED_FOR + std::time::Duration::from_millis(5));
             }
@@ -116,6 +116,8 @@ impl Viewer {
                 self.close_settings(view, true);
                 self.open_rings(view);
             }
+            Outcome::Browser => self.open_browser_page(view, None, false),
+            Outcome::Projects => self.open_projects(view, crate::app::projects_page::Pick::All, None),
             Outcome::File => self.open_settings_file(view),
             Outcome::Shortcuts => self.open_shortcuts(view, true),
         }

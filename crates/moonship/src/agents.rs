@@ -9,7 +9,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub mod acp;
-mod environment;
+pub(crate) mod environment;
 mod paths;
 pub use environment::{command, resolve};
 pub(crate) use environment::{github_program, publishing_env};
@@ -237,8 +237,13 @@ Use a Bridge only when the user asks to work on that computer. Run `moonship bri
 
 Inside a Moonship Terminal, prefer the built-in Chromium browser for
 HTTP and HTTPS links, including local development servers. Quote URLs.
-All Moonship agents and the user share one Chromium profile. They can
-interact with the same tabs at any time, including signed-in pages.
+All Moonship agents and the user share the pages. They can interact
+with the same tabs at any time, including signed-in pages. A page opens
+in the browser profile of your Terminal's project, with its cookies;
+`moonship browser profiles` lists them and `open --profile NAME` picks
+another. When the user points at elements of a page for you, read them
+with `moonship browser elements <page>`: selector, styles, HTML, size,
+note and picture of each.
 Use only pages relevant to the request. For an existing page, run
 `moonship browser list` first. Check its URL and use its numeric id.
 

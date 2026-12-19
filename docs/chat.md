@@ -126,7 +126,9 @@ Terminal. `moonship chat --agent pi --resume ID` goes on with a conversation Pi 
 ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads Pi's file of it as it grows, types a
 message into Pi's prompt as for Claude Code, and stops it with one Esc. A `shell` line is typed into Pi's prompt with
 its `!` once Pi is quiet. As Pi's prompt runs all of what begins with `!`, a message there that begins with `!` is
-refused, not typed.
+refused, not typed. Neither a message nor a `shell` line is typed while Pi is stopped (Ctrl-Z) or another
+program has the Terminal in front: a message stays `sending` with its `why`, a line gets a note that it waits, and
+each goes once Pi is in front again.
 
 OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
 and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
@@ -201,14 +203,16 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
     {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
-                                          client last wrote it (0.29); `at` and `by` say when and who, `after` its place
-                                          in the conversation. An empty `text` with no quotes or files is a field emptied:
-                                          a client that holds older words for this chat lets them go rather than bring
-                                          them back. A later message of the person's that says the same words (sent,
-                                          sending, waiting or unsure), from any client or the Terminal, takes a draft of
-                                          words alone along: the chat tells it emptied, at its start and at that message.
-                                          One with quotes or files stays. What a client that keeps no draft (0.28)
-                                          changed or cleared without sending is not known to the chat
+                                          client last wrote it (0.29); `at` and `by` say when and who, `after` the number
+                                          of the next message the chat makes. An empty `text` with no quotes or files is a
+                                          field emptied: a client that holds older words for this chat lets them go rather
+                                          than bring them back. A message the chat sent at a client's word (it has the
+                                          request's `key`) whose number is at least `after` and that says the same words
+                                          (sent, sending, waiting or unsure) takes a draft of words alone along: the chat
+                                          tells it emptied, at its start and at that message. History a follower reads
+                                          back, a message moved back to wait, and one typed in the Terminal never do; one
+                                          with quotes or files stays. What a client that keeps no draft (0.28) changed or
+                                          cleared without sending is not known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
@@ -282,7 +286,13 @@ has no `turn`; a message sent into a running turn has it.
             was typed there put aside first and back after; held while it asks. It is `sent` once the prompt
             lets it go, and the next goes then; `unsure` when it stays there 20 seconds after its Return;
             `failed` with "There is unsent text in the Terminal's own prompt." or "The Terminal shows something
-            else now." (a picker, a pager, a question) when it cannot go. Words that begin with `!` go with a
+            else now." (a picker, a pager, a question) when it cannot go. While Claude Code is stopped (Ctrl-Z)
+            or another program has the Terminal in front, nothing is typed there: the message stays `sending`
+            with `why` "Claude Code in Terminal 2 is stopped or behind another program: bring it to the front
+            and try again." and goes once Claude Code is in front again. The Core does that check as it writes
+            (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
+            chat then looks itself whether the agent's own process is stopped in its terminal, and else types
+            as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a
             space before them, so that they stay words. Files go as their paths in its words, and stay on
             that computer for 30 days; Claude Code takes a picture in from its path (0.19.2). When the Terminal
             shows something of its own in place of its prompt (after `/model`, or with such a failure), a note

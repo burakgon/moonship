@@ -41,6 +41,45 @@ class Preferences(context: Context) {
 
     internal var unreadRelease by mutableStateOf(file.getInt("readRelease", 0) < BuildConfig.VERSION_CODE)
         private set
+    /** How much of an agent's work a chat shows (0.29, as the window's "Chats show"): everything, hide (what worked folds
+     * into one line) or messages (only what was said). One choice for every chat on this phone. */
+    var chatSteps by mutableStateOf(file.getString("chatSteps", "everything").takeIf { it in CHAT_STEPS } ?: "everything")
+        private set
+    /** What the list shows (0.29): all, needs (agents that ask or failed), working, today; and whether Done rows hide. */
+    var listFilter by mutableStateOf(file.getString("listFilter", "all").takeIf { it in LIST_FILTERS } ?: "all")
+        private set
+    var hideDone by mutableStateOf(file.getBoolean("hideDone", false))
+        private set
+    /** The list leaves out workspaces where no agent is. */
+    var hideEmpty by mutableStateOf(file.getBoolean("hideEmpty", false))
+        private set
+
+    internal fun chatSteps(value: String) {
+        if (value !in CHAT_STEPS) return
+        chatSteps = value
+        file.edit { putString("chatSteps", value) }
+    }
+
+    internal fun listFilter(value: String) {
+        if (value !in LIST_FILTERS) return
+        listFilter = value
+        file.edit { putString("listFilter", value) }
+    }
+
+    internal fun hideEmpty(value: Boolean) {
+        hideEmpty = value
+        file.edit { putBoolean("hideEmpty", value) }
+    }
+
+    internal fun hideDone(value: Boolean) {
+        hideDone = value
+        file.edit { putBoolean("hideDone", value) }
+    }
+
+    internal companion object {
+        val CHAT_STEPS = listOf("everything", "hide", "messages")
+        val LIST_FILTERS = listOf("all", "needs", "working", "today")
+    }
 
     internal fun markReleaseRead() {
         if (!unreadRelease) return
