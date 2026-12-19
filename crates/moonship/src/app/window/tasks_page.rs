@@ -2,17 +2,17 @@
 //! where what is chosen on it goes.
 use super::*;
 use super::menu::{Menu, Offer};
-use crate::app::tasks_page::{Outcome, S, Section, TasksPage};
+use crate::app::tasks_page::{Outcome, Repeat, S, Section, TasksPage};
 
 impl Viewer {
     /// Opens the page, a section for each computer the window reaches: the
     /// one in front first. Asked again, it goes; `new` opens its form, with
     /// words a conversation gives where there are any.
-    pub(super) fn open_tasks_page(&mut self, view: View, new: Option<(String, String, String)>) {
+    pub(super) fn open_tasks_page(&mut self, view: View, new: Option<Repeat>) {
         view.request_frame();
         if let Some(page) = &mut self.tasks_page {
             match new {
-                Some(words) => page.new_task(&view.waker(), Some(words).filter(|(text, _, _)| !text.is_empty())),
+                Some(words) => page.new_task(&view.waker(), Some(words).filter(|from| !from.words.is_empty())),
                 None => self.close_tasks_page(view),
             }
             return;
@@ -38,21 +38,19 @@ impl Viewer {
         let mut page = TasksPage::new(sections);
         page.ask(&view.waker());
         if let Some(words) = new {
-            page.new_task(&view.waker(), Some(words).filter(|(text, _, _)| !text.is_empty()));
+            page.new_task(&view.waker(), Some(words).filter(|from| !from.words.is_empty()));
         }
         self.tasks_page = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
     }
 
-    /// "Repeat This…" of a message: the form of a new task with its
-    /// words, going on in its conversation (by its agent and the id the
-    /// agent keeps it by) where it has one. For the parts that own a
-    /// message's actions to call.
-    #[allow(dead_code)]
-    pub(super) fn repeat_as_task(&mut self, view: View, words: String, agent: String, session: String) {
+    /// "Repeat This…" of a message the person said in a chat: the form of
+    /// a new task with its words and profile, going on in the conversation
+    /// of the chat's Terminal (`window/of_message.rs`).
+    pub(super) fn repeat_as_task(&mut self, view: View, from: Repeat) {
         self.tasks_page = None;
-        self.open_tasks_page(view, Some((words, agent, session)));
+        self.open_tasks_page(view, Some(from));
     }
 
     pub(super) fn close_tasks_page(&mut self, view: View) {

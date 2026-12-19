@@ -99,7 +99,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     }
     // Run below an agent, it speaks for a program whatever the Core sees.
     if [&"MOONSHIP_TERMINAL", &crate::codex::THREAD].into_iter().any(|name| std::env::var_os(name).is_some()) {
-        owned.push("--by-program".into());
+        owned.push(BY_PROGRAM.into());
     }
     let args: Vec<&str> = owned.iter().map(String::as_str).collect();
     let stream = crate::cli::connect().map_err(|_| "Cannot reach this computer.")?;
@@ -155,12 +155,16 @@ pub fn clock(core: &mut UnixStream) -> Option<Result<(), String>> {
     }
 }
 
+/// The word a change of tasks comes with from a program, as the Bridge of
+/// the computer it was asked on adds it (`who::TABLE`).
+pub const BY_PROGRAM: &str = "--by-program";
+
 /// A `["tasks", …]` request on the computer the tasks are on: from its
 /// command line, its window, or another computer over a Bridge, whose own
 /// check of its caller came with it as `--by-program`.
 pub fn serve(mut core: UnixStream, args: &[&str]) -> Result<String, String> {
-    let program = args.contains(&"--by-program");
-    let args: Vec<&str> = args.iter().copied().filter(|a| *a != "--by-program").collect();
+    let program = args.contains(&BY_PROGRAM);
+    let args: Vec<&str> = args.iter().copied().filter(|a| *a != BY_PROGRAM).collect();
     let caller = |core: &mut UnixStream| caller(core, program);
     let now = run::now();
     match args.as_slice() {

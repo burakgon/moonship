@@ -381,8 +381,10 @@ struct Channel {
     /// may, on a thread of its own, and kept where the answer lasts.
     peer: Option<u32>,
     who: Option<crate::who::Who>,
-    /// The answer for the request that waits for it, kept or not.
+    /// The answer for the request that waits for it, kept or not, and who
+    /// the client is then for a chat (`who::told_and_judged`).
     told: Option<crate::who::Who>,
+    judged: Option<crate::who::Who>,
     asking: bool,
     gate: Gate,
     /// What came through the gate and waits for who asked, in its order:
@@ -594,6 +596,7 @@ impl Link<'_> {
                 peer: None,
                 who: None,
                 told: None,
+                judged: None,
                 asking: false,
                 gate: Gate::default(),
                 stalled: Default::default(),
@@ -748,7 +751,8 @@ impl Link<'_> {
             mine.set_nonblocking(true)?;
             listen(&self.events, mine.as_raw_fd(), true)?;
             std::thread::Builder::new().name("who-asked".into()).spawn(move || {
-                let _ = (&theirs).write_all(crate::who::told(peer).word().as_bytes());
+                let (told, judged) = crate::who::told_and_judged(peer);
+                let _ = (&theirs).write_all(format!("{}\n{}", told.word(), judged.word()).as_bytes());
             })?;
             Ok(mine)
         });
@@ -768,15 +772,18 @@ impl Link<'_> {
     fn answered(&mut self, fd: RawFd) -> io::Result<()> {
         let Some((id, mut mine)) = self.asks.remove(&fd) else { return Ok(()) };
         let _ = listen(&self.events, fd, false);
-        let mut word = [0; 64];
+        let mut word = [0; 128];
         let n = mine.read(&mut word).unwrap_or(0);
-        let who = match n {
-            0 => crate::who::Who::Silent,
-            n => crate::who::Who::parse(std::str::from_utf8(&word[..n]).unwrap_or_default()),
+        let words = std::str::from_utf8(&word[..n]).unwrap_or_default();
+        let (who, judged) = match words.split_once('\n') {
+            _ if n == 0 => (crate::who::Who::Silent, crate::who::Who::Silent),
+            Some((told, judged)) => (crate::who::Who::parse(told), crate::who::Who::parse(judged)),
+            None => (crate::who::Who::parse(words), crate::who::Who::parse(words)),
         };
         let Some(ch) = self.channels.get_mut(&id) else { return Ok(()) };
         ch.asking = false;
         ch.told = Some(who);
+        ch.judged = Some(judged);
         if who.lasting() {
             ch.who = Some(who);
         }
@@ -814,8 +821,10 @@ impl Link<'_> {
                         (false, None) => {
                             let peer = ch.peer;
                             let Some(who) = self.who_now(id) else { return };
-                            let inside = crate::chat::inside_as(peer, who);
                             let Some(ch) = self.channels.get_mut(&id) else { return };
+                            // From a Core of 0.28, as that version judged it.
+                            let judged = ch.judged.take().filter(|_| who == crate::who::Who::Older).unwrap_or(who);
+                            let inside = crate::chat::inside_as(peer, judged);
                             if who.lasting() {
                                 ch.inside = Some(inside);
                             }
