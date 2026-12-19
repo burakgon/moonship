@@ -33,11 +33,14 @@ mod trash {
             Bin::Lab(place) => place,
         };
         let name = path.file_name().and_then(|n| n.to_str()).ok_or("no name")?;
+        let folder = std::fs::File::open(&place).map_err(|e| e.to_string())?;
         for n in 1..1000 {
-            let to = place.join(if n == 1 { name.to_owned() } else { format!("{name} {n}") });
-            if std::fs::symlink_metadata(&to).is_err() {
-                std::fs::rename(path, &to).map_err(|e| e.to_string())?;
-                return Ok(Some(to));
+            let base = if n == 1 { name.to_owned() } else { format!("{name} {n}") };
+            // Moved only where nothing has the name; else the next number.
+            match crate::sys::document::bring(path, &folder, &base) {
+                Ok(()) => return Ok(Some(place.join(base))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
             }
         }
         Err("full".into())

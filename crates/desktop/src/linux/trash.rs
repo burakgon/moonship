@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 unsafe extern "C" {
+    fn syscall(number: i64, ...) -> i64;
     fn getuid() -> u32;
     fn time(out: *mut i64) -> i64;
     fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
@@ -52,18 +53,36 @@ pub fn trash(path: &Path) -> Result<Option<PathBuf>, String> {
             Err(e) => return Err(e.to_string()),
         };
         let target = files.join(&base);
-        if fs::symlink_metadata(&target).is_ok() {
-            let _ = fs::remove_file(&card);
-            continue;
-        }
         let said = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", escaped(&written), now());
-        if let Err(e) = file.write_all(said.as_bytes()).and_then(|()| fs::rename(path, &target)) {
-            let _ = fs::remove_file(&card);
-            return Err(e.to_string());
+        match file.write_all(said.as_bytes()).and_then(|()| rename_new(path, &target)) {
+            Ok(()) => return Ok(Some(target)),
+            // Something has the name in files/ with no card of its own:
+            // the next number.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&card);
+                continue;
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&card);
+                return Err(e.to_string());
+            }
         }
-        return Ok(Some(target));
     }
     Err("the trash has too many items of this name".into())
+}
+
+/// Gives the item at `from` the path `to`, only where nothing is there: a
+/// file system that cannot do it so moves nothing.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    const NUMBER: i64 = if cfg!(target_arch = "aarch64") { 276 } else { 316 };
+    const NO_REPLACE: u32 = 1;
+    let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: both terminated paths outlive the call; -100 is the current
+    // folder, which absolute paths do not use.
+    let done = unsafe { syscall(NUMBER, -100i32, from.as_ptr(), -100i32, to.as_ptr(), NO_REPLACE) };
+    if done == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 /// Whether `item` is at the top of a trash's `files`: one `trash` put there.
