@@ -39,6 +39,16 @@ internal class ChatRoom(val host: Computer, val terminal: Int, val chat: String,
     val line = ChatLine(terminal, "android ${BuildConfig.VERSION_NAME}", by, meant = chat.takeIf { follows })
     var items by mutableStateOf<List<ChatItem>>(emptyList())
         private set
+
+    /** Turn [turn] as Changes opens on it (0.29): its checkpoints' trees as it began (its base where one is told) and as it
+     * ended, and which turn of the chat it is, from one; none where its checkpoints did not keep both ends. */
+    fun turnOf(turn: ChatItem, files: String): ChatTurn? {
+        val checkpoint = turn.json.optJSONObject("checkpoint") ?: return null
+        val began = (checkpoint.opt("base") as? String) ?: (checkpoint.opt("before") as? String) ?: return null
+        val ended = checkpoint.opt("after") as? String ?: return null
+        val number = items.count { it.kind == "turn" && it.at <= turn.at }
+        return ChatTurn(began, ended, number.coerceAtLeast(1), files)
+    }
     var state by mutableStateOf<ChatState?>(null)
         private set
     var hello by mutableStateOf<ChatHello?>(null)
@@ -597,6 +607,13 @@ private fun worked(item: ChatItem) = when (item.kind) {
     else -> false
 }
 
+/** A turn that ended `failed` because its agent's plan stopped it (0.29, `"by":"plan"`): it waits for its plan. */
+internal fun byPlan(turn: ChatItem) = turn.json.optString("end") == "failed" && turn.json.optString("by") == "plan"
+
+/** A note of taking back about its turn (takeback's FOR-NEIGHBOURS): that it could not be recorded, or its new files were
+ * not kept. It stands in its turn, folded or not, and never for the turn's failure. */
+internal fun takebackNote(item: ChatItem) = item.kind == "note" && (item.id.startsWith("unrecorded-") || item.id.startsWith("unkept-"))
+
 /** A step that failed, was stopped or refused, or whose command ended with another code than 0 (feed.rs `went_wrong`). */
 internal fun wentWrong(item: ChatItem) = item.kind == "step" && (item.state in setOf("failed", "stopped", "refused") ||
     (item.json.opt("exit") as? Number)?.toDouble()?.let { it != 0.0 } == true)
@@ -649,7 +666,8 @@ internal fun chatRows(all: List<ChatItem>, opened: Map<String, Boolean>, working
                             (!messages || opened[stripKey(member.id)] == true) || wrong && wentWrong(member) && at > lastAt))
                             add(rows, member, 0, agents, opened)
                     }
-                    if (item.json.optString("end") in setOf("failed", "unknown")) rows.add(ChatRow.Lost(item))
+                    // One its plan stopped waits for its plan: its fold says so, and nothing failed.
+                    if (item.json.optString("end") in setOf("failed", "unknown") && !byPlan(item)) rows.add(ChatRow.Lost(item))
                     // Alone, the button stands right under the words it copies, or nowhere.
                     val under = last != null && (rows.lastOrNull() as? ChatRow.Words)?.item === last
                     if (item.json.optInt("files") > 0 || under) rows.add(ChatRow.Foot(item, last))

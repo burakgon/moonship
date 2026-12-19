@@ -204,7 +204,8 @@ data class ListMark(val put: Put, val until: Long, val at: Long, val why: Why) {
 }
 
 /** What 0.29 tells after the Sidebar's awake flag: each Terminal's workspace, the rows put away, the workspaces muted, the
- * rows looked at lately, and how the bell's list changed with how many of it are unread. */
+ * rows looked at lately, how the bell's list changed with how many of it are unread, and each Terminal whose conversation
+ * waits for its plan. */
 data class ListMarks(
     val workspaces: Map<Int, String> = emptyMap(),
     val marks: Map<ListRow, ListMark> = emptyMap(),
@@ -212,6 +213,8 @@ data class ListMarks(
     val touched: Map<ListRow, Long> = emptyMap(),
     val notices: Long = 0,
     val unread: Int = 0,
+    /** By Terminal: told only while its program runs and its Status is `error`, which the plan's stop is said for. */
+    val plans: Map<Int, PlanStop> = emptyMap(),
 ) {
     fun mark(workspace: String) = marks[ListRow(workspace = workspace)]
     fun mark(terminal: Int) = marks[ListRow(terminal = terminal)]
@@ -220,7 +223,7 @@ data class ListMarks(
         fun shift(at: Long) = now - (clock - at).coerceAtLeast(0)
         return copy(marks = marks.mapValues { (_, mark) ->
             mark.copy(at = shift(mark.at), until = if (mark.put == ListMark.Put.Snoozed) now + (mark.until - clock).coerceAtLeast(0) else mark.until)
-        }, touched = touched.mapValues { (_, at) -> shift(at) })
+        }, touched = touched.mapValues { (_, at) -> shift(at) }, plans = plans.mapValues { (_, stop) -> stop.byClock(clock, now) })
     }
 }
 

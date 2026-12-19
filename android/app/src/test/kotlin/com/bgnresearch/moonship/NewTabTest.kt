@@ -214,7 +214,7 @@ class NewTabTest {
         val zone = TimeZone.getTimeZone("Europe/Istanbul")
         val now = 1797508800_000L
         val saturday = 1797627600L
-        fun at(seconds: Long, locale: Locale) = ResetWords.at(seconds, now, zone, locale, hours24 = true)
+        fun at(seconds: Long, locale: Locale) = ResetWords.at(seconds, now, zone, locale)
         assertEquals("Sat 00:00", at(saturday, Locale.ENGLISH))
         assertEquals("Cmt 00:00'da", at(saturday, Locale.forLanguageTag("tr")))
         // Today's as the time alone; a later one as its date.

@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -208,7 +209,11 @@ private fun ChatRowView(
         is ChatRow.Foot -> {
             val files = row.turn.json.optInt("files") > 0
             Row(Modifier.padding(top = if (files) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (files) FilesButton(row.turn) { state.fleet.open(ReviewPage(session)) }
+                if (files) {
+                    val words = pluralStringResource(R.plurals.chat_files, row.turn.json.optInt("files"), row.turn.json.optInt("files"))
+                    // What this turn alone changed, where its checkpoints kept both ends (0.29); else Changes as before.
+                    FilesButton(row.turn) { state.fleet.open(ReviewPage(session, turn = room.turnOf(row.turn, words))) }
+                }
                 // As far in as the words it copies.
                 row.words?.let { ChatCopyButton(it.copied, Modifier.offset(x = if (files) 3.dp else (-11).dp).testTag("copy-${it.id}")) }
                 // Fork from Here and Continue with Another Agent (0.29), beside Copy.
@@ -257,6 +262,16 @@ private fun Said(room: ChatRoom, item: ChatItem) {
             }
             "failed" -> Text(said(item.json.optString("why")).ifEmpty { t(R.string.chat_not_sent) }, Modifier.padding(top = 6.dp),
                 color = ink.danger, fontSize = 14.sp)
+            // Refused while the agent is not in front in its Terminal (0.29): it waits with the computer's words, tried again
+            // once a second, and goes once the agent is in front; the Terminal is where to bring it there.
+            "sending" -> item.json.optString("why").takeIf { it.isNotBlank() }?.let { why ->
+                Column(Modifier.padding(top = 6.dp).fillMaxWidth(.84f), horizontalAlignment = Alignment.End) {
+                    Text(said(why), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp, textAlign = TextAlign.End,
+                        modifier = Modifier.testTag("waits-${item.id}"))
+                    if (room.follows) Text(t(R.string.chat_show_terminal), Modifier.padding(top = 4.dp).clickable(role = Role.Button) { room.showTerminal() }
+                        .testTag("waits-terminal-${item.id}"), color = ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }
@@ -276,12 +291,20 @@ private val read = object : android.util.LruCache<Pair<String, Boolean>, List<Md
 private fun readCached(text: String, open: Boolean): List<MdBlock> =
     read.get(text to open) ?: ChatMarkdown.read(text, open).also { read.put(text to open, it) }
 
-/** "Worked for 1 m 12 s ›": a finished turn, folded or open. */
+/** "Worked for 1 m 12 s ›": a finished turn, folded or open. One its plan stopped did not fail: "Plan ran out after 5 m 12 s",
+ * in the warning's ink, as the window folds it; one a message sent into it cut: "Cut short after 18 s". */
 @Composable
 private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
     val ms = row.turn.json.optLong("ms", -1)
-    val worked = if (ms < 1_000 || row.turn.json.optString("end") == "unknown") t(R.string.chat_worked_plain)
-        else t(R.string.chat_worked, duration(ms))
+    val plan = byPlan(row.turn)
+    // One a message sent into it cut short (0.29), as the window's fold says it.
+    val cut = row.turn.json.optString("end") == "stopped" && row.turn.json.optString("by") == "message"
+    val worked = when {
+        plan -> if (ms < 1_000) t(R.string.plan_ran_out) else t(R.string.plan_ran_out_after, duration(ms))
+        cut -> if (ms < 1_000) t(R.string.chat_cut_short) else t(R.string.chat_cut_short_after, duration(ms))
+        ms < 1_000 || row.turn.json.optString("end") == "unknown" -> t(R.string.chat_worked_plain)
+        else -> t(R.string.chat_worked, duration(ms))
+    }
     // What it folds: how many steps.
     val label = if (row.steps > 0) worked + " · " + pluralStringResource(R.plurals.chat_steps, row.steps, row.steps) else worked
     val opened = if (row.open) t(R.string.chat_opened) else t(R.string.chat_folded)
@@ -290,8 +313,8 @@ private fun Fold(room: ChatRoom, row: ChatRow.Fold) {
             .clickable(role = Role.Button) { room.opened[row.turn.id] = !row.open }
             .semantics { stateDescription = opened }.testTag("fold-${row.turn.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, color = ink.muted, fontSize = 14.sp)
-            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = ink.quiet, size = 14.dp)
+            Text(label, color = if (plan) ink.warning else ink.muted, fontSize = 14.sp)
+            Glyph(G.ChevronRight, Modifier.rotate(if (row.open) 90f else 0f), tint = if (plan) ink.warning else ink.quiet, size = 14.dp)
         }
         if (row.pictures.isNotEmpty()) ChatStrip(room, row.pictures, Modifier.padding(top = 4.dp, bottom = 4.dp)) { room.opened[row.turn.id] = true }
     }
@@ -638,8 +661,9 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
             Glyph(when (tone) { "bad" -> G.CircleExclamationPoint; "warn" -> G.TriangleExclamationPoint; else -> G.Info }, tint = color, size = 16.dp)
         }
         Column(Modifier.weight(1f)) {
-            Text(said(item.text), color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
-            item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(said(it), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp) }
+            // A note of taking back is made of several sentences: each is said on its own.
+            Text(saidSentences(item.text), color = ink.text, fontSize = 15.sp, lineHeight = 22.sp)
+            item.json.optString("more").takeIf { it.isNotEmpty() }?.let { Text(saidSentences(it), color = ink.muted, fontSize = 14.5.sp, lineHeight = 21.sp) }
             // What can be done about it, up to three things, while they still apply: "Go On at 18:00" only while the limit holds.
             val actions = (item.json.optJSONArray("actions")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }
                 ?: listOfNotNull(item.json.optJSONObject("action"))).take(3)
@@ -660,12 +684,13 @@ private fun NoteRow(room: ChatRoom, item: ChatItem) {
     }
 }
 
-/** A turn that ended in a failure of its own: said, with what is known. */
+/** A turn that ended in a failure of its own: said, with what is known. The agent's own note in the turn says it instead;
+ * the notes of taking back that a turn could not be recorded, or its new files were not kept, say nothing of why it failed. */
 @Composable
 private fun LostRow(room: ChatRoom, turn: ChatItem) {
     val name = room.hello?.name?.ifEmpty { null } ?: "The agent"
     val unknown = turn.json.optString("end") == "unknown"
-    if (!unknown && room.items.any { it.turn == turn.id && it.kind == "note" }) return
+    if (!unknown && room.items.any { it.turn == turn.id && it.kind == "note" && !takebackNote(it) }) return
     Row(Modifier.fillMaxWidth().padding(top = 12.dp).testTag("lost-${turn.id}"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Box(Modifier.padding(top = 3.dp)) { Glyph(G.CircleExclamationPoint, tint = ink.danger, size = 16.dp) }
         Column(Modifier.weight(1f)) {

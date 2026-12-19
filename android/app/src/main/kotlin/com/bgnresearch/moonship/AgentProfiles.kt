@@ -75,18 +75,26 @@ internal object PlanWords {
     }
 }
 
+/** How Moonship writes a time of day, as the window and the computer's own sentences do: 14:26, whatever hours the phone
+ * itself is set to show, so that a screen has one clock (the list's row and the bell's entry beside it). */
+internal const val CLOCK = "HH:mm"
+
+/** A moment's time of day by [CLOCK], in [zone]: the phone's own unless another is named. */
+internal fun timeOfDay(millis: Long, zone: TimeZone = TimeZone.getDefault()): String =
+    SimpleDateFormat(CLOCK, Locale.ROOT).apply { timeZone = zone }.format(Date(millis))
+
 /** When a window starts anew, in the phone's zone and words: today's as the time alone, this week's with its day, a later one
  * as its date. In Turkish with the ending the time or the month is read with, `Cmt 00:00'da`, where [ending]: a limit's row
- * says the time alone. */
+ * says the time alone. The time is by [CLOCK]. */
 internal object ResetWords {
-    fun at(seconds: Long, nowMillis: Long, zone: TimeZone, locale: Locale, hours24: Boolean, ending: Boolean = true): String {
+    fun at(seconds: Long, nowMillis: Long, zone: TimeZone, locale: Locale, ending: Boolean = true): String {
         val turkish = locale.language == "tr"
         val then = Calendar.getInstance(zone, locale).apply { timeInMillis = seconds * 1000 }
         val today = Calendar.getInstance(zone, locale).apply { timeInMillis = nowMillis }
         fun day(calendar: Calendar) = TimeUnit.MILLISECONDS.toDays(
             calendar.timeInMillis + calendar.get(Calendar.ZONE_OFFSET) + calendar.get(Calendar.DST_OFFSET))
         val days = day(then) - day(today)
-        val time = if (hours24) "HH:mm" else "h:mm a"
+        val time = CLOCK
         val pattern = when {
             days <= 0 -> time
             days <= 6 -> "EEE $time"

@@ -211,6 +211,10 @@ internal fun ClientWindow(fleet: Fleet, unlock: () -> Unit) {
                             is LivePage -> LiveScreens(fleet, below)
                             is MarkupPage -> MarkupScreen(fleet, below)
                             is PullPage -> PullScreen(fleet, below)
+                            is TasksPage -> TasksScreen(fleet, below)
+                            is TaskPage -> TaskScreen(fleet, below)
+                            is IssuesPage -> IssuesScreen(fleet, below)
+                            is IssuePage -> IssueScreen(fleet, below)
                             is Overlay -> Unit
                         }
                     }

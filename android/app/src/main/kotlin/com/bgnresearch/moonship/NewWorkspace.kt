@@ -96,7 +96,15 @@ internal fun firstLine(task: String): String {
 
 /** The sheet for a new workspace. What was typed lives in the fleet, so it is
  * there again after the sheet was closed or a start failed. */
-internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo, here: Boolean) : Panel, Overlay {
+internal class StartForm(val fleet: Fleet, host: Computer, source: WorkspaceInfo, here: Boolean) : Panel, Overlay, java.io.Closeable {
+    /** What was written here before an issue's words filled the sheet: it comes back once this one is started or left. */
+    var aside: String? = null
+
+    override fun close() {
+        aside?.let { fleet.startWords.setTextAndPlaceCursorAtEnd(it) }
+        aside = null
+    }
+
     var host by mutableStateOf(host)
         private set
     var source by mutableStateOf(source)
@@ -415,7 +423,7 @@ private fun Form(fleet: Fleet, form: StartForm) {
     if (profiles && form.chats) FormControl(t(R.string.new_tab_open_as), "new-form", form.chat, Modifier.padding(top = 14.dp), wide = true) {
         form.chosen = it
     }
-    val note = form.says?.let { it to true }
+    val note = form.says?.let { it to true } ?: form.aside?.let { t(R.string.start_aside) to false }
         ?: if (!host.interactive) t(R.string.start_offline, host.profile.name) to true
         else form.problem?.takeIf { form.place != Place.Folder }?.let { it to true }
         ?: if (!form.tasks && form.agent.isNotEmpty()) t(R.string.start_update, host.profile.name) to false else null
@@ -449,13 +457,13 @@ private fun Chip(label: String, tag: String, opens: Boolean, leading: @Composabl
 private fun ProjectChip(fleet: Fleet, form: StartForm) {
     val several = fleet.saved.count { it.profile.isBridge && it.interactive } > 1
     val label = if (several) form.source.project + " · " + form.host.profile.name else form.source.project
-    Chip(visibleText(label), "new-project", true, { Tile(form.source.project, form.host.hueOf(form.source.root), 18.dp) }) { close ->
+    Chip(visibleText(label), "new-project", true, { Tile(form.source.project, form.host.hueOf(form.source.root), 18.dp, form.source.mark) }) { close ->
         for (computer in fleet.saved.filter { it.profile.isBridge && it.projects.available }) {
             if (several) Text(computer.profile.name, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), color = ink.muted,
                 fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             for (row in computer.projects.listing.workspaces.filter { it.id.isNotEmpty() && it.folder == it.root }.distinctBy { it.root }) {
                 DropdownMenuItem(text = { Text(visibleText(row.project)) },
-                    leadingIcon = { Tile(row.project, computer.hueOf(row.root), 20.dp) },
+                    leadingIcon = { Tile(row.project, computer.hueOf(row.root), 20.dp, row.mark) },
                     trailingIcon = { if (computer === form.host && row.root == form.source.root) Glyph(G.Check, tint = ink.tint, size = 18.dp) },
                     onClick = { close(); form.project(computer, row) })
             }

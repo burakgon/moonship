@@ -109,6 +109,7 @@ internal class Computer(
     val agents = AgentBook(this)
     val conversations = ConversationBook(this)
     val board = ListBoard(this)
+    val schedule = TaskBook(this)
     val browser = WebBrowser(this)
     val standby = Standby(this)
     val facts = mutableStateMapOf<Int, Facts>()
@@ -123,6 +124,14 @@ internal class Computer(
     var hasLogin by mutableStateOf(initial.login != null)
         private set
     var onAttention: (Facts) -> Unit = {}
+
+    /** The attention tone for Terminal [id] as it is now, unless its plan stopped it and it goes on by itself at the reset. */
+    private fun attend(id: Int) {
+        val value = facts[id] ?: return
+        if (StatusHold.rings(value, sidebar.list?.plans?.get(id), System.currentTimeMillis() / 1000)) onAttention(value)
+    }
+    /** A Status of `error` that waits for the Sidebar answer that may name its plan's stop (0.29). */
+    internal val hold = StatusHold()
     var workspaceOpening by mutableStateOf(false)
     private var temporary: Credential? = null
     private var connection: Job? = null
@@ -686,6 +695,8 @@ internal class Computer(
         // its time by the computer's, so the difference is kept.
         if (layout.clock != 0L) clockOffset = layout.clock - System.currentTimeMillis() / 1000
         sidebar = layout.byClock(System.currentTimeMillis() / 1000)
+        // A tone that waited for this answer: its plan's stop, where it names one, decides.
+        for (id in hold.answered()) attend(id)
         val ids = layout.ordered.toSet()
         for (id in sessions.keys.toList()) if (id !in ids) {
             sessions.remove(id)?.close()
@@ -710,9 +721,14 @@ internal class Computer(
         if (value.id !in sessions) return
         sessions[value.id]?.rememberFolder(value.folder)
         val old = facts.put(value.id, value)
-        if (old != null && value.needsAttention && (old.marks < value.marks ||
-                old.status != value.status || old.openAsyncQuestions < value.openAsyncQuestions)
-        ) onAttention(value)
+        val due = old != null && value.needsAttention && (old.marks < value.marks ||
+            old.status != value.status || old.openAsyncQuestions < value.openAsyncQuestions)
+        // Said as it was until the Sidebar answer after it was read, which names a plan's stop where there is one; its tone
+        // waits with it.
+        if (hold.told(old, value, sidebar, android.os.SystemClock.elapsedRealtime(), due)) scope.launch {
+            delay(StatusHold.WAIT)
+            if (hold.expire(value.id, android.os.SystemClock.elapsedRealtime())) attend(value.id)
+        } else if (due) attend(value.id)
         if (value.exitStatus != null && old?.exitStatus == null) sessions[value.id]?.cancelInput()
     }
 
@@ -932,7 +948,8 @@ internal class Computer(
         }
     }
 
-    fun selectOpened(id: Int, attempt: Opening? = null) {
+    /** Goes to tab [id] once this phone has it, for five seconds at most; else says [unseen]. */
+    fun selectOpened(id: Int, attempt: Opening? = null, unseen: Int = R.string.projects_check) {
         if (attempt?.current == false) return
         if (id in sessions) {
             select(id)
@@ -945,7 +962,7 @@ internal class Computer(
                     snapshotFlow { !pending.current || id in sessions }.first { it }
                 }
                 if (pending.current) {
-                    if (id in sessions) select(id) else notice = R.string.projects_check
+                    if (id in sessions) select(id) else notice = unseen
                 }
             } finally {
                 pending.finish()

@@ -34,6 +34,22 @@ impl Viewer {
         })
     }
 
+    /// Changes is read again where a chat's turn, or a command the person
+    /// ran through it, ended: what it changed shows without a pulse.
+    pub(super) fn chats_ended(&mut self, view: View) {
+        let mut any = false;
+        for (route, terminal) in self.talks.take_ended() {
+            let workspace = self.bar.as_ref().and_then(|bar| bar.workspace_of(terminal)).map(|ws| ws.id.clone());
+            if let Some(workspace) = workspace.filter(|_| route.same(&self.connection)) {
+                self.shipping.files_changed(&route, &workspace);
+                any = true;
+            }
+        }
+        if any {
+            self.tend_shipping(view);
+        }
+    }
+
     pub(super) fn tend_shipping(&mut self, view: View) {
         let front = self.shipped(view);
         let workspace = front.as_ref().map(|front| front.id.clone());

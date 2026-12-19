@@ -1,0 +1,250 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Scheduled tasks (0.29, part tasks), as the window's page says them. -->
+    <string name="tasks_title">Scheduled Tasks</string>
+    <string name="tasks_refresh">Read Again</string>
+    <string name="tasks_none">No scheduled tasks yet</string>
+    <string name="tasks_about">A scheduled task tells an agent the same words on a clock: every morning, on weekdays, once a month or as a cron line says. Each run starts a new workspace, or goes on in one conversation, on the computer you choose, even with every window closed.</string>
+    <string name="tasks_on_computer">Tasks are made and edited in Moonship on the computer they run on.</string>
+    <string name="tasks_edit_on_computer">This task is edited in Moonship on %1$s.</string>
+    <string name="tasks_no_computer">Connect to a computer to see its scheduled tasks.</string>
+    <string name="tasks_older">Update Moonship on that computer to use Scheduled Tasks there.</string>
+    <string name="task_switch">Switched on</string>
+    <string name="task_running_now">Running now</string>
+    <string name="task_off">Off</string>
+    <string name="task_next_short">Next %1$s</string>
+    <string name="task_no_more">No more runs</string>
+    <string name="task_in_folder">In the folder itself</string>
+    <string name="task_made_waiting">Made by %1$s. Switch it on to let it run.</string>
+    <string name="task_maker_none">a program</string>
+    <string name="task_made_on">%1$s: its agent asks first at most</string>
+    <string name="task_reading">Reading…</string>
+    <string name="task_gone">This task is no longer there.</string>
+    <string name="task_label_made_by">Made By</string>
+    <string name="task_label_next">Next</string>
+    <string name="task_label_when">When</string>
+    <string name="task_label_says">Says</string>
+    <string name="task_label_where">Where</string>
+    <string name="task_label_agent">Agent</string>
+    <string name="task_label_runs_with">Runs With</string>
+    <string name="task_label_unattended">Unattended</string>
+    <string name="task_label_check">Check First</string>
+    <string name="task_label_limits">Limits</string>
+    <string name="task_label_sleep">After Sleep</string>
+    <string name="task_next_words">%1$s (%2$s)</string>
+    <string name="task_not_in_git">This folder is not in Git: each run works on your only copy.</string>
+    <string name="task_place_conversation">A new message each run in “%1$s” of %2$s</string>
+    <string name="task_a_conversation">a conversation</string>
+    <string name="task_its_agent">its agent</string>
+    <string name="task_place_folder">In the folder of %1$s itself, each run</string>
+    <string name="task_place_branch">A new workspace of %1$s each run, from %2$s</string>
+    <string name="task_place_new">A new workspace of %1$s each run</string>
+    <string name="task_runs_with">Runs with what that conversation has when the time comes</string>
+    <string name="task_runs_with_unread">%1$s; what it has now could not be read.</string>
+    <string name="task_runs_with_closed">%1$s. It is closed now, and opens as its agent\'s own settings say.</string>
+    <string name="task_runs_with_follows">%1$s. It goes on in its agent\'s own program now, where a task cannot add a message: go on with it as a chat there.</string>
+    <string name="task_runs_with_full">%1$s; now: %2$s: the task\'s words run without asking.</string>
+    <string name="task_runs_with_now">%1$s; now: %2$s.</string>
+    <string name="task_may_plan">Plan First</string>
+    <string name="task_may_ask">Ask First</string>
+    <string name="task_may_edits">Accept Edits</string>
+    <string name="task_may_auto">Auto</string>
+    <string name="task_may_full">Full Access</string>
+    <string name="task_may_plan_about">Reads and plans; changes nothing.</string>
+    <string name="task_may_ask_about">Reads; asks you before it edits a file or runs a command, and the run waits for you.</string>
+    <string name="task_may_edits_about">Edits files in its folder without asking; asks you before it runs a command.</string>
+    <string name="task_may_auto_about">Its own reviewer allows what is routine; asks you about the rest.</string>
+    <string name="task_may_full_about">Edits any file and runs any command without asking.</string>
+    <string name="task_barred_tail">%1$s Its runs fail until then.</string>
+    <string name="task_own_home">This profile has its own home, %1$s: what the agent may do there is decided by that home\'s own settings, which Moonship does not read.</string>
+    <string name="task_own_program">This profile has its own program, %1$s: what the agent may do there is decided by that program\'s own settings, which Moonship does not read.</string>
+    <string name="task_own_both">This profile has its own home, %1$s, and its own program, %2$s: what the agent may do there is decided by their own settings, which Moonship does not read.</string>
+    <string name="task_settings_apply">The agent\'s own settings and the repository\'s settings for it still apply: what they allow, it does without asking.</string>
+    <string name="task_check">Runs only where this ends with 0: %1$s</string>
+    <string name="task_limit_none">No time limit</string>
+    <string name="task_limit_after">Stopped after %1$s</string>
+    <string name="task_limits">%1$s; %2$s</string>
+    <string name="task_overlap_skip">if the last run still goes: skip this run</string>
+    <string name="task_overlap_queue">if the last run still goes: run it after</string>
+    <string name="task_overlap_stop">if the last run still goes: stop the last run</string>
+    <string name="task_sleep_catch">A time missed while asleep runs once at wake</string>
+    <string name="task_sleep_note">A time missed while asleep is noted, not run</string>
+    <string name="task_run_now">Run Now</string>
+    <string name="task_stop_run">Stop Run</string>
+    <string name="task_duplicate">Duplicate</string>
+    <string name="task_delete">Delete…</string>
+    <string name="task_delete_title">Delete this task?</string>
+    <string name="task_delete_question">Delete “%1$s”? Its history goes; the workspaces its runs made stay.</string>
+    <string name="task_delete_yes">Delete</string>
+    <string name="task_starts">It starts in a moment.</string>
+    <string name="task_history">History</string>
+    <string name="task_no_runs">No runs yet.</string>
+    <string name="task_press_open">Press to open its conversation.</string>
+    <string name="task_words_wait">Its words wait in the conversation\'s queue.</string>
+    <string name="task_ran_with">Ran with %1$s. %2$s</string>
+    <string name="task_ran_with_alone">Ran with %1$s.</string>
+    <string name="task_end_running">Running</string>
+    <string name="task_end_asking">Waiting for You</string>
+    <string name="task_end_done">Done</string>
+    <string name="task_end_quiet">Done, Nothing to Say</string>
+    <string name="task_end_failed">Failed</string>
+    <string name="task_end_stopped">Stopped</string>
+    <string name="task_end_skipped">Skipped</string>
+    <string name="task_end_missed">Missed</string>
+    <string name="task_end_paused">Paused</string>
+    <string name="task_how_now">Run Now</string>
+    <string name="task_how_late">Caught up</string>
+    <string name="task_how_queued">After the last</string>
+    <string name="task_when_once">Once: %1$s</string>
+    <string name="task_every_minute">Every minute</string>
+    <string name="task_every_hour">Every hour</string>
+    <plurals name="task_every_minutes">
+        <item quantity="one">Every minute</item>
+        <item quantity="other">Every %d minutes</item>
+    </plurals>
+    <plurals name="task_every_hours">
+        <item quantity="one">Every hour</item>
+        <item quantity="other">Every %d hours</item>
+    </plurals>
+    <plurals name="task_every_days">
+        <item quantity="one">Every day</item>
+        <item quantity="other">Every %d days</item>
+    </plurals>
+    <string name="task_every_day_at">Every day at %1$s</string>
+    <string name="task_weekdays_at">Weekdays at %1$s</string>
+    <string name="task_weekends_at">Weekends at %1$s</string>
+    <string name="task_days_at">%1$s at %2$s</string>
+    <string name="task_and">%1$s and %2$s</string>
+    <string-array name="task_days">
+        <item>Mondays</item>
+        <item>Tuesdays</item>
+        <item>Wednesdays</item>
+        <item>Thursdays</item>
+        <item>Fridays</item>
+        <item>Saturdays</item>
+        <item>Sundays</item>
+    </string-array>
+    <string name="task_monthly">Monthly on the %1$s at %2$s</string>
+    <string name="task_monthly_last">Monthly on the %1$s at %2$s, or the month\'s last day</string>
+    <string name="task_cron">As the cron line %1$s says</string>
+    <string name="task_today_at">Today at %1$s</string>
+    <string name="task_tomorrow_at">Tomorrow at %1$s</string>
+    <string name="task_yesterday_at">Yesterday at %1$s</string>
+    <string name="task_on_at">On %1$s at %2$s</string>
+    <string name="task_pattern_day" translatable="false">EEEE</string>
+    <string name="task_pattern_date">EEEE d MMMM</string>
+    <string name="task_pattern_year" translatable="false">d MMMM yyyy</string>
+    <string name="task_pattern_short" translatable="false">d MMM</string>
+    <string name="task_pattern_short_year" translatable="false">d MMM yyyy</string>
+    <string name="task_short_today">Today %1$s</string>
+    <string name="task_short_tomorrow">Tomorrow %1$s</string>
+    <string name="task_in_a_moment">in a moment</string>
+    <string name="task_just_now">just now</string>
+    <plurals name="task_in_minutes">
+        <item quantity="one">in 1 minute</item>
+        <item quantity="other">in %d minutes</item>
+    </plurals>
+    <plurals name="task_in_hours">
+        <item quantity="one">in 1 hour</item>
+        <item quantity="other">in %d hours</item>
+    </plurals>
+    <plurals name="task_in_days">
+        <item quantity="one">in 1 day</item>
+        <item quantity="other">in %d days</item>
+    </plurals>
+    <plurals name="task_minutes_ago">
+        <item quantity="one">1 minute ago</item>
+        <item quantity="other">%d minutes ago</item>
+    </plurals>
+    <plurals name="task_hours_ago">
+        <item quantity="one">1 hour ago</item>
+        <item quantity="other">%d hours ago</item>
+    </plurals>
+    <plurals name="task_days_ago">
+        <item quantity="one">1 day ago</item>
+        <item quantity="other">%d days ago</item>
+    </plurals>
+    <plurals name="task_seconds">
+        <item quantity="one">1 second</item>
+        <item quantity="other">%d seconds</item>
+    </plurals>
+    <plurals name="task_minutes">
+        <item quantity="one">1 minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="task_hours">
+        <item quantity="one">1 hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
+
+    <!-- Issues (0.29, part tasks), as the window's page says them. -->
+    <string name="issues_title">Issues</string>
+    <string name="issues_refresh">Read Again</string>
+    <string name="issues_new">New Issue</string>
+    <string name="issues_search">Search issues</string>
+    <string name="issues_open">Open</string>
+    <string name="issues_closed">Closed</string>
+    <string name="issues_all">Open and Closed</string>
+    <string name="issues_everyone">Everyone\'s</string>
+    <string name="issues_mine">Opened by Me</string>
+    <string name="issues_assigned">Assigned to Me</string>
+    <string name="issues_any_label">Any Label</string>
+    <string name="issues_none">No issues here.</string>
+    <string name="issues_none_fit">No issue fits these filters.</string>
+    <string name="issues_no_project">Open a folder of a project on GitHub first: its issues show here.</string>
+    <string name="issue_draft_by">Draft by %1$s · not sent</string>
+    <string name="issue_row">#%1$d · %2$s · %3$s</string>
+    <string name="issue_row_in">#%1$d · in %2$s</string>
+    <plurals name="issue_comments">
+        <item quantity="one">1 comment</item>
+        <item quantity="other">%d comments</item>
+    </plurals>
+    <plurals name="issue_comments_earlier">
+        <item quantity="one">1 earlier comment is on GitHub.</item>
+        <item quantity="other">%d earlier comments are on GitHub.</item>
+    </plurals>
+    <string name="issue_facts">#%1$d · %2$s · opened %3$s by %4$s</string>
+    <string name="issue_state_open">Open</string>
+    <string name="issue_state_closed">Closed</string>
+    <string name="issue_state_not_planned">Closed as not planned</string>
+    <string name="issue_assigned">Assigned to %1$s</string>
+    <string name="issue_milestone">Milestone: %1$s</string>
+    <string name="issue_worked_in">Worked on in %1$s</string>
+    <string name="issue_no_description">No description.</string>
+    <string name="issue_picture">Picture on GitHub</string>
+    <string name="issue_start">Start a Workspace</string>
+    <string name="issue_open_workspace">Open Its Workspace</string>
+    <string name="issue_start_another">Start Another</string>
+    <string name="issue_close">Close…</string>
+    <string name="issue_close_done">Close as Done</string>
+    <string name="issue_close_not_planned">Close as Not Planned</string>
+    <string name="issue_reopen">Reopen</string>
+    <string name="issue_assign">Assign to Me</string>
+    <string name="issue_unassign">Unassign Me</string>
+    <string name="issue_labels">Labels…</string>
+    <string name="issue_labels_title">Labels</string>
+    <string name="issue_no_labels">This repository has no labels.</string>
+    <string name="issue_github">Open on GitHub</string>
+    <string name="issue_write">Write a comment</string>
+    <string name="issue_comment">Comment</string>
+    <string name="issue_commented">Commented.</string>
+    <string name="issue_did_close">Closed.</string>
+    <string name="issue_did_reopen">Reopened.</string>
+    <string name="issue_did_assign">Assigned to you.</string>
+    <string name="issue_did_unassign">No longer assigned to you.</string>
+    <string name="issue_did_labels">Labels changed.</string>
+    <string name="issue_made">Issue #%1$d was made.</string>
+    <string name="issue_new_in">New Issue in %1$s</string>
+    <string name="issue_title_label">Title</string>
+    <string name="issue_title_hint">What is wrong or wanted, in a line.</string>
+    <string name="issue_body_label">Description</string>
+    <string name="issue_body_hint">Markdown, as GitHub reads it: what happens, what should, and how to see it.</string>
+    <string name="issue_make">Make Issue</string>
+    <string name="issue_needs_title">An issue needs a title.</string>
+    <string name="issue_drafted">Drafted by %1$s. Nothing goes to GitHub until you press Make Issue.</string>
+    <string name="issue_discard_draft">Discard Draft</string>
+    <string name="issue_leave">Press back again to leave this issue unmade: what you wrote goes.</string>
+    <string name="start_aside">Your earlier draft is kept, and comes back once this one is started or left.</string>
+    <string name="task_full_access">Full access</string>
+    <string name="task_plan_reached">Its agent reached its %1$s, which is no failure: %2$s.</string>
+</resources>

@@ -14,7 +14,7 @@ _Avoid_: session, block, space, workspace, process
 A saved connection to Moonship on another computer. Each Bridge names a computer and the SSH route to it. Disconnecting keeps the Terminals on that computer running.
 
 **Computers**
-The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the bar at the bottom, Go ▸ Computers… or a computer's heading.
+The card that lists the other computers saved here and those connected to this one, each with one thing to do about its connection. Open it from the Sidebar's foot or the bar at the bottom, Go ▸ Computers…, a computer's heading, or Computers and Phones in Settings.
 
 **Project**
 A folder on one computer. A Git repository groups its main checkout and linked worktrees under one project. A plain folder works on its own.
@@ -23,7 +23,7 @@ A folder on one computer. A Git repository groups its main checkout and linked w
 A task’s saved place on one computer: its name, the folder it starts in and its Terminals. In a Git repository a new workspace usually gets a branch and a folder of its own. It can share the folder of another workspace instead. A shell can change directories without changing workspace. Closing the last Terminal leaves a saved workspace that can be reopened.
 
 **Task**
-What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it.
+What the user asks of an agent when starting a workspace. It is the agent’s first message, and the workspace takes its name from it. Not a **Scheduled task**, said on a clock, nor an **Issue**, which a Task can start from.
 _Avoid_: prompt, issue, ticket
 
 **Setup** (of a project)
@@ -31,30 +31,31 @@ The one command that a new workspace of a project runs first, where its agent wi
 _Avoid_: setup script, bootstrap, init, hook
 
 **Next step**
-What the Changes panel offers on its button: commit, push, open a pull request, view it, or delete the workspace.
+What the Changes panel's button offers: the one step that comes next for the branch, in this order of need: continue a merge or a rebase, commit, pull, push, push replacing the remote branch, **Update from main**, open a pull request or view it, or delete the workspace. The other steps stand under the arrow beside it, each dim with why where it cannot be taken yet.
 _Avoid_: action, workflow
 
 **Forget** (a workspace)
-Take a closed workspace off the list. Its folder, branch and files stay.
+Take a closed workspace off the list. Its folder, branch and files stay. Not **Archived**, which keeps the workspace whole on a page of its own.
 _Avoid_: remove, close, archive
 
 **Delete** (a workspace)
-Close its Terminals and take it off the list. If Moonship made its folder, the folder goes too, and so does the branch made with it once all commits are elsewhere. Uncommitted files move to Git’s stash first. Any other folder stays.
+Close its Terminals and take it off the list. If Moonship made its folder, the folder goes too, and so does the branch made with it once all commits are elsewhere. Uncommitted files move to Git’s stash first. Any other folder stays. Clean Up Workspaces… proposes many at once, by the **Cleanup rule**.
 _Avoid_: remove, discard, clean up
 
 **Sidebar**:
-The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024).
+The list on the left. Each computer has a heading, and its Projects stand under it. Under a Project stand the Agents in its own folder and then the workspaces made for a task. A row shows who it is, what it last said or asks, since when, and at its end its Status. A workspace with several Agents has a row for each under its name. Helpers at work hang under the row of their opener. A Terminal without an Agent has no row. Users can fold a computer and a Project (ADR-0024). A row **Marked Done** waits folded at its Project's foot, a **Snoozed** one until its time, and an **Archived** workspace on a page of its own. At the Sidebar's foot stand Computers, the bell of **Notifications** and Settings, unless the **Bar at the bottom** holds them.
 _Avoid_: tab bar, navigator, folder tree
 
 **Main area**:
 The card between the Sidebar and the optional right panel. It shows the tabs and Panes of the workspace in front, its files and its changes.
+_Avoid_: canvas, viewport, stage
 
 **Right panel**:
 Changes or Files of the workspace in front, beside the Main area.
 _Avoid_: inspector, drawer
 
 **Bar at the bottom**:
-One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; Computers and Settings then stand at the Sidebar's foot.
+One quiet line along the window's bottom edge, on the window's own ground, about the whole computer in front: Computers, the bell of **Notifications** and Settings at its start, then what each plan of that computer's Profiles has left; at its end how many Agent updates Update All would bring there, how many Development servers it runs, and a cup while it is Kept awake. A setting turns it off; those buttons then stand at the Sidebar's foot.
 _Avoid_: status bar, footer
 
 **Kept awake**:
@@ -62,9 +63,8 @@ A computer whose Core holds off idle sleep while any Agent there works, in a Ter
 _Avoid_: caffeinated, no sleep
 
 **Search**:
-The one field that finds workspaces, tabs, files, commands and Development servers on every connected computer.
-_Avoid_: quick open, command palette, switcher
-_Avoid_: canvas, viewport, stage
+The one field that finds workspaces, tabs, files, commands, settings, Development servers and conversations by what was said in them, on every connected computer; an issue's number or address offers the issue. A **Sign** typed first keeps it to one kind of thing.
+_Avoid_: quick open, command palette, switcher; **Find in Project** (words in the files)
 
 **Development server**:
 A program of the work on a computer that listens on one of its ports: one that runs in a Terminal there, or below one, or works in the folder of a project or workspace there. What a computer runs for itself, such as the build daemons of Gradle and Kotlin, is none.
@@ -99,7 +99,7 @@ A way to go through a Terminal's screen and scrollback and select text with the 
 _Avoid_: mark mode, visual mode
 
 **Theme**:
-The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, OLED) or one imported from a Ghostty or iTerm2 file. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
+The colors the Terminals are drawn in, and the App around them is tinted with: one of Moonship's own (Light, Dark, Slate, OLED) or one imported from a Ghostty or iTerm2 file. Dark is a neutral grey; Slate is the blue-grey dark that Moonship had before 0.29; OLED is true black. The settings name a light one and a dark one, shown as macOS's appearance is, or one alone.
 _Avoid_: color scheme, palette (for the user's word)
 
 ### Agents
@@ -117,7 +117,7 @@ The Status of an Agent that is waiting for the user: a permission, a question or
 _Avoid_: needs input, waiting, attention
 
 **Done**:
-The Status of an Agent that has finished and whose result the user has not looked at yet.
+The Status of an Agent that has finished and whose result the user has not looked at yet. Not **Marked Done**, the user's mark on a row.
 _Avoid_: complete, finished
 
 **Reported Status**:
@@ -133,7 +133,7 @@ A Tab whose program is `moonship chat`: the conversation with an **Agent** drawn
 _Avoid_: thread, session, transcript (for the whole)
 
 **Form**:
-How a conversation with an Agent is shown in its Tab: as a chat or in its **Terminal**, the Agent's own program. An Agent that goes on in its Terminal only looks different as a chat: Moonship joins the server the Agent runs for itself, or reads its transcript and types there what is written. A **Chat** holds its Terminal itself, so its other form starts the Agent's own program, with the Agent's own resume.
+How a conversation with an Agent is shown in its Tab: as a chat or in its **Terminal**, the Agent's own program. An Agent that goes on in its Terminal only looks different as a chat: Moonship joins the server the Agent runs for itself, or reads its transcript and types there what is written, only while the Agent is in front in its Terminal and asks nothing. A **Chat** holds its Terminal itself, so its other form starts the Agent's own program, with the Agent's own resume. Both forms hold one conversation: one begun or taken up by hand in a Chat's Terminal is the Chat's when the user comes back, where the Agent says which it holds.
 _Avoid_: mode, view
 
 **Card**:
@@ -156,6 +156,26 @@ _Avoid_: New Workspace card, start page, home
 Where the **Profiles** of each computer are set up: listed at the left with their plans and versions, the one chosen at the right with its limits, its sign-in, its program, what it starts with and its **Agent update**. A new one is made there in one form.
 _Avoid_: Agents card, accounts, providers
 
+**Fallback**:
+The **Profile** that a start from a window goes to while this one's plan is used up, named on the profile's page, or None. A fallback that is used up or signed out passes on to its own, never back (ADR-0038).
+_Avoid_: failover, backup account
+
+**Going on** (at a reset):
+A **Chat** stopped by its plan sending "continue" once when the plan starts anew, unless someone writes first: Go On in the chat, or the way of every chat where Settings says so.
+_Avoid_: auto-resume, retry
+
+**Project's own profile**:
+The **Profile** that every new piece of work in a **Project** starts with, in place of the one used last: Agent on the project's page, or Start New Work With… in its menu. Goes in, beside it, names where that work happens.
+_Avoid_: default agent
+
+**Hidden profile**:
+A **Profile** that no **Agent picker** offers. It stays set up and signed in, and can still be another's **Fallback**.
+_Avoid_: disabled, archived
+
+**Profile colour**:
+One of eight colours a **Profile** can be given: a mark before its name wherever it is named.
+_Avoid_: tag, label
+
 **Helper**:
 A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers.
 _Avoid_: child, subprocess, background job
@@ -165,8 +185,278 @@ A conversation with an **Agent** in a **Helper**. Its opener and the user can ta
 _Avoid_: keystroke, broadcast, job
 
 **Alert**:
-A short sound the App plays when an Agent's Status changes in a way the user should hear. Alerts never speak.
-_Avoid_: notification, ping, beep
+How a computer tells the user that a **Notification** came, as Settings says for each kind: a sound, a banner or the number on the Dock. Alerts never speak. A **Muted** row and **Quiet hours** ring none.
+_Avoid_: ping, beep; notification (for the sound or the banner)
+
+### In a chat
+
+**Head**:
+The band at the top of a **Chat**: its name, and at the right how much of the Agent's work shows.
+_Avoid_: title bar, header
+
+**Card about the conversation**:
+What a **Chat**'s name, or the ring of its context, opens: the Agent and Profile, model, folder, plan, context and tokens, as far as the Agent tells them. Not a **Card**, which asks the user something.
+_Avoid_: info panel, details
+
+**Chats show**:
+The setting of how much of an Agent's work every **Chat** shows: Everything, Hide What Worked or Only Messages.
+_Avoid_: verbosity, filter
+
+**Rail**:
+The marks of the user's messages at a **Chat**'s right edge: pointing at one shows it, pressing it goes there.
+_Avoid_: minimap, scrollbar
+
+**Strip**:
+The line above a **Chat**'s field with the **Sub-agents** and shells that go on by themselves, and the step of the plan on now.
+_Avoid_: status line, tray
+
+**Waiting message**:
+A message written while the Agent works: it waits above the field and is sent when the turn comes, or is added to the turn now where the user chose that.
+_Avoid_: queued message, queue, steer
+
+**Paused**:
+The **Waiting messages** of a **Chat** whose Agent the user stopped: they wait until the user resumes them, sends them all now or writes another.
+_Avoid_: held, blocked (Blocked is a Status)
+
+**Draft put aside**:
+The words of a **Chat**'s field kept in its Project's list with ⌘S, for any Chat of that Project to take up.
+_Avoid_: saved prompt, snippet, template
+
+**Quote**:
+A selection that goes with the next message as a quoted block, shown in the field as a chip that says where it is from. Add to Chat makes one.
+_Avoid_: reference, mention
+
+**Access**:
+What an Agent may do in a **Chat** without asking: Ask First, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them and never lands on Full Access (ADR-0035).
+_Avoid_: permission mode, sandbox, YOLO
+
+**Mark up**:
+Drawing on a picture before it goes to an Agent; the marked picture takes the place of the first.
+_Avoid_: annotate, edit (for the user's word)
+
+**Checkpoint**:
+The files of a **Chat**'s folder as a turn began or ended, kept as a Git tree under refs of Moonship's own, out of the user's way (ADR-0031).
+_Avoid_: snapshot, savepoint, backup
+
+**Edit from Here**:
+Going back in a **Chat** to before a message of the user's, with its words in the field, and with its **Checkpoints** the files too, where the user chose that. Undo brings it all back until something is sent.
+_Avoid_: rewind, revert, undo (for the whole)
+
+**Fork**:
+A new **Chat** that goes on from an answer of another, with the same Agent, while the first stays as it was. A fork stays in its workspace.
+_Avoid_: branch (for a conversation), clone, copy
+
+**Side question**:
+A **Fork** opened beside its **Chat**, with Ask on the Side, `/btw` or `/side`, whose words never go back into the chat unless the user adds one with Add to the Chat. Not a **Consultation**, which is a Helper's.
+_Avoid_: aside, btw (for the whole)
+
+**Continuation**:
+A new **Chat** in which another Agent, or a plan's **Fallback**, goes on from a conversation, given what was said: Continue with Another Agent… Not a **Resume**, which is the same conversation coming back.
+_Avoid_: handoff (the Core's), transfer
+
+**Agent Client Protocol** (ACP):
+The protocol an agent's chat mode speaks. Any agent that speaks it can be a **Chat**, as Gemini CLI, Qwen Code, Auggie, Kimi, Cline and Droid are.
+_Avoid_: ACP server (for the agent)
+
+**Command line** (in a chat):
+A line that runs in the workspace, as the Agent's own program runs one, in every **Chat** whose Agent can run a line: `!` typed as the first key in the empty field makes the field one, and it says so before Return. Only a key press makes one: words that begin with `!` and come pasted, dictated, queued or handed over are words. In Pi, `!!` runs it without the Agent reading what it printed.
+_Avoid_: shell escape, bang command
+
+**Panel** (of a chat):
+What opens above a **Chat**'s field to show or change one thing of the Agent's, as its own program's command does: its MCP servers, memory, permissions, sub-agents, status and more. Not the **Right panel**.
+_Avoid_: popup, overlay, dialog
+
+**Memory file**:
+A file the Agent reads at the start of each conversation, such as `CLAUDE.md` or `AGENTS.md`.
+_Avoid_: instructions, system prompt
+
+**Rule** (of an agent):
+A line of an Agent's settings that lets it do a thing unasked, makes it ask first, or never lets it.
+_Avoid_: permission (for the line), allowlist
+
+**Sub-agent**:
+An agent that Claude Code hands part of the work to, set up in a file of its own. Not a **Helper**, which is a Terminal of Moonship's.
+_Avoid_: child agent, helper
+
+### Shipping the work
+
+**Update from main**:
+Bringing the new commits of the branch a **Workspace** started from into it, by a merge. Before the branch is pushed, Rebase onto main… puts its commits on top instead. The base's own name stands for main.
+_Avoid_: sync, rebase (for the merge)
+
+**Settled** (a conflict):
+A file whose conflict was given an answer while Git's merge or rebase still waits. Undo puts it back in conflict until the operation goes on.
+_Avoid_: resolved (until the operation goes on)
+
+**Pull request page**:
+A pull request's checks, conversation and **Next step** in the **Main area**, over its **Workspace**.
+_Avoid_: PR view, PR panel
+
+**Pull request mark**:
+The pull request's number and checks at the end of its **Workspace**'s row: a cross when checks fail, a dot while they run, a tick when they pass.
+_Avoid_: badge; status (a Status is an Agent's)
+
+**Writer**:
+The Agent that writes a commit message, or a pull request's title and description, when the sparkle beside the field is pressed.
+_Avoid_: generate, AI commit
+
+**Eye** (of a pull request):
+Tell the agent, on a **Pull request page**: the computer then tells the Workspace's Agent without a press of failed checks, new comments and a conflict, once per change and never while it works or asks, as a **Waiting message** from "Pull requests" in its conversation, which never goes into a turn under way (ADR-0034). New comments are those of the repository's owner, members and collaborators; others, a bot's too, are counted on the page and go only with Hand to the Agent.
+_Avoid_: autofix, autopilot
+
+### Projects, actions and files
+
+**Project page**:
+The page of one **Project**'s own settings, from its row, the Projects page or Settings: its name, colour and **Mark**, where its new workspaces go, what is **Brought along**, its **Project variables** and its **Cleanup rule**.
+_Avoid_: project settings card, project card
+
+**All Projects**:
+The settings every **Project** of a computer follows unless its own page says otherwise.
+_Avoid_: global, defaults
+
+**Mark** (of a project):
+The letters, at most two, or the emoji on a **Project**'s tile in the list.
+_Avoid_: icon, avatar, badge
+
+**Brought along**:
+The folders Git ignores, such as `node_modules`, that a new **Workspace** of a Project gets, copied or linked.
+_Avoid_: shared folders, symlinked deps
+
+**Project variables**:
+`NAME=value` pairs a **Project** gives every Terminal, Agent, **Action** and **Setup** of its folder and its **Workspaces**. They are kept on its computer, and a **Profile**'s value of the same name wins (ADR-0036).
+_Avoid_: env file, secrets
+
+**Cleanup rule**:
+Which **Workspaces** of a Project Clean Up Workspaces… proposes for deletion, merged ones and those untouched for some days, and whether merged ones that hold nothing go by themselves (ADR-0037).
+_Avoid_: auto-delete, prune
+
+**Folder per host and owner**:
+Cloning into `host/owner/name` under the folder where projects go, as ghq does.
+
+**Action**:
+A named command of a **Project**, such as Dev, Test, Lint or Build, run in a Terminal tab named after it: by a button, a key, Search, the command line or an Agent. It is kept on the computer, or in the repository's `.moonship/actions.json` for everyone who clones it.
+_Avoid_: script, run configuration; task (a **Task** is an agent's first message)
+
+**Proposed action**:
+An **Action** that Moonship read in the Project's own files, offered under Found in the Project. It runs only once the user keeps it.
+
+**Moment** (of an action):
+When an **Action** runs by itself: as a **Workspace** is made, or before one is deleted. Only the user sets one, and one from the repository runs only after each user's Allow (ADR-0033).
+_Avoid_: hook, trigger
+
+**Open In**:
+Opening a folder, or a file at its line, in the user's own editor or another app of theirs.
+_Avoid_: external editor (for the command)
+
+**Ignored file**:
+A file Git is told to leave alone, by `.gitignore`. The Files tree shows it dimmed.
+
+**Kept edits**:
+What was typed in a file and not saved, kept by the window so that it comes back after a restart.
+_Avoid_: autosave (nothing is written to the file)
+
+**Change bar**:
+The coloured bar beside lines of a file that differ from its last commit; a press on it shows what was there.
+_Avoid_: gutter mark, diff marker
+
+**Shortcut**:
+The keys of a command. The user's own are `keybind` lines in the settings file, shown and changed on Keyboard Shortcuts….
+_Avoid_: hotkey; keybinding (for the user's word)
+
+**Find in Project**:
+Words found in the files of the **Project** in front, on its computer, each at its line. Not **Search**, which finds no words in files.
+_Avoid_: grep, global search
+
+**Sign**:
+A character typed first in **Search** that keeps it to one kind of thing: `>` commands and settings, `@` conversations, `#` a tab by its number, as `#3`, `:` a Development server, `?` the signs.
+_Avoid_: prefix, mode
+
+### The list and what rings
+
+**Marked Done**:
+A row the user, or a rule they chose, has finished with. It waits folded at its Project's foot and comes back by itself when its Agent works, asks or fails. Not the **Done** Status.
+_Avoid_: resolved, closed, archived
+
+**Snoozed**:
+A row put away until a time. It comes back then, or when its Agent asks or fails.
+_Avoid_: hidden, later
+
+**Archived**:
+A **Workspace** taken out of the list and kept whole on the Archived Workspaces page until it is restored or deleted. One whose Agent asks something comes back by itself. Not **Forget**, which keeps nothing of it in the list.
+_Avoid_: forgotten, hidden
+
+**Muted**:
+A **Workspace** or Agent whose **Notifications** ring no **Alert** and count nowhere; they still come into the bell's list. A struck bell beside its name says so.
+_Avoid_: silenced, do not disturb
+
+**Notification**:
+An entry of the bell's list: what finished, asked or failed, a pull request's checks, a **Scheduled task**'s run. It is kept by the **Core** of the computer where it happened, the same in every window and phone, and rings as an **Alert**. One a **Program** posted says which Terminal it came from, as From Terminal 3, in the list and on the banner.
+_Avoid_: alert (for the entry), inbox, event
+
+**Quiet hours**:
+A span of the day when no **Alert** sounds or comes up. **Notifications** still come into the list.
+_Avoid_: do not disturb, focus
+
+### Around the work
+
+**Scheduled task**:
+Words said to an Agent on a clock by the **Core** of a computer, each **Run** a **Chat** in a new **Workspace** or a **Waiting message** in one conversation, with a history of every run (ADR-0041, ADR-0044). Not a **Task**, which is a workspace's first message.
+_Avoid_: bot, routine, automation, cron job
+
+**Run** (of a scheduled task):
+One time a **Scheduled task** was started, skipped or missed, as its history keeps it, with why.
+
+**Run Now**:
+A **Run** started by hand, at once, without the task's **Check First**.
+
+**Check First**:
+A command run before a scheduled **Run**, whose exit code decides whether it goes.
+_Avoid_: gate, precheck
+
+**Catch up**:
+The one **Run**, at wake, for the times a computer slept through.
+
+**Issue**:
+A GitHub issue of a **Project**'s repository, as its Issues page shows it: its words, pictures, comments and labels. A **Task** can start from one on the **New workspace page**.
+_Avoid_: ticket, task
+
+**Welcome page**:
+The page of first steps, shown at a first start and from Help ▸ Welcome…: the agents, with those that are a **Chat** through the **Agent Client Protocol** under More agents, chat or terminal, the look, alerts, the `moonship` command, a first Project and other devices. Each step can be skipped.
+_Avoid_: onboarding, wizard
+
+**Browser profile**:
+A set of browser pages that share cookies, storage and cache with each other and with no other, on a Mac. Always called by both words: a **Profile** is an Agent's.
+_Avoid_: profile (alone), container, session
+
+**Private page**:
+A page of the built-in Private **Browser profile**, which keeps nothing once its last page closes.
+_Avoid_: incognito
+
+**Import Cookies**:
+Copying the cookies of the sites the user ticks from another browser of the Mac into a **Browser profile** (ADR-0039).
+
+**Elements card**:
+Where the elements the user pointed at in a page wait, each with its note, until they go into an Agent's field.
+
+**Talk**:
+Saying words instead of typing them, heard on the Mac alone: Start Talking, or the Talk key. The words stand where the user was typing, and in a Terminal they never end with a Return (ADR-0040).
+_Avoid_: dictation (but for macOS's own setting), voice input, speech-to-text
+
+**Your words**:
+The user's list of names and words that **Talk** is told to expect.
+_Avoid_: vocabulary, dictionary
+
+**Section** (of Settings):
+A page of settings on one subject, listed at the left of Settings, the first six alone and the rest under Agents, Code or Devices.
+_Avoid_: tab; pane (a **Pane** is a Terminal)
+
+**Toast**:
+A short note at the window's bottom right of what was just done, its action such as Undo at its end, that goes by itself after five seconds while the pointer is not on it; three at most.
+_Avoid_: snackbar; banner (an **Alert**'s)
+
+**Short screen**:
+A phone's window lower than 720 points, as a folding phone's cover or a phone on its side: it gives its height to the work, with one line at the top, a thinner key bar and a field of one row.
+_Avoid_: compact mode, landscape
 
 ### What runs underneath
 
@@ -182,6 +472,10 @@ _Avoid_: holder, supervisor, watchdog
 The desktop window. It is one client of the Core: closing, updating or restarting it leaves every Terminal untouched.
 _Avoid_: GUI, frontend
 
+**Person** and **Program**:
+Who a request came from, as the **Core** tells it: the user in the **App**, on a phone, through another computer's **Bridge** or in a shell outside Moonship's Terminals, or a program in a Moonship Terminal, an Agent too. Everything below a Moonship Terminal's shell is a Program, a command the user types at its prompt too, and so is a shell inside tmux, screen or the like. Where the Core cannot see who asked, or did not answer, it was a Program. What only a Person may do, such as changing a **Profile**, reading a hidden value or allowing what runs by itself, is refused to a Program. One that leaves its session on purpose (`setsid`, a launchd or systemd job, a second login over ssh), or points Moonship at another runtime folder, passes: the check guards an Agent's ordinary commands and is no wall against a program of the user's account.
+_Avoid_: human, user (for the asker), trusted caller
+
 **Handoff**:
 The moment a running Core or Keeper passes every Terminal, intact, to a process running its next version: screen, scrollback and output produced during the switch included.
 _Avoid_: restart, reload, migration
@@ -191,7 +485,7 @@ A newer version of Moonship that BGN Research signed, fetched from the feed of i
 _Avoid_: upgrade, patch, OTA
 
 **Agent update**:
-A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents.
+A newer version of a **Profile**'s agent, brought by the command of the way it was installed: its own updater, npm or Homebrew. Moonship runs it only when asked, in a Terminal on that computer that the user sees, and only shows it where it would need a password or belongs to mise; Nix and an app update their own. The newest version is asked of the one address that tells it for that way, unless the settings of the computer that runs the agent say `agent-updates = off`: each computer's setting governs what that computer asks of the network, whichever window shows its agents. A missing agent is installed only from the **Welcome page**, at the user's press, with its makers' own line in a Terminal they watch (ADR-0027).
 _Avoid_: upgrade; auto-update (Moonship never updates an agent by itself); **Update** (Moonship's own)
 
 **Restore**:

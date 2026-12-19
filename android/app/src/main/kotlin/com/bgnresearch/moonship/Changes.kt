@@ -194,6 +194,19 @@ private fun label(step: Step, page: ReviewPage): String {
     }
 }
 
+/** What the button says while there is no step, as the window's does: the step it would be, and the line under it says why
+ * that cannot be now. Where the repository has no remote, no push and no count of commits to push. */
+@Composable
+private fun idle(page: ReviewPage): String {
+    val ship = page.desk.status ?: return t(R.string.ship_commit_off)
+    return when {
+        ship.files > 0 -> label(Step.Commit, page)
+        ship.ahead > 0 && !ship.remoteless -> label(Step.Push, page)
+        ship.published && ship.commits?.list?.isNotEmpty() == true && ship.pr == null -> t(R.string.ship_open)
+        else -> t(R.string.ship_commit_off)
+    }
+}
+
 /** The page of the workspace's pull request, where its computer has one (0.29). */
 internal fun ReviewPage.pullPage(number: Long): PullPage? =
     desk.workspace?.takeIf { host.board.able }?.let { PullPage(host, it, number.takeIf { n -> n > 0 }) }
@@ -290,11 +303,13 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
     val busy = desk.working
     Column(Modifier.padding(horizontal = 2.dp, vertical = 2.dp)) {
         ship.paused?.let { paused -> Paused(fleet, page, paused) }
-        // No button when there is nothing to do; while Git waits, the block above has the steps.
-        if (ship.paused == null && (main != null || busy != null)) Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp))
-            .background(ink.text), verticalAlignment = Alignment.CenterVertically) {
-            val title = busy?.let { t(it) } ?: main?.let { label(it, page) } ?: t(R.string.ship_more)
-            Row(Modifier.weight(1f).fillMaxHeight().clickable(enabled = busy == null, role = Role.Button) {
+        // Where a computer of 0.29 names no step, the button is off and says the step it would be, as the window's does; one
+        // of before has no button then. While Git waits, the block above has the steps.
+        val off = main == null && busy == null && ship.step != null
+        if (ship.paused == null && (main != null || busy != null || off)) Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(14.dp))
+            .background(if (off) ink.text.copy(alpha = .35f) else ink.text), verticalAlignment = Alignment.CenterVertically) {
+            val title = busy?.let { t(it) } ?: main?.let { label(it, page) } ?: if (off) idle(page) else t(R.string.ship_more)
+            Row(Modifier.weight(1f).fillMaxHeight().clickable(enabled = busy == null && !off, role = Role.Button) {
                 if (main != null) take(fleet, page, main, open) else menu = true
             }.testTag("next-step").semantics { contentDescription = title }, verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center) {
@@ -304,8 +319,9 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
                 }
                 Text(title, color = ink.base, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1)
             }
-            if (others.isNotEmpty()) Box(Modifier.width(1.dp).fillMaxHeight().background(ink.base.copy(alpha = .18f)))
-            if (others.isNotEmpty()) Box {
+            // Off, what else can be done is behind the page's "…".
+            if (others.isNotEmpty() && !off) Box(Modifier.width(1.dp).fillMaxHeight().background(ink.base.copy(alpha = .18f)))
+            if (others.isNotEmpty() && !off) Box {
                 val more = t(R.string.ship_more)
                 Box(Modifier.width(48.dp).fillMaxHeight().clickable(enabled = busy == null, role = Role.Button) { menu = true }
                     .semantics { contentDescription = more }.testTag("next-more"), contentAlignment = Alignment.Center) {
@@ -319,7 +335,7 @@ private fun NextStep(fleet: Fleet, page: ReviewPage) {
         val line = if (ship.step != null) ship.why.takeIf { ship.paused == null } else ship.reason
         val lines = listOfNotNull(desk.note?.let { it to true }, page.done?.let { it to false },
             line?.takeIf { it.isNotBlank() }?.let { it to false })
-        for ((said, wrong) in lines) Text(visibleText(said), Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp).testTag("next-note"),
+        for ((words, wrong) in lines) Text(saidSentences(visibleText(words)), Modifier.padding(start = 6.dp, end = 6.dp, top = 9.dp).testTag("next-note"),
             color = if (wrong) ink.danger else ink.muted, fontSize = 14.sp, lineHeight = 19.sp)
     }
 }
@@ -397,12 +413,19 @@ private fun LazyListScope.files(fleet: Fleet, page: ReviewPage, changed: List<Ch
     }
 }
 
+/** The branch the commits are counted since, as the computer names it: none where that is the branch itself, as for a
+ * repository Moonship did not start a workspace in (`"base":"main"` on `main`, no `baseFrom`), or where it names none; the
+ * heading then says the count alone. */
+internal fun commitsSince(status: ShipStatus?): String? =
+    status?.base?.takeIf { it.isNotEmpty() && it != status.branch }
+
 private fun LazyListScope.commits(fleet: Fleet, page: ReviewPage, panel: Boolean) {
     val list = page.desk.commits ?: return
     if (list.isEmpty()) return
     item("commits") {
-        val base = page.desk.status?.base?.ifEmpty { null } ?: "main"
-        Text(pluralStringResource(R.plurals.ship_commits, list.size, list.size, base),
+        val base = commitsSince(page.desk.status)
+        Text(if (base == null) pluralStringResource(R.plurals.ship_commits_alone, list.size, list.size)
+            else pluralStringResource(R.plurals.ship_commits, list.size, list.size, base),
             Modifier.padding(start = 10.dp, end = 10.dp, top = 18.dp, bottom = 6.dp), color = ink.muted, fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold)
     }

@@ -357,6 +357,8 @@ struct PanelContent: View {
             if let c = host(h) { ResumeSheet(host: c) } else { unavailable }
         case .changes(let h, let id):
             if let c = host(h), let t = c.terminals[id] { ChangesView(host: c, terminal: t) } else { unavailable }
+        case .tasks: ScheduledTasksPage()
+        case .issues(let h, let root): IssuesPage(computer: h, root: root)
         case .pull(let h, let id):
             if let c = host(h), let t = c.terminals[id] {
                 PullRequestPage(host: c, terminal: t)

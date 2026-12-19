@@ -39,7 +39,9 @@
 
 ## Say what you want done
 
-Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi or Antigravity starts on a branch and in a folder of its own, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
+Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi, Antigravity, Gemini CLI or another agent that speaks ACP starts on a branch and in a folder of its own, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
+
+Start from one of the project’s GitHub issues, and its words and pictures come along. On a Mac you can say the task instead of typing it: it is heard on the Mac alone.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
@@ -52,7 +54,7 @@ The branch starts from the latest commit on your Git server. Files you haven’t
 
 In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like where you start, and change it whenever you want: the conversation goes on.
 
-An agent that you started yourself, by typing `claude`, `codex` or `agy` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
+An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
@@ -61,14 +63,17 @@ An agent that you started yourself, by typing `claude`, `codex` or `agy` in a sh
 
 - **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
 - **Its questions are cards.** Press a choice or write your own answer. A plan stands whole in the conversation: start on it, or say what to change.
-- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Drop pictures and files on the field, type **@** for a file and **/** for a command.
+- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand over the field, to change, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
+- **Take a turn back.** Edit a message of yours and go on from there, with the files as they were at that turn if you want them back. Fork a conversation from any answer, ask a side question that stays out of it, or let another agent continue it.
+- **The agent’s own commands.** /status, /mcp, /memory, /permissions and /agents open as panels in the chat, as far as the agent has them.
+- **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, or go from one of your messages to the next on the rail at the right.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
-Claude Code, Codex and Antigravity can be used this way, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
+Claude Code, Codex, Pi and Antigravity can be used both ways, and OpenCode and the agents that speak ACP as chats, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
+Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, or the one its page names, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
@@ -76,9 +81,11 @@ Press **+** beside the tabs. One list has a terminal, your conversations to resu
 </picture>
 
 - **Profiles, set up once.** A profile is an agent as you start it: a name of yours, its sign-in, its program, its model and effort, its arguments such as `--chrome`, and its variables. Make as many of one agent as you start it in ways. Nothing is typed again at a start, and every window, phone and script starts it the same.
-- **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and never changes accounts by itself.
+- **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and changes accounts only where you named a fallback.
+- **When a plan runs out.** Name the profile that starts in its place, and the window says so when it does. A chat stopped by its limit can go on by itself when the plan starts anew.
 - **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew. A quiet bar along the window’s bottom shows the same for the computer in front, all the time, and a press on it every limit of every plan, with the pace you use it at.
 - **Current, on every computer.** The Agents page shows each agent’s version and the newest one. **Update** brings it in a tab you can watch, on the computer that runs the agent, and never under an agent at work without asking. `moonship agents update --all` does the same from a shell.
+- **From the first minute.** The Welcome page finds your agents and whether they are signed in, installs a missing one with its makers’ own line in a terminal you watch, takes your Ghostty or iTerm2 look, and offers a first project from where your agents worked lately.
 - **Kept where the agent runs.** A window or a phone that reaches a computer starts its agents as they are set up there.
 
 [More about starting agents](docs/agents.md#start-an-agent-as-you-want-it).
@@ -89,25 +96,43 @@ Every agent has a row in the list, under its project and the computer it is on: 
 
 Agents tell Moonship what they do themselves. It is never guessed from what a screen shows.
 
+Mark a row Done when you have finished with it, snooze it until later or archive a workspace: each comes back by itself when its agent asks you something. The bell at the list’s foot keeps every notification of the computer, the same in every window. You choose what rings for each kind, a sound of your own, a banner or the Dock’s number, and the hours when nothing does.
+
 ## Review it and ship it
 
-**Changes** stands beside the terminal with the files, the commits and one button for what comes next: commit, push, open the pull request, view it, delete the workspace.
+**Changes** stands beside the terminal with the files, the commits and one button for what comes next: commit, pull, push, update from main, open the pull request, view it, delete the workspace.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/changes-dark.png">
   <img src="docs/images/changes-light.png" alt="A diff in the middle with a note on one line, and the changed files at the right.">
 </picture>
 
-Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. When the work is merged, Delete removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
+Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. Settle a conflict one file at a time or hand it to the agent. A discard goes to Git’s stash first, with Undo, and a push that replaces the remote branch never goes over what someone else pushed. When the work is merged, Delete removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
+
+The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed in your agent’s field, or at its prompt, for you to read and send.
+
+## Edit and run your project
+
+- **Files you can manage.** Make, rename, move and duplicate files in the **Files** tab. A file you delete goes to the Trash of its computer, with Undo. What you typed and did not save is there after a restart, and bars beside the lines show what changed since the last commit.
+- **Read anything.** Markdown as the chat shows it, pictures to zoom, tables from CSV that sort, and on a Mac a PDF page by page.
+- **Actions.** Dev, Test, Build and your own, proposed from your project’s files and run with one press or **⌘R** in a tab named after them. Keep them in the repository, and everyone who works on it has them. One that runs by itself from the repository waits for your Allow.
+- **Your editor.** **⌥⌘O** opens the workspace, or the file at its line, in Cursor, VS Code, Zed, Xcode or a JetBrains IDE, and a workspace of another computer over SSH in VS Code, Cursor or Zed.
+- **A page for every project.** Its name and mark, where its workspaces go, the folders a new one brings along such as `node_modules`, variables for everything it runs, and which old workspaces to clean up.
+
+## On a clock, and from an issue
+
+A scheduled task tells an agent the same words once, every few hours, on weekdays at nine or by cron. The computer runs it with every window closed, as far as you allowed it, and keeps a history of every run. A run that asks you something or fails comes to the bell.
+
+**Issues** lists a project’s GitHub issues. Read one with its pictures and comments, answer it, label it or close it, and start a workspace from it with its words and pictures.
 
 ## Find anything
 
-**⌘P** searches workspaces, tabs, files, commands and development servers, on every connected computer, in one field. On Linux it is **Ctrl+Shift+O**.
+**⌘P** searches workspaces, tabs, files, commands, settings, development servers and what was said in your conversations, on every connected computer, in one field. On Linux it is **Ctrl+Shift+O**. **Find in Project** finds words in every file of the project, and every key can be yours.
 
 ## Work from anywhere
 
 - **On your other computers.** Add a computer with its SSH address. If Moonship is not on it yet, one press puts it there. Its workspaces stand in the same list, and everything on this page works there. If the connection breaks, the programs go on and their last screen stays in view. [How to connect computers](docs/bridges.md).
-- **On your phone.** Scan a code in **Computers** and the same list is on your iPhone, iPad or Android device. Answer an agent on the train, read the diff, push, and start the next task. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
+- **On your phone.** Scan a code in **Computers** and the same list is on your iPhone, iPad or Android device. Answer an agent on the train, read the diff, push, and start the next task. On a wide or folding phone the list and the work stand side by side. [iPhone and iPad](mobile/README.md) · [Android](android/README.md) · [Türkçe](mobile/KULLANIM.md). For now you build the apps from source.
 
 ## Nothing dies
 
@@ -142,7 +167,7 @@ moonship browser open http://localhost:3000
 
 ## A browser beside the terminal
 
-Chromium is part of Moonship. ⌘-click a link, or open a development server of any connected computer. Point at an element or mark up a screenshot, and your agent gets it. [More about the browser](docs/browser.md).
+Chromium is part of Moonship. ⌘-click a link, or open a development server of any connected computer. Point at an element or mark up a screenshot, and your agent gets it. On a Mac, browser profiles keep sign-ins apart, a private page keeps nothing, and Import Cookies… brings your sign-ins from Chrome, Safari, Firefox and others, for the sites you tick. [More about the browser](docs/browser.md).
 
 ## Fast and small
 
@@ -179,7 +204,7 @@ And the engine underneath, by itself, is 1.3× to 2.5× as fast as Ghostty's own
 
 - **No account, no telemetry, no activation.** Crash reports stay on your computer. Moonship looks for updates on GitHub, and `updates = off` turns that off. For an agent’s newest version it asks the agent’s own channel, npm or Homebrew, and `agent-updates = off` turns that off.
 - **Updates you can read first.** **Check for Updates…** shows what is new before you install it. Your terminals keep running through it. Only a version signed by BGN Research is installed.
-- **Your look.** Light, dark and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it.
+- **Your look.** Light, dark, slate and true black, or any theme from Ghostty or iTerm2. Your font and your shell. It is one plain text file, used as soon as you save it, and Settings finds any setting by the words you would use for it.
 - **One app.** The terminal is Rust without third-party crates. Metal draws it on the Mac, GTK and OpenGL on Linux. Chromium takes most of the space: about 300 MiB on disk.
 
 ## Build it yourself
@@ -192,6 +217,8 @@ On macOS, use Rust and Xcode. Xcode’s `actool` makes the icon.
 cargo build --release
 sh tools/bundle.sh target/release/moonship target    # target/Moonship.app
 ```
+
+`tools/bundle.sh` writes the words macOS shows when Moonship asks for the microphone and speech recognition. To sign the bundle with your own identity and the hardened runtime, give `codesign` `--entitlements tools/moonship.entitlements`, as `tools/release.sh` does: signed without it, Moonship cannot ask for the microphone.
 
 The first build downloads the pinned Chromium Embedded Framework archive and verifies its SHA-256. Set `CEF_ARCHIVE` to use a local copy. The integration test starts a private app, two terminals and a local web server.
 

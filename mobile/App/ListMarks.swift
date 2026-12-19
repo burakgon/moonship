@@ -132,7 +132,7 @@ final class ListMarking {
 
     func snooze(_ host: Computer, _ row: MarkedRow, _ choice: SnoozeChoice) {
         guard let seconds = choice.seconds() else { return }
-        let until = Date.now.addingTimeInterval(TimeInterval(seconds)).formatted(date: .omitted, time: .shortened)
+        let until = Clock.time(Date.now.addingTimeInterval(TimeInterval(seconds)))
         act(
             host, ["snooze", row.word, "+\(seconds)"], done: String(localized: "Snoozed until \(until)."),
             undo: ["restore", row.word])
@@ -466,12 +466,16 @@ struct NoticesSheet: View {
                 .foregroundStyle(Self.ink(notice.kind)).frame(width: 22).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: notice.title).font(.body.weight(notice.read ? .regular : .semibold)).lineLimit(2)
+                    // The Core's words: "Claude Code reached its 5-hour limit", "Checks failed".
+                    Text(verbatim: ChatWords.local(notice.title)).font(.body.weight(notice.read ? .regular : .semibold))
+                        .lineLimit(2)
                     Spacer(minLength: 6)
                     Text(verbatim: Self.age(notice.at, now: host.clockNow)).font(.footnote).monospacedDigit()
                         .foregroundStyle(Ink.tertiary)
                 }
-                let place = [notice.about, notice.body].filter { !$0.isEmpty }.joined(separator: " · ")
+                // "From Terminal 3", "Merged into main. It conflicts with main now.": the Core's words.
+                let place = [ChatWords.local(notice.about), ChatWords.sentences(notice.body)].filter { !$0.isEmpty }
+                    .joined(separator: " · ")
                 if !place.isEmpty {
                     Text(verbatim: place).font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(2)
                 }
@@ -505,6 +509,8 @@ struct NoticesSheet: View {
         case .failed?: "exclamationmark.triangle"
         case .checks?: "checklist"
         case .tasks?: "calendar.badge.clock"
+        // A plan's stop is no failure: a clock, in the warning colour.
+        case .limit?: "clock"
         case nil: "bell"
         }
     }
@@ -512,7 +518,7 @@ struct NoticesSheet: View {
     static func ink(_ kind: ListNotice.Kind?) -> Color {
         switch kind {
         case .done?: Ink.done
-        case .asks?: Ink.waitingText
+        case .asks?, .limit?: Ink.waitingText
         case .failed?: Ink.failed
         default: Ink.secondary
         }

@@ -99,7 +99,7 @@
     <string name="chat_answer">Yanıtla</string>
     <string name="chat_signin">%1$s bu bilgisayarda oturum açmamış.</string>
     <string name="chat_signin_action">Terminalde Oturum Aç</string>
-    <string name="chat_limit">%1$s %2$s saatine kadar doldu.</string>
+    <string name="chat_limit">%1$s doldu; %2$s olunca yenilenir.</string>
     <string name="chat_show">Sohbet Olarak Göster</string>
     <string name="chat_show_terminal">Terminali Göster</string>
     <string name="chat_show_title">Sohbet olarak gösterilsin mi?</string>

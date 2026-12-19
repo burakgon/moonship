@@ -186,6 +186,12 @@ impl Talks {
         std::mem::take(&mut self.closed)
     }
 
+    /// The chats in which a turn, or a command the person ran, ended since
+    /// this was last asked: by their computer and Terminal.
+    pub fn take_ended(&mut self) -> Vec<(Connection, u32)> {
+        self.talks.get_mut().iter_mut().filter_map(|talk| std::mem::take(&mut talk.conv.ended).then(|| (talk.route.clone(), talk.terminal))).collect()
+    }
+
     /// What the chats asked the window to do since it last looked.
     pub fn take_wants(&mut self) -> Vec<Want> {
         std::mem::take(&mut self.wants)

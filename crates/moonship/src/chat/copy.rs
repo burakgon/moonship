@@ -138,11 +138,17 @@ fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str) -> Result<Optio
         ("continue", _) => Ok(None),
         (_, "claude") => claude_fork(copied, super::drive::back::claude_copy).map(Some),
         (_, "codex") => {
-            if session.is_empty() {
+            // After a going back, until the next message, the conversation
+            // its copy comes from: whole, with the answer's turn in it.
+            let from = match Fork::of(copied.head.get("fork")) {
+                Some(fork) if session.is_empty() => fork.from,
+                _ => session,
+            };
+            if from.is_empty() {
                 return Err("That conversation has not begun at Codex yet.".into());
             }
             let turn = copied.turn.strip_prefix("t-").ok_or("Codex has no record of that turn.")?.to_owned();
-            Ok(Some(Fork { from: session, at: Some(turn) }))
+            Ok(Some(Fork { from, at: Some(turn) }))
         }
         _ => Err(format!("{name} cannot fork a conversation.")),
     }
@@ -262,6 +268,30 @@ mod tests {
         // Where no transcript has the message after it, none is guessed.
         let copied = talk::copied(&journal, "msg_1.0").unwrap();
         assert_eq!(claude_fork(&copied, find(&[])), Err(back::NO_ANSWER.to_owned()));
+    }
+
+    #[test]
+    fn a_codex_fork_after_a_going_back_goes_on_from_the_conversation_its_copy_not_made_yet_comes_from() {
+        let thread = "01a28d51-b9cd-7cb1-a9a9-1d8fa89d98b7";
+        let lines = [
+            r#"{"chat":"965b41c5078331b5e549e4c2b4089ed1","agent":"codex","name":"Codex","folder":"/tmp/orbit","session":"","version":"0.29.0","created":1}"#.to_owned(),
+            format!(r#"{{"session":"{thread}"}}"#),
+            r#"{"id":"i1","kind":"user","at":1,"text":"one","files":[],"key":"k1","state":"sent"}"#.to_owned(),
+            r#"{"id":"t-01a28d55-fa3d-7a10-b8f7-65d16407b2ae","kind":"turn","at":2,"began":1,"end":"done","ms":5}"#.to_owned(),
+            r#"{"id":"msg_1","kind":"text","at":3,"turn":"t-01a28d55-fa3d-7a10-b8f7-65d16407b2ae","text":"Done."}"#.to_owned(),
+            r#"{"id":"i3","kind":"user","at":4,"text":"two","files":[],"key":"k3","state":"sent"}"#.to_owned(),
+            r#"{"id":"t-01a28d56-12c0-77a0-b767-2aa82ef1fd46","kind":"turn","at":5,"began":2,"end":"done","ms":5}"#.to_owned(),
+            r#"{"id":"msg_2","kind":"text","at":6,"turn":"t-01a28d56-12c0-77a0-b767-2aa82ef1fd46","text":"Done."}"#.to_owned(),
+            r#"{"id":"i3","kind":"gone"}"#.to_owned(),
+            r#"{"id":"t-01a28d56-12c0-77a0-b767-2aa82ef1fd46","kind":"gone"}"#.to_owned(),
+            r#"{"id":"msg_2","kind":"gone"}"#.to_owned(),
+            // Gone back to before the second: no conversation of its own
+            // until the next message, which makes the copy.
+            r#"{"session":""}"#.to_owned(),
+            format!(r#"{{"fork":{{"from":"{thread}","at":"01a28d55-fa3d-7a10-b8f7-65d16407b2ae"}}}}"#),
+        ];
+        let copied = talk::copied(lines.join("\n").as_bytes(), "msg_1").unwrap();
+        assert_eq!(fork_of(&copied, "fork", "codex", "Codex"), Ok(Some(Fork { from: thread.into(), at: Some("01a28d55-fa3d-7a10-b8f7-65d16407b2ae".into()) })));
     }
 
     #[test]

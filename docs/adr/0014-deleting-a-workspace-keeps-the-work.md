@@ -44,3 +44,5 @@ as a backup. An ambiguous match or a conflict calls for looking at the
 files and stash in a Terminal. A waiting folder from an earlier version
 has no suffix, so Moonship puts it back without guessing which stash to
 apply.
+
+From 0.29 the same rule keeps what a press in Git loses (ADR-0032), and a file deleted in the Files tab goes to the Trash of its computer (ADR-0043).

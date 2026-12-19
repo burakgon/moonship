@@ -7,6 +7,10 @@
                  panels' answers (Status, Context, MCP Servers)
   limit FILE     a conversation whose plan ran out: the five-hour limit
                  until 40 minutes from now
+  behind FILE    a message that waits to be written, with why
+  cut FILE       a turn a message sent into it cut short: its answer stops
+                 where the message came, its fold says so, and the message
+                 begins a turn of its own
   transcripts HOME FOLDER
                  three past conversations of a project, as Claude Code writes
                  them under HOME/.claude/projects, for the New Workspace's band
@@ -165,17 +169,71 @@ def limit():
             "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
             "context": {"used": 151000, "of": 200000},
             "usage": {"input": 3400000, "cached": 2900000, "output": 118000, "cost": 11.86},
-            "limit": {"until": 2400000, "name": "5-hour limit"},
             "form": "chat",
         }},
+        # The turn runs, and its plan stops it: as Claude Code tells it, the
+        # limit with `usedUp`, then the turn ends failed (0.29's `usedUp`).
         {"after": 0, "set": [
             {"id": "u1", "kind": "user", "text": "Write the release notes for the phones", "state": "sent"},
-            {"id": "t1", "kind": "turn", "began": -600000, "ms": 312000, "end": "failed"},
+            {"id": "t1", "kind": "turn", "began": -600000},
             {"id": "s1", "kind": "step", "turn": "t1", "verb": "read", "title": "Read", "what": "CHANGELOG.md",
              "state": "done", "ms": 300},
             {"id": "x1", "kind": "text", "turn": "t1", "text": "The notes have three parts so far: the chat, the list and the pull request."},
+        ]},
+        {"after": 0, "set": [
             {"id": "n1", "kind": "note", "tone": "warn", "turn": "t1",
              "text": "Claude Code reached its 5-hour limit. It can go on once the limit starts anew."},
+        ], "state": {"limit": {"until": 2400000, "name": "5-hour limit", "span": 18000000}, "usedUp": True}},
+        {"after": 0, "end": "failed"},
+    ]
+
+
+def behind():
+    """A message that waits to be written: Claude Code, followed in its
+    Terminal, is stopped there (Ctrl-Z), so the words stay `sending` with
+    why, and go once it is in front again."""
+    return [
+        {"agent": "claude", "name": "Claude Code", "session": "a7c2e91d-stand-in"},
+        {"after": 0, "state": {
+            "options": [MODEL, MODES],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
+            "context": {"used": 42000, "of": 200000},
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Count the chat lines on the cover with the keyboard up", "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -240000, "ms": 98000, "end": "done"},
+            {"id": "x1", "kind": "text", "turn": "t1", "text": "Eight lines stay in sight with one message waiting."},
+            {"id": "u2", "kind": "user", "text": "Now measure the inner screen too", "state": "sending",
+             "why": "Claude Code in Terminal 2 is stopped or behind another program: bring it to the front and try again."},
+        ]},
+    ]
+
+
+def cut():
+    """As the Core tells a turn Claude Code took a message sent into up as a
+    turn of its own (0.29): the turn stopped `by` the message, a note where
+    it was cut, and the message at rest after it."""
+    return [
+        {"agent": "claude", "name": "Claude Code", "session": "c41d9e27-stand-in"},
+        {"after": 0, "state": {
+            "options": [MODEL, MODES],
+            "can": ["images", "steer", "queue", "compact", "clear", "stop", "rewind", "fork"],
+            "context": {"used": 56000, "of": 200000},
+            "form": "chat",
+        }},
+        {"after": 0, "set": [
+            {"id": "u1", "kind": "user", "text": "Write the notes for the cover screen", "state": "sent"},
+            {"id": "t1", "kind": "turn", "began": -420000, "ms": 41000, "end": "stopped", "by": "message"},
+            {"id": "s1", "kind": "step", "turn": "t1", "verb": "read", "title": "Read", "what": "docs/cover.md",
+             "state": "done", "ms": 300},
+            {"id": "x1", "kind": "text", "turn": "t1", "text": "The cover screen keeps the list, the chat and"},
+            {"id": "cut-t1", "kind": "note", "turn": "t1", "tone": "plain", "of": "cut",
+             "text": "Cut short by the message you sent."},
+            {"id": "u2", "kind": "user", "text": "Start with the bar above the keyboard", "state": "sent"},
+            {"id": "t2", "kind": "turn", "began": -370000, "ms": 52000, "end": "done"},
+            {"id": "x2", "kind": "text", "turn": "t2",
+             "text": "The bar above the keyboard keeps the direction key in sight on the cover, beside keys that scroll."},
         ]},
     ]
 
@@ -214,6 +272,6 @@ if __name__ == "__main__":
         transcripts(sys.argv[2], sys.argv[3])
         sys.exit(0)
     which, path = sys.argv[1], sys.argv[2]
-    lines = {"waiting": waiting, "limit": limit}[which]()
+    lines = {"waiting": waiting, "limit": limit, "behind": behind, "cut": cut}[which]()
     with open(path, "w", encoding="utf-8") as out:
         out.write("\n".join(json.dumps(line) for line in lines) + "\n")

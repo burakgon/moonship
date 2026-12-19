@@ -6,7 +6,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ReviewRevision internal constructor(
     internal val client: GitReview,
     val key: String, val name: String, val detail: String, val short: String, val branch: Boolean,
-)
+    /** What one turn of a chat changed (0.29): the trees its checkpoints kept as it began and as it ended. */
+    internal val trees: Pair<ByteArray, ByteArray>? = null,
+) {
+    val turn get() = trees != null
+}
 
 data class ReviewHistory(val branches: List<ReviewRevision>, val commits: List<ReviewRevision>)
 
@@ -39,6 +43,9 @@ class ReviewedChange internal constructor(
 
 interface GitReview {
     val hasHistory: Boolean
+    /** What one turn of a chat changed, between the two trees its checkpoints kept, as Git writes their ids (forty or
+     * sixty-four hexadecimal digits, both alike); none where these are not such, or where this computer cannot read one. */
+    fun turn(began: String, ended: String, name: String, short: String): ReviewRevision? = null
     suspend fun list(revision: ReviewRevision? = null): Repository
     suspend fun history(): ReviewHistory
     suspend fun preview(repo: Repository, file: Change): ReviewedChange
@@ -76,11 +83,29 @@ internal fun patchDigest(root: String, staged: Boolean, text: String): ByteArray
 internal class CoreReview(private val project: Project) : GitReview {
     override val hasHistory = true
 
+    override fun turn(began: String, ended: String, name: String, short: String): ReviewRevision? {
+        fun raw(hex: String) = hex.takeIf { it.length == 40 || it.length == 64 }?.takeIf { it.hexId() }
+            ?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray()
+        val from = raw(began) ?: return null
+        val to = raw(ended)?.takeIf { it.size == from.size } ?: return null
+        // A key of its own, so that notes on a turn's files stay with that turn.
+        val key = "turn $began $ended".encodeToByteArray().sha256().base64()
+        return ReviewRevision(this, key, name, "", short, false, from to to)
+    }
+
     private fun Writer.source(revision: ReviewRevision?) {
         if (revision != null) {
             verify(revision.client === this@CoreReview, Failure.Conflict)
-            blob(byteArrayOf(2))
-            blob(revision.key.fromBase64())
+            val trees = revision.trees
+            if (trees != null) {
+                // The Core's `Source::Turn` (0.29): a computer before it refuses the call.
+                blob(byteArrayOf(3))
+                blob(trees.first)
+                blob(trees.second)
+            } else {
+                blob(byteArrayOf(2))
+                blob(revision.key.fromBase64())
+            }
         }
     }
 

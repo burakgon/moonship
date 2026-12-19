@@ -7,7 +7,8 @@ import org.json.JSONObject
  * a pull request's checks or a scheduled task. */
 data class Notice(
     val number: Long,
-    /** done, asks, failed, checks or tasks; another word of a later version is kept as it came. */
+    /** done, asks, failed, limit (a plan's stop: "Claude Code reached its 5-hour limit"), checks or tasks; another word of a
+     * later version is kept as it came. */
     val kind: String,
     val title: String,
     val body: String,

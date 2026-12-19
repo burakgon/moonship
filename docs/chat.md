@@ -36,6 +36,12 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   down of those that run (`sessions/PID.json`), is the Terminal's title, and no other has that name. A list of sessions
   has no Status, and no chat. A follower is of one process: it ends when the Terminal shows another's conversation,
   and before it types anything there it asks whether the Terminal shows its own still.
+  It types with `WriteFor { id, pid, bytes }`, tag 67 (0.29), the followers' own request: the Core writes the bytes
+  only while the conversation's process `pid` has Terminal `id` in front, and answers `Failed` with "Claude Code in
+  Terminal 4 is stopped or behind another program: bring it to the front and try again." where it is stopped or
+  another program is in front, or "The Terminal shows something else now." where it tells of another conversation.
+  A Core of 0.28 answers `Failed "malformed request"` and keeps the connection: the follower then looks at the
+  agent's process itself, on the same computer, says the same where it is stopped, and otherwise types as 0.28 did.
   What was taken back in the Terminal is gone from the chat (0.22): a message of Claude Code's goes on from its
   `parentUuid`, so what came since that record is `gone`. A Codex says `thread/reverted`: its follower ends, and the
   next one reads what is left.
@@ -59,9 +65,11 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   in front with its prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has
   one, and the person sees them there with Don't Send. `by` is who the conversation says wrote them; run by a
   program in a Terminal, as the Core tells it, `moonship chat give` says that Terminal ("Terminal 2") and refuses
-  `--by`, and the chat names the words of every such client so, whatever its hello says. A Terminal whose agent has no
-  chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
-  part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
+  `--by`, and the chat names the words of every such client so, whatever its hello says. Every chat is reached, whatever its
+  agent, OpenCode's and an ACP agent's among them, which read the words between turns; only the follower of an agent in its own program is limited to Claude Code, Codex, Antigravity and Pi. A
+  Terminal that holds no chat and none of those, or no agent at all, is refused ("Terminal 3 holds no chat Moonship
+  can give words to. Open its agent as a chat to give it words: …"), and nothing is kept: the part shows why, and its
+  words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
   or the Core's own loop. Request `WriteFor` is the followers' own and no one else's. `moonship chat send ID TEXT|-`
   is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
   where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as
@@ -303,6 +311,11 @@ has no `turn`; a message sent into a running turn has it.
             the Terminal, whose mark (`[Image #1]`) is not among the words then. One without them may still be a
             picture at `path`, from before 0.20.0.
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
+            `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
+            Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
+            ("Pull requests"), and "Moonship at the reset" for the "continue" of a plan's reset; a person's message
+            has none, nor has a scheduled task's, which a note over it names. On a draft and on a card's answer, `by` is the client that wrote it, as its
+            hello signs it, or "someone". On a `turn`, `by` says why it ended instead (below).
             A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
             gets it pasted into its prompt, what
@@ -400,6 +413,8 @@ has no `turn`; a message sent into a running turn has it.
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
             is back): stopped, joined and waited for like any other.
+            `"by":"plan"` (0.29) on one `failed`: its agent's plan ran out, which the chat shows as "Plan ran out" in the
+            warning colour and never as a failure; a reader of before passes the field by and sees it failed.
             `"by":"message"` (0.29) on one `stopped`: a message sent into it cut it short, which Claude Code takes up
             as a turn of its own. That message then has no `turn` any more and stands before the turn it begins, as
             one sent while nothing ran, its files kept before it went; a note `"of":"cut"` in the turn it cut says

@@ -27,7 +27,7 @@ extension Computer {
         for id in layout.profiles.keys { titles[id] = profileTitle(of: id) }
         return ListComputer(
             rows: rows, facts: facts, layout: layout, selected: selected, starts: projects.starts, names: names,
-            last: last, user: profile.endpoint.user, plain: plain, profiles: titles)
+            last: last, user: profile.endpoint.user, plain: plain, profiles: titles, now: clock())
     }
 
     /// This computer's clock at `date`, where it told how far it is from
@@ -39,7 +39,22 @@ extension Computer {
     /// This computer's workspaces, as the list shows them.
     var entries: [ListEntry] { listing.entries(now: clock()) }
 
-    func state(of id: TerminalID) -> WorkspaceState { ListComputer.state(facts[id], unseen: layout.unseen) }
+    func state(of id: TerminalID) -> WorkspaceState {
+        let plan = facts[id].flatMap { $0.attentionStatus == "error" ? layout.list?.plans[id] : nil }
+        return ListComputer.state(facts[id], unseen: layout.unseen, plan: plan, now: clock())
+    }
+
+    /// Whether a Terminal's conversation waits for its plan: its Status is
+    /// the error a reader of before shows, which is no failure.
+    func waitsForPlan(_ id: TerminalID) -> Bool { [.plan, .planNeedsYou].contains(state(of: id)) }
+
+    /// A Terminal's sign and how it goes, as a tab and a menu say it.
+    func glyph(of id: TerminalID) -> String {
+        waitsForPlan(id) ? "clock" : (facts[id] ?? Facts(id: id)).glyph
+    }
+    func subtitle(of id: TerminalID) -> String {
+        waitsForPlan(id) ? says(id) : (facts[id] ?? Facts(id: id)).subtitle
+    }
 
     /// The home folder of the account as `~`, where it can be told.
     func abbreviate(_ path: String) -> String {
@@ -49,7 +64,8 @@ extension Computer {
     /// One line of what a Terminal's program or agent says. `words`: the
     /// engine's, for a chat's line, which the engine writes.
     func says(_ id: TerminalID, words: ChatWords = .shared) -> String {
-        var listing = ListComputer(rows: [], facts: facts, layout: layout, selected: selected, user: profile.endpoint.user)
+        var listing = ListComputer(
+            rows: [], facts: facts, layout: layout, selected: selected, user: profile.endpoint.user, now: clock())
         listing.words = words
         return listing.says(id)
     }
@@ -108,6 +124,19 @@ enum ProjectHue {
     static func fill(_ hue: Int, dark: Bool) -> Color {
         Color(rgb: values[hue % count].base).opacity(dark ? 0x2b / 255.0 : 0x22 / 255.0)
     }
+    /// The hue of a colour a project chose (0.29): the same eight, in the
+    /// same order, as a profile's.
+    nonisolated static func index(_ colour: String) -> Int? { AgentProfile.colours.firstIndex(of: colour) }
+
+    /// A project's tile as a picture, for a menu's line, which draws no
+    /// view of its own: in its colours, as the list draws it.
+    @MainActor static func picture(letters: String, hue: Int, dark: Bool, edge: CGFloat = 22) -> UIImage {
+        let tile = ProjectTile(letters: letters, hue: hue, edge: edge)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let renderer = ImageRenderer(content: tile)
+        renderer.scale = UITraitCollection.current.displayScale
+        return (renderer.uiImage ?? UIImage()).withRenderingMode(.alwaysOriginal)
+    }
 }
 
 struct ProjectTile: View {
@@ -136,6 +165,8 @@ extension WorkspaceState {
         case .waiting: String(localized: "Waiting for you")
         case .done: String(localized: "Done")
         case .failed: String(localized: "Failed")
+        case .plan: String(localized: "Waiting for its plan")
+        case .planNeedsYou: String(localized: "Its plan stopped it")
         case .quiet: nil
         }
     }
@@ -172,6 +203,10 @@ struct WorkspaceSignal: View {
         case .failed:
             Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.failed).font(.system(size: size * 0.9))
                 .frame(width: size, height: size).accessibilityLabel("Failed")
+        case .plan, .planNeedsYou:
+            // A plan's stop is no failure: a clock, in the warning colour.
+            Image(systemName: "clock").foregroundStyle(Ink.waiting).font(.system(size: size * 0.85))
+                .frame(width: size, height: size).accessibilityLabel(Text(state.spoken ?? ""))
         case .quiet: EmptyView()
         }
     }
@@ -536,6 +571,17 @@ struct WorkspaceList: View {
         .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 36)
     }
 
+    /// Where a connected computer is of 0.29: its issues and its scheduled
+    /// tasks, as the window's sidebar has them.
+    private var works: Bool { fleet.computers.contains { $0.online && $0.doesWork } }
+
+    /// The issues of the project in front, else of the first in Git.
+    private func openIssues() {
+        let front = fleet.current
+        let root = front.flatMap { host in host.projects.row(for: host.selected)?.workspace?.root }
+        fleet.panel = .issues(front?.id, root)
+    }
+
     /// What the list shows: All, Needs You, Working, Archived, and Hide Done.
     private var filterMenu: some View {
         Menu {
@@ -558,6 +604,12 @@ struct WorkspaceList: View {
         Button("Computers", systemImage: "macbook.and.iphone") { fleet.panel = .connections }
             .tint(.primary)
             .accessibilityIdentifier("list-computers")
+        if works {
+            Button("Issues", systemImage: "smallcircle.filled.circle") { openIssues() }
+                .tint(.primary).accessibilityIdentifier("list-issues")
+            Button("Scheduled Tasks", systemImage: "calendar.badge.clock") { fleet.panel = .tasks }
+                .tint(.primary).accessibilityIdentifier("list-tasks")
+        }
         Button("Settings", systemImage: "slider.horizontal.3") { fleet.panel = .settings }
             .tint(.primary).accessibilityIdentifier("list-settings")
     }
@@ -586,6 +638,10 @@ struct WorkspaceList: View {
                 HStack(spacing: 0) {
                     if fleet.computers.contains(where: \.keepsList) { filterMenu }
                     headButton("Computers", "macbook.and.iphone", "list-computers") { fleet.panel = .connections }
+                    if works {
+                        headButton("Issues", "smallcircle.filled.circle", "list-issues") { openIssues() }
+                        headButton("Scheduled Tasks", "calendar.badge.clock", "list-tasks") { fleet.panel = .tasks }
+                    }
                     headButton("Settings", "slider.horizontal.3", "list-settings") { fleet.panel = .settings }
                     if beside {
                         headButton("Hide list", "sidebar.left", "hide-list") { fleet.visibility = .detailOnly }
@@ -720,7 +776,7 @@ struct WorkspaceList: View {
 
     private func lineInk(_ state: WorkspaceState, failed: Bool = false) -> Color {
         switch state {
-        case .waiting: Ink.waitingText
+        case .waiting, .planNeedsYou: Ink.waitingText
         case .failed: Ink.failed
         case .quiet: failed ? Ink.failed : Ink.tertiary
         default: Ink.secondary
@@ -991,7 +1047,8 @@ struct WorkspaceList: View {
                     Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
                     if !helper.line.isEmpty {
                         Text(verbatim: helper.line).foregroundStyle(
-                            helper.state == .waiting ? Ink.waitingText : helper.state == .failed ? Ink.failed : Ink.secondary)
+                            helper.state == .waiting || helper.state == .planNeedsYou
+                                ? Ink.waitingText : helper.state == .failed ? Ink.failed : Ink.secondary)
                     }
                 }
                 .font(.system(size: size.helperWords)).lineLimit(1).padding(.leading, size.gap)
@@ -1025,6 +1082,9 @@ struct WorkspaceList: View {
                 Button("New workspace from here…", systemImage: "arrow.triangle.branch") {
                     fleet.panel = .newWorkspace(host.id, item)
                 }
+            }
+            if host.doesWork, item.isGit {
+                Button("Issues", systemImage: "smallcircle.filled.circle") { fleet.panel = .issues(host.id, item.root) }
             }
             Divider()
             if host.projects.catalog?.workspaceTasks == true {

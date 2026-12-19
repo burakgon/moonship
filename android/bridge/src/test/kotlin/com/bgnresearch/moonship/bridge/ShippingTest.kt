@@ -97,10 +97,16 @@ class ShippingTest {
         val rewritten = client("""{"version":1,"workspace":"w1","git":true,"branch":"ms/pull-the-moons","head":"2565ec5b15","base":"main","files":0,"added":0,"removed":0,"linesComplete":true,"ahead":1,"published":true,"remote":"origin","target":"ms/pull-the-moons","repo":"","refresh":false,"checked":false,"pr":null,"next":"none","reason":"Bring this branch up to date with its remote in Terminal.","changes":[],"commits":{"key":"3a26023afcdc74e4f3d2675227919ecc1a21c46028a07d064123ff3ac8281cc0","list":[{"key":"ca1023837cd31ab739fe866552974720b9def7710b47f7e031f5038e4dfffaf8","subject":"Play a chime","time":1797655720},{"key":"9e6e167dabeaa543044cb01f1d4ca2d6c4cd2525702a9dc7e8ec6dca03acd7b7","subject":"Draw the orbits of the moons","time":1797655719}],"more":false,"added":2,"removed":0},"behind":1,"baseNew":0,"baseFrom":"origin/main","rewritten":true,"paused":null,"step":"replace","why":"This branch was rewritten: it takes the place of the 1 commit on origin/ms/pull-the-moons.","kept":null,"recent":[]}""").status("w1")!!
         assertEquals("replace", rewritten.step)
         assertEquals(1, rewritten.behind)
+        assertEquals(false, rewritten.remoteless)
+        // A repository with no remote: told after `recent`, as Git's round of 0.29 adds it.
+        val alone = client("""{"version":1,"workspace":"w1","git":true,"branch":"ms/moons","head":"2565ec5b15","base":"main","files":0,"added":0,"removed":0,"linesComplete":true,"ahead":2,"published":false,"remote":"","target":"","repo":"","refresh":false,"checked":false,"pr":null,"next":"none","reason":"","changes":[],"commits":null,"behind":0,"baseNew":0,"baseFrom":"","rewritten":false,"paused":null,"step":"none","why":"Nothing to commit. This repository has no remote.","kept":null,"recent":[],"remoteless":true}""").status("w1")!!
+        assertEquals(true, alone.remoteless)
+        assertEquals("Nothing to commit. This repository has no remote.", alone.why)
         // An older computer tells none of it.
         val older = client(answer).status("w1")!!
         assertNull(older.step)
         assertNull(older.paused)
+        assertEquals(false, older.remoteless)
 
         // Settling a file sends the preview's key with the way and the path, once.
         val seen = mutableListOf<Request>()

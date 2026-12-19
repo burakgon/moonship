@@ -614,6 +614,15 @@ impl ProjectsPage {
         self.choose(pick, waker);
     }
 
+    /// This computer's Moonship was just handed off to this version: what
+    /// its section kept of the one before is asked anew.
+    pub fn anew(&mut self, waker: &Waker) {
+        for section in self.sections.iter_mut().filter(|section| !section.connection.remote()) {
+            section.earlier = false;
+        }
+        self.look(waker, true);
+    }
+
     /// Takes what came from the computers. Whether anything did.
     pub fn poll(&mut self, waker: &Waker) -> bool {
         let mut any = false;

@@ -17,7 +17,25 @@ data class WorkspaceInfo(
     val deletable: Boolean = false,
     /** On the row of a project's own folder (0.27): what the project was last started with. */
     val lastStart: LastStart? = null,
-)
+    /** The colour its project chose (0.29): one of [COLORS] by its place, none where it is automatic or unknown here. */
+    val color: Int? = null,
+    /** The letters or the emoji its project chose for its tile (0.29), up to two; "" for its name's letters. */
+    val mark: String = "",
+) {
+    companion object {
+        /** The project settings' colours, in the window's order (`projects::settings::COLORS`). */
+        val COLORS = listOf("blue", "orange", "purple", "teal", "red", "green", "pink", "yellow")
+
+        /** A mark as the window takes one: up to two characters as a person sees them, no control character. */
+        fun markOf(text: String): String {
+            if (text.isEmpty() || text.length > 64 || text.any { it.isISOControl() }) return ""
+            val breaks = java.text.BreakIterator.getCharacterInstance().apply { setText(text) }
+            var count = 0
+            while (breaks.next() != java.text.BreakIterator.DONE) count++
+            return if (count <= 2) text else ""
+        }
+    }
+}
 
 /** What a project, or the whole computer, was last started with (0.27): the profile, "" for a Terminal only, and for a new
  * workspace the place. Each none where the computer does not say it. */
@@ -212,6 +230,8 @@ private fun JSONObject.listing(): ProjectListing {
                 if (has("git")) get("git") as? Boolean ?: throw LinkException(Failure.Invalid)
                 else branch.isNotEmpty() || root != folder,
                 enabled("shared"), enabled("deletable"), LastStart.of(opt("lastStart")),
+                (opt("color") as? String)?.let { WorkspaceInfo.COLORS.indexOf(it) }?.takeIf { it >= 0 },
+                WorkspaceInfo.markOf(opt("mark") as? String ?: ""),
             )
         }
     }

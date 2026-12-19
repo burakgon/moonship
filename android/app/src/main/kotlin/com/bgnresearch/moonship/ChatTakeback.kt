@@ -46,6 +46,7 @@ import com.bgnresearch.moonship.bridge.AgentProfile
 import com.bgnresearch.moonship.bridge.ChatItem
 import com.bgnresearch.moonship.bridge.Failure
 import com.bgnresearch.moonship.bridge.LinkException
+import com.bgnresearch.moonship.bridge.PlanStop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -256,30 +257,28 @@ internal fun ProfileDot(profile: AgentProfile?, modifier: Modifier = Modifier) {
     Box(modifier.size(7.dp).clip(CircleShape).background(color))
 }
 
-// The line of a plan that ran out (0.29, going_on.rs): over the field while the chat is quiet.
+// The line of a plan that ran out (0.29, going_on.rs): over the field while the chat is quiet. It waits for its plan, which
+// is no failure: said in the warning's ink, by the way its plan's stop waits (`planStop`, or of a program before it `usedUp`
+// and `goOn`), with what can be done then, as the window has it (`app/talk/going_on.rs`).
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun GoingOn(room: ChatRoom) {
     val chat = room.state ?: return
-    val limit = chat.limitUntil?.takeIf { it > 0 }
-    val stopped = chat.json.has("limit")
-    val at = chat.goOn
-    if (chat.working || room.follows || !stopped && at == null) return
-    // A computer before 0.29 says it in its own line (Blocked), with nothing here that it could not do.
+    val stop = chat.planStop ?: return
+    if (chat.working || room.follows) return
     val forks = "fork" in chat.can
-    if ("go-on" !in chat.can && !forks) return
     val host = room.host
     val profile = host.profileOf(room)
     val fallback = profile?.let { host.startsInstead(it) }?.takeIf { !it.hidden && host.canChat(it.program) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(limit, at) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
+    LaunchedEffect(stop) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
     val clock = planClock(now / 1000)
-    fun time(ms: Long) = ResetWords.at(ms / 1000, now, clock.zone, clock.locale, clock.hours24, ending = false)
+    val seconds = now / 1000
+    fun time(at: Long) = ResetWords.at(at, now, clock.zone, clock.locale, ending = false)
     // Whose plan it is: the profile's name, else its agent's ("Claude Code"); the limit's own name is not one.
     val name = profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }
-    val until = limit ?: at
-    val past = until != null && until <= now
+    val until = stop.until.takeIf { it > 0 }
     val goes = "go-on" in chat.can
     var picking by remember(room) { mutableStateOf(false) }
     // Going on with another agent starts from this conversation (`--from`), which a chat that cannot fork has not.
@@ -287,29 +286,31 @@ internal fun GoingOn(room: ChatRoom) {
         (fallback?.let { t(R.string.going_continue_with, it.title) } ?: t(R.string.going_continue_any)) to {
             if (fallback != null) host.goOnFrom(room, null, GoOn.Continue, fallback, room.app(R.string.going_go_on_words)) else picking = true
         })
-    val (long, short, buttons) = when {
-        at != null -> Triple(t(R.string.going_goes_on, time(at)), t(R.string.going_goes_on_short, time(at)),
-            listOf(t(R.string.going_dont) to { room.goOn("off") }) + carry)
-        until != null && past -> Triple(
-            if (name != null) t(R.string.going_anew_named, name, time(until)) else t(R.string.going_anew, time(until)),
-            t(R.string.going_anew_short, time(until)), listOf(t(R.string.going_now) to { room.sendWords("continue") }))
-        until != null -> Triple(
-            if (name != null) t(R.string.going_used_named, name, time(until)) else t(R.string.going_used, time(until)),
-            if (goes) t(R.string.going_used_short) else t(R.string.going_used_until_short, time(until)),
-            (if (goes) listOf(t(R.string.going_at, time(until)) to { room.goOn("reset") }) else emptyList()) + carry)
-        else -> Triple(if (name != null) t(R.string.going_used_named_alone, name) else t(R.string.going_used_alone),
-            t(R.string.going_used_short), carry)
+    val goNow: Pair<String, () -> Unit> = t(R.string.going_now) to { room.sendWords("continue") }
+    // Used up until a time told, it can be set to go on then.
+    val settable = until?.takeIf { goes && stop.caseAt(seconds) == PlanStop.Case.UsedUp }
+    val buttons = when (stop.caseAt(seconds)) {
+        // Where it cannot be known, it did not go on, and says why.
+        PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation -> if (until != null && until <= seconds) listOf(goNow) + carry else carry
+        PlanStop.Case.Passed -> carry
+        PlanStop.Case.GoesOn -> listOf(t(R.string.going_dont) to { room.goOn("off") }) + carry
+        PlanStop.Case.Anew -> listOf(goNow)
+        PlanStop.Case.UsedUp -> if (settable != null) listOf(t(R.string.going_at, time(settable)) to { room.goOn("reset") }) + carry else carry
     }
+    val long = planLong(stop, seconds, name, ::time)
+    // Its button tells the time: the shortest words need not.
+    val short = (if (settable != null) t(R.string.plan_used) else planLine(stop, seconds, ::time)) + "."
     BoxWithConstraints(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
         val narrow = maxWidth < 360.dp
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.danger.copy(alpha = if (ink.dark) .13f else .09f))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ink.warning.copy(alpha = if (ink.dark) .13f else .09f))
             .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp).testTag("going-on")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Glyph(G.Clock3, tint = ink.danger, size = 15.dp)
+                Glyph(G.Clock3, tint = ink.warning, size = 15.dp)
                 Spacer(Modifier.width(8.dp))
                 Text(if (narrow) short else long, Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp, lineHeight = 20.sp)
             }
-            FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (buttons.isNotEmpty()) FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 for ((index, button) in buttons.withIndex()) Box(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
                     .background(ink.text.copy(alpha = .08f)).clickable(role = Role.Button, onClick = button.second)
                     .padding(horizontal = 13.dp).testTag("going-$index"), contentAlignment = Alignment.Center) {

@@ -1,0 +1,269 @@
+import Foundation
+
+/// The engine's own fixed sentences in the phone's language: whole ones,
+/// and those with places (a command, a file, a name). What is not in the
+/// table, the agent's own words among them, is shown as it came.
+///
+/// A key of one place says it `%@`; one of more names them in the order
+/// the English says them, `%1$@`, `%2$@`, and its Turkish holds each once,
+/// in any order. Each place takes as little as it can, the last the rest;
+/// the whole sentence must match. A key whose places are not 1 to n in
+/// order, or whose Turkish lacks one or has one twice, is not read
+/// (`TURKISH-REVIEW.md`, "Rows of two places", as Android's reader).
+public struct ChatWords: Sendable {
+    /// A key with places: its words around them, and the phone's words.
+    struct Pattern: Sendable {
+        /// One more than its places: the words before the first, between
+        /// each two, and after the last.
+        let pieces: [String]
+        /// With `%@` for its one place, `%1$@`… for more.
+        let local: String
+        let key: String
+
+        /// How long its own words are, to try the longest first.
+        var length: Int { pieces.reduce(0) { $0 + $1.count } }
+
+        init?(key: String, local: String) {
+            let (pieces, places) = Self.split(key)
+            guard let places, !places.isEmpty else { return nil }
+            if places == [0] {
+                guard pieces.count == 2 else { return nil }
+            } else {
+                // %1$@ to %n$@, in the order the English says them, and the
+                // Turkish holds each once, and no other.
+                guard places == Array(1...places.count), let said = Self.split(local).places,
+                    said.sorted() == places
+                else { return nil }
+            }
+            self.pieces = pieces
+            self.local = local
+            self.key = key
+        }
+
+        /// The words around the places of `text`, and the places in order:
+        /// 0 for `%@`, k for `%k$@`; nil places where both kinds stand.
+        static func split(_ text: String) -> (pieces: [String], places: [Int]?) {
+            var pieces = [String]()
+            var places = [Int]()
+            var piece = ""
+            var at = text.startIndex
+            var bare = false
+            var numbered = false
+            while at < text.endIndex {
+                if text[at] == "%" {
+                    let rest = text[text.index(after: at)...]
+                    if rest.hasPrefix("@") {
+                        pieces.append(piece)
+                        piece = ""
+                        places.append(0)
+                        bare = true
+                        at = text.index(at, offsetBy: 2)
+                        continue
+                    }
+                    let digits = rest.prefix { $0.isASCII && $0.isNumber }
+                    let after = rest[digits.endIndex...]
+                    if !digits.isEmpty, digits.count <= 3, after.hasPrefix("$@"), let n = Int(digits), n > 0 {
+                        pieces.append(piece)
+                        piece = ""
+                        places.append(n)
+                        numbered = true
+                        at = text.index(after.startIndex, offsetBy: 2)
+                        continue
+                    }
+                }
+                piece.append(text[at])
+                at = text.index(after: at)
+            }
+            pieces.append(piece)
+            return (pieces, bare && numbered || bare && places.count > 1 ? nil : places)
+        }
+
+        /// What each place of `text` holds, where it is this key's sentence:
+        /// each but the last as little as it can, the last the rest.
+        func places(in text: String) -> [Substring]? {
+            guard let first = pieces.first, let last = pieces.last, text.hasPrefix(first), text.hasSuffix(last) else {
+                return nil
+            }
+            let end = text.index(text.endIndex, offsetBy: -last.count)
+            var found = [Substring](repeating: "", count: pieces.count - 1)
+            func from(_ at: String.Index, place: Int) -> Bool {
+                guard at < end else { return false }
+                if place == pieces.count - 2 {
+                    found[place] = text[at..<end]
+                    return true
+                }
+                let next = pieces[place + 1]
+                var stop = text.index(after: at)
+                while stop < end {
+                    if text[stop...].hasPrefix(next), from(text.index(stop, offsetBy: next.count), place: place + 1) {
+                        found[place] = text[at..<stop]
+                        return true
+                    }
+                    stop = text.index(after: stop)
+                }
+                return false
+            }
+            guard text.count > length, from(text.index(text.startIndex, offsetBy: first.count), place: 0) else { return nil }
+            return found
+        }
+
+        /// The phone's words with the places filled, in one pass: what a
+        /// place holds is never read as a place itself, only as `told` says
+        /// it (a maker, in the table's words).
+        func said(_ places: [Substring], told: (Substring) -> String = { String($0) }) -> String {
+            var said = ""
+            var at = local.startIndex
+            while at < local.endIndex {
+                if local[at] == "%" {
+                    let rest = local[local.index(after: at)...]
+                    if rest.hasPrefix("@"), places.count == 1 {
+                        said += told(places[0])
+                        at = local.index(at, offsetBy: 2)
+                        continue
+                    }
+                    let digits = rest.prefix { $0.isASCII && $0.isNumber }
+                    let after = rest[digits.endIndex...]
+                    if !digits.isEmpty, after.hasPrefix("$@"), let n = Int(digits), (1...places.count).contains(n) {
+                        said += told(places[n - 1])
+                        at = local.index(after.startIndex, offsetBy: 2)
+                        continue
+                    }
+                }
+                said.append(local[at])
+                at = local.index(after: at)
+            }
+            return said
+        }
+    }
+
+    let whole: [String: String]
+    /// The keys with places, the longest first.
+    let patterns: [Pattern]
+
+    /// The keys with places that are more than one sentence: "%@ was not
+    /// started. Its folder is not trusted."
+    let across: [Pattern]
+
+    /// Who made a task or drafted an issue, in the computer's three forms
+    /// (`tasks::caller`): said only where a maker stands, by `maker` or as
+    /// a place of another key, never as a sentence of its own ("Codex in
+    /// Terminal 3 is working." is no maker), as Android's `EngineWords`.
+    public static let makerKeys = ["%1$@ in Terminal %2$@", "A program in Terminal %@", "A program in a Terminal"]
+    let makers: [Pattern]
+    let anyTerminal: String?
+
+    public init(_ entries: [String: String]) {
+        var whole = [String: String]()
+        var patterns = [Pattern]()
+        var makers = [Pattern]()
+        for (key, local) in entries {
+            let (_, places) = Pattern.split(key)
+            if Self.makerKeys.contains(key) {
+                // The third, of no place, is `anyTerminal`.
+                if let pattern = Pattern(key: key, local: local) { makers.append(pattern) }
+            } else if places?.isEmpty == true {
+                whole[key] = local
+            } else if let pattern = Pattern(key: key, local: local) {
+                patterns.append(pattern)
+            }
+        }
+        self.whole = whole
+        self.anyTerminal = entries[Self.makerKeys[2]]
+        self.makers = makers.sorted { $0.length > $1.length }
+        // The most words of its own first, its places left out, as Android's
+        // reader: "It did not start (%@)." before "%1$@ did not start (%2$@).";
+        // of as many, by key, as each run the same.
+        self.patterns = patterns.sorted { $0.length != $1.length ? $0.length > $1.length : $0.key < $1.key }
+        across = self.patterns.filter { Self.sentences(of: $0.key).count > 1 }
+    }
+
+    /// The table for the phone's language: tr.lproj/Engine.strings; none in English.
+    public static let shared = ChatWords(
+        Bundle.main.path(forResource: "Engine", ofType: "strings").flatMap {
+            NSDictionary(contentsOfFile: $0) as? [String: String]
+        }
+            ?? [:])
+
+    public func local(_ english: String) -> String {
+        if let local = whole[english] { return local }
+        return placed(english, in: patterns) ?? english
+    }
+
+    /// `english` as a key with places says it, the longest first; a maker
+    /// in a place is said too ("Made by a program in Terminal 3").
+    private func placed(_ english: String, in patterns: [Pattern]) -> String? {
+        for pattern in patterns {
+            if let places = pattern.places(in: english) {
+                return pattern.said(places) { place in maker(String(place)) ?? String(place) }
+            }
+        }
+        return nil
+    }
+
+    /// A maker as the computer names it ("A program in Terminal 24", "Codex
+    /// in Terminal 3", "A program in a Terminal", its first letter small
+    /// where "Made by" goes on), in the table's language; nil for anything
+    /// else, and in English. Where `older`, a Terminal alone, as a computer
+    /// of before named a task's maker, is a program in it.
+    public func maker(_ by: String, older: Bool = false) -> String? {
+        var named = by.prefix(1).uppercased() + by.dropFirst()
+        if older && named.hasPrefix("Terminal ") { named = "A program in " + named }
+        if named == Self.makerKeys[2] { return anyTerminal }
+        for pattern in makers {
+            guard let places = pattern.places(in: named), let number = places.last else { continue }
+            let agent = places.count == 2 ? places[0] : "a"
+            guard !number.isEmpty, number.allSatisfy({ $0.isASCII && $0.isNumber }), agent.count <= 40,
+                !agent.contains(where: { $0 == "." || $0.isNewline || ($0.asciiValue ?? 32) < 32 })
+            else { return nil }
+            return pattern.said(places)
+        }
+        return nil
+    }
+
+    /// A note of the engine's, made of several sentences ("Went back to
+    /// before “Fix it”. The files were taken back too."): as the table says
+    /// it whole where it can, else each sentence on its own, where a key of
+    /// one sentence never takes in the next. What the table does not know
+    /// stays as it came. As Android's `EngineWords.sentences`.
+    public func sentences(_ english: String) -> String {
+        if let local = whole[english] { return local }
+        let parts = Self.sentences(of: english)
+        guard parts.count > 1 else { return local(english) }
+        if let local = placed(english, in: across) { return local }
+        return parts.map { part in
+            let lead = part.prefix { $0 == " " }
+            return String(lead) + local(String(part.dropFirst(lead.count)))
+        }.joined()
+    }
+
+    /// Where one sentence ends and the next begins: after its stop, before
+    /// the spaces and a capital, a digit or a quote. Each part keeps the
+    /// spaces it begins with.
+    public static func sentences(of text: String) -> [Substring] {
+        var parts = [Substring]()
+        var start = text.startIndex
+        var at = text.startIndex
+        while at < text.endIndex {
+            let next = text.index(after: at)
+            if ".!?".contains(text[at]), next < text.endIndex, text[next] == " " {
+                let word = text[next...].firstIndex { $0 != " " }
+                if let word, text[word].isUppercase || text[word].isNumber || text[word] == "“" || text[word] == "\"" {
+                    parts.append(text[start..<next])
+                    start = next
+                }
+            }
+            at = next
+        }
+        parts.append(text[start...])
+        return parts
+    }
+
+    /// Words of more than one line, each said on its own: one of the
+    /// engine's may stand under the agent's.
+    public func lines(_ english: String) -> String {
+        english.components(separatedBy: "\n").map(local).joined(separator: "\n")
+    }
+
+    public static func local(_ english: String) -> String { shared.local(english) }
+    public static func sentences(_ english: String) -> String { shared.sentences(english) }
+}

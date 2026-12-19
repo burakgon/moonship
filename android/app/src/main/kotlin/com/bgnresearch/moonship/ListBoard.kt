@@ -169,8 +169,9 @@ internal fun putAway(
         // The filter: a task's name stays with an agent of it that is kept.
         val shown = if (filter == "all") kept else {
             fun holds(row: Row): Boolean = when (filter) {
-                "needs" -> row.signal == Signal.Waiting || row.signal == Signal.Failed
-                "working" -> row.signal == Signal.Working
+                // A conversation its plan stopped needs the person only where nothing goes on without them.
+                "needs" -> row.signal == Signal.Waiting || row.signal == Signal.Failed || row.signal == Signal.PlanNeedsYou
+                "working" -> row.signal == Signal.Working || row.signal == Signal.Plan
                 "today" -> row.listRow()?.let { (marks?.touched?.get(it) ?: 0) >= startOfDay } == true
                 else -> true
             }

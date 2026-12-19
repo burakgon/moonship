@@ -58,6 +58,7 @@ mod welcome;
 mod voice;
 mod browser_more;
 mod sent_notes;
+mod forward;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -453,6 +454,7 @@ fn open(
     let (requests, queue) = mpsc::channel();
     let controls = Controls::default();
     let reload = Arc::new(AtomicBool::new(false));
+    let forwarded = Arc::new(AtomicBool::new(false));
     let with_bar = bar.is_some();
     let remembered = SettingsScreen::remembered(&settings, (LIGHT, DARK));
     // Tests see the first look at once.
@@ -510,6 +512,7 @@ fn open(
         theme: if dark { settings.theme.1 } else { settings.theme.0 },
         settings,
         reload: reload.clone(),
+        forward: forwarded.clone(),
         problems,
         remembered,
         screen: None,
@@ -632,6 +635,13 @@ fn open(
     if let Some(worker) = worker {
         let woken = waker.clone();
         std::thread::spawn(move || worker.run(&woken));
+    }
+    // Where an update was put in place and its Handoff failed, this
+    // computer's Core still runs the version before: the App asks it again
+    // as it starts, off the window's thread (0.29).
+    if with_bar && !connection.remote() {
+        let woken = waker.clone();
+        let _ = std::thread::Builder::new().name("core-forward".into()).spawn(move || forward::ask(&forwarded, &woken));
     }
     let replies = waker.clone();
     std::thread::spawn(move || write(writer, &queue, connection.remote(), || connection.reconnect(|| true), || replies.wake()));
@@ -1143,6 +1153,9 @@ struct Viewer {
     settings: Settings,
     /// Set when the settings file has changed, to be read again.
     reload: Arc<AtomicBool>,
+    /// Set once this computer's Core, older than this App as it started,
+    /// was handed off to it: what the window read of it is read anew.
+    forward: Arc<AtomicBool>,
     /// The lines of the settings file not understood.
     problems: Vec<settings::Problem>,
     /// The settings screen, while it shows; and the light and dark themes
@@ -1397,6 +1410,8 @@ impl Handler for Viewer {
         }
         // What the chats' answers ask of the window (0.29, taking back).
         self.takeback_answered(view);
+        // What a chat's turn or command changed shows in Changes (0.29).
+        self.chats_ended(view);
         // What the plans have left comes with a wake, and so do the
         // profiles; another computer comes in front with a press.
         if wake || focus || self.foot_of.as_deref().is_some_and(|computer| computer != self.connection.name()) {
@@ -2568,6 +2583,9 @@ impl Viewer {
         self.follow_link(view);
         if self.reload.swap(false, Ordering::AcqRel) {
             self.reload_settings(view);
+        }
+        if self.forward.swap(false, Ordering::AcqRel) {
+            self.read_forward(view);
         }
         self.follow_update(view);
         // A working Agent's arc is due its next step: a millisecond early,

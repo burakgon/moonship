@@ -31,6 +31,7 @@ class ListRowsTest {
                 is AgentRow -> "${row.depth} agent ${row.agent.name}"
                 is HelperRow -> "${row.depth} helper ${row.helper.name}"
                 is StartRow -> "start"
+                is AwayRow -> "away ${row.kind}"
             }
         }
 
