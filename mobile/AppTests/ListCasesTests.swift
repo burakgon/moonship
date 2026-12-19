@@ -98,7 +98,18 @@ private final class ListCasesMarker {}
     private static func told(_ row: ListRow, _ page: ListPage, folded: Set<String>) -> String {
         let entry = page.entries[row.entry]
         let age = { (ago: Int?) in ago.map { ConversationAge.words(seconds: $0, bundle: Bundle(for: ListCasesMarker.self)) } ?? "" }
-        let word = { (state: WorkspaceState) in ["quiet", "done", "working", "waiting", "failed"][state.rawValue] }
+        // As the window's `State::word` says it.
+        let word = { (state: WorkspaceState) in
+            switch state {
+            case .quiet: "quiet"
+            case .plan: "plan"
+            case .done: "done"
+            case .working: "working"
+            case .planNeedsYou: "plan-needs-you"
+            case .waiting: "waiting"
+            case .failed: "failed"
+            }
+        }
         let words: [String]
         switch row.kind {
         case .project:
@@ -116,6 +127,8 @@ private final class ListCasesMarker {}
         case .helper(let n):
             let helper = entry.helpers[n]
             words = [helper.name, word(helper.state), "", helper.line]
+        case .away(let put, let n):
+            return ["\(row.deep)", "away", "\(put)", "\(n)"].joined(separator: "\t")
         }
         let kind = switch row.kind {
         case .task: "task"
@@ -158,6 +171,7 @@ private final class ListCasesMarker {}
                 case .task: "task " + entry.name
                 case .agent(let n): "agent " + entry.agents[n].name
                 case .helper(let n): "helper " + entry.helpers[n].name
+                case .away(let put, let n): "away \(put) \(n)"
                 }
             }
         }
