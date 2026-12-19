@@ -34,12 +34,12 @@ impl Files {
     pub fn typing(&self) -> bool {
         match &self.opening {
             Some(opening) => !opening.confirming,
-            None => self.dialog == Dialog::None && !self.previewing(),
+            None => self.dialog == Dialog::None && !self.previewing() && self.table.is_none(),
         }
     }
-    /// Whether the keyboard moves through its preview.
+    /// Whether the keyboard moves through its preview, or its table.
     pub fn reading(&self) -> bool {
-        self.opening.is_none() && self.previewing()
+        self.opening.is_none() && (self.previewing() || self.table.is_some() && self.dialog == Dialog::None)
     }
     /// The field of the bar that has the keys: Go to Line's, or Find's, or
     /// what replaces.
@@ -96,6 +96,10 @@ impl Files {
                 && f.delete_selection()
             {
                 self.field_changed()
+            }
+        } else if let (Some(t), Some(e)) = (&self.table, self.current()) {
+            if let Some(line) = t.chosen_line(&e.field.value) {
+                let _ = view.set_pasteboard_text(line);
             }
         } else if let Some(e) = self.current() {
             if let Some(s) = e.field.selected_text() {
@@ -161,7 +165,7 @@ impl Files {
         }
         if k.code == 0x35 {
             // Held, it has already closed what was in front of the file.
-            return (!k.repeat).then_some(if self.previewing(){Source}else{Cancel});
+            return (!k.repeat).then_some(if self.previewing() || self.table.is_some() { Source } else { Cancel });
         }
         if primary {
             let base = k.base.to_ascii_lowercase();
@@ -191,6 +195,10 @@ impl Files {
                 "g" => return Some(if shift { Prev } else { Next }),
                 _ => {}
             }
+        }
+        if let Some(t) = &mut self.table {
+            t.key(k.code, b);
+            return None;
         }
         if self.previewing() && let Some(preview)=&mut self.preview{
             let delta=match k.code{
@@ -359,6 +367,13 @@ impl Files {
                         preview.selection_anchor=Some(anchor);
                         e.select_lines(anchor-1,line-1);
                     }
+                } else if at == Some(Code) && let Some(t) = &mut self.table {
+                    if let Some(line) = t.press(m.x, m.y, m.clicks, b) {
+                        self.show_source(None);
+                        if let Some(e) = &mut self.editor {
+                            e.goto(line + 1);
+                        }
+                    }
                 } else if at == Some(Code) && let Some(i) = self.change_at(b, m.x, m.y) {
                     // A press on a change in the margin shows what was there.
                     self.margin.open = if self.margin.open == Some(i) { None } else { Some(i) };
@@ -452,7 +467,13 @@ impl Files {
         let mut a = None;
         match event {
             Event::Key(k) if k.kind == Some(KeyKind::Down) => a = self.key(view, k, b),
-            Event::Text(_) | Event::Paste(_) | Event::Marked{..} if self.previewing()=>{}
+            Event::Text(_) | Event::Paste(_) | Event::Marked{..} if self.previewing() || self.table.is_some() => {}
+            Event::Scroll(s) if self.dialog == Dialog::None && b.body.contains(s.x, s.y) && let Some(t) = &mut self.table => {
+                let (dx, dy) = if s.modifiers & SHIFT != 0 && s.dx == 0. { (s.dy, 0.) } else { (s.dx, s.dy) };
+                let row = 28. * scale;
+                let (rows, points) = if s.precise { (-dy * scale / row, -dx) } else { (-dy, -dx * 40.) };
+                t.scroll(rows, points, b);
+            }
             Event::Text(t) | Event::Paste(t) => self.text(t, matches!(event, Event::Paste(_))),
             Event::Marked { text, selected } if self.dialog == Dialog::None => {
                 if let Some(f) = self.field() {
@@ -499,6 +520,17 @@ impl Files {
                         Some(Command::NextChange) => a = Some(NextChange),
                         Some(Command::PreviousChange) => a = Some(PrevChange),
                         Some(Command::SelectAll) => self.select_all(),
+                        Some(cmd @ (Command::PageUp | Command::PageDown | Command::ScrollToTop | Command::ScrollToBottom)) if self.table.is_some() => {
+                            let code = match cmd {
+                                Command::PageUp => 0x74,
+                                Command::PageDown => 0x79,
+                                Command::ScrollToTop => 0x73,
+                                _ => 0x77,
+                            };
+                            if let Some(t) = &mut self.table {
+                                t.key(code, b);
+                            }
+                        }
                         Some(cmd @ (Command::PageUp|Command::PageDown|Command::ScrollToTop|Command::ScrollToBottom)) if self.previewing()=>{
                             let d=match cmd{Command::PageUp=>-b.body.height as f64,Command::PageDown=>b.body.height as f64,Command::ScrollToTop=>f64::NEG_INFINITY,_=>f64::INFINITY};
                             if let Some(p)=&mut self.preview{p.scroll(d,b);}

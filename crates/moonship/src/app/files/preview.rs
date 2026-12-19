@@ -303,6 +303,7 @@ impl Files {
         }
     }
     pub(super) fn show_source(&mut self, at: Option<usize>) {
+        self.table = None;
         if let Some(preview) = self.preview.take()
             && let Some(e) = &mut self.editor
         {

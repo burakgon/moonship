@@ -11,6 +11,7 @@ mod seen;
 mod unsaved;
 mod margin;
 mod outline;
+mod table;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
@@ -97,6 +98,8 @@ enum Action {
     CloseCard,
     /// Go to Heading or Definition.
     Outline,
+    /// A CSV or TSV file as its table.
+    TableView,
 }
 
 /// What the menu of "…" offers that the file does itself.
@@ -107,6 +110,7 @@ pub enum Item {
     Source,
     Both,
     Blame,
+    Table,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Goal {
@@ -179,6 +183,8 @@ pub struct Files {
     going: Option<TextField>,
     /// What changed since the last commit, beside the lines.
     margin: margin::Margin,
+    /// A CSV or TSV file shown as its table.
+    table: Option<Box<table::Table>>,
     /// Go to Heading or Definition, while it is open.
     outline: Option<outline::Outline>,
     /// Where its head line was last drawn.
@@ -252,6 +258,7 @@ impl Files {
             going: None,
             margin: margin::Margin::default(),
             outline: None,
+            table: None,
             last_head: None,
             unsaved: None,
             watch: unsaved::Watch::default(),
@@ -284,6 +291,7 @@ impl Files {
         previous.catalog=self.catalog.clone();
         previous.editor=editor;
         previous.preview=self.preview.take();
+        previous.table = self.table.take();
         previous.outside=self.outside.take();
         previous.on_disk=self.on_disk;
         previous.check_before_save=self.check_before_save;
@@ -617,6 +625,11 @@ impl Files {
                 self.editor = Some(next);
                 self.on_disk = false;
                 self.outside = None;
+                // A table is seen as one first.
+                self.table = None;
+                if came {
+                    self.show_table();
+                }
                 if rejected {
                     self.say("Input too large while opening. Paste again.");
                 } else if let Some(changed) = kept {
@@ -847,6 +860,9 @@ impl Files {
         if self.catalog.as_ref().is_some_and(|c| c.whole) && self.editor.is_some() {
             items.push(("Who Changed This Line", Item::Blame));
         }
+        if self.tabular() {
+            items.push(if self.table.is_some() { ("Source", Item::Source) } else { ("Table", Item::Table) });
+        }
         if self.markdown() {
             let alone = self.preview.as_ref().is_some_and(|p| !p.both);
             if self.preview.is_some() {
@@ -868,6 +884,7 @@ impl Files {
             Item::Source => Action::Source,
             Item::Both => Action::Both,
             Item::Blame => Action::Blame,
+            Item::Table => Action::TableView,
         };
         self.activate(view, action)
     }
@@ -986,6 +1003,7 @@ impl Files {
             Revert if !self.on_disk && self.outside.is_none() => self.revert(),
             CloseCard => self.margin.close(),
             Revert | Card => {}
+            TableView => self.show_table(),
             Outline => {
                 self.show_source(None);
                 self.going = None;

@@ -240,6 +240,9 @@ impl Files {
         if !alone && let Some(e) = self.current_mut() {
             e.fit(b.cols, b.page())
         }
+        if let (Some(t), Some(e)) = (&mut self.table, &self.editor) {
+            t.fit(&e.doc.path, &e.field.value, b);
+        }
         if let (Some(preview), Some(e)) = (&mut self.preview, &self.editor) {
             if alone {
                 preview.fit(&e.field.value, b);
@@ -335,6 +338,11 @@ impl Files {
             let modes = [(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, "Preview", alone)];
             end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
         }
+        // A CSV or TSV file as its source or as its table.
+        if self.tabular() && head.width >= p(480.) {
+            let modes = [(Source, "Source", self.table.is_none()), (TableView, "Table", self.table.is_some())];
+            end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
+        }
         let saving = matches!(self.pending.as_ref().map(|p| p.job), Some(Job::Save(_)));
         if self.outside.is_none() && e.doc.editable && (e.dirty() || saving) {
             if e.dirty() && !self.busy() && self.attached {
@@ -354,6 +362,7 @@ impl Files {
             (_, Some(issue)) => Some((issue.message().to_owned(), true)),
             _ if self.notice().is_some() => self.notice().map(|n| (n.to_owned(), false)),
             _ if !e.doc.editable => Some(("Read only".to_owned(), false)),
+            _ if let Some(sorted) = self.table.as_ref().and_then(|t| t.sort_words()) => Some((sorted, false)),
             _ => None,
         };
         self.where_line(c, b, &e.doc.path, end, status);
@@ -569,7 +578,11 @@ impl Files {
                     preview.draw(&mut c, b.reading(), None);
                 }
             }
-            if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
+            if let Some(table) = &self.table {
+                if paint {
+                    table.draw(&mut c, b);
+                }
+            } else if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
                 if paint {
                     preview.draw(&mut c, b, editor.field.selection().map(|_| editor.line_span()));
                 }
@@ -643,7 +656,9 @@ impl Files {
                 let _ = writeln!(out, "files-aside {aside}");
                 preview.describe(b.reading(), &mut out, None);
             }
-            if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
+            if let Some(table) = &self.table {
+                table.describe(b, &mut out);
+            } else if let Some(preview) = self.preview.as_ref().filter(|p| !p.both) {
                 preview.describe(b, &mut out, self.current().and_then(|e| e.field.selection().map(|_| e.line_span())));
             } else {
                 for (i, row) in e.rows.iter().enumerate().skip(e.top as usize).take(b.page().ceil() as usize + 1) {
