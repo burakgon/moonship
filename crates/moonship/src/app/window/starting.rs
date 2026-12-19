@@ -135,12 +135,13 @@ impl Starting {
             return;
         }
         // The person's words are kept, not an issue's over them.
+        // What is linked goes with them, as the page reads it back (0.31).
         let words = match &self.aside {
-            Some((aside, ..)) => aside.as_str(),
-            None => self.card.as_ref().map_or(self.draft.as_str(), |card| card.composer.text()),
+            Some((aside, ..)) => aside.clone(),
+            None => self.card.as_ref().map_or_else(|| self.draft.clone(), |card| card.draft_words()),
         };
         if words != self.written && Self::words_file().is_some_and(|path| kept::put(&path, words.as_bytes()).is_ok()) {
-            self.written = words.to_owned();
+            self.written = words;
         }
     }
 
@@ -256,7 +257,8 @@ impl Viewer {
                 bar.projects.refresh();
             }
             self.starting.files = card.paths();
-            self.starting.draft = card.composer.text().to_owned();
+            // What is linked goes with the words, and is a chip again.
+            self.starting.draft = card.draft_words();
             self.starting.chosen = card.chosen_by_hand();
             // An issue's card left: what was written before it is back.
             if let Some((draft, files, chosen)) = self.starting.aside.take() {
@@ -527,6 +529,27 @@ impl Viewer {
             new_workspace::Outcome::Menu(Part::Agent, rect) => self.pick_agent(view, rect),
             new_workspace::Outcome::Menu(part, rect) => self.card_menu(view, part, rect),
             new_workspace::Outcome::Start => self.start_card(view),
+            // The project's page in Settings, where its setup is changed;
+            // the page stays behind it (0.31).
+            new_workspace::Outcome::Settings => {
+                if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
+                    let computer = Some(route.name().to_owned());
+                    self.open_projects(view, crate::app::projects_page::Pick::Project(root), computer);
+                }
+            }
+            new_workspace::Outcome::Open(url) => self.open(&url),
+            // "Make this the default for orbit": its computer keeps where
+            // the project's work goes from now.
+            new_workspace::Outcome::Always(folder) => {
+                if let Some(root) = card.source.as_ref().map(|source| source.root.clone()) {
+                    let place = match folder {
+                        Some(true) => "folder",
+                        Some(false) => "branch",
+                        None => "none",
+                    };
+                    self.set_always_place(view, &route, &root, place);
+                }
+            }
             new_workspace::Outcome::Files => {
                 self.starting.asked_files = true;
                 if let Err(reason) = view.choose_files("Choose pictures or files to send", "Add") {

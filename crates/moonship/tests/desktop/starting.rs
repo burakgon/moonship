@@ -92,10 +92,17 @@ fn chip(app: &mut App, name: &str) -> String {
 /// and an account, a model or an effort in the agent picker, which then
 /// closes.
 fn pick(app: &mut App, name: &str, item: &str) {
-    // The place's menu is the page's own: its rows by their words, as
-    // `new-place` names them (fresh, here, from, branches, folder).
+    // Where the work goes is under Options (0.31): Goes in, the page's
+    // own menu, by its rows' words (own, folder); "branches" opens Start
+    // from.
     if name == "place" {
-        app.click("chip place");
+        options(app);
+        if item == "branches" {
+            app.click("select new-from");
+            return;
+        }
+        let item = if item == "folder" { "folder" } else { "own" };
+        app.click("select new-goes");
         see(app, &format!("\nnew-place {item} "));
         app.click(&format!("new-place {item}"));
         return;
@@ -122,6 +129,15 @@ fn pick(app: &mut App, name: &str, item: &str) {
             }
             close_picker(app);
         }
+    }
+}
+
+/// Opens Options under the composer, where they are closed.
+fn options(app: &mut App) {
+    see(app, "\nbutton new-options ");
+    if app.scene().lines().any(|line| line.starts_with("button new-options ") && line.contains(" closed ")) {
+        app.click("button new-options");
+        see(app, "\nnew-options page ");
     }
 }
 
@@ -353,14 +369,10 @@ fn what_was_written_stays_until_it_is_started() {
     app.choose("Notes");
     assert_eq!(chip(&mut app, "project"), "Notes");
     assert_eq!(chip(&mut app, "place"), "In the project folder");
-    // Its menu has the folder alone, which says why; Escape puts it away
-    // and leaves the page as it was.
-    app.click("chip place");
-    see(&mut app, "\nnew-place folder ");
-    assert!(app.scene().lines().any(|line| line.starts_with("new-place folder ") && line.ends_with(" holds lit Notes's own folder | Not a Git repository: the work happens in the folder itself, ~/Notes.")), "{}", app.scene());
+    // Options say it is the folder itself, and why; nothing to choose.
+    options(&mut app);
+    assert!(app.scene().contains("Notes's own folder · not a Git repository") && !app.scene().contains("\nselect new-goes "), "{}", app.scene());
     assert!(app.menu().is_empty());
-    app.ask(ESCAPE);
-    until(|| !app.scene().contains("\nnew-place-menu "));
     assert!(app.scene().contains("new-workspace page "));
     assert_eq!(words(&mut app), "Write it down⏎and again");
     app.ask(RETURN);
@@ -646,20 +658,21 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     let mut app = orbit(&host);
     new_card(&mut app);
     until(|| chip(&mut app, "place") == "New branch from main");
-    app.click("chip place");
+    options(&mut app);
+    app.click("select new-goes");
     see(&mut app, "\nnew-place-menu ");
     assert_eq!(
         place_rows(&mut app),
         [
-            "fresh holds lit New branch from main | A folder of its own for this work. Orbit's own folder stays as it is.",
+            "own holds lit A folder of its own | A new branch in a folder of its own. Orbit's own folder stays as it is.",
             "folder Orbit's own folder | No new branch. The work happens in ~/Orbit, on main.",
         ]
     );
-    // It is the page's own: no menu of the system, and it stands under the
-    // chip.
+    // It is the page's own: no menu of the system, and it stands under
+    // Goes in.
     assert!(app.menu().is_empty());
     let scene = app.scene();
-    let (menu, place) = (rect_of(&scene, "new-place-menu page "), rect_of(&scene, "chip place "));
+    let (menu, place) = (rect_of(&scene, "new-place-menu page "), rect_of(&scene, "select new-goes "));
     assert!(menu[1] >= place[1] + place[3] && menu[0] == place[0], "{scene}");
     // By keys: down over the rule to the folder, and Return; one branch
     // alone has no "Another branch…". Where its work always goes is said
@@ -670,14 +683,14 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     until(|| chip(&mut app, "place") == "In the project folder");
     assert!(!app.scene().contains("\nnew-place-menu "));
     // By a press.
-    app.click("chip place");
+    app.click("select new-goes");
     see(&mut app, "\nnew-place-menu ");
     assert!(place_rows(&mut app).iter().any(|row| row.starts_with("folder holds lit ")), "{}", app.scene());
-    app.click("new-place fresh");
+    app.click("new-place own");
     until(|| chip(&mut app, "place") == "New branch from main");
     // A first letter lights the choice it begins; Escape leaves it as it
     // was, and the page with it.
-    app.click("chip place");
+    app.click("select new-goes");
     see(&mut app, "\nnew-place-menu ");
     app.ask("commit o");
     until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
@@ -686,7 +699,7 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     assert!(app.scene().contains("new-workspace page ") && chip(&mut app, "place") == "New branch from main");
     assert_eq!(words(&mut app), "");
     // A press beside it puts it away and does nothing else.
-    app.click("chip place");
+    app.click("select new-goes");
     see(&mut app, "\nnew-place-menu ");
     app.click("new-lead page");
     until(|| !app.scene().contains("\nnew-place-menu "));
@@ -706,13 +719,9 @@ fn the_place_of_work_on_another_computer_says_where_it_happens_there() {
     app.choose("Atlas");
     until(|| app.scene().contains("chip project ") && chip(&mut app, "project") == "Atlas");
     assert_eq!(chip(&mut app, "place"), "In the project folder");
-    app.click("chip place");
-    see(&mut app, "\nnew-place folder ");
-    let rows = place_rows(&mut app);
-    assert!(rows.len() == 1 && rows[0].starts_with("folder holds lit Atlas's own folder | Not a Git repository: the work happens in the folder itself, /") && rows[0].ends_with("/Atlas on studio."), "{rows:?}");
-    // Chosen, it stays as it is.
-    app.click("new-place folder");
-    until(|| !app.scene().contains("\nnew-place-menu "));
+    // Options say it is the folder itself, and why; nothing to choose.
+    options(&mut app);
+    assert!(app.scene().contains(" Atlas's own folder · not a Git repository\n") && !app.scene().contains("\nselect new-goes "), "{}", app.scene());
     assert_eq!(chip(&mut app, "place"), "In the project folder");
 }
 
@@ -856,7 +865,7 @@ fn a_small_window_shows_the_whole_card() {
         assert!(x >= 0 && y >= 0 && x + width <= size.0 * scale && y + height <= size.1 * scale, "{size:?}: {scene}");
         let start = rect_of(&scene, "button start ");
         let place = rect_of(&scene, "chip place ");
-        assert!(place[0] + place[2] <= start[0] && start[1] + start[3] <= y + height, "{size:?}: {scene}");
+        assert!(place[1] >= start[1] + start[3] && start[1] + start[3] <= y + height, "{size:?}: {scene}");
         maybe_save_frame(&mut app, &host.0, &format!("new-workspace-{}x{}", size.0, size.1));
         app.ask("select-all");
         app.ask("key down 33 0 - - -");
@@ -912,60 +921,33 @@ fn orbit_with_pnpm(host: &Client) -> App {
     app
 }
 
-/// The card's line of the setup: whether it is ticked, and what it says.
+/// What Options say of the setup (0.31), where they say it: they are
+/// opened first.
 fn setup_line(app: &mut App) -> Option<String> {
+    options(app);
     let scene = app.scene();
-    let line = scene.lines().find_map(|line| line.strip_prefix("setup-line page "))?;
-    let words: Vec<_> = line.splitn(6, ' ').collect();
-    Some(format!("{} {}", words[4], words[5].trim_start_matches("focus ")))
+    let line = scene.lines().find_map(|line| line.strip_prefix("new-setup page "))?;
+    Some(line.splitn(5, ' ').nth(4)?.to_owned())
 }
 
 fn saved_setup(host: &Client) -> String {
     host.ok(&["projects", "setup", host.0.join("Orbit").to_str().unwrap()]).trim_end().to_owned()
 }
 
-/// Waits until the computer keeps the setup so.
-#[track_caller]
-fn kept(host: &Client, wanted: &str) {
-    for _ in 0..200 {
-        if saved_setup(host) == wanted {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(25));
-    }
-    assert_eq!(saved_setup(host), wanted);
-}
-
-/// ⌘E, as the keyboard sends it: Ctrl+Shift+E on Linux.
-const COMMAND_E: &str = if cfg!(target_os = "macos") { "key down e 100000 65 65 45" } else { "key down e 60000 05 65 45" };
-
 #[test]
-fn a_project_that_installs_says_so_on_the_card_and_a_tick_runs_it_first_in_each_new_workspace() {
+fn the_page_says_the_setup_and_a_workspace_runs_it_first_once_its_project_says_so() {
     let host = Client::new();
     let mut app = orbit_with_pnpm(&host);
     new_card(&mut app);
-    until(|| setup_line(&mut app).as_deref() == Some("off Run pnpm install first"));
-    maybe_save_frame(&mut app, &host.0, "setup-unticked");
-    // Nothing runs that nobody ticked.
+    until(|| setup_line(&mut app).as_deref() == Some("pnpm install is proposed, not run ·"));
+    // Nothing runs that nobody ticked; the project's page ticks it, and
+    // the page says so the next time.
     assert!(saved_setup(&host).contains(r#""on":false"#));
-    app.click("setup-line page");
-    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
-    until(|| saved_setup(&host).contains(r#""on":true"#));
-    maybe_save_frame(&mut app, &host.0, "setup-ticked");
-    // A file that changed while the card was open is not ticked for what
-    // the card showed before.
-    app.click("setup-line page");
-    kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":false,"from":"pnpm-lock.yaml"}"#);
-    std::fs::write(host.0.join("Orbit/orca.yaml"), "scripts:\n  setup: make deps\n").unwrap();
-    app.click("setup-line page");
-    kept(&host, r#"{"command":"make deps","on":false,"from":"orca.yaml"}"#);
-    until(|| setup_line(&mut app).as_deref() == Some("off Run make deps first"));
-    std::fs::remove_file(host.0.join("Orbit/orca.yaml")).unwrap();
+    assert!(app.scene().contains(" Edit in Orbit's settings…\n"), "{}", app.scene());
+    host.ok(&["projects", "setup", host.0.join("Orbit").to_str().unwrap(), "--on"]);
     app.ask(ESCAPE);
     new_card(&mut app);
-    until(|| setup_line(&mut app).as_deref() == Some("off Run pnpm install first"));
-    app.click("setup-line page");
-    kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":true,"from":"pnpm-lock.yaml"}"#);
+    until(|| setup_line(&mut app).as_deref() == Some("pnpm install runs first ·"));
     app.ask("commit Install it");
     app.ask(RETURN);
     until(|| app.row("local.Install_it").is_some_and(|row| row.front));
@@ -977,83 +959,29 @@ fn a_project_that_installs_says_so_on_the_card_and_a_tick_runs_it_first_in_each_
     let ran = std::fs::read_to_string(host.0.join("pnpm-ran")).unwrap();
     assert_eq!(ran.lines().count(), 1, "{ran}");
     assert!(ran.starts_with("pnpm install --frozen-lockfile in ") && !ran.trim_end().ends_with("/Orbit"), "{ran}");
-    // The next card has it ticked; in the project's own folder nothing new
-    // is made, and nothing is set up.
+    // In the project's own folder nothing new is made, and nothing is set
+    // up.
     new_card(&mut app);
-    until(|| setup_line(&mut app).as_deref() == Some("on Run pnpm install first"));
+    until(|| setup_line(&mut app).as_deref() == Some("pnpm install runs first ·"));
     pick(&mut app, "place", "folder");
     assert_eq!(setup_line(&mut app), None, "{}", app.scene());
     pick(&mut app, "place", "fresh");
-    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
+    assert_eq!(setup_line(&mut app).as_deref(), Some("pnpm install runs first ·"));
     app.ask(ESCAPE);
 }
 
 #[test]
-fn the_command_is_changed_on_the_card_kept_by_return_left_by_escape_and_emptied_back_to_the_proposal() {
-    let host = Client::new();
-    let mut app = orbit_with_pnpm(&host);
-    new_card(&mut app);
-    until(|| setup_line(&mut app).is_some());
-    let field = |app: &mut App| app.scene().lines().find_map(|line| Some(line.strip_prefix("setup-field page ")?.split_once(" text ")?.1.to_owned()));
-    // ⌘E opens the field with the whole command, and the line makes way.
-    app.ask(COMMAND_E);
-    assert_eq!(field(&mut app).as_deref(), Some("pnpm install --frozen-lockfile"), "{}", app.scene());
-    assert_eq!(setup_line(&mut app), None);
-    app.ask("select-all");
-    app.ask("commit pnpm install && pnpm build");
-    maybe_save_frame(&mut app, &host.0, "setup-editing");
-    app.ask(RETURN);
-    assert_eq!(field(&mut app), None);
-    assert!(app.scene().contains("new-workspace page "), "Return kept it, and the card stays");
-    // One's own words are a yes, and the card says them short.
-    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install… first"));
-    kept(&host, r#"{"command":"pnpm install && pnpm build","on":true,"from":""}"#);
-    maybe_save_frame(&mut app, &host.0, "setup-edited");
-    // Escape leaves the field as it was, and the card open.
-    app.ask(COMMAND_E);
-    app.ask("commit  --silent");
-    app.ask(ESCAPE);
-    assert_eq!(field(&mut app), None);
-    assert!(app.scene().contains("new-workspace page "));
-    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install… first"));
-    // Emptied, it is what the project proposes again: not ticked.
-    app.ask(COMMAND_E);
-    app.ask("select-all");
-    app.ask("key down 33 0 7f 7f 7f");
-    app.ask(RETURN);
-    until(|| setup_line(&mut app).as_deref() == Some("off Run pnpm install first"));
-    kept(&host, r#"{"command":"pnpm install --frozen-lockfile","on":false,"from":"pnpm-lock.yaml"}"#);
-    // The keyboard: the line is in the Tab order after Start, and Space
-    // ticks it.
-    let focused = |app: &mut App| app.scene().lines().any(|line| line.starts_with("setup-line page ") && line.contains(" focus "));
-    for _ in 0..6 {
-        if focused(&mut app) {
-            break;
-        }
-        app.ask("key down 30 0 09 09 09");
-    }
-    assert!(focused(&mut app), "{}", app.scene());
-    app.ask("key down 31 0 20 20 20");
-    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run pnpm install first"));
-    until(|| saved_setup(&host).contains(r#""on":true"#));
-}
-
-#[test]
-fn a_project_with_nothing_to_propose_gets_its_setup_command_from_its_menu() {
+fn a_projects_setup_command_from_its_menu_leads_to_its_page_in_settings() {
     let host = Client::new();
     let mut app = orbit(&host);
-    new_card(&mut app);
-    until(|| chip(&mut app, "place") == "New branch from main");
-    assert_eq!(setup_line(&mut app), None);
-    app.ask(ESCAPE);
     let menu = app.menu_of("workspace local.Orbit");
     assert!(menu.iter().any(|item| item == "Setup Command…"), "{menu:?}");
     app.choose("Setup Command…");
-    see(&mut app, "\nsetup-field page ");
-    app.ask("commit make deps");
-    app.ask(RETURN);
-    kept(&host, r#"{"command":"make deps","on":true,"from":""}"#);
-    assert_eq!(setup_line(&mut app).as_deref(), Some("on Run make deps first"));
+    see(&mut app, "\nnew-setup page ");
+    assert!(app.scene().contains(" Nothing runs first ·\n"), "{}", app.scene());
+    app.click("button new-setup-edit");
+    see(&mut app, "\nprojects-row ");
+    assert!(app.scene().lines().any(|line| line.starts_with("projects-row ") && line.contains(" chosen ") && line.contains("Orbit")), "{}", app.scene());
 }
 
 #[test]
@@ -1064,7 +992,7 @@ fn the_row_says_what_the_setup_does_and_that_it_failed() {
     std::fs::write(host.0.join("hold"), "").unwrap();
     std::fs::write(host.0.join("fail"), "").unwrap();
     new_card(&mut app);
-    until(|| setup_line(&mut app).as_deref() == Some("on Run pnpm install first"));
+    until(|| setup_line(&mut app).as_deref() == Some("pnpm install runs first ·"));
     app.ask("commit Install it");
     app.ask(RETURN);
     for _ in 0..400 {
@@ -1505,12 +1433,8 @@ fn an_at_on_the_card_names_a_file_of_the_branch_it_starts_from() {
     assert_eq!(named(&mut app), Vec::<String>::new());
     app.ask(ESCAPE);
     assert!(!app.scene().contains("new-menu") && app.scene().contains("new-workspace page "), "the menu closes first");
-    app.click("chip place");
     // The list may not have heard yet that the folder is on main again.
-    see(&mut app, "\nnew-place-menu ");
-    let rows: Vec<String> = app.scene().lines().filter_map(|line| line.strip_prefix("new-place ")).map(|line| line.split(' ').next().unwrap().to_owned()).collect();
-    assert_eq!(rows, ["fresh", "branches", "folder"]);
-    app.click("new-place branches");
+    pick(&mut app, "place", "branches");
     see(&mut app, "picker card ");
     app.ask("commit scr");
     app.ask(RETURN);
@@ -2267,7 +2191,7 @@ fn the_line_under_the_composer_says_what_return_does_only_with_nothing_typed() {
 #[test]
 fn a_low_or_narrow_window_cuts_nothing_of_the_page() {
     // What a line of the page says it covers, after how many words.
-    const PARTS: [(&str, usize); 12] = [("new-lead page ", 2), ("new-composer page ", 2), ("new-dock plus ", 2), ("chip project ", 2), ("chip agent ", 2), ("chip place ", 2), ("button start ", 2), ("new-return page ", 2), ("new-arguments page ", 2), ("new-recent-heading page ", 2), ("new-recent ", 2), ("setup-line page ", 2)];
+    const PARTS: [(&str, usize); 12] = [("new-lead page ", 2), ("new-composer page ", 2), ("new-dock plus ", 2), ("chip project ", 2), ("chip agent ", 2), ("chip place ", 2), ("button start ", 2), ("new-return page ", 2), ("new-arguments page ", 2), ("new-recent-heading page ", 2), ("new-recent ", 2), ("new-setup page ", 2)];
     for (width, height) in [(700, 850), (1360, 500), (700, 500)] {
         let host = Client::new();
         let mut app = designed_page(&host, width, height);

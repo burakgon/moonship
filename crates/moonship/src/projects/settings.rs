@@ -423,6 +423,16 @@ pub fn branch_ok(pattern: &str) -> Result<(), String> {
     if bad { Err(format!("{pattern:?} cannot name a branch: leave out spaces, .., ~, ^, :, ?, * and [.")) } else { Ok(()) }
 }
 
+/// Why `name` cannot be a new branch's whole name, as a person writes it
+/// on the New workspace page (0.31): Git's rules for a branch's name, as
+/// [`branch_ok`] keeps them for a pattern.
+pub fn branch_name_ok(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains(['{', '}']) || name.len() > 90 {
+        return Err(format!("{name:?} cannot name a branch: up to 90 letters, without braces."));
+    }
+    branch_ok(&format!("{name}/{{name}}")).map_err(|_| format!("{name:?} cannot name a branch: leave out spaces, .., ~, ^, :, ?, * and [."))
+}
+
 /// The branch of a new workspace called `label` of the project at `root`.
 pub fn branch_for(root: &str, label: &str) -> String {
     let store = load();
@@ -642,7 +652,7 @@ pub fn json(store: &Store, root: &str) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{},"hides":true}}"#,
+        r#"{{"version":1,"root":{},"name":{},"color":{},"mark":{},"workspaces":{},"branch":{branch},"start":{},"shared":[{shared}],"variables":[{variables}],"cleanup":{},{},"hides":true,"naming":true}}"#,
         quoted(root), quoted(&p.name), quoted(&p.color), quoted(&p.mark), quoted(&p.workspaces), quoted(&p.start), rule_json(&p.cleanup), all_json(store)
     )
 }

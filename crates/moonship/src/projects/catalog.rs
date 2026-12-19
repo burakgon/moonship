@@ -652,8 +652,11 @@ impl Catalog {
         // The branch is named as the project says, with the folder's name
         // in it: `ms/fix` up to 0.28, `burak/fix` or `fix` since.
         let label = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        // A branch named by a person (0.31) need not have it: Git then says
+        // that Moonship made the branch with this very folder.
+        let named = || made_with(&root, &branch, folder);
         if root != parent || origin == folder
-            || label.is_empty() || !branch.contains(label)
+            || label.is_empty() || !branch.contains(label) && !named()
             || !title.is_empty() && (!super::valid_title(title)
                 || crate::review::workspaces::slug(title) != label)
             || self.data.workspaces.iter().any(|w| w.folder == folder)
@@ -801,3 +804,17 @@ impl Catalog {
         Ok(entry.folder.clone())
     }
 }
+
+/// Whether Git, in the repository at `root`, says that `branch` was made
+/// by Moonship with the folder `folder`, as a new workspace's creation
+/// notes it (`branch.NAME.moonshipFolder`). Reading runs no program of the
+/// repository's.
+fn made_with(root: &str, branch: &str, folder: &str) -> bool {
+    if branch.is_empty() || branch.contains(['\n', '\0']) {
+        return false;
+    }
+    let Ok(mut git) = crate::review::ship::programs::git(Path::new(root)) else { return false };
+    git.args(["--no-pager", "config", "--local", "--get", &format!("branch.{branch}.moonshipFolder")]);
+    crate::review::capture(&mut git, None, std::time::Duration::from_secs(5), 8 << 10, false, STALE).is_ok_and(|said| String::from_utf8_lossy(&said).trim_end_matches('\n') == folder)
+}
+

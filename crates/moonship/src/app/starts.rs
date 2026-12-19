@@ -113,6 +113,9 @@ impl Start {
     /// What it is called before the computer says so: the same rule names
     /// it there.
     pub fn name(&self) -> String {
+        if !self.order.name.trim().is_empty() {
+            return self.order.name.trim().to_owned();
+        }
         if self.order.words.trim().is_empty() { "Workspace".into() } else { first_line(&self.order.words) }
     }
 
@@ -167,7 +170,7 @@ fn names(words: &str, used: &HashSet<String>) -> impl Iterator<Item = String> {
 /// `latest` commit, nor is a workspace `named` there.
 fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), used: &HashSet<String>) -> Result<Made, String> {
     let key = match order.place {
-        Place::Folder => None,
+        Place::Folder | Place::Commit(..) => None,
         _ => {
             let project = new_workspace::branches(connection, &order.source.id, &order.source.folder, named).map_err(|issue| issue.message().to_owned())?;
             let Some(base) = order.place.find(&project) else {
@@ -196,13 +199,26 @@ fn make(connection: &Connection, order: &Order, (latest, named): (bool, bool), u
         true if chat || files.is_empty() => Some(order.words.clone()),
         true => Some(behind(&order.words, files)),
     };
-    let names: Vec<_> = if task.is_some() && order.files.is_empty() { vec![String::new()] } else { names(&order.words, used).collect() };
+    // A name written under Options is the name, never another (0.31).
+    let names: Vec<_> = if !order.name.trim().is_empty() {
+        vec![order.name.trim().to_owned()]
+    } else if task.is_some() && order.files.is_empty() {
+        vec![String::new()]
+    } else {
+        names(&order.words, used).collect()
+    };
     let mut reason = NAME_USED.to_owned();
     for name in names {
-        let mut args = match &key {
-            Some(key) => vec!["create", &order.source.id, &name, if latest { "--latest" } else { "--base" }, key],
-            None => vec!["share", &order.source.id, &name],
+        let mut args = match (&key, &order.place) {
+            (Some(key), _) => vec!["create", &order.source.id, &name, if latest { "--latest" } else { "--base" }, key],
+            // From a commit by its hash (0.31).
+            (None, Place::Commit(hash, _)) => vec!["create", &order.source.id, &name, "--commit", hash],
+            (None, _) => vec!["share", &order.source.id, &name],
         };
+        // The branch's whole name, as written or as an issue's (0.31).
+        if let Some(branch) = order.branch.as_deref().filter(|_| order.place != Place::Folder) {
+            args.extend(["--branch", branch]);
+        }
         if !order.agent.is_empty() {
             args.extend(["--agent", &order.agent]);
         }

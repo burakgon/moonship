@@ -112,6 +112,19 @@ fn commits(root: &str, most: usize, range: &str) -> Result<Vec<Version>> {
     Ok(result)
 }
 
+/// The newest commits of what is checked out, `most` of them, newest
+/// first: each one's whole hash, its subject, its author and when it was
+/// made, in seconds. For "Start from" on the New workspace page (0.31).
+pub(super) fn newest(root: &str, most: usize) -> Result<Vec<(String, String, String, u64)>> {
+    Ok(commits(root, most, "HEAD")?
+        .into_iter()
+        .map(|v| {
+            let author = v.label.detail.split("  ·  ").next().unwrap_or_default().to_owned();
+            (v.head, v.label.name, author, v.time)
+        })
+        .collect())
+}
+
 pub(super) fn revisions(root: &str) -> Result<Vec<Version>> {
     let mut result = commits(root, MAX_COMMITS, "HEAD")?;
     let head = result.first().ok_or(NO_HISTORY)?.head.clone();
