@@ -84,9 +84,9 @@ fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture()
     app.ask("command 402");
     see(&mut app, "\nissues row #41 ");
     app.click("issues row #41");
-    see(&mut app, "#41 · Open · opened");
+    see(&mut app, "#41 · Orbit · opened");
     see(&mut app, "\nissues picture 0 ");
-    app.click("issues button Start a Workspace");
+    app.click("issues button Start a workspace");
     see(&mut app, "\nnew-file 0 ");
     let scene = app.scene();
     let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
@@ -107,8 +107,8 @@ fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
     app.ask("command 402");
     see(&mut app, "\nissues row #38 ");
     app.click("issues row #38");
-    see(&mut app, "#38 · Open · opened");
-    app.click("issues button Start a Workspace");
+    see(&mut app, "#38 · Orbit · opened");
+    app.click("issues button Start a workspace");
     see(&mut app, "Your earlier draft is kept");
     let scene = app.scene();
     assert!(scene.contains(" text Issue #38: "), "{scene}");
