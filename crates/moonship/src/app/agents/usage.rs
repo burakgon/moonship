@@ -207,6 +207,9 @@ impl Popover {
                     MouseKind::Moved => {
                         window::set_pointer(if spot.is_some() { Pointer::Link } else { Pointer::Arrow });
                         if self.hover != spot {
+                            if spot == Some(Spot::Refresh) || self.hover == Some(Spot::Refresh) {
+                                view.tool_tip((spot == Some(Spot::Refresh)).then_some("Check Again"));
+                            }
                             self.hover = spot;
                             view.request_frame();
                         }

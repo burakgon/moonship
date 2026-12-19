@@ -941,7 +941,13 @@ impl Computers {
                 Outcome::Stay
             }
             Event::Mouse(mouse) => {
+                let was = matches!(self.hover, Some(Spot::More(_)));
                 let outcome = self.mouse(mouse, &rows, &layout, scale, machines);
+                // A button of a sign alone says what it is.
+                let more = matches!(self.hover, Some(Spot::More(_)));
+                if more != was {
+                    view.tool_tip(more.then_some("More for This Computer"));
+                }
                 let over = layout.list.contains(mouse.x, mouse.y).then(|| layout.rows.iter().position(|r| r.contains(mouse.x, mouse.y))).flatten();
                 self.pointed = over.filter(|_| listed && matches!(self.face, Face::List));
                 outcome
