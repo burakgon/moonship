@@ -1174,6 +1174,12 @@ impl Core {
                 if !agent_in_front(t.pid, pid, title) {
                     return Reply::Failed { reason: wire::behind(if title.is_empty() { "The agent" } else { title }, id) };
                 }
+                // With nothing to write it writes nothing, and answers
+                // whether it would: a follower asks so before it judges the
+                // screen of a message it has not typed yet.
+                if bytes.is_empty() {
+                    return Reply::Done;
+                }
                 self.respond(client, Request::Write { id, bytes })
             }
             Request::Write { id, bytes } if self.terminals.contains_key(&id) => {

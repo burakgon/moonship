@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, not_sent, worked};
+use crate::chat::drive::watch::{BEHIND, CLOSED, Fault, HELD_MOST, OUT_OF_REACH, Told, Watch, Wrote, not_sent, worked};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -390,6 +390,29 @@ impl Follow {
         if step == Step::Waits && self.told.status == "blocked" {
             self.out[0].at = self.again(now);
             return;
+        }
+        // Stopped with Ctrl-Z, or behind another program, Pi leaves another
+        // screen in view: whether it has the Terminal in front is asked
+        // before the screen is judged, with nothing written, and what is
+        // not typed yet waits for it as what is refused as it is typed does.
+        if step == Step::Waits {
+            let pid = self.told.pid;
+            match self.watch.front(|told| told.pid == pid) {
+                Wrote::Yes => {}
+                Wrote::Behind(_) => return self.behind(crate::wire::held("Pi", self.watch.terminal), worked(now, began)),
+                Wrote::Elsewhere => {
+                    let out = self.out.pop_front();
+                    if let Some(out) = out {
+                        self.failed(out, ELSEWHERE);
+                    }
+                    return self.next_at(now);
+                }
+                // The Core is out of reach for a moment: asked again.
+                Wrote::Not => {
+                    self.out[0].at = self.again(worked(now, began));
+                    return;
+                }
+            }
         }
         let Ok(screen) = self.screen() else {
             self.out[0].at = self.again(worked(now, began));

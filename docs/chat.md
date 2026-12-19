@@ -311,7 +311,10 @@ has no `turn`; a message sent into a running turn has it.
             the last client left, or after ten minutes, it is `failed` ("It was not sent: …") with its words
             kept, as any message that was not sent. An answer or a Stop given then is refused with
             "… is stopped or behind another program: bring it to the front and try again." The Core does that check as it writes
-            (request `WriteFor`, 0.29); a Core of 0.28, met for the minutes of an update, does not know it: the
+            (request `WriteFor`, 0.29), and a message not typed yet asks it first, with a `WriteFor` of no bytes that
+            writes nothing: stopped, the real program gives its screen back and the shell's prompt is all that
+            shows, so the message waits as above, and "The Terminal shows something else now." is said only while
+            the agent is in front and the screen is not its prompt. A Core of 0.28, met for the minutes of an update, does not know it: the
             chat then looks itself whether the agent's own process is stopped in its terminal, and else types
             as 0.28 typed, so a message neither waits for ever nor ends the chat then. Words that begin with `!` go with a
             space before them, so that they stay words. Files go as their paths in its words, and stay on

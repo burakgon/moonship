@@ -323,12 +323,15 @@ unless (grep { $_ eq '-p' } @ARGV) {
         $draw->();
     };
     # Brought back with fg: its modes again, which its shell took back
-    # while it was stopped, as a program of the whole screen sets them.
+    # while it was stopped, as a program of the whole screen sets them. One
+    # that stopped itself gave its screen back: it draws all anew.
+    my $gone = 0;
     local $SIG{CONT} = sub {
         local ($!, $?);
         return unless $box;
         system('stty', '-icanon', '-echo', '-ixon') if -t STDIN;
         print "\e[?2004h";
+        if ($gone) { ($gone, $high) = (0, 0); print "\e[2J\e[1;" . ($rows - 12) . "r" }
         $draw->();
     };
     my $read = sub { my $n; do { $n = sysread(STDIN, $_[0], 1) } while !defined $n && $!{EINTR}; $n };
@@ -449,6 +452,16 @@ unless (grep { $_ eq '-p' } @ARGV) {
             my $job = $jobs[$shown]; $job->{name} = $name = $1;
             $entry->($job->{pid}, kind => 'bg', sessionId => $session, jobId => $job->{id}, name => $name);
             $title->($name); $say->('named'); next;
+        }
+        # Stopped as Claude Code stops itself on Ctrl+Z: its screen and modes
+        # given back, its one line, and then its whole group stopped, so that
+        # its shell's prompt is all that shows of it.
+        if ($line eq 'stop itself') {
+            $gone = 1;
+            system('stty', 'icanon', 'echo') if -t STDIN;
+            print "\e[?2004l\e[r\e[2J\e[H", "Claude Code is suspended. Run `fg` to bring it back\n";
+            kill 'TSTP', -getpgrp();
+            next;
         }
         # Suspended and back: its Status goes, and comes again.
         if ($line eq 'suspend') { print "\e]7501;state=clear\e\\"; select undef, undef, undef, 0.5; print "\e]7501;state=idle:app=claude-code\e\\"; $say->('back'); next }
