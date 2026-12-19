@@ -19,6 +19,7 @@ impl Changes {
         if let Some(caret) = scene.caret.filter(|_| keys) {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
         }
+        self.remember(&scene.hits);
         marks.extend(scene.marks);
     }
 
@@ -26,7 +27,60 @@ impl Changes {
         if let Some(merge) = &self.merge {
             return merge.describe(area, scale, theme);
         }
-        self.scene(&self.geometry(area, scale), theme, true, true).words.unwrap_or_default()
+        let scene = self.scene(&self.geometry(area, scale), theme, true, true);
+        self.remember(&scene.hits);
+        scene.words.unwrap_or_default()
+    }
+
+    /// Keeps what was shown, each press with what it is about.
+    pub(super) fn remember(&self, hits: &[(Action, Rect)]) {
+        *self.shown.borrow_mut() = hits.iter().map(|&(action, rect)| (action, rect, self.identity(action))).collect();
+    }
+
+    /// What a press is about, by the file's path and the version of its
+    /// diff read, the line's own number in it, the note's own words: not by
+    /// where they stand in a list that can be made anew between a frame
+    /// and a press.
+    pub(super) fn identity(&self, action: Action) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        let file = |at: usize, hasher: &mut std::hash::DefaultHasher| {
+            if let Some(section) = self.sections.get(at) {
+                (&section.file.path, section.file.status, section.diff().map(|diff| diff.patch.digest)).hash(hasher);
+            }
+        };
+        match action {
+            Action::Fold(at) | Action::Open(at) | Action::StageFile(at) | Action::Whole(at) | Action::Row(at) | Action::Viewed(at) => file(at, &mut hasher),
+            Action::StageHunk(spot) | Action::Line(spot) | Action::Extend(spot) | Action::Add(spot) => {
+                file(spot.file as usize, &mut hasher);
+                spot.line.hash(&mut hasher);
+            }
+            Action::Gap(at, which) => {
+                file(at, &mut hasher);
+                self.sections.get(at).and_then(|section| section.gaps.get(which)).map(|gap| gap.key).hash(&mut hasher);
+            }
+            Action::Note(at) | Action::Remove(at) => {
+                self.review.notes.get(at).map(|note| (&note.place.path, note.start, &note.body)).hash(&mut hasher);
+            }
+            _ => {}
+        }
+        hasher.finish()
+    }
+
+    /// Whether a press at `x`, `y` reaches what was shown there: the same
+    /// press, about the same file, line, note or gap. Where what was shown
+    /// has gone or changed since, nothing is pressed.
+    pub(super) fn reaches(&self, hit: Option<Action>, x: f64, y: f64) -> bool {
+        let shown = self.shown.borrow();
+        if shown.is_empty() {
+            return true;
+        }
+        let seen = shown.iter().rev().find(|(_, rect, _)| rect.contains(x, y));
+        match (hit, seen) {
+            (Some(hit), Some(&(action, _, identity))) => action == hit && identity == self.identity(hit),
+            (None, _) => true,
+            (Some(_), None) => false,
+        }
     }
 
     /// Whether text of it has the keyboard.
@@ -413,6 +467,13 @@ impl Changes {
         }
         let scene = self.scene(g, theme, true, false);
         let hit = scene.at(mouse.x, mouse.y);
+        // A press on what has gone or changed since it was shown does
+        // nothing: the page is drawn again as it is now.
+        if matches!(mouse.kind, MouseKind::Down | MouseKind::Up) && mouse.button == 0 && !self.reaches(hit, mouse.x, mouse.y) {
+            (self.pressed, self.dragging) = (None, false);
+            view.request_frame();
+            return Outcome::Stay;
+        }
         // A press in a gap the filler draws is the filler's.
         if let Some(Action::Gap(at, which)) = hit
             && let Some(gap) = self.sections.get(at).and_then(|section| section.gaps.get(which)).filter(|gap| gap.who == Who::Filler).cloned()
