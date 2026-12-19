@@ -99,7 +99,7 @@ impl Kind for Status {
             lines.push(Line::Row(Row { title: "Model".into(), value: format!("{model}{effort}"), dot: Some(Tone::Quiet), ..Row::default() }));
         }
         if let Some(mode) = self.option("mode") {
-            lines.push(Line::Row(Row { title: "Mode".into(), value: mode, dot: Some(Tone::Quiet), ..Row::default() }));
+            lines.push(Line::Row(Row { title: "Mode".into(), value: crate::app::talk::access::named(&mode), dot: Some(Tone::Quiet), ..Row::default() }));
         }
         if self.state.arr("options").iter().any(|o| o.str("id") == Some("thinking")) {
             let off = self.state.arr("options").iter().find(|o| o.str("id") == Some("thinking")).and_then(|o| o.str("value")) == Some("off");

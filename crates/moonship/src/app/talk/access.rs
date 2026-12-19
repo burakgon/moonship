@@ -42,6 +42,13 @@ fn plan_words(narrow: bool) -> &'static str {
     if narrow { "Plan" } else { "Plan First" }
 }
 
+/// A mode as a person reads it everywhere, whatever the agent's own
+/// program calls it (0.30): "Ask before edits" is "Ask Before Edits", as
+/// "Plan first" is "Plan First"; a name of another kind stays its own.
+pub fn named(name: &str) -> String {
+    WORDS.iter().map(|(_, word)| *word).chain(["Plan First"]).find(|word| word.eq_ignore_ascii_case(name.trim())).map_or_else(|| name.to_owned(), str::to_owned)
+}
+
 fn word(kind: &str) -> Option<(&'static str, &'static str)> {
     WORDS.iter().find(|(k, _)| *k == kind).copied()
 }

@@ -4,7 +4,7 @@
 //! chat` (`crate::chat`), on this computer or over a Bridge; a Terminal
 //! whose program it is shows as its chat while the chat's form is a chat.
 
-mod access;
+pub(crate) mod access;
 mod asking;
 pub(crate) mod chips;
 pub(crate) mod composer;

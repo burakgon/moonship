@@ -55,7 +55,7 @@ impl Kind for Rules {
         let mode = state.arr("options").iter().find(|o| o.str("id") == Some("mode"));
         self.mode = mode.and_then(|m| {
             let value = m.str("value")?;
-            m.arr("choices").iter().find(|c| c.str("id") == Some(value)).map(|c| format!("{}: {}", c.str("name").unwrap_or(value), c.str("about").unwrap_or_default()))
+            m.arr("choices").iter().find(|c| c.str("id") == Some(value)).map(|c| format!("{}: {}", crate::app::talk::access::named(c.str("name").unwrap_or(value)), c.str("about").unwrap_or_default()))
         });
     }
 

@@ -1699,7 +1699,7 @@ impl Talk {
             None => {
                 if let Some(mode) = shown("mode") {
                     group(&mut lines);
-                    lines.push((format!("{}…", crate::app::text_field::visible(&mode)), false, "fold:mode".to_owned()));
+                    lines.push((format!("{}…", crate::app::text_field::visible(&super::access::named(&mode))), false, "fold:mode".to_owned()));
                 }
             }
         }

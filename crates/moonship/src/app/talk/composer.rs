@@ -924,7 +924,7 @@ impl Composer {
             9. + if who.is_some() { 16. + 7. } else { 0. } + text::wide(Style::Quiet, name) + effort.map_or(0., |e| 7. + text::wide(Style::Quiet, e)) + held.filter(|_| with_held).map_or(0., |w| 7. + w) + arrow + 8.
         };
         let model_name = model_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
-        let mode_name = mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
+        let mode_name = super::access::named(mode_o.as_ref().and_then(|o| o.str("shown")).unwrap_or_default());
         let has_model = model_o.is_some();
         let has_mode = mode_o.is_some();
         let mode_full = if has_mode { chip_w(&mode_name, None, mode_arrow) } else { 0. } + access.as_ref().map_or(0., |a| a.width(false));

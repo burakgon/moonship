@@ -1040,7 +1040,7 @@ fn the_model_is_chosen_in_the_picker_over_its_chip_and_the_mode_in_a_menu_of_the
     until(|| model_chip(&mut app).starts_with("Sonnet 5"));
     app.click("talk-dock mode");
     let modes = app.menu();
-    assert_eq!(modes, ["Ask before edits", "Plan first"]);
+    assert_eq!(modes, ["Ask Before Edits", "Plan First"]);
 }
 
 /// A turn that asks to run a command, after a moment, and holds there.

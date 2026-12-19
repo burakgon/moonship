@@ -361,6 +361,7 @@ impl Viewer {
                 let (Some(choice_id), Some(title)) = (choice.str("id"), choice.str("name")) else { continue };
                 let title = match choice.str("about") {
                     Some(about) if *name == "model" => format!("{title} — {about}"),
+                    _ if *name == "mode" => crate::app::talk::access::named(title),
                     _ => title.to_owned(),
                 };
                 menu.choose(title, choice_id == value, Offer::Talk(id, (*name).to_owned(), choice_id.to_owned()));
