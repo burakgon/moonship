@@ -1,0 +1,108 @@
+//! The list a person keeps tidy and the bell's notifications, as the Core
+//! keeps them: a question that is open is never put out of sight, a
+//! program in a Terminal acts on its own row alone and speaks in its own
+//! name, and no request makes the Core carry what it should not.
+use super::*;
+
+/// A workspace made for a task in `project`: its id and its folder.
+fn workspace(host: &Host, project: &str, name: &str) -> (String, String) {
+    host.ok(&["projects", "create", project, name]);
+    let list = host.ok(&["projects", "list"]);
+    let row = list.split(r#"{"id":""#).find(|row| row.contains(&format!(r#""name":"{name}""#))).unwrap_or_else(|| panic!("{list}"));
+    (row[..32].to_owned(), field(row, "folder").to_owned())
+}
+
+/// An agent that asks, in a Terminal opened in `folder`: its number, once
+/// the Core knows it asks.
+fn asking(host: &Host, folder: &std::path::Path) -> String {
+    let asks = r"printf '\033]7501;state=blocked:kind=question:app=test-agent\033\\'; exec cat";
+    let out = host.command(&["open", "--", "sh", "-c", asks]).current_dir(folder).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let id = String::from_utf8(out.stdout).unwrap().trim().to_owned();
+    // Another in front, so that the question waits unseen.
+    let other = host.ok(&["open", "--", "cat"]);
+    host.ok(&["focus", &other]);
+    until(|| host.ok(&["layout"]).lines().any(|line| line == format!("unseen {id}")));
+    id
+}
+
+#[test]
+fn a_question_open_now_is_never_put_out_of_sight_but_may_be_snoozed() {
+    let host = Host::new();
+    let (_, project) = host.saved_repo();
+    let (workspace, folder) = workspace(&host, &project, "Fix login");
+    // An agent of the workspace asks: the workspace is not archived.
+    asking(&host, std::path::Path::new(&folder));
+    assert!(host.fails(&["list", "archive", &workspace]).contains("It asks you. Answer it, or snooze it."));
+    // An agent of its own asks: it is not Done, by the person or by a rule.
+    let agent = asking(&host, &host.0);
+    assert!(host.fails(&["list", "done", &agent]).contains("It asks you. Answer it, or snooze it."));
+    assert_eq!(host.ok(&["list", "done", &agent, "merged"]), r#"{"done":false}"#);
+    assert!(!host.ok(&["list", "rows"]).contains(r#""put":"done""#));
+    assert!(!host.ok(&["list", "rows"]).contains(r#""put":"archived""#));
+    // Later, the person said: it waits for its time, still unread.
+    assert_eq!(host.ok(&["list", "snooze", &agent, "+3600"]), r#"{"done":true}"#);
+    assert!(host.ok(&["list", "rows"]).contains(&format!(r#"{{"terminal":{agent},"put":"snoozed""#)));
+}
+
+#[test]
+fn a_program_in_a_terminal_puts_away_its_own_row_alone_and_posts_in_its_own_name() {
+    let host = Host::new();
+    let (_, project) = host.saved_repo();
+    let (workspace, _) = workspace(&host, &project, "Fix login");
+    let other = host.ok(&["open", "--", "cat"]);
+    // What a program in a Terminal asks of the list, each answer told.
+    let out = host.0.join("inside");
+    let script = format!(
+        r#"run() {{ echo "== $*"; HOME='{home}' MOONSHIP_RUNTIME_DIR='{home}/r' MOONSHIP_RESTORE='{home}/state/restore' MOONSHIP_SETTINGS='{home}/config/settings' '{bin}' list "$@" 2>&1; echo "exit $?"; }}
+run done {other}; run snooze {other} +3600; run restore {other}; run archive {workspace}; run mute {workspace} on; run mute {other} on; run read all
+run notify asks 'Claude asks you'
+run notify checks 'Checks failed' 'Two of five' '' 0 https://example.com/pull/7 pr-7
+run done "$MOONSHIP_TERMINAL"; run restore "$MOONSHIP_TERMINAL"; echo end"#,
+        home = host.0.display(),
+        bin = env!("CARGO_BIN_EXE_moonship"),
+    );
+    std::fs::write(host.0.join("asks.sh"), script).unwrap();
+    let line = format!("sh '{}' > '{}' 2>&1", host.0.join("asks.sh").display(), out.display());
+    let program = host.ok(&["open", "--", "/bin/sh", "-c", &line]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|text| text.ends_with("end\n")));
+    let said = std::fs::read_to_string(&out).unwrap();
+    let answer = |asked: &str| {
+        let rest = said.split(&format!("== {asked}\n")).nth(1).and_then(|rest| rest.split("\n== ").next()).unwrap_or_else(|| panic!("{asked}: {said}"));
+        rest.trim_end().trim_end_matches("end").trim_end().to_owned()
+    };
+    for asked in [format!("done {other}"), format!("snooze {other} +3600"), format!("restore {other}")] {
+        assert!(answer(&asked).contains("puts away only its own row") && answer(&asked).ends_with("exit 1"), "{said}");
+    }
+    for asked in [format!("archive {workspace}"), format!("mute {workspace} on"), format!("mute {other} on"), "read all".to_owned()] {
+        assert!(answer(&asked).contains("Only a person archives, mutes and reads notifications") && answer(&asked).ends_with("exit 1"), "{said}");
+    }
+    assert!(answer("notify asks Claude asks you").contains("posts only checks and tasks"), "{said}");
+    assert_eq!(answer("notify checks Checks failed Two of five  0 https://example.com/pull/7 pr-7"), "{\"done\":true}\nexit 0", "{said}");
+    assert_eq!(answer(&format!("done {program}")), "{\"done\":true}\nexit 0", "{said}");
+    assert_eq!(answer(&format!("restore {program}")), "{\"done\":true}\nexit 0", "{said}");
+    // Nothing of another row changed; the post is in its own name.
+    assert_eq!(host.ok(&["list", "rows"]), r#"{"version":1,"rows":[],"muted":[]}"#);
+    let bell = host.ok(&["list", "notifications"]);
+    assert!(bell.contains(&format!(r#""title":"Checks failed","body":"Two of five","workspace":"","terminal":0,"link":"https://example.com/pull/7","about":"From Terminal {program}""#)), "{bell}");
+    assert!(!bell.contains("Claude asks you"), "{bell}");
+    // One with the same key from the person's side is another entry: a
+    // program never takes a place it did not post.
+    host.ok(&["list", "notify", "checks", "Checks passed", "", "", "0", "", "pr-7"]);
+    let bell = host.ok(&["list", "notifications"]);
+    assert!(bell.contains("Checks failed") && bell.contains("Checks passed"), "{bell}");
+}
+
+#[test]
+fn a_request_of_the_list_larger_than_a_few_kib_is_refused_before_anything_is_kept() {
+    let host = Host::new();
+    let large = "a".repeat(20_000);
+    assert!(host.fails(&["list", "notify", "tasks", "hi", "", &large]).contains("KiB at most"));
+    assert!(host.fails(&["list", "notify", "tasks", &large]).contains("KiB at most"));
+    assert_eq!(host.ok(&["list", "notifications"]), r#"{"version":1,"unread":0,"revision":0,"notifications":[]}"#);
+    // Under it, a word where the workspace stands that is no workspace's id
+    // is not kept.
+    host.ok(&["list", "notify", "tasks", "hi", "", &"a".repeat(5000)]);
+    let bell = host.ok(&["list", "notifications"]);
+    assert!(bell.contains(r#""title":"hi","body":"","workspace":"","#) && bell.len() < 1000, "{bell}");
+}
