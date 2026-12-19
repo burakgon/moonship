@@ -562,9 +562,12 @@ fn watched(read: &Read) -> Vec<PathBuf> {
 
 /// Whether Git finds a repository at `folder`: a `.git` there or in a
 /// folder above, as a Git folder or a file that names one, or a repository
-/// without a work tree. An empty `.git` is none, as Git says.
+/// without a work tree. An empty `.git` is none, as Git says. The folder is
+/// walked as the system resolves it, as Git takes it: a link into a
+/// repository's subfolder is in that repository.
 fn repository(folder: &Path) -> bool {
     let git_folder = |at: &Path| at.join("HEAD").is_file() && at.join("objects").is_dir() && at.join("refs").is_dir();
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_path_buf());
     folder.ancestors().any(|at| at.join(".git").is_file() || git_folder(&at.join(".git")) || git_folder(at))
 }
 

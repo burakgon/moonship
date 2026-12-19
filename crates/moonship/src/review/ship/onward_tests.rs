@@ -973,3 +973,40 @@ fn a_file_git_takes_as_unchanged_that_changed_is_never_written_over_by_abort_or_
         assert_eq!(paused(root).operation, Some(Operation::Rebase));
     });
 }
+
+/// A folder reached through a link into a repository's subfolder gets the
+/// settings that turn the repository's programs off, as its real spelling
+/// does: Git takes the folder as the system resolves it.
+#[test]
+fn a_folder_reached_through_a_link_gets_the_same_settings_as_its_real_spelling() {
+    isolated(|repo, _| {
+        repo.git(&["config", "filter.x.clean", "sh -c 'touch ran; cat'"]);
+        let real = repo.0.join("packages/app");
+        fs::create_dir_all(&real).unwrap();
+        // Outside every repository: the test's own folders are in one.
+        let outside = repo.0.ancestors().skip(1).find(|at| at.ancestors().all(|above| !above.join(".git").exists())).unwrap().to_path_buf();
+        let link = outside.join(format!("ms-review-link-{}", std::process::id()));
+        let _ = fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        struct Gone(std::path::PathBuf);
+        impl Drop for Gone {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let _gone = Gone(link.clone());
+        let settings = |folder: &std::path::Path| {
+            let git = programs::git(folder).unwrap();
+            let mut told: Vec<(String, String)> = git
+                .get_envs()
+                .filter_map(|(key, value)| Some((key.to_str()?.to_owned(), value?.to_str()?.to_owned())))
+                .filter(|(key, _)| key.starts_with("GIT_CONFIG_"))
+                .collect();
+            told.sort();
+            told
+        };
+        let through = settings(&link);
+        assert!(through.iter().any(|(_, value)| value == "filter.x.clean"), "{through:?}");
+        assert_eq!(through, settings(&real));
+    });
+}
