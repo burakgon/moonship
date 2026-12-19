@@ -965,3 +965,13 @@
 "There is no conversation %1$@ of %2$@ here." = "Burada %2$@ ajanının %1$@ konuşması yok.";
 "A conversation of %@ cannot go on as a chat here, so a task cannot add a message to it." = "%@ konuşması burada sohbet olarak sürdürülemez, bu yüzden görev ona mesaj ekleyemez.";
 "%@ cannot run as a chat on this computer, so a task cannot say what it may do." = "%@ bu bilgisayarda sohbet olarak çalışamaz, bu yüzden görev ne yapabileceğini söyleyemez.";
+"%@ can work again" = "%@ yeniden çalışabilir";
+"Its %@ renewed." = "%@ yenilendi.";
+"A banked reset of %1$@ ends today at %2$@" = "%1$@ için biriktirilmiş bir sıfırlama bugün saat %2$@ olunca bitiyor";
+"A banked reset of %1$@ ends tomorrow at %2$@" = "%1$@ için biriktirilmiş bir sıfırlama yarın saat %2$@ olunca bitiyor";
+"A banked reset of %1$@ ends in %2$@" = "%1$@ için biriktirilmiş bir sıfırlamanın bitmesine %2$@ kaldı";
+"%1$@ banked resets of %2$@ end today at %3$@" = "%2$@ için biriktirilmiş %1$@ sıfırlama bugün saat %3$@ olunca bitiyor";
+"%1$@ banked resets of %2$@ end tomorrow at %3$@" = "%2$@ için biriktirilmiş %1$@ sıfırlama yarın saat %3$@ olunca bitiyor";
+"%1$@ banked resets of %2$@ end in %3$@" = "%2$@ için biriktirilmiş %1$@ sıfırlamanın bitmesine %3$@ kaldı";
+"%@ banked. Use it or it is gone." = "%@ biriktirilmiş hak var. Kullanın, yoksa gider.";
+"%@ banked. Use them or they are gone." = "%@ biriktirilmiş hak var. Kullanın, yoksa giderler.";
