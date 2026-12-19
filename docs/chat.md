@@ -49,6 +49,15 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
+- Words a part of Moonship has for the agent of a Terminal (a pull request's news, a review to hand over) go only
+  through that conversation's chat, as a person's message goes (0.29): `chat::give(terminal, words, by)` in the
+  program, or `moonship chat give TERMINAL --by NAME TEXT|-` from another one, which prints `sent ID`, `waiting ID WHY`
+  or `refused WHY` and ends 1 for the last. The chat types them only while the agent has its Terminal in front with its
+  prompt free; meanwhile they wait in the conversation, `sending` with the chat's `why` where it has one, and the
+  person sees them there with Don't Send. `by` is who the conversation says wrote them. A Terminal whose agent has no
+  chat in Moonship yet (none but Claude Code, Codex, Antigravity and Pi have one) is refused, and nothing is kept: the
+  part shows why, and its words for the person to copy. `give` waits for the chat, a few seconds: never on a window's
+  or the Core's own loop. Request `WriteFor` is the followers' own and no one else's.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks

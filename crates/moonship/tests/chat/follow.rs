@@ -480,6 +480,33 @@ fn rests(pid: &str, what: &str) {
     assert!(spent < 0.1, "{what}: {spent} s of processor time in 5 s");
 }
 
+/// Words a part of Moonship gives for Claude Code while it asks something
+/// wait in its conversation, under that part's name, and nothing is typed
+/// meanwhile; answered, Claude Code gets them.
+#[test]
+fn words_given_for_claude_code_while_it_asks_wait_in_its_conversation_with_nothing_typed() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    let pastes = log(&ms).matches("pasted").count();
+    let given = ms.ok(&["chat", "give", &id, "--by", "Pull requests", "after your question"]);
+    let given = given.trim();
+    let item = given.strip_prefix("waiting ").and_then(|rest| rest.split(' ').next()).unwrap_or_else(|| panic!("{given}"));
+    assert!(given.ends_with(&format!("Claude Code in Terminal {id} asks something. It is typed once that is answered.")), "{given}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(log(&ms).matches("pasted").count(), pastes);
+    let read = ms.ok(&["chat", "read", &id, "--json"]);
+    let line = read.lines().find(|l| l.contains(&format!(r#""id":"{item}""#))).unwrap_or_else(|| panic!("{read}"));
+    assert!(line.contains(r#""state":"sending""#) && line.contains(r#""by":"Pull requests""#), "{line}");
+    say(&ms, &id, "status idle", "told", 2);
+    let end = Instant::now() + Duration::from_secs(10);
+    while log(&ms).matches("pasted").count() == pastes {
+        assert!(Instant::now() < end, "the words never went: {}", log(&ms));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// A message held while Claude Code asks something waits in its follower:
 /// a minute after the follower's client went, it rests still, as 0.28's
 /// did not. Answered, Claude Code gets it.
