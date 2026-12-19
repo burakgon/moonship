@@ -364,17 +364,22 @@ has no `turn`; a message sent into a running turn has it.
             their counts. Files Git ignores are not kept, nor a file over 10 MB, one that cannot be read or one
             that is no regular file or link (a pipe, a socket, a device: never opened): each is left out of the
             tree, and its commit's record names it (`named PATH`, a backslash before a backslash, line break or
-            carriage return in it; `unnamed` past 20 000 names), nor any new file where there are more than
+            carriage return in it; `unnamed` past 20 000 names), nor the files of a repository of its own inside
+            (named as its folder, `named vendor/lib/`; nothing under it, nor under a submodule's link, is written or
+            removed by taking files back), nor any new file where there are more than
             20 000 of them or more than 200 MB in all (then `"unkept":true`, and a note `unkept-TURN` after the
             first turn it happens to); files are kept and written back byte for byte, no filter, line end change,
             hook or signature check of the repository's running, and no blob is taken from the index where a
-            filter is set up. A checkpoint that could not be made is said once on its turn, in a note
-            `unrecorded-TURN` with the reason. A chain keeps at most
+            filter other than Git LFS's is set up. A checkpoint that could not be made, or whose tree holds fewer
+            files than the folder's listing, is said once on its turn, in a note `unrecorded-TURN` (with `turn`)
+            with the reason. A chain keeps at most
             200 checkpoints and none older than 30 days, and goes with the conversation or its workspace. No Git
             repository: no `checkpoint`; nor where the repository's work tree is the home folder or `/`, in a
-            partial clone, or past about a million files, where a note `checkpoints-off` says so once. A
+            partial clone, past about a million files, or where the program cannot use its folder for temporary
+            files, where a note `checkpoints-off` says so once. A
             message waits at most 5 seconds for the files to be kept before it goes (after two such waits, none for
-            five minutes).
+            five minutes); a turn whose message went before they were, or that began with no message from here, has
+            no `before`, and its note `unrecorded-TURN` says "its files were not yet kept when it began."
 
 ### What a client asks
 
