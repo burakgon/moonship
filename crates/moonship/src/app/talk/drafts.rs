@@ -253,17 +253,15 @@ impl Panel for Drafts {
             if n == self.chosen || lit {
                 p.fill(row, 7., if n == self.chosen { c.focus_on_card() } else { tint(c.label, 0x0c) });
             }
-            // One let go: Undo in its place.
+            // One let go: what it was, said so, and Undo in its place, as
+            // a toast says it.
             if self.going(n) {
-                let gone = "Let go";
-                let gw = px(text::wide(Style::Quiet, gone));
-                p.text(Rect { x: row.x + px(10.), width: gw + 2, ..row }, gone, Style::Quiet, Align::Start, c.secondary);
-                let uw = px(text::wide(Style::Quiet, "Undo") + 16.);
+                let uw = px(text::wide(Style::Heading, "Undo") + 16.);
                 let undo = Rect { x: row.x + row.width - px(6.) - uw, y: row.y + (row.height - px(24.)) / 2, width: uw, height: px(24.) };
-                if over(undo) {
-                    p.fill(undo, 7., tint(c.label, 0x16));
-                }
-                p.text(Rect { x: undo.x + px(8.), width: uw - px(8.), ..undo }, "Undo", Style::Quiet, Align::Start, c.label);
+                let gone = format!("Let go: {}", Parked::title(draft));
+                let gw = px(text::wide(Style::Quiet, &gone)).min(undo.x - row.x - px(20.)).max(0);
+                p.text(Rect { x: row.x + px(10.), width: gw + 2, ..row }, &gone, Style::Quiet, Align::Start, c.tertiary);
+                p.text(Rect { x: undo.x + px(8.), width: uw - px(8.), ..undo }, "Undo", Style::Heading, Align::Start, if over(undo) { c.label } else { crate::app::look::link_ink(t) });
                 self.hits.push((Spot::Undo(n), undo));
                 self.hits.push((Spot::Row(n), row));
                 continue;

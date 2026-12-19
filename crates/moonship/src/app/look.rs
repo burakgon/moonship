@@ -519,10 +519,15 @@ pub fn toast(p: &mut Paint<'_, '_>, r: Rect, toast: &Toast<'_>, over_action: boo
     let action = toast.action?;
     let w = (Style::Heading.wide(action) * p.scale).ceil() as i32;
     let at = Rect { x: r.x + r.width - p.px(12.) - w, width: w + 1, ..r };
-    let link = if theme.is_dark() { [0x7f, 0xa0, 0xff] } else { theme.accent() };
-    let ink = if over_action { c.label } else { link };
+    let ink = if over_action { c.label } else { link_ink(theme) };
     p.text(at, action, Style::Heading, Align::Start, ink);
     Some(Rect { x: at.x - p.px(6.), width: at.width + p.px(12.), ..r })
+}
+
+/// The ink of an action written as words, as a toast's Undo: the accent,
+/// lighter on a dark ground to be read there.
+pub fn link_ink(theme: &Theme) -> Rgb {
+    if theme.is_dark() { [0x7f, 0xa0, 0xff] } else { theme.accent() }
 }
 
 /// A dialog's face, 420 points wide and as high as `high`, in the middle
