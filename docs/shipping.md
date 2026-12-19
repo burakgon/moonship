@@ -293,6 +293,37 @@ committed or opened: the text is yours to read first. It takes up to two
 and a half minutes, and `write-stop` ends it sooner. A computer with
 Moonship before 0.29 says that it does not know the command.
 
+## The pages of pull requests
+
+**Pull requests** under the list in the Sidebar, or **Go ▸ Pull Requests…**,
+opens a page of the open pull requests of every project on the computer in
+front, as GitHub has them, in three groups: **Needs you**, for yours with a
+failed check or changes asked for and those that ask your review, then
+**Yours** and **Others**. A row has its title, number, branch into base,
+project, author and age, and at its right its checks and its review in
+words: "Checks failing", "Changes asked for", "Your review is asked",
+"Approved". Type to filter by number, title, branch, author or project;
+↑ and ↓ choose, Return or a press opens the page of one, and closing that
+comes back to the list. The row in the Sidebar says "2 need you", else how
+many are open. A project GitHub did not answer for says so over the list,
+and one on a computer with an older Moonship says to update it there.
+
+The page of one pull request, with a failed check or changes asked for,
+offers **Fix the Failing Checks** or **Answer the Review** in its strip, and
+merging is only **Merge Anyway…** in the arrow's menu, whose question says
+in red what it passes over: "1 required check failed and sam asked for
+changes. Merge anyway?". **Close Pull Request…** is only under **⋯**, and
+asks first; the page closes with its own ×. A review thread's buttons are
+words: the agent's name, such as **Ask Claude Code**, **Open on GitHub** and
+**Resolve**. Where Tell the agent could not tell, two plain lines say why,
+each with its button: **Hand to Claude Code**, and **Read Them** for comments
+from people outside the repository, which goes to the first of them, each
+tagged "Outside the repository".
+
+From a shell, `moonship projects issues pulls FOLDER` lists the first 50 open
+pull requests of a project's repository as JSON, with `checks`, `review` and
+whether your review is `asked`.
+
 ## Follow a pull request
 
 ```sh
@@ -337,13 +368,18 @@ What it tells by itself goes only through `moonship chat give`, under
 the name "Pull requests", to a Terminal that holds a chat, or an agent
 whose conversation Moonship follows, at that moment: after what goes on
 there, never into a turn under way. Nothing is typed into a Terminal.
+The words begin with what changed, "Pull request #128: 1 check failed.",
+and the chat draws them as Moonship's, never as yours: under "Moonship ·
+Pull requests", folded to their first lines with **Show All**.
 Words that wait in the agent's conversation count as told, and the page
 keeps no note of them: you see them in the conversation, as "Pull
-requests: …" in the queue, with why they wait and **Don't Send**, and once
-they go "Pull requests sent this." stands over them. Where there is no such agent, or the words are
-refused, nothing is sent: `untold` in the `pull-page` answer says why, the
-page shows it with **Hand to the Agent**, and `pull-ask WORKSPACE NUMBER
-news` gives the text for you to send. A give that runs out of time is not
+requests: …" in the queue, with why they wait and **Don't Send**. Where
+there is no such agent, or the words are refused, nothing is sent: `untold`
+in the `pull-page` answer says why, the page shows it with **Hand to**
+and the agent's name, and `pull-ask WORKSPACE NUMBER news` gives the text
+for you to send. Comments from outside the repository are counted only
+until you saw them: opening the Conversation tab, or **Read Them**, tells
+the computer so (`pull-shown`, which a program in a Terminal is refused). A give that runs out of time is not
 repeated, and `untold` says so.
 
 Comments are told by themselves only when GitHub names their writer the

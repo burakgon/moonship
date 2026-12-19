@@ -14,7 +14,12 @@ order can change. Tell us in an
 - The agents’ MCP servers set up from Moonship, for every agent alike.
 - Moonship on Windows.
 - Pull requests and issues beyond GitHub, such as GitLab.
-- Talking instead of typing, and browser profiles, on Linux.
+- Browser profiles on Linux.
+- The phones with what 0.30 gave the window: the agent’s panels by name, the
+  page of pull requests, Settings in one place, and talking from the phone,
+  heard by one of your computers.
+- Hearing with a model on a graphics card on Linux, and the speech engines
+  beside Whisper, such as Parakeet.
 - Folding in the editor.
 - Diffs of pictures.
 
@@ -39,7 +44,7 @@ order can change. Tell us in an
   video or a payment form.
 - The keys of a place, as against a menu command’s, can’t be changed yet.
 - The phone apps don’t show the card that allows a repository’s own Git
-  programs: allow them in the window on a computer.
+  hooks: allow them in the window on a computer.
 - The phones run, stop, duplicate and delete scheduled tasks, but don’t make
   or edit them, and a workspace started from a phone doesn’t get an issue’s
   pictures.
@@ -49,7 +54,7 @@ order can change. Tell us in an
 - On Android the app can end as its screen closes, in Compose’s own code,
   after you have left it: nothing typed or shown is lost.
 - Moonship manages no MCP servers of its own: each agent’s are in the MCP
-  Servers panel of its chat.
+  panel of its chat.
 - An OpenCode typed into a shell stays a Terminal: start it as a chat from
   the picker. Its chat takes no profile arguments.
 - A Pi typed into a shell shows its model’s id on the chip, not its name.
@@ -60,7 +65,6 @@ order can change. Tell us in an
   made in it again.
 - An agent typed into a shell and stopped with Ctrl-Z while another program
   runs in front in its Terminal has no row until the shell’s prompt is back.
-- `moonship status` gives a stopped agent the last status it told.
 - Changes is not read again for a chat’s turns while that chat was never
   shown in this window.
 - Messages that waited as Moonship restarted go only with Resume, not by
@@ -69,5 +73,22 @@ order can change. Tell us in an
   folder trusted in a chat first: open a chat of that agent there and answer
   its card.
 - A PDF opens in the window on a Mac alone.
-- A computer with a Moonship before 0.29 works as before: where it is asked
-  for something of 0.29, the window says to update Moonship there.
+- A computer with a Moonship before 0.30 works as before: where it is asked
+  for something newer, such as its pull requests or hearing with its models,
+  the window says to update Moonship there.
+- The phone apps read 0.29’s words: the names this release gave the window
+  are not on the phones yet, and a phone cannot send what its microphone
+  hears to a computer to be heard.
+- On Linux a Whisper model hears on the processor alone, which needs AVX2. A
+  Linux computer with an Arm processor, or a Moonship that Install and
+  Connect put on a computer, cannot hear with a model yet.
+- Only Whisper models can be downloaded to hear with.
+- Your own agent profiles cannot tidy what you said yet; a service’s model
+  can. Speech is not translated, and no word can be given another spelling.
+- The page of pull requests lists open ones alone, with no saved views, sort
+  or labels.
+- A profile is signed in through a Terminal, not on the Agents page itself,
+  and a locked value is kept in the Keychain or a private file alone.
+- What an agent may do unasked, and a plan’s fallback, cannot yet be set for
+  one project.
+- On Linux the menus show no headings, such as the one over View’s panels.

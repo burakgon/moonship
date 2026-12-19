@@ -153,7 +153,7 @@ The **Main area** while new work is started: the **Project** in its headline, th
 _Avoid_: New Workspace card, start page, home
 
 **Agents page**:
-Where the **Profiles** of each computer are set up: listed at the left with their plans and versions, the one chosen at the right with its limits, its sign-in, its program, what it starts with and its **Agent update**. A new one is made there in one form.
+The section of Settings where the **Profiles** of each computer are set up, opened by Agents… (⇧⌘A): listed at the left with their plans and versions, the one chosen at the right with its limits, its sign-in, its program, what it starts with and its **Agent update**. A new one is made there in one form.
 _Avoid_: Agents card, accounts, providers
 
 **Fallback**:
@@ -164,9 +164,9 @@ _Avoid_: failover, backup account
 A **Chat** stopped by its plan sending "continue" once when the plan starts anew, unless someone writes first: Go On in the chat, or the way of every chat where Settings says so.
 _Avoid_: auto-resume, retry
 
-**Project's own profile**:
-The **Profile** that every new piece of work in a **Project** starts with, in place of the one used last: Agent on the project's page, or Start New Work With… in its menu. Goes in, beside it, names where that work happens.
-_Avoid_: default agent
+**New Work**:
+The **Profile** that new work starts with, and Goes in, where it happens: set in Settings for All Projects and, where the user wants, for one **Project**, whose own value comes first and shows Reset. Never the one used last.
+_Avoid_: default agent, the one used last, always
 
 **Hidden profile**:
 A **Profile** that no **Agent picker** offers. It stays set up and signed in, and can still be another's **Fallback**.
@@ -199,7 +199,7 @@ What a **Chat**'s name, or the ring of its context, opens: the Agent and Profile
 _Avoid_: info panel, details
 
 **Chats show**:
-The setting of how much of an Agent's work every **Chat** shows: Everything, Hide What Worked or Only Messages.
+The setting of how much of an Agent's work every **Chat** shows: All Steps, Failed and Running Steps or Messages Only.
 _Avoid_: verbosity, filter
 
 **Rail**:
@@ -227,7 +227,7 @@ A selection that goes with the next message as a quoted block, shown in the fiel
 _Avoid_: reference, mention
 
 **Access**:
-What an Agent may do in a **Chat** without asking: Ask First, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them and never lands on Full Access (ADR-0035).
+What an Agent may do in a **Chat** without asking: Ask Before Edits, Accept Edits, Auto or Full Access, those the Agent has, with Plan First beside them. Shift-Tab steps through them and never lands on Full Access (ADR-0035).
 _Avoid_: permission mode, sandbox, YOLO
 
 **Mark up**:
@@ -263,7 +263,7 @@ A line that runs in the workspace, as the Agent's own program runs one, in every
 _Avoid_: shell escape, bang command
 
 **Panel** (of a chat):
-What opens above a **Chat**'s field to show or change one thing of the Agent's, as its own program's command does: its MCP servers, memory, permissions, sub-agents, status and more. Not the **Right panel**.
+What opens above a **Chat**'s field to show or change one thing of the Agent's, as its own program's command does: Status, Context, MCP, Instructions, Allowed commands, Sub-agents, To-dos and Review, each named on the line above the field. Not the **Right panel**.
 _Avoid_: popup, overlay, dialog
 
 **Memory file**:
@@ -307,7 +307,7 @@ _Avoid_: autofix, autopilot
 ### Projects, actions and files
 
 **Project page**:
-The page of one **Project**'s own settings, from its row, the Projects page or Settings: its name, colour and **Mark**, where its new workspaces go, what is **Brought along**, its **Project variables** and its **Cleanup rule**.
+The page of one **Project**'s own settings, from its row, the Projects page or Settings: its name, colour and **Mark**, where its new workspaces go, what is **Copied into new workspaces**, its **Project variables** and its **Cleanup rule**.
 _Avoid_: project settings card, project card
 
 **All Projects**:
@@ -318,7 +318,7 @@ _Avoid_: global, defaults
 The letters, at most two, or the emoji on a **Project**'s tile in the list.
 _Avoid_: icon, avatar, badge
 
-**Brought along**:
+**Copied into new workspaces**:
 The folders Git ignores, such as `node_modules`, that a new **Workspace** of a Project gets, copied or linked.
 _Avoid_: shared folders, symlinked deps
 
@@ -407,9 +407,9 @@ _Avoid_: bot, routine, automation, cron job
 One time a **Scheduled task** was started, skipped or missed, as its history keeps it, with why.
 
 **Run Now**:
-A **Run** started by hand, at once, without the task's **Check First**.
+A **Run** started by hand, at once, without the task's **Runs only if this command succeeds**.
 
-**Check First**:
+**Runs only if this command succeeds**:
 A command run before a scheduled **Run**, whose exit code decides whether it goes.
 _Avoid_: gate, precheck
 
@@ -501,5 +501,5 @@ A command an agent runs at moments of its own, as its settings say. Moonship add
 _Avoid_: plugin, integration
 
 **Skill**:
-A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Set Up Agents… in the App's menu or Set Up… in the settings, where the row says for which agents it is set up, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
+A file an agent reads to learn how to do something. Moonship's own tells an agent how to use Moonship from inside a Terminal; Install Moonship’s Skill and Hook… in the App's menu or Set Up… in the settings, where the row says for which agents it is set up, or `moonship skill setup`, puts it where each agent on the Mac reads skills, once the user says so.
 _Avoid_: plugin, extension, prompt
