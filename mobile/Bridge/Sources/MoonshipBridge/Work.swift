@@ -107,6 +107,10 @@ public struct PullPage: Equatable, Sendable {
     public let added, removed, files: Int
     public let checks: [Check]
     public let threads: [Thread]
+    /// What was said of the whole: reviews and comments, oldest first.
+    public let comments: [Comment]
+    /// Who reads it on GitHub: their own comments say "(you)".
+    public let viewer: String
     public let host: String
     /// What the watcher did not tell the agent yet (0.29's repair), in words.
     public let untold: String
@@ -161,6 +165,8 @@ public struct PullPage: Equatable, Sendable {
                 resolved: thread["resolved"]?.bool ?? false, outdated: thread["outdated"]?.bool ?? false,
                 comments: comments(thread["comments"]?.array))
         }
+        self.comments = comments(page["comments"]?.array)
+        viewer = text("viewer", 100)
         untold = String((answer["untold"]?.string ?? page["untold"]?.string ?? "").prefix(4000))
         watch = answer["watch"]?.bool ?? false
         outside = max(0, min(answer["outside"]?.int ?? 0, 10000))
