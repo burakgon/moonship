@@ -263,6 +263,7 @@ struct ChatPanelLook: View {
                         "Use \(name)",
                         isOn: Binding(get: { state != "off" }, set: { act(name, $0 ? "on" : "off") })
                     )
+                    .toggleStyle(GreenSwitch())
                     .disabled(busy.contains(name))
                     .accessibilityIdentifier("mcp-toggle-" + name)
                 }

@@ -127,6 +127,7 @@ struct ChatAccessSheet: View {
                                         .font(.footnote).foregroundStyle(Ink.secondary)
                                 }
                             }
+                            .toggleStyle(GreenSwitch())
                             .disabled(access.locked)
                             .accessibilityIdentifier("chat-access-plan")
                         }

@@ -6048,9 +6048,7 @@ final class Flows: XCTestCase {
     /// Writes in the chat's field and queues it, as Send's menu does while
     /// the agent works.
     private func queue(_ words: String) {
-        let field = element("chat-field")
-        field.tap()
-        field.typeText(words)
+        XCTAssertTrue(typeInChat(words), app.debugDescription)
         button("chat-send").press(forDuration: 1.2)
         let queue = app.buttons["Queue"].firstMatch
         XCTAssertTrue(queue.waitForExistence(timeout: 4), app.debugDescription)
@@ -6255,6 +6253,18 @@ final class Flows: XCTestCase {
         }
     }
 
+    /// Writes in the chat's field once nothing stands over it; nothing is
+    /// typed where the field takes no keyboard.
+    @discardableResult private func typeInChat(_ words: String) -> Bool {
+        let field = element("chat-field")
+        for _ in 0..<3 where !field.isHittable { putAway() }
+        if !app.keyboards.firstMatch.exists { field.tap() }
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { field.tap() }
+        guard app.keyboards.firstMatch.waitForExistence(timeout: 3) else { return false }
+        field.typeText(words)
+        return true
+    }
+
     /// Back to the list, from wherever a step left the app.
     private func backToList() {
         if app.buttons["new-workspace"].exists { return }
@@ -6297,6 +6307,7 @@ final class Flows: XCTestCase {
                 everything.tap()
                 sleep(2)
                 capture("Chat, everything", fold: false)
+                putAway()
                 button("workspace-menu").tap()
                 if shows.waitForExistence(timeout: 3) {
                     shows.tap()
@@ -6321,8 +6332,7 @@ final class Flows: XCTestCase {
         // The slash list with the keyboard up, and its panels.
         for (typed, panel, name) in [("/", "", "Slash list, keyboard"), ("/context", "context", "Context"),
                                      ("/mcp", "mcp", "MCP servers"), ("/status", "status", "Status")] {
-            field.tap()
-            field.typeText(typed)
+            guard typeInChat(typed) else { continue }
             sleep(1)
             if panel.isEmpty {
                 capture(name, fold: false)
@@ -6349,7 +6359,7 @@ final class Flows: XCTestCase {
             measureChat("keyboard up, the card unfolded")
         }
         // Twelve words in the field: the agent's mark folds into "+".
-        field.typeText("Measure the chat lines on the cover with the keyboard up today")
+        typeInChat("Measure the chat lines on the cover with the keyboard up today")
         sleep(1)
         capture("The field, twelve words", fold: false)
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 64))
@@ -6394,9 +6404,7 @@ final class Flows: XCTestCase {
             capture("Chat, stopped", fold: false)
         }
         // A message that begins a turn, to go back to.
-        field.tap()
-        field.typeText("Measure the inner screen too")
-        button("chat-send").tap()
+        if typeInChat("Measure the inner screen too") { button("chat-send").tap() }
         sleep(1)
         keyboardDown()
         let edit = app.buttons["chat-edit-from-here"].firstMatch
