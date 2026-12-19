@@ -374,6 +374,15 @@ extension Computer {
     }
 
     /// The words of a request answered with text; none where it failed.
+    /// The version of its Moonship, as it tells it; nil where it did not,
+    /// and never asked of a computer older than 0.29, which does not know
+    /// the request.
+    func coreVersion() async -> String? {
+        guard doesWork, let text = await text(of: .coreVersion) else { return nil }
+        let version = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return version.count <= 20 && version.allSatisfy({ $0.isASCII && ($0.isNumber || $0 == ".") }) ? version : nil
+    }
+
     private func text(of command: Request) async -> String? {
         guard let reply = try? await request(command), case .text(let text) = reply else { return nil }
         return text

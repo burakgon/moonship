@@ -105,6 +105,8 @@ final class Fleet {
     /// A scheduled task's form as it is being written (0.30), and each
     /// computer's tasks as last read.
     let taskDraft = TaskDraft()
+    /// The tab in front at the list's foot (0.31).
+    var homeTab = HomeTab.agents
     var taskBooks = [UUID: TaskBook]()
     var pendingClose: DeferredClose?
     var panel: Panel? {

@@ -126,7 +126,11 @@ extension Fleet {
         draft.form = form
         draft.held = (agent, terminal)
         draft.open = true
-        panel = .tasks
+        // Over the Tasks tab, the list in front again.
+        panel = nil
+        homeTab = .tasks
+        compactColumn = .sidebar
+        if visibility == .detailOnly { visibility = .all }
         host.conversations.read(on: host)
     }
 

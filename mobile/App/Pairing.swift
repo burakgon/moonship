@@ -4,12 +4,18 @@ import UniformTypeIdentifiers
 
 struct SheetTitle: ViewModifier {
     @Environment(\.dismiss) private var dismiss
+    /// In one of the list's tabs (0.31), and not a sheet over it: nothing
+    /// to close.
+    @Environment(\.asTab) private var asTab
+    @Environment(\.isPresented) private var presented
     let title: LocalizedStringKey
     func body(content: Content) -> some View {
         content.navigationTitle(title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+                if !asTab || presented {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close", systemImage: "xmark") { dismiss() }.keyboardShortcut(.cancelAction)
+                    }
                 }
             }
     }

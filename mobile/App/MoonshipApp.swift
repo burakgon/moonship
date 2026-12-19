@@ -85,7 +85,7 @@ struct WindowRoot: View {
     @ViewBuilder private var workspace: some View {
         if horizontal == .compact {
             NavigationStack {
-                WorkspaceList()
+                HomeColumn()
                     .navigationDestination(
                         isPresented: Binding(
                             get: { fleet.compactColumn == .detail },
@@ -97,7 +97,7 @@ struct WindowRoot: View {
             }
         } else {
             NavigationSplitView(columnVisibility: $fleet.visibility) {
-                WorkspaceList(beside: true)
+                HomeColumn(beside: true)
                     .navigationSplitViewColumnWidth(
                         min: book ? sidebarWidth : 260, ideal: sidebarWidth, max: book ? sidebarWidth : 360)
             } detail: {

@@ -320,6 +320,8 @@ struct WorkspaceList: View {
     /// What the list shows, kept; Done rows hidden or shown at each project's foot.
     @AppStorage("list-filter") private var filterWord = ListShows.all.rawValue
     @AppStorage("list-hide-done") private var hideDone = false
+    /// The list said once that a row swipes away (0.31).
+    @AppStorage("list-swipe-told") private var swipeTold = false
     /// The Done and Snoozed lines opened on this phone.
     @State private var openedAway: Set<String> = []
     @State private var marking = ListMarking()
@@ -423,7 +425,7 @@ struct WorkspaceList: View {
         // No large title: the rows have the height. On a short screen no
         // title at all, the computer's heading says where; the bar goes away
         // as the list is read down.
-        .navigationTitle(fleet.expanded || fleet.short ? "" : String(localized: "Workspaces"))
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarMinimizationBehavior(.onScrollDown, for: .navigationBar)
         // A short screen with a side bar: no bar over the list, its buttons
@@ -431,17 +433,37 @@ struct WorkspaceList: View {
         .toolbar(fleet.listBarHidden ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
             if !fleet.listBarHidden {
-                ToolbarItemGroup(placement: .topBarTrailing) { listButtons }
+                ToolbarItem(placement: .topBarLeading) { computerMenu }.sharedBackgroundVisibility(.hidden)
+                if fleet.computers.contains(where: \.keepsList) {
+                    ToolbarItem(placement: .topBarTrailing) { filterMenu }
+                }
             }
         }
 
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 ListSaid(marking: marking)
+                if !swipeTold, fleet.computers.contains(where: { !$0.listing.entries(now: $0.clock()).isEmpty }) {
+                    Button {
+                        swipeTold = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "hand.draw")
+                            Text("Swipe a row to put it away").frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "xmark").font(.caption.weight(.semibold))
+                        }
+                        .font(.subheadline).foregroundStyle(Ink.secondary)
+                        .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 34).contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(Text("Hides this line"))
+                    .accessibilityIdentifier("list-swipe-told")
+                }
                 if filter != .all, fleet.computers.contains(where: \.keepsList) { filterLine }
                 searchBar
             }
             .animation(.snappy, value: marking.said?.id)
+            .onChange(of: marking.said?.id) { if marking.said != nil { swipeTold = true } }
         }
         .tint(.primary)
         .onChange(of: fleet.searchRequested) { searching = true }
@@ -549,8 +571,9 @@ struct WorkspaceList: View {
             Button {
                 if fleet.canStartWorkspace { fleet.startWorkspace() } else { fleet.panel = .connections }
             } label: {
-                Image(systemName: "plus").font(.system(size: 21, weight: .medium))
-                    .foregroundStyle(Ink.buttonLabel).frame(width: 48, height: 48).background(Ink.button, in: .circle)
+                Label("New", systemImage: "plus").labelStyle(.titleAndIcon)
+                    .font(.body.weight(.semibold)).foregroundStyle(Ink.buttonLabel)
+                    .padding(.horizontal, 16).frame(height: 48).background(Ink.button, in: .capsule)
             }
             .accessibilityLabel("New workspace").accessibilityIdentifier("new-workspace")
             .keyboardShortcut("n", modifiers: .command)
@@ -571,17 +594,6 @@ struct WorkspaceList: View {
         .padding(.horizontal, beside ? 12 : 20).frame(minHeight: 36)
     }
 
-    /// Where a connected computer is of 0.29: its issues and its scheduled
-    /// tasks, as the window's sidebar has them.
-    private var works: Bool { fleet.computers.contains { $0.online && $0.doesWork } }
-
-    /// The issues of the project in front, else of the first in Git.
-    private func openIssues() {
-        let front = fleet.current
-        let root = front.flatMap { host in host.projects.row(for: host.selected)?.workspace?.root }
-        fleet.panel = .issues(front?.id, root)
-    }
-
     /// What the list shows: All, Needs You, Working, Archived, and Hide Done.
     private var filterMenu: some View {
         Menu {
@@ -590,28 +602,45 @@ struct WorkspaceList: View {
             }
             Toggle("Hide Done", isOn: $hideDone)
         } label: {
-            Image(systemName: filter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                .font(.system(size: 17)).foregroundStyle(.primary).frame(width: 36, height: 34).contentShape(.rect)
+            Label {
+                Text(filter == .all ? "Filter" : filter.title)
+            } icon: {
+                Image(systemName: filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            }
+            .labelStyle(.titleAndIcon).font(.subheadline.weight(.medium)).foregroundStyle(.primary)
+            .frame(minHeight: 34).contentShape(.rect)
         }
         .accessibilityLabel(Text("Filter"))
         .accessibilityValue(Text(filter.title))
         .accessibilityIdentifier("list-filter")
     }
 
-    /// Computers and Settings; beside the work, putting the list away too.
-    @ViewBuilder private var listButtons: some View {
-        if fleet.computers.contains(where: \.keepsList) { filterMenu }
-        Button("Computers", systemImage: "macbook.and.iphone") { fleet.panel = .connections }
-            .tint(.primary)
-            .accessibilityIdentifier("list-computers")
-        if works {
-            Button("Issues", systemImage: "smallcircle.filled.circle") { openIssues() }
-                .tint(.primary).accessibilityIdentifier("list-issues")
-            Button("Scheduled Tasks", systemImage: "calendar.badge.clock") { fleet.panel = .tasks }
-                .tint(.primary).accessibilityIdentifier("list-tasks")
+    /// The computer in front, by its name: a press chooses another, or
+    /// adds one. Its name is never put away to make room.
+    private var computerMenu: some View {
+        let front = fleet.current ?? fleet.computers.first
+        return Menu {
+            Picker("Computer", selection: Binding(
+                get: { front?.id }, set: { id in if let host = fleet.computers.first(where: { $0.id == id }) { fleet.show(host) } }
+            )) {
+                ForEach(fleet.computers) { host in Text(verbatim: fleet.computerName(host)).tag(Optional(host.id)) }
+            }
+            Divider()
+            Button("Computers…", systemImage: "desktopcomputer") { fleet.panel = .connections }
+        } label: {
+            HStack(spacing: 6) {
+                Text(verbatim: front.map { fleet.computerName($0) } ?? String(localized: "Moonship"))
+                    .font(.headline).lineLimit(1)
+                if let front {
+                    Circle().fill(front.online ? Ink.done : Ink.tertiary).frame(width: 7, height: 7)
+                }
+                Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(Ink.secondary)
+            }
+            .foregroundStyle(.primary).frame(minHeight: 34).contentShape(.rect)
         }
-        Button("Settings", systemImage: "slider.horizontal.3") { fleet.panel = .settings }
-            .tint(.primary).accessibilityIdentifier("list-settings")
+        .accessibilityLabel(Text("Computer"))
+        .accessibilityValue(Text(verbatim: front.map { fleet.computerName($0) } ?? ""))
+        .accessibilityIdentifier("list-computer")
     }
 
     private func headButton(
@@ -633,16 +662,9 @@ struct WorkspaceList: View {
             // The name first: the rings and the buttons have their own size.
             title(host, name: name).layoutPriority(1)
             HeadingRings(host: host, name: name)
-            if host.online { ListBell(host: host) }
             if buttons {
                 HStack(spacing: 0) {
                     if fleet.computers.contains(where: \.keepsList) { filterMenu }
-                    headButton("Computers", "macbook.and.iphone", "list-computers") { fleet.panel = .connections }
-                    if works {
-                        headButton("Issues", "smallcircle.filled.circle", "list-issues") { openIssues() }
-                        headButton("Scheduled Tasks", "calendar.badge.clock", "list-tasks") { fleet.panel = .tasks }
-                    }
-                    headButton("Settings", "slider.horizontal.3", "list-settings") { fleet.panel = .settings }
                     if beside {
                         headButton("Hide list", "sidebar.left", "hide-list") { fleet.visibility = .detailOnly }
                     }

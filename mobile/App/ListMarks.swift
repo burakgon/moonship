@@ -383,15 +383,29 @@ struct ListBell: View {
 /// the computer. A press goes where it happened and reads it.
 struct NoticesSheet: View {
     let host: Computer
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        NavigationStack {
+            NoticesList(host: host).sheetTitle("Notifications")
+        }
+        .fittedSheet()
+        .sheetGround(theme.raisedSheet)
+        .accessibilityIdentifier("bell-sheet")
+    }
+}
+
+/// The bell's list itself: in its sheet, and in the Inbox tab (0.31).
+struct NoticesList: View {
+    let host: Computer
     @Environment(Fleet.self) private var fleet
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.asTab) private var asTab
     @Environment(\.openURL) private var openURL
-    @Environment(\.theme) private var theme
     @State private var list: ListNotices?
     @State private var failed = false
 
     var body: some View {
-        NavigationStack {
             List {
                 if let list {
                     if list.notifications.isEmpty {
@@ -429,7 +443,6 @@ struct NoticesSheet: View {
                     ProgressView()
                 }
             }
-            .sheetTitle("Notifications")
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Mark All Read") {
@@ -442,13 +455,9 @@ struct NoticesSheet: View {
                     .accessibilityIdentifier("bell-read-all")
                 }
             }
-        }
-        .fittedSheet()
-        .sheetGround(theme.raisedSheet)
         .task { await load() }
         // Another window read or posted one: the list anew.
         .onChange(of: host.layout.list?.revision) { Task { await load() } }
-        .accessibilityIdentifier("bell-sheet")
     }
 
     private func load() async {
@@ -491,7 +500,7 @@ struct NoticesSheet: View {
 
     private func go(_ notice: ListNotice) {
         Task { _ = await host.list(["read", String(notice.number)]) }
-        dismiss()
+        if !asTab { dismiss() }
         if notice.terminal != 0, host.terminals[notice.terminal] != nil {
             fleet.select(host, notice.terminal)
         } else if !notice.workspace.isEmpty,
