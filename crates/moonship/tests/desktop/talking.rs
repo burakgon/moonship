@@ -815,6 +815,83 @@ fn a_draft_let_go_from_the_list_can_be_undone_until_the_list_closes() {
     until(|| app.scene().lines().any(|l| l.starts_with("talk-dock parked ") && l.ends_with(" 1")));
 }
 
+/// What 0.28 left while a waiting message was being changed is weighed
+/// against another device's newer draft only once the change ends: the
+/// other device's words never stand in the field with that message, which
+/// would send them along.
+#[test]
+fn another_devices_draft_waits_while_a_message_0_28_left_being_changed_is_changed() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    // Nothing can be put aside: where the weighing finds two, both stand.
+    let parked = host.0.join("state/parked");
+    std::fs::create_dir_all(&parked).unwrap();
+    std::fs::set_permissions(&parked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(parked.join("probe"), "").is_ok() {
+        std::fs::remove_dir_all(&parked).unwrap();
+        std::fs::write(&parked, "").unwrap();
+    }
+    let id = play(&host, RUNNING);
+    let chat = chat_of(&host, &id);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    app.ask("commit Then the changelog");
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    see(&mut app, "\ntalk-dock queued-");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""state":"waiting""#));
+    app.ask("commit notes for later");
+    let scene = app.scene();
+    let queued = scene.lines().find(|l| l.starts_with("talk-dock queued-")).unwrap().split(' ').nth(1).unwrap().to_owned();
+    app.click(&format!("talk-dock {queued}"));
+    until(|| written(&app.scene()).as_deref() == Some("Then the changelog"));
+    let whole = host.0.join(format!("state/drafts/{chat}.json"));
+    until(|| std::fs::read_to_string(&whole).is_ok_and(|w| w.contains(r#""editing""#) && w.contains("Then the changelog")));
+    drop(app);
+    // A step back: 0.28 changes the message's words; then a phone writes.
+    std::fs::write(host.0.join(format!("state/drafts/{chat}.txt")), "Then the changelog, as 0.28 left it").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let (_, answer) = phone(&host, &id, Some(("phone-1", "a phone's newer words")));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    until(|| written(&app.scene()).as_deref() == Some("Then the changelog, as 0.28 left it"));
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    assert_eq!(composer(&mut app), "Then the changelog, as 0.28 left it");
+    // The changed message goes with Return, the words before it come back,
+    // and the drafts are weighed: the phone's never went with it.
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| written(&app.scene()).as_deref() == Some("notes for later⏎⏎a phone's newer words"));
+    see(&mut app, "Two versions of this draft differed, and the other could not be put aside: both stand here.");
+    until(|| host.ok(&["chat", "read", &id, "--json"]).lines().any(|l| l.contains(r#""kind":"user""#) && l.contains("Then the changelog, as 0.28 left it")));
+    let read = host.ok(&["chat", "read", &id, "--json"]);
+    assert!(!read.lines().any(|l| l.contains(r#""kind":"user""#) && l.contains("a phone's newer words")), "{read}");
+}
+
+/// A draft let go in a list still open goes when the App quits, as when
+/// the list closes.
+#[test]
+fn a_draft_let_go_in_a_list_still_open_goes_when_the_app_quits() {
+    use std::io::Write;
+    let host = Client::new();
+    play(&host, DONE);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    two_put_aside(&mut app);
+    press(&mut app, 0x33, PRIMARY, ["\u{7f}"; 3]);
+    see(&mut app, "\nwrite-draft-undo-0 ");
+    assert!(put_aside(&host).contains("second idea"), "{}", put_aside(&host));
+    writeln!(app.child.stdin.as_mut().unwrap(), "quit").unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.child.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the App never quit");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let left = put_aside(&host);
+    assert!(!left.contains("second idea") && left.contains("first idea"), "{left}");
+}
+
 #[test]
 fn a_turkish_keyboard_types_its_signs_in_the_field() {
     let host = Client::new();
