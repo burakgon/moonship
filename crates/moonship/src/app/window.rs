@@ -1307,7 +1307,7 @@ impl Handler for Viewer {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
             }
             changed |= bar.show_new_work(self.starting.writing());
-            let form = self.starting.form().unwrap_or_else(|| bar.selection().and_then(|id| self.talks.shows(&self.connection, bar, id)));
+            let form = self.starting.form().unwrap_or_else(|| bar.selection().and_then(|id| self.talks.forms(&self.connection, bar, id)));
             changed |= bar.show_form(form);
             if changed {
                 view.request_frame();

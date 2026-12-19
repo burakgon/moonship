@@ -83,6 +83,13 @@ pub fn session_id(agent: &str, id: &str) -> bool {
     }
 }
 
+/// Whether a chat of `agent` can go on in its Terminal, the same
+/// conversation (each with a driver whose `terminal` gives its program):
+/// an agent that speaks only ACP cannot, so nothing offers it.
+pub fn goes_on_in_terminal(agent: &str) -> bool {
+    matches!(agent, "claude" | "codex" | "pi")
+}
+
 /// The conversation a Pi in a Terminal goes on with, as Pi itself tells
 /// how to resume it (OSC 7577): `pi --session ID` and what of its own words
 /// it was started with that it would be resumed with too (its
