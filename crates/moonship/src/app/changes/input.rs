@@ -291,7 +291,7 @@ impl Changes {
         let front = self.front().unwrap_or(0);
         let at_head = (self.layout.top_of(front) - self.top).abs() < 1.;
         let to = if back {
-            if at_head { front.checked_sub(1).unwrap_or(0) } else { front }
+            if at_head { front.saturating_sub(1) } else { front }
         } else {
             (front + 1).min(count - 1)
         };
@@ -411,7 +411,7 @@ impl Changes {
             && let Some(&(_, _, rect)) = scene.gaps.iter().find(|(f, w, _)| *f == at && *w == which)
             && let Some(filler) = self.given.as_mut().and_then(|given| given.filler.as_mut())
         {
-            let outcome = filler.input(view, gap.key, rect, &Event::Mouse(mouse.clone()), g.scale);
+            let outcome = filler.input(view, gap.key, rect, &Event::Mouse(*mouse), g.scale);
             self.dirty = true;
             view.request_frame();
             return outcome.unwrap_or(Outcome::Stay);

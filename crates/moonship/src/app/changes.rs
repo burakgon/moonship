@@ -733,37 +733,7 @@ impl Changes {
                 true
             }
             Came::File(at, result) => {
-                let Some(section) = self.sections.get(at) else { return true };
-                let had = section.diff().is_some();
-                match result {
-                    Ok(diff) => {
-                        let same = section.diff().is_some_and(|before| before.patch.digest == diff.patch.digest && before.patch.file == diff.patch.file);
-                        if !same {
-                            let diff = Arc::new(diff);
-                            if at == self.at && self.held() && !self.stays(&diff) {
-                                if let Some(section) = self.sections.get_mut(at) {
-                                    section.newer = Some(diff);
-                                }
-                            } else {
-                                self.put(at, diff);
-                            }
-                        }
-                    }
-                    // What is in view may be right still.
-                    Err(reason) if renews && had && reason != review::STALE => {}
-                    Err(reason) => {
-                        if let Some(section) = self.sections.get_mut(at) {
-                            section.load = Load::Failed(review::in_words(reason));
-                            section.rows.clear();
-                            section.display = rows::Display::default();
-                        }
-                    }
-                }
-                self.dirty = true;
-                self.arrive(at);
-                if self.find.open {
-                    self.find_more(at);
-                }
+                self.arrived(at, result, renews);
                 true
             }
             Came::Pictures(at, pair) => {
@@ -784,6 +754,42 @@ impl Changes {
                 }
                 false
             }
+        }
+    }
+
+    /// A file of the page was read: its lines go in, unless the person is
+    /// at them and they are not in the new version.
+    fn arrived(&mut self, at: usize, result: Result<Diff, &'static str>, renews: bool) {
+        let Some(section) = self.sections.get(at) else { return };
+        let had = section.diff().is_some();
+        match result {
+            Ok(diff) => {
+                let same = section.diff().is_some_and(|before| before.patch.digest == diff.patch.digest && before.patch.file == diff.patch.file);
+                if !same {
+                    let diff = Arc::new(diff);
+                    if at == self.at && self.held() && !self.stays(&diff) {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.newer = Some(diff);
+                        }
+                    } else {
+                        self.put(at, diff);
+                    }
+                }
+            }
+            // What is in view may be right still.
+            Err(reason) if renews && had && reason != review::STALE => {}
+            Err(reason) => {
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.load = Load::Failed(review::in_words(reason));
+                    section.rows.clear();
+                    section.display = rows::Display::default();
+                }
+            }
+        }
+        self.dirty = true;
+        self.arrive(at);
+        if self.find.open {
+            self.find_more(at);
         }
     }
 
@@ -838,7 +844,7 @@ impl Changes {
             if let (Some(old), Some((start, end))) = (&old, self.span()) {
                 let lines: Vec<_> = old.lines.get(start..=end).map(|lines| lines.iter().map(|line| line.trace()).collect()).unwrap_or_default();
                 match diff.find(&lines, start) {
-                    Some(start) => (self.anchor, self.selected) = (Some(start), Some(start + (end - start))),
+                    Some(moved) => (self.anchor, self.selected) = (Some(moved), Some(moved + (end - start))),
                     None => (self.anchor, self.selected) = (None, None),
                 }
             }

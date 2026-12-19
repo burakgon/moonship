@@ -280,7 +280,18 @@ fn issue(issue: files::Issue) -> &'static str {
 /// read as the Files panel reads a file, line endings made plain.
 pub(super) fn text(folder: &Path, file: &File) -> Result<Text> {
     let doc = files::open_wide(folder, &file.path).map_err(issue)?;
-    Ok(Text { text: doc.text, revision: doc.revision })
+    let open_ends = if file.status == 'U' { open_ends(folder, &file.path) } else { (false, false) };
+    Ok(Text { text: doc.text, revision: doc.revision, open_ends })
+}
+
+/// Whether the two sides of a file in conflict end without a newline, as
+/// the index keeps them.
+fn open_ends(folder: &Path, path: &str) -> (bool, bool) {
+    let Ok(root) = repository(folder) else { return (false, false) };
+    let open = |stage: u8| {
+        git(Path::new(&root), &["cat-file", "blob", &format!(":{stage}:{path}")], None, FAILED).is_ok_and(|blob| blob.last().is_some_and(|last| *last != b'\n'))
+    };
+    (open(2), open(3))
 }
 
 /// Writes `text` over a file still at `revision`, as the Files panel saves
@@ -288,5 +299,5 @@ pub(super) fn text(folder: &Path, file: &File) -> Result<Text> {
 /// what changed since (0.31).
 pub(super) fn write(folder: &Path, file: &File, revision: [u8; 32], text: &str) -> Result<Text> {
     let doc = files::save_wide(folder, &file.path, revision, text).map_err(issue)?;
-    Ok(Text { text: doc.text, revision: doc.revision })
+    Ok(Text { text: doc.text, revision: doc.revision, open_ends: (false, false) })
 }

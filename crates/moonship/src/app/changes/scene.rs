@@ -110,6 +110,8 @@ pub(super) struct Canvas<'a> {
     pub words: &'a mut Option<String>,
     hover: Option<Action>,
     pressed: Option<Action>,
+    /// What a press can reach: the files' part, while they are drawn.
+    pub clip: Option<Rect>,
 }
 
 impl Canvas<'_> {
@@ -130,6 +132,13 @@ impl Canvas<'_> {
     }
 
     pub fn hit(&mut self, action: Action, rect: Rect) {
+        let rect = match self.clip {
+            Some(clip) => {
+                let (x, y) = (rect.x.max(clip.x), rect.y.max(clip.y));
+                Rect { x, y, width: end(rect).min(end(clip)) - x, height: bottom(rect).min(bottom(clip)) - y }
+            }
+            None => rect,
+        };
         if rect.width > 0 && rect.height > 0 {
             self.hits.push((action, rect));
         }
@@ -158,6 +167,7 @@ impl Canvas<'_> {
     }
 
     /// A button with words, and its key in a cap after them.
+    #[allow(clippy::too_many_arguments)]
     fn button(&mut self, action: Action, what: &str, rect: Rect, label: &str, icon: Option<Icon>, key: Option<&str>, kind: Look) {
         let state = self.state(action);
         match key {
@@ -327,7 +337,7 @@ impl Changes {
         let mut scene = Scene { words: words.then(String::new), ..Scene::default() };
         let mut gaps = Vec::new();
         let caret = {
-            let mut c = Canvas { p: Paint { marks: &mut scene.marks, scale: g.scale }, theme, hits: &mut scene.hits, words: &mut scene.words, hover: self.hovering, pressed: self.pressed };
+            let mut c = Canvas { p: Paint { marks: &mut scene.marks, scale: g.scale }, theme, hits: &mut scene.hits, words: &mut scene.words, hover: self.hovering, pressed: self.pressed, clip: None };
             c.p.fill(g.area, 0., tint(theme.background, 255));
             c.say(format_args!("changes {}", self.home.terminal), g.area, &self.title());
             let mut caret = None;
@@ -337,10 +347,10 @@ impl Changes {
             } else {
                 caret = self.files(&mut c, g, keys, &mut gaps);
             }
-            if let Some(list) = g.list {
-                if let Some(at) = self.draw_list(&mut c, g, list, keys) {
-                    caret = Some(at);
-                }
+            if let Some(list) = g.list
+                && let Some(at) = self.draw_list(&mut c, g, list, keys)
+            {
+                caret = Some(at);
             }
             if let Some(at) = self.bar(&mut c, g, keys) {
                 caret = Some(at);
@@ -384,31 +394,39 @@ impl Changes {
         right -= side;
         c.square(Action::More, "more", at(right, side), Icon::More, 16.);
         let mut caret = None;
+        // The chip keeps its room at the left; what has none is left out.
+        let floor = bar.x + c.px(140.);
         if !self.sections.is_empty() {
             // The folds, in words, where there is room for them.
             if !narrow {
                 for (action, what, label) in [(Action::CollapseAll, "collapse", "Collapse all"), (Action::ExpandAll, "expand", "Expand all")] {
                     let width = c.button_wide(label, false, None);
+                    if right - width - c.px(4.) < floor + c.px(400.) {
+                        continue;
+                    }
                     right -= width + c.px(4.);
                     c.button(action, what, at(right, width), label, None, None, Look::Quiet);
                 }
             }
             for (action, what, label, key, icon) in [(Action::NextChange, "next", "Next", "⌥↓", Icon::Down), (Action::PreviousChange, "previous", "Previous", "⌥↑", Icon::Up)] {
+                let width = if narrow { side } else { c.button_wide(label, true, Some(key)) };
+                if right - width - c.px(6.) < floor + c.px(40.) {
+                    continue;
+                }
                 if narrow {
                     right -= side + c.px(2.);
                     c.square(action, what, at(right, side), icon, 14.);
                 } else {
-                    let width = c.button_wide(label, true, Some(key));
                     right -= width + c.px(6.);
                     c.button(action, what, at(right, width), label, Some(icon), Some(key), Look::Plain);
                 }
             }
             // Find, through all files.
-            let width = if narrow { c.px(150.) } else { c.px(236.) };
-            if self.find.open || !narrow {
+            let width = (if narrow { c.px(150.) } else { c.px(236.) }).min(right - c.px(8.) - floor);
+            if (self.find.open || !narrow) && width > c.px(90.) {
                 right -= width + c.px(8.);
                 caret = self.search(c, at(right, width), keys);
-            } else {
+            } else if right - side - c.px(4.) >= floor {
                 right -= side + c.px(4.);
                 c.square(Action::Find, "find", at(right, side), Icon::Search, 15.);
             }
@@ -418,8 +436,10 @@ impl Changes {
         if notes > 0 && self.given.as_ref().is_none_or(|given| !given.comments) {
             let words = if notes == 1 { "Send 1 note…".into() } else { format!("Send {notes} notes…") };
             let width = c.button_wide(&words, false, None);
-            right -= width + c.px(8.);
-            c.button(Action::Send, "ask", at(right, width), &words, None, None, Look::Plain);
+            if right - width - c.px(8.) >= floor {
+                right -= width + c.px(8.);
+                c.button(Action::Send, "ask", at(right, width), &words, None, None, Look::Plain);
+            }
         }
         if let Some(why) = &self.unread {
             let long = format!("The notes kept here could not be read ({why}): none is kept until they can be.");
@@ -434,11 +454,9 @@ impl Changes {
         }
         let mut x = bar.x + c.px(10.);
         // The list of files, hidden: its button comes back here.
-        if self.list_shown() && g.list.is_none() || !self.list_shown() {
-            if !self.list_shown() && !self.sections.is_empty() {
-                c.square(Action::ShowList, "show-list", at(x, side), Icon::Sidebar, 15.);
-                x += side + c.px(6.);
-            }
+        if !self.list_shown() && !self.sections.is_empty() {
+            c.square(Action::ShowList, "show-list", at(x, side), Icon::Sidebar, 15.);
+            x += side + c.px(6.);
         }
         // What the diff is of, in a chip that opens the others there are.
         let title = visible(&self.source_title());
@@ -502,7 +520,7 @@ impl Changes {
         let typing = keys && self.find.typing;
         let state = State { focus: typing, ..State::REST };
         let typed = !self.find.field.value.is_empty() || !self.find.field.composing.is_empty();
-        let text = look::search(&mut c.p, field, &format!("Find in all files"), typed, primary("⌘F"), state, c.theme);
+        let text = look::search(&mut c.p, field, "Find in all files", typed, primary("⌘F"), state, c.theme);
         let status = self.find.status();
         let width = if status.is_empty() { 0 } else { c.wide(Style::Message, &status) };
         let mut room = text;
@@ -526,6 +544,7 @@ impl Changes {
     fn files(&self, c: &mut Canvas<'_>, g: &Geometry, keys: bool, gaps: &mut Vec<(usize, usize, Rect)>) -> Option<Rect> {
         let code = g.code;
         c.p.marks.push(Mark::Clip(Some(code)));
+        c.clip = Some(code);
         let first = self.layout.at(self.top);
         let page = g.page();
         let mut caret = None;
@@ -563,6 +582,7 @@ impl Changes {
                 Piece::Say(at) => {
                     let words = match &section.load {
                         Load::Failed(why) => *why,
+                        Load::Here(_) => "Only its name or its place changed.",
                         _ => "Reading…",
                     };
                     c.p.text(Rect { x: rect.x + g.number, width: rect.width - g.number, ..rect }, words, Style::Message, Align::Start, c.theme.chrome.tertiary);
@@ -593,13 +613,13 @@ impl Changes {
             }
         }
         for (at, from, to) in cards {
-            let open = self.sections.get(at).is_some_and(|section| section.open);
-            let rect = g.place(self.top, from, (to - from - if open { 0. } else { 0. }).max(0.));
+            let rect = g.place(self.top, from, (to - from).max(0.));
             let top_y = g.place(self.top, self.layout.top_of(at), 0.).y;
             let card = Rect { y: top_y, height: bottom(rect) - top_y, ..rect };
             look::edge(&mut c.p, card, CORNER, c.theme.edge());
         }
         c.p.marks.push(Mark::Clip(None));
+        c.clip = None;
         // The bar of the scroll.
         let all = self.layout.height.max(1.);
         if all > page {

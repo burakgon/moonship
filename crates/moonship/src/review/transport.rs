@@ -182,6 +182,9 @@ pub const PICTURE_MOST: usize = 4 << 20;
 pub struct Text {
     pub text: String,
     pub revision: [u8; 32],
+    /// Of a file in conflict, whether our side's text, and theirs, end
+    /// without a newline: Git writes one into a block at the file's end.
+    pub open_ends: (bool, bool),
 }
 impl Call {
     pub fn list(id: u32, folder: &str) -> Self {
@@ -472,7 +475,7 @@ fn encode(reply: Result<Answer>) -> Vec<u8> {
             w.tag(5).bytes(&bytes);
         }
         Ok(Answer::Text(text)) => {
-            w.tag(6).str(&text.text).bytes(&text.revision);
+            w.tag(6).str(&text.text).bytes(&text.revision).u32(u32::from(text.open_ends.0) | u32::from(text.open_ends.1) << 1);
         }
     }
     w.finish()
@@ -548,10 +551,11 @@ fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
         6 if matches!(call.ask, Ask::Text | Ask::Write { .. }) => {
             let text = r.str()?;
             let revision = r.bytes()?.try_into().ok()?;
-            if text.len() > super::files::MAX {
+            let ends = r.u32()?;
+            if text.len() > super::files::MAX || ends > 3 {
                 return None;
             }
-            Ok(Answer::Text(Text { text, revision }))
+            Ok(Answer::Text(Text { text, revision, open_ends: (ends & 1 != 0, ends & 2 != 0) }))
         }
         _ => return None,
     };
@@ -592,7 +596,7 @@ pub(super) fn terminal_folder(
     Err(OFFLINE)
 }
 
-pub(super) fn perform(folder: &Path, call: Call) -> Result<Answer> {
+pub(crate) fn perform(folder: &Path, call: Call) -> Result<Answer> {
     if call.source != Source::Working {
         if call.applying() {
             return Err(STALE);

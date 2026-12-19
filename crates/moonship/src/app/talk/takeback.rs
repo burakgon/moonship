@@ -322,7 +322,7 @@ impl super::Talks {
             .filter(|item| item.kind == "turn" && item.j.get("end").is_some())
             .filter_map(|turn| {
                 let (from, to) = trees(turn)?;
-                let asked = conv.items.iter().filter(|item| item.kind == "user" && item.at < turn.at).last();
+                let asked = conv.items.iter().rfind(|item| item.kind == "user" && item.at < turn.at);
                 let words: String = asked.map(|item| item.str("text").split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default().chars().take(40).collect();
                 let files = turn.j.num("files").map(|files| files as usize);
                 Some((number(conv, turn), words, files, from, to))

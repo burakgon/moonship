@@ -70,6 +70,7 @@ impl Changes {
         let front = self.front();
         let first = (self.list_top.max(0.) as usize).min(shown.len().saturating_sub(room.max(1)));
         c.p.marks.push(Mark::Clip(Some(rows)));
+        c.clip = Some(rows);
         for (n, &at) in shown.iter().enumerate().skip(first).take(room + 1) {
             let Some(section) = self.sections.get(at) else { continue };
             let row = Rect { y: rows.y + (n - first) as i32 * c.px(ROW), height: c.px(ROW), ..rows };
@@ -123,6 +124,7 @@ impl Changes {
             c.hit(Action::Row(at), row);
         }
         c.p.marks.push(Mark::Clip(None));
+        c.clip = None;
         if shown.is_empty() && !self.filter.value.is_empty() {
             let words = "No file has that in its name";
             c.p.text(Rect { height: c.px(ROW), ..rows }, words, Style::Message, Align::Center, chrome.tertiary);

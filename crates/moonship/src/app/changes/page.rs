@@ -257,7 +257,12 @@ impl Changes {
             y += HEAD;
             if section.open {
                 let here = section.diff().cloned();
+                let silent = here.as_ref().is_some_and(|diff| (0..diff.lines.len()).all(|at| diff.silent(at)));
                 match (&here, &section.load) {
+                    (Some(_), _) if silent => {
+                        layout.slots.push(Slot { y, height: SAY, piece: Piece::Say(at) });
+                        y += SAY;
+                    }
                     (Some(diff), _) => {
                         let room = rows::Room { paired: room.paired && !section.single(), ..room };
                         section.prepare(diff.clone(), room);

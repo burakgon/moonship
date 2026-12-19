@@ -545,33 +545,7 @@ impl Changes {
     }
 }
 
-#[cfg(test)]
-mod kept_tests {
-    use super::{Review, kept_at};
 
-    #[test]
-    fn a_file_of_notes_that_cannot_be_read_is_told_apart_from_none() {
-        let folder = std::env::temp_dir().join(format!("ms-notes-unread-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("notes");
-        // None there: no notes, and they may be written.
-        assert_eq!(kept_at(Some(&path)), Ok(Vec::new()));
-        // More than is ever read back, or what this version cannot read:
-        // never taken for none, so nothing writes over it.
-        std::fs::write(&path, vec![b'x'; 5 << 20]).unwrap();
-        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("larger than")));
-        std::fs::write(&path, b"notes of another version").unwrap();
-        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("not notes")));
-        // Notes as they are kept are read.
-        let mut review = Review::default();
-        review.drafts.push(super::Note { lines: vec![(true, "new".into())], body: "Why?".into(), ..Default::default() });
-        let bytes = review.encode();
-        std::fs::write(&path, &bytes).unwrap();
-        assert_eq!(kept_at(Some(&path)), Ok(bytes));
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-}
 
 /// The key of the gap a note is written in.
 pub(super) const EDITOR: u64 = u64::MAX;
@@ -724,4 +698,32 @@ fn note_rows(body: &str, room: f64) -> Vec<String> {
         lines[NOTE_ROWS - 1].push('…');
     }
     lines
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::{Review, kept_at};
+
+    #[test]
+    fn a_file_of_notes_that_cannot_be_read_is_told_apart_from_none() {
+        let folder = std::env::temp_dir().join(format!("ms-notes-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("notes");
+        // None there: no notes, and they may be written.
+        assert_eq!(kept_at(Some(&path)), Ok(Vec::new()));
+        // More than is ever read back, or what this version cannot read:
+        // never taken for none, so nothing writes over it.
+        std::fs::write(&path, vec![b'x'; 5 << 20]).unwrap();
+        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("larger than")));
+        std::fs::write(&path, b"notes of another version").unwrap();
+        assert!(kept_at(Some(&path)).is_err_and(|why| why.contains("not notes")));
+        // Notes as they are kept are read.
+        let mut review = Review::default();
+        review.drafts.push(super::Note { lines: vec![(true, "new".into())], body: "Why?".into(), ..Default::default() });
+        let bytes = review.encode();
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(kept_at(Some(&path)), Ok(bytes));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

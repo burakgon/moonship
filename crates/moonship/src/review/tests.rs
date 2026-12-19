@@ -2,9 +2,9 @@ use super::*;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-pub(super) struct Repo(pub(super) PathBuf);
+pub(crate) struct Repo(pub(crate) PathBuf);
 impl Repo {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
             "ms-review-{}-{}",
@@ -19,7 +19,7 @@ impl Repo {
         repo.git(&["config", "commit.gpgsign", "false"]);
         repo
     }
-    pub(super) fn git(&self, args: &[&str]) -> String {
+    pub(crate) fn git(&self, args: &[&str]) -> String {
         let out = Command::new("/usr/bin/git")
             .current_dir(&self.0)
             .args(args)
@@ -33,7 +33,7 @@ impl Repo {
         );
         String::from_utf8(out.stdout).unwrap()
     }
-    pub(super) fn save(&self, name: &str, text: impl AsRef<[u8]>) {
+    pub(crate) fn save(&self, name: &str, text: impl AsRef<[u8]>) {
         fs::write(self.0.join(name), text).unwrap()
     }
     fn open(&self) -> List {
@@ -246,12 +246,13 @@ fn review_over_a_bridge_resolves_the_terminal_and_quits_after_one_request() {
     let repo = Repo::new();
     repo.save("private review.txt", "one\n");
     let run_on_host = |call: Call| {
+        let mine = call.clone();
         let folder = repo.0.to_str().unwrap().to_owned();
         let (left, mut right) = UnixStream::pair().unwrap();
         let exchange = std::thread::spawn(move || {
             let frame = wire::receive(&mut right, 128).unwrap();
             assert!(!String::from_utf8_lossy(&frame).contains("private review"));
-            assert_eq!(Request::decode(&frame), Some(Request::Review(call)));
+            assert_eq!(Request::decode(&frame), Some(Request::Review(call.clone())));
             let (core, mut host) = UnixStream::pair().unwrap();
             serve(core, right, call);
             assert_eq!(
@@ -281,28 +282,28 @@ fn review_over_a_bridge_resolves_the_terminal_and_quits_after_one_request() {
             );
             wire::send(&mut host, &reply).unwrap();
         });
-        let answer = run(left, true, call);
+        let answer = run(left, true, mine);
         exchange.join().unwrap();
         answer
     };
     let main = Call::list(5, repo.0.to_str().unwrap());
     assert!(run_on_host(Call::list(3, repo.0.to_str().unwrap())).is_err());
-    let Answer::Files(list) = run_on_host(main).unwrap() else {
+    let Answer::Files(list) = run_on_host(main.clone()).unwrap() else {
         panic!()
     };
-    let file = main.select(&list, &list.files[0]);
-    let Answer::Preview(p) = run_on_host(file).unwrap() else {
+    let file = main.clone().select(&list, &list.files[0]);
+    let Answer::Preview(p) = run_on_host(file.clone()).unwrap() else {
         panic!()
     };
     assert!(p.text.contains("+one"));
     assert_eq!(repo.git(&["diff", "--cached"]), "");
-    assert_eq!(run_on_host(file.confirm(p.digest)), Ok(Answer::Updated));
+    assert_eq!(run_on_host(file.clone().confirm(p.digest)), Ok(Answer::Updated));
     assert_eq!(repo.git(&["show", ":private review.txt"]), "one\n");
     repo.git(&["commit", "-qm", "Review the contract"]);
     repo.git(&["branch", "main"]);
     repo.save("private review.txt", "two\n");
     repo.git(&["commit", "-qam", "New feature"]);
-    let Answer::Catalog(menu) = run_on_host(main.catalog()).unwrap() else {
+    let Answer::Catalog(menu) = run_on_host(main.clone().catalog()).unwrap() else {
         panic!()
     };
     assert_eq!(menu.commits.len(), 2);
@@ -313,12 +314,12 @@ fn review_over_a_bridge_resolves_the_terminal_and_quits_after_one_request() {
         (&menu.commits[1], "+one"),
         (&menu.branches[0], "+two"),
     ] {
-        let compare = main.compare(rev.key);
-        let Answer::Files(list) = run_on_host(compare).unwrap() else {
+        let compare = main.clone().compare(rev.key);
+        let Answer::Files(list) = run_on_host(compare.clone()).unwrap() else {
             panic!()
         };
         let request = compare.select(&list, &list.files[0]);
-        let Answer::Preview(p) = run_on_host(request).unwrap() else {
+        let Answer::Preview(p) = run_on_host(request.clone()).unwrap() else {
             panic!()
         };
         assert!(p.text.contains(expected));
@@ -346,21 +347,22 @@ fn a_workspace_is_reviewed_as_one_change_for_each_path_whatever_is_staged() {
     repo.save("picture", [1, 0, 2]);
     let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
     let perform = |call: Call| transport::perform(&repo.0, call);
-    let Ok(Answer::Files(list)) = perform(here) else { panic!() };
+    let Ok(Answer::Files(list)) = perform(here.clone()) else { panic!() };
     let names: Vec<_> = list.files.iter().map(|f| (f.path.as_str(), f.status)).collect();
     assert_eq!(names, [("gone", 'D'), ("new", '?'), ("part", 'M'), ("picture", '?'), ("to", 'R')]);
-    let patch = |name: &str| perform(here.select(&list, list.files.iter().find(|f| f.path == name).unwrap()));
+    let patch = |name: &str| perform(here.clone().select(&list, list.files.iter().find(|f| f.path == name).unwrap()));
     let text = |name: &str| match patch(name) { Ok(Answer::Preview(patch)) => patch.text, other => panic!("{other:?}") };
     assert!(text("part").contains("+staged\n") && text("part").contains("+loose\n"));
     assert!(text("gone").contains("-8\n") && text("new").contains("+new\n"));
     assert!(text("to").contains("rename from moved"));
     assert_eq!(patch("picture"), Err(changed::BINARY));
-    // It never stages, and it is not asked for a catalog.
-    let file = here.select(&list, &list.files[0]).confirm([0; 32]);
+    // It never stages. Since 0.31 it is asked for what it can be
+    // compared with.
+    let file = here.clone().select(&list, &list.files[0]).confirm([0; 32]);
     let sent = |call: Call| crate::wire::Request::decode(&crate::wire::Request::Review(call).encode()[4..]);
     assert_eq!(sent(file), None);
-    assert_eq!(sent(here.catalog()), None);
-    assert_eq!(sent(here), Some(crate::wire::Request::Review(here)));
+    assert_eq!(sent(here.clone().bases()), Some(crate::wire::Request::Review(here.clone().bases())));
+    assert_eq!(sent(here.clone()), Some(crate::wire::Request::Review(here.clone())));
     assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "part\nto\n");
     // A commit of its branch, and the whole of it.
     repo.git(&["branch", "main"]);
@@ -368,7 +370,7 @@ fn a_workspace_is_reviewed_as_one_change_for_each_path_whatever_is_staged() {
     let own = history::own(root, repo.git(&["rev-parse", "HEAD"]).trim(), "main").unwrap().unwrap();
     assert_eq!((own.commits.len(), own.more, own.added, own.removed), (1, false, 2, 6));
     for key in [own.commits[0].key, own.key] {
-        let Ok(Answer::Files(list)) = perform(here.compare(key)) else { panic!() };
+        let Ok(Answer::Files(list)) = perform(here.clone().compare(key)) else { panic!() };
         assert_eq!(list.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["gone", "part", "to"]);
     }
 }
@@ -449,20 +451,20 @@ fn a_turns_own_changes_come_between_its_two_trees_and_the_call_travels_whole() {
     repo.git(&["reset", "-q"]);
     let trees = Trees::of(&before, &after).unwrap();
     for call in [Call::workspace("00112233445566778899aabbccddeeff").unwrap().turn(trees), Call::list(4, "/w").turn(trees)] {
-        let Ok(Answer::Files(list)) = transport::perform(&repo.0, call) else { panic!() };
+        let Ok(Answer::Files(list)) = transport::perform(&repo.0, call.clone()) else { panic!() };
         let names: Vec<_> = list.files.iter().map(|f| (f.path.as_str(), f.status)).collect();
         assert_eq!(names, [("edited", 'M'), ("new", 'A')]);
-        let Ok(Answer::Preview(patch)) = transport::perform(&repo.0, call.select(&list, &list.files[0])) else { panic!() };
+        let Ok(Answer::Preview(patch)) = transport::perform(&repo.0, call.clone().select(&list, &list.files[0])) else { panic!() };
         assert!(patch.text.contains("+b\n"));
         // It goes over the wire as it is; with a confirmation it is refused.
         let sent = |call: Call| crate::wire::Request::decode(&crate::wire::Request::Review(call).encode()[4..]);
-        assert_eq!(sent(call), Some(crate::wire::Request::Review(call)));
-        assert_eq!(sent(call.select(&list, &list.files[0])), Some(crate::wire::Request::Review(call.select(&list, &list.files[0]))));
-        assert_eq!(sent(call.select(&list, &list.files[0]).confirm([0; 32])), None);
+        assert_eq!(sent(call.clone()), Some(crate::wire::Request::Review(call.clone())));
+        assert_eq!(sent(call.clone().select(&list, &list.files[0])), Some(crate::wire::Request::Review(call.clone().select(&list, &list.files[0]))));
+        assert_eq!(sent(call.clone().select(&list, &list.files[0]).confirm([0; 32])), None);
         // Shaped as the window shapes a diff (git's, after the id), it
         // keeps both the shape and the turn.
         let shaped = call.shaped(crate::review::HIDE_SPACE | crate::review::WHOLE).select(&list, &list.files[0]);
-        assert_eq!(sent(shaped), Some(crate::wire::Request::Review(shaped)));
+        assert_eq!(sent(shaped.clone()), Some(crate::wire::Request::Review(shaped.clone())));
         assert!(matches!(transport::perform(&repo.0, shaped), Ok(Answer::Preview(patch)) if patch.text.contains("+b")));
     }
     // A tree that is gone is said to be.

@@ -284,7 +284,7 @@ mod tests {
         assert_eq!(combined, "new 你好 ✏️");
         assert!(!visible("x\u{202e}\n").contains('\u{202e}'));
         // Broken at a space, never in a word that has room on the next row.
-        let words = diff("@@ -1 +1 @@\n+the orbits of moons\n");
+        let words = self::diff("@@ -1 +1 @@\n+the orbits of moons\n");
         let rows = wrap(&words.lines, 12, true);
         let parts: Vec<&str> = rows.iter().filter(|r| r.line == 1).map(|r| &words.lines[1].text[r.from..r.to]).collect();
         assert_eq!(parts, ["the orbits ", "of moons"]);

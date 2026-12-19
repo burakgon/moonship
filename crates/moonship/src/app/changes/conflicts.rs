@@ -54,16 +54,28 @@ pub(super) struct Block {
     pub ours: String,
     pub theirs: String,
     pub resolved: Option<How>,
+    /// At the file's end, whether our side's text, and theirs, ended
+    /// without a newline: Git wrote one in, which goes again.
+    pub open: (bool, bool),
+}
+
+/// The text without its last newline, where `open`.
+fn closed(text: &str, open: bool) -> String {
+    match text.strip_suffix('\n') {
+        Some(text) if open => text.to_owned(),
+        _ => text.to_owned(),
+    }
 }
 
 impl Block {
     fn result(&self) -> String {
         match &self.resolved {
             None => self.original.clone(),
-            Some(How::Ours) => self.ours.clone(),
-            Some(How::Theirs) => self.theirs.clone(),
-            Some(How::Both) => format!("{}{}", self.ours, self.theirs),
-            Some(How::Written(text)) => text.clone(),
+            Some(How::Ours) => closed(&self.ours, self.open.0),
+            Some(How::Theirs) => closed(&self.theirs, self.open.1),
+            Some(How::Both) if self.theirs.is_empty() => closed(&self.ours, self.open.0),
+            Some(How::Both) => format!("{}{}", self.ours, closed(&self.theirs, self.open.1)),
+            Some(How::Written(text)) => closed(text, self.open.0 && self.open.1),
         }
     }
 }
@@ -79,6 +91,19 @@ fn marker(line: &str, mark: char) -> bool {
 /// A file's text cut into what both agree on and its blocks. A block that
 /// does not end, or a line that only looks like a marker, is left as text.
 pub(super) fn parse(text: &str) -> Vec<Segment> {
+    parse_ends(text, (false, false))
+}
+
+/// The same, told whether the two sides ended without a newline.
+pub(super) fn parse_ends(text: &str, open: (bool, bool)) -> Vec<Segment> {
+    let mut segments = blocks(text);
+    if let Some(Segment::Block(last)) = segments.last_mut() {
+        last.open = open;
+    }
+    segments
+}
+
+fn blocks(text: &str) -> Vec<Segment> {
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let mut segments = Vec::new();
     let mut plain = String::new();
@@ -109,7 +134,7 @@ pub(super) fn parse(text: &str) -> Vec<Segment> {
                 if !plain.is_empty() {
                     segments.push(Segment::Plain(std::mem::take(&mut plain)));
                 }
-                segments.push(Segment::Block(Block { original: lines[at..=end].concat(), ours, theirs, resolved: None }));
+                segments.push(Segment::Block(Block { original: lines[at..=end].concat(), ours, theirs, resolved: None, open: (false, false) }));
                 at = end + 1;
                 continue;
             }
@@ -407,7 +432,7 @@ impl Merge {
                 Came::Read(path, text) => {
                     let Some(file) = self.files.iter_mut().find(|file| file.told.path == path) else { continue };
                     file.read = match text {
-                        Ok(text) => Read::Text { segments: parse(&text.text), revision: text.revision },
+                        Ok(text) => Read::Text { segments: parse_ends(&text.text, text.open_ends), revision: text.revision },
                         Err(reason) => Read::Not(words(reason)),
                     };
                 }
@@ -950,6 +975,7 @@ impl Merge {
         (height, caret)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn input(&mut self, view: View, event: &Event, area: Rect, scale: f64, theme: &Theme, connection: &Connection, home: &Home) -> Done {
         if let Some(step) = self.pending() {
             view.request_frame();
@@ -1170,6 +1196,15 @@ impl Draw<'_> {
     }
 }
 
+
+
+impl Merge {
+    /// Steps to hand to the window, in order.
+    pub(super) fn pending(&mut self) -> Option<Step> {
+        (!self.pending.is_empty()).then(|| self.pending.remove(0))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1188,11 +1223,90 @@ mod tests {
             assert_eq!(parse(plain), vec![Segment::Plain(plain.into())], "{plain}");
         }
     }
-}
 
-impl Merge {
-    /// Steps to hand to the window, in order.
-    pub(super) fn pending(&mut self) -> Option<Step> {
-        (!self.pending.is_empty()).then(|| self.pending.remove(0))
+    /// Resolving every block of a real conflict writes exactly what Git
+    /// keeps of the side taken (`:2:` ours, `:3:` theirs): the same lines,
+    /// line endings and last newline, or its absence.
+    #[test]
+    fn a_resolved_file_is_written_as_git_keeps_the_side_taken() {
+        use crate::review::{Answer, Ask, Call, Repo, perform};
+        let here = Call::workspace("00112233445566778899aabbccddeeff").unwrap();
+        let conflicted = |base: &[u8], ours: &[u8], theirs: &[u8]| {
+            let repo = Repo::new();
+            repo.save("f", base);
+            repo.save("other", "kept\n");
+            repo.git(&["add", "."]);
+            repo.git(&["commit", "-qm", "base"]);
+            repo.git(&["branch", "incoming"]);
+            repo.save("f", ours);
+            repo.git(&["commit", "-qam", "ours"]);
+            repo.git(&["checkout", "-q", "incoming"]);
+            repo.save("f", theirs);
+            repo.git(&["commit", "-qam", "theirs"]);
+            repo.git(&["checkout", "-q", "topic"]);
+            let merged = std::process::Command::new("/usr/bin/git").current_dir(&repo.0).args(["merge", "-q", "incoming"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output().unwrap();
+            assert!(!merged.status.success(), "a conflict");
+            repo
+        };
+        let read = |repo: &Repo| {
+            let Ok(Answer::Files(list)) = perform(&repo.0, here.clone()) else { panic!() };
+            let file = list.files.iter().find(|file| file.path == "f").unwrap().clone();
+            (here.clone().select(&list, &file), perform(&repo.0, here.clone().select(&list, &file).asking(Ask::Text)))
+        };
+        for (what, base, ours, theirs) in [
+            ("both sides changed the same lines", &b"a\nb\nc\n"[..], &b"a\nB1\nc\n"[..], &b"a\nB2\nc\n"[..]),
+            ("no newline at its end", b"a\nb", b"a\nB1", b"a\nB2"),
+            ("CRLF lines", b"a\r\nb\r\nc\r\n", b"a\r\nB1\r\nc\r\n", b"a\r\nB2\r\nc\r\n"),
+            ("two blocks", b"1\n2\n3\n4\n5\n6\n7\n8\n9\n", b"1\nX\n3\n4\n5\n6\n7\nY\n9\n", b"1\nx\n3\n4\n5\n6\n7\ny\n9\n"),
+        ] {
+            for (how, stage) in [(How::Ours, ":2:f"), (How::Theirs, ":3:f")] {
+                let repo = conflicted(base, ours, theirs);
+                let (chosen, Ok(Answer::Text(text))) = read(&repo) else { panic!("{what}") };
+                let mut segments = parse_ends(&text.text, text.open_ends);
+                let mut count = 0;
+                for segment in &mut segments {
+                    if let Segment::Block(block) = segment {
+                        block.resolved = Some(how.clone());
+                        count += 1;
+                    }
+                }
+                assert_eq!(count, if what == "two blocks" { 2 } else { 1 }, "{what}");
+                let written = perform(&repo.0, chosen.asking(Ask::Write { revision: text.revision, text: render(&segments).into() }));
+                assert!(matches!(written, Ok(Answer::Text(_))), "{what}: {written:?}");
+                assert_eq!(std::fs::read(repo.0.join("f")).unwrap(), repo.git(&["show", stage]).into_bytes(), "{what} {how:?}");
+            }
+        }
+        // Both: ours, then theirs.
+        let repo = conflicted(b"a\nb\n", b"a\nB1\n", b"a\nB2\n");
+        let (chosen, Ok(Answer::Text(text))) = read(&repo) else { panic!() };
+        let mut segments = parse(&text.text);
+        if let Some(Segment::Block(block)) = segments.iter_mut().find(|segment| matches!(segment, Segment::Block(_))) {
+            block.resolved = Some(How::Both);
+        }
+        // A file changed since it was read is never written over.
+        repo.save("f", "someone else\n");
+        let refused = perform(&repo.0, chosen.clone().asking(Ask::Write { revision: text.revision, text: render(&segments).into() }));
+        assert!(refused.is_err());
+        assert_eq!(std::fs::read_to_string(repo.0.join("f")).unwrap(), "someone else\n");
+        // A binary file is not merged by blocks: it is said so.
+        let repo = conflicted(b"\0one", b"\0two", b"\0three");
+        let (_, said) = read(&repo);
+        assert_eq!(said.map(|_| ()).map_err(crate::review::in_words), Err("This file is not text Moonship can merge by blocks."));
+        // One side deleted it: the other's text has no block to resolve.
+        let repo = Repo::new();
+        repo.save("f", "a\n");
+        repo.git(&["add", "."]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.git(&["branch", "incoming"]);
+        repo.save("f", "a\nmore\n");
+        repo.git(&["commit", "-qam", "ours"]);
+        repo.git(&["checkout", "-q", "incoming"]);
+        repo.git(&["rm", "-q", "f"]);
+        repo.git(&["commit", "-qm", "gone"]);
+        repo.git(&["checkout", "-q", "topic"]);
+        let _ = std::process::Command::new("/usr/bin/git").current_dir(&repo.0).args(["merge", "-q", "incoming"]).env("GIT_CONFIG_GLOBAL", "/dev/null").output();
+        let (_, Ok(Answer::Text(text))) = read(&repo) else { panic!() };
+        assert!(parse(&text.text).iter().all(|segment| matches!(segment, Segment::Plain(_))));
+        assert_eq!(text.text, "a\nmore\n");
     }
 }

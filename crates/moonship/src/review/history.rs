@@ -232,10 +232,7 @@ pub(super) fn bases(root: &str) -> Result<Catalog> {
     let known = commits(root, MAX_COMMITS, "HEAD")?;
     let head = known.first().ok_or(NO_HISTORY)?.head.clone();
     let branches = references(root, &head, &["refs/heads", "refs/remotes"])?;
-    let mut menu = Catalog::default();
-    menu.branches = branches.into_iter().take(MAX_REFS).map(|v| v.label).collect();
-    menu.commits = commit_bases(root, &head, &known).into_iter().map(|v| v.label).collect();
-    Ok(menu)
+    Ok(Catalog { branches: branches.into_iter().take(MAX_REFS).map(|v| v.label).collect(), commits: commit_bases(root, &head, &known).into_iter().map(|v| v.label).collect() })
 }
 
 /// Commits as bases to compare the branch with.
