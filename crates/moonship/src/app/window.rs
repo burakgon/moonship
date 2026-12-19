@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod shortcut_card;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -432,6 +433,7 @@ fn open(
     let (updater, worker) =
         (with_bar && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
     let option = settings.option;
+    let keybinds = settings.clone();
     // Decided once at launch from NSBundle.mainBundle: only a real Moonship.app
     // bundle uses UserNotifications, and control mode records without touching it.
     let in_bundle = with_bar && notify::is_app_bundle(BUNDLE_ID);
@@ -553,7 +555,9 @@ fn open(
     #[cfg(target_os = "linux")]
     window.view().set_desktop_commands(commands.0, commands.1);
     window.set_appearance(fixed)?;
-    window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
+    let keymap = super::shortcuts::of_settings(&keybinds);
+    window.view().set_menus(&keymap.menus(if with_bar { &menus::APP } else { &menus::ONE }))?;
+    super::shortcuts::set(keymap);
     window.view().set_option(option);
     if hidden {
         window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
@@ -1008,15 +1012,8 @@ const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
     modifiers::COMMAND
 };
 
-/// Tab's key, the brackets' and the equals sign's, in their places on a
-/// U.S. keyboard.
+/// Tab's key.
 const TAB: u16 = 0x30;
-const RIGHT_BRACKET: u16 = 0x1e;
-const LEFT_BRACKET: u16 = 0x21;
-const EQUAL: u16 = 0x18;
-
-/// The keys of the digits 1 to 9, in their places on a U.S. keyboard.
-const DIGITS: [u16; 9] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
 
 /// The arrow keys' codes (`kVK_LeftArrow`..`kVK_UpArrow`).
 const LEFT: u16 = 0x7b;
@@ -1804,6 +1801,8 @@ impl Viewer {
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::NewTabCard => self.open_agent_picker(view),
+                        Command::Shortcuts => self.open_shortcuts(view, false),
+                        Command::FindInProject => {}
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2381,7 +2380,11 @@ impl Viewer {
             bar.foot.on = settings.bar;
         }
         let updates = settings.agent_updates != self.settings.agent_updates;
+        let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
         self.settings = settings;
+        if keys {
+            self.install_keys(view);
+        }
         // The bar's count of this computer's updates goes at once where
         // they are turned off, and is asked for where they are turned on.
         if updates {
@@ -4218,40 +4221,12 @@ fn mouse_control(view: View, kind: &str, button: &str, x: &str, y: &str, rest: &
     view.mouse(kind, number(button)?, number(x)?, number(y)?, held, number(clicks)?)
 }
 
-/// The command a key is the shortcut of, by its place on the keyboard: the
-/// menu misses some where a layout types another character there.
+/// The command a key is the shortcut of, where the menus did not take it:
+/// keys a person gave a command that the menus cannot match on their
+/// keyboard, and keys told by their place on it, where a layout types
+/// another character there.
 fn shortcut_of(key: &native::Key) -> Option<Command> {
-    use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
-    const TERMINALS: [Command; 9] = [
-        Command::Terminal1, Command::Terminal2, Command::Terminal3,
-        Command::Terminal4, Command::Terminal5, Command::Terminal6,
-        Command::Terminal7, Command::Terminal8, Command::LastTerminal,
-    ];
-    Some(match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
-        (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
-        (COMMAND, 0x1f) => Command::OpenFolder,
-        (held, 0x05) if held == COMMAND | OPTION => Command::Review,
-        (held, 0x11) if held == COMMAND | OPTION => Command::SwitchForm,
-        (CONTROL, TAB) => Command::NextTerminal,
-        (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
-        (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
-        (held, LEFT_BRACKET) if held == COMMAND | SHIFT => Command::PreviousTerminal,
-        (COMMAND, RIGHT_BRACKET) => Command::NextPane,
-        (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
-        (held, LEFT) if held == COMMAND | OPTION => Command::PaneLeft,
-        (held, RIGHT) if held == COMMAND | OPTION => Command::PaneRight,
-        (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
-        (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
-        (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
-        (held, LEFT_BRACKET) if held == COMMAND | OPTION => Command::NavigateBack,
-        (held, LEFT) if held == CONTROL | COMMAND => Command::DividerLeft,
-        (held, RIGHT) if held == CONTROL | COMMAND => Command::DividerRight,
-        (held, UP) if held == CONTROL | COMMAND => Command::DividerUp,
-        (held, DOWN) if held == CONTROL | COMMAND => Command::DividerDown,
-        (held, EQUAL) if held == CONTROL | COMMAND => Command::BalanceSplit,
-        (held, RIGHT_BRACKET) if held == COMMAND | OPTION => Command::NavigateForward,
-        _ => return None,
-    })
+    super::shortcuts::now().pressed(key)
 }
 
 /// A key as AppKit would hand it to the view: `down`, `repeat`, `up`, or

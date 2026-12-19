@@ -54,7 +54,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
         "Edit",
         &[
             &["Copy", "Paste", "Select All", "Copy Mode"],
-            &["Find…", "Find Next", "Find Previous", "Use Selection for Find"],
+            &["Find…", "Find Next", "Find Previous", "Use Selection for Find", "Find in Project…"],
             &["Clear Scrollback"],
         ],
     ),
@@ -94,7 +94,7 @@ const PAGES: &[(&str, &[&[&str]])] = &[
 
 /// What a GNOME primary menu ends with.
 const FOOT: &[&[&str]] = &[
-    &["Computers…", "Settings…", "Set Up Agents…", "Check for Updates…"],
+    &["Computers…", "Settings…", "Keyboard Shortcuts…", "Set Up Agents…", "Check for Updates…"],
     &["Moonship Help", "What’s New…", "About Moonship"],
     &["Quit Moonship"],
 ];
@@ -278,6 +278,8 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         ("c", COMMAND_SHIFT) => ("x", CS),
         ("g", COMMAND_SHIFT) => ("h", CS),
         ("d", COMMAND_SHIFT) => ("d", CS | OPTION),
+        // Ctrl+Shift+F is Find, so Find in Project takes Alt with it.
+        ("f", COMMAND_SHIFT) => ("f", CS | OPTION),
         // Ghostty zooms a split with Ctrl+Shift+Enter.
         ("p" | "\r", COMMAND_SHIFT) => (key, CS),
         ("b" | "m", COMMAND_SHIFT) if browser => (key, CS),
@@ -348,6 +350,12 @@ fn key_label(key: &str, flags: usize, browser: bool) -> String {
 /// Use the very same keys in the command palette as the GTK menu.
 pub fn shortcut_label(key: &str, flags: usize) -> String {
     key_label(key, flags, super::browser::available())
+}
+
+/// The key and the modifiers Linux gives a command whose macOS menu item
+/// names these: none where it has none, or GTK cannot name the key.
+pub fn linux_keys(key: &str, flags: usize) -> Option<(String, usize)> {
+    linux_accel(key, flags, super::browser::available()).map(|(key, held)| (key.to_owned(), held))
 }
 
 /// What a command is called here, unless the App gave it another title.

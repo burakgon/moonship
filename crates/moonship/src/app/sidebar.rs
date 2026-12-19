@@ -117,28 +117,26 @@ impl Button {
         }
     }
 
-    fn tip(self) -> &'static str {
-        let linux = cfg!(target_os = "linux");
-        match self {
-            Button::Sidebar if linux => "Show the sidebar (Ctrl+Alt+Shift+B)",
-            Button::Sidebar => "Show the sidebar (⌘B)",
-            Button::Add if linux => "New tab: a terminal (Ctrl+Shift+T), an agent or a browser",
-            Button::Add => "New tab: a terminal (⌘T), an agent or a browser",
+    fn tip(self) -> Cow<'static, str> {
+        use super::{menus::Command, shortcuts::hint};
+        Cow::Borrowed(match self {
+            Button::Sidebar => return hint("Show the sidebar", Command::ToggleSidebar).into(),
+            Button::Add => {
+                let keys = super::shortcuts::label(Command::NewTerminal);
+                let terminal = if keys.is_empty() { "a terminal".to_owned() } else { format!("a terminal ({keys})") };
+                return format!("New tab: {terminal}, an agent or a browser").into();
+            }
             Button::More => "Show the other tabs",
-            Button::Split if linux => "Split to the right (Ctrl+Shift+D) · Right-click to split down",
-            Button::Split => "Split to the right (⌘D) · Right-click to split down",
+            Button::Split => return format!("{} · Right-click to split down", hint("Split to the right", Command::NewPaneRight)).into(),
             Button::Panel => "Show or hide changes and files",
-            Button::Section(panel) => panel.tip(),
-            Button::Close(_) if linux => "Close (Ctrl+Shift+W)",
-            Button::Close(_) => "Close (⌘W)",
+            Button::Section(panel) => return panel.tip(),
+            Button::Close(_) => return hint("Close", Command::CloseTerminal).into(),
             Button::PageMenu(_) => "Point at an element, mark up, record, sizes and tools",
-            Button::Form(true) if linux => "Show the conversation as a chat (Ctrl+Alt+Shift+T)",
-            Button::Form(true) => "Show the conversation as a chat (⌥⌘T)",
-            Button::Form(false) if linux => "Show the agent in its terminal (Ctrl+Alt+Shift+T)",
-            Button::Form(false) => "Show the agent in its terminal (⌥⌘T)",
+            Button::Form(true) => return hint("Show the conversation as a chat", Command::SwitchForm).into(),
+            Button::Form(false) => return hint("Show the agent in its terminal", Command::SwitchForm).into(),
             Button::NewWorkspace => "Start a task in a folder of its own",
             Button::OpenFolder => "Open a project folder",
-        }
+        })
     }
 }
 
@@ -864,7 +862,7 @@ impl Bar {
             return None;
         }
         if let Some(button) = self.button_at(x, y) {
-            return Some(Cow::Borrowed(button.tip()));
+            return Some(button.tip());
         }
         if self.browsers.slots.iter().any(|slot| slot.grabbed(x, y, self.scale)) {
             return Some(Cow::Borrowed("Drag to resize · Double-click to balance"));

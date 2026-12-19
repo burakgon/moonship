@@ -15,7 +15,10 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
+pub const NAMES: [&str; 14] = [
+    "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "keybind",
+    "ghostty-keys",
+];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,6 +71,12 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// The keys a person gave commands, a line each, in the order of the
+    /// file, each one understood: `super+shift+k=new_tab`, as Ghostty's.
+    pub keybinds: Vec<String>,
+    /// Whether the keys Ghostty's own file gives the commands the two share
+    /// are taken, under the person's own lines.
+    pub ghostty_keys: bool,
 }
 
 impl Default for Settings {
@@ -85,6 +94,8 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            keybinds: Vec::new(),
+            ghostty_keys: false,
         }
     }
 }
@@ -211,6 +222,18 @@ impl Settings {
                     _ => return Err(format!("agent-updates is check or off, not {value:?}")),
                 };
             }
+            // Each line gives keys; one not understood is skipped.
+            "keybind" => {
+                crate::app::shortcuts::parse(value)?;
+                self.keybinds.push(value.into());
+            }
+            "ghostty-keys" => {
+                self.ghostty_keys = match value {
+                    "on" | "true" => true,
+                    "off" | "false" => false,
+                    _ => return Err(format!("ghostty-keys is on or off, not {value:?}")),
+                };
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -238,6 +261,7 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             _ => {}
         }
     }
@@ -266,7 +290,15 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
-        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
+        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        // Keys are told only where they are not Moonship's own.
+        if self.ghostty_keys {
+            writeln!(f, "ghostty-keys = on")?;
+        }
+        for keybind in &self.keybinds {
+            writeln!(f, "keybind = {keybind}")?;
+        }
+        Ok(())
     }
 }
 
@@ -586,6 +618,31 @@ pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unw
         }
         None => lines.push(line.to_owned()),
     }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    write_whole(path, &text)?;
+    Ok(text)
+}
+
+/// Takes out of the settings file the lines of setting `name` whose value
+/// `gone` says, and adds a line for each of `added` at its end, every other
+/// line as it was: for settings a file has many lines of, as `keybind`.
+/// Makes the file if need be. Returns the new text.
+pub fn rewrite_lines(path: &Path, name: &str, gone: impl Fn(&str) -> bool, added: &[String]) -> Result<String, Unwritten> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
+        Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
+    };
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|line| {
+            let setting = line.split_once('#').map_or(*line, |(line, _)| line);
+            !setting.split_once('=').is_some_and(|(n, value)| n.trim() == name && gone(value.trim()))
+        })
+        .map(str::to_owned)
+        .collect();
+    lines.extend(added.iter().map(|value| format!("{name} = {value}")));
     let mut text = lines.join("\n");
     text.push('\n');
     write_whole(path, &text)?;

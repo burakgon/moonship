@@ -576,6 +576,7 @@ impl Window {
                     pasteboard: RefCell::new(None),
                     pasteboard_stand_in: RefCell::new(None),
                     option: Cell::new(OptionKey::default()),
+                    every_key: Cell::new(false),
                     layout: RefCell::new(None),
                     pretended: RefCell::new(None),
                     menu: RefCell::new(None),
@@ -1263,6 +1264,12 @@ impl View {
         state_of(self.0).option.get()
     }
 
+    /// Has the view take every key pressed before the menus do, or no
+    /// longer: so that a key a command has can be recorded for another.
+    pub fn take_every_key(self, all: bool) {
+        state_of(self.0).every_key.set(all);
+    }
+
     /// Makes the view take this input source for the one selected, as
     /// Option is Alt or not by it: for tests, which cannot change the
     /// user's.
@@ -1736,6 +1743,9 @@ struct State {
     /// in a session without a desktop login, as over SSH.
     pasteboard_stand_in: RefCell<Option<String>>,
     option: Cell<OptionKey>,
+    /// Every key is the view's, and none the menus': while a shortcut is
+    /// being recorded.
+    every_key: Cell<bool>,
     /// The input source tests pretend is selected.
     layout: RefCell<Option<String>>,
     /// What the key a test hands the view types with no modifiers and with
@@ -2414,7 +2424,8 @@ extern "C" fn key_equivalent(this: Id, sel: Sel, event: Id) -> bool {
         && held & command == 0
         && (key.code == RETURN_KEY || held == control && key.base == "/" || held == control | shift && key.shifted == "/" && key.base != "/")
         || held == command && matches!(key.code, LEFT_KEY | RIGHT_KEY | DELETE_KEY | FORWARD_DELETE_KEY)
-        || for_text(&key);
+        || for_text(&key)
+        || state_of(this).every_key.get();
     if taken {
         key_down(this, sel, event);
     }

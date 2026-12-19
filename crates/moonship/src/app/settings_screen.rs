@@ -60,6 +60,8 @@ pub enum Part {
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
+    /// The Shortcuts page, where each command's keys are changed.
+    Shortcuts,
 }
 
 /// What the window is to do after an event.
@@ -76,6 +78,8 @@ pub enum Outcome {
     Profiles,
     /// The settings file, in the editor the system has for it.
     File,
+    /// The Shortcuts page, in place of the rows.
+    Shortcuts,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -117,12 +121,13 @@ enum Row {
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
+    Shortcuts,
 }
 
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
+    ("Moonship", &[Row::Shortcuts, Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
     ("Agents", &[Row::Profiles, Row::Skill]),
 ];
 
@@ -145,6 +150,7 @@ impl Row {
             Row::OpenAs => "Agents open as",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
+            Row::Shortcuts => "Keyboard shortcuts",
         }
     }
 
@@ -168,6 +174,7 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty’s.".into(),
         })
     }
 
@@ -185,6 +192,7 @@ impl Row {
             "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
+            "keybind" | "ghostty-keys" => Row::Shortcuts,
             _ => return None,
         })
     }
@@ -206,6 +214,7 @@ impl Row {
             Part::OpenAs => Row::OpenAs,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
+            Part::Shortcuts => Row::Shortcuts,
             Part::Close | Part::File => return None,
         })
     }
@@ -332,6 +341,8 @@ const CONTROL: f64 = 28.;
 const FIELD: f64 = 250.;
 
 pub struct SettingsScreen {
+    /// The Shortcuts page, while it shows in place of the rows.
+    pub keys: Option<super::shortcuts_page::ShortcutsPage>,
     /// The monospaced fonts installed, listed when first wanted.
     fonts: Option<Vec<String>>,
     focus: Option<Part>,
@@ -403,7 +414,7 @@ impl Form {
 
 impl SettingsScreen {
     pub fn new() -> Self {
-        Self { fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
+        Self { keys: None, fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
     }
 
     /// Reads how far Moonship is set up in the agents, beside the window:
@@ -464,6 +475,9 @@ impl SettingsScreen {
             return;
         }
         self.read = problems.to_vec();
+        if let Some(page) = &mut self.keys {
+            page.read();
+        }
         let text = settings::path().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         self.problems = problems
@@ -477,7 +491,7 @@ impl SettingsScreen {
 
     /// Whether a field has the keyboard.
     pub fn typing(&self) -> bool {
-        self.typing.is_some()
+        self.keys.as_ref().map_or(self.typing.is_some(), super::shortcuts_page::ShortcutsPage::typing)
     }
 
     /// What Copy copies.
@@ -568,6 +582,7 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
+            Part::Shortcuts => "Open Shortcuts".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -650,6 +665,7 @@ impl SettingsScreen {
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
+                    Row::Shortcuts => controls.push((Part::Shortcuts, at(right, wide(Style::Tab, "Open Shortcuts") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
@@ -748,6 +764,7 @@ impl SettingsScreen {
             Part::Command,
             Part::Folder,
             Part::Option,
+            Part::Shortcuts,
             Part::Sounds,
             Part::Awake,
             Part::Updates,
@@ -846,6 +863,7 @@ impl SettingsScreen {
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
+            Part::Shortcuts => Outcome::Shortcuts.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1169,7 +1187,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles => {
+            Part::Agents | Part::Profiles | Part::Shortcuts => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1210,6 +1228,7 @@ impl SettingsScreen {
                 Part::OpenAs => "agents-open-as",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
+                Part::Shortcuts => "shortcuts",
                 Part::File => "open-file",
                 Part::Close => "close",
             };

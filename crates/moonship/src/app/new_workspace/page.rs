@@ -31,16 +31,15 @@ const RECENT: f64 = 36.;
 const RECENT_MOST: usize = 3;
 /// What parts the key of a Terminal from the row over it.
 const SHELL_GAP: f64 = 6.;
-/// What the heading's link says.
-const ALL: &str = "All conversations ⌘Y";
+/// What the heading's link says, with the keys of Resume a Conversation.
+fn all() -> String {
+    crate::app::shortcuts::hint("All conversations", crate::app::menus::Command::ResumeConversation).replace(['(', ')'], "")
+}
 /// What the page says under its row where the computer has no project yet:
 /// the key that opens a Terminal, as the menus give it on this computer.
 fn shell_says() -> String {
-    let key = crate::app::menus::APP.iter().flat_map(|menu| menu.items.iter()).find_map(|item| match *item {
-        desktop::window::MenuItem::Command(_, tag, key, held) if tag == crate::app::menus::Command::NewTerminal as isize && !key.is_empty() => Some(crate::app::finder::shortcut(key, held)),
-        _ => None,
-    });
-    key.map_or_else(|| "New Tab opens a Terminal in your home folder".into(), |key| format!("{key} opens a Terminal in your home folder"))
+    let key = crate::app::shortcuts::label(crate::app::menus::Command::NewTerminal);
+    if key.is_empty() { "New Tab opens a Terminal in your home folder".into() } else { format!("{key} opens a Terminal in your home folder") }
 }
 /// The corners of the card the Main area shows, as the Sidebar draws it.
 const CORNER: f64 = 12.;
@@ -296,7 +295,7 @@ impl NewWorkspace {
         });
         let recent = (shown > 0).then(|| {
             let heading = Rect { x: column.x + px(8.), y: row_y + px(row + below + RECENT_GAP), width: column.width - px(16.), height: px(HEAD) };
-            let all = px(Style::Message.wide(ALL) + 4.);
+            let all = px(Style::Message.wide(&all()) + 4.);
             let all = Rect { x: heading.x + heading.width - all, width: all, ..heading };
             let rows = (0..shown)
                 .map(|n| {
@@ -531,7 +530,7 @@ impl NewWorkspace {
             let heading = format!("Recent in {}", self.label(Part::Project)).to_uppercase();
             p.text(Rect { width: recent.all.x - recent.heading.x, ..recent.heading }, &heading, Style::Caption, Align::Start, c.tertiary);
             let ink = if self.hover == Some(Part::All) { c.label } else { c.secondary };
-            p.text(recent.all, ALL, Style::Message, Align::End, ink);
+            p.text(recent.all, &all(), Style::Message, Align::End, ink);
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let over = (0..recent.rows.len()).find(|&n| self.hover == Some(Part::Resume(n)));
             for (n, ((row, resume), conversation)) in recent.rows.iter().zip(self.recent(bar)).enumerate() {
@@ -648,7 +647,7 @@ impl NewWorkspace {
         }
         if let Some(recent) = &form.recent {
             let _ = writeln!(out, "new-recent-heading page {} Recent in {}", recent.heading, self.label(Part::Project));
-            let _ = writeln!(out, "new-recent-all page {} {ALL}", recent.all);
+            let _ = writeln!(out, "new-recent-all page {} {}", recent.all, all());
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let over = (0..recent.rows.len()).find(|&n| self.hover == Some(Part::Resume(n)));
             for (n, ((row, resume), conversation)) in recent.rows.iter().zip(self.recent(bar)).enumerate() {

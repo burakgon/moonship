@@ -701,9 +701,15 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
 /// What the menus can do, with their keys. A computer elsewhere has no
 /// browser here.
 fn commands(remote: bool) -> Vec<Entry> {
+    let mut seen = Vec::new();
     let mut all: Vec<_> = menus::APP.into_iter().flat_map(|menu| menu.items.iter().map(move |item| (menu.title, item))).filter_map(|(menu, item)| {
-        let &desktop::window::MenuItem::Command(mut title, tag, key, held) = item else { return None };
+        let &desktop::window::MenuItem::Command(mut title, tag, ..) = item else { return None };
         let command = Command::numbered(tag)?;
+        // A command in two menus is one.
+        if seen.contains(&command) {
+            return None;
+        }
+        seen.push(command);
         match command {
             Command::Commands | Command::GoToTerminal | Command::Quit | Command::ClearScrollback | Command::SecureKeyboardEntry => return None,
             command if command.browser() && (remote || !desktop::browser::available()) => return None,
@@ -716,7 +722,7 @@ fn commands(remote: bool) -> Vec<Entry> {
             face: Face::Icon(Icon::Right),
             name: title.trim_end_matches('…').to_owned(),
             aside: menu.to_owned(),
-            end: shortcut(key, held),
+            end: super::shortcuts::label(command),
             state: Default::default(),
             inferred: false,
             words,
@@ -763,6 +769,8 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::Shortcuts => "keys keyboard keybindings keybind hotkeys bind remap ghostty kısayol tuş",
+        Command::FindInProject => "search text files grep ripgrep find in files code project ara dosyalarda bul",
         _ => "",
     }
 }
