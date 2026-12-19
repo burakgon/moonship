@@ -197,6 +197,12 @@ impl Bar {
     }
 
     /// Lets go of the rows chosen: whether any were.
+    /// Whether a press lands on a place of the list, where a plain one
+    /// goes to that place alone.
+    pub fn on_place(&self, x: f64, y: f64) -> bool {
+        self.place_at(x, y).is_some()
+    }
+
     pub fn let_go(&mut self) -> bool {
         self.list.anchor = None;
         let any = !std::mem::take(&mut self.list.picked).is_empty();
@@ -224,9 +230,11 @@ impl Bar {
                 }
             }
             None => {
-                // The row in front is chosen with it, as a list's first.
+                // The row in front is chosen with it, as a list's first;
+                // not an archived one, which the list does not show.
                 if self.list.picked.is_empty()
                     && let Some(front) = self.row_in_front().filter(|front| *front != row)
+                    && self.mark_of(&front.0, &front.1).is_none_or(|mark| mark.put != Put::Archived)
                 {
                     self.list.picked.push(front);
                 }

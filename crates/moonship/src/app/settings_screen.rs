@@ -314,7 +314,7 @@ fn wrapped(text: &str, room: f64) -> Vec<String> {
 }
 
 /// Why a setting was not kept, from a capital.
-fn capitalized(why: &str) -> String {
+pub(super) fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
 }
 

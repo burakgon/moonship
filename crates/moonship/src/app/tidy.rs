@@ -317,7 +317,7 @@ impl Floating {
         let px = |n: f64| (n * scale).round() as i32;
         let w = size.0 as i32;
         let width = px(if self.anchor.is_some() { WIDE } else { 540. }).min(w - px(24.)).max(0);
-        let full = px(ROW) * lines.len().max(2) as i32;
+        let full = px(ROW) * lines.len().max(if lines.is_empty() { 2 } else { 1 }) as i32;
         let card = match self.anchor {
             // Over the button it opened from.
             Some(anchor) => {
@@ -664,10 +664,12 @@ impl Until {
         let many = self.rows.len();
         let title = if many == 1 { "Snooze until".to_owned() } else { format!("Snooze {many} rows until") };
         p.text(laid.title, &title, Style::Title, Align::Start, c.label);
-        p.text(laid.line, "A time, or a day and a time: 16:30, tomorrow 9:00, fri 14:00, 24 dec, 3d", Style::Message, Align::Start, c.tertiary);
+        p.text(laid.line, "A time, or a day and a time: 16:30, fri 14:00, 24 dec, 3d.", Style::Message, Align::Start, c.tertiary);
         let ring = p.px(1.).max(1);
         let f = laid.field;
         p.fill(Rect { x: f.x - ring, y: f.y - ring, width: f.width + 2 * ring, height: f.height + 2 * ring }, 8.5, tint(theme.accent(), 0xb0));
+        // The ring shows round the field, not through it.
+        p.fill(f, 8., tint(c.card, 0xff));
         p.fill(f, 8., c.tile);
         let text = Rect { x: f.x + p.px(10.), width: f.width - p.px(20.), ..f };
         let caret = self.field.paint_in(Style::Entry, &mut p, theme, text, true, "tomorrow 9:00");
@@ -782,7 +784,8 @@ pub fn until(typed: &str, now: u64, offset: i64) -> Result<u64, &'static str> {
         [time] if let Some(at) = clock(time) => (if today * 86_400 + at > local { today } else { today + 1 }, Some(at)),
         [day, rest @ ..] => {
             let (day, rest) = match day_of(day, rest.first().copied(), today) {
-                Some((day, used)) => (day, rest.get(used..).unwrap_or_default()),
+                // `used` counts the day's own word: `rest` is after it.
+                Some((day, used)) => (day, rest.get(used.saturating_sub(1)..).unwrap_or_default()),
                 None => return Err(HOW),
             };
             match rest {

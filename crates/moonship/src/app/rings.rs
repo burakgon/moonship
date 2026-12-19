@@ -45,7 +45,8 @@ const KINDS: [(Kind, &str); 5] = [
     (Kind::Checks, "Checks of a pull request"),
     (Kind::Tasks, "A scheduled task ran"),
 ];
-const WAYS: [(Ways, &str); 3] = [(Ways::SOUND, "Sound"), (Ways::SYSTEM, "Banner"), (Ways::DOCK, "Dock")];
+/// Linux has no Dock: the number stands in the window's title there.
+const WAYS: [(Ways, &str); 3] = [(Ways::SOUND, "Sound"), (Ways::SYSTEM, "Banner"), (Ways::DOCK, if cfg!(target_os = "linux") { "Count" } else { "Dock" })];
 const AFTER: [Option<u16>; 5] = [None, Some(3), Some(7), Some(14), Some(30)];
 
 /// Sizes, in points.
@@ -101,7 +102,7 @@ impl Page {
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Laid {
         let px = |n: f64| (n * scale).round() as i32;
         let width = px(WIDE).min(size.0 as i32 - px(24.)).max(0);
-        let full_h = px(HEAD + 30. + KIND * 5. + 24. + SETTING * 3. + 30. + SETTING * 2. + 16.);
+        let full_h = px(HEAD + 30. + KIND * 5. + 24. + SETTING * 3. + 30. + SETTING * 2. + 36. + 16.);
         let height = full_h.min(size.1 as i32 - px(100.)).max(px(HEAD + 60.));
         let card = Rect { x: (size.0 as i32 - width) / 2, y: px(60.), width, height };
         let done_w = (Style::Entry.wide("Done") * scale).ceil() as i32 + px(28.);
@@ -121,7 +122,7 @@ impl Page {
         let control = |y: i32, w: f64| Rect { x: right - px(w), y: y + (px(SETTING) - px(30.)) / 2, width: px(w), height: px(30.) };
         let sound_caption = caption(y);
         let play = control(y, 64.);
-        let sound = Rect { x: play.x - px(8.) - px(230.), width: px(230.), ..play };
+        let sound = Rect { x: play.x - px(8.) - px(210.), width: px(210.), ..play };
         y += px(SETTING);
         let volume_caption = caption(y);
         let louder = control(y, 30.);
@@ -129,23 +130,22 @@ impl Page {
         let quieter = Rect { x: volume.x - px(32.), width: px(30.), ..louder };
         y += px(SETTING);
         let quiet_caption = caption(y);
-        let quiet = control(y, 150.);
+        let quiet = control(y, 130.);
         y += px(SETTING) + px(30.);
         let merged_caption = caption(y);
         let merged = { let r = control(y, 34.); Rect { y: r.y + px(5.), height: px(20.), ..r } };
         y += px(SETTING);
         let after_caption = caption(y);
+        // The days stand under their caption, from its start.
         let mut after = Vec::new();
-        let mut x = right;
-        for days in AFTER.iter().rev() {
-            let words = Page::after_words(*days);
+        let mut x = inner;
+        for days in AFTER {
+            let words = Page::after_words(days);
             let w = (Style::Entry.wide(&words) * scale).ceil() as i32 + px(18.);
-            x -= w;
-            after.push((*days, Rect { x, y: y + (px(SETTING) - px(28.)) / 2, width: w, height: px(28.) }));
-            x -= px(4.);
+            after.push((days, Rect { x, y: y + px(SETTING) - px(4.), width: w, height: px(28.) }));
+            x += w + px(4.);
         }
-        after.reverse();
-        y += px(SETTING);
+        y += px(SETTING) + px(36.);
         let full = y + px(16.) - (view.y - (self.top * scale).round() as i32);
         Laid { card, view, done, columns, kinds, sound, play, quieter, louder, volume, quiet, merged, after, captions: [sound_caption, volume_caption, quiet_caption, merged_caption, after_caption], full }
     }
@@ -192,6 +192,10 @@ impl Page {
         // What the file would refuse is said under the field, and kept
         // there to be put right.
         if let Err(why) = rings.clone().set(name, &value) {
+            let why = match spot {
+                Spot::Quiet => "Type from and to, such as 22:00-08:00, or leave it empty.".to_owned(),
+                _ => format!("{}.", super::settings_screen::capitalized(&why)),
+            };
             self.said = Some((spot, Err(why)));
             self.typing = Some(spot);
             return Outcome::Stay;
@@ -364,7 +368,8 @@ impl Page {
             _ => (plain.to_owned(), false),
         };
         let [sound_c, volume_c, quiet_c, merged_c, after_c] = laid.captions;
-        let line = if cfg!(target_os = "linux") { "A 16-bit WAVE file of your own; empty for Moonship's tones." } else { "A sound file of your own; empty for Moonship's tones." };
+        p.fill(Rect { x: laid.card.x + p.px(24.), y: sound_c.y - p.px(12.), width: laid.card.width - p.px(48.), height: hair }, 0., c.rule);
+        let line = if cfg!(target_os = "linux") { "The path of a 16-bit WAVE file of your own." } else { "The path of a sound file of your own." };
         let (words, error) = said(Spot::Sound, line);
         caption(&mut p, sound_c, "Sound", &words, laid.sound.x, error);
         let mut caret = self.field_marks(&mut p, laid.sound, &self.sound, Spot::Sound, "Moonship's tones", theme);
@@ -376,7 +381,7 @@ impl Page {
             p.text(r, words, Style::Tab, Align::Center, c.label);
         }
         p.text(laid.volume, &format!("{}%", rings.volume), Style::Figure, Align::Center, c.label);
-        let (words, error) = said(Spot::Quiet, "Nothing sounds or comes up between these times; the Dock still counts.");
+        let (words, error) = said(Spot::Quiet, if cfg!(target_os = "linux") { "From and to: nothing sounds or comes up; it is still counted." } else { "From and to: nothing sounds or comes up; the Dock still counts." });
         caption(&mut p, quiet_c, "Quiet hours", &words, laid.quiet.x, error);
         if let Some(at) = self.field_marks(&mut p, laid.quiet, &self.quiet, Spot::Quiet, "22:00-08:00", theme) {
             caret = Some(at);
@@ -391,7 +396,7 @@ impl Page {
         let side = r.height - p.px(4.);
         let x = if on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
         p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
-        caption(&mut p, after_c, "When it finished and was untouched for", "A workspace an agent finished in, or an agent's tab, that you did not open since.", laid.after.first().map_or(after_c.x + after_c.width, |(_, r)| r.x), false);
+        caption(&mut p, after_c, "When an agent finished there and it was left untouched for", "Counted from the last time you opened it.", after_c.x + after_c.width, false);
         for (days, r) in &laid.after {
             let chosen = rings.done_after == *days;
             p.fill(*r, 7., if chosen { tint(theme.accent(), 0x30) } else if lit(Spot::After(*days)) { c.hover } else { tint(c.secondary, 0x18) });
@@ -408,6 +413,7 @@ impl Page {
         if typing {
             p.fill(Rect { x: r.x - ring, y: r.y - ring, width: r.width + 2 * ring, height: r.height + 2 * ring }, 8.5, tint(theme.accent(), 0xb0));
         }
+        p.fill(r, 8., tint(c.card, 0xff));
         p.fill(r, 8., c.tile);
         let text = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r };
         field.paint_in(Style::Entry, p, theme, text, typing, placeholder)

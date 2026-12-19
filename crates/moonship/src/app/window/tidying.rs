@@ -527,7 +527,7 @@ impl Viewer {
                     return true;
                 }
                 // A plain press goes to one row: those chosen are let go.
-                if !command && !shift && bar.let_go() {
+                if !command && !shift && bar.on_place(mouse.x, mouse.y) && bar.let_go() {
                     view.request_frame();
                 }
                 false
