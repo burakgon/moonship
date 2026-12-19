@@ -15,7 +15,7 @@ use super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::visible,
-    theme::{Rgb, Theme},
+    theme::{Rgb, Theme, scale},
 };
 use crate::chat::js::J;
 use crate::projects::host::{Log as Read, Method, Page};
@@ -30,7 +30,6 @@ use std::time::{Duration, Instant, SystemTime};
 const WIDE: f64 = 980.;
 const HIGH: f64 = 760.;
 const MARGIN: f64 = 24.;
-const RADIUS: f64 = 14.;
 const PAD: f64 = 24.;
 const HEAD: f64 = 86.;
 const STRIP: f64 = 64.;
@@ -1385,11 +1384,13 @@ impl PullPage {
         let sheet = Rect { x, y, width, height };
         let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held };
         let c = theme.chrome;
-        d.marks.push(super::card::filled(Rect { x: 0, y: 0, width: w, height: h }, 0., 1., scrim(theme)));
-        frame(sheet, scale, theme, &mut d.marks);
+        // A page as Settings is.
+        super::look::page(&mut Paint { marks: &mut d.marks, scale }, size, sheet, theme);
         let _ = writeln!(d.words, "pr page {sheet} #{} {}", self.number, self.page.as_ref().map_or("unread", |page| page.state));
         let (left, right) = (sheet.x + px(PAD), sheet.x + sheet.width - px(PAD));
-        let head = Rect { height: px(HEAD), ..sheet };
+        // The comments the agent is not told of by itself, with Hand to
+        // the Agent, have a line of the head's own.
+        let head = Rect { height: px(HEAD) + if self.untold_words().is_some() { px(42.) } else { 0 }, ..sheet };
         let strip = Rect { y: head.y + head.height, height: px(STRIP), ..sheet };
         let tabs = Rect { y: strip.y + strip.height, height: px(TABS), ..sheet };
         let body_top = tabs.y + tabs.height;
@@ -1423,16 +1424,23 @@ impl PullPage {
                     (None, Some(at)) if at.elapsed() >= PATIENCE => format!("Reading #{} on GitHub…", self.number),
                     _ => String::new(),
                 };
-                let r = Rect { x: left, y: strip.y + px(18.), width: right - left, height: px(20.) };
-                let ink = if self.unread.is_some() { theme.status_label("error") } else { c.secondary };
-                d.text(r, &says, Style::Quiet, Align::Start, ink);
+                // The window's one empty state, red only where GitHub could
+                // not be read: no pull request yet is none.
+                let none = matches!(says.as_str(), "This branch has no pull request on GitHub yet. Changes opens one." | "This branch has no pull request any more.") || says == UPDATE || says == crate::review::ship::NO_ORIGIN;
+                let failed = self.unread.is_some() && !none;
+                let pane = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: (sheet.y + sheet.height - head.y - head.height).max(0) };
+                let at = super::look::empty_at(pane, &says, None, scale);
+                if !says.is_empty() {
+                    super::look::empty(&mut Paint { marks: &mut d.marks, scale }, pane, if failed { Icon::Problem } else { Icon::PullRequest }, &says, failed, None, theme);
+                }
+                let r = at.lines.first().map_or(pane, |(first, _)| Rect { height: at.lines.last().map_or(first.height, |(last, _)| last.y + last.height - first.y), ..*first });
                 let _ = writeln!(d.words, "pr unread {r} {says}");
             }
         }
         let hair = px(1.).max(1);
         for at in [head.y + head.height, strip.y + strip.height, tabs.y + tabs.height] {
             if self.page.is_some() || at == head.y + head.height {
-                d.fill(Rect { x: sheet.x, y: at - hair, width: sheet.width, height: hair }, 0., c.rule);
+                d.fill(Rect { x: sheet.x, y: at - hair, width: sheet.width, height: hair }, 0., theme.edge());
             }
         }
         // The body's scroll bar.
@@ -1451,18 +1459,18 @@ impl PullPage {
         let mut end = right + d.px(6.);
         // esc, Refresh, GitHub: from the end back.
         if head.width >= d.px(420.) {
-            let w = d.wide(Style::Age, "esc") + d.px(10.);
-            let r = Rect { x: end - w, y: row.y + (row.height - d.px(18.)) / 2, width: w, height: d.px(18.) };
-            d.fill(r, 5., c.rule);
-            d.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 4., tint(c.card, 0xff));
-            d.text(r, "esc", Style::Age, Align::Center, c.tertiary);
+            // Esc in a cap, as Settings has it.
+            let w = super::look::close_wide(d.scale);
+            let r = Rect { x: end - w, y: row.y + (row.height - d.px(24.)) / 2, width: w, height: d.px(24.) };
+            let lit = d.lit(Spot::Close);
+            super::look::close(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, lit, d.theme);
             d.hit(Spot::Close, r);
             let _ = writeln!(d.words, "pr close {r}");
             end = r.x - d.px(10.);
         }
         let refresh = Rect { x: end - d.px(30.), y: row.y, width: d.px(30.), height: row.height };
         if d.lit(Spot::Refresh) {
-            d.fill(refresh, 8., c.hover);
+            d.fill(refresh, scale::CONTROL, d.theme.over());
         }
         let turning = self.reading.is_some_and(|at| at.elapsed() >= PATIENCE);
         d.icon(refresh, if turning { Icon::Spinner(step) } else { Icon::Refresh }, 14., if d.lit(Spot::Refresh) { c.label } else { c.secondary });
@@ -1471,7 +1479,7 @@ impl PullPage {
         end = refresh.x - d.px(4.);
         let more = Rect { x: end - d.px(30.), y: row.y, width: d.px(30.), height: row.height };
         if d.lit(Spot::More) {
-            d.fill(more, 8., c.hover);
+            d.fill(more, scale::CONTROL, d.theme.over());
         }
         d.icon(more, Icon::More, 14., if d.lit(Spot::More) { c.label } else { c.secondary });
         d.hit(Spot::More, more);
@@ -1484,7 +1492,7 @@ impl PullPage {
             let site = Rect { x: end - w, y: row.y, width: w, height: row.height };
             let lit = d.lit(Spot::Site);
             if lit {
-                d.fill(site, 8., c.hover);
+                d.fill(site, scale::CONTROL, d.theme.over());
             }
             let ink = if lit { c.label } else { c.secondary };
             d.icon(Rect { x: site.x + d.px(8.), width: d.px(14.), ..site }, Icon::Browser, 14., ink);
@@ -1524,19 +1532,18 @@ impl PullPage {
         let mut eye_x = right;
         if matches!(page.state, "open" | "draft") {
             let words = "Tell the agent";
-            let w = d.px(22.) + d.wide(Style::Entry, words) + d.px(10.) + d.px(28.) + d.px(8.);
+            let w = d.px(22.) + d.wide(Style::Entry, words) + d.px(10.) + d.px(scale::SWITCH.0) + d.px(8.);
             let eye = Rect { x: right - w + d.px(6.), y: line.y - d.px(4.), width: w, height: d.px(30.) };
             if d.lit(Spot::Watch) {
-                d.fill(eye, 8., c.hover);
+                d.fill(eye, scale::CONTROL, d.theme.over());
             }
             let on = self.watch;
             d.icon(Rect { x: eye.x + d.px(8.), width: d.px(14.), ..eye }, Icon::Eye, 14., if on { d.theme.accent() } else { c.secondary });
             d.text(Rect { x: eye.x + d.px(28.), width: d.wide(Style::Entry, words) + d.px(2.), ..eye }, words, Style::Entry, Align::Start, if on { c.label } else { c.secondary });
-            let track = Rect { x: eye.x + eye.width - d.px(8. + 28.), y: eye.y + (eye.height - d.px(16.)) / 2, width: d.px(28.), height: d.px(16.) };
-            d.fill(track, 8., if on { tint(d.theme.accent(), 0xff) } else { tint(c.label, 0x2e) });
-            let knob = d.px(12.);
-            let kx = if on { track.x + track.width - knob - d.px(2.) } else { track.x + d.px(2.) };
-            d.fill(Rect { x: kx, y: track.y + d.px(2.), width: knob, height: knob }, 6., [0xff; 4]);
+            // The window's switch.
+            let track = super::look::switch_at(eye.x + eye.width - d.px(8.), eye.y + eye.height / 2, d.scale);
+            let state = super::look::State::hover(d.lit(Spot::Watch));
+            super::look::switch(&mut Paint { marks: &mut d.marks, scale: d.scale }, track, on, state, d.theme);
             d.hit(Spot::Watch, eye);
             let _ = writeln!(d.words, "pr watch {eye} {}{}", if on { "on" } else { "off" }, if self.watching { " turning" } else { "" });
             eye_x = eye.x - d.px(12.);
@@ -1577,6 +1584,26 @@ impl PullPage {
         }
         d.text(Rect { x, width: room(x), ..line }, &rest, Style::Note, Align::Start, c.tertiary);
         let _ = writeln!(d.words, "pr state {line} {} {} into {} +{} -{} {} checks {}", page.state, page.branch, page.base, page.added, page.removed, page.files, page.checks_state());
+        // The comments the agent is not told of, on a line of the head's.
+        self.untold_notice(d, Rect { x: left, y: 0, width: right - left, height: 0 }, line.y + line.height + d.px(8.));
+    }
+
+    /// What the line of the comments the agent is not told of says, while
+    /// the eye is open and there are any.
+    fn untold_words(&self) -> Option<String> {
+        if !self.watch || (self.untold.is_empty() && self.outside == 0) || self.page.is_none() {
+            return None;
+        }
+        let mut words = Vec::new();
+        if !self.untold.is_empty() {
+            words.push(self.untold.clone());
+        }
+        match self.outside {
+            0 => {}
+            1 => words.push("1 comment is from outside the repository: read it before your agent does.".into()),
+            n => words.push(format!("{n} comments are from outside the repository: read them before your agent does.")),
+        }
+        Some(words.join(" "))
     }
 
     fn strip(&self, d: &mut Draw<'_>, page: &Page, strip: Rect, left: i32, right: i32, step: u8) {
@@ -1642,7 +1669,7 @@ impl PullPage {
             let r = Rect { x, y: tabs.y + d.px(6.), width: w, height: tabs.height - d.px(6.) };
             let chosen = spot == Spot::Tab(self.tab);
             if d.lit(spot) && !chosen {
-                d.fill(Rect { y: r.y + d.px(4.), height: r.height - d.px(10.), ..r }, 7., c.hover);
+                d.fill(Rect { y: r.y + d.px(4.), height: r.height - d.px(10.), ..r }, scale::HIGHLIGHT, d.theme.over());
             }
             let ink = if chosen || d.lit(spot) { c.label } else { c.secondary };
             let tx = r.x + d.px(10.);
@@ -1651,9 +1678,10 @@ impl PullPage {
             if !n.is_empty() {
                 let nw = d.wide(Style::Count, &n);
                 let pill = Rect { x: tx + tw + d.px(6.), y: r.y + (r.height - d.px(16.)) / 2, width: nw + d.px(10.), height: d.px(16.) };
+                // Red only for what failed: of Checks, the failing ones.
                 let failing = spot == Spot::Tab(Tab::Checks) && page.checks_state() == "failing";
-                d.fill(pill, 8., if failing { tint(d.theme.status_label("error"), 0x2a) } else { c.hover });
-                d.text(pill, &n, Style::Count, Align::Center, if failing { d.theme.status_label("error") } else { c.secondary });
+                d.fill(pill, 8., if failing { tint(d.theme.danger(), 0x2a) } else { d.theme.over() });
+                d.text(pill, &n, Style::Count, Align::Center, if failing { d.theme.danger() } else { c.secondary });
             }
             if spot == Spot::Files {
                 d.icon(Rect { x: r.x + r.width - d.px(24.), width: d.px(14.), ..r }, Icon::Right, 11., c.tertiary);
@@ -1685,10 +1713,11 @@ impl PullPage {
             let r = Rect { x: right - w, y: tabs.y + (tabs.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
             if r.x > x + d.px(12.) {
                 let usable = self.agent.is_some() && !self.asking;
-                d.button(spot, r, "", Look::Plain, usable);
-                let ink = if usable { c.label } else { c.tertiary };
-                d.icon(Rect { x: r.x + d.px(12.), width: d.px(14.), ..r }, if self.asking { Icon::Spinner(step) } else { Icon::Agent }, 14., ink);
-                d.text(Rect { x: r.x + d.px(32.), width: r.width - d.px(40.), ..r }, shown, Style::Tab, Align::Start, ink);
+                let state = super::look::State::hover(d.lit(spot)).off(!usable);
+                super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, shown, Some(if self.asking { Icon::Spinner(step) } else { Icon::Agent }), super::look::Kind::Plain, state, d.theme);
+                if usable {
+                    d.hit(spot, r);
+                }
                 let name = match spot {
                     Spot::Fix => "fix",
                     Spot::Conflicts => "conflicts",
@@ -1703,32 +1732,23 @@ impl PullPage {
     /// comments it is not told of by itself, with the button that hands
     /// them over: where the next line starts.
     fn untold_notice(&self, d: &mut Draw<'_>, at: Rect, y: i32) -> i32 {
-        if !self.watch || (self.untold.is_empty() && self.outside == 0) {
-            return y;
-        }
-        let mut words = Vec::new();
-        if !self.untold.is_empty() {
-            words.push(self.untold.clone());
-        }
-        match self.outside {
-            0 => {}
-            1 => words.push("1 comment is from outside the repository: read it before your agent does.".into()),
-            n => words.push(format!("{n} comments are from outside the repository: read them before your agent does.")),
-        }
-        let words = words.join(" ");
+        let Some(words) = self.untold_words() else { return y };
         let label = if self.asking { "Asking…" } else { "Hand to the Agent" };
-        let w = d.wide(Style::Tab, label) + d.px(26. + 20.);
-        let button = Rect { x: at.x + at.width - w, y, width: w, height: d.px(BUTTON) };
-        let text = Rect { x: at.x, y: y + d.px(6.), width: (button.x - at.x - d.px(16.)).max(1), height: 0 };
-        let end = d.sentence(text, &words, d.theme.status_label("blocked")).max(button.y + button.height);
+        let w = super::look::button_wide(label, true, d.scale);
+        let button = Rect { x: at.x + at.width - w, y, width: w, height: d.px(scale::CONTROL_HIGH) };
+        let room = (button.x - at.x - d.px(16.)).max(1);
+        let shown = cut_end(Style::Note, &visible(&words), f64::from(room) / d.scale);
+        let text = Rect { x: at.x, y, width: room, height: button.height };
+        d.text(text, &shown, Style::Note, Align::Start, d.theme.status_label("blocked"));
         let usable = self.agent.is_some() && !self.asking;
-        d.button(Spot::Untold, button, "", Look::Plain, usable);
-        let ink = if usable { d.theme.chrome.label } else { d.theme.chrome.tertiary };
-        d.icon(Rect { x: button.x + d.px(12.), width: d.px(14.), ..button }, Icon::Agent, 14., ink);
-        d.text(Rect { x: button.x + d.px(32.), width: button.width - d.px(40.), ..button }, label, Style::Tab, Align::Start, ink);
-        let _ = writeln!(d.words, "pr untold {} {words}", Rect { x: at.x, y, width: at.width, height: end - y });
+        let state = super::look::State::hover(d.lit(Spot::Untold)).off(!usable);
+        super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, button, label, Some(Icon::Agent), super::look::Kind::Plain, state, d.theme);
+        if usable {
+            d.hit(Spot::Untold, button);
+        }
+        let _ = writeln!(d.words, "pr untold {} {words}", Rect { x: at.x, y, width: at.width, height: button.height });
         let _ = writeln!(d.words, "pr tell {button} {label}{}", if usable { "" } else { " off" });
-        end + d.px(12.)
+        button.y + button.height
     }
 
     fn checks_body(&self, d: &mut Draw<'_>, page: &Page, at: Rect, body: Rect, step: u8) -> i32 {
@@ -1738,7 +1758,6 @@ impl PullPage {
             y = d.sentence(Rect { y, ..at }, says, if *wrong { d.theme.status_label("error") } else { c.secondary }) + d.px(10.);
             let _ = writeln!(d.words, "pr says {} {says}", Rect { y: at.y, height: y - at.y, ..at });
         }
-        y = self.untold_notice(d, at, y);
         if page.checks.is_empty() {
             let r = Rect { y, height: d.px(22.), ..at };
             d.text(r, "No checks ran on this pull request.", Style::Quiet, Align::Start, c.tertiary);
@@ -1916,7 +1935,6 @@ impl PullPage {
             y = d.sentence(Rect { y, ..at }, says, if *wrong { d.theme.status_label("error") } else { c.secondary }) + d.px(10.);
             let _ = writeln!(d.words, "pr says {} {says}", Rect { y: at.y, height: y - at.y, ..at });
         }
-        y = self.untold_notice(d, at, y);
         let live = matches!(page.state, "open" | "draft");
         let ground = tint(c.label, if d.theme.is_dark() { 0x08 } else { 0x06 });
         // What it says of itself, or the fields that change it.
@@ -2322,31 +2340,20 @@ impl Draw<'_> {
 
     /// The well a field is written in: its edge, and the room inside.
     fn field_frame(&mut self, r: Rect) -> Rect {
-        let c = self.theme.chrome;
-        let well = if self.theme.is_dark() { tint(c.window, 0xff) } else { tint(c.card, 0xff) };
-        self.fill(r, 9., c.edge);
-        let inner = Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 };
-        self.fill(inner, 8., well);
+        super::look::field(&mut Paint { marks: &mut self.marks, scale: self.scale }, r, super::look::State::REST, self.theme);
         r
     }
 
     fn button(&mut self, spot: Spot, r: Rect, words: &str, look: Look, usable: bool) {
-        let c = self.theme.chrome;
+        // The window's button.
         let lit = usable && self.lit(spot);
-        let white = [0xff, 0xff, 0xff];
-        let (ground, ink, style) = match look {
-            _ if !usable => (Some(tint(c.label, 0x10)), c.tertiary, Style::Tab),
-            Look::Plain => (Some(if lit { c.tab } else { c.tile }), c.label, Style::Tab),
-            Look::Primary => (Some(tint(self.theme.accent(), if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-            Look::Danger => (Some(tint(c.status[4], if lit { 0xe0 } else { 0xff })), white, Style::Tab),
-            Look::Quiet => (lit.then_some(c.hover), if lit { c.label } else { c.secondary }, Style::Tab),
+        let kind = match look {
+            Look::Plain => super::look::Kind::Plain,
+            Look::Primary => super::look::Kind::Primary,
+            Look::Danger => super::look::Kind::Danger,
+            Look::Quiet => super::look::Kind::Quiet,
         };
-        if let Some(ground) = ground {
-            self.fill(r, 8., ground);
-        }
-        if !words.is_empty() {
-            self.text(r, words, style, Align::Center, ink);
-        }
+        super::look::button(&mut Paint { marks: &mut self.marks, scale: self.scale }, r, words, None, kind, super::look::State::hover(lit).off(!usable), self.theme);
         if usable {
             self.hit(spot, r);
         }
@@ -2376,6 +2383,19 @@ impl Draw<'_> {
     }
 }
 
+/// Words cut at their end where they do not fit `room` points, with an
+/// ellipsis.
+fn cut_end(style: Style, text: &str, room: f64) -> String {
+    if style.wide(text) <= room {
+        return text.to_owned();
+    }
+    let mut kept: String = text.to_owned();
+    while !kept.is_empty() && style.wide(&format!("{}…", kept.trim_end())) > room {
+        kept.pop();
+    }
+    format!("{}…", kept.trim_end())
+}
+
 /// The part of `r` inside `by`.
 fn within(r: Rect, by: Rect) -> Rect {
     let (x, y) = (r.x.max(by.x), r.y.max(by.y));
@@ -2392,21 +2412,3 @@ fn state_ink(state: &str, theme: &Theme) -> Rgb {
     }
 }
 
-/// What dims the window under the page, as under the Agents page.
-fn scrim(theme: &Theme) -> [u8; 4] {
-    match (theme.is_dark(), theme.background == [0, 0, 0]) {
-        (true, true) => [0, 0, 0, 0x9e],
-        (true, false) => [10, 11, 14, 0x8c],
-        (false, _) => [40, 46, 60, 0x47],
-    }
-}
-
-/// The sheet: its shadow, a hairline edge, and its face.
-fn frame(sheet: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let px = |points: f64| (points * scale).round() as i32;
-    let far = if theme.is_dark() { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };
-    marks.push(Mark::Shadow { x: sheet.x, y: sheet.y + px(18.), width: sheet.width.max(0) as u16, height: sheet.height.max(0) as u16, radius: px(RADIUS) as u16, soft: px(60.) as u16, color: far });
-    let ring = px(0.5).max(1);
-    marks.push(super::card::filled(Rect { x: sheet.x - ring, y: sheet.y - ring, width: sheet.width + 2 * ring, height: sheet.height + 2 * ring }, RADIUS + 0.5, scale, theme.chrome.edge));
-    marks.push(super::card::filled(sheet, RADIUS, scale, tint(theme.chrome.card, 0xff)));
-}
