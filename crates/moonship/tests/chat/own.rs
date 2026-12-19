@@ -344,11 +344,20 @@ fn the_terminal_takes_the_conversation_over_while_codex_works_and_gives_it_back(
     logs(&ms, &format!("argv resume {thread}"));
     logs(&ms, &format!("cwd {}", folder(&ms).display()));
     client.until(|l| l.contains("word40"));
-    // What is said meanwhile goes to Codex, which the Terminal shows, too.
-    send(&mut client, "meanwhile");
+    // What is said meanwhile waits, and says why: the Terminal may hold
+    // another conversation by the time the chat is back.
+    let waiting = send(&mut client, "meanwhile");
+    let held = state(&mut client, &[], "They go once the chat is back from the Terminal.");
+    assert!(held.contains(&format!(r#""queue":["{waiting}"]"#)), "{held}");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!log(&ms).contains("meanwhile"), "{}", log(&ms));
+    assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
     assert!(turn(&mut client, "done").contains("You said: meanwhile"));
+    // Back while it works, in the same conversation: it goes on.
     send(&mut client, "slow again");
     client.until(|l| l.contains("word3"));
+    assert!(client.ask(r#"{"do":"form","form":"terminal"}"#).contains(r#""ok":true"#));
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains(&format!("resumed {thread}"))));
     assert!(client.ask(r#"{"do":"form","form":"chat"}"#).contains(r#""ok":true"#));
     client.until(|l| l.contains("word40"));
     assert!(client.ask(r#"{"do":"stop"}"#).contains(r#""ok":true"#));
