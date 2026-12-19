@@ -265,7 +265,7 @@ fn went_wrong(item: &Item) -> bool {
 }
 
 /// How many steps, in words.
-fn of_steps(n: usize) -> String {
+pub fn of_steps(n: usize) -> String {
     format!("{n} step{}", if n == 1 { "" } else { "s" })
 }
 
@@ -724,8 +724,11 @@ impl<'a> Builder<'a> {
                     while end < inside.len() && (worked(inside[end]) || inside[end].inside.is_some()) {
                         end += 1;
                     }
-                    let run: Vec<&'a Item> = inside[k..end].iter().copied().filter(|i| i.inside.is_none()).collect();
-                    let open = self.opened.runs.contains(&run[0].id);
+                    // Thoughts that ended are of what went well: they go.
+                    let run: Vec<&'a Item> = inside[k..end].iter().copied().filter(|i| i.inside.is_none() && i.kind != "thought").collect();
+                    k = end;
+                    let Some(first) = run.first() else { continue };
+                    let open = self.opened.runs.contains(&first.id);
                     if run.len() > 1 {
                         let label = summary(run.iter().copied());
                         self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open }, Some(Act::Run(run[0].id.clone())));
@@ -735,7 +738,6 @@ impl<'a> Builder<'a> {
                             self.item(step, 0);
                         }
                     }
-                    k = end;
                 }
                 return;
             }
@@ -1594,6 +1596,26 @@ mod tests {
         let script = (1..=40).map(|n| format!("echo {n}")).collect::<Vec<_>>().join("\n");
         let (_, lines) = build_of(&script, "", 600.).unwrap();
         assert_eq!((lines.len(), lines[12].1.as_str()), (13, "… 28 more lines"));
+    }
+
+    #[test]
+    fn what_went_wrong_and_what_was_asked_stay_in_sight_however_little_shows() {
+        let c = conversation(&[
+            r#"{"n":1,"set":[{"id":"u","kind":"user","at":1,"text":"Fix it","state":"sent"},{"id":"t","kind":"turn","at":2,"began":0},{"id":"h","kind":"thought","turn":"t","at":3,"text":"Hm.","ms":9000},{"id":"r1","kind":"step","turn":"t","at":4,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"r2","kind":"step","turn":"t","at":5,"verb":"read","title":"Read","what":"b.rs","state":"done"},{"id":"x","kind":"step","turn":"t","at":6,"verb":"run","title":"Ran","what":"make","state":"done","exit":2},{"id":"a","kind":"ask","turn":"t","at":7,"of":"allow","title":"Run this command?","state":"answered","answer":{"choice":"allow"},"choices":[{"id":"allow","name":"Allow"}]},{"id":"e","kind":"step","turn":"t","at":8,"verb":"edit","title":"Editing","what":"a.rs","state":"doing"}]}"#,
+        ]);
+        let shown = |shows: Steps| {
+            let opened = Opened { shows, ..Opened::default() };
+            build(&c, &mut Cache::default(), &opened, 600., 0.).rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
+        };
+        let worked = shown(Steps::HideWorked);
+        // Two reads that went well are one line; the thought goes; the
+        // failed command, the question and the step under way stay.
+        assert!(!worked.contains(&"h".to_owned()) && !worked.contains(&"r2".to_owned()), "{worked:?}");
+        for id in ["u", "r1", "x", "a", "e"] {
+            assert!(worked.contains(&id.to_owned()), "{id} {worked:?}");
+        }
+        let messages = shown(Steps::Messages);
+        assert!(messages.contains(&"u".to_owned()) && messages.contains(&"a".to_owned()) && !messages.contains(&"x".to_owned()), "{messages:?}");
     }
 
     #[test]

@@ -8,7 +8,7 @@ use super::model::{Changed, Conversation};
 use super::pictures::Source;
 use super::text::{self, Ink};
 use crate::app::{
-    card::{self, Paint, tint},
+    card::{Paint, tint},
     connection::Connection,
     glyphs::Style,
     icons::Icon,
@@ -41,23 +41,35 @@ pub struct Frame {
     pub column: Rect,
     pub dock: Rect,
     pub scale: f64,
+    /// The line at the top: the conversation's name and how much of the
+    /// work shows; and the strip of work that goes on by itself, above the
+    /// field, empty while there is none.
+    pub head: Rect,
+    pub strip: Rect,
 }
 
 impl Frame {
     /// Where a chat's parts are in its Pane: its dock as high as `dock`
     /// asks, in points, for a column as wide as there is room for.
-    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64) -> Frame {
+    /// `strip` is how high the strip of work that goes on by itself is, in
+    /// points: nothing while there is none.
+    pub fn of(shown: &Shown, scale: f64, dock: impl Fn(f64, f64) -> f64, strip: f64) -> Frame {
         let px = |v: f64| (v * scale).round() as i32;
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
         let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
-        let room = f64::from(area.height) / scale - DOCK_TOP - DOCK_BOTTOM;
+        let room = f64::from(area.height) / scale - DOCK_TOP - DOCK_BOTTOM - super::reading::HEAD - strip;
         let dock_height = px(DOCK_TOP + dock(width, room) + DOCK_BOTTOM);
         let dock = Rect { x: column.x, y: area.y + area.height - dock_height, width: column.width, height: dock_height };
-        let feed = Rect { x: area.x, y: area.y, width: area.width, height: (dock.y - area.y).max(0) };
-        Frame { area, room: shown.room, feed, column, dock, scale }
+        // A pane too low for it has no line at its top.
+        let head_height = if f64::from(area.height) / scale >= 260. { px(super::reading::HEAD) } else { 0 };
+        let head = Rect { x: area.x, y: area.y, width: area.width, height: head_height };
+        let strip_height = px(strip).min((dock.y - head.y - head.height).max(0));
+        let strip = Rect { x: column.x, y: dock.y - strip_height, width: column.width, height: strip_height };
+        let feed = Rect { x: area.x, y: area.y + head.height, width: area.width, height: (strip.y - area.y - head.height).max(0) };
+        Frame { area, room: shown.room, feed, column, dock, scale, head, strip }
     }
 
     pub fn px(&self, v: f64) -> i32 {
@@ -92,6 +104,9 @@ pub enum Hit {
     Picture(String, usize),
     Jump,
     Text(Point),
+    /// A part of the head, the rail, the strip or the card about the
+    /// conversation.
+    Read(super::reading::Spot),
 }
 
 pub struct Talk {
@@ -104,13 +119,13 @@ pub struct Talk {
     pub route: Connection,
     line: Option<Line>,
     pub conv: Conversation,
-    opened: feed::Opened,
+    pub(super) opened: feed::Opened,
     cache: feed::Cache,
-    built: Option<((u64, u64, i64, u64), Built)>,
+    pub(super) built: Option<((u64, u64, i64, u64), Built)>,
     /// How far the feed is scrolled, in points from its top; whether it
     /// follows the end; and the row it keeps in place when it does not.
-    top: f64,
-    follow: bool,
+    pub(super) top: f64,
+    pub(super) follow: bool,
     anchor: Option<(String, u8, f64)>,
     /// Requests asked and not answered, by key.
     pub(super) asked: Vec<(String, J)>,
@@ -205,6 +220,8 @@ pub struct Talk {
     pub(super) look_hover: Option<super::looking::Spot>,
     pub(super) look_pressed: Option<super::looking::Spot>,
     pub(super) waker: desktop::window::Waker,
+    /// The head, the rail, the strip and the card about the conversation.
+    pub(super) reading: super::reading::Reading,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -230,6 +247,8 @@ pub enum Want {
     /// A picture of the conversation, by its name, to be opened as the
     /// system opens one.
     Picture(String, std::sync::Arc<Vec<u8>>),
+    /// What reading a conversation asks: a menu, a new name.
+    Reading(super::reading::Read),
 }
 
 impl Talk {
@@ -301,6 +320,7 @@ impl Talk {
             looking: None,
             look_hover: None,
             look_pressed: None,
+            reading: Default::default(),
             waker: view.waker(),
             files: None,
             files_coming: None,
@@ -442,6 +462,9 @@ impl Talk {
         if let Some(line) = &self.line {
             line.hold(&self.conv.epoch, self.conv.n);
         }
+        if changed.any() {
+            self.reading.heard(&self.conv, self.follow, changed.epoch);
+        }
         redraw || changed.any()
     }
 
@@ -469,6 +492,7 @@ impl Talk {
             {
                 self.top = row.y + offset;
             }
+            self.reading.marks = super::reading::marks(&self.conv, &built);
             self.built = Some((key, built));
         }
         &self.built.as_ref().unwrap().1
@@ -482,6 +506,10 @@ impl Talk {
     }
 
     fn settle(&mut self, frame: &Frame) -> (f64, f64) {
+        // What was asked to be brought into view, by the strip.
+        if let Some(id) = self.reading.bring.take() {
+            self.bring(frame, &id);
+        }
         let width = frame.width();
         let height = self.rows(width).height;
         let room = frame.height();
@@ -534,11 +562,20 @@ impl Talk {
         let (_, end) = self.settle(frame);
         self.top = (self.top - dy).clamp(0., end);
         self.follow = end - self.top <= 1.;
+        self.reading.unseen &= !self.follow;
         self.anchor = None;
     }
 
     pub fn follow_end(&mut self) {
         self.follow = true;
+        self.reading.unseen = false;
+    }
+
+    /// Shows content point `y` at the top of the feed, a little below it.
+    pub(super) fn show_at(&mut self, y: f64) {
+        self.follow = false;
+        self.anchor = None;
+        self.top = (y - 12.).max(0.);
     }
 
     pub fn scroll_top(&mut self) {
@@ -569,6 +606,13 @@ impl Talk {
     /// thought, and brings it into view, a third down the feed.
     pub fn show_found(&mut self, frame: &Frame) {
         let Some((id, _)) = self.find.as_ref().and_then(|f| f.current()).cloned() else { return };
+        self.bring(frame, &id);
+    }
+
+    /// Opens what folds item `id` and brings it into view, a third down
+    /// the feed.
+    pub(super) fn bring(&mut self, frame: &Frame, id: &str) {
+        let id = id.to_owned();
         let Some(item) = self.conv.get(&id) else { return };
         // What a sub-agent did lies in its step, and that in a turn.
         let step = item.inside.clone();
@@ -620,7 +664,10 @@ impl Talk {
             return None;
         }
         let (height, end) = self.settle(frame);
-        if self.jump_shown(end) && rect_has(jump(frame), x, y) {
+        if let Some(spot) = self.read_at(frame, x, y) {
+            return Some(Hit::Read(spot));
+        }
+        if self.jump_shown(end) && rect_has(self.jump(frame), x, y) {
             return Some(Hit::Jump);
         }
         if !rect_has(frame.feed, x, y) {
@@ -763,6 +810,7 @@ impl Talk {
             Hit::Copy(text) => self.copy(text.clone(), text.clone()),
             Hit::Picture(id, n) => self.look(id, *n),
             Hit::Jump => self.follow_end(),
+            Hit::Read(spot) => self.read_press(spot),
             Hit::Text(_) => {}
         }
     }
@@ -895,7 +943,6 @@ impl Talk {
             return;
         }
         let (height, end) = self.settle(frame);
-        let c = &t.chrome;
         let origin = self.origin(frame, height);
         let scale = frame.scale;
         let px = |v: f64| (v * scale).round() as i32;
@@ -947,13 +994,13 @@ impl Talk {
         }
         self.found_drawn = drawn;
         p.marks.push(Mark::Clip(None));
+        self.paint_reading(frame, p, t, spin);
         if self.jump_shown(end) {
-            let r = jump(frame);
-            card::small(r, 17., scale, t, p.marks);
-            p.sized(r, Icon::Down, 16., c.label);
+            self.paint_jump(frame, p, t);
         }
         let caret = self.paint_writing(frame, p, t);
-        self.caret = caret;
+        let named = self.paint_over(frame, p, t, spin);
+        self.caret = named.or(caret);
         self.fetch();
     }
 
@@ -1002,9 +1049,11 @@ impl Talk {
             self.lost.as_deref().unwrap_or("no")
         );
         if self.jump_shown(end) {
-            let r = jump(frame);
-            let _ = writeln!(out, "talk-jump {} {} {} {} {}", self.terminal, r.x, r.y, r.width, r.height);
+            let r = self.jump(frame);
+            let latest = if self.reading.unseen { " Jump to Latest" } else { "" };
+            let _ = writeln!(out, "talk-jump {} {} {} {} {}{latest}", self.terminal, r.x, r.y, r.width, r.height);
         }
+        self.describe_reading(frame, out);
         if self.looking.is_some() {
             self.describe_look(frame, out);
             return;
@@ -1106,7 +1155,7 @@ fn rect_has(r: Rect, x: f64, y: f64) -> bool {
 }
 
 /// The round button that leads to the end.
-fn jump(frame: &Frame) -> Rect {
+pub(super) fn jump(frame: &Frame) -> Rect {
     let side = frame.px(34.);
     Rect { x: frame.column.x + (frame.column.width - side) / 2, y: frame.feed.y + frame.feed.height - side - frame.px(10.), width: side, height: side }
 }

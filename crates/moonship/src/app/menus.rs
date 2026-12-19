@@ -117,10 +117,15 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// In a chat: the person's message before the one at the top, the one
+    /// after it; the card about the conversation.
+    PreviousMessage = 180,
+    NextMessage = 181,
+    AboutConversation = 182,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 72] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +195,9 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::PreviousMessage,
+        Command::NextMessage,
+        Command::AboutConversation,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -224,10 +232,9 @@ impl Command {
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew => Reach::Window,
-            ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
-                Reach::Behind
-            }
-            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser => Reach::Terminal,
+            ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
+            | NextMessage => Reach::Behind,
+            CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation => Reach::Terminal,
             Settings | NewTerminal | NewPaneRight | NewPaneBelow | NextTerminal | PreviousTerminal | NextPane
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
@@ -337,6 +344,9 @@ const APP_VIEW: Menu = view!(
     Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
     Do("Switch Between Chat and Terminal", Command::SwitchForm as isize, "t", COMMAND | OPTION),
+    Do("About This Conversation", Command::AboutConversation as isize, "", 0),
+    Do("Previous Message", Command::PreviousMessage as isize, "", 0),
+    Do("Next Message", Command::NextMessage as isize, "", 0),
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
     Do("New Browser Page", Command::BrowserTab as isize, "", 0),

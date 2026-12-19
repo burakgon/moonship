@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod reading;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -1605,6 +1606,7 @@ impl Viewer {
                     }
                     super::talk::Want::Clipboard(_) => {}
                     super::talk::Want::Picture(name, bytes) => self.open_picture(&name, &bytes),
+                    super::talk::Want::Reading(read) => self.reading_asks(view, read),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1804,6 +1806,8 @@ impl Viewer {
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::NewTabCard => self.open_agent_picker(view),
+                        // A chat's own: nothing where none is in front.
+                        Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
