@@ -34,6 +34,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.window.layout.FoldingFeature
 import com.bgnresearch.moonship.bridge.Position
 import com.bgnresearch.moonship.bridge.Reply
@@ -181,8 +183,8 @@ private fun KeyBand(target: PressTarget, keys: List<BarKey>, anchor: String, mod
     }
 }
 
-/** The keys under a terminal: esc, tab, ctrl and the arrows first, the rest
- * by scrolling; then "+" (Compose, Photo, File, Paste) and the keyboard. */
+/** The keys under a terminal (0.31, as drawn): esc, tab, ⇧tab, ctrl and ^C, the direction key always in sight, the paperclip
+ * (Compose, Photo, File, Paste) and "More ›", which opens the rest of the keys with the keyboard's own key over the row. */
 @Composable
 internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean) {
     val layout = prefs.keyLayout
@@ -196,7 +198,8 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
     val primary = remember(layout) { layout.visible(true) }
     val secondary = remember(layout) { layout.visible(false) }
     var left by remember { mutableFloatStateOf(0f) }
-    var more by remember { mutableStateOf(false) }
+    var more by remember(session) { mutableStateOf(false) }
+    var attach by remember { mutableStateOf(false) }
     key(target) {
         BoxWithConstraints(Modifier.fillMaxWidth().onGloballyPositioned { left = it.positionInWindow().x }) {
             val gap = fold?.takeIf { it.orientation == FoldingFeature.Orientation.VERTICAL }?.bounds
@@ -204,38 +207,60 @@ internal fun KeyShelf(state: WorkspaceState, session: Session, keyboard: Boolean
             val after = with(density) { ((gap?.right ?: 0) - left).toDp() + 3.dp }
             val split = gap != null && before >= 140.dp && maxWidth - after >= 140.dp
             if (session.arrows) ArrowKeys(target, session, if (split) before to after else null)
-            else Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (split) {
-                    KeyBand(target, primary, "left", Modifier.width(before - 10.dp))
-                    Spacer(Modifier.width(after - before))
-                    KeyBand(target, secondary, "right", Modifier.weight(1f))
-                } else KeyBand(target, primary + secondary, "all", Modifier.weight(1f))
-                Spacer(Modifier.width(6.dp))
-                // Always in sight, whatever is in the row beside it.
-                DirectionKey(target) { if (target.enabled) { target.pulse(); session.arrows = true } }
-                Spacer(Modifier.width(6.dp))
-                Box {
-                    ShelfButton(S.Plus, t(R.string.key_more), Modifier.testTag("terminal-more"), enabled = target.enabled) { more = true }
-                    Menu(more, { more = false }) {
-                        // The open menu holds the window's focus, so the keys' own check would refuse every choice:
-                        // the terminal only has to be the same one, still there.
-                        val here = Target(session)
-                        Choice(G.SquarePen, R.string.key_compose, "compose") { more = false; if (here.valid) state.composing = here }
-                        Choice(G.Image, R.string.key_photo, "attach-photo") { more = false; if (here.valid) state.attaching = Attaching(here, true) }
-                        Choice(G.File, R.string.key_file, "attach-file") { more = false; if (here.valid) state.attaching = Attaching(here, false) }
-                        Choice(G.ClipboardPaste, R.string.paste, "terminal-paste") {
-                            more = false
-                            session.view?.let { view -> if (here.valid) state.paste(session, view.context.pasted()) }
+            else Column(Modifier.fillMaxWidth()) {
+                // More (0.31): the rest of the keys, scrolling, with the keyboard's own key and the bar's settings.
+                if (more && !split) Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp).testTag("terminal-more-keys"),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    KeyBand(target, secondary, "more", Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    ShelfButton(S.Prompt, t(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard),
+                        Modifier.testTag("terminal-keyboard"), enabled = target.enabled, active = keyboard) {
+                        if (target.enabled) {
+                            session.select()
+                            session.keyboard = !keyboard
+                            if (keyboard) session.view?.hideKeyboard() else session.view?.requestKeyboard()
                         }
                     }
                 }
-                Spacer(Modifier.width(6.dp))
-                ShelfButton(S.Prompt, t(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard),
-                    Modifier.testTag("terminal-keyboard"), enabled = target.enabled, active = keyboard) {
-                    if (target.enabled) {
-                        session.select()
-                        session.keyboard = !keyboard
-                        if (keyboard) session.view?.hideKeyboard() else session.view?.requestKeyboard()
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (split) {
+                        KeyBand(target, primary, "left", Modifier.width(before - 10.dp))
+                        Spacer(Modifier.width(after - before))
+                        KeyBand(target, secondary, "right", Modifier.weight(1f))
+                    } else KeyBand(target, primary, "all", Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    // Always in sight, whatever is in the row beside it.
+                    DirectionKey(target) { if (target.enabled) { target.pulse(); session.arrows = true } }
+                    Spacer(Modifier.width(6.dp))
+                    Box {
+                        ShelfButton(G.Paperclip, t(R.string.key_attach), Modifier.testTag("terminal-attach"), enabled = target.enabled) { attach = true }
+                        Menu(attach, { attach = false }) {
+                            // The open menu holds the window's focus, so the keys' own check would refuse every choice:
+                            // the terminal only has to be the same one, still there.
+                            val here = Target(session)
+                            Choice(G.SquarePen, R.string.key_compose, "compose") { attach = false; if (here.valid) state.composing = here }
+                            Choice(G.Image, R.string.key_photo, "attach-photo") { attach = false; if (here.valid) state.attaching = Attaching(here, true) }
+                            Choice(G.File, R.string.key_file, "attach-file") { attach = false; if (here.valid) state.attaching = Attaching(here, false) }
+                            Choice(G.ClipboardPaste, R.string.paste, "terminal-paste") {
+                                attach = false
+                                session.view?.let { view -> if (here.valid) state.paste(session, view.context.pasted()) }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    if (split) ShelfButton(S.Prompt, t(if (keyboard) R.string.terminal_keyboard_hide else R.string.terminal_keyboard),
+                        Modifier.testTag("terminal-keyboard"), enabled = target.enabled, active = keyboard) {
+                        if (target.enabled) {
+                            session.select()
+                            session.keyboard = !keyboard
+                            if (keyboard) session.view?.hideKeyboard() else session.view?.requestKeyboard()
+                        }
+                    }
+                    else Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(11.dp)).background(if (more) ink.tint.copy(alpha = .22f) else ink.text.copy(alpha = .1f))
+                        .clickable(enabled = target.enabled, role = Role.Button) { more = !more }.testTag("terminal-more").padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(t(R.string.key_more_word), color = if (more) ink.tint else ink.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Glyph(if (more) G.ChevronDown else G.ChevronRight, tint = if (more) ink.tint else ink.muted, size = 14.dp)
                     }
                 }
             }
@@ -268,6 +293,18 @@ private fun ArrowKeys(target: PressTarget, session: Session, hinge: Pair<Dp, Dp>
         Row(Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             close(); keys(listOf(TerminalKey.LEFT, TerminalKey.UP, TerminalKey.DOWN, TerminalKey.RIGHT, TerminalKey.ENTER))
+        }
+    }
+}
+
+@Composable
+private fun ShelfButton(glyph: G, label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    val short = shortWindow()
+    val size = (if (short) 36.dp else 38.dp) * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    Box(modifier.size(size + 4.dp, if (short) 42.dp else 48.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+        .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size + 4.dp, size).clip(RoundedCornerShape(11.dp)).background(ink.text.copy(alpha = .1f)), contentAlignment = Alignment.Center) {
+            Glyph(glyph, tint = if (!enabled) ink.quiet else ink.text, size = 18.dp)
         }
     }
 }

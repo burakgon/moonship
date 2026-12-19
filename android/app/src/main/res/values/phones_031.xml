@@ -52,4 +52,8 @@
         <item quantity="other">%d tabs</item>
     </plurals>
     <string name="chat_plan_step">Step %1$d of %2$d</string>
+    <!-- The keys over the keyboard (0.31). -->
+    <string name="key_attach">Attach a picture, a file or words</string>
+    <string name="key_more_word">More</string>
+    <string name="terminal_backtab">Shift-Tab</string>
 </resources>
