@@ -5759,8 +5759,15 @@ final class Flows: XCTestCase {
         // MS_TEST_TURN=1: the phone turned a quarter, as an open Duo is held
         // upright.
         if environment["MS_TEST_TURN"] == "1" {
-            XCUIDevice.shared.orientation = .landscapeLeft
-            sleep(3)
+            // Which way is upright depends on the display: the first turn
+            // that makes the window taller than wide.
+            for turn in [UIDeviceOrientation.landscapeLeft, .landscapeRight, .portraitUpsideDown, .portrait] {
+                XCUIDevice.shared.orientation = turn
+                sleep(3)
+                let frame = app.windows.firstMatch.frame
+                print("MEASURE turned \(turn.rawValue): window \(Int(frame.width))x\(Int(frame.height))")
+                if frame.height > frame.width { break }
+            }
         }
         let orbit = app.buttons["workspace-row-orbit"].firstMatch
         XCTAssertTrue(orbit.waitForExistence(timeout: 15), app.debugDescription)
