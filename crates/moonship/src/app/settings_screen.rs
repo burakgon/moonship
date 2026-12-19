@@ -68,6 +68,8 @@ pub enum Part {
     File,
     /// How much of an agent's work a chat shows.
     Steps,
+    /// The Shortcuts page, where each command's keys are changed.
+    Shortcuts,
 }
 
 /// What the window is to do after an event.
@@ -84,6 +86,8 @@ pub enum Outcome {
     Profiles,
     /// The settings file, in the editor the system has for it.
     File,
+    /// The Shortcuts page, in place of the rows.
+    Shortcuts,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -129,12 +133,13 @@ enum Row {
     /// Moonship's skill and hook in the agents.
     Skill,
     Steps,
+    Shortcuts,
 }
 
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::Shortcuts]),
     ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
 ];
 
@@ -161,6 +166,7 @@ impl Row {
             Row::PullWatch => "Watch pull requests",
             Row::Skill => "Moonship's skill and hook",
             Row::Steps => "Chats show",
+            Row::Shortcuts => "Keyboard shortcuts",
         }
     }
 
@@ -188,6 +194,7 @@ impl Row {
             Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
+            Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty’s.".into(),
         })
     }
 
@@ -209,6 +216,7 @@ impl Row {
             "writer" => Row::Writer,
             "pull-watch" => Row::PullWatch,
             "return-while-working" => Row::Return,
+            "keybind" | "ghostty-keys" => Row::Shortcuts,
             _ => return None,
         })
     }
@@ -234,6 +242,7 @@ impl Row {
             Part::PullWatch => Row::PullWatch,
             Part::Agents => Row::Skill,
             Part::Steps => Row::Steps,
+            Part::Shortcuts => Row::Shortcuts,
             Part::Close | Part::File => return None,
         })
     }
@@ -383,6 +392,8 @@ const CONTROL: f64 = 28.;
 const FIELD: f64 = 250.;
 
 pub struct SettingsScreen {
+    /// The Shortcuts page, while it shows in place of the rows.
+    pub keys: Option<super::shortcuts_page::ShortcutsPage>,
     /// The monospaced fonts installed, listed when first wanted.
     fonts: Option<Vec<String>>,
     focus: Option<Part>,
@@ -452,9 +463,32 @@ impl Form {
     }
 }
 
+/// Every setting, for Search to find it by name: the seam's word for its
+/// row, its title, its group, and the names its lines have in the file.
+pub fn findable() -> Vec<(String, &'static str, &'static str, String)> {
+    const KEYS: [&str; 13] = ["theme", "font", "font-size", "bar", "command", "folder", "option", "sounds", "awake", "updates", "agents-open-as", "keybind", "ghostty-keys"];
+    GROUPS
+        .iter()
+        .flat_map(|(group, rows)| rows.iter().map(move |row| (row, *group)))
+        .map(|(row, group)| {
+            let keys: Vec<String> = KEYS.iter().filter(|key| Row::named(key) == Some(*row)).map(|key| key.replace('-', " ")).collect();
+            (row.word(), row.label(), group, keys.join(" "))
+        })
+        .collect()
+}
+
 impl SettingsScreen {
+    /// Puts the keyboard on the setting the seam calls `word`, in sight, as
+    /// Search found it by name.
+    pub fn show(&mut self, word: &str, now: &Now, size: (usize, usize), scale: f64) {
+        let form = self.form(now, size, scale);
+        let Some(laid) = form.rows.iter().find(|laid| laid.row.word() == word) else { return };
+        self.focus = laid.controls.first().map(|(part, _)| *part);
+        self.reveal(now, size, scale);
+    }
+
     pub fn new() -> Self {
-        Self { fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
+        Self { keys: None, fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
     }
 
     /// Reads how far Moonship is set up in the agents, beside the window:
@@ -515,6 +549,9 @@ impl SettingsScreen {
             return;
         }
         self.read = problems.to_vec();
+        if let Some(page) = &mut self.keys {
+            page.read();
+        }
         let text = settings::path().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         self.problems = problems
@@ -528,7 +565,7 @@ impl SettingsScreen {
 
     /// Whether a field has the keyboard.
     pub fn typing(&self) -> bool {
-        self.typing.is_some()
+        self.keys.as_ref().map_or(self.typing.is_some(), super::shortcuts_page::ShortcutsPage::typing)
     }
 
     /// What Copy copies.
@@ -627,6 +664,7 @@ impl SettingsScreen {
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
             Part::Writer => writer_label(&settings.writer),
+            Part::Shortcuts => "Open Shortcuts".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -710,6 +748,7 @@ impl SettingsScreen {
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
                     Row::PullWatch => controls.push((Part::PullWatch, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
+                    Row::Shortcuts => controls.push((Part::Shortcuts, at(right, wide(Style::Tab, "Open Shortcuts") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
@@ -817,6 +856,7 @@ impl SettingsScreen {
             Part::OpenAs,
             Part::Steps,
             Part::Return,
+            Part::Shortcuts,
             Part::Profiles,
             Part::Writer,
             Part::PullWatch,
@@ -914,6 +954,7 @@ impl SettingsScreen {
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
+            Part::Shortcuts => Outcome::Shortcuts.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1238,7 +1279,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles => {
+            Part::Agents | Part::Profiles | Part::Shortcuts => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1283,6 +1324,7 @@ impl SettingsScreen {
                 Part::Return => "return-while-working",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
+                Part::Shortcuts => "shortcuts",
                 Part::File => "open-file",
                 Part::Close => "close",
             };
@@ -1452,7 +1494,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..21 {
+        for _ in 0..22 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1462,8 +1504,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..20], [Part::OpenAs, Part::Steps, Part::Return, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
-        assert_eq!(seen[20], Part::Look(Look::Dark));
+        assert_eq!(seen[12..21], [Part::OpenAs, Part::Steps, Part::Return, Part::Shortcuts, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
+        assert_eq!(seen[21], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

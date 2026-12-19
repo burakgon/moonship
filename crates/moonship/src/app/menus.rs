@@ -167,10 +167,14 @@ pub enum Command {
     ForkConversation = 140,
     AskOnTheSide = 141,
     ContinueConversation = 142,
+    /// The page of Settings where each command's keys are changed.
+    Shortcuts = 230,
+    /// Look for words in the text of the files of the project in front.
+    FindInProject = 231,
 }
 
 impl Command {
-    const ALL: [Command; 102] = [
+    const ALL: [Command; 104] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -273,7 +277,14 @@ impl Command {
         Command::ForkConversation,
         Command::AskOnTheSide,
         Command::ContinueConversation,
+        Command::Shortcuts,
+        Command::FindInProject,
     ];
+
+    /// Every command, in the order of their numbers.
+    pub fn all() -> &'static [Command] {
+        &Self::ALL
+    }
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
     pub fn browser(self) -> bool {
@@ -293,7 +304,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal
+                | Terminal7 | Terminal8 | LastTerminal | Shortcuts
         )
     }
 
@@ -314,7 +325,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject => Reach::Front,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
             RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
@@ -352,6 +363,7 @@ const MOONSHIP: Menu = Menu {
         Do("Check for Updates…", Command::CheckForUpdates as isize, "", 0),
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
+        Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION),
         Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
         Separator,
         #[cfg(target_os = "macos")]
@@ -385,6 +397,7 @@ const EDIT: Menu = Menu {
         Do("Find Next", Command::FindNext as isize, "g", COMMAND),
         Do("Find Previous", Command::FindPrevious as isize, "g", COMMAND | SHIFT),
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
+        Do("Find in Project…", Command::FindInProject as isize, "f", COMMAND | SHIFT),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
         Separator,
@@ -551,7 +564,10 @@ pub const APP: [Menu; 7] = [
 ];
 
 /// The Help menu, where AppKit puts its search of the menus.
-const HELP: Menu = Menu { title: "Help", items: &[Do("Moonship Help", Command::Help as isize, "", 0)] };
+const HELP: Menu = Menu {
+    title: "Help",
+    items: &[Do("Moonship Help", Command::Help as isize, "", 0), Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION)],
+};
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
 /// Ghostty's and iTerm2's open a terminal from it.

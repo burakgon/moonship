@@ -7646,7 +7646,7 @@ fn a_settings_file_is_made_when_there_is_none_a_link_stays_one_and_what_is_wrong
     let mut app = AppWindow::open_app(&ms);
     // High enough for the whole card, the line under each row with it:
     // its link at the end, its themes at the top.
-    assert_eq!(app.ask("resize 1280 1340"), "ok");
+    assert_eq!(app.ask("resize 1280 1420"), "ok");
     assert_eq!(app.ask("settings"), "ok");
     let shown = app.describe_until(|d| d.find("setting", "open-file").is_some() && d.find("setting", "theme-dark").is_some());
     // Opened, a file that is not there is made with every setting.
@@ -11849,10 +11849,10 @@ fn set_up_agents(app: &mut AppWindow) -> String {
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
-    // Under Settings, with it: what the App itself is set up by, and what
-    // it sets up.
+    // Under Settings, with it: what the App itself is set up by, its
+    // keys, and what it sets up.
     let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 1].starts_with("item Settings…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Settings…\t") && app_menu[at - 1].starts_with("item Keyboard Shortcuts…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 

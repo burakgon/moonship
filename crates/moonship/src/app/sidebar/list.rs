@@ -1072,7 +1072,7 @@ impl Bar {
     }
 
     pub(super) fn list_tip(&self, x: f64, y: f64) -> Option<Cow<'_, str>> {
-        let keys = |mac: &'static str, linux: &'static str| if cfg!(target_os = "linux") { linux } else { mac };
+        let keys = |words: &str, command| Cow::Owned(crate::app::shortcuts::hint(words, command));
         if let Some(tip) = self.foot.at(x, y).and_then(|piece| self.foot.tip(piece)) {
             return Some(tip.into());
         }
@@ -1113,19 +1113,20 @@ impl Bar {
                 }
             }));
         }
-        Some(Cow::Borrowed(match self.list_action_at(x, y)? {
-            Action::Hide => keys("Hide the sidebar (⌘B)", "Hide the sidebar (Ctrl+Alt+Shift+B)"),
-            Action::New => keys("New workspace (⌘N)", "New workspace (Ctrl+Shift+N)"),
-            Action::Search => keys("Find a workspace, a terminal or a command (⌘P)", "Find a workspace, a terminal or a command (Ctrl+Shift+O)"),
-            Action::Computers => "Connect computers and phones",
-            Action::Settings => keys("Settings (⌘,)", "Settings (Ctrl+,)"),
-            Action::Notice => match self.notice()?.2 {
+        use crate::app::menus::Command;
+        Some(match self.list_action_at(x, y)? {
+            Action::Hide => keys("Hide the sidebar", Command::ToggleSidebar),
+            Action::New => keys("New workspace", Command::NewWorkspace),
+            Action::Search => keys("Find a workspace, a terminal or a command", Command::GoToTerminal),
+            Action::Computers => Cow::Borrowed("Connect computers and phones"),
+            Action::Settings => keys("Settings", Command::Settings),
+            Action::Notice => Cow::Borrowed(match self.notice()?.2 {
                 Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Update => "See what changed, and update",
                 Notice::News => "See what changed in this version",
-            },
+            }),
             _ => return None,
-        }))
+        })
     }
 
     /// The list, on the window's own color.
@@ -1433,14 +1434,15 @@ impl Bar {
                 Action::Hide => p.icon(r, Icon::Sidebar, quiet),
                 Action::Settings => p.icon(r, Icon::Settings, quiet),
                 Action::New | Action::Search => {
-                    let (icon, label, mac, linux) = if action == Action::New {
-                        (Icon::Plus, "New workspace", "⌘N", "Ctrl+Shift+N")
+                    use crate::app::menus::Command;
+                    let (icon, label, command) = if action == Action::New {
+                        (Icon::Plus, "New workspace", Command::NewWorkspace)
                     } else {
-                        (Icon::Search, "Search", "⌘P", "Ctrl+Shift+O")
+                        (Icon::Search, "Search", Command::GoToTerminal)
                     };
                     p.icon(lead, icon, c.secondary);
                     p.text(text, label, Style::Title, Align::Start, c.label);
-                    p.text(text, if cfg!(target_os = "linux") { linux } else { mac }, Style::Message, Align::End, c.tertiary);
+                    p.text(text, &crate::app::shortcuts::label(command), Style::Message, Align::End, c.tertiary);
                 }
                 Action::Computers => {
                     p.icon(lead, Icon::Computers, quiet);

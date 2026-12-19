@@ -2309,7 +2309,8 @@ fn the_page_lists_the_recent_conversations_of_its_project_and_resumes_one() {
     let rows: Vec<String> = scene.lines().filter_map(|l| l.strip_prefix("new-recent ")).filter(|l| !l.starts_with("heading ") && !l.starts_with("all ")).map(|l| l.splitn(6, ' ').nth(5).unwrap().to_owned()).collect();
     assert_eq!(rows, ["claude | Make the retry test wait for the upload to end | Work · 2h", "codex | Why does the resize redraw twice? | 1d", "claude | Notes for the next release | 4d"], "{scene}");
     assert!(scene.lines().any(|l| l.starts_with("new-recent-heading page ") && l.ends_with(" Recent in Orbit")), "{scene}");
-    assert!(scene.lines().any(|l| l.starts_with("new-recent-all page ") && l.ends_with(" All conversations ⌘Y")), "{scene}");
+    let all = if cfg!(target_os = "linux") { " All conversations Ctrl+Shift+Y" } else { " All conversations ⌘Y" };
+    assert!(scene.lines().any(|l| l.starts_with("new-recent-all page ") && l.ends_with(all)), "{scene}");
     // The first one, and the one under the pointer, can be resumed.
     assert!(scene.contains("\nnew-resume 0 ") && !scene.contains("\nnew-resume 2 "), "{scene}");
     let [x, y, w, h] = rect_after(scene.lines().find(|l| l.starts_with("new-recent 2 ")).unwrap(), 2);

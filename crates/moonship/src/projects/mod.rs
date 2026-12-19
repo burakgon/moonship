@@ -5,6 +5,7 @@ mod catalog;
 mod checkout;
 mod creation;
 mod deletion;
+pub(crate) mod finding;
 mod github;
 mod github_pull;
 pub(crate) mod host;
@@ -124,10 +125,17 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         keeps, then delete it with the key shown
   files ID [KEY]                        the project's files, one to a line: in its
                                         folder, or on the branch of KEY from bases
+  find ID WORDS [--case] [--word] [--files PATTERNS]
+                                        the lines of the project's files that hold
+                                        WORDS, by file; PATTERNS such as *.rs, !tests
   upload NAME BYTES                     begin a file for an agent here: its ID
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
   conversations                         the conversations of Claude Code, Codex and
                                         Antigravity here, newest first
+  conversations --with WORDS [--in FOLDER]... [--from N]
+                                        those whose messages have WORDS ("two words"
+                                        together), each with the lines that have them;
+                                        read for a few seconds: --from READ for more
   resume AGENT ID [chat]                resume one in its folder, or show its tab
 
 Commands return JSON. Use workspace IDs from list on the same computer.
@@ -262,6 +270,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
+    if !remote && let ["conversations", "--with", words @ ..] = args {
+        return resuming::with_words(stream, words);
+    }
     if !remote && let ["conversations"] = args {
         return resuming::list(stream);
     }
@@ -274,6 +285,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         && key.len() <= 1
     {
         return creation::files(stream, id, key.first().copied());
+    }
+    if !remote && let ["find", id, query @ ..] = args {
+        return finding::find(stream, id, query);
     }
     if !remote && let ["create", id, name, options @ ..] = args {
         return creation::create(stream, id, name, options);
@@ -417,7 +431,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         // An agent writes for two and a half minutes at most.
@@ -425,7 +439,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
         (true, ["pull" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
-        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume", ..]) => 75,
+        (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
         _ => 10,
     };
     stream.set_nonblocking(false).map_err(|_| UPDATE)?;

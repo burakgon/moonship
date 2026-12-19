@@ -45,6 +45,8 @@ mod writer;
 mod slash;
 mod parity;
 mod takeback;
+mod shortcut_card;
+mod project_finding;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -440,6 +442,7 @@ fn open(
     let (updater, worker) =
         (with_bar && crate::bridge::selected().is_none()).then(|| Updater::new(settings.updates, first)).flatten().unzip();
     let option = settings.option;
+    let keybinds = settings.clone();
     // Decided once at launch from NSBundle.mainBundle: only a real Moonship.app
     // bundle uses UserNotifications, and control mode records without touching it.
     let in_bundle = with_bar && notify::is_app_bundle(BUNDLE_ID);
@@ -498,6 +501,7 @@ fn open(
         takeback: Default::default(),
         notes: None,
         finding: None,
+        project_find: None,
         agent_picker: None,
         agents_card: None,
         usage_popover: None,
@@ -569,7 +573,9 @@ fn open(
     #[cfg(target_os = "linux")]
     window.view().set_desktop_commands(commands.0, commands.1);
     window.set_appearance(fixed)?;
-    window.view().set_menus(if with_bar { &menus::APP } else { &menus::ONE })?;
+    let keymap = super::shortcuts::of_settings(&keybinds);
+    window.view().set_menus(&keymap.menus(if with_bar { &menus::APP } else { &menus::ONE }))?;
+    super::shortcuts::set(keymap);
     window.view().set_option(option);
     if hidden {
         window.view().retitle(Command::ToggleSidebar as isize, SHOW_SIDEBAR)?;
@@ -1024,15 +1030,8 @@ const LINK_MODIFIERS: usize = if cfg!(target_os = "linux") {
     modifiers::COMMAND
 };
 
-/// Tab's key, the brackets' and the equals sign's, in their places on a
-/// U.S. keyboard.
+/// Tab's key.
 const TAB: u16 = 0x30;
-const RIGHT_BRACKET: u16 = 0x1e;
-const LEFT_BRACKET: u16 = 0x21;
-const EQUAL: u16 = 0x18;
-
-/// The keys of the digits 1 to 9, in their places on a U.S. keyboard.
-const DIGITS: [u16; 9] = [0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1a, 0x1c, 0x19];
 
 /// The arrow keys' codes (`kVK_LeftArrow`..`kVK_UpArrow`).
 const LEFT: u16 = 0x7b;
@@ -1135,6 +1134,8 @@ struct Viewer {
     notes: Option<notes::Panel>,
     /// Search, while it shows.
     finding: Option<super::finder::Finder>,
+    /// Find in Project: shown, or put away with its words.
+    project_find: Option<Box<super::project_find::ProjectFind>>,
     /// The agent picker, while it shows; and the profile started last
     /// from this window, by its computer.
     agent_picker: Option<super::agent_picker::AgentPicker>,
@@ -1664,7 +1665,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1852,6 +1853,8 @@ impl Viewer {
                         // A chat's own: nothing where none is in front.
                         Command::PreviousMessage | Command::NextMessage | Command::AboutConversation => {}
                         Command::ForkConversation | Command::AskOnTheSide | Command::ContinueConversation => self.takeback_command(view, command),
+                        Command::Shortcuts => self.open_shortcuts(view, false),
+                        Command::FindInProject => self.find_in_project(view),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2433,7 +2436,11 @@ impl Viewer {
             bar.foot.on = settings.bar;
         }
         let updates = settings.agent_updates != self.settings.agent_updates;
+        let keys = (&settings.keybinds, settings.ghostty_keys) != (&self.settings.keybinds, self.settings.ghostty_keys);
         self.settings = settings;
+        if keys {
+            self.install_keys(view);
+        }
         // The bar's count of this computer's updates goes at once where
         // they are turned off, and is asked for where they are turned on.
         if updates {
@@ -3333,6 +3340,7 @@ impl Viewer {
         rows.push_str(&self.describe_starting());
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
+        rows.push_str(&self.describe_project_find());
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_actions_page());
@@ -3601,6 +3609,7 @@ impl Viewer {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
+        self.draw_project_find(view, &mut over);
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_actions_page(view, &mut over);
@@ -4286,40 +4295,12 @@ fn shown_title(title: &str) -> String {
     title.replace(desktop::window::MENU_DETAIL, " · ")
 }
 
-/// The command a key is the shortcut of, by its place on the keyboard: the
-/// menu misses some where a layout types another character there.
+/// The command a key is the shortcut of, where the menus did not take it:
+/// keys a person gave a command that the menus cannot match on their
+/// keyboard, and keys told by their place on it, where a layout types
+/// another character there.
 fn shortcut_of(key: &native::Key) -> Option<Command> {
-    use modifiers::{COMMAND, CONTROL, OPTION, SHIFT};
-    const TERMINALS: [Command; 9] = [
-        Command::Terminal1, Command::Terminal2, Command::Terminal3,
-        Command::Terminal4, Command::Terminal5, Command::Terminal6,
-        Command::Terminal7, Command::Terminal8, Command::LastTerminal,
-    ];
-    Some(match (key.modifiers & (SHIFT | CONTROL | OPTION | COMMAND), key.code) {
-        (COMMAND, code) if let Some(place) = DIGITS.iter().position(|&digit| digit == code) => TERMINALS[place],
-        (COMMAND, 0x1f) => Command::OpenFolder,
-        (held, 0x05) if held == COMMAND | OPTION => Command::Review,
-        (held, 0x11) if held == COMMAND | OPTION => Command::SwitchForm,
-        (CONTROL, TAB) => Command::NextTerminal,
-        (held, TAB) if held == CONTROL | SHIFT => Command::PreviousTerminal,
-        (held, RIGHT_BRACKET) if held == COMMAND | SHIFT => Command::NextTerminal,
-        (held, LEFT_BRACKET) if held == COMMAND | SHIFT => Command::PreviousTerminal,
-        (COMMAND, RIGHT_BRACKET) => Command::NextPane,
-        (COMMAND, LEFT_BRACKET) => Command::PreviousPane,
-        (held, LEFT) if held == COMMAND | OPTION => Command::PaneLeft,
-        (held, RIGHT) if held == COMMAND | OPTION => Command::PaneRight,
-        (held, UP) if held == COMMAND | OPTION => Command::PaneUp,
-        (held, DOWN) if held == COMMAND | OPTION => Command::PaneDown,
-        (held, RETURN | ENTER) if held == COMMAND | SHIFT => Command::ZoomPane,
-        (held, LEFT_BRACKET) if held == COMMAND | OPTION => Command::NavigateBack,
-        (held, LEFT) if held == CONTROL | COMMAND => Command::DividerLeft,
-        (held, RIGHT) if held == CONTROL | COMMAND => Command::DividerRight,
-        (held, UP) if held == CONTROL | COMMAND => Command::DividerUp,
-        (held, DOWN) if held == CONTROL | COMMAND => Command::DividerDown,
-        (held, EQUAL) if held == CONTROL | COMMAND => Command::BalanceSplit,
-        (held, RIGHT_BRACKET) if held == COMMAND | OPTION => Command::NavigateForward,
-        _ => return None,
-    })
+    super::shortcuts::now().pressed(key)
 }
 
 /// A key as AppKit would hand it to the view: `down`, `repeat`, `up`, or
