@@ -229,6 +229,12 @@ impl Bar {
         [settings, Rect { x: foot.x + foot.width - width, y, width, height }]
     }
 
+    /// The computer's name and its cuts, to be measured: whole, then a
+    /// letter shorter at a time with an ellipsis.
+    pub(super) fn computer_texts(&self) -> Vec<(Style, String)> {
+        name_cuts(&self.computer_words()).into_iter().map(|cut| (Style::Message, cut)).collect()
+    }
+
     /// The name of the computer in front, as its heading says it.
     pub(super) fn computer_words(&self) -> String {
         self.list.groups.iter().find(|group| group.name == self.list.active).map_or_else(|| Group::local().title().to_owned(), |group| group.title().to_owned())
@@ -309,7 +315,12 @@ impl Bar {
                 let mark = Rect { x: r.x + p.px(lead), width: p.px(16.), ..r };
                 let x = mark.x + mark.width + p.px(gap);
                 let words = Rect { x, width: chevron.x - p.px(tail) - x, ..r };
-                p.text(words, &name, Style::Message, Align::Start, ink);
+                // The longest of its cuts that fits whole: each is drawn
+                // once, however the list's edge is dragged.
+                let shown = name_cuts(&name).into_iter().find(|cut| self.wide(Style::Message, cut) <= words.width);
+                if let Some(shown) = shown {
+                    p.text(words, &shown, Style::Message, Align::Start, ink);
+                }
                 p.icon(mark, Icon::Monitor, ink);
                 true
             }
@@ -356,4 +367,19 @@ impl Bar {
     pub fn bell_button(&self) -> Option<Rect> {
         self.listed().then(|| self.bell_rect())
     }
+}
+
+/// A name whole, then cut a letter at a time from its end, each cut with an
+/// ellipsis, down to its first letter.
+fn name_cuts(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut cuts = vec![name.to_owned()];
+    for n in (1..chars.len()).rev() {
+        let kept: String = chars.iter().take(n).collect();
+        let cut = format!("{}…", kept.trim_end());
+        if !kept.trim_end().is_empty() && !cuts.contains(&cut) {
+            cuts.push(cut);
+        }
+    }
+    cuts
 }

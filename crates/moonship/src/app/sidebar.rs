@@ -661,7 +661,8 @@ impl Bar {
         let mut known = std::mem::take(&mut self.widths.0);
         let mut now = HashMap::<Style, HashMap<String, i32>>::new();
         let mut moved = false;
-        let tabs = self.tab_texts();
+        let mut tabs = self.tab_texts();
+        tabs.extend(self.computer_texts());
         for (style, text) in self.list_texts().chain(tabs.iter().map(|(style, text)| (*style, text.as_str()))) {
             let texts = now.entry(style).or_default();
             if !texts.contains_key(text) {
