@@ -448,6 +448,21 @@ pub fn moment(zone: &dyn Zone, at: i64, now: i64) -> String {
 
 /// A moment as a list's narrow column says it: "Today 09:00", "Mon
 /// 09:00", "3 Jan 09:00".
+/// A time gone by, as short: "Today 09:00", "Yesterday 09:00", "Sat
+/// 09:00" within a week, else its date (0.31).
+pub fn short_past(zone: &dyn Zone, at: i64, now: i64) -> String {
+    let (then, today) = (wall(zone, at), wall(zone, now));
+    let clock = then.clock.text();
+    let day = |name: &str| name.get(..3).unwrap_or(name).to_owned();
+    match today.days - then.days {
+        0 => format!("Today {clock}"),
+        1 => format!("Yesterday {clock}"),
+        2..=6 => format!("{} {clock}", day(DAYS[then.weekday])),
+        _ if then.date.year == today.date.year => format!("{} {} {clock}", then.date.day, day(MONTHS[usize::from(then.date.month - 1)])),
+        _ => format!("{} {} {}", then.date.day, day(MONTHS[usize::from(then.date.month - 1)]), then.date.year),
+    }
+}
+
 pub fn short(zone: &dyn Zone, at: i64, now: i64) -> String {
     let (then, today) = (wall(zone, at), wall(zone, now));
     let clock = then.clock.text();

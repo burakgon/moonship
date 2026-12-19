@@ -27,9 +27,6 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Sizes, in points.
-const WIDE: f64 = 980.;
-const HIGH: f64 = 760.;
-const MARGIN: f64 = 24.;
 const PAD: f64 = 24.;
 const HEAD: f64 = 86.;
 const STRIP: f64 = 64.;
@@ -872,11 +869,11 @@ impl PullPage {
         }
     }
 
-    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, theme: &Theme) -> Outcome {
-        let outcome = self.input_here(view, event, size, scale, theme);
+    pub fn input(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> Outcome {
+        let outcome = self.input_here(view, event, room, scale, theme);
         // Read Them: the first comment from outside, at the top of the body.
         if std::mem::take(&mut self.seek_outside) {
-            let scene = self.scene(size, scale, theme, 0);
+            let scene = self.scene(room, scale, theme, 0);
             if let Some(y) = scene.outside_at {
                 self.scroll = (f64::from(y - scene.body.y) - 14. * scale).clamp(0., scene.most);
             }
@@ -884,8 +881,8 @@ impl PullPage {
         outcome
     }
 
-    fn input_here(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, theme: &Theme) -> Outcome {
-        let scene = self.scene(size, scale, theme, 0);
+    fn input_here(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> Outcome {
+        let scene = self.scene(room, scale, theme, 0);
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
                 view.request_frame();
@@ -1622,22 +1619,15 @@ impl PullPage {
         (icon, ink, first, second, buttons)
     }
 
-    fn scene(&self, size: (usize, usize), scale: f64, theme: &Theme, step: u8) -> Scene {
+    fn scene(&self, room: Rect, scale: f64, theme: &Theme, step: u8) -> Scene {
         let px = |n: f64| (n * scale).round() as i32;
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let width = if w - 2 * px(MARGIN) >= px(560.) { (w - 2 * px(MARGIN)).min(px(WIDE)) } else { (w - 2 * px(8.)).max(0) };
-        let height = if h - 2 * px(MARGIN) >= px(420.) { (h - 2 * px(MARGIN)).min(px(HIGH)) } else { (h - 2 * px(8.)).max(0) };
-        let x = (w - width) / 2;
-        let mut y = ((h - height) / 2 - px(20.)).max(((h - height) / 2).min(px(MARGIN)));
-        // Clear of the window's own buttons.
-        if cfg!(target_os = "macos") && x < px(84.) {
-            y = y.max(px(44.)).min((h - height).max(0));
-        }
-        let sheet = Rect { x, y, width, height };
+        // The tab's room: under the strip, or its part beside the chat
+        // (0.31).
+        let sheet = room;
         let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held, outside_at: None };
         let c = theme.chrome;
-        // A page as Settings is.
-        super::look::page(&mut Paint { marks: &mut d.marks, scale }, size, sheet, theme);
+        // The tab's own ground, over what the Terminal under it shows.
+        Paint { marks: &mut d.marks, scale }.fill(sheet, 0., super::card::tint(theme.background, 0xff));
         let _ = writeln!(d.words, "pr page {sheet} #{} {}", self.number, self.page.as_ref().map_or("unread", |page| page.state));
         let (left, right) = (sheet.x + px(PAD), sheet.x + sheet.width - px(PAD));
         // The comments the agent is not told of by itself, with Hand to
@@ -2606,15 +2596,26 @@ impl PullPage {
         }
     }
 
-    /// Draws it over the window, and tells where the caret is.
-    pub fn draw(&self, step: u8, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
-        let scene = self.scene(size, scale, theme, step);
+    /// What its tab in the workspace's strip is called: "#128 Title", or
+    /// the number alone until the title is read (0.31).
+    pub fn tab_name(&self) -> String {
+        match (self.number, self.page.as_ref().map(|page| page.title.as_str()).filter(|title| !title.is_empty())) {
+            (0, Some(title)) => title.to_owned(),
+            (0, None) => "Pull request".to_owned(),
+            (number, Some(title)) => format!("#{number} {title}"),
+            (number, None) => format!("#{number}"),
+        }
+    }
+
+    /// Draws it in its tab's room, and tells where the caret is.
+    pub fn draw(&self, step: u8, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let scene = self.scene(room, scale, theme, step);
         marks.extend(scene.marks);
         scene.caret
     }
 
-    pub fn describe(&self, size: (usize, usize), scale: f64, theme: &Theme) -> String {
-        self.scene(size, scale, theme, 0).words
+    pub fn describe(&self, room: Rect, scale: f64, theme: &Theme) -> String {
+        self.scene(room, scale, theme, 0).words
     }
 }
 

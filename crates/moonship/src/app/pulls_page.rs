@@ -33,9 +33,6 @@ use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const WIDE: f64 = 1160.;
-const HIGH: f64 = 800.;
-const MARGIN: f64 = 24.;
 const HEAD: f64 = 56.;
 const ROW: f64 = 58.;
 const GROUP: f64 = 34.;
@@ -690,13 +687,13 @@ impl PullsPage {
 
     /// Where the sheet's parts stand: the sheet, the name's field, the
     /// agent's select, the tick, Cancel and Start workspace.
-    fn sheet(&self, size: (usize, usize), scale: f64) -> Option<[Rect; 6]> {
+    fn sheet(&self, room: Rect, scale: f64) -> Option<[Rect; 6]> {
         self.start.as_ref()?;
         let p = |n: f64| px(n, scale);
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let width = p(520.).min(w - p(40.));
+        // Over the page, in the middle of its room.
+        let width = p(520.).min(room.width - p(40.));
         let height = p(430.);
-        let card = Rect { x: (w - width) / 2, y: (h - height) / 2, width, height };
+        let card = Rect { x: room.x + (room.width - width) / 2, y: room.y + (room.height - height) / 2, width, height };
         let x = card.x + p(24.);
         let inner = card.width - p(48.);
         let name = Rect { x, y: card.y + p(86.), width: inner, height: p(34.) };
@@ -709,8 +706,8 @@ impl PullsPage {
         Some([card, name, agent, tell, cancel, go])
     }
 
-    fn sheet_at(&self, size: (usize, usize), scale: f64, x: f64, y: f64) -> Option<Spot> {
-        let [card, name, agent, tell, cancel, go] = self.sheet(size, scale)?;
+    fn sheet_at(&self, room: Rect, scale: f64, x: f64, y: f64) -> Option<Spot> {
+        let [card, name, agent, tell, cancel, go] = self.sheet(room, scale)?;
         for (spot, r) in [(Spot::StartName, name), (Spot::StartAgent, agent), (Spot::StartTell, tell), (Spot::StartCancel, cancel), (Spot::StartGo, go)] {
             if r.contains(x, y) {
                 return Some(spot);
@@ -729,12 +726,12 @@ impl PullsPage {
     }
 
     /// The sheet's own events: true where it took them.
-    fn sheet_input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Option<Outcome> {
-        let rects = self.sheet(size, scale)?;
+    fn sheet_input(&mut self, view: View, event: &Event, room: Rect, scale: f64) -> Option<Outcome> {
+        let rects = self.sheet(room, scale)?;
         let [card, _, agent_r, ..] = rects;
         match event {
             Event::Mouse(m) => {
-                let spot = self.sheet_at(size, scale, m.x, m.y);
+                let spot = self.sheet_at(room, scale, m.x, m.y);
                 match m.kind {
                     MouseKind::Moved => {
                         window::set_pointer(match &spot {
@@ -818,11 +815,11 @@ impl PullsPage {
         Outcome::Begin(Box::new(Begin { row: start.row.clone(), name, agent: start.agent.clone(), tell: start.tell }))
     }
 
-    fn draw_sheet(&self, size: (usize, usize), scale: f64, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
-        let (Some(start), Some([card, name, agent, tell, cancel, go])) = (&self.start, self.sheet(size, scale)) else { return None };
+    fn draw_sheet(&self, room: Rect, scale: f64, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
+        let (Some(start), Some([card, name, agent, tell, cancel, go])) = (&self.start, self.sheet(room, scale)) else { return None };
         let c = &theme.chrome;
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
-        p.fill(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., theme.scrim());
+        p.fill(room, 0., theme.scrim());
         the::surface(p, card, the_scale::GROUP, theme.plane(1), true, theme);
         let x = card.x + p.px(24.);
         let inner = card.width - p.px(48.);
@@ -946,12 +943,10 @@ impl PullsPage {
         list.open_rows().iter().find(|other| other.root == row.root && other.branch == row.base && other.number != row.number).map(|other| other.number)
     }
 
-    fn lay_out(&self, list: &PullList, size: (usize, usize), scale: f64) -> Layout {
+    fn lay_out(&self, list: &PullList, room: Rect, scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let sheet_w = (w - 2 * p(MARGIN)).min(p(WIDE)).max(p(320.));
-        let sheet_h = (h - 2 * p(MARGIN)).min(p(HIGH)).max(p(300.));
-        let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
+        // The page stands in the window's middle, in its room (0.31).
+        let sheet = room;
         let title = Rect { x: sheet.x + p(PAD), y: sheet.y, width: p(500.), height: p(HEAD) };
         let side = p(28.);
         let close = Rect { x: sheet.x + sheet.width - p(PAD) + p(6.) - side, y: sheet.y + (p(HEAD) - side) / 2, width: side, height: side };
@@ -1217,7 +1212,7 @@ impl PullsPage {
         self.chosen_at(list).and_then(|at| self.rows_of(list).get(at)).cloned()
     }
 
-    fn move_chosen(&mut self, list: &PullList, down: bool, size: (usize, usize), scale: f64) {
+    fn move_chosen(&mut self, list: &PullList, down: bool, room: Rect, scale: f64) {
         let order = self.order(list);
         if order.is_empty() {
             return;
@@ -1231,7 +1226,7 @@ impl PullsPage {
         let Some(row) = order.get(next).and_then(|at| self.rows_of(list).get(*at)) else { return };
         self.chosen = Some((row.root.clone(), row.number));
         // In sight.
-        let l = self.lay_out(list, size, scale);
+        let l = self.lay_out(list, room, scale);
         if let Some((_, r)) = l.rows.iter().find(|(at, _)| Some(*at) == order.get(next).copied()) {
             if r.y < l.list.y {
                 self.scroll -= l.list.y - r.y + 8;
@@ -1332,12 +1327,12 @@ impl PullsPage {
         }
     }
 
-    pub fn input(&mut self, view: View, list: &mut PullList, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+    pub fn input(&mut self, view: View, list: &mut PullList, event: &Event, room: Rect, scale: f64) -> Outcome {
         view.request_frame();
-        if let Some(outcome) = self.sheet_input(view, event, size, scale) {
+        if let Some(outcome) = self.sheet_input(view, event, room, scale) {
             return outcome;
         }
-        let l = self.lay_out(list, size, scale);
+        let l = self.lay_out(list, room, scale);
         match event {
             Event::Mouse(m) => {
                 let spot = self.at(list, &l, m.x, m.y, scale);
@@ -1380,7 +1375,7 @@ impl PullsPage {
                         if let (Some(a), Some(b)) = (pressed, spot)
                             && a == b
                         {
-                            return self.press(view, list, a, &l, size, scale);
+                            return self.press(view, list, a, &l, room, scale);
                         }
                     }
                     _ => {}
@@ -1399,8 +1394,8 @@ impl PullsPage {
                 let primary = held == modifiers::COMMAND || cfg!(target_os = "linux") && held == modifiers::CONTROL;
                 if self.focus == Some(Spot::ViewName) {
                     match key.code {
-                        0x35 => self.press(view, list, Spot::ViewCancel, &l, size, scale),
-                        0x24 | 0x4c => self.press(view, list, Spot::ViewKeep, &l, size, scale),
+                        0x35 => self.press(view, list, Spot::ViewCancel, &l, room, scale),
+                        0x24 | 0x4c => self.press(view, list, Spot::ViewKeep, &l, room, scale),
                         _ => {
                             if let Some(field) = &mut self.naming {
                                 field.edit_key(view, key);
@@ -1417,7 +1412,7 @@ impl PullsPage {
                         self.scroll = 0;
                     }
                     0x35 => return Outcome::Close,
-                    0x7e | 0x7d if held == 0 => self.move_chosen(list, key.code == 0x7d, size, scale),
+                    0x7e | 0x7d if held == 0 => self.move_chosen(list, key.code == 0x7d, room, scale),
                     // Return opens it; ⌘Return starts a workspace on it.
                     0x24 | 0x4c if held == 0 || primary => {
                         let at = self.chosen_at(list).or_else(|| self.order(list).first().copied());
@@ -1468,7 +1463,7 @@ impl PullsPage {
         }
     }
 
-    fn press(&mut self, view: View, list: &mut PullList, spot: Spot, l: &Layout, size: (usize, usize), scale: f64) -> Outcome {
+    fn press(&mut self, view: View, list: &mut PullList, spot: Spot, l: &Layout, room: Rect, scale: f64) -> Outcome {
         let waker = view.waker();
         let place = |spot: &Spot| -> Rect {
             match spot {
@@ -1564,14 +1559,14 @@ impl PullsPage {
                 _ => return Outcome::Changes,
             },
         }
-        let _ = (size, scale);
+        let _ = (room, scale);
         Outcome::Stay
     }
 
-    pub fn draw(&self, list: &PullList, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
-        let l = self.lay_out(list, size, scale);
+    pub fn draw(&self, list: &PullList, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let l = self.lay_out(list, room, scale);
         let c = &theme.chrome;
-        the::page(&mut Paint { marks: &mut *marks, scale }, size, l.sheet, theme);
+        the::middle(&mut Paint { marks: &mut *marks, scale }, l.sheet, theme);
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let mut caret = None;
@@ -1805,16 +1800,16 @@ impl PullsPage {
                 the::button(&mut p, *r, label, None, the::Kind::Plain, State::hover(lit(spot)), theme);
             }
         }
-        if let Some(at) = self.draw_sheet(size, scale, theme, &mut p) {
+        if let Some(at) = self.draw_sheet(l.sheet, scale, theme, &mut p) {
             caret = Some(at);
         }
         caret
     }
 
     /// The page in lines for the window's seam.
-    pub fn describe(&self, list: &PullList, size: (usize, usize), scale: f64) -> String {
+    pub fn describe(&self, list: &PullList, room: Rect, scale: f64) -> String {
         use std::fmt::Write as _;
-        let l = self.lay_out(list, size, scale);
+        let l = self.lay_out(list, room, scale);
         let mut out = String::new();
         let rows = self.rows_of(list);
         let _ = writeln!(out, "pulls page {} {} {}{}", l.sheet, self.scope.filter, rows.len(), if list.reading() { " reading" } else { "" });
@@ -1860,7 +1855,7 @@ impl PullsPage {
         if let Some((_, button, words)) = &l.more {
             let _ = writeln!(out, "pulls more {button} {words} | Load more");
         }
-        if let (Some(start), Some([card, name, agent, tell, cancel, go])) = (&self.start, self.sheet(size, scale)) {
+        if let (Some(start), Some([card, name, agent, tell, cancel, go])) = (&self.start, self.sheet(room, scale)) {
             let _ = writeln!(out, "pulls start {card} #{} {}", start.row.number, start.row.branch);
             let _ = writeln!(out, "pulls start-name {name} {}", start.name.value);
             let _ = writeln!(out, "pulls start-agent {agent} {}", start.agent);

@@ -1,37 +1,46 @@
-//! Where everything in a diff goes. One pass draws it, tells where a press
-//! lands and says it in words, so that the three never differ.
-use super::{Action, Changes, Kind, diff::{Diff, Row}, find::Hit, notes::Editor, rows::{Band, Room}, visible};
+//! Where everything of the page goes. One pass draws it, tells where a
+//! press lands and says it in words, so that the three never differ.
+use super::{
+    Action, Changes, Kind, Relaxed, SHAPE, Spot, review,
+    diff::{Diff, Row},
+    find::Hit,
+    gaps::Who,
+    page::{Load, Piece, Section},
+    pictures::{self, Side},
+    rows::{Band, Room},
+    visible,
+};
 use crate::app::{
     card::{self, Paint, tint},
     files::syntax,
     glyphs::Style,
     icons::Icon,
+    look::{self, Kind as Look, State},
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::measure,
-    theme::{Rgba, Theme},
+    theme::Theme,
 };
 use std::fmt::Write as _;
 
-/// Sizes, in points, as the design has them.
-const BAR: f64 = 32.;
-const TOP: f64 = 2.;
-pub(super) const LINE: f64 = 21.;
-const SQUARE: f64 = 28.;
-/// From this width on there is room for two columns.
+/// Sizes, in points, as the drawing has them.
+const BAR: f64 = 40.;
+pub(super) const LINE: f64 = 20.;
+/// From this width on there is room for two columns, and for the list of
+/// files beside the page.
 const WIDE: f64 = 680.;
-/// The card's own corners: what is drawn at its foot keeps off them.
-const ROUND: f64 = 12.;
-/// Where line numbers end, unless they are long, and how far from there the
-/// code begins: the sign is between them.
-const NUMBER: f64 = 28.;
-const SIGN: f64 = 24.;
+const LISTED: f64 = 760.;
+pub(super) const LIST: f64 = 236.;
+/// The page's files stand this far in from its sides.
+const INSET: f64 = 10.;
+const SIGN: f64 = 16.;
+const CORNER: f64 = 7.;
 
-fn bottom(r: Rect) -> i32 {
+pub(super) fn bottom(r: Rect) -> i32 {
     r.y + r.height
 }
 
-fn end(r: Rect) -> i32 {
+pub(super) fn end(r: Rect) -> i32 {
     r.x + r.width
 }
 
@@ -39,24 +48,37 @@ fn end(r: Rect) -> i32 {
 pub(super) struct Geometry {
     pub area: Rect,
     pub bar: Rect,
+    /// The list of files at the left, where it is shown.
+    pub list: Option<Rect>,
+    /// Where the files are, one under the other.
     pub code: Rect,
     pub scale: f64,
-    /// There is room for two columns.
-    wide: bool,
-    /// From the left of a column: where its line numbers end and its code
-    /// begins.
-    number: i32,
-    gutter: i32,
+    /// From the left of a column: where its line numbers end.
+    pub number: i32,
     pub room: Room,
+    /// How wide a cell of code is, in pixels.
+    pub cell: f64,
 }
 
 impl Geometry {
-    fn px(&self, points: f64) -> i32 {
+    pub fn px(&self, points: f64) -> i32 {
         (points * self.scale).round() as i32
     }
 
+    /// How many points of the page are in sight.
     pub fn page(&self) -> f64 {
-        f64::from(self.code.height) / f64::from(self.px(LINE).max(1))
+        f64::from(self.code.height) / self.scale
+    }
+
+    /// A file's card, left to right.
+    pub fn card(&self) -> Rect {
+        Rect { x: self.code.x + self.px(INSET), width: self.code.width - 2 * self.px(INSET) - self.px(6.), ..self.code }
+    }
+
+    /// Where a piece of the page is on the screen.
+    pub fn place(&self, top: f64, y: f64, height: f64) -> Rect {
+        let card = self.card();
+        Rect { x: card.x, width: card.width, y: self.code.y + ((y - top) * self.scale).round() as i32, height: (height * self.scale).round() as i32 }
     }
 }
 
@@ -67,106 +89,130 @@ pub(super) struct Scene {
     /// Everything in words, when they are asked for.
     pub words: Option<String>,
     pub caret: Option<Rect>,
+    /// Where each gap was drawn: the file, which of its gaps, and where.
+    pub gaps: Vec<(usize, usize, Rect)>,
 }
 
 impl Scene {
     pub fn at(&self, x: f64, y: f64) -> Option<Action> {
         self.hits.iter().rev().find(|(_, rect)| rect.contains(x, y)).map(|&(action, _)| action)
     }
+
+    pub fn rect_of(&self, action: Action) -> Option<Rect> {
+        self.hits.iter().find(|(other, _)| *other == action).map(|&(_, rect)| rect)
+    }
 }
 
-struct Canvas<'a> {
-    p: Paint<'a, 'static>,
-    theme: &'a Theme,
+pub(super) struct Canvas<'a> {
+    pub p: Paint<'a, 'static>,
+    pub theme: &'a Theme,
     hits: &'a mut Vec<(Action, Rect)>,
-    words: &'a mut Option<String>,
+    pub words: &'a mut Option<String>,
     hover: Option<Action>,
-    /// The card under the strip, whose foot is round.
-    area: Rect,
+    pressed: Option<Action>,
+    /// What a press can reach: the files' part, while they are drawn.
+    pub clip: Option<Rect>,
 }
 
 impl Canvas<'_> {
-    fn px(&self, points: f64) -> i32 {
+    pub fn px(&self, points: f64) -> i32 {
         self.p.px(points)
     }
 
-    fn wide(&self, style: Style, text: &str) -> i32 {
+    pub fn hover(&self) -> Option<Action> {
+        self.hover
+    }
+
+    pub fn hover_is(&self, action: Action) -> bool {
+        self.hover == Some(action)
+    }
+
+    pub fn wide(&self, style: Style, text: &str) -> i32 {
         (style.wide(text) * self.p.scale).ceil() as i32 + 1
     }
 
-    fn hit(&mut self, action: Action, rect: Rect) {
+    pub fn hit(&mut self, action: Action, rect: Rect) {
+        let rect = match self.clip {
+            Some(clip) => {
+                let (x, y) = (rect.x.max(clip.x), rect.y.max(clip.y));
+                Rect { x, y, width: end(rect).min(end(clip)) - x, height: bottom(rect).min(bottom(clip)) - y }
+            }
+            None => rect,
+        };
         if rect.width > 0 && rect.height > 0 {
             self.hits.push((action, rect));
         }
     }
 
-    fn say(&mut self, what: std::fmt::Arguments<'_>, rect: Rect, words: &str) {
+    pub fn say(&mut self, what: std::fmt::Arguments<'_>, rect: Rect, words: &str) {
         if let Some(out) = self.words {
             let _ = writeln!(out, "{what} {rect} {words}");
         }
     }
 
-    /// Fills a row over the whole card, or a part of it, as far as the
-    /// card's round corners let it.
-    fn row(&mut self, r: Rect, color: Rgba) {
-        let round = bottom(self.area) - self.px(ROUND);
-        let straight = (round - r.y).clamp(0, r.height);
-        self.p.fill(Rect { height: straight, ..r }, 0., color);
-        let radius = f64::from(self.px(ROUND));
-        for y in r.y + straight..bottom(r).min(bottom(self.area)) {
-            let down = f64::from(y - round) + 0.5;
-            let inset = (radius - (radius * radius - down * down).max(0.).sqrt()).round() as i32;
-            let x = r.x.max(self.area.x + inset);
-            let width = end(r).min(end(self.area) - inset) - x;
-            self.p.fill(Rect { x, y, width, height: 1 }, 0., color);
-        }
+    fn state(&self, action: Action) -> State {
+        State { hover: self.hover == Some(action), pressed: self.pressed == Some(action), off: false, focus: false }
     }
 
-    fn square(&mut self, action: Action, what: &str, rect: Rect, icon: Icon, size: f64, lit: bool) {
+    /// An icon that does something, with words for its tooltip.
+    fn square(&mut self, action: Action, what: &str, rect: Rect, icon: Icon, size: f64) {
         let c = &self.theme.chrome;
         let over = self.hover == Some(action);
         if over {
-            self.p.fill(rect, 8., tint(c.label, 0x12));
+            self.p.fill(rect, 6., self.theme.over());
         }
-        self.p.sized(rect, icon, size, if over || lit { c.label } else { c.secondary });
+        self.p.sized(rect, icon, size, if over { c.label } else { c.secondary });
         self.say(format_args!("change {what}"), rect, "");
         self.hit(action, rect);
     }
 
-    /// A button with a word on it, and the key that does the same.
-    fn button(&mut self, action: Action, what: &str, rect: Rect, label: &str, key: &str, main: bool) {
-        let c = self.theme.chrome;
-        let over = self.hover == Some(action);
-        let (face, ink) = if main { (tint(c.label, if over { 0xdd } else { 0xff }), self.theme.background) } else { (tint(c.label, if over { 0x20 } else { 0x12 }), c.label) };
-        self.p.fill(rect, 8., face);
-        let style = if main { Style::Heading } else { Style::Tab };
-        let (width, beside) = (self.wide(style, label), if key.is_empty() { 0 } else { self.wide(Style::Message, key) + self.px(7.) });
-        let x = rect.x + (rect.width - width - beside) / 2;
-        self.p.text(Rect { x, width, ..rect }, label, style, Align::Start, ink);
-        if beside > 0 {
-            let quiet = std::array::from_fn(|i| ((u16::from(c.card[i]) + 2 * u16::from(c.secondary[i])) / 3) as u8);
-            self.p.text(Rect { x: x + width + self.px(7.), width: beside, ..rect }, key, Style::Message, Align::Start, if main { quiet } else { c.tertiary });
+    /// A button with words, and its key in a cap after them.
+    #[allow(clippy::too_many_arguments)]
+    fn button(&mut self, action: Action, what: &str, rect: Rect, label: &str, icon: Option<Icon>, key: Option<&str>, kind: Look) {
+        let state = self.state(action);
+        match key {
+            None => look::button(&mut self.p, rect, label, icon, kind, state, self.theme),
+            Some(key) => {
+                look::button(&mut self.p, rect, "", None, kind, state, self.theme);
+                let c = &self.theme.chrome;
+                let caps = look::caps_wide(&[key], look::Cap::Small, self.p.scale);
+                let words = self.wide(Style::Quiet, label);
+                let icon_w = if icon.is_some() { self.px(18.) } else { 0 };
+                let x = rect.x + (rect.width - icon_w - words - self.px(6.) - caps) / 2;
+                if let Some(icon) = icon {
+                    self.p.sized(Rect { x, width: self.px(14.), ..rect }, icon, 13., c.secondary);
+                }
+                self.p.text(Rect { x: x + icon_w, width: words, ..rect }, label, Style::Quiet, Align::Start, c.label);
+                let at = x + icon_w + words + self.px(6.) + caps;
+                look::caps(&mut self.p, at, rect.y + rect.height / 2, &[key], self.theme);
+            }
         }
         self.say(format_args!("change {what}"), rect, label);
         self.hit(action, rect);
     }
+
+    fn button_wide(&self, label: &str, icon: bool, key: Option<&str>) -> i32 {
+        let caps = key.map_or(0, |key| look::caps_wide(&[key], look::Cap::Small, self.p.scale) + self.px(6.));
+        look::button_wide(label, icon, self.p.scale) + caps
+    }
 }
 
 /// Text of several lines on one.
-fn flat(text: &str) -> String {
+pub(super) fn flat(text: &str) -> String {
     visible(&text.replace('\n', "⏎"))
 }
 
 /// A key as it is written on this computer.
-fn primary(key: &'static str) -> &'static str {
+pub(super) fn primary(key: &'static str) -> &'static str {
     match key {
         "⌘⏎" if cfg!(target_os = "linux") => "Ctrl ⏎",
+        "⌘F" if cfg!(target_os = "linux") => "Ctrl F",
         key => key,
     }
 }
 
 /// A name cut where it says least, in the middle.
-fn cut(style: Style, text: &str, room: f64) -> String {
+pub(super) fn cut(style: Style, text: &str, room: f64) -> String {
     if style.wide(text) <= room {
         return text.into();
     }
@@ -176,152 +222,254 @@ fn cut(style: Style, text: &str, room: f64) -> String {
     if most == 0 { String::new() } else { keep(most - 1) }
 }
 
-/// Where a file is, as far as there is room: what comes first goes first.
-fn lead(parts: &[String], room: f64) -> String {
-    const BETWEEN: &str = "  /  ";
-    let whole = |from: usize| format!("{}{}{BETWEEN}", if from > 0 { "…  /  " } else { "" }, parts[from..].join(BETWEEN));
-    (0..parts.len()).map(whole).find(|text| Style::Message.wide(text) <= room).unwrap_or_default()
+/// How many lines no change touched stand before the change whose head is
+/// line `at`: from the file's top, or from the change before.
+fn unchanged(diff: &Diff, at: usize) -> Option<usize> {
+    // "@@ -40,6 +40,9 @@": where the old side's lines begin, and how many.
+    let old = |at: usize| -> Option<(usize, usize)> {
+        let range = diff.lines.get(at)?.text.strip_prefix("@@ -")?.split(' ').next()?;
+        let mut parts = range.split(',');
+        let start: usize = parts.next()?.parse().ok()?;
+        let count: usize = parts.next().map_or(Some(1), |count| count.parse().ok())?;
+        Some((start, count))
+    };
+    let (start, _) = old(at)?;
+    let which = diff.hunks.iter().position(|&hunk| hunk == at)?;
+    let after = match which.checked_sub(1).and_then(|before| diff.hunks.get(before)) {
+        Some(&before) => {
+            let (from, count) = old(before)?;
+            from + count
+        }
+        None => 1,
+    };
+    start.checked_sub(after).filter(|n| *n > 0)
+}
+
+/// The letter a file's status is told by, and its ink.
+pub(super) fn letter(status: char, theme: &Theme) -> (char, [u8; 3]) {
+    let c = &theme.chrome;
+    match status {
+        'A' | '?' => ('A', c.status[3]),
+        'D' => ('D', c.status[4]),
+        'U' => ('U', c.status[4]),
+        'R' => ('R', theme.accent()),
+        'C' => ('C', theme.accent()),
+        _ => ('M', c.status[2]),
+    }
 }
 
 impl Changes {
     pub(super) fn geometry(&self, area: Rect, scale: f64) -> Geometry {
         let px = |points: f64| (points * scale).round() as i32;
         let bar = Rect { height: px(BAR).min(area.height), ..area };
-        let top = bottom(bar) + px(TOP);
-        let code = Rect { y: top, height: (bottom(area) - top).max(0), ..area };
-        let wide = area.width >= px(WIDE);
+        let below = Rect { y: bottom(bar), height: (bottom(area) - bottom(bar)).max(0), ..area };
+        let listed = self.list_shown() && area.width >= px(LISTED) && !self.sections.is_empty();
+        let list = listed.then_some(Rect { width: px(LIST), ..below });
+        let code = match list {
+            Some(list) => Rect { x: end(list), width: below.width - list.width, ..below },
+            None => below,
+        };
+        let wide = code.width >= px(WIDE);
         let paired = wide && self.split;
         let cell = Style::Diff.wide("0000000000") / 10.;
-        let digits = self.diff.as_ref().map_or(1, |diff| diff.digits()) as f64;
-        let number = (5. + digits * cell).max(NUMBER);
-        let side = if paired { code.width / 2 } else { code.width };
-        let columns = ((f64::from(side) / scale - number - SIGN - 12.) / cell).floor().max(4.) as usize;
-        let room = Room { columns, paired, notes: f64::from(area.width) / scale - number - SIGN - 48., edition: self.review.edition };
-        Geometry { area, bar, code, scale, wide, number: px(number), gutter: px(number + SIGN), room }
+        let digits = self.sections.iter().filter_map(Section::diff).map(|diff| diff.digits()).max().unwrap_or(2).max(2) as f64;
+        let number = 10. + digits * cell;
+        let card = f64::from(code.width) / scale - 2. * INSET - 6.;
+        let side = if paired { card / 2. } else { card };
+        // Broken, a row that goes on leaves room for its mark.
+        let mark = if Self::wrap() { 2. * cell } else { 0. };
+        let columns = ((side - 2. * number - SIGN - 12. - mark) / cell).floor().max(8.) as usize;
+        let room = Room { columns, paired, wrap: Self::wrap() };
+        Geometry { area, bar, list, code, scale, number: px(number), room, cell: cell * scale }
     }
 
     /// Lays out what is to be drawn, and keeps the place.
     pub(super) fn fit(&mut self, g: &Geometry) {
-        self.prepare(g.room);
+        let laid = Some((g.room, g.code.width));
+        if self.dirty || self.laid != laid {
+            // The file at the top stays where it is, and so does how far
+            // into it the page is.
+            let keep = self.keep.take().or_else(|| {
+                let at = self.front()?;
+                Some((self.sections.get(at)?.file.path.clone(), self.top - self.layout.top_of(at)))
+            });
+            self.gaps_now(g);
+            self.lay_out(g.room, LINE);
+            if let Some((path, into)) = keep
+                && let Some(at) = self.sections.iter().position(|section| section.file.path == path)
+            {
+                self.top = self.layout.top_of(at) + into.max(0.);
+            }
+            (self.dirty, self.laid) = (false, laid);
+        }
+        if let Some((at, line)) = self.reveal.take() {
+            let page = g.page();
+            self.top = match line.and_then(|line| self.line_y(at, line)) {
+                Some(y) => (y - (page / 3.).floor()).max(self.layout.top_of(at)),
+                None => self.layout.top_of(at),
+            };
+        }
         if std::mem::take(&mut self.find.reveal)
-            && let Some(Hit { line, span, .. }) = self.find.current().cloned()
+            && let Some(Hit { file, line, .. }) = self.find.current().cloned()
+            && let Some(y) = self.line_y(file, line)
         {
-            let at = self.rows.partition_point(|row| row.line < line || row.line == line && row.to <= span.start);
-            let (at, page) = (self.display.at(at) as f64, g.page().max(1.));
-            if at < self.scroll || at + 1. > self.scroll + page {
-                self.scroll = (at - (page * 0.35).floor()).max(0.);
+            let page = g.page();
+            if y < self.top || y + LINE > self.top + page {
+                self.top = (y - (page * 0.35).floor()).max(0.);
             }
         }
-        // The last rows can be brought up from the card's round foot.
-        let most = self.display.bands.len() as f64 + 1. - g.page();
-        self.scroll = self.scroll.clamp(0., most.max(0.));
+        let most = self.layout.height - g.page() + 40.;
+        self.top = self.top.clamp(0., most.max(0.));
+        let widest = self.sections.iter().filter_map(Section::diff).flat_map(|diff| diff.lines.iter().map(|line| line.text.len())).max().unwrap_or(0) as f64;
+        let room = (f64::from(g.card().width) / g.scale) - 2. * (f64::from(g.number) / g.scale) - SIGN - 24.;
+        let cell = g.cell / g.scale;
+        self.left = self.left.clamp(0., if g.room.wrap { 0. } else { (widest * cell - room).max(0.) });
+    }
+
+    /// Where a line of a file is on the page, from its top, in points.
+    pub(super) fn line_y(&self, at: usize, line: usize) -> Option<f64> {
+        let section = self.sections.get(at)?;
+        let band = section.display.first_band(&section.rows, line);
+        self.layout.band(at, band).map(|slot| slot.y).or_else(|| Some(self.layout.top_of(at)))
+    }
+
+    /// The line at the top of what is in sight of file `at`.
+    pub(super) fn top_line_of(&self, at: usize) -> usize {
+        let Some(section) = self.sections.get(at) else { return 0 };
+        let first = self.layout.at(self.top);
+        self.layout.slots.iter().skip(first).find_map(|slot| match slot.piece {
+            Piece::Band(file, band) if file == at => section.display.line_of(&section.rows, band),
+            _ => None,
+        }).unwrap_or(0)
+    }
+
+    /// Asks every file for its gaps: the notes', then the filler's.
+    fn gaps_now(&mut self, g: &Geometry) {
+        let width = f64::from(g.card().width) / g.scale;
+        let notes: Vec<Vec<super::Gap>> = (0..self.sections.len()).map(|at| self.note_gaps(at, width)).collect();
+        for (at, mut gaps) in notes.into_iter().enumerate() {
+            let Some(section) = self.sections.get(at) else { continue };
+            if let (Some(diff), Some(filler)) = (section.diff(), self.given.as_ref().and_then(|given| given.filler.as_ref())) {
+                gaps.extend(filler.gaps(&section.file, diff).into_iter().map(|gap| super::Gap { who: Who::Filler, ..gap }));
+            }
+            if let Some(section) = self.sections.get_mut(at) {
+                section.gaps = gaps;
+            }
+        }
     }
 
     pub(super) fn scene(&self, g: &Geometry, theme: &Theme, keys: bool, words: bool) -> Scene {
         let mut scene = Scene { words: words.then(String::new), ..Scene::default() };
-        let mut c = Canvas {
-            p: Paint { marks: &mut scene.marks, scale: g.scale },
-            theme,
-            hits: &mut scene.hits,
-            words: &mut scene.words,
-            hover: self.hovering,
-            area: g.area,
-        };
-        c.row(g.area, tint(theme.background, 255));
-        c.say(format_args!("changes {}", self.home.terminal), g.area, "");
-        let late = self.late();
-        match &self.diff {
-            Some(diff) if !late => {
-                if (0..diff.lines.len()).all(|at| diff.silent(at)) {
-                    self.middle(&mut c, g, "Only its name or its place changed.");
-                } else {
-                    self.code(&mut c, g, diff);
-                }
+        let mut gaps = Vec::new();
+        let caret = {
+            let mut c = Canvas { p: Paint { marks: &mut scene.marks, scale: g.scale }, theme, hits: &mut scene.hits, words: &mut scene.words, hover: self.hovering, pressed: self.pressed, clip: None };
+            c.p.fill(g.area, 0., tint(theme.background, 255));
+            c.say(format_args!("changes {}", self.home.terminal), g.area, &self.title());
+            let mut caret = None;
+            if self.sections.is_empty() {
+                let words = if self.trouble.is_empty() { "Reading…" } else { self.trouble.as_str() };
+                self.middle(&mut c, g, words);
+            } else {
+                caret = self.files(&mut c, g, keys, &mut gaps);
             }
-            _ if late => self.middle(&mut c, g, "Reading…"),
-            _ => self.middle(&mut c, g, &self.trouble),
-        }
-        scene.caret = self.bar(&mut c, g, keys);
-        if self.scroll > 0. {
-            c.p.fill(Rect { y: bottom(g.bar), height: c.px(0.5).max(1), ..g.area }, 0., theme.chrome.rule);
-        }
-        if late {
-            return scene;
-        }
-        if let Some(editor) = self.writing() {
-            scene.caret = self.note(&mut c, g, editor, keys);
-        } else if let Some(span) = self.span().filter(|_| !self.dragging && !self.find.open) {
-            self.pill(&mut c, g, span);
+            if let Some(list) = g.list
+                && let Some(at) = self.draw_list(&mut c, g, list, keys)
+            {
+                caret = Some(at);
+            }
+            if let Some(at) = self.bar(&mut c, g, keys) {
+                caret = Some(at);
+            }
+            if self.top > 0. {
+                c.p.fill(Rect { y: bottom(g.bar), height: c.px(0.5).max(1), ..g.area }, 0., theme.chrome.rule);
+            }
+            if let Some(span) = self.span().filter(|_| !self.dragging && !self.find.open && self.writing().is_none() && self.picker.is_none()) {
+                self.pill(&mut c, g, span);
+            }
+            caret
+        };
+        scene.caret = caret;
+        scene.gaps = gaps;
+        if let Some(picker) = &self.picker {
+            let at = self.picker_draw(picker, g, theme, &mut scene);
+            scene.caret = at.or(scene.caret);
         }
         scene
     }
 
     fn middle(&self, c: &mut Canvas<'_>, g: &Geometry, words: &str) {
-        if words.is_empty() {
-            return;
-        }
-        let height = g.code.height - c.px(60.).min(g.code.height / 3);
+        let height = (g.code.height - c.px(60.).min(g.code.height / 3)).max(0);
         let rect = Rect { x: g.code.x + c.px(16.), width: g.code.width - c.px(32.), height, ..g.code };
         c.p.text(rect, words, Style::Quiet, Align::Center, c.theme.chrome.tertiary);
         c.say(format_args!("change empty"), rect, words);
     }
 
-    /// The line at the top: where the file is and how much changed in it,
-    /// and what can be done with it. Where the caret of a search is.
+    /// The line at the top: what the page is of and how much changed, find,
+    /// the keys through the changes, the folds and the menu.
     fn bar(&self, c: &mut Canvas<'_>, g: &Geometry, keys: bool) -> Option<Rect> {
         let chrome = c.theme.chrome;
         let bar = g.bar;
-        let side = c.px(SQUARE);
-        let square = |x: i32| Rect { x, y: bar.y + (bar.height - side) / 2, width: side, height: side };
+        c.p.fill(Rect { y: bottom(bar) - c.px(1.).max(1), height: c.px(1.).max(1), ..bar }, 0., c.theme.edge());
+        let mid = bar.y + bar.height / 2;
+        let high = c.px(26.);
+        let at = |x: i32, width: i32| Rect { x, y: mid - high / 2, width, height: high };
         let mut right = end(bar) - c.px(10.);
-        if self.find.open {
-            return self.search(c, g, square, right, keys);
-        }
+        let narrow = bar.width < c.px(620.);
+        let side = c.px(28.);
         right -= side;
-        c.square(Action::More, "more", square(right), Icon::More, 16., false);
-        if self.list.as_ref().is_some_and(|list| !list.files.is_empty()) {
-            right -= side + c.px(4.);
-            c.square(Action::Find, "find", square(right), Icon::Search, 15., false);
-        }
-        if g.wide && self.diff.is_some() {
-            right -= side + c.px(4.);
-            let (action, what) = if self.split { (Action::Unified, "unified") } else { (Action::Split, "split") };
-            c.square(action, what, square(right), Icon::Columns, 16., self.split);
-        }
-        let narrow = bar.width < c.px(440.);
-        if let Some((at, count)) = self.position().filter(|(_, count)| *count > 1) {
-            let (small, gap) = (c.px(22.), if narrow { c.px(4.) } else { c.px(12.) });
-            right -= small + gap;
-            c.square(Action::Next, "next", Rect { width: small, ..square(right) }, Icon::Right, 14., false);
-            if !narrow {
-                let words = format!("{} of {count}", at + 1);
-                let width = c.wide(Style::Message, &words);
-                right -= width;
-                let rect = Rect { x: right, width, ..bar };
-                c.p.text(rect, &words, Style::Message, Align::Start, chrome.tertiary);
-                c.say(format_args!("change place"), rect, &words);
-            }
-            right -= small;
-            c.square(Action::Previous, "previous", Rect { width: small, ..square(right) }, Icon::Left, 14., false);
-        }
+        c.square(Action::More, "more", at(right, side), Icon::More, 16.);
+        let mut caret = None;
+        // The chip keeps its room at the left; what has none is left out.
+        let floor = bar.x + c.px(140.);
+        // The notes waiting, until the notes' own head is joined here.
         let notes = self.notes_waiting();
-        if notes > 0 {
+        if notes > 0 && self.given.as_ref().is_none_or(|given| !given.comments) {
             let words = if notes == 1 { "Send 1 note…".into() } else { format!("Send {notes} notes…") };
-            let width = c.wide(Style::Branch, &words) + c.px(20.);
-            right -= width + c.px(10.);
-            let rect = Rect { x: right, width, height: c.px(24.), y: bar.y + (bar.height - c.px(24.)) / 2 };
-            c.p.fill(rect, 7., tint(chrome.label, if c.hover == Some(Action::Send) { 0x20 } else { 0x12 }));
-            c.p.text(rect, &words, Style::Branch, Align::Center, chrome.label);
-            c.say(format_args!("change ask"), rect, &words);
-            c.hit(Action::Send, rect);
+            let width = c.button_wide(&words, false, None);
+            if right - width - c.px(8.) >= floor {
+                right -= width + c.px(8.);
+                c.button(Action::Send, "ask", at(right, width), &words, None, None, Look::Plain);
+            }
         }
-        // Notes kept here that could not be read: said where they would be
-        // sent from, as long as the room lets it, the name keeping its own.
+        if !self.sections.is_empty() {
+            // The folds, in words, where there is room for them.
+            if !narrow {
+                for (action, what, label) in [(Action::CollapseAll, "collapse", "Collapse all"), (Action::ExpandAll, "expand", "Expand all")] {
+                    let width = c.button_wide(label, false, None);
+                    if right - width - c.px(4.) < floor + c.px(400.) {
+                        continue;
+                    }
+                    right -= width + c.px(4.);
+                    c.button(action, what, at(right, width), label, None, None, Look::Quiet);
+                }
+            }
+            for (action, what, label, key, icon) in [(Action::NextChange, "next", "Next", "⌥↓", Icon::Down), (Action::PreviousChange, "previous", "Previous", "⌥↑", Icon::Up)] {
+                let width = if narrow { side } else { c.button_wide(label, true, Some(key)) };
+                if right - width - c.px(6.) < floor + c.px(40.) {
+                    continue;
+                }
+                if narrow {
+                    right -= side + c.px(2.);
+                    c.square(action, what, at(right, side), icon, 14.);
+                } else {
+                    right -= width + c.px(6.);
+                    c.button(action, what, at(right, width), label, Some(icon), Some(key), Look::Plain);
+                }
+            }
+            // Find, through all files.
+            let width = (if narrow { c.px(150.) } else { c.px(236.) }).min(right - c.px(8.) - floor);
+            if (self.find.open || !narrow) && width > c.px(90.) {
+                right -= width + c.px(8.);
+                caret = self.search(c, at(right, width), keys);
+            } else if right - side - c.px(4.) >= floor {
+                right -= side + c.px(4.);
+                c.square(Action::Find, "find", at(right, side), Icon::Search, 15.);
+            }
+        }
         if let Some(why) = &self.unread {
             let long = format!("The notes kept here could not be read ({why}): none is kept until they can be.");
-            let room = right - bar.x - c.px(240.);
-            let words = [long.as_str(), "Notes kept here could not be read"].into_iter().find(|w| c.wide(Style::Message, w) <= room);
-            if let Some(words) = words {
+            let room = right - bar.x - c.px(300.);
+            if let Some(words) = [long.as_str(), "Notes kept here could not be read"].into_iter().find(|w| c.wide(Style::Message, w) <= room) {
                 let width = c.wide(Style::Message, words);
                 right -= width + c.px(10.);
                 let rect = Rect { x: right, width, ..bar };
@@ -329,382 +477,583 @@ impl Changes {
                 c.say(format_args!("change notes-unread"), rect, &long);
             }
         }
+        let mut x = bar.x + c.px(10.);
+        // The list of files, hidden: its button comes back here.
+        if !self.list_shown() && !self.sections.is_empty() {
+            c.square(Action::ShowList, "show-list", at(x, side), Icon::Sidebar, 15.);
+            x += side + c.px(6.);
+        }
         // What the diff is of, in a chip that opens the others there are.
         let title = visible(&self.source_title());
-        let most = ((right - bar.x) / 3).max(c.px(80.));
-        let label = cut(Style::Message, &title, f64::from(most - c.px(34.)).max(20.) / c.p.scale);
-        let chip = Rect { x: bar.x + c.px(10.), y: bar.y + (bar.height - c.px(24.)) / 2, width: c.wide(Style::Message, &label) + c.px(32.), height: c.px(24.) };
-        c.p.fill(chip, 7., tint(chrome.label, if c.hover == Some(Action::Sources) { 0x20 } else { 0x10 }));
-        c.p.text(Rect { x: chip.x + c.px(10.), width: chip.width - c.px(30.), ..chip }, &label, Style::Message, Align::Start, chrome.label);
-        c.p.sized(Rect { x: chip.x + chip.width - c.px(22.), width: c.px(14.), ..chip }, Icon::Down, 12., chrome.secondary);
-        c.say(format_args!("change source"), chip, &title);
-        c.hit(Action::Sources, chip);
-        let x = chip.x + chip.width + c.px(10.);
-        self.name(c, Rect { x, width: right - c.px(12.) - x, ..bar });
-        None
-    }
-
-    fn name(&self, c: &mut Canvas<'_>, room: Rect) {
-        let chrome = c.theme.chrome;
-        let late = self.late();
-        let path = match self.reading.as_ref().map(|reading| &reading.want) {
-            Some(super::Want::File(path, _)) if late => path.clone(),
-            _ => self.file.as_ref().map(|file| file.path.clone()).unwrap_or_default(),
+        let most = ((right - x) / 2).max(c.px(90.));
+        let label = cut(Style::Message, &title, f64::from(most - c.px(52.)).max(20.) / c.p.scale);
+        let icon = match &self.source {
+            _ if self.given.is_some() => Icon::PullRequest,
+            Some(source) if source.branch => Icon::Branch,
+            Some(source) if source.turn.is_some() => Icon::Chat,
+            Some(_) => Icon::Commit,
+            None => Icon::Pencil,
         };
-        let path = visible(&path);
-        let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
-        let points = |pixels: i32| f64::from(pixels.max(0)) / c.p.scale;
-        let name = cut(Style::Message, name, points(room.width));
-        let width = c.wide(Style::Message, &name);
-        // Then how much changed, then where it is.
-        let mut counts = Vec::new();
-        if let Some(diff) = self.diff.as_ref().filter(|_| !late) {
-            for (sign, count, ink) in [('+', diff.plus, chrome.status[3]), ('−', diff.minus, chrome.status[4])] {
-                if count > 0 {
-                    counts.push((format!("{sign}{count}"), ink));
+        let chip = at(x, c.wide(Style::Message, &label) + c.px(52.));
+        let movable = self.given.is_none();
+        c.p.fill(chip, 6., tint(chrome.label, if c.hover == Some(Action::Sources) { 0x20 } else { 0x10 }));
+        c.p.sized(Rect { x: chip.x + c.px(8.), width: c.px(14.), ..chip }, icon, 13., chrome.secondary);
+        c.p.text(Rect { x: chip.x + c.px(28.), width: chip.width - c.px(48.), ..chip }, &label, Style::Message, Align::Start, chrome.label);
+        if movable {
+            c.p.sized(Rect { x: end(chip) - c.px(20.), width: c.px(14.), ..chip }, Icon::Down, 11., chrome.secondary);
+            c.hit(Action::Sources, chip);
+        }
+        c.say(format_args!("change source"), chip, &title);
+        x = end(chip) + c.px(10.);
+        // How many files, against what, and how many lines.
+        if !self.sections.is_empty() {
+            let summary = self.summary();
+            let totals = self.totals();
+            let counts: Vec<(String, [u8; 3])> = match totals {
+                Some((plus, minus)) => [(plus, format!("+{plus}"), chrome.status[3]), (minus, format!("−{minus}"), chrome.status[4])].into_iter().filter(|(count, _, _)| *count > 0).map(|(_, text, ink)| (text, ink)).collect(),
+                None => vec![("…".into(), chrome.tertiary)],
+            };
+            let words = format!("{summary} ·");
+            let need = c.wide(Style::Message, &words) + counts.iter().map(|(text, _)| c.wide(Style::Count, text) + c.px(5.)).sum::<i32>();
+            if need <= right - x - c.px(8.) {
+                let width = c.wide(Style::Message, &words);
+                c.p.text(Rect { x, width, ..bar }, &words, Style::Message, Align::Start, chrome.secondary);
+                let mut cx = x + width + c.px(5.);
+                for (text, ink) in &counts {
+                    let width = c.wide(Style::Count, text);
+                    c.p.text(Rect { x: cx, width, ..bar }, text, Style::Count, Align::Start, *ink);
+                    cx += width + c.px(5.);
                 }
             }
+            let told = counts.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ");
+            c.say(format_args!("change summary"), Rect { x, width: (right - x).max(0), ..bar }, &format!("{summary} · {told}"));
         }
-        let lines: i32 = counts.iter().map(|(text, _)| c.wide(Style::Count, text) + c.px(4.)).sum::<i32>() + c.px(6.);
-        let told = width + lines <= room.width;
-        let mut left = room.width - width - if told { lines } else { 0 };
-        // The chip before it says what the diff is of.
-        let mut parts: Vec<String> = if self.connection.remote() { vec![visible(self.connection.name()), visible(&self.home.project)] } else { vec![visible(&self.home.project)] };
-        parts.extend(folder.split('/').filter(|part| !part.is_empty()).map(str::to_owned));
-        let lead = if name.is_empty() { String::new() } else { lead(&parts, points(left) - 1.) };
-        let before = if lead.is_empty() { 0 } else { c.wide(Style::Message, &lead) };
-        left -= before;
-        c.p.text(Rect { width: before, ..room }, &lead, Style::Message, Align::Start, chrome.tertiary);
-        let mut x = room.x + before;
-        c.p.text(Rect { x, width, ..room }, &name, Style::Message, Align::Start, chrome.label);
-        x += width + c.px(6.);
-        let mut words = format!("{path}{}", counts.iter().map(|(text, _)| format!(" {text}")).collect::<String>());
-        if told {
-            for (text, ink) in counts {
-                let width = c.wide(Style::Count, &text);
-                c.p.text(Rect { x: x + c.px(4.), width, ..room }, &text, Style::Count, Align::Start, ink);
-                x += width + c.px(4.);
+        if let Some((notice, _)) = &self.notice {
+            let width = c.wide(Style::Message, notice);
+            let rect = Rect { x: right - width - c.px(10.), width, ..bar };
+            if rect.x > x {
+                c.p.fill(c.p.inset(rect, -6., 6.), 6., tint(chrome.label, 0x18));
+                c.p.text(rect, notice, Style::Message, Align::Start, chrome.label);
             }
+            c.say(format_args!("change notice"), rect, notice);
         }
-        let beside = match (&self.notice, &self.file) {
-            (Some((notice, _)), _) => Some((*notice).to_owned()),
-            (None, Some(file)) if !late => match &file.from {
-                Some(from) if file.status == 'R' => Some(format!("was {}", visible(from))),
-                // An older computer tells apart what is staged of a file.
-                _ => file.staged.then(|| "Staged".to_owned()),
-            },
-            _ => None,
-        };
-        if let Some(beside) = beside {
-            let rect = Rect { x: x + c.px(8.), width: left - c.px(8.), ..room };
-            if c.wide(Style::Message, &beside) <= rect.width {
-                c.p.text(rect, &beside, Style::Message, Align::Start, chrome.secondary);
-            }
-            words += &format!(" | {beside}");
-        }
-        c.say(format_args!("change name"), room, words.trim());
-    }
-
-    fn search(&self, c: &mut Canvas<'_>, g: &Geometry, square: impl Fn(i32) -> Rect, mut right: i32, keys: bool) -> Option<Rect> {
-        let chrome = c.theme.chrome;
-        let side = c.px(SQUARE);
-        right -= side;
-        c.square(Action::EndFind, "endfind", square(right), Icon::Close, 14., false);
-        for (action, what, icon) in [(Action::NextMatch, "nextmatch", Icon::Down), (Action::PrevMatch, "prevmatch", Icon::Up)] {
-            right -= side;
-            c.square(action, what, square(right), icon, 14., false);
-        }
-        let left = g.bar.x + c.px(10.);
-        let height = c.px(24.);
-        let field = Rect { x: left, y: g.bar.y + (g.bar.height - height) / 2, width: right - c.px(6.) - left, height };
-        c.p.fill(field, 7., tint(chrome.label, 0x12));
-        c.p.sized(Rect { width: c.px(26.), ..field }, Icon::Search, 13., chrome.secondary);
-        let status = self.find.status();
-        let width = if status.is_empty() { 0 } else { c.wide(Style::Message, &status) };
-        c.p.text(Rect { x: end(field) - width - c.px(8.), width, ..field }, &status, Style::Message, Align::Start, chrome.tertiary);
-        let text = Rect { x: field.x + c.px(26.), width: field.width - c.px(26. + 16.) - width, ..field };
-        let typing = keys && self.find.typing;
-        let caret = self.find.field.paint_in(Style::Entry, &mut c.p, c.theme, text, typing, "Find in what changed");
-        c.say(format_args!("change search"), field, &format!("{} | {status}", visible(&self.find.field.value)));
-        c.hit(Action::Find, field);
         caret
     }
 
-    fn code(&self, c: &mut Canvas<'_>, g: &Geometry, diff: &Diff) {
-        let step = c.px(LINE);
+    fn search(&self, c: &mut Canvas<'_>, field: Rect, keys: bool) -> Option<Rect> {
+        let chrome = c.theme.chrome;
+        let typing = keys && self.find.typing;
+        let state = State { focus: typing, ..State::REST };
+        let typed = self.find.open && (!self.find.field.value.is_empty() || !self.find.field.composing.is_empty());
+        let text = look::search(&mut c.p, field, "Find in all files", typed, primary("⌘F"), state, c.theme);
+        let status = self.find.status();
+        let width = if status.is_empty() { 0 } else { c.wide(Style::Message, &status) };
+        let mut room = text;
+        if width > 0 {
+            room.width -= width + c.px(8.);
+            c.p.text(Rect { x: end(text) - width, width, ..text }, &status, Style::Message, Align::Start, chrome.tertiary);
+        }
+        let caret = if typed || typing { self.find.field.paint_in(Style::Quiet, &mut c.p, c.theme, room, typing, "") } else { None };
+        let query = if self.find.open { visible(&self.find.field.value) } else { String::new() };
+        c.say(format_args!("change search"), field, &format!("{query} | {status}"));
+        c.hit(Action::Find, field);
+        if self.find.open {
+            let x = Rect { x: end(field) - c.px(22.), width: c.px(18.), y: field.y + (field.height - c.px(18.)) / 2, height: c.px(18.) };
+            if status.is_empty() {
+                c.square(Action::EndFind, "endfind", x, Icon::Close, 11.);
+            }
+        }
+        if typing { caret } else { None }
+    }
+
+    /// The files, one under the other, as far as they are in sight.
+    fn files(&self, c: &mut Canvas<'_>, g: &Geometry, keys: bool, gaps: &mut Vec<(usize, usize, Rect)>) -> Option<Rect> {
         let code = g.code;
-        let mut y = code.y - (self.scroll.fract() * f64::from(step)).round() as i32;
         c.p.marks.push(Mark::Clip(Some(code)));
-        for &band in self.display.bands.iter().skip(self.scroll as usize) {
-            if y >= bottom(code) {
+        c.clip = Some(code);
+        let first = self.layout.at(self.top);
+        let page = g.page();
+        let mut caret = None;
+        // The edge of each file's card in sight, from its head to its end.
+        let mut cards: Vec<(usize, f64, f64)> = Vec::new();
+        for slot in &self.layout.slots[first.min(self.layout.slots.len())..] {
+            if slot.y > self.top + page {
                 break;
             }
-            let row = Rect { y, height: step, ..code };
-            match band {
-                Band::Full(i) => self.line(c, g, diff, &self.rows[i], row, None),
-                Band::Pair(before, after) => {
-                    let half = row.width / 2;
-                    for (old, part, i) in [(true, Rect { width: half, ..row }, before), (false, Rect { x: row.x + half, width: row.width - half, ..row }, after)] {
-                        match i {
-                            Some(i) => self.line(c, g, diff, &self.rows[i], part, Some(old)),
-                            None => c.row(part, tint(c.theme.chrome.label, 0x08)),
-                        }
-                    }
-                    c.row(Rect { x: row.x + half, width: c.px(0.5).max(1), ..row }, c.theme.chrome.rule);
-                }
-                Band::Note(note, at) => self.noted_row(c, g, row, note, at),
+            let rect = g.place(self.top, slot.y, slot.height);
+            let file = match slot.piece {
+                Piece::Head(f) | Piece::Band(f, _) | Piece::More(f, _) | Piece::Say(f) | Piece::Pictures(f) | Piece::Gap(f, _) => f,
+            };
+            match cards.last_mut() {
+                Some((at, _, to)) if *at == file => *to = slot.y + slot.height,
+                _ => cards.push((file, slot.y, slot.y + slot.height)),
             }
-            y += step;
+            let Some(section) = self.sections.get(file) else { continue };
+            match slot.piece {
+                Piece::Head(at) => self.head(c, g, at, section, rect),
+                Piece::Band(at, band) => {
+                    if let Some(diff) = section.diff() {
+                        self.band(c, g, at, section, diff, band, rect);
+                    }
+                }
+                Piece::More(at, hidden) => {
+                    let words = if hidden == 1 { "1 more line".to_owned() } else { format!("{hidden} more lines") };
+                    c.p.fill(rect, 0., tint(c.theme.chrome.label, if c.hover == Some(Action::Whole(at)) { 0x10 } else { 0x06 }));
+                    let x = rect.x + g.number + c.px(8.);
+                    c.p.sized(Rect { x, width: c.px(14.), ..rect }, Icon::Down, 11., c.theme.chrome.secondary);
+                    c.p.text(Rect { x: x + c.px(20.), width: rect.width, ..rect }, &words, Style::Message, Align::Start, c.theme.chrome.secondary);
+                    c.say(format_args!("change more-lines {at}"), rect, &words);
+                    c.hit(Action::Whole(at), rect);
+                }
+                Piece::Say(at) => {
+                    let words = match &section.load {
+                        Load::Failed(why) => *why,
+                        Load::Here(_) => "Only its name or its place changed.",
+                        _ => "Reading…",
+                    };
+                    c.p.text(Rect { x: rect.x + g.number, width: rect.width - g.number, ..rect }, words, Style::Message, Align::Start, c.theme.chrome.tertiary);
+                    c.say(format_args!("change file-empty {at}"), rect, words);
+                }
+                Piece::Pictures(at) => {
+                    if let Load::Pictures(pair) = &section.load {
+                        self.pictures(c, at, pair, rect);
+                        c.p.marks.push(Mark::Clip(Some(code)));
+                    }
+                }
+                Piece::Gap(at, which) => {
+                    let Some(gap) = section.gaps.get(which) else { continue };
+                    let clip = Rect { y: rect.y.max(code.y), height: bottom(rect).min(bottom(code)) - rect.y.max(code.y), ..rect };
+                    gaps.push((at, which, rect));
+                    let drawn = match gap.who {
+                        Who::Notes => self.note_gap(c, g, at, gap.key, rect, clip, keys),
+                        Who::Filler => {
+                            // The filler's gap is its own to press in.
+                            c.hit(Action::Gap(at, which), clip);
+                            let filler = self.given.as_ref().and_then(|given| given.filler.as_ref());
+                            let words = c.words.as_mut();
+                            filler.and_then(|filler| filler.draw(gap.key, rect, clip, g.scale, c.theme, keys, c.p.marks, words))
+                        }
+                    };
+                    if drawn.is_some() {
+                        caret = drawn;
+                    }
+                }
+            }
+        }
+        for (at, from, to) in cards {
+            let rect = g.place(self.top, from, (to - from).max(0.));
+            let top_y = g.place(self.top, self.layout.top_of(at), 0.).y;
+            let card = Rect { y: top_y, height: bottom(rect) - top_y, ..rect };
+            look::edge(&mut c.p, card, CORNER, c.theme.edge());
         }
         c.p.marks.push(Mark::Clip(None));
-        let (page, all) = (g.page(), self.display.bands.len() as f64 + 1.);
+        c.clip = None;
+        // The bar of the scroll.
+        let all = self.layout.height.max(1.);
         if all > page {
-            let room = code.height - c.px(ROUND);
+            let room = code.height;
             let height = (f64::from(room) * page / all).max(f64::from(c.px(24.))) as i32;
-            let at = code.y + (f64::from(room - height) * (self.scroll / (all - page)).clamp(0., 1.)) as i32;
+            let at = code.y + (f64::from(room - height) * (self.top / (all - page)).clamp(0., 1.)) as i32;
             let bar = Rect { x: end(code) - c.px(6.), y: at, width: c.px(3.), height };
             c.p.fill(bar, 1.5, tint(c.theme.chrome.secondary, 0x6e));
+        }
+        caret
+    }
+
+    /// A file's head: its fold, letter, where it is, how much changed, and
+    /// what can be done with it.
+    fn head(&self, c: &mut Canvas<'_>, _g: &Geometry, at: usize, section: &Section, slot: Rect) {
+        let chrome = c.theme.chrome;
+        let rect = Rect { height: slot.height - c.px(4.), ..slot };
+        let open = section.open;
+        let face = c.theme.plane(1);
+        c.p.fill(rect, CORNER, tint(face, 0xff));
+        if open {
+            // Square at its foot, where the code goes on.
+            c.p.fill(Rect { y: bottom(rect) - c.px(CORNER), height: c.px(CORNER), ..rect }, 0., tint(face, 0xff));
+            c.p.fill(Rect { y: bottom(rect) - c.px(1.).max(1), height: c.px(1.).max(1), ..rect }, 0., c.theme.edge());
+        }
+        if c.hover == Some(Action::Fold(at)) {
+            c.p.fill(rect, CORNER, c.theme.over());
+        }
+        c.hit(Action::Fold(at), rect);
+        let mut x = rect.x + c.px(8.);
+        c.p.sized(Rect { x, width: c.px(14.), ..rect }, if open { Icon::Down } else { Icon::Right }, 11., chrome.secondary);
+        x += c.px(20.);
+        let (mark, ink) = letter(section.file.status, c.theme);
+        c.p.text(Rect { x, width: c.px(12.), ..rect }, &mark.to_string(), Style::Letter, Align::Center, ink);
+        x += c.px(18.);
+        if matches!(section.load, Load::Pictures(_)) {
+            c.p.sized(Rect { x, width: c.px(14.), ..rect }, Icon::Picture, 13., chrome.secondary);
+            x += c.px(20.);
+        }
+        // What is at its right, from the right.
+        let mut right = end(rect) - c.px(8.);
+        let high = c.px(22.);
+        let small = |x: i32, width: i32| Rect { x, y: rect.y + (rect.height - high) / 2, width, height: high };
+        let mut aside = Vec::new();
+        if let Some(given) = &self.given
+            && let Some(viewed) = &given.viewed
+        {
+            let ticked = viewed.files.contains(&section.file.path) && !viewed.changed_since.contains(&section.file.path);
+            let width = c.wide(Style::Quiet, "Viewed") + c.px(28.);
+            right -= width;
+            let tick = small(right, width);
+            if c.hover == Some(Action::Viewed(at)) {
+                c.p.fill(tick, 6., c.theme.over());
+            }
+            let box_at = Rect { x: tick.x + c.px(4.), y: tick.y + (high - c.px(14.)) / 2, width: c.px(14.), height: c.px(14.) };
+            look::check(&mut c.p, box_at, ticked, State::REST, c.theme);
+            c.p.text(Rect { x: tick.x + c.px(24.), width: width - c.px(24.), ..tick }, "Viewed", Style::Quiet, Align::Start, chrome.label);
+            c.say(format_args!("change viewed {at}"), tick, if ticked { "Viewed | ticked" } else { "Viewed" });
+            c.hit(Action::Viewed(at), tick);
+            right -= c.px(8.);
+            if viewed.changed_since.contains(&section.file.path) {
+                aside.push(("Changed since you viewed it".to_owned(), chrome.status[2]));
+            }
+        }
+        if section.file.status != 'D' && self.given.is_none() && !self.home.folder.is_empty() {
+            let width = c.button_wide("Open file", true, None) - c.px(8.);
+            right -= width;
+            c.button(Action::Open(at), &format!("open-file {at}"), small(right, width), "Open file", Some(Icon::OpenOut), None, Look::Quiet);
+            right -= c.px(4.);
+        }
+        if self.stages_file(at) {
+            let width = c.button_wide("Stage file", false, None) - c.px(8.);
+            right -= width;
+            c.button(Action::StageFile(at), &format!("stage-file {at}"), small(right, width), "Stage file", None, None, Look::Quiet);
+            right -= c.px(4.);
+        }
+        let matches = self.find.in_file(at);
+        if matches > 0 {
+            aside.push((if matches == 1 { "1 match".into() } else { format!("{matches} matches") }, [0xf5, 0xb9, 0x61]));
+        }
+        if !open {
+            aside.push(("folded".into(), chrome.tertiary));
+        }
+        for (words, ink) in &aside {
+            let width = c.wide(Style::Message, words);
+            if right - width - c.px(12.) > x + c.px(80.) {
+                right -= width + c.px(12.);
+                c.p.text(Rect { x: right, width, ..rect }, words, Style::Message, Align::Start, *ink);
+            }
+        }
+        // Where it is, then what Git says of it, then its lines.
+        let path = visible(&section.file.path);
+        let (folder, name) = path.rsplit_once('/').map_or(("", path.as_str()), |(folder, name)| (folder, name));
+        let mut tail = Vec::new();
+        match section.file.status {
+            'A' | '?' => tail.push(("new file".to_owned(), chrome.tertiary)),
+            'D' => tail.push(("deleted".to_owned(), chrome.tertiary)),
+            'R' => tail.push((format!("was {}", visible(section.file.from.as_deref().unwrap_or(""))), chrome.tertiary)),
+            _ => {}
+        }
+        if let Some((plus, minus)) = section.counts() {
+            if plus > 0 {
+                tail.push((format!("+{plus}"), chrome.status[3]));
+            }
+            if minus > 0 {
+                tail.push((format!("−{minus}"), chrome.status[4]));
+            }
+        }
+        let room = right - x - c.px(8.);
+        let tails: i32 = tail.iter().map(|(text, _)| c.wide(Style::Count, text) + c.px(7.)).sum();
+        let lead = if folder.is_empty() { String::new() } else { format!("{folder}/") };
+        let name_wide = c.wide(Style::Code, name);
+        let lead_room = (room - tails - name_wide).max(0);
+        let lead = cut(Style::Code, &lead, f64::from(lead_room) / c.p.scale);
+        let lead_wide = if lead.is_empty() { 0 } else { c.wide(Style::Code, &lead) - 1 };
+        c.p.text(Rect { x, width: lead_wide, ..rect }, &lead, Style::Code, Align::Start, chrome.tertiary);
+        let name_room = (room - tails - lead_wide).max(c.px(20.));
+        let name = cut(Style::Code, name, f64::from(name_room) / c.p.scale);
+        let shown = c.wide(Style::Code, &name);
+        c.p.text(Rect { x: x + lead_wide, width: shown, ..rect }, &name, Style::Code, Align::Start, chrome.label);
+        let mut tx = x + lead_wide + shown + c.px(8.);
+        for (text, ink) in &tail {
+            let width = c.wide(Style::Count, text);
+            if tx + width < right {
+                c.p.text(Rect { x: tx, width, ..rect }, text, Style::Count, Align::Start, *ink);
+            }
+            tx += width + c.px(7.);
+        }
+        let told = tail.iter().map(|(text, _)| text.as_str()).chain(aside.iter().map(|(text, _)| text.as_str())).collect::<Vec<_>>().join(" ");
+        c.say(format_args!("change head {at}"), rect, &format!("{mark} {path} {told}{}", if open { "" } else { " | folded" }));
+    }
+
+    /// A band of a file's code: one line, a piece of one, or two side by side.
+    #[allow(clippy::too_many_arguments)]
+    fn band(&self, c: &mut Canvas<'_>, g: &Geometry, at: usize, section: &Section, diff: &Diff, band: usize, rect: Rect) {
+        let Some(&shape) = section.display.bands.get(band) else { return };
+        match shape {
+            Band::Full(i) => {
+                if let Some(row) = section.rows.get(i) {
+                    self.line(c, g, at, section, diff, row, rect, None);
+                }
+            }
+            Band::Pair(before, after) => {
+                let half = rect.width / 2;
+                for (old, part, i) in [(true, Rect { width: half, ..rect }, before), (false, Rect { x: rect.x + half, width: rect.width - half, ..rect }, after)] {
+                    match i.and_then(|i| section.rows.get(i)) {
+                        Some(row) => self.line(c, g, at, section, diff, row, part, Some(old)),
+                        None => c.p.fill(part, 0., tint(c.theme.chrome.label, 0x06)),
+                    }
+                }
+                c.p.fill(Rect { x: rect.x + half, width: c.px(1.).max(1), ..rect }, 0., c.theme.edge());
+            }
         }
     }
 
     /// A piece of a line: in one column, or in the left or the right of two.
-    fn line(&self, c: &mut Canvas<'_>, g: &Geometry, diff: &Diff, row: &Row, band: Rect, before: Option<bool>) {
+    #[allow(clippy::too_many_arguments)]
+    fn line(&self, c: &mut Canvas<'_>, g: &Geometry, at: usize, section: &Section, diff: &Diff, row: &Row, band: Rect, before: Option<bool>) {
         let chrome = c.theme.chrome;
         let dark = c.theme.is_dark();
-        let line = &diff.lines[row.line];
+        let Some(line) = diff.lines.get(row.line) else { return };
+        let spot = Spot::of(at, row.line);
         let (sign, ink) = match line.kind {
             Kind::Add => ("+", chrome.status[3]),
             Kind::Remove => ("−", chrome.status[4]),
             _ => ("", chrome.tertiary),
         };
         if !sign.is_empty() {
-            c.row(band, tint(ink, if dark { 0x26 } else { 0x1c }));
+            c.p.fill(band, 0., tint(ink, if dark { 0x22 } else { 0x1a }));
         } else if line.kind == Kind::Hunk {
-            c.row(band, tint(chrome.label, 0x08));
+            c.p.fill(band, 0., tint(c.theme.accent(), if dark { 0x14 } else { 0x10 }));
         }
         let first = row.from == 0;
-        let chosen = self.span().is_some_and(|(from, to)| from <= row.line && row.line <= to);
-        let over = matches!(c.hover, Some(Action::Line(i) | Action::Add(i)) if i == row.line);
+        let chosen = self.at == at && self.span().is_some_and(|(from, to)| from <= row.line && row.line <= to);
+        let over = matches!(c.hover, Some(Action::Line(s) | Action::Add(s)) if s == spot);
         if chosen {
-            c.row(band, tint(c.theme.accent(), 0x42));
+            c.p.fill(band, 0., tint(c.theme.accent(), 0x38));
+            c.p.fill(Rect { width: c.px(2.), ..band }, 0., tint(c.theme.accent(), 0xff));
         }
-        let body = Rect { x: band.x + g.gutter, width: band.width - g.gutter - c.px(8.), ..band };
-        let number = Rect { width: g.number, ..band };
-        // Under the pointer a line has a plus, for a note on it.
-        let chip = Rect { x: band.x + g.number - c.px(20.), y: band.y + c.px(1.), width: c.px(22.), height: band.height - c.px(2.) };
+        // One column of numbers for a column of two, or for an added or
+        // deleted file; two, old and new, for one column of a changed one.
+        let numbers = if before.is_some() || section.single() { 1 } else { 2 };
+        let gutter = g.number * numbers;
+        let body = Rect { x: band.x + gutter + c.px(SIGN), width: band.width - gutter - c.px(SIGN) - c.px(8.), ..band };
+        let chip = Rect { x: band.x + gutter - c.px(20.), y: band.y + c.px(1.), width: c.px(20.), height: band.height - c.px(2.) };
         let adds = over && first && !chosen && !self.dragging && !self.find.open && line.kind != Kind::Hunk && self.writing().is_none();
-        if first && !adds {
-            let n = match before {
-                Some(true) => line.old,
-                Some(false) => line.new,
-                None => line.new.or(line.old),
+        if first && line.kind != Kind::Hunk {
+            let shown: Vec<Option<u32>> = match (before, numbers) {
+                (Some(true), _) => vec![line.old],
+                (Some(false), _) => vec![line.new],
+                (None, 1) => vec![line.new.or(line.old)],
+                _ => vec![line.old, line.new],
             };
-            let words = match line.kind {
-                Kind::Hunk => "⋯".into(),
-                _ => n.map(|n| n.to_string()).unwrap_or_default(),
-            };
-            c.p.text(number, &words, Style::Diff, Align::End, chrome.tertiary);
+            for (n, number) in shown.into_iter().enumerate() {
+                let rect = Rect { x: band.x + g.number * n as i32, width: g.number - c.px(6.), ..band };
+                if !(adds && n + 1 == numbers as usize) {
+                    c.p.text(rect, &number.map(|n| n.to_string()).unwrap_or_default(), Style::Diff, Align::End, chrome.tertiary);
+                }
+            }
         }
         if first {
-            c.p.text(Rect { x: number.x + number.width, width: g.gutter - g.number, ..band }, sign, Style::Diff, Align::Center, ink);
+            c.p.text(Rect { x: band.x + gutter, width: c.px(SIGN), ..band }, sign, Style::Diff, Align::Center, ink);
         }
-        if let Some(range) = &self.display.emphasis[row.line] {
+        let shift = if g.room.wrap { 0 } else { (self.left * g.scale).round() as i32 };
+        let text_x = body.x - shift;
+        let from = if line.kind == Kind::Hunk { band.x } else { body.x };
+        let clip = Rect { x: from, width: (end(band) - from).max(0), y: band.y.max(g.code.y), height: (bottom(band).min(bottom(g.code)) - band.y.max(g.code.y)).max(0) };
+        c.p.marks.push(Mark::Clip(Some(clip)));
+        if let Some(Some(range)) = section.display.emphasis.get(row.line) {
             let (from, to) = (row.from.max(range.start), row.to.min(range.end));
             if from < to {
-                let x = body.x + measure(&line.text[row.from..from], g.scale);
-                let width = measure(&line.text[from..to], g.scale).min(end(body) - x).max(0);
-                c.p.fill(Rect { x, width, ..body }, 2., tint(ink, if dark { 0x4d } else { 0x3a }));
+                let x = text_x + measure(&line.text[row.from..from], g.scale);
+                let width = measure(&line.text[from..to], g.scale);
+                c.p.fill(Rect { x, width, ..body }, 2., tint(ink, if dark { 0x48 } else { 0x36 }));
             }
         }
         if self.find.open {
-            self.matches(c, diff, row, body, &line.text);
+            self.matches(c, at, row, Rect { x: text_x, ..body }, &line.text);
         }
-        let text = &line.text[row.from..row.to];
         match line.kind {
             Kind::Hunk => {
                 if first {
-                    c.p.text(body, line.heading(), Style::Message, Align::Start, chrome.tertiary);
+                    let words = line.text.split(" @@").next().map(|head| format!("{head} @@")).unwrap_or_default();
+                    let heading = line.heading();
+                    let shown = if heading.is_empty() { words.clone() } else { format!("{words} {heading}") };
+                    let mut x = band.x + c.px(10.);
+                    // The lines between this change and the one before,
+                    // which a press shows with the whole file.
+                    if let Some(unchanged) = unchanged(diff, row.line).filter(|_| SHAPE.load(Relaxed) & review::WHOLE == 0 && !self.plain && self.given.is_none()) {
+                        let words = if unchanged == 1 { "1 unchanged line".to_owned() } else { format!("{unchanged} unchanged lines") };
+                        let width = c.wide(Style::Message, &words) + c.px(26.);
+                        let part = Rect { x: band.x + c.px(4.), width, ..band };
+                        if c.hover_is(Action::Unfold) {
+                            c.p.fill(c.p.inset(part, 0., 2.), 5., c.theme.over());
+                        }
+                        c.p.sized(Rect { x: part.x + c.px(4.), width: c.px(14.), ..part }, Icon::Down, 11., chrome.secondary);
+                        c.p.text(Rect { x: part.x + c.px(20.), width: width - c.px(20.), ..part }, &words, Style::Message, Align::Start, chrome.secondary);
+                        c.say(format_args!("change unfold {at} {}", row.line), part, &words);
+                        c.hit(Action::Unfold, part);
+                        x = part.x + width + c.px(10.);
+                    }
+                    c.p.text(Rect { x, width: end(band) - x, ..band }, &shown, Style::Diff, Align::Start, [0x6f, 0x8f, 0xd8]);
                 }
             }
-            Kind::Info => c.p.text(body, text.trim_start_matches("\\ "), Style::Message, Align::Start, chrome.tertiary),
+            Kind::Info => c.p.text(Rect { x: text_x, width: body.width + shift, ..body }, line.text.trim_start_matches("\\ "), Style::Message, Align::Start, chrome.tertiary),
             _ => {
-                // A letter of another font can be wider than its cell: it
-                // never reaches into the other column.
-                let half = (before == Some(true)).then_some(Rect { width: band.width, ..g.code });
-                if half.is_some() {
-                    c.p.marks.push(Mark::Clip(half));
+                // A row a line goes on in starts with its mark.
+                let mut text_x = text_x;
+                if row.from > 0 {
+                    let mark = (2. * g.cell).round() as i32;
+                    c.p.text(Rect { x: text_x, width: mark, ..band }, "↳", Style::Diff, Align::Start, chrome.tertiary);
+                    text_x += mark;
                 }
-                syntax::draw(&mut c.p, c.theme, body, text, syntax::language(&diff.patch.file.path));
-                if half.is_some() {
-                    c.p.marks.push(Mark::Clip(Some(g.code)));
-                }
+                let text = line.text.get(..row.to).unwrap_or(&line.text);
+                syntax::draw_row(&mut c.p, c.theme, Rect { x: text_x, width: body.width + shift, ..body }, text, row.from, syntax::language(&diff.patch.file.path));
             }
         }
-        let top = band.y.max(g.code.y);
-        let seen = Rect { y: top, height: bottom(band).min(bottom(g.code)) - top, ..band };
+        c.p.marks.push(Mark::Clip(Some(g.code)));
+        let seen = Rect { y: band.y.max(g.code.y), height: (bottom(band).min(bottom(g.code)) - band.y.max(g.code.y)).max(0), ..band };
         if first {
             let words = if line.kind == Kind::Hunk { line.heading() } else { &line.text };
-            c.say(format_args!("change-line {}", row.line), seen, &format!("{sign}{words}{}", if chosen { " | chosen" } else { "" }));
+            // The first file's lines by their number alone, the others' as
+            // "file:line".
+            let file = if at > 0 { format!("{at}:") } else { String::new() };
+            c.say(format_args!("change-line {file}{}", row.line), seen, &format!("{sign}{words}{}", if chosen { " | chosen" } else { "" }));
         }
-        c.hit(Action::Line(row.line), seen);
+        c.hit(Action::Line(spot), seen);
+        // On a change's head: "Stage this change".
+        if line.kind == Kind::Hunk && first && self.stages_hunks(at) {
+            let label = "Stage this change";
+            let width = c.button_wide(label, false, None) - c.px(8.);
+            let rect = Rect { x: end(band) - width - c.px(6.), y: band.y + c.px(1.), width, height: band.height - c.px(2.) };
+            c.button(Action::StageHunk(spot), &format!("stage-change {at} {}", row.line), rect, label, None, None, Look::Quiet);
+        }
         if adds {
-            let lit = c.hover == Some(Action::Add(row.line));
-            c.p.fill(chip, 6., tint(c.theme.accent(), if lit { 255 } else { 0xd0 }));
-            c.p.sized(chip, Icon::Plus, 13., [255; 3]);
-            c.hit(Action::Add(row.line), Rect { x: chip.x, width: chip.width, ..seen });
+            let lit = c.hover == Some(Action::Add(spot));
+            c.p.fill(chip, 5., tint(c.theme.accent(), if lit { 255 } else { 0xd0 }));
+            c.p.sized(chip, Icon::Plus, 12., [255; 3]);
+            c.hit(Action::Add(spot), Rect { x: chip.x, width: chip.width, ..seen });
         }
     }
 
-    fn matches(&self, c: &mut Canvas<'_>, diff: &Diff, row: &Row, body: Rect, text: &str) {
-        let gold = if c.theme.is_dark() { [0xff, 0xc3, 0x47] } else { [0xfc, 0xac, 0] };
-        let hits = self.find.row(&diff.patch.file, row.line);
+    fn matches(&self, c: &mut Canvas<'_>, at: usize, row: &Row, body: Rect, text: &str) {
+        let (soft, strong) = ([0xf0, 0xa0, 0x30], [0xf0, 0xa0, 0x30]);
+        let hits = self.find.row(at, row.line);
         let first = hits.partition_point(|hit| hit.span.end <= row.from);
         for hit in hits[first..].iter().take_while(|hit| hit.span.start < row.to) {
             let place = |at: usize| body.x + measure(&text[row.from..at.clamp(row.from, row.to)], c.p.scale);
             let (x, to) = (place(hit.span.start), place(hit.span.end));
-            let alpha = if self.find.current() == Some(hit) { 0xa0 } else { 0x40 };
-            c.p.fill(Rect { x, y: body.y + c.px(1.), width: (to - x).max(1), height: body.height - c.px(2.) }, 3., tint(gold, alpha));
-        }
-    }
-
-    /// A row of a note, under its lines.
-    fn noted_row(&self, c: &mut Canvas<'_>, g: &Geometry, row: Rect, note: usize, at: usize) {
-        let (Some(told), Some(lines)) = (self.review.notes.get(note), self.display.notes.get(note)) else { return };
-        let chrome = c.theme.chrome;
-        let over = matches!(c.hover, Some(Action::Note(i) | Action::Remove(i)) if i == note);
-        let accent = c.theme.accent();
-        c.row(row, tint(accent, if over { 0x30 } else { 0x1f }));
-        if at == 0 {
-            c.p.sized(Rect { x: row.x + g.number - c.px(14.), width: c.px(14.), ..row }, Icon::Pencil, 13., accent);
-        }
-        let text = Rect { x: row.x + g.gutter, width: row.width - g.gutter - c.px(44.), ..row };
-        c.p.text(text, &visible(&lines[at]), Style::Message, Align::Start, chrome.label);
-        let top = row.y.max(g.code.y);
-        let seen = Rect { y: top, height: bottom(row).min(bottom(g.code)) - top, ..row };
-        c.hit(Action::Note(note), seen);
-        if at > 0 {
-            return;
-        }
-        let gone = if told.lost { " | its lines changed" } else { "" };
-        c.say(format_args!("change-note {note}"), seen, &format!("{}{gone}", flat(&told.body)));
-        if told.lost {
-            let words = "Its lines changed";
-            let width = c.wide(Style::Message, words);
-            let rect = Rect { x: end(row) - width - c.px(44.), width, ..row };
-            if rect.x > text.x + c.wide(Style::Message, &lines[0]) + c.px(12.) {
-                c.p.text(rect, words, Style::Message, Align::Start, chrome.tertiary);
+            let current = self.find.current() == Some(hit);
+            let rect = Rect { x, y: body.y + c.px(2.), width: (to - x).max(1), height: body.height - c.px(4.) };
+            if current {
+                c.p.fill(rect, 2., tint(strong, 0xff));
+            } else {
+                c.p.fill(rect, 2., tint(soft, 0x48));
             }
         }
-        if over {
-            let cross = Rect { x: end(row) - c.px(34.), width: c.px(22.), ..seen };
-            c.p.sized(Rect { y: row.y, height: row.height, ..cross }, Icon::Close, 13., if c.hover == Some(Action::Remove(note)) { chrome.label } else { chrome.secondary });
-            c.say(format_args!("change-remove {note}"), cross, "");
-            c.hit(Action::Remove(note), cross);
-        }
     }
 
-    /// A place over the code for what is about these lines: under them, or
-    /// above them if there is no room. Nothing if they are out of sight and
-    /// it can go without them.
-    fn beside(&self, g: &Geometry, (first, last): (usize, usize), size: (i32, i32), x: i32, always: bool) -> Option<Rect> {
-        let step = f64::from(g.px(LINE));
-        let at = |row: usize| g.code.y + ((row as f64 - self.scroll) * step).round() as i32;
-        let (from, to) = self.rows_of(first, last);
-        let (top, under) = (at(from), at(to + 1));
-        if !always && (under <= g.code.y || top >= bottom(g.code)) {
-            return None;
+    /// A picture file as it was and as it is.
+    fn pictures(&self, c: &mut Canvas<'_>, at: usize, pair: &pictures::Pair, rect: Rect) {
+        let chrome = c.theme.chrome;
+        let pad = c.px(12.);
+        let inner = Rect { x: rect.x + pad, y: rect.y + pad, width: rect.width - 2 * pad, height: rect.height - 2 * pad };
+        let half = (inner.width - pad) / 2;
+        let mut told = Vec::new();
+        for (n, (side, name)) in [(&pair.before, "Before"), (&pair.after, "After")].into_iter().enumerate() {
+            let column = Rect { x: inner.x + n as i32 * (half + pad), width: half, ..inner };
+            let frame = Rect { height: column.height - c.px(22.), ..column };
+            // A checkered ground, as picture editors show what is clear.
+            let dark = c.theme.is_dark();
+            let (one, two) = if dark { ([17, 17, 17], [11, 11, 13]) } else { ([255, 255, 255], [232, 232, 236]) };
+            c.p.fill(frame, 6., tint(one, 0xff));
+            let square = c.px(7.).max(3);
+            c.p.marks.push(Mark::Clip(Some(frame)));
+            let mut y = frame.y;
+            let mut odd = false;
+            while y < bottom(frame) {
+                let mut x = frame.x + if odd { square } else { 0 };
+                while x < end(frame) {
+                    c.p.fill(Rect { x, y, width: square, height: square }, 0., tint(two, 0xff));
+                    x += 2 * square;
+                }
+                y += square;
+                odd = !odd;
+            }
+            c.p.marks.push(Mark::Clip(Some(c.p.inset(frame, 0., 0.))));
+            let caption = Rect { y: bottom(frame) + c.px(4.), height: c.px(18.), ..column };
+            let words = match side {
+                Side::Shown(picture) => {
+                    let (w, h) = (picture.width as f64, picture.height as f64);
+                    let room = (f64::from(frame.width - 2 * pad), f64::from(frame.height - 2 * pad));
+                    let s = (room.0 / w).min(room.1 / h).min(c.p.scale);
+                    let (pw, ph) = ((w * s).round() as i32, (h * s).round() as i32);
+                    let place = Rect { x: frame.x + (frame.width - pw) / 2, y: frame.y + (frame.height - ph) / 2, width: pw, height: ph };
+                    if pw > 0 && ph > 0 && pw <= i32::from(u16::MAX) && ph <= i32::from(u16::MAX) {
+                        c.p.marks.push(Mark::Picture { key: picture.key, x: place.x, y: place.y, width: pw as u16, height: ph as u16 });
+                    }
+                    format!("{name} · {} × {} · {}", picture.width, picture.height, pictures::size(picture.bytes))
+                }
+                Side::None => {
+                    c.p.text(frame, if n == 0 { "Not there before" } else { "Deleted" }, Style::Message, Align::Center, chrome.tertiary);
+                    format!("{name} · none")
+                }
+                Side::Not(why) => {
+                    c.p.text(c.p.inset(frame, 12., 0.), why, Style::Message, Align::Center, chrome.tertiary);
+                    format!("{name} · {why}")
+                }
+            };
+            c.p.marks.push(Mark::Clip(Some(rect)));
+            look::edge(&mut c.p, frame, 6., c.theme.edge());
+            c.p.text(caption, &words, Style::Message, Align::Start, chrome.tertiary);
+            told.push(words);
         }
-        let gap = g.px(6.);
-        let lowest = bottom(g.code) - g.px(10.) - size.1;
-        let y = if under + gap <= lowest {
-            under + gap
-        } else if top - gap - size.1 >= g.code.y {
-            (top - gap - size.1).min(lowest)
-        } else {
-            lowest
-        };
-        Some(Rect { x, y: y.max(g.code.y), width: size.0, height: size.1 })
+        c.say(format_args!("change pictures {at}"), rect, &told.join(" | "));
     }
 
-    /// What can be done with the chosen lines.
+    /// What can be done with the chosen lines, under them.
     fn pill(&self, c: &mut Canvas<'_>, g: &Geometry, span: (usize, usize)) {
         let chrome = c.theme.chrome;
         let tight = g.area.width < c.px(380.);
+        let comments = self.given.as_ref().is_some_and(|given| given.comments);
         let ask = match &self.agent {
             Some(name) if !tight => format!("Ask {}", cut(Style::Tab, name, 160.)),
             _ if tight => "Ask".into(),
             _ => "Ask an agent".into(),
         };
-        let parts = [(Action::Comment, "comment", "Add Note", "⏎"), (Action::Quote, "quote", ask.as_str(), primary("⌘⏎"))];
+        let note = if comments { "Comment" } else { "Add note" };
+        let parts = [(super::Action::Comment, "comment", note, "⏎"), (super::Action::Quote, "quote", ask.as_str(), primary("⌘⏎"))];
         let (pad, gap) = (c.px(12.), c.px(8.));
         let wide = |label: &str, key: &str| c.wide(Style::Tab, label) + gap + c.wide(Style::Message, key) + 2 * pad;
         let widths = parts.map(|(_, _, label, key)| wide(label, key));
         let size = (widths.iter().sum::<i32>(), c.px(32.));
-        let x = (end(g.area) - c.px(14.) - size.0).max(g.area.x + c.px(6.));
-        let Some(card) = self.beside(g, span, size, x, false) else { return };
-        card::small(card, 10., g.scale, c.theme, c.p.marks);
-        let mut x = card.x;
+        let card = g.card();
+        let x = (end(card) - c.px(14.) - size.0).max(card.x + c.px(6.));
+        let Some(y) = self.line_y(self.at, span.1) else { return };
+        let section = self.sections.get(self.at);
+        let below = section.map_or(y, |section| {
+            let band = section.display.last_band(&section.rows, span.1);
+            self.layout.band(self.at, band).map_or(y, |slot| slot.y + slot.height)
+        });
+        let mut top = g.place(self.top, below, 0.).y + c.px(6.);
+        if top + size.1 > bottom(g.code) - c.px(8.) {
+            top = g.place(self.top, y, 0.).y - size.1 - c.px(6.);
+        }
+        if top < g.code.y || top + size.1 > bottom(g.code) {
+            return;
+        }
+        let pill = Rect { x, y: top, width: size.0, height: size.1 };
+        card::small(pill, 10., g.scale, c.theme, c.p.marks);
+        let mut x = pill.x;
         for ((action, what, label, key), width) in parts.into_iter().zip(widths) {
-            let part = Rect { x, width, ..card };
+            let part = Rect { x, width, ..pill };
             if c.hover == Some(action) {
                 c.p.fill(c.p.inset(part, 3., 3.), 7., tint(chrome.label, 0x14));
             }
             let words = c.wide(Style::Tab, label);
             c.p.text(Rect { x: x + pad, width: words, ..part }, label, Style::Tab, Align::Start, chrome.label);
             c.p.text(Rect { x: x + pad + words + gap, width: width - pad - words - gap, ..part }, key, Style::Message, Align::Start, chrome.tertiary);
-            if x > card.x {
-                c.p.fill(Rect { x, width: c.px(0.5).max(1), y: card.y + c.px(8.), height: card.height - c.px(16.) }, 0., chrome.edge);
+            if x > pill.x {
+                c.p.fill(Rect { x, width: c.px(0.5).max(1), y: pill.y + c.px(8.), height: pill.height - c.px(16.) }, 0., chrome.edge);
             }
             c.say(format_args!("change {what}"), part, label);
             c.hit(action, part);
             x += width;
         }
     }
-
-    /// Where the note that is written is, and its text in it.
-    pub(super) fn sheet(&self, g: &Geometry, editor: &Editor) -> (Rect, Rect) {
-        let px = |points: f64| g.px(points);
-        let width = (g.area.width - px(28.)).min(px(520.)).max(px(120.));
-        let x = (g.area.x + g.gutter).min(end(g.area) - px(14.) - width).max(g.area.x + px(6.));
-        let text = editor.body.height(width, g.scale).clamp(px(39.), px(186.));
-        let height = (text + px(42.)).min(g.code.height);
-        let lines = if editor.note.lost { (0, 0) } else { (editor.note.start, editor.note.end) };
-        let sheet = self.beside(g, lines, (width, height), x, true).unwrap_or(Rect { x, y: g.code.y, width, height });
-        (sheet, Rect { height: height - px(42.), ..sheet })
-    }
-
-    fn note(&self, c: &mut Canvas<'_>, g: &Geometry, editor: &Editor, keys: bool) -> Option<Rect> {
-        let chrome = c.theme.chrome;
-        let (sheet, field) = self.sheet(g, editor);
-        card::small(sheet, 12., g.scale, c.theme, c.p.marks);
-        let caret = editor.body.draw_focused(&mut c.p, field, c.theme, "What should the agent know about this?", keys);
-        c.say(format_args!("change body"), field, &flat(&editor.body.field.value));
-        c.hit(Action::Body, sheet);
-        let row = Rect { x: sheet.x + c.px(8.), y: bottom(sheet) - c.px(36.), width: sheet.width - c.px(16.), height: c.px(28.) };
-        let save = if editor.index.is_some() { "Save" } else { "Add Note" };
-        let ready = !editor.body.field.value.trim().is_empty();
-        let width = c.wide(Style::Heading, save) + c.wide(Style::Message, "⏎") + c.px(7. + 24.);
-        let main = Rect { x: end(row) - width, width, ..row };
-        if ready {
-            c.button(Action::Save, "save", main, save, "⏎", true);
-        } else {
-            c.p.fill(main, 8., tint(chrome.label, 0x12));
-            c.p.text(main, save, Style::Heading, Align::Center, chrome.tertiary);
-            c.say(format_args!("change save-off"), main, save);
-        }
-        let width = c.wide(Style::Tab, "Cancel") + c.px(24.);
-        let cancel = Rect { x: main.x - c.px(6.) - width, width, ..row };
-        c.button(Action::Cancel, "cancel", cancel, "Cancel", "", false);
-        let mut left = row.x + c.px(4.);
-        if editor.index.is_some() {
-            let width = c.wide(Style::Tab, "Delete") + c.px(24.);
-            c.button(Action::Delete, "delete", Rect { x: row.x, width, ..row }, "Delete", "", false);
-            left = row.x + width + c.px(10.);
-        }
-        if let Some(problem) = editor.problem {
-            c.p.text(Rect { x: left, width: cancel.x - c.px(8.) - left, ..row }, problem, Style::Note, Align::Start, c.theme.status_label("error"));
-            c.say(format_args!("change problem"), row, problem);
-        }
-        keys.then_some(caret)
-    }
 }
+

@@ -410,6 +410,8 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
             "--no-check" => task.check.clear(),
             "--limit" => task.limit = value()?.parse().ok().filter(|m| *m <= store::LIMIT_MOST).ok_or("--limit is minutes, from 0 (none) to 1440.")?,
             "--overlap" => task.overlap = Overlap::named(value()?).ok_or("--overlap is skip, queue or stop.")?,
+            // A new task the person made waits for their switch (0.31).
+            "--off" => task.on = false,
             "--catch-up" => task.catch_up = true,
             "--no-catch-up" => task.catch_up = false,
             "--file" => files.push(std::path::PathBuf::from(value()?)),
@@ -700,9 +702,21 @@ fn told(task: &Task, now: i64, plain: &[String]) -> J {
     j.set("whenWords", task.when.words(&Local, now));
     let running = run::running(&task.id);
     j.set("running", running);
-    if let Some(last) = store::history(&task.id).last() {
+    let history = store::history(&task.id);
+    if let Some(last) = history.last() {
         j.set("last", run_told(last, now));
     }
+    // Since 0.31, for the list's one row a task: how many runs it has,
+    // and the workspaces they made, newest first, which that row stands
+    // for.
+    j.set("runs", history.iter().filter(|r| r.end != End::Missed).count() as u64);
+    let mut made: Vec<&str> = Vec::new();
+    for run in history.iter().rev().filter(|r| !r.workspace.is_empty()) {
+        if !made.contains(&run.workspace.as_str()) && made.len() < 50 {
+            made.push(&run.workspace);
+        }
+    }
+    j.set("workspaces", J::Arr(made.into_iter().map(J::from).collect()));
     if let Place::New { .. } = task.place
         && let Some(why) = barred(if task.profile.is_empty() { "claude" } else { &task.profile }, task.may)
     {
@@ -751,6 +765,8 @@ fn run_told(run: &store::Run, now: i64) -> J {
     let at = if run.began > 0 { run.began } else { run.slot };
     j.set("when", capital(&schedule::moment(&Local, at, now)));
     j.set("endWords", run.end.title());
+    // Since 0.31: when it was, short, for the list's row and the page.
+    j.set("short", schedule::short_past(&Local, at, now));
     if run.ended > 0 && run.began > 0 && !matches!(run.end, End::Missed | End::Skipped | End::Paused) {
         j.set("took", schedule::span(run.ended - run.began));
     }

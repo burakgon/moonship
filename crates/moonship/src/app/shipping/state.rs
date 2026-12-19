@@ -27,6 +27,14 @@ pub enum Step {
     Switch,
     /// Look at the branch's remote now, as GitHub Desktop's Fetch origin.
     Fetch,
+    /// Since 0.31: commit, push and open the pull request's form in one;
+    /// put the changes in Git's stash, and list it; make a repository on
+    /// GitHub of one that is only here; make the folder a repository.
+    CommitPushOpen,
+    Stash,
+    Stashes,
+    Publish,
+    Init,
 }
 
 /// What Git paused in the middle of.
@@ -235,7 +243,27 @@ pub struct Commit {
     pub key: [u8; 32],
     pub subject: String,
     pub time: u64,
+    /// Since 0.31, and empty from an older computer: its whole hash, who
+    /// wrote it, and whether a remote branch has it.
+    pub hash: String,
+    pub author: String,
+    pub pushed: bool,
 }
+
+impl Commit {
+    pub fn read(body: &str, value: &Value) -> Option<Self> {
+        let whole = text(value, "hash").filter(|hash| matches!(hash.len(), 40 | 64) && hash.bytes().all(|b| b.is_ascii_hexdigit())).unwrap_or_default();
+        Some(Commit {
+            key: hash(value)?,
+            subject: text(value, "subject")?,
+            time: body.get(value.get("time")?.start..value.get("time")?.end)?.parse().ok()?,
+            hash: whole,
+            author: text(value, "author").unwrap_or_default(),
+            pushed: flag(body, value, "pushed").unwrap_or(true),
+        })
+    }
+}
+
 
 /// What a branch has of its own since its base.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -343,6 +371,11 @@ pub struct State {
     /// The repository has no remote at all: no step pushes, and none says
     /// it would. A computer before 0.29 does not tell it.
     pub remoteless: bool,
+    /// Since 0.31: the repository's default branch, and whether this is it;
+    /// how many entries Git's stash has.
+    pub default_branch: String,
+    pub on_default: bool,
+    pub stashes: usize,
 }
 
 /// The settings of a repository that run programs, as its computer tells
@@ -439,9 +472,7 @@ impl State {
                 lines: pair(value),
             })
         };
-        let commit = |value: &Value| {
-            Some(Commit { key: hash(value)?, subject: name(value, "subject")?, time: body[value.get("time")?.start..value.get("time")?.end].parse().ok()? })
-        };
+        let commit = |value: &Value| Commit::read(body, value);
         let commits = match root.get("commits")? {
             Value { kind: Kind::Null, .. } => None,
             value => Some(Commits {
@@ -516,6 +547,9 @@ impl State {
                 .get("programs")
                 .is_some_and(|value| flag(body, value, "allowed") == Some(true) && array(value, "list").is_some_and(|list| !list.is_empty())),
             remoteless: flag(body, &root, "remoteless") == Some(true),
+            default_branch: text(&root, "defaultBranch").unwrap_or_default(),
+            on_default: flag(body, &root, "onDefault") == Some(true),
+            stashes: count(body, &root, "stashes").unwrap_or(0),
         })
     }
 
@@ -525,6 +559,7 @@ impl State {
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
             next: None, reason: String::new(), commits: None, recent: Vec::new(), behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
             why: String::new(), kept: None, onward: false, programs: None, programs_allowed: false, remoteless: false,
+            default_branch: String::new(), on_default: false, stashes: 0,
         }
     }
 
@@ -622,29 +657,59 @@ impl State {
         (!self.base.is_empty() && self.base != self.branch).then_some(&self.base)
     }
 
-    /// What the button says for a step.
+    /// What the button says for a step: in sentence case, as every step's
+    /// button since 0.31.
     pub fn says(&self, step: Step) -> String {
         match step {
-            Step::Commit => format!("Commit {}…", files(self.files.len())),
-            Step::Push if self.ahead == 0 => "Push Branch".into(),
-            Step::Push if self.ahead == 1 => "Push 1 commit".into(),
-            Step::Push => format!("Push {} commits", self.ahead),
+            Step::Commit if self.staged() == 0 => "Commit".into(),
+            Step::Commit => format!("Commit {}", files(self.staged())),
+            Step::Push => "Push branch".into(),
             Step::Open => "Open pull request…".into(),
             Step::View => format!("View #{}", self.pull.as_ref().map_or(0, |pull| pull.number)),
             Step::Delete => "Delete workspace…".into(),
             Step::Pull if self.behind == 1 => "Pull 1 commit".into(),
-            Step::Pull => format!("Pull {} commits", self.behind),
-            Step::Update => format!("Update from {}", visible(self.base_name())),
-            Step::Replace => "Push (Replaces the Remote Branch)…".into(),
+            Step::Pull if self.behind > 1 => format!("Pull {} commits", self.behind),
+            Step::Pull => "Pull".into(),
+            Step::Update => format!("Update from {}…", visible(self.base_name())),
+            Step::Replace => "Push and replace remote branch…".into(),
             Step::Continue => format!("Continue {}", self.paused.as_ref().map_or("", |paused| paused.operation.word())).trim_end().into(),
-            Step::CommitPush => "Commit and Push…".into(),
+            Step::CommitPush => "Commit and push".into(),
+            Step::CommitPushOpen => "Commit, push and open pull request…".into(),
             Step::Rebase => format!("Rebase onto {}…", visible(self.base_name())),
-            Step::Amend => "Amend Last Commit…".into(),
+            Step::Amend => "Amend last commit…".into(),
             Step::Abort => format!("Abort {}…", self.paused.as_ref().map_or("", |paused| paused.operation.word())),
-            Step::Discard => "Discard All Changes…".into(),
-            Step::Switch => "Switch Branch…".into(),
-            Step::Fetch => format!("Fetch from {}", visible(&self.remote)),
+            Step::Discard => "Discard all changes…".into(),
+            Step::Switch => "Switch branch…".into(),
+            Step::Fetch => "Fetch".into(),
+            Step::Stash => "Stash changes…".into(),
+            Step::Stashes => "Show stashes".into(),
+            Step::Publish => "Publish to GitHub…".into(),
+            Step::Init => "Make it a Git repository".into(),
         }
+    }
+
+    /// What a step says beside its name in the menu, dim: how many.
+    pub fn beside(&self, step: Step) -> String {
+        match step {
+            Step::Commit | Step::CommitPush | Step::CommitPushOpen if self.staged() > 0 => files(self.staged()),
+            Step::Push if self.ahead == 1 => "1 commit".into(),
+            Step::Push if self.ahead > 1 => format!("{} commits", self.ahead),
+            Step::Pull => format!("{} behind", self.behind),
+            Step::Stashes => self.stashes.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    /// How many files have changes that are staged.
+    pub fn staged(&self) -> usize {
+        self.files.iter().filter(|row| row.staged && row.status != 'U').count()
+    }
+
+    /// Whether the next commit goes on a branch of its own first: the
+    /// repository's default branch is checked out, and the person keeps
+    /// the tick on.
+    pub fn on_default_branch(&self) -> bool {
+        self.on_default && !self.branch.is_empty() && self.paused.is_none()
     }
 
     /// The branch it started from, as a person calls it.
@@ -667,33 +732,55 @@ impl State {
         }
     }
 
-    /// The steps that are possible now beside the one on the button.
-    /// `leaves` is whether the workspace is one to delete.
-    pub fn others(&self, leaves: bool) -> Vec<Step> {
+    /// The steps that are possible now beside the one on the button, in the
+    /// order of the drawing: committing, the remote, the history and the
+    /// stash, the branch, throwing away. A `None` is a rule between groups.
+    pub fn others(&self, leaves: bool) -> Vec<Option<Step>> {
         let stuck = self.next.is_none() && !(self.reason.is_empty() && self.files.is_empty());
         let apart = self.from().is_some_and(|base| base != self.target) && self.has_commits();
         let paused = self.paused.is_some();
         let calm = self.onward && !paused;
-        let files = !self.files.is_empty() && !stuck && !paused;
+        let staged = self.staged() > 0 && !paused && !stuck;
         let on = !self.head.is_empty() && !self.branch.is_empty();
-        let possible = [
-            (Step::Continue, self.paused.as_ref().is_some_and(|paused| paused.unresolved.is_empty())),
-            (Step::Abort, paused && self.onward),
-            (Step::Commit, files),
-            (Step::CommitPush, files && self.onward && !self.remote.is_empty() && self.behind == 0),
-            (Step::Push, self.ahead > 0 && !self.remote.is_empty() && !stuck && !paused && self.behind == 0),
-            (Step::Pull, calm && self.behind > 0 && !self.rewritten),
-            (Step::Replace, calm && self.behind > 0 && self.rewritten && self.ahead > 0),
-            (Step::Update, calm && on && self.base_new > 0),
-            (Step::Rebase, calm && on && self.base_new > 0 && !self.published),
-            (Step::Open, self.checked && self.pull.is_none() && self.published && self.ahead == 0 && apart && !stuck),
-            (Step::View, self.pull.is_some()),
-            (Step::Amend, calm && on),
-            (Step::Discard, calm && !self.files.is_empty()),
-            (Step::Switch, calm && !leaves && !self.head.is_empty()),
-            (Step::Delete, leaves),
+        let remote = !self.remote.is_empty();
+        let groups: [&[(Step, bool)]; 5] = [
+            &[
+                (Step::Continue, self.paused.as_ref().is_some_and(|paused| paused.unresolved.is_empty())),
+                (Step::Abort, paused && self.onward),
+                (Step::Commit, staged),
+                (Step::CommitPush, staged && remote && self.behind == 0),
+                (Step::CommitPushOpen, staged && remote && self.behind == 0 && self.pull.is_none() && !self.on_default),
+            ],
+            &[
+                (Step::Push, self.ahead > 0 && remote && !stuck && !paused && self.behind == 0),
+                (Step::Pull, calm && remote && !self.rewritten),
+                (Step::Replace, calm && self.behind > 0 && self.rewritten && self.ahead > 0),
+                (Step::Publish, calm && self.remoteless && on),
+                (Step::Update, calm && on && self.base_new > 0),
+                (Step::Rebase, calm && on && self.base_new > 0 && !self.published),
+                (Step::Open, self.checked && self.pull.is_none() && self.published && self.ahead == 0 && apart && !stuck),
+                (Step::View, self.pull.is_some()),
+            ],
+            &[
+                (Step::Amend, calm && on),
+                (Step::Stash, calm && !self.files.is_empty()),
+                (Step::Stashes, self.stashes > 0 && !paused),
+            ],
+            &[(Step::Switch, calm && !leaves && !self.head.is_empty())],
+            &[(Step::Discard, calm && !self.files.is_empty()), (Step::Delete, leaves)],
         ];
-        possible.into_iter().filter(|&(step, can)| can && Some(step) != self.next).map(|(step, _)| step).collect()
+        let mut out: Vec<Option<Step>> = Vec::new();
+        for group in groups {
+            let steps: Vec<Step> = group.iter().filter(|&&(step, can)| can && Some(step) != self.next).map(|&(step, _)| step).collect();
+            if steps.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push(None);
+            }
+            out.extend(steps.into_iter().map(Some));
+        }
+        out
     }
 
     fn has_commits(&self) -> bool {

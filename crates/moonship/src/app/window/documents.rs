@@ -96,6 +96,7 @@ fn entry(file: &Files, active: bool) -> Option<Document> {
     Some(Document {
         key: file.tab,
         review: false,
+        pull: false,
         path: file.path()?.to_owned(),
         edited: file.unsaved(),
         active,
@@ -106,8 +107,9 @@ fn entry(file: &Files, active: bool) -> Option<Document> {
 fn review_tab(changes: &Changes, active: bool) -> Document {
     Document {
         key: changes.tab,
-        path: "Changes".into(),
+        path: changes.title(),
         review: true,
+        pull: false,
         edited: false,
         active,
         split: None,
@@ -120,6 +122,7 @@ impl Viewer {
             .as_ref()
             .map(|c| c.tab)
             .or_else(|| self.files.as_ref().filter(|f| !f.terminal_focus).map(|f| f.tab))
+            .or_else(|| self.pull_in_front().filter(|_| self.pull_focus))
     }
 
     pub(super) fn resume_review(&mut self, view: View, workspace: &str) -> bool {
@@ -174,6 +177,12 @@ impl Viewer {
 
     pub(super) fn sync_document_tabs(&mut self, view: View) {
         self.settle_reviews();
+        if !std::mem::replace(&mut self.pull_tabs_read, true) {
+            self.bring_back_pull_tabs();
+        }
+        self.forget_pull_tabs();
+        let workspace_in_front = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone());
+        let pulls = self.pull_documents(workspace_in_front.as_deref());
         let Some(bar) = &mut self.bar else { return };
         self.editors
             .reviews
@@ -182,6 +191,7 @@ impl Viewer {
             && self.files.is_none()
             && self.changes.is_none()
             && self.editors.reviews.is_empty()
+            && pulls.is_empty()
         {
             Vec::new()
         } else {
@@ -205,6 +215,7 @@ impl Viewer {
                     .map(|c| review_tab(c, Some(c.tab) == behind)),
             );
             entries.extend(self.changes.as_ref().map(|c| review_tab(c, true)));
+            entries.extend(pulls);
             entries.sort_by_key(|d| d.key);
             entries
         };
@@ -216,6 +227,7 @@ impl Viewer {
                 .filter(|f| f.connection.same(&self.connection))
                 .map(|f| f.tab)
                 .chain(self.changes.iter().chain(&self.editors.reviews).map(|c| c.tab))
+                .chain(self.pull_tabs.iter().map(|tab| tab.tab))
                 .collect::<std::collections::HashSet<_>>();
             self.trail.retain(|s| s.document.is_none_or(|key| open.contains(&key)));
             self.place();
@@ -253,6 +265,8 @@ impl Viewer {
 
     pub(super) fn park_editor(&mut self) {
         self.park_review();
+        // A pull request in front goes behind its tab.
+        self.park_pull();
         // A picker opened from a shell has no document to keep.
         if let Some(mut file) = self.files.take_if(|f| f.path().is_some() || f.unsaved()) {
             file.shelve();
@@ -387,6 +401,12 @@ impl Viewer {
     }
 
     pub(super) fn show_document(&mut self, view: View, key: u64) {
+        if self.is_pull_tab(key) {
+            if self.changes.as_ref().is_none_or(Changes::can_switch) && self.files.as_ref().is_none_or(|f| f.can_switch()) {
+                self.show_pull_tab(view, key);
+            }
+            return;
+        }
         if self.changes.as_ref().is_some_and(|c| c.tab == key || !c.can_switch()) {
             return;
         }
@@ -475,6 +495,8 @@ impl Viewer {
 
     pub(super) fn document_action(&mut self, view: View, a: Action) {
         match a {
+            Action::Split(key) if self.is_pull_tab(key) => self.split_pull_tab(key),
+            Action::Close(key) if self.is_pull_tab(key) => self.close_pull_tab(view, key),
             Action::Split(key) => {
                 if let Some(f) = &mut self.files
                     && f.tab == key
@@ -623,15 +645,23 @@ impl Viewer {
             if m.kind == MouseKind::Up {
                 self.editors.resize = None;
             }
+            let full = f64::from(bar.main_area().width).max(1.);
+            let share = ((f64::from(width) + (from - m.x)) * 10000. / full).round().clamp(1000., 9000.) as u16;
+            let pull = self.pull_in_front().filter(|_| self.files.is_none());
             if let Some(file) = &mut self.files
                 && matches!(m.kind, MouseKind::Up | MouseKind::Dragged)
             {
-                let full = f64::from(bar.main_area().width).max(1.);
-                file.split = Some(
-                    ((f64::from(width) + (from - m.x)) * 10000. / full)
-                        .round()
-                        .clamp(1000., 9000.) as u16,
-                );
+                file.split = Some(share);
+            }
+            // A pull request's tab beside the chat is as wide as dragged.
+            if let Some(key) = pull
+                && matches!(m.kind, MouseKind::Up | MouseKind::Dragged)
+                && let Some(tab) = self.pull_tabs.iter_mut().find(|tab| tab.tab == key)
+            {
+                tab.split = Some(share);
+                if m.kind == MouseKind::Up {
+                    self.keep_pull_tabs();
+                }
             }
             return true;
         }

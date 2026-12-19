@@ -663,7 +663,7 @@ pub const APP: [Menu; 7] = [
         items: &[
             Do("Search…", Command::GoToTerminal as isize, "p", COMMAND),
             Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
-            Do("Pull Requests…", Command::PullRequests as isize, "", 0),
+            Do("Pull Requests…", Command::PullRequests as isize, "p", COMMAND | OPTION),
             Do("Next Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Separator,
             Do("Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),
@@ -691,9 +691,9 @@ pub const APP: [Menu; 7] = [
             Do("Pane Above", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Pane Below", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
             Separator,
-            Do("Scheduled Tasks", Command::ScheduledTasks as isize, "", 0),
+            Do("Scheduled Tasks", Command::ScheduledTasks as isize, "k", COMMAND | OPTION),
             Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),
-            Do("Issues", Command::Issues as isize, "", 0),
+            Do("Issues", Command::Issues as isize, "e", COMMAND | OPTION),
             Do("New Issue…", Command::NewIssue as isize, "", 0),
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
@@ -707,8 +707,10 @@ pub const APP: [Menu; 7] = [
             // Terminal in front it is the program's.
             Do("Go to Line…", Command::GoToLine as isize, "", 0),
             Do("Go to Heading or Definition…", Command::GoToSymbol as isize, "o", COMMAND | SHIFT),
-            Do("Next Change", Command::NextChange as isize, "\u{f708}", OPTION),
-            Do("Previous Change", Command::PreviousChange as isize, "\u{f708}", OPTION | SHIFT),
+            // ⌥↓ and ⌥↑ are the diff's own keys: in a chat they go through
+            // the messages, so the menu bar cannot hold them for one.
+            Do("Next Change", Command::NextChange as isize, "", 0),
+            Do("Previous Change", Command::PreviousChange as isize, "", 0),
             Do("Add Note…", Command::AddNote as isize, "", 0),
         ],
     },

@@ -12,6 +12,9 @@ impl Viewer {
         }
         self.pressed = None;
         self.context = None;
+        // One surface at a time: Settings takes the place of a page in the
+        // middle (0.31).
+        self.close_middle(view);
         if let Some(bar) = &mut self.bar {
             bar.cancel_drag();
         }

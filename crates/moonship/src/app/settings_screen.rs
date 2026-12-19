@@ -11,6 +11,7 @@
 //! file. Every part's settings stand here: what rings is a section of it,
 //! and a page of its own (Shortcuts, Projects, Browser Profiles, Agents) is
 //! a row that opens it.
+use crate::app::shipping::choices::{GitRow, Kind as GitKind};
 use super::{
     card::{self, Paint, tint},
     glyphs::Style,
@@ -45,6 +46,9 @@ pub enum Look {
 pub enum Part {
     /// The Esc beside the title.
     Close,
+    /// A control of Settings › Git and Pull Requests (0.31), as its row
+    /// in `app/shipping/choices.rs` says.
+    Git(GitRow),
     Look(Look),
     /// The theme while the system is light, and while it is dark.
     Light,
@@ -203,6 +207,8 @@ pub struct Now<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
+    /// Settings › Git and Pull Requests (0.31): `app/shipping/choices.rs`.
+    Git(GitRow),
     Theme,
     Light,
     Dark,
@@ -382,7 +388,11 @@ impl Section {
                 ("Listening", &[Row::Microphone, Row::Language, Row::Silence]),
                 ("Words", &[Row::Tidy, Row::Words, Row::Sends]),
             ],
-            Section::Git => &[("Writing", &[Row::Writer]), ("Pull Requests", &[Row::PullWatch, Row::PullTell])],
+            Section::Git => &[
+                ("Commits", &[Row::Writer, Row::Git(GitRow::Style), Row::Git(GitRow::Instructions), Row::Git(GitRow::Prefix), Row::Git(GitRow::OnDefault), Row::Git(GitRow::Hooks)]),
+                ("Diffs", &[Row::Git(GitRow::Layout), Row::Git(GitRow::Wrap), Row::Git(GitRow::Whitespace), Row::Git(GitRow::Files), Row::Git(GitRow::Colours)]),
+                ("Pull Requests", &[Row::PullWatch, Row::PullTell, Row::Git(GitRow::Drafts)]),
+            ],
             // A page in Settings: its rows are found by Search, and shown
             // in the page itself.
             Section::Profiles => &[("Agents", &[Row::Profiles])],
@@ -448,6 +458,14 @@ pub fn findable() -> Vec<(String, &'static str, &'static str, String)> {
 }
 
 impl Row {
+    /// Whether the settings show it now: own instructions with that style.
+    fn shown_by(self, settings: &Settings) -> bool {
+        match self {
+            Row::Git(row) => row.shown(&settings.git),
+            _ => true,
+        }
+    }
+
     /// Whether this computer has it now: the Mac's own recognizer where it
     /// is, another computer where one is connected.
     fn here(self) -> bool {
@@ -464,6 +482,7 @@ impl Row {
 
     fn label(self) -> &'static str {
         match self {
+            Row::Git(row) => row.title(),
             Row::Theme => "Theme",
             Row::Light => "When light",
             Row::Dark => "When dark",
@@ -528,6 +547,7 @@ impl Row {
     /// Words a person would type for it that its name and line do not say.
     fn words(self) -> &'static str {
         match self {
+            Row::Git(row) => row.words(),
             Row::Theme => "theme appearance look mode color colour auto system",
             Row::Light => "light theme day bright white",
             Row::Dark => "dark theme night oled slate black",
@@ -595,6 +615,7 @@ impl Row {
     /// what the setting does, as it is chosen now.
     fn line(self, settings: &Settings) -> Option<String> {
         Some(match self {
+            Row::Git(row) => row.line().into(),
             Row::Theme => "Auto follows the system's light and dark.".into(),
             Row::Dark => "OLED is true black, for screens that switch pixels off. Slate is the blue-grey dark of before.".into(),
             Row::Light | Row::Font | Row::Size => return None,
@@ -631,7 +652,7 @@ impl Row {
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
-            Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
+            Row::Writer => "When the message is left empty, or you press Write message. By default the workspace's own agent.".into(),
             Row::PullWatch => "Looks at GitHub every two minutes for every open pull request of a workspace, its chat or Terminal open or not: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::PullTell => pull_tell_about(settings.pull_tell),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
@@ -713,12 +734,14 @@ impl Row {
             "voice-server" => Row::Hears(9),
             "voice-microphone" => Row::Microphone,
             "voice-tidy" => Row::Tidy,
+            _ if let Some(row) = GitRow::of(name) => Row::Git(row),
             _ => return RINGS.iter().position(|(kind, _)| ring_name(*kind) == name).map(|at| Row::Ring(at as u8)),
         })
     }
 
     fn of(part: Part) -> Option<Row> {
         Some(match part {
+            Part::Git(row) => Row::Git(row),
             Part::Look(_) => Row::Theme,
             Part::Light => Row::Light,
             Part::Dark => Row::Dark,
@@ -1109,12 +1132,12 @@ impl Part {
         matches!(
             self,
             Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth | Part::Steps | Part::PullTell | Part::Writer | Part::Return | Part::Language | Part::TalkKey | Part::Silence | Part::After | Part::Scope | Part::NewAgent | Part::NewPlace | Part::Model(_) | Part::Microphone | Part::Tidy
-        )
+        ) || matches!(self, Part::Git(row) if row.kind() == GitKind::Menu)
     }
 
     /// Whether it is a field typed in.
     fn field(self) -> bool {
-        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet | Part::Server | Part::KeyField(_) | Part::ModelField(_))
+        matches!(self, Part::Command | Part::Folder | Part::Words | Part::SoundFile | Part::Quiet | Part::Server | Part::KeyField(_) | Part::ModelField(_)) || matches!(self, Part::Git(row) if row.kind() == GitKind::Field)
     }
 
     /// The setting a field writes.
@@ -1127,13 +1150,14 @@ impl Part {
             Part::Server => "voice-server",
             Part::KeyField(i) => KEY_FIELDS.get(usize::from(i)).copied().unwrap_or("voice-key"),
             Part::ModelField(i) => MODEL_FIELDS.get(usize::from(i)).copied().unwrap_or("voice-model"),
+            Part::Git(row) if row.kind() == GitKind::Field => row.setting(),
             _ => "folder",
         }
     }
 
     /// The part of a field by the setting it writes.
     fn of_field(name: &str) -> Option<Part> {
-        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server].into_iter().chain((0..10).map(Part::KeyField)).chain((0..10).map(Part::ModelField)).find(|part| part.field_name() == name)
+        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server, Part::Git(GitRow::Instructions), Part::Git(GitRow::Prefix)].into_iter().chain((0..10).map(Part::KeyField)).chain((0..10).map(Part::ModelField)).find(|part| part.field_name() == name)
     }
 }
 
@@ -1526,6 +1550,7 @@ impl SettingsScreen {
     pub fn menu(&mut self, part: Part, now: &Now) -> Vec<(String, bool, &'static str, String)> {
         let (settings, chosen) = (now.settings, now.chosen);
         match part {
+            Part::Git(row) => row.choices(&settings.git),
             Part::Scope | Part::NewAgent | Part::NewPlace => work().menu(part, settings),
             Part::Light | Part::Dark => {
                 let dark = part == Part::Dark;
@@ -1652,6 +1677,7 @@ impl SettingsScreen {
     fn shows(part: Part, now: &Now) -> String {
         let settings = now.settings;
         match part {
+            Part::Git(row) => row.shows(&settings.git),
             Part::Light => now.chosen.0.label().into(),
             Part::Dark => now.chosen.1.label().into(),
             Part::Font => visible(&settings.font),
@@ -1750,7 +1776,7 @@ impl SettingsScreen {
             if self.section.page() {
                 return Vec::new();
             }
-            return self.section.groups().iter().map(|(title, rows)| (*title, rows.iter().copied().filter(|row| row.here()).collect())).collect();
+            return self.section.groups().iter().map(|(title, rows)| (*title, rows.iter().copied().filter(|row| row.here() && row.shown_by(settings)).collect())).collect();
         }
         let mut groups: Vec<(&'static str, Vec<Row>)> = Vec::new();
         for row in self.results(settings) {
@@ -1850,7 +1876,8 @@ impl SettingsScreen {
                 // In a column too narrow for words beside a control, the
                 // control stands under its row's words, as wide as it
                 // wants; a switch and what rings keep their place.
-                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::Sidebar(_) | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends);
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::Sidebar(_) | Row::AgentUpdates | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends)
+                    || matches!(row, Row::Git(git) if git.kind() == GitKind::Switch);
                 let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
                 let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
                 // Laid out on a middle at 0 first: the row's height follows
@@ -1962,6 +1989,12 @@ impl SettingsScreen {
                         let part = if row == Row::Command { Part::Command } else { Part::Folder };
                         controls.push((part, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL)));
                     }
+                    Row::Git(git) => match git.kind() {
+                        GitKind::Menu => controls.push(pop(Part::Git(git))),
+                        GitKind::Switch => controls.push((Part::Git(git), the::switch_at(right, 0, scale))),
+                        GitKind::Field => controls.push((Part::Git(git), at(right, px(if git == GitRow::Prefix { 120. } else { 280. }).min(room), CONTROL))),
+                        GitKind::Button => controls.push(button(Part::Git(git))),
+                    },
                 }
                 let x = cx + pad;
                 let mut first = controls.iter().map(|(_, r)| r.x).chain(track.map(|r| r.x)).min().unwrap_or(right);
@@ -2065,6 +2098,7 @@ impl SettingsScreen {
         for (_, rows) in self.shown(now.settings) {
             for row in rows {
                 order.extend(match row {
+                    Row::Git(git) => vec![Part::Git(git)],
                     Row::Theme => vec![Part::Look(look(now.settings))],
                     Row::Light => vec![Part::Light],
                     Row::Dark => vec![Part::Dark],
@@ -2352,6 +2386,17 @@ impl SettingsScreen {
             Part::ResetAgent => write("project-new-work-agent", "none".into()),
             Part::ResetPlace => write("project-new-work-place", "none".into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
+            // Git hooks are allowed per project: its page is in Projects.
+            Part::Git(GitRow::Hooks) => {
+                self.show_section(Section::Projects);
+                self.query = TextField::new(String::new(), false);
+                self.found = None;
+                Answer::default()
+            }
+            Part::Git(row) if row.kind() == GitKind::Switch => {
+                let (name, value) = row.flipped(&settings.git);
+                write(name, value)
+            }
             Part::GoOn => write("go-on-at-reset", if settings.go_on { "off" } else { "on" }.into()),
             Part::Ghostty => write("ghostty-keys", if settings.ghostty_keys { "off" } else { "on" }.into()),
             Part::Merged => write("done-when-merged", if settings.rings.done_when_merged { "off" } else { "on" }.into()),
@@ -2845,9 +2890,10 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Quiet, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
                 let on = match part {
+                    Part::Git(row) => row.on(&settings.git),
                     Part::Bar => settings.bar,
                     Part::Awake => settings.awake,
                     Part::Sidebar(at) => settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true),
@@ -2867,7 +2913,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace | Part::AddKey(_) | Part::Test | Part::Forget(_) => {
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace | Part::AddKey(_) | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             Part::Pick(i) => {
@@ -2919,6 +2965,8 @@ impl SettingsScreen {
         let _ = writeln!(out, "setting-page {shown} {}", form.crumb);
         for (part, r) in form.controls() {
             let name = match part {
+                Part::Git(row) if row.setting().is_empty() => "git-hooks".to_owned(),
+                Part::Git(row) => row.setting().to_owned(),
                 Part::Look(Look::Auto) => "theme-auto".to_owned(),
                 Part::Look(Look::Light) => "theme-light".to_owned(),
                 Part::Look(Look::Dark) => "theme-dark".to_owned(),
@@ -3000,6 +3048,7 @@ impl SettingsScreen {
                 Part::Sidebar(at) => (if now.settings.sidebar_rows.get(usize::from(at)).copied().unwrap_or(true) { "on" } else { "off" }).into(),
                 Part::AgentUpdates => (if now.settings.agent_updates { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
+                Part::Git(row) => row.value(&now.settings.git),
                 Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),
                 Part::Ghostty => (if now.settings.ghostty_keys { "on" } else { "off" }).into(),
                 Part::Merged => (if now.settings.rings.done_when_merged { "on" } else { "off" }).into(),

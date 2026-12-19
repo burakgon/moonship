@@ -239,7 +239,7 @@ impl Group {
     }
 
     /// The workspaces of the project whose first one this is.
-    fn block(&self, first: usize) -> &[Entry] {
+    pub(super) fn block(&self, first: usize) -> &[Entry] {
         let rest = self.rows.get(first..).unwrap_or_default();
         let same = rest.iter().take_while(|entry| entry.root == rest[0].root).count();
         &rest[..same]
@@ -302,6 +302,8 @@ pub enum Action {
     ProjectSettings(String),
     /// Add Project, on the computer in front (0.30).
     AddProject,
+    /// A scheduled task's row: its last run's conversation (0.31).
+    Task(usize),
     Agent { computer: String, terminal: u32 },
     Helper { computer: String, terminal: u32 },
     /// One that is being made, or could not be.
@@ -388,6 +390,9 @@ pub(super) enum Kind {
     Agent(usize, usize, usize),
     Helper(usize, usize, usize),
     Folder(usize),
+    /// A scheduled task's one row, by its place among the tasks told
+    /// (0.31).
+    Task(usize, usize),
     /// The line at a project's foot that holds its rows put away.
     Shelf(usize, usize),
     /// A button over the row of a task, or of an agent of it.
@@ -536,6 +541,7 @@ impl List {
             Kind::Start(group) if self.groups.get(group)?.name == self.active => Action::AddProject,
             Kind::Start(group) => Action::Start(name(group)?),
             Kind::Folder(group) => Action::Folder(name(group)?),
+            Kind::Task(_, task) => Action::Task(task),
             Kind::Project(_, at) => {
                 let (group, first) = self.entry(kind)?;
                 let computer = group.name.clone();
@@ -1168,7 +1174,15 @@ impl Bar {
             let mut row = 0;
             while row < group.rows.len() {
                 let block = group.block(row);
-                let seen: Vec<_> = block.iter().enumerate().flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight)).collect();
+                // A task's runs have no rows of their own: the task's one
+                // row stands for them (0.31).
+                let seen: Vec<_> = block
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| !self.task_hides(at, &entry.workspace))
+                    .flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight))
+                    .collect();
+                let tasks = if self.list.seeing.filter == tidy::Filter::All { self.tasks_in(at, row) } else { Vec::new() };
                 // While the list shows less than all, a project with none of
                 // it shown has no heading either.
                 if self.list.seeing.filter != tidy::Filter::All && seen.is_empty() {
@@ -1180,6 +1194,9 @@ impl Bar {
                     let (shelved, shown): (Vec<_>, Vec<_>) = seen.into_iter().partition(|seen| seen.shelved);
                     for one in &shown {
                         put(&mut y, one.left, one.height, one.kind);
+                    }
+                    for &task in &tasks {
+                        put(&mut y, 10., 42., Kind::Task(at, task));
                     }
                     // What was put away waits at the project's foot.
                     if !shelved.is_empty() {
@@ -1276,7 +1293,7 @@ impl Bar {
         if self.new_work {
             return false;
         }
-        if matches!(kind, Kind::Shelf(..) | Kind::Quick(..)) {
+        if matches!(kind, Kind::Shelf(..) | Kind::Quick(..) | Kind::Task(..)) {
             return false;
         }
         let Some((group, entry)) = self.list.entry(kind) else { return false };
@@ -1336,6 +1353,10 @@ impl Bar {
                 Kind::Start(at) if self.list.groups[at].name == self.list.active => format!("Add a project to {}", self.list.groups[at].title()),
                 Kind::Start(at) => format!("New workspace on {}", self.list.groups[at].title()),
                 Kind::Folder(_) => "Open a project folder to start a branch in it".into(),
+                Kind::Task(_, task) => {
+                    let task = self.tasks.get(task)?;
+                    format!("{} · {} · {}", task.name, task.count, task.last)
+                }
                 Kind::Computer(at) => {
                     let group = &self.list.groups[at];
                     match group.status.as_str() {
@@ -1459,6 +1480,7 @@ impl Bar {
                 }
                 p.sized(r, Icon::Plus, 14., if over { c.label } else { c.secondary });
             }
+            Kind::Task(_, task) => self.task_marks(task, r, over, theme, &mut p),
             Kind::Folder(_) => {
                 if over {
                     p.fill(r, 9., c.hover);
@@ -1873,9 +1895,14 @@ impl Bar {
                 Action::Settings => ("settings", "Settings".into()),
                 Action::Bell => ("bell", format!("Notifications {}", self.sidebar.notices.1).into()),
                 ref named if let Some(page) = super::named::Page::of(named) => {
-                    let (words, waits) = &self.named.words[page as usize];
+                    let (words, tone) = &self.named.words[page as usize];
                     let lit = if self.named.open == Some(page) { " lit" } else { "" };
-                    let said = if words.is_empty() { String::new() } else { format!(" | {words}{}", if *waits { " waiting" } else { "" }) };
+                    let tone = match tone {
+                        super::named::Tone::Waits => " waiting",
+                        super::named::Tone::Failed => " failed",
+                        super::named::Tone::Plain => "",
+                    };
+                    let said = if words.is_empty() { String::new() } else { format!(" | {words}{tone}") };
                     (page.word(), format!("{}{lit}{said}", page.name()).into())
                 }
                 ref chosen if Bar::chosen_words(chosen).is_some() => {
@@ -1900,6 +1927,11 @@ impl Bar {
                 }
                 Kind::Start(at) => {
                     let _ = writeln!(out, "computer-new {} {rect}", self.list.groups[at].name);
+                }
+                Kind::Task(_, task) => {
+                    let Some(task) = self.tasks.get(task) else { continue };
+                    let failed = if task.failed { " failed" } else { "" };
+                    let _ = writeln!(out, "task {} {rect} {} | {} | {}{failed}", task.id, task.name, task.count, task.last);
                 }
                 Kind::Folder(at) => {
                     let _ = writeln!(out, "open-folder {} {rect}", self.list.groups[at].name);

@@ -36,6 +36,13 @@ const ERRORS: &[&str] = &[
     NO_SIDE,
     SIDE_GONE,
     SIDE_SAME,
+    changed::NO_TEXT,
+    changed::MOVED,
+    changed::TOO_LARGE_TEXT,
+    changed::MIXED,
+    changed::LOCKED,
+    changed::UNSURE,
+    changed::PICTURE_LARGE,
 ];
 
 /// How a diff is shaped, since 0.29: whitespace hidden, the whole file, and
@@ -51,6 +58,12 @@ const SHAPES: u8 = HIDE_SPACE | WHOLE | OURS | THEIRS;
 /// one before a shape does.
 pub fn older(reason: &str) -> bool {
     reason == UPDATE
+}
+
+/// Whether a file was refused for having no lines to show (0.31): a
+/// picture is then shown in their place.
+pub fn binary(reason: &str) -> bool {
+    reason == UNSUPPORTED || reason == changed::BINARY
 }
 
 /// What a window says for a reason. A computer's own words are fixed, since
@@ -132,7 +145,7 @@ enum Place {
     Workspace([u8; 16]),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     source: Source,
     place: Place,
@@ -140,6 +153,38 @@ pub struct Call {
     digest: Option<[u8; 32]>,
     /// Of a saved workspace only.
     shape: u8,
+    /// Since 0.31, of a saved workspace's chosen file: more than its patch.
+    ask: Ask,
+}
+
+/// What is asked of a chosen file (0.31): its patch, as before; the bytes
+/// of a picture as it was before the change or is after it; its text as it
+/// is in the folder now, with the revision a write is checked against; or
+/// that text written over it, if the file is still at that revision. A
+/// host before 0.31 refuses each but the patch: it takes nothing after the
+/// chosen file's key of a saved workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Ask {
+    #[default]
+    Patch,
+    Picture { after: bool },
+    Text,
+    Write { revision: [u8; 32], text: std::sync::Arc<str> },
+}
+
+/// A picture as one side of a change has it: nothing where that side has
+/// no such file.
+pub const PICTURE_MOST: usize = 4 << 20;
+
+/// A file's text as the folder has it, and the revision a write of it is
+/// checked against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Text {
+    pub text: String,
+    pub revision: [u8; 32],
+    /// Of a file in conflict, whether our side's text, and theirs, end
+    /// without a newline: Git writes one into a block at the file's end.
+    pub open_ends: (bool, bool),
 }
 impl Call {
     pub fn list(id: u32, folder: &str) -> Self {
@@ -157,7 +202,7 @@ impl Call {
         Some(Self::of(Place::Workspace(bytes)))
     }
     fn of(place: Place) -> Self {
-        Self { source: Source::Working, place, selected: None, digest: None, shape: 0 }
+        Self { source: Source::Working, place, selected: None, digest: None, shape: 0, ask: Ask::Patch }
     }
     /// The same, shaped. A Terminal's folder is as it was before.
     pub fn shaped(self, shape: u8) -> Self {
@@ -166,6 +211,11 @@ impl Call {
     }
     pub fn shape(&self) -> u8 {
         self.shape
+    }
+    /// The same call for more than the chosen file's patch (0.31). Only a
+    /// saved workspace's file is asked so.
+    pub fn asking(self, ask: Ask) -> Self {
+        Self { ask, ..self }
     }
     /// As windows from before 0.17 ask for the commits and the branches.
     #[cfg(test)]
@@ -176,6 +226,11 @@ impl Call {
             digest: None,
             ..self
         }
+    }
+    /// The branches, remote ones too, and the commits a saved workspace's
+    /// work can be compared with (0.31). A host before it refuses the call.
+    pub fn bases(self) -> Self {
+        Self { source: Source::Catalog, selected: None, digest: None, ask: Ask::Patch, ..self }
     }
     pub fn compare(self, key: [u8; 32]) -> Self {
         Self {
@@ -210,10 +265,10 @@ impl Call {
             ..self
         }
     }
-    pub fn applying(self) -> bool {
+    pub fn applying(&self) -> bool {
         self.digest.is_some()
     }
-    pub fn write(self, w: &mut Writer) {
+    pub fn write(&self, w: &mut Writer) {
         // No Terminal has the number 0, and no older reader takes a folder
         // of this length.
         // A shape goes after the id: no host before it takes that length.
@@ -242,6 +297,19 @@ impl Call {
         }
         if let Some(hash) = self.digest {
             w.bytes(&hash);
+        }
+        // After the chosen file: no host before 0.31 reads on there.
+        match &self.ask {
+            Ask::Patch => {}
+            Ask::Picture { after } => {
+                w.bytes(&[b'P', u8::from(*after)]);
+            }
+            Ask::Text => {
+                w.bytes(b"T");
+            }
+            Ask::Write { revision, text } => {
+                w.bytes(b"W").bytes(revision).str(text);
+            }
         }
     }
     pub fn read(r: &mut Reader) -> Option<Self> {
@@ -296,7 +364,16 @@ impl Call {
         };
         // Only the changes of a Terminal's folder can be staged.
         let saved = matches!(place, Place::Workspace(_));
-        if (saved || source != Source::Working) && !r.0.is_empty() || saved && source == Source::Catalog {
+        let mut ask = Ask::Patch;
+        if saved && selected.is_some() && !r.0.is_empty() {
+            ask = match r.bytes()? {
+                [b'P', side @ (0 | 1)] => Ask::Picture { after: *side == 1 },
+                b"T" if source == Source::Working => Ask::Text,
+                b"W" if source == Source::Working => Ask::Write { revision: r.bytes()?.try_into().ok()?, text: r.str()?.into() },
+                _ => return None,
+            };
+        }
+        if (saved || source != Source::Working) && !r.0.is_empty() {
             return None;
         }
         let digest = if r.0.is_empty() {
@@ -310,6 +387,7 @@ impl Call {
             selected,
             digest,
             shape,
+            ask,
         })
     }
 }
@@ -320,6 +398,10 @@ pub enum Answer {
     Files(List),
     Preview(Patch),
     Updated,
+    /// Since 0.31: a picture's bytes, empty where that side has none.
+    Picture(Vec<u8>),
+    /// Since 0.31: a file's text, as read or as written.
+    Text(Text),
 }
 
 fn write_file(w: &mut Writer, f: &File) {
@@ -357,7 +439,7 @@ pub(super) fn key(list: &List, file: &File) -> [u8; 32] {
     sys::sha256(&w.finish())
 }
 
-fn encode(reply: Result<Answer>) -> Vec<u8> {
+pub(super) fn encode(reply: Result<Answer>) -> Vec<u8> {
     let mut w = Writer::default();
     match reply {
         Err(reason) => {
@@ -389,10 +471,16 @@ fn encode(reply: Result<Answer>) -> Vec<u8> {
         Ok(Answer::Updated) => {
             w.tag(3);
         }
+        Ok(Answer::Picture(bytes)) => {
+            w.tag(5).bytes(&bytes);
+        }
+        Ok(Answer::Text(text)) => {
+            w.tag(6).str(&text.text).bytes(&text.revision).u32(u32::from(text.open_ends.0) | u32::from(text.open_ends.1) << 1);
+        }
     }
     w.finish()
 }
-fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
+pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
     let mut r = Reader(bytes);
     let answer = match r.u8()? {
         0 => {
@@ -443,7 +531,7 @@ fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
                 files,
             }))
         }
-        2 if call.source != Source::Catalog && call.selected.is_some() && !call.applying() => {
+        2 if call.source != Source::Catalog && call.selected.is_some() && !call.applying() && call.ask == Ask::Patch => {
             let file = read_file(&mut r)?;
             let text = r.str()?;
             let digest = r.bytes()?.try_into().ok()?;
@@ -453,6 +541,22 @@ fn decode(bytes: &[u8], call: Call) -> Option<Result<Answer>> {
             Ok(Answer::Preview(Patch { file, text, digest }))
         }
         3 if call.source == Source::Working && call.applying() => Ok(Answer::Updated),
+        5 if matches!(call.ask, Ask::Picture { .. }) => {
+            let bytes = r.bytes()?;
+            if bytes.len() > PICTURE_MOST {
+                return None;
+            }
+            Ok(Answer::Picture(bytes.to_vec()))
+        }
+        6 if matches!(call.ask, Ask::Text | Ask::Write { .. }) => {
+            let text = r.str()?;
+            let revision = r.bytes()?.try_into().ok()?;
+            let ends = r.u32()?;
+            if text.len() > super::files::MAX || ends > 3 {
+                return None;
+            }
+            Ok(Answer::Text(Text { text, revision, open_ends: (ends & 1 != 0, ends & 2 != 0) }))
+        }
         _ => return None,
     };
     r.end(answer)
@@ -492,7 +596,7 @@ pub(super) fn terminal_folder(
     Err(OFFLINE)
 }
 
-pub(super) fn perform(folder: &Path, call: Call) -> Result<Answer> {
+pub(crate) fn perform(folder: &Path, call: Call) -> Result<Answer> {
     if call.source != Source::Working {
         if call.applying() {
             return Err(STALE);
@@ -502,19 +606,31 @@ pub(super) fn perform(folder: &Path, call: Call) -> Result<Answer> {
             (Source::Revision(rev), Place::Terminal(..)) => history::Comparison::resolve(&root, rev)?,
             (Source::Revision(rev), Place::Workspace(_)) => history::Comparison::of_workspace(&root, rev)?,
             (Source::Turn(trees), _) => history::Comparison::of_trees(&root, &trees.began_hex(), &trees.ended_hex())?,
+            (Source::Catalog, Place::Workspace(_)) => return history::bases(&root).map(Answer::Catalog),
             _ => return history::catalog(&root).map(Answer::Catalog),
         };
         let Some(hash) = call.selected else {
             return Ok(Answer::Files(comparison.list));
         };
-        return comparison.preview(chosen(&comparison.list, hash)?, call.shape).map(Answer::Preview);
+        let file = chosen(&comparison.list, hash)?;
+        return match &call.ask {
+            Ask::Picture { after } => comparison.blob(file, *after).map(Answer::Picture),
+            Ask::Patch => comparison.preview(file, call.shape).map(Answer::Preview),
+            Ask::Text | Ask::Write { .. } => Err(STALE),
+        };
     }
     if let Place::Workspace(_) = call.place {
         let files = changed::list(&repository(folder)?)?;
         let Some(hash) = call.selected else {
             return Ok(Answer::Files(files));
         };
-        return changed::patch(&files.root, chosen(&files, hash)?, call.shape).map(Answer::Preview);
+        let file = chosen(&files, hash)?;
+        return match &call.ask {
+            Ask::Patch => changed::patch(&files.root, file, call.shape).map(Answer::Preview),
+            Ask::Picture { after } => changed::picture(&files.root, file, *after).map(Answer::Picture),
+            Ask::Text => changed::text(folder, file).map(Answer::Text),
+            Ask::Write { revision, text } => changed::write(folder, file, *revision, text).map(Answer::Text),
+        };
     }
     let files = list(folder)?;
     let Some(hash) = call.selected else {
@@ -572,14 +688,14 @@ pub fn run(stream: UnixStream, remote: bool, call: Call) -> Result<Answer> {
         return local(stream, call);
     }
     let mut stream = stream;
-    let fail = if call.applying() { UNKNOWN } else { UPDATE };
+    let fail = if call.applying() || matches!(call.ask, Ask::Write { .. }) { UNKNOWN } else { UPDATE };
     stream
         .set_read_timeout(Some(Duration::from_secs(32)))
         .map_err(|_| OFFLINE)?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .map_err(|_| OFFLINE)?;
-    wire::send(&mut stream, &Request::Review(call).encode()).map_err(|_| fail)?;
+    wire::send(&mut stream, &Request::Review(call.clone()).encode()).map_err(|_| fail)?;
     let data = wire::receive(&mut stream, 6 << 20).map_err(|_| fail)?;
-    decode(&data, call).ok_or(fail)?
+    decode(&data, &call).ok_or(fail)?
 }

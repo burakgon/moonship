@@ -156,7 +156,7 @@ pub(super) fn unallowed(folder: &str) -> String {
         return ship::UNALLOWED.into();
     }
     format!(
-        "{}: {}. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow for This Repository, in the Changes panel.",
+        "{}: {}. Moonship runs none of them until you allow it in the Moonship window on a computer, in Moonship 0.29 or later: Allow, in the Changes panel.",
         ship::programs::heading(listed.iter().any(|program| !program.hook), listed.iter().any(|program| program.hook)),
         unique.join(", "),
     )
@@ -244,6 +244,72 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
                 quoted(&format!("Discarded {files}. They are in Git’s stash as “{}”.", label.trim_end_matches(' '))), quoted(&label),
             ))
         }
+        // Since 0.31: what a person stages, takes back out of the index and
+        // throws away, by file, by hunk and by line. A hunk is named by its
+        // `@@` line and the digest of its lines as they were seen.
+        ("stage", ["--", paths @ ..]) if !paths.is_empty() => {
+            ship::staging::stage(folder, paths)?;
+            Ok(message(String::new()))
+        }
+        ("unstage", ["--", paths @ ..]) if !paths.is_empty() => {
+            ship::staging::unstage(folder, paths)?;
+            Ok(message(String::new()))
+        }
+        ("stage-all", []) => {
+            ship::staging::stage_all(folder)?;
+            Ok(message(String::new()))
+        }
+        ("unstage-all", []) => {
+            ship::staging::unstage_all(folder)?;
+            Ok(message(String::new()))
+        }
+        ("halves", [path]) => {
+            let (staged, unstaged) = ship::staging::halves(folder, path)?;
+            Ok(format!(r#"{{"version":1,"staged":{},"unstaged":{}}}"#, quoted(&staged), quoted(&unstaged)))
+        }
+        ("stage-hunk" | "unstage-hunk", [path, header, seen]) => {
+            ship::staging::hunk(folder, path, header, seen, action == "unstage-hunk", None)?;
+            Ok(message(String::new()))
+        }
+        ("stage-lines" | "unstage-lines", [path, header, seen, lines]) => {
+            let chosen = lines.split(',').map(|n| n.trim().parse::<usize>()).collect::<Result<Vec<_>, _>>().map_err(|_| "Choose lines that were added or removed.")?;
+            ship::staging::hunk(folder, path, header, seen, action == "unstage-lines", Some(&chosen))?;
+            Ok(message(String::new()))
+        }
+        ("discard-hunk", [path, header, seen]) => {
+            let kept = ship::staging::discard_hunk(folder, path, header, seen)?;
+            Ok(format!(r#"{{"version":1,"message":"","undo":"{kept}"}}"#))
+        }
+        ("restore-hunk", [kept]) => {
+            ship::staging::restore_hunk(folder, kept)?;
+            Ok(message(String::new()))
+        }
+        // Since 0.31: a commit's menu, the stash, and a repository's
+        // beginning.
+        ("log", [skip, count] | [skip, count, _]) => {
+            let (skip, count) = (skip.parse().unwrap_or(0), count.parse::<usize>().unwrap_or(20).clamp(1, 200));
+            let base = rest.get(2).copied().unwrap_or("");
+            let head = crate::review::ship::steps::head(folder);
+            let (list, more) = crate::review::page(folder, &head, base, skip, count)?;
+            let unpushed = crate::review::unpushed(folder);
+            let list: Vec<String> = list.iter().map(|c| super::status::commit(c, unpushed.as_ref())).collect();
+            Ok(format!(r#"{{"version":1,"commits":[{}],"more":{more}}}"#, list.join(",")))
+        }
+        ("revert", [hash]) => Ok(message(ship::steps::revert(folder, hash)?)),
+        ("cherry-pick", [hash, branch]) => Ok(message(ship::steps::cherry_pick(folder, hash, branch)?)),
+        ("checkout", [hash]) => Ok(message(ship::steps::checkout(folder, hash)?)),
+        ("stash", [text]) => Ok(message(ship::steps::stash(folder, text)?)),
+        ("stashes", []) => {
+            let list: Vec<String> = ship::steps::stashes(folder)?
+                .iter()
+                .map(|s| format!(r#"{{"hash":"{}","ref":{},"message":{},"time":{}}}"#, s.hash, quoted(&s.name), quoted(&s.message), s.time))
+                .collect();
+            Ok(format!(r#"{{"version":1,"stashes":[{}]}}"#, list.join(",")))
+        }
+        ("stash-apply", [hash]) => Ok(message(ship::steps::stash_apply(folder, hash)?)),
+        ("stash-drop", [hash]) => Ok(message(ship::steps::stash_drop(folder, hash)?)),
+        ("init", []) => Ok(message(ship::steps::init(folder)?)),
+        ("publish", [name, how @ ("private" | "public")]) => Ok(message(ship::steps::publish(folder, name, *how == "private")?)),
         ("restore", [stash]) => {
             let (count, lost) = ship::restore(folder, stash)?;
             let words = if count == 1 { "Brought back 1 file.".into() } else { format!("Brought back {count} files.") };

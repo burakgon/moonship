@@ -4,7 +4,7 @@
 //! closed, reopened, taken and labelled; and a workspace started from one
 //! with its words. Every request goes off the main thread to the project's
 //! computer, and what has not come yet says so.
-use super::agents::{Look, draw_button};
+use super::agents::Look;
 use super::card::{Paint, tint};
 use super::connection::Connection;
 use super::glyphs::Style;
@@ -26,9 +26,6 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const WIDE: f64 = 1100.;
-const HIGH: f64 = 760.;
-const MARGIN: f64 = 24.;
 const HEAD: f64 = 56.;
 const BAR: f64 = 52.;
 const ROW: f64 = 56.;
@@ -65,6 +62,16 @@ pub enum Which {
     Labels,
     /// How the issue read is closed.
     Close,
+    /// The list's order (0.31).
+    Sort,
+    /// Who the issue read is assigned to, and its milestone (0.31).
+    Assignees,
+    SetMilestone,
+    /// A new issue's project, people, labels and milestone (0.31).
+    NewProject,
+    NewAssignees,
+    NewLabels,
+    NewMilestone,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,12 +80,21 @@ pub enum Spot {
     New,
     Search,
     Select(Which, Rect),
-    Row(u64),
+    /// An issue of the list: its project's place, its number.
+    Row(usize, u64),
+    /// The next page of every project that has one.
+    More,
+    /// Edit of the issue read, its fields, and Save and Cancel of it.
+    Edit,
+    EditTitle,
+    EditBody,
+    SaveEdit,
+    CancelEdit,
+    /// Words about the issue for the agent of the workspace in front.
+    Ask,
     Start,
     OpenWorkspace,
     Toggle,
-    Take,
-    Labels,
     Web,
     Picture(usize),
     Comment,
@@ -95,7 +111,7 @@ pub enum Spot {
 
 impl Spot {
     fn text(&self) -> bool {
-        matches!(self, Spot::Search | Spot::Comment | Spot::Title | Spot::Body)
+        matches!(self, Spot::Search | Spot::Comment | Spot::Title | Spot::Body | Spot::EditTitle | Spot::EditBody)
     }
 }
 
@@ -106,12 +122,17 @@ pub enum Outcome {
     /// A new workspace of the project, its first words and pictures
     /// given.
     Start { root: String, words: String, files: Vec<String> },
+    /// Words for the agent of the workspace in front (0.31).
+    Ask(String),
     Open(String),
     Visit(u32),
 }
 
 enum Answer {
-    Listed(u64, Result<String, String>),
+    /// A project's list, by its place, and whether it is its next page.
+    Listed(u64, usize, bool, Result<String, String>),
+    /// Who a project's issues can be assigned to.
+    People(usize, Result<String, String>),
     Viewed(u64, Result<String, String>),
     Did(u64, String, Result<String, String>),
     /// A new issue's, with the draft it was made of.
@@ -120,12 +141,36 @@ enum Answer {
     Drafts(Result<String, String>),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 enum Listing {
+    #[default]
     Asking,
     Ready,
     Failed(String),
 }
+
+/// One project's issues, as its computer told them (0.31: every project
+/// stands on the one page).
+#[derive(Default)]
+struct List {
+    listing: Listing,
+    repo: String,
+    viewer: String,
+    count: u64,
+    issues: Vec<J>,
+    labels: Vec<J>,
+    milestones: Vec<String>,
+    /// Where its next page begins: none after the last.
+    cursor: String,
+    /// A Moonship before 0.31 there: it neither sorts nor loads more.
+    older: bool,
+    /// Who its issues can go to, login and name, once told.
+    people: Vec<(String, String)>,
+    asked_people: bool,
+}
+
+/// How the list is ordered, its word and its name.
+const SORTS: [(&str, &str); 4] = [("newest", "Newest"), ("updated", "Recently updated"), ("comments", "Most comments"), ("oldest", "Oldest")];
 
 /// The form of a new issue.
 pub struct NewIssue {
@@ -137,6 +182,11 @@ pub struct NewIssue {
     leaving: bool,
     /// The draft of a program it holds: its id, and who made it.
     draft: Option<(String, String)>,
+    /// Its project's place, and what it is given besides (0.31).
+    at: usize,
+    labels: Vec<String>,
+    assignees: Vec<String>,
+    milestone: Option<String>,
 }
 
 impl NewIssue {
@@ -150,16 +200,20 @@ pub struct IssuesPage {
     pub computer: String,
     projects: Vec<Project>,
     workspaces: Vec<Workspace>,
+    /// The project of the issue read, and of the list where one is chosen.
     project: usize,
-    listing: Listing,
-    repo: String,
-    viewer: String,
-    count: u64,
-    issues: Vec<J>,
-    labels: Vec<J>,
-    milestones: Vec<String>,
+    /// The projects the list shows: one, or all where none (0.31).
+    scope: Option<usize>,
+    lists: Vec<List>,
+    sort: &'static str,
     state: &'static str,
-    who: &'static str,
+    /// all, mine, assigned, or a login.
+    who: String,
+    /// The title and words of the issue read, being changed (0.31).
+    editing: Option<(TextField, Editor)>,
+    /// What the agent of the workspace in front is called, as the window
+    /// tells it: its button names it.
+    pub agent: Option<String>,
     label: Option<String>,
     milestone: Option<String>,
     search: TextField,
@@ -171,7 +225,6 @@ pub struct IssuesPage {
     /// An issue asked for by its repository's address, while the projects
     /// are looked through for it, and how many were.
     want: Option<(String, u64)>,
-    tried: usize,
     /// The issue read, as its computer told it, or why it could not be.
     shown: Option<(u64, Result<J, String>)>,
     comment: Editor,
@@ -216,7 +269,9 @@ struct Layout {
     selects: Vec<(Which, Rect, String)>,
     list: Rect,
     detail: Rect,
-    rows: Vec<(u64, Rect)>,
+    rows: Vec<((usize, u64), Rect)>,
+    /// "50 of 132 shown", with Load more where there are more.
+    more: Option<Rect>,
     /// The drafts of programs, over the issues, by their ids.
     drafts: Vec<(String, Rect)>,
     /// Where the issues begin in the list.
@@ -235,6 +290,16 @@ enum Part {
     Caption(String),
     /// The markdown laid out at this place: its number among the laid.
     Laid(usize),
+    /// A fact's name at the left of its row (0.31).
+    Key(String),
+    /// Who it is assigned to, each by login.
+    People(Vec<String>),
+    /// A choice in a menu, as a select: the milestone.
+    Pick(Which, String),
+    /// "+ Anyone", "+ Label", "+ Add": a menu of what can be added.
+    Add(Which, String),
+    /// The issue's state, in its colour.
+    State(bool, String),
     Picture(usize, String),
     Field(Spot, &'static str),
 }
@@ -261,6 +326,19 @@ fn tone(tone: Tone, theme: &Theme) -> [u8; 3] {
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// How long ago, as a list's corner says it: "5d", "3h", "now".
+fn short_age(at: f64) -> String {
+    let gone = now() - at as i64;
+    match gone {
+        _ if at <= 0. => String::new(),
+        g if g < 3600 => format!("{}m", (g / 60).max(1)),
+        g if g < 86_400 => format!("{}h", g / 3600),
+        g if g < 86_400 * 60 => format!("{}d", g / 86_400),
+        g if g < 86_400 * 730 => format!("{}mo", g / (86_400 * 30)),
+        g => format!("{}y", g / (86_400 * 365)),
+    }
 }
 
 fn ago(at: f64) -> String {
@@ -340,6 +418,11 @@ fn fetch(url: &str) -> Option<PathBuf> {
     (whole && std::fs::rename(&part, &to).is_ok()).then_some(to)
 }
 
+/// Someone as a menu names them: login, with the name where it differs.
+fn person_words(login: &str, name: &str, before: &str) -> String {
+    if name.is_empty() || name.eq_ignore_ascii_case(login) { format!("{before}{login}") } else { format!("{before}{login} · {name}") }
+}
+
 impl IssuesPage {
     pub fn new(connection: Connection, computer: String, projects: Vec<Project>, workspaces: Vec<Workspace>, project: Option<&str>) -> IssuesPage {
         let (tell, answers) = mpsc::channel();
@@ -350,15 +433,13 @@ impl IssuesPage {
             projects,
             workspaces,
             project: at,
-            listing: Listing::Asking,
-            repo: String::new(),
-            viewer: String::new(),
-            count: 0,
-            issues: Vec::new(),
-            labels: Vec::new(),
-            milestones: Vec::new(),
+            scope: None,
+            lists: Vec::new(),
+            sort: "newest",
             state: "open",
-            who: "all",
+            who: "all".into(),
+            editing: None,
+            agent: None,
             label: None,
             milestone: None,
             search: TextField::new(String::new(), false),
@@ -367,7 +448,6 @@ impl IssuesPage {
             searched: String::new(),
             chosen: None,
             want: None,
-            tried: 0,
             shown: None,
             comment: Editor::chat(String::new()),
             new: None,
@@ -407,11 +487,132 @@ impl IssuesPage {
         if !had && !self.projects.is_empty() {
             self.project = front.and_then(|root| self.projects.iter().position(|p| p.root == root)).unwrap_or(0);
             self.ask(waker);
+        } else if self.lists.len() < self.projects.len() && self.scope.is_none() {
+            // One that came since is asked too.
+            for at in self.lists.len()..self.projects.len() {
+                self.lists.push(List::default());
+                self.ask_one(waker, at, None);
+            }
         }
     }
 
     fn root(&self) -> Option<&str> {
         self.projects.get(self.project).map(|p| p.root.as_str())
+    }
+
+    /// The list of the project of the issue read.
+    fn list(&self) -> Option<&List> {
+        self.lists.get(self.project)
+    }
+
+    /// The places of the projects the list shows.
+    fn in_scope(&self) -> Vec<usize> {
+        match self.scope {
+            Some(at) => vec![at],
+            None => (0..self.projects.len()).collect(),
+        }
+    }
+
+    /// The issues the list shows, of every project in it, in the order
+    /// chosen: each with its project's place.
+    fn merged(&self) -> Vec<(usize, &J)> {
+        let mut all: Vec<(usize, &J)> = self.in_scope().into_iter().filter_map(|at| self.lists.get(at).map(|list| (at, list))).flat_map(|(at, list)| list.issues.iter().map(move |issue| (at, issue))).collect();
+        let key = |issue: &J, name: &str| issue.num(name).unwrap_or(0.);
+        match self.sort {
+            "updated" => all.sort_by(|a, b| key(b.1, "updated").total_cmp(&key(a.1, "updated"))),
+            "comments" => all.sort_by(|a, b| key(b.1, "comments").total_cmp(&key(a.1, "comments"))),
+            "oldest" => all.sort_by(|a, b| key(a.1, "created").total_cmp(&key(b.1, "created"))),
+            _ => all.sort_by(|a, b| key(b.1, "created").total_cmp(&key(a.1, "created"))),
+        }
+        all
+    }
+
+    /// How many the projects in the list have in all, and whether more
+    /// can be loaded.
+    fn total(&self) -> (u64, bool) {
+        let lists: Vec<&List> = self.in_scope().into_iter().filter_map(|at| self.lists.get(at)).collect();
+        (lists.iter().map(|l| l.count).sum(), lists.iter().any(|l| !l.cursor.is_empty()))
+    }
+
+    /// How the list stands, of every project in it together: asking while
+    /// one asks and none has an issue yet; failed where each failed.
+    fn listing(&self) -> Listing {
+        let lists: Vec<&List> = self.in_scope().into_iter().filter_map(|at| self.lists.get(at)).collect();
+        if lists.iter().any(|l| l.listing == Listing::Ready) {
+            return Listing::Ready;
+        }
+        if lists.iter().any(|l| l.listing == Listing::Asking) || lists.is_empty() && !self.projects.is_empty() {
+            return Listing::Asking;
+        }
+        lists.iter().find_map(|l| match &l.listing {
+            Listing::Failed(why) => Some(Listing::Failed(why.clone())),
+            _ => None,
+        }).unwrap_or(Listing::Failed("Open a folder of a project on GitHub first: its issues show here.".into()))
+    }
+
+    /// The labels and milestones the filters offer: of each project in
+    /// the list, each once.
+    fn all_labels(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for list in self.in_scope().into_iter().filter_map(|at| self.lists.get(at)) {
+            for name in list.labels.iter().filter_map(|l| l.str("name")) {
+                if !names.iter().any(|n| n == name) {
+                    names.push(name.to_owned());
+                }
+            }
+        }
+        names
+    }
+
+    fn all_milestones(&self) -> Vec<String> {
+        let mut all: Vec<String> = Vec::new();
+        for list in self.in_scope().into_iter().filter_map(|at| self.lists.get(at)) {
+            for m in &list.milestones {
+                if !all.contains(m) {
+                    all.push(m.clone());
+                }
+            }
+        }
+        all
+    }
+
+    /// The people of the projects in the list, each once.
+    fn all_people(&self) -> Vec<(String, String)> {
+        let mut all: Vec<(String, String)> = Vec::new();
+        for list in self.in_scope().into_iter().filter_map(|at| self.lists.get(at)) {
+            for person in &list.people {
+                if !all.iter().any(|(login, _)| *login == person.0) {
+                    all.push(person.clone());
+                }
+            }
+        }
+        all
+    }
+
+    /// What the head says after its title: the projects asked, and those
+    /// whose issues cannot be read, with why.
+    fn head_words(&self) -> String {
+        let mut read: Vec<&str> = Vec::new();
+        let mut not: Vec<String> = Vec::new();
+        for at in self.in_scope() {
+            let (Some(project), Some(list)) = (self.projects.get(at), self.lists.get(at)) else { continue };
+            match &list.listing {
+                Listing::Failed(why) if why == crate::projects::issues::NO_REPO => not.push(format!("{} is not on GitHub", project.name)),
+                Listing::Failed(_) => not.push(format!("{} could not be read", project.name)),
+                _ => read.push(&project.name),
+            }
+        }
+        let mut words = read.join(", ");
+        if !not.is_empty() {
+            if !words.is_empty() {
+                words.push_str(" · ");
+            }
+            words.push_str(&not.join(" · "));
+        }
+        if self.in_scope().iter().any(|at| self.lists.get(*at).is_some_and(|l| l.older)) {
+            words.push_str(" · Moonship there is older: it cannot sort or load more");
+        }
+        words
     }
 
     fn send(&self, waker: &Waker, args: Vec<String>, make: impl FnOnce(Result<String, String>) -> Answer + Send + 'static) {
@@ -424,19 +625,38 @@ impl IssuesPage {
         });
     }
 
-    /// Asks for the list as the filters say.
+    /// Asks for the list as the filters say: of each project in it.
     pub fn ask(&mut self, waker: &Waker) {
-        let Some(root) = self.root().map(str::to_owned) else {
-            self.listing = Listing::Failed("Open a folder of a project on GitHub first: its issues show here.".into());
+        if self.projects.is_empty() {
             return;
-        };
+        }
         self.asked += 1;
         self.asked_at = Some(Instant::now());
         self.searched = self.search.value.trim().to_owned();
+        while self.lists.len() < self.projects.len() {
+            self.lists.push(List::default());
+        }
+        for at in self.in_scope() {
+            if let Some(list) = self.lists.get_mut(at)
+                && list.listing != Listing::Ready
+            {
+                list.listing = Listing::Asking;
+            }
+            self.ask_one(waker, at, None);
+        }
+        self.send(waker, vec!["issues".into(), "drafts".into()], Answer::Drafts);
+    }
+
+    /// Asks one project's list, or its next page.
+    fn ask_one(&self, waker: &Waker, at: usize, after: Option<String>) {
+        let Some(root) = self.projects.get(at).map(|p| p.root.clone()) else { return };
+        let older = self.lists.get(at).is_some_and(|l| l.older);
         let mut args = vec!["issues".to_owned(), "list".into(), root, "--state".into(), self.state.into()];
-        match self.who {
+        match self.who.as_str() {
+            "all" => {}
             "mine" => args.push("--mine".into()),
             "assigned" => args.push("--assigned".into()),
+            login if !older => args.extend(["--assignee".into(), login.to_owned()]),
             _ => {}
         }
         if let Some(label) = &self.label {
@@ -448,21 +668,41 @@ impl IssuesPage {
         if !self.searched.is_empty() {
             args.extend(["--search".into(), self.searched.clone()]);
         }
+        if !older {
+            args.extend(["--sort".into(), self.sort.into()]);
+        }
+        let more = after.is_some();
+        if let Some(after) = after.filter(|_| !older) {
+            args.extend(["--after".into(), after]);
+        }
         let stamp = self.asked;
-        self.send(waker, args, move |result| Answer::Listed(stamp, result));
-        self.send(waker, vec!["issues".into(), "drafts".into()], Answer::Drafts);
+        self.send(waker, args, move |result| Answer::Listed(stamp, at, more, result));
+    }
+
+    /// Loads the next page of every project in the list that has one.
+    fn load_more(&mut self, waker: &Waker) {
+        for at in self.in_scope() {
+            let Some(cursor) = self.lists.get(at).map(|l| l.cursor.clone()).filter(|c| !c.is_empty()) else { continue };
+            if let Some(list) = self.lists.get_mut(at) {
+                list.cursor.clear();
+            }
+            self.ask_one(waker, at, Some(cursor));
+        }
     }
 
     /// The drafts of this project's issues that programs left.
     fn drafts_here(&self) -> impl Iterator<Item = &J> {
-        let root = self.root().unwrap_or_default().to_owned();
-        self.drafts.iter().filter(move |d| d.str("root") == Some(root.as_str()))
+        let roots: Vec<String> = self.in_scope().into_iter().filter_map(|at| self.projects.get(at).map(|p| p.root.clone())).collect();
+        self.drafts.iter().filter(move |d| roots.iter().any(|root| d.str("root") == Some(root.as_str())))
     }
 
     /// The form of a new issue with a program's draft in it, to be read
     /// and sent, or discarded.
     fn open_draft(&mut self, id: &str) {
         let Some(draft) = self.drafts.iter().find(|d| d.str("id") == Some(id)).cloned() else { return };
+        if let Some(at) = self.projects.iter().position(|p| draft.str("root") == Some(p.root.as_str())) {
+            self.project = at;
+        }
         self.new_issue(draft.str("title").unwrap_or_default(), draft.str("body").unwrap_or_default());
         if let Some(form) = &mut self.new {
             form.draft = Some((id.to_owned(), draft.str("by").unwrap_or("A program").to_owned()));
@@ -507,45 +747,80 @@ impl IssuesPage {
         while let Ok(answer) = self.answers.try_recv() {
             view.request_frame();
             match answer {
-                Answer::Listed(stamp, _) if stamp != self.asked => {}
-                Answer::Listed(_, Ok(text)) => match J::parse(&text) {
-                    Some(told) => {
-                        self.repo = told.str("repo").unwrap_or_default().to_owned();
-                        self.viewer = told.str("viewer").unwrap_or_default().to_owned();
-                        self.count = told.num("count").map_or(0, |n| n as u64);
-                        self.issues = told.arr("issues").to_vec();
-                        self.labels = told.arr("labels").to_vec();
-                        self.milestones = told.arr("milestones").iter().filter_map(J::as_str).map(str::to_owned).collect();
-                        self.listing = Listing::Ready;
-                        if let Some((repo, n)) = self.want.clone() {
-                            if repo.is_empty() || repo.eq_ignore_ascii_case(&self.repo) {
-                                self.want = None;
-                                self.chosen = Some(n);
-                                self.read(&waker, n);
-                            } else {
-                                self.next_project(&waker);
-                            }
-                            continue;
-                        }
-                        if self.new.is_none() && self.chosen.is_none() {
-                            self.chosen = self.issues.first().and_then(|i| i.num("number")).map(|n| n as u64);
-                            if let Some(n) = self.chosen {
-                                self.read(&waker, n);
-                            }
+                Answer::Listed(stamp, ..) if stamp != self.asked => {}
+                Answer::Listed(_, at, more, Ok(text)) => {
+                    let Some(list) = self.lists.get_mut(at) else { continue };
+                    let Some(told) = J::parse(&text) else {
+                        list.listing = Listing::Failed("Its answer could not be read.".into());
+                        continue;
+                    };
+                    list.repo = told.str("repo").unwrap_or_default().to_owned();
+                    list.viewer = told.str("viewer").unwrap_or_default().to_owned();
+                    list.count = told.num("count").map_or(0, |n| n as u64);
+                    let issues = told.arr("issues").to_vec();
+                    if more {
+                        // A page after: what came already is not repeated.
+                        let have: Vec<f64> = list.issues.iter().filter_map(|i| i.num("number")).collect();
+                        list.issues.extend(issues.into_iter().filter(|i| i.num("number").is_some_and(|n| !have.contains(&n))));
+                    } else {
+                        list.issues = issues;
+                    }
+                    list.labels = told.arr("labels").to_vec();
+                    list.milestones = told.arr("milestones").iter().filter_map(J::as_str).map(str::to_owned).collect();
+                    list.cursor = told.str("cursor").unwrap_or_default().to_owned();
+                    list.listing = Listing::Ready;
+                    // Who its issues can go to, asked once.
+                    if !list.asked_people {
+                        list.asked_people = true;
+                        if let Some(root) = self.projects.get(at).map(|p| p.root.clone()) {
+                            self.send(&waker, vec!["issues".into(), "people".into(), root], move |result| Answer::People(at, result));
                         }
                     }
-                    None => self.listing = Listing::Failed("Its answer could not be read.".into()),
-                },
-                Answer::Listed(_, Err(why)) => match self.want.clone() {
-                    Some((repo, _)) if !repo.is_empty() => self.next_project(&waker),
-                    _ => self.listing = Listing::Failed(why),
-                },
+                    self.found_wanted(&waker);
+                    if self.new.is_none() && self.chosen.is_none() && self.want.is_none() {
+                        let first = self.merged().first().and_then(|(at, i)| Some((*at, i.num("number")? as u64)));
+                        if let Some((at, n)) = first {
+                            self.project = at;
+                            self.chosen = Some(n);
+                            self.read(&waker, n);
+                        }
+                    }
+                }
+                // A Moonship before 0.31 knows no order and no page after:
+                // asked again without them, it says so in the head.
+                Answer::Listed(_, at, more, Err(why)) if why.ends_with("is not a filter of issues.") && self.lists.get(at).is_some_and(|l| !l.older) => {
+                    if let Some(list) = self.lists.get_mut(at) {
+                        list.older = true;
+                    }
+                    if !more {
+                        self.ask_one(&waker, at, None);
+                    }
+                }
+                Answer::Listed(_, at, more, Err(why)) => {
+                    if let Some(list) = self.lists.get_mut(at) {
+                        if more {
+                            self.notice = Some((why, Instant::now()));
+                        } else {
+                            list.listing = Listing::Failed(why);
+                            list.issues.clear();
+                        }
+                    }
+                    self.found_wanted(&waker);
+                }
+                Answer::People(at, Ok(text)) => {
+                    if let Some(list) = self.lists.get_mut(at) {
+                        list.people = J::parse(&text).map(|t| t.arr("people").iter().filter_map(|p| Some((p.str("login")?.to_owned(), p.str("name").unwrap_or_default().to_owned()))).take(30).collect()).unwrap_or_default();
+                    }
+                }
+                Answer::People(..) => {}
                 Answer::Viewed(n, result) if Some(n) == self.chosen => {
                     let read = result.and_then(|text| J::parse(&text).ok_or_else(|| "Its answer could not be read.".to_owned()));
                     if let Ok(told) = &read {
                         // Its pictures are fetched as they come into sight.
                         self.budget = (0, 0);
-                        self.labels = told.arr("labels").to_vec();
+                        if let Some(list) = self.lists.get_mut(self.project) {
+                            list.labels = told.arr("labels").to_vec();
+                        }
                     }
                     self.shown = Some((n, read));
                     *self.laid.borrow_mut() = None;
@@ -558,6 +833,9 @@ impl IssuesPage {
                             if verb == "comment" {
                                 self.comment = Editor::chat(String::new());
                             }
+                            if verb == "edit" {
+                                self.editing = None;
+                            }
                             self.notice = Some((
                                 match verb.as_str() {
                                     "comment" => "Commented.",
@@ -565,6 +843,9 @@ impl IssuesPage {
                                     "reopen" => "Reopened.",
                                     "assign" => "Assigned to you.",
                                     "unassign" => "No longer assigned to you.",
+                                    "assignee" => "Assignees changed.",
+                                    "milestone" => "Milestone changed.",
+                                    "edit" => "Saved.",
                                     _ => "Labels changed.",
                                 }
                                 .into(),
@@ -588,7 +869,9 @@ impl IssuesPage {
                             if let Some(id) = draft {
                                 self.drop_draft(&waker, id);
                             }
-                            self.new = None;
+                            if let Some(form) = self.new.take() {
+                                self.project = form.at;
+                            }
                             self.state = "open";
                             self.chosen = Some(number);
                             self.notice = Some((format!("Issue #{number} was made."), Instant::now()));
@@ -635,39 +918,39 @@ impl IssuesPage {
     }
 
     /// Shows an issue asked for from elsewhere: of the project in front, or
-    /// of the project on the repository its address named.
+    /// of the project on the repository its address named, once its list
+    /// says which that is.
     pub fn show(&mut self, waker: &Waker, repo: String, number: u64) {
         self.new = None;
-        self.tried = 0;
-        if repo.is_empty() || repo.eq_ignore_ascii_case(&self.repo) {
+        self.editing = None;
+        if repo.is_empty() {
             self.want = None;
             self.chosen = Some(number);
             self.read(waker, number);
-        } else {
-            self.want = Some((repo, number));
-            // The project in front was looked at already.
-            if self.listing != Listing::Asking {
-                self.next_project(waker);
-            }
-        }
-    }
-
-    /// Asks the next project's list while an issue's repository is looked
-    /// for, the one asked last counted; says so where none is on it.
-    fn next_project(&mut self, waker: &Waker) {
-        let Some((wanted, _)) = self.want.clone() else { return };
-        self.tried += 1;
-        self.chosen = None;
-        self.shown = None;
-        self.issues.clear();
-        if self.tried >= self.projects.len() {
-            self.want = None;
-            self.listing = Listing::Failed(format!("No project open on {} is on {wanted}: open a folder of it first.", self.computer));
             return;
         }
-        self.project = (self.project + 1) % self.projects.len();
-        self.listing = Listing::Asking;
-        self.ask(waker);
+        // Every project is looked at: the one on that repository has it.
+        if self.scope.is_some() {
+            self.scope = None;
+            self.ask(waker);
+        }
+        self.want = Some((repo, number));
+        self.found_wanted(waker);
+    }
+
+    /// Reads an issue asked for by its repository's address once a list
+    /// names that repository; says so where none does.
+    fn found_wanted(&mut self, waker: &Waker) {
+        let Some((repo, n)) = self.want.clone() else { return };
+        if let Some(at) = self.lists.iter().position(|l| l.listing == Listing::Ready && l.repo.eq_ignore_ascii_case(&repo)) {
+            self.want = None;
+            self.project = at;
+            self.chosen = Some(n);
+            self.read(waker, n);
+        } else if self.lists.len() == self.projects.len() && self.lists.iter().all(|l| l.listing != Listing::Asking) {
+            self.want = None;
+            self.notice = Some((format!("No project open on {} is on {repo}: open a folder of it first.", self.computer), Instant::now()));
+        }
     }
 
     /// Fetches what came into sight, a few at a time, within the issue's
@@ -706,32 +989,66 @@ impl IssuesPage {
     }
 
     /// The issue the list has by its number.
-    fn listed(&self, number: u64) -> Option<&J> {
-        self.issues.iter().find(|i| i.num("number") == Some(number as f64))
+    fn listed(&self, at: usize, number: u64) -> Option<&J> {
+        self.lists.get(at)?.issues.iter().find(|i| i.num("number") == Some(number as f64))
     }
 
     /// The workspace of this computer that works on an issue.
-    fn working(&self, number: u64) -> Option<&Workspace> {
-        let root = self.root()?;
+    fn working(&self, at: usize, number: u64) -> Option<&Workspace> {
+        let root = self.projects.get(at)?.root.as_str();
         self.workspaces.iter().find(|ws| ws.root == root && crate::projects::issues::of_workspace(&ws.name, &ws.branch) == Some(number))
     }
 
     /// What a menu offers: words, value, whether it holds.
     pub fn choices(&self, which: Which) -> Vec<(String, String, bool)> {
+        let list = self.list();
+        let form = self.new.as_ref();
+        let issue_labels = || -> Vec<String> { self.issue().map(|i| i.arr("labels").iter().filter_map(|l| l.str("name")).map(str::to_owned).collect()).unwrap_or_default() };
         match which {
-            Which::Project => self.projects.iter().enumerate().map(|(at, p)| (p.name.clone(), at.to_string(), at == self.project)).collect(),
-            Which::State => [("Open", "open"), ("Closed", "closed"), ("Open and Closed", "all")].iter().map(|(w, v)| ((*w).into(), (*v).into(), self.state == *v)).collect(),
-            Which::Who => [("Everyone's", "all"), ("Opened by Me", "mine"), ("Assigned to Me", "assigned")].iter().map(|(w, v)| ((*w).into(), (*v).into(), self.who == *v)).collect(),
-            Which::Label => std::iter::once(("Any Label".to_owned(), String::new(), self.label.is_none()))
-                .chain(self.labels.iter().filter_map(|l| l.str("name")).map(|name| (name.to_owned(), name.to_owned(), self.label.as_deref() == Some(name))))
+            Which::Project => std::iter::once(("All projects".to_owned(), "all".to_owned(), self.scope.is_none()))
+                .chain(self.projects.iter().enumerate().map(|(at, p)| (p.name.clone(), at.to_string(), self.scope == Some(at))))
                 .collect(),
-            Which::Milestone => std::iter::once(("Any Milestone".to_owned(), String::new(), self.milestone.is_none()))
-                .chain(self.milestones.iter().map(|m| (m.clone(), m.clone(), self.milestone.as_deref() == Some(m.as_str()))))
+            Which::State => [("Open", "open"), ("Closed", "closed"), ("Open and closed", "all")].iter().map(|(w, v)| ((*w).into(), (*v).into(), self.state == *v)).collect(),
+            Which::Who => [("Anyone", "all"), ("Opened by me", "mine"), ("Assigned to me", "assigned")]
+                .iter()
+                .map(|(w, v)| ((*w).to_owned(), (*v).to_owned(), self.who == *v))
+                .chain(self.all_people().into_iter().map(|(login, name)| (person_words(&login, &name, "Assigned to "), login.clone(), self.who == login)))
                 .collect(),
-            Which::Close => vec![("Close as Done".into(), String::new(), false), ("Close as Not Planned".into(), "not-planned".into(), false)],
+            Which::Label => std::iter::once(("Any label".to_owned(), String::new(), self.label.is_none()))
+                .chain(self.all_labels().into_iter().map(|name| (name.clone(), name.clone(), self.label.as_deref() == Some(name.as_str()))))
+                .collect(),
+            Which::Milestone => std::iter::once(("Any milestone".to_owned(), String::new(), self.milestone.is_none()))
+                .chain(self.all_milestones().into_iter().map(|m| (m.clone(), m.clone(), self.milestone.as_deref() == Some(m.as_str()))))
+                .collect(),
+            Which::Sort => SORTS.iter().map(|(v, w)| ((*w).to_owned(), (*v).to_owned(), self.sort == *v)).collect(),
+            Which::Close => vec![("Close as done".into(), String::new(), false), ("Close as not planned".into(), "not-planned".into(), false)],
             Which::Labels => {
-                let has: Vec<String> = self.issue().map(|i| i.arr("labels").iter().filter_map(|l| l.str("name")).map(str::to_owned).collect()).unwrap_or_default();
-                self.labels.iter().filter_map(|l| l.str("name")).map(|name| (name.to_owned(), name.to_owned(), has.iter().any(|h| h == name))).collect()
+                let has = issue_labels();
+                list.map(|l| l.labels.iter().filter_map(|l| l.str("name")).map(|name| (name.to_owned(), name.to_owned(), has.iter().any(|h| h == name))).collect()).unwrap_or_default()
+            }
+            Which::Assignees => {
+                let has: Vec<String> = self.issue().map(|i| i.arr("assignees").iter().filter_map(J::as_str).map(str::to_owned).collect()).unwrap_or_default();
+                let viewer = list.map_or("", |l| l.viewer.as_str());
+                let me = (!viewer.is_empty()).then(|| ("Assign to me".to_owned(), "me".to_owned(), has.iter().any(|h| h == viewer)));
+                me.into_iter().chain(list.into_iter().flat_map(|l| l.people.iter()).filter(|(login, _)| login != viewer).map(|(login, name)| (person_words(login, name, ""), login.clone(), has.contains(login)))).collect()
+            }
+            Which::SetMilestone => {
+                let now = self.issue().and_then(|i| i.str("milestone")).unwrap_or_default().to_owned();
+                std::iter::once(("No milestone".to_owned(), String::new(), now.is_empty())).chain(list.into_iter().flat_map(|l| l.milestones.iter()).map(|m| (m.clone(), m.clone(), *m == now))).collect()
+            }
+            Which::NewProject => self.projects.iter().enumerate().map(|(at, p)| (p.name.clone(), at.to_string(), form.is_some_and(|f| f.at == at))).collect(),
+            Which::NewAssignees => {
+                let of = form.and_then(|f| self.lists.get(f.at));
+                of.into_iter().flat_map(|l| l.people.iter()).map(|(login, name)| (person_words(login, name, ""), login.clone(), form.is_some_and(|f| f.assignees.contains(login)))).collect()
+            }
+            Which::NewLabels => {
+                let of = form.and_then(|f| self.lists.get(f.at));
+                of.into_iter().flat_map(|l| l.labels.iter()).filter_map(|l| l.str("name")).map(|name| (name.to_owned(), name.to_owned(), form.is_some_and(|f| f.labels.iter().any(|h| h == name)))).collect()
+            }
+            Which::NewMilestone => {
+                let of = form.and_then(|f| self.lists.get(f.at));
+                let now = form.and_then(|f| f.milestone.clone()).unwrap_or_default();
+                std::iter::once(("No milestone".to_owned(), String::new(), now.is_empty())).chain(of.into_iter().flat_map(|l| l.milestones.iter()).map(|m| (m.clone(), m.clone(), *m == now))).collect()
             }
         }
     }
@@ -740,22 +1057,17 @@ impl IssuesPage {
     pub fn pick(&mut self, waker: &Waker, which: Which, value: &str) {
         match which {
             Which::Project => {
-                if let Ok(at) = value.parse::<usize>()
-                    && at < self.projects.len()
-                {
-                    self.project = at;
-                    self.label = None;
-                    self.milestone = None;
-                    self.chosen = None;
-                    self.shown = None;
-                    self.issues.clear();
-                    self.listing = Listing::Asking;
-                }
+                self.scope = value.parse::<usize>().ok().filter(|at| *at < self.projects.len());
+                self.label = None;
+                self.milestone = None;
+                self.chosen = None;
+                self.shown = None;
             }
             Which::State => self.state = ["open", "closed", "all"].into_iter().find(|s| *s == value).unwrap_or("open"),
-            Which::Who => self.who = ["all", "mine", "assigned"].into_iter().find(|s| *s == value).unwrap_or("all"),
+            Which::Who => self.who = value.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(39).collect(),
             Which::Label => self.label = (!value.is_empty()).then(|| value.to_owned()),
             Which::Milestone => self.milestone = (!value.is_empty()).then(|| value.to_owned()),
+            Which::Sort => self.sort = SORTS.iter().map(|(v, _)| *v).find(|v| *v == value).unwrap_or("newest"),
             Which::Close => {
                 let extra = if value.is_empty() { Vec::new() } else { vec![value.to_owned()] };
                 self.act(waker, "close", extra, "Closing…");
@@ -764,6 +1076,53 @@ impl IssuesPage {
             Which::Labels => {
                 let on = !self.issue().is_some_and(|i| i.arr("labels").iter().any(|l| l.str("name") == Some(value)));
                 self.act(waker, "label", vec![value.to_owned(), if on { "on".into() } else { "off".into() }], "Changing its labels…");
+                return;
+            }
+            Which::Assignees => {
+                let viewer = self.list().map(|l| l.viewer.clone()).unwrap_or_default();
+                let login = if value == "me" { viewer.clone() } else { value.to_owned() };
+                let on = !self.issue().is_some_and(|i| i.arr("assignees").iter().any(|a| a.as_str() == Some(login.as_str())));
+                // One's own as 0.30 did it, which an older Moonship knows.
+                if value == "me" {
+                    self.act(waker, if on { "assign" } else { "unassign" }, Vec::new(), if on { "Assigning it to you…" } else { "Taking you off it…" });
+                } else {
+                    self.act(waker, "assignee", vec![login, if on { "on".into() } else { "off".into() }], "Changing who it is assigned to…");
+                }
+                return;
+            }
+            Which::SetMilestone => {
+                self.act(waker, "milestone", vec![value.to_owned()], "Changing its milestone…");
+                return;
+            }
+            Which::NewProject => {
+                if let (Some(form), Ok(at)) = (&mut self.new, value.parse::<usize>())
+                    && at < self.projects.len()
+                    && at != form.at
+                {
+                    // Labels, people and milestones are a repository's own.
+                    form.at = at;
+                    form.labels.clear();
+                    form.assignees.clear();
+                    form.milestone = None;
+                }
+                return;
+            }
+            Which::NewAssignees | Which::NewLabels => {
+                if let Some(form) = &mut self.new {
+                    let held = if which == Which::NewLabels { &mut form.labels } else { &mut form.assignees };
+                    match held.iter().position(|v| v == value) {
+                        Some(at) => {
+                            held.remove(at);
+                        }
+                        None => held.push(value.to_owned()),
+                    }
+                }
+                return;
+            }
+            Which::NewMilestone => {
+                if let Some(form) = &mut self.new {
+                    form.milestone = (!value.is_empty()).then(|| value.to_owned());
+                }
                 return;
             }
         }
@@ -786,13 +1145,14 @@ impl IssuesPage {
             self.focus = Some(Spot::Title);
             return;
         }
-        self.new = Some(NewIssue { title: TextField::new(title.to_owned(), false), body: Editor::chat(body.to_owned()), sending: false, refused: None, leaving: false, draft: None });
+        let at = self.scope.unwrap_or(self.project);
+        self.new = Some(NewIssue { title: TextField::new(title.to_owned(), false), body: Editor::chat(body.to_owned()), sending: false, refused: None, leaving: false, draft: None, at, labels: Vec::new(), assignees: Vec::new(), milestone: None });
         self.focus = Some(if title.is_empty() { Spot::Title } else { Spot::Body });
         self.detail_scroll = 0;
     }
 
     fn make(&mut self, waker: &Waker) {
-        let Some(root) = self.root().map(str::to_owned) else { return };
+        let Some(root) = self.new.as_ref().and_then(|form| self.projects.get(form.at)).map(|p| p.root.clone()) else { return };
         let Some(form) = &mut self.new else { return };
         if form.sending {
             return;
@@ -806,7 +1166,19 @@ impl IssuesPage {
         form.refused = None;
         let body = form.body.field.value.clone();
         let draft = form.draft.as_ref().map(|(id, _)| id.clone());
-        self.send(waker, vec!["issues".into(), "new".into(), root, title, body], move |result| Answer::Made(draft, result));
+        let mut args = vec!["issues".into(), "new".into(), root, title, body];
+        // What it is given besides, only where something is: 0.30's
+        // request otherwise, which an older Moonship takes.
+        for label in &form.labels {
+            args.extend(["--label".into(), label.clone()]);
+        }
+        for login in &form.assignees {
+            args.extend(["--assignee".into(), login.clone()]);
+        }
+        if let Some(milestone) = &form.milestone {
+            args.extend(["--milestone".into(), milestone.clone()]);
+        }
+        self.send(waker, args, move |result| Answer::Made(draft, result));
     }
 
     /// The words a workspace started from the issue read begins with: its
@@ -853,12 +1225,22 @@ impl IssuesPage {
                     form.body.select_all();
                 }
             }
+            Some(Spot::EditTitle) => {
+                if let Some((title, _)) = &mut self.editing {
+                    title.select_all();
+                }
+            }
+            Some(Spot::EditBody) => {
+                if let Some((_, body)) = &mut self.editing {
+                    body.select_all();
+                }
+            }
             _ => {}
         }
     }
 
     pub fn turns(&self) -> bool {
-        self.listing == Listing::Asking || self.busy.is_some() || self.fetched.values().any(Option::is_none) || self.new.as_ref().is_some_and(|f| f.sending)
+        self.lists.iter().any(|l| l.listing == Listing::Asking) || self.busy.is_some() || self.fetched.values().any(Option::is_none) || self.new.as_ref().is_some_and(|f| f.sending)
     }
 }
 
@@ -866,67 +1248,67 @@ impl IssuesPage {
     /// What the detail says with no issue to show, and whether it failed:
     /// a project with no repository on GitHub, or none open, is no failure.
     fn empty_words(&self) -> Option<(String, bool)> {
-        match &self.listing {
+        match self.listing() {
             Listing::Failed(why) => {
-                let none = why == "This project has no GitHub repository among its remotes." || why.starts_with("Open a folder of a project on GitHub") || why.starts_with("No project open on ");
-                Some((why.clone(), !none))
+                let none = why == crate::projects::issues::NO_REPO || why.starts_with("Open a folder of a project on GitHub") || why.starts_with("No project open on ");
+                Some((why, !none))
             }
-            Listing::Ready if self.issues.is_empty() && self.drafts.is_empty() && self.new.is_none() => {
-                let words = if self.searched.is_empty() && self.label.is_none() && self.milestone.is_none() && self.who == "all" { "No issues here." } else { "No issue fits these filters." };
+            Listing::Ready if self.merged().is_empty() && self.drafts_here().next().is_none() && self.new.is_none() => {
+                let words = if self.searched.is_empty() && self.label.is_none() && self.milestone.is_none() && self.who == "all" && self.state == "open" { "No open issues in these projects." } else { "No issue fits these filters. Change a filter above to see more." };
                 Some((words.to_owned(), false))
             }
             _ => None,
         }
     }
 
-    fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
+    fn lay_out(&self, room: Rect, scale: f64) -> Layout {
         let p = |n: f64| px(n, scale);
-        let (w, h) = (size.0 as i32, size.1 as i32);
-        let sheet_w = (w - 2 * p(MARGIN)).min(p(WIDE)).max(p(320.));
-        let sheet_h = (h - 2 * p(MARGIN)).min(p(HIGH)).max(p(300.));
-        let sheet = Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h };
+        // The page stands in the window's middle, in its room (0.31).
+        let sheet = room;
         let title = Rect { x: sheet.x + p(PAD), y: sheet.y, width: p(400.), height: p(HEAD) };
-        // Esc in a cap, as Settings has it.
+        // Esc in a cap last, New issue before it.
         let close_w = the::close_wide(scale);
-        let close = Rect { x: sheet.x + sheet.width - p(PAD) + p(4.) - close_w, y: sheet.y + (p(HEAD) - p(24.)) / 2, width: close_w, height: p(24.) };
-        let new_w = wide(Style::Tab, "New Issue", scale) + p(28.);
-        let new = Rect { x: close.x - p(12.) - new_w, y: sheet.y + (p(HEAD) - p(BUTTON)) / 2, width: new_w, height: p(BUTTON) };
+        let close = Rect { x: sheet.x + sheet.width - p(14.) - close_w, y: sheet.y + (p(HEAD) - p(24.)) / 2, width: close_w, height: p(24.) };
+        let new_w = the::button_wide("New issue", true, scale);
+        let new = Rect { x: close.x - p(10.) - new_w, y: sheet.y + (p(HEAD) - p(28.)) / 2, width: new_w, height: p(28.) };
         // The filters, under the head.
         let bar_y = sheet.y + p(HEAD);
-        let control = p(30.);
+        let control = p(28.);
         let cy = bar_y + (p(BAR) - control) / 2;
-        let mut x = sheet.x + p(PAD);
-        let room = sheet.x + sheet.width - p(PAD);
+        let mut x = sheet.x + p(16.);
+        let room = sheet.x + sheet.width - p(16.);
         let mut selects = Vec::new();
         let state = match self.state {
             "closed" => "Closed",
-            "all" => "Open and Closed",
+            "all" => "Open and closed",
             _ => "Open",
         };
-        let who = match self.who {
-            "mine" => "Opened by Me",
-            "assigned" => "Assigned to Me",
-            _ => "Everyone's",
+        let who = match self.who.as_str() {
+            "mine" => "Opened by me".to_owned(),
+            "assigned" => "Assigned to me".to_owned(),
+            "all" => "Anyone".to_owned(),
+            login => format!("Assigned to {login}"),
         };
-        let mut wanted = vec![(Which::State, state.to_owned()), (Which::Who, who.to_owned()), (Which::Label, self.label.clone().unwrap_or_else(|| "Any Label".into())), (Which::Milestone, self.milestone.clone().unwrap_or_else(|| "Any Milestone".into()))];
-        if self.projects.len() > 1 {
-            let name = self.projects.get(self.project).map_or(String::new(), |p| p.name.clone());
-            wanted.insert(0, (Which::Project, name));
+        let project = self.scope.and_then(|at| self.projects.get(at)).map_or_else(|| "All projects".to_owned(), |p| p.name.clone());
+        let sort = SORTS.iter().find(|(v, _)| *v == self.sort).map_or("Newest", |(_, w)| *w);
+        let mut wanted = vec![(Which::State, state.to_owned()), (Which::Project, project), (Which::Who, who), (Which::Label, self.label.clone().unwrap_or_else(|| "Any label".into())), (Which::Sort, sort.to_owned())];
+        if self.milestone.is_some() || !self.all_milestones().is_empty() {
+            wanted.push((Which::Milestone, self.milestone.clone().unwrap_or_else(|| "Any milestone".into())));
         }
         // The search gives up room before a filter goes out of sight.
-        let widths: Vec<i32> = wanted.iter().map(|(_, words)| (wide(Style::Quiet, words, scale) + p(40.)).clamp(p(90.), p(200.))).collect();
-        let needed: i32 = widths.iter().map(|w| w + p(8.)).sum();
-        let search = Rect { x, y: cy, width: (room - x - p(10.) - needed).clamp(p(140.), p(260.)), height: control };
+        let widths: Vec<i32> = wanted.iter().map(|(_, words)| (wide(Style::Quiet, words, scale) + p(40.)).clamp(p(84.), p(200.))).collect();
+        let needed: i32 = widths.iter().map(|w| w + p(6.)).sum();
+        let search = Rect { x, y: cy, width: (room - x - p(10.) - needed).clamp(p(160.), p(300.)), height: control };
         x += search.width + p(10.);
         for ((which, words), w) in wanted.into_iter().zip(widths) {
             if x + w > room {
                 break;
             }
             selects.push((which, Rect { x, y: cy, width: w, height: control }, words));
-            x += w + p(8.);
+            x += w + p(6.);
         }
         let body_y = bar_y + p(BAR);
-        let list_w = ((sheet.width as f64 * 0.4) as i32).clamp(p(220.), p(420.));
+        let list_w = ((sheet.width as f64 * 0.42) as i32).clamp(p(240.), p(460.));
         let list = Rect { x: sheet.x, y: body_y, width: list_w, height: sheet.y + sheet.height - body_y };
         let detail = Rect { x: list.x + list.width, y: body_y, width: sheet.width - list.width, height: list.height };
         let mut rows = Vec::new();
@@ -934,16 +1316,19 @@ impl IssuesPage {
         let mut drafts = Vec::new();
         for draft in self.drafts_here() {
             let id = draft.str("id").unwrap_or_default().to_owned();
-            drafts.push((id, Rect { x: list.x + p(10.), y, width: list.width - p(20.), height: p(ROW) }));
+            drafts.push((id, Rect { x: list.x + p(8.), y, width: list.width - p(16.), height: p(ROW) }));
             y += p(ROW + 2.);
         }
         let top = y + self.list_scroll;
-        for issue in &self.issues {
+        let merged = self.merged();
+        for (at, issue) in &merged {
             let Some(n) = issue.num("number") else { continue };
-            rows.push((n as u64, Rect { x: list.x + p(10.), y, width: list.width - p(20.), height: p(ROW) }));
+            rows.push(((*at, n as u64), Rect { x: list.x + p(8.), y, width: list.width - p(16.), height: p(ROW) }));
             y += p(ROW + 2.);
         }
-        let mut layout = Layout { sheet, title, new, close, search, selects, list, detail, rows, drafts, top, parts: Vec::new(), scale };
+        let (total, more_there) = self.total();
+        let more = (!merged.is_empty() && (more_there || total > merged.len() as u64)).then(|| Rect { x: list.x + p(8.), y: y + p(4.), width: list.width - p(16.), height: p(32.) });
+        let mut layout = Layout { sheet, title, new, close, search, selects, list, detail, rows, more, drafts, top, parts: Vec::new(), scale };
         match &self.new {
             Some(form) => self.lay_out_new(form, &mut layout),
             None => self.lay_out_issue(&mut layout),
@@ -981,65 +1366,103 @@ impl IssuesPage {
                 return;
             }
         };
-        for line in lines_of(issue.str("title").unwrap_or_default(), Style::Dialog, room, 3, scale) {
-            l.parts.push((Part::Title(line), Rect { x, y, width: room, height: p(26.) }));
-            y += p(26.);
+        // Its title, with Edit at its right; or the title and words being
+        // changed, with Save and Cancel.
+        let editing = self.editing.is_some();
+        let edit_w = the::button_wide("Edit", false, scale);
+        if editing {
+            l.parts.push((Part::Field(Spot::EditTitle, "What is wrong or wanted, in a line"), Rect { x, y, width: room, height: p(30.) }));
+            y += p(38.);
+            let body_h = self.editing.as_ref().map_or(p(160.), |(_, body)| body.height(room - p(20.), scale)).clamp(p(120.), p(320.));
+            l.parts.push((Part::Field(Spot::EditBody, "Steps to see it, and what you expected"), Rect { x, y, width: room, height: body_h + p(16.) }));
+            y += body_h + p(24.);
+            let mut bx = x;
+            for (spot, words, look) in [(Spot::SaveEdit, if self.busy.is_some() { "Saving…" } else { "Save" }, Look::Primary), (Spot::CancelEdit, "Cancel", Look::Plain)] {
+                let w = the::button_wide(words, false, scale);
+                l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(28.) }));
+                bx += w + p(8.);
+            }
+            y += p(36.);
+        } else {
+            let lines = lines_of(issue.str("title").unwrap_or_default(), Style::Dialog, room - edit_w - p(10.), 3, scale);
+            l.parts.push((Part::Button(Spot::Edit, "Edit".into(), Look::Plain), Rect { x: x + room - edit_w, y, width: edit_w, height: p(26.) }));
+            for line in lines {
+                l.parts.push((Part::Title(line), Rect { x, y, width: room - edit_w - p(10.), height: p(26.) }));
+                y += p(26.);
+            }
         }
         y += p(4.);
         let open = issue.str("state") == Some("open");
         let state = if open { "Open" } else if issue.str("reason") == Some("not_planned") { "Closed as not planned" } else { "Closed" };
-        let facts = format!("#{n} · {state} · opened {} by {}", ago(issue.num("created").unwrap_or(0.)), issue.str("author").unwrap_or_default());
-        l.parts.push((Part::Words(facts, if open { Tone::Open } else { Tone::Closed }, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
-        y += p(LINE + 6.);
-        let pills: Vec<(String, String)> = issue.arr("labels").iter().filter_map(|l| Some((l.str("name")?.to_owned(), l.str("color").unwrap_or("888888").to_owned()))).collect();
-        if !pills.is_empty() {
-            l.parts.push((Part::Pills(pills), Rect { x, y, width: room, height: p(22.) }));
-            y += p(30.);
-        }
-        let assignees: Vec<&str> = issue.arr("assignees").iter().filter_map(J::as_str).collect();
-        let mut more = Vec::new();
+        let state_w = wide(Style::Pill, state, scale) + p(16.);
+        l.parts.push((Part::State(open, state.into()), Rect { x, y, width: state_w, height: p(20.) }));
+        let project = self.projects.get(self.project).map_or("", |p| p.name.as_str());
+        let facts = format!("#{n} · {project} · opened {} by {}", ago(issue.num("created").unwrap_or(0.)), issue.str("author").unwrap_or_default());
+        l.parts.push((Part::Words(fit(&facts, Style::Message, room - state_w - p(8.), scale), Tone::Secondary, Style::Message), Rect { x: x + state_w + p(8.), y, width: room - state_w - p(8.), height: p(20.) }));
+        y += p(30.);
+        // Who, which labels, which milestone: each changed in its menu.
+        let key_w = p(84.);
+        let vx = x + key_w;
+        let vw = room - key_w;
+        let assignees: Vec<String> = issue.arr("assignees").iter().filter_map(J::as_str).map(str::to_owned).collect();
+        l.parts.push((Part::Key("Assignees".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        let people_w: i32 = assignees.iter().map(|a| wide(Style::Message, a, scale) + p(30.)).sum();
         if !assignees.is_empty() {
-            more.push(format!("Assigned to {}", assignees.join(", ")));
+            l.parts.push((Part::People(assignees.clone()), Rect { x: vx, y, width: people_w.min(vw), height: p(24.) }));
         }
-        if let Some(m) = issue.str("milestone").filter(|m| !m.is_empty()) {
-            more.push(format!("Milestone: {m}"));
+        let add_w = wide(Style::Message, "+ Anyone", scale) + p(16.);
+        l.parts.push((Part::Add(Which::Assignees, "+ Anyone".into()), Rect { x: vx + people_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
+        y += p(30.);
+        l.parts.push((Part::Key("Labels".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        let pills: Vec<(String, String)> = issue.arr("labels").iter().filter_map(|l| Some((l.str("name")?.to_owned(), l.str("color").unwrap_or("888888").to_owned()))).collect();
+        let pills_w = self.pills_width(&issue, scale);
+        if !pills.is_empty() {
+            l.parts.push((Part::Pills(pills), Rect { x: vx, y, width: pills_w.min(vw), height: p(24.) }));
         }
-        if let Some(ws) = self.working(n) {
-            more.push(format!("Worked on in {}", ws.name));
+        let add_w = wide(Style::Message, "+ Label", scale) + p(16.);
+        l.parts.push((Part::Add(Which::Labels, "+ Label".into()), Rect { x: vx + pills_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
+        y += p(30.);
+        l.parts.push((Part::Key("Milestone".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        let milestone = issue.str("milestone").filter(|m| !m.is_empty()).unwrap_or("None").to_owned();
+        let pick_w = (wide(Style::Quiet, &milestone, scale) + p(40.)).min(vw);
+        l.parts.push((Part::Pick(Which::SetMilestone, milestone), Rect { x: vx, y: y - p(2.), width: pick_w, height: p(26.) }));
+        y += p(32.);
+        if let Some(ws) = self.working(self.project, n) {
+            say(&format!("Worked on in {}", ws.name), Tone::Secondary, Style::Message, &mut y, &mut l.parts);
+            y += p(4.);
         }
-        if !more.is_empty() {
-            say(&more.join(" · "), Tone::Secondary, Style::Message, &mut y, &mut l.parts);
-        }
-        y += p(12.);
-        // What a person does with it.
-        let mine = assignees.contains(&self.viewer.as_str());
-        let mut buttons: Vec<(Spot, &str, Look)> = Vec::new();
-        if self.working(n).is_some_and(|ws| ws.terminal.is_some()) {
-            buttons.push((Spot::OpenWorkspace, "Open Its Workspace", Look::Primary));
-            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting Its Pictures…" } else { "Start Another" }, Look::Plain));
+        y += p(6.);
+        // What a person does with it: one verb for the agent, with its name.
+        let ask = format!("Ask {} to look into it", self.agent.as_deref().unwrap_or("the agent"));
+        let mut buttons: Vec<(Spot, String, Look)> = Vec::new();
+        if self.working(self.project, n).is_some_and(|ws| ws.terminal.is_some()) {
+            buttons.push((Spot::OpenWorkspace, "Open its workspace".into(), Look::Primary));
+            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting its pictures…".into() } else { "Start another".into() }, Look::Plain));
         } else {
-            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting Its Pictures…" } else { "Start a Workspace" }, Look::Primary));
+            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting its pictures…".into() } else { "Start a workspace".into() }, Look::Primary));
         }
-        buttons.push((Spot::Toggle, if open { "Close…" } else { "Reopen" }, Look::Plain));
-        buttons.push((Spot::Take, if mine { "Unassign Me" } else { "Assign to Me" }, Look::Plain));
-        buttons.push((Spot::Labels, "Labels…", Look::Plain));
-        buttons.push((Spot::Web, "Open on GitHub", Look::Quiet));
+        buttons.push((Spot::Ask, ask, Look::Plain));
+        buttons.push((Spot::Toggle, if open { "Close…".into() } else { "Reopen".into() }, Look::Plain));
+        buttons.push((Spot::Web, "Open on GitHub".into(), Look::Quiet));
         let mut bx = x;
         for (spot, words, look) in buttons {
-            let w = wide(Style::Tab, words, scale) + p(28.);
-            if bx + w > x + room {
-                y += p(BUTTON + 8.);
+            let w = the::button_wide(&words, matches!(spot, Spot::Start), scale);
+            if bx + w > x + room && bx > x {
+                y += p(28. + 8.);
                 bx = x;
             }
-            l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(BUTTON) }));
+            l.parts.push((Part::Button(spot, words, look), Rect { x: bx, y, width: w, height: p(28.) }));
             bx += w + p(8.);
         }
-        y += p(BUTTON + 8.);
+        y += p(28. + 8.);
         if let Some(busy) = &self.busy {
             say(busy, Tone::Tertiary, Style::Message, &mut y, &mut l.parts);
         } else if let Some((notice, _)) = self.notice.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(8)) {
             let error = !notice.ends_with('.') || notice.starts_with("GitHub") || notice.contains("not ");
             say(notice, if error { Tone::Error } else { Tone::Open }, Style::Message, &mut y, &mut l.parts);
+        }
+        if editing {
+            return;
         }
         y += p(12.);
         l.parts.push((Part::Rule, Rect { x, y, width: room, height: p(1.).max(1) }));
@@ -1088,6 +1511,7 @@ impl IssuesPage {
             let words = match (total, earlier) {
                 (1, _) => "1 comment".to_owned(),
                 (t, 0) => format!("{t} comments"),
+                (t, 1) => format!("{t} comments; the first is on GitHub"),
                 (t, e) => format!("{t} comments; the first {e} are on GitHub"),
             };
             // A list's caption, in the third ink.
@@ -1130,10 +1554,15 @@ impl IssuesPage {
         let x = l.detail.x + p(PAD);
         let room = l.detail.width - 2 * p(PAD);
         let mut y = l.detail.y + p(18.) - self.detail_scroll;
-        l.parts.push((Part::Title(format!("New Issue in {}", if self.repo.is_empty() { "the project" } else { &self.repo })), Rect { x, y, width: room, height: p(28.) }));
+        // Its project, chosen in its menu where there are several.
+        let title_w = wide(Style::Dialog, "New issue", scale) + p(14.);
+        l.parts.push((Part::Title("New issue".into()), Rect { x, y, width: title_w, height: p(28.) }));
+        let project = self.projects.get(form.at).map_or_else(|| "Choose a project".to_owned(), |p| p.name.clone());
+        let pick_w = (wide(Style::Quiet, &project, scale) + p(40.)).min(room - title_w);
+        l.parts.push((Part::Pick(Which::NewProject, project), Rect { x: x + title_w, y: y + p(1.), width: pick_w, height: p(26.) }));
         y += p(42.);
         if let Some((_, by)) = &form.draft {
-            let words = format!("Drafted by {}. Nothing goes to GitHub until you press Make Issue.", crate::tasks::made_by(by));
+            let words = format!("Drafted by {}. Nothing goes to GitHub until you press Make issue.", crate::tasks::made_by(by));
             for said in lines_of(&words, Style::Message, room, 3, scale) {
                 l.parts.push((Part::Words(said, Tone::Secondary, Style::Message), Rect { x, y: y - p(8.), width: room, height: p(LINE) }));
                 y += p(LINE);
@@ -1145,14 +1574,41 @@ impl IssuesPage {
         l.parts.push((Part::Words("What is wrong or wanted, in a line.".into(), Tone::Tertiary, Style::Note), Rect { x, y, width: room, height: p(16.) }));
         y += p(22.);
         l.parts.push((Part::Field(Spot::Title, "The checkout button does nothing"), Rect { x, y, width: room, height: p(30.) }));
-        y += p(48.);
+        y += p(44.);
         l.parts.push((Part::Caption("Description".into()), Rect { x, y, width: room, height: p(18.) }));
         y += p(19.);
         l.parts.push((Part::Words("Markdown, as GitHub reads it: what happens, what should, and how to see it.".into(), Tone::Tertiary, Style::Note), Rect { x, y, width: room, height: p(16.) }));
         y += p(22.);
-        let body_h = form.body.height(room - p(20.), scale).clamp(p(160.), p(360.));
+        let body_h = form.body.height(room - p(20.), scale).clamp(p(140.), p(320.));
         l.parts.push((Part::Field(Spot::Body, "Steps to see it, and what you expected"), Rect { x, y, width: room, height: body_h + p(16.) }));
-        y += body_h + p(30.);
+        y += body_h + p(26.);
+        // Its people, labels and milestone, each from its menu.
+        let key_w = p(84.);
+        let vx = x + key_w;
+        let vw = room - key_w;
+        l.parts.push((Part::Key("Assignees".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        let people_w: i32 = form.assignees.iter().map(|a| wide(Style::Message, a, scale) + p(30.)).sum();
+        if !form.assignees.is_empty() {
+            l.parts.push((Part::People(form.assignees.clone()), Rect { x: vx, y, width: people_w.min(vw), height: p(24.) }));
+        }
+        let add_w = wide(Style::Message, "+ Add", scale) + p(16.);
+        l.parts.push((Part::Add(Which::NewAssignees, "+ Add".into()), Rect { x: vx + people_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
+        y += p(30.);
+        l.parts.push((Part::Key("Labels".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        let colours = self.lists.get(form.at).map(|l| l.labels.clone()).unwrap_or_default();
+        let pills: Vec<(String, String)> = form.labels.iter().map(|name| (name.clone(), colours.iter().find(|l| l.str("name") == Some(name.as_str())).and_then(|l| l.str("color")).unwrap_or("888888").to_owned())).collect();
+        let pills_w: i32 = form.labels.iter().map(|name| wide(Style::Note, name, scale) + px(18., scale)).sum();
+        if !pills.is_empty() {
+            l.parts.push((Part::Pills(pills), Rect { x: vx, y, width: pills_w.min(vw), height: p(24.) }));
+        }
+        let add_w = wide(Style::Message, "+ Add", scale) + p(16.);
+        l.parts.push((Part::Add(Which::NewLabels, "+ Add".into()), Rect { x: vx + pills_w.min(vw - add_w).max(0), y, width: add_w, height: p(22.) }));
+        y += p(30.);
+        l.parts.push((Part::Key("Milestone".into()), Rect { x, y, width: key_w, height: p(24.) }));
+        let milestone = form.milestone.clone().unwrap_or_else(|| "None".into());
+        let pick_w = (wide(Style::Quiet, &milestone, scale) + p(40.)).min(vw);
+        l.parts.push((Part::Pick(Which::NewMilestone, milestone), Rect { x: vx, y: y - p(2.), width: pick_w, height: p(26.) }));
+        y += p(40.);
         if let Some(why) = &form.refused {
             for said in lines_of(why, Style::Message, room, 3, scale) {
                 l.parts.push((Part::Words(said, Tone::Error, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
@@ -1160,15 +1616,17 @@ impl IssuesPage {
             }
             y += p(8.);
         }
-        let mut bx = x;
-        let mut buttons = vec![(Spot::Make, if form.sending { "Making…" } else { "Make Issue" }, Look::Primary), (Spot::Cancel, "Cancel", Look::Plain)];
+        let mut buttons = vec![(Spot::Make, if form.sending { "Making…" } else { "Make issue" }, Look::Primary), (Spot::Cancel, "Cancel", Look::Plain)];
         if form.draft.is_some() {
-            buttons.push((Spot::Discard, "Discard Draft", Look::Plain));
+            buttons.push((Spot::Discard, "Discard draft", Look::Plain));
         }
+        // At the right, the one that makes it last.
+        let mut bx = x + room;
         for (spot, words, look) in buttons {
-            let w = wide(Style::Tab, words, scale) + p(28.);
-            l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(BUTTON) }));
-            bx += w + p(8.);
+            let w = the::button_wide(words, false, scale);
+            bx -= w;
+            l.parts.push((Part::Button(spot, words.into(), look), Rect { x: bx, y, width: w, height: p(28.) }));
+            bx -= p(8.);
         }
     }
 
@@ -1189,14 +1647,18 @@ impl IssuesPage {
             if let Some((id, _)) = l.drafts.iter().find(|(_, r)| r.contains(x, y)) {
                 return Some(Spot::Draft(id.clone()));
             }
-            return l.rows.iter().find(|(_, r)| r.contains(x, y)).map(|(n, _)| Spot::Row(*n));
+            if l.more.is_some_and(|r| r.contains(x, y)) && self.total().1 {
+                return Some(Spot::More);
+            }
+            return l.rows.iter().find(|(_, r)| r.contains(x, y)).map(|((at, n), _)| Spot::Row(*at, *n));
         }
         if !l.detail.contains(x, y) {
             return None;
         }
-        l.parts.iter().rev().find(|(_, r)| r.contains(x, y)).and_then(|(part, _)| match part {
+        l.parts.iter().rev().find(|(_, r)| r.contains(x, y)).and_then(|(part, r)| match part {
             Part::Button(spot, ..) | Part::Field(spot, _) => Some(spot.clone()),
             Part::Picture(n, _) => Some(Spot::Picture(*n)),
+            Part::Pick(which, _) | Part::Add(which, _) => Some(Spot::Select(*which, *r)),
             _ => None,
         })
     }
@@ -1216,17 +1678,22 @@ impl IssuesPage {
     fn controls(&self, l: &Layout) -> Vec<Spot> {
         let mut all = vec![Spot::Search];
         all.extend(l.selects.iter().map(|(w, r, _)| Spot::Select(*w, *r)));
-        all.extend(l.parts.iter().filter_map(|(part, _)| match part {
+        all.extend(l.parts.iter().filter_map(|(part, r)| match part {
             Part::Button(spot, ..) | Part::Field(spot, _) => Some(spot.clone()),
+            Part::Pick(which, _) | Part::Add(which, _) => Some(Spot::Select(*which, *r)),
             _ => None,
         }));
+        if self.total().1 && let Some(r) = l.more {
+            let _ = r;
+            all.push(Spot::More);
+        }
         all
     }
 
-    pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64) -> Outcome {
+    pub fn input(&mut self, view: View, event: &Event, room: Rect, scale: f64) -> Outcome {
         view.request_frame();
         let waker = view.waker();
-        let l = self.lay_out(size, scale);
+        let l = self.lay_out(room, scale);
         match event {
             Event::Mouse(m) => {
                 let spot = self.at(&l, m.x, m.y);
@@ -1241,7 +1708,7 @@ impl IssuesPage {
                     }
                     MouseKind::Down if m.button == 0 => {
                         if !l.sheet.contains(m.x, m.y) {
-                            return Outcome::Close;
+                            return Outcome::Stay;
                         }
                         if let Some(s) = spot.clone().filter(Spot::text) {
                             self.focus = Some(s.clone());
@@ -1275,7 +1742,7 @@ impl IssuesPage {
                 let step = (if s.precise { s.dy * scale } else { s.dy * 40. * scale }) as i32;
                 let end = |list: bool| {
                     let parts = l.parts.iter().map(|(_, r)| r.y + r.height).max().unwrap_or(0);
-                    let rows = l.rows.iter().chain(l.drafts.iter().map(|(_, r)| (0, *r)).collect::<Vec<_>>().iter()).map(|(_, r)| r.y + r.height).max().unwrap_or(0);
+                    let rows = l.rows.iter().map(|(_, r)| *r).chain(l.drafts.iter().map(|(_, r)| *r)).chain(l.more).map(|r| r.y + r.height).max().unwrap_or(0);
                     let (bottom, view) = if list { (rows, l.list) } else { (parts, l.detail) };
                     (bottom + px(24., scale) - (view.y + view.height)).max(0)
                 };
@@ -1293,6 +1760,10 @@ impl IssuesPage {
                 if !key.composing && key.code == 0x35 {
                     if self.focus.as_ref().is_some_and(Spot::text) {
                         self.focus = None;
+                        return Outcome::Stay;
+                    }
+                    if self.editing.is_some() {
+                        self.editing = None;
                         return Outcome::Stay;
                     }
                     if let Some(form) = &mut self.new {
@@ -1335,6 +1806,21 @@ impl IssuesPage {
                             self.focus = Some(Spot::Body);
                         } else if let Some(form) = &mut self.new {
                             form.title.edit_key(view, key);
+                        }
+                    }
+                    Some(Spot::EditTitle) => {
+                        if enter {
+                            self.focus = Some(Spot::EditBody);
+                        } else if let Some((title, _)) = &mut self.editing {
+                            title.edit_key(view, key);
+                        }
+                    }
+                    Some(Spot::EditBody) => {
+                        if enter && held == modifiers::COMMAND {
+                            return self.press(view, Spot::SaveEdit, &l);
+                        }
+                        if let (Some(r), Some((_, body))) = (self.field_rect(&l, &Spot::EditBody), &mut self.editing) {
+                            body.key(view, key, Self::inner(r, scale), scale);
                         }
                     }
                     Some(spot @ (Spot::Comment | Spot::Body)) => {
@@ -1384,6 +1870,16 @@ impl IssuesPage {
                             form.body.insert(text);
                         }
                     }
+                    Some(Spot::EditTitle) => {
+                        if let Some((title, _)) = &mut self.editing {
+                            title.insert(&text.replace('\n', " "), pasted);
+                        }
+                    }
+                    Some(Spot::EditBody) => {
+                        if let Some((_, body)) = &mut self.editing {
+                            body.insert(text);
+                        }
+                    }
                     _ => {}
                 }
                 Outcome::Stay
@@ -1392,6 +1888,7 @@ impl IssuesPage {
                 let field = match self.focus {
                     Some(Spot::Search) => Some(&mut self.search),
                     Some(Spot::Title) => self.new.as_mut().map(|f| &mut f.title),
+                    Some(Spot::EditTitle) => self.editing.as_mut().map(|(title, _)| title),
                     _ => None,
                 };
                 if let Some(field) = field {
@@ -1426,23 +1923,35 @@ impl IssuesPage {
                     form.body.mouse(m, inner, scale);
                 }
             }
+            Spot::EditTitle if m.kind == MouseKind::Down => {
+                if let Some((title, _)) = &mut self.editing {
+                    title.locate_in(Style::Quiet, m.x, line, scale, m.modifiers & modifiers::SHIFT != 0, m.clicks);
+                }
+            }
+            Spot::EditBody => {
+                if let Some((_, body)) = &mut self.editing {
+                    body.mouse(m, inner, scale);
+                }
+            }
             _ => {}
         }
     }
 
     fn move_chosen(&mut self, waker: &Waker, down: bool) {
-        let numbers: Vec<u64> = self.issues.iter().filter_map(|i| i.num("number")).map(|n| n as u64).collect();
+        let numbers: Vec<(usize, u64)> = self.merged().into_iter().filter_map(|(at, i)| Some((at, i.num("number")? as u64))).collect();
         if numbers.is_empty() {
             return;
         }
-        let at = self.chosen.and_then(|c| numbers.iter().position(|n| *n == c));
+        let at = self.chosen.and_then(|c| numbers.iter().position(|(at, n)| *n == c && *at == self.project));
         let next = match (at, down) {
             (None, _) => 0,
             (Some(at), true) => (at + 1).min(numbers.len() - 1),
             (Some(at), false) => at.saturating_sub(1),
         };
-        if let Some(n) = numbers.get(next).copied() {
+        if let Some((at, n)) = numbers.get(next).copied() {
+            self.project = at;
             self.chosen = Some(n);
+            self.editing = None;
             self.read(waker, n);
         }
     }
@@ -1455,14 +1964,41 @@ impl IssuesPage {
         match spot {
             Spot::Close => return Outcome::Close,
             Spot::New => self.new_issue("", ""),
-            Spot::Search | Spot::Comment | Spot::Title | Spot::Body => self.focus = Some(spot),
+            Spot::Search | Spot::Comment | Spot::Title | Spot::Body | Spot::EditTitle | Spot::EditBody => self.focus = Some(spot),
+            Spot::More => self.load_more(&waker),
+            Spot::Edit => {
+                if let Some(issue) = self.issue() {
+                    self.editing = Some((TextField::new(issue.str("title").unwrap_or_default().to_owned(), false), Editor::chat(issue.str("body").unwrap_or_default().to_owned())));
+                    self.focus = Some(Spot::EditTitle);
+                }
+            }
+            Spot::CancelEdit => self.editing = None,
+            Spot::SaveEdit => {
+                if let Some((title, body)) = &self.editing {
+                    let (title, body) = (title.value.trim().to_owned(), body.field.value.clone());
+                    if title.is_empty() {
+                        self.notice = Some(("An issue needs a title.".into(), Instant::now()));
+                    } else {
+                        self.act(&waker, "edit", vec![title, body], "Saving…");
+                    }
+                }
+            }
+            Spot::Ask => {
+                if let Some(issue) = self.issue() {
+                    let number = issue.num("number").unwrap_or(0.) as u64;
+                    let words = format!("Look into issue #{number} of {}: {}\n\n{}\n\nSay what causes it and how you would fix it; change nothing yet.", self.list().map_or("", |l| l.repo.as_str()), issue.str("title").unwrap_or_default(), issue.str("url").unwrap_or_default());
+                    return Outcome::Ask(words);
+                }
+            }
             Spot::Select(which, r) => {
                 self.focus = Some(Spot::Select(which, r));
                 return Outcome::Menu(which, r);
             }
-            Spot::Row(n) => {
+            Spot::Row(at, n) => {
                 self.kept = self.new.take().filter(|form| form.typed() && !form.sending).or(self.kept.take());
                 self.focus = None;
+                self.editing = None;
+                self.project = at;
                 self.chosen = Some(n);
                 self.read(&waker, n);
             }
@@ -1493,7 +2029,7 @@ impl IssuesPage {
                 }
             }
             Spot::OpenWorkspace => {
-                if let Some(terminal) = self.chosen.and_then(|n| self.working(n)).and_then(|ws| ws.terminal) {
+                if let Some(terminal) = self.chosen.and_then(|n| self.working(self.project, n)).and_then(|ws| ws.terminal) {
                     return Outcome::Visit(terminal);
                 }
             }
@@ -1503,14 +2039,6 @@ impl IssuesPage {
                     return Outcome::Menu(Which::Close, r);
                 }
                 self.act(&waker, "reopen", Vec::new(), "Reopening…");
-            }
-            Spot::Take => {
-                let mine = self.issue().is_some_and(|i| i.arr("assignees").iter().any(|a| a.as_str() == Some(self.viewer.as_str())));
-                self.act(&waker, if mine { "unassign" } else { "assign" }, Vec::new(), if mine { "Taking you off it…" } else { "Assigning it to you…" });
-            }
-            Spot::Labels => {
-                let r = l.parts.iter().find(|(part, _)| matches!(part, Part::Button(Spot::Labels, ..))).map_or(Rect::default(), |(_, r)| *r);
-                return Outcome::Menu(Which::Labels, r);
             }
             Spot::Web | Spot::Picture(_) => {
                 if let Some(url) = self.issue().and_then(|i| i.str("url")).filter(|u| u.starts_with("https://github.com/")) {
@@ -1539,11 +2067,11 @@ impl IssuesPage {
 }
 
 impl IssuesPage {
-    pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>, waker: &Waker) -> Option<Rect> {
-        let l = self.lay_out(size, scale);
+    pub fn draw(&self, room: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>, waker: &Waker) -> Option<Rect> {
+        let l = self.lay_out(room, scale);
         let c = &theme.chrome;
         // A page as Settings is.
-        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, l.sheet, theme);
+        crate::app::look::middle(&mut Paint { marks: &mut *marks, scale }, l.sheet, theme);
         self.pictures.borrow_mut().begin();
         let mut p = Paint { marks, scale };
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
@@ -1551,12 +2079,11 @@ impl IssuesPage {
         let mut caret = None;
         // The head: the page, the repository, a new issue, Esc.
         let heading = "Issues";
-        p.text(Rect { width: wide(Style::Dialog, heading, scale) + p.px(4.), ..l.title }, heading, Style::Dialog, Align::Start, c.label);
-        if !self.repo.is_empty() {
-            let x = l.title.x + wide(Style::Dialog, heading, scale) + p.px(12.);
-            p.text(Rect { x, width: l.new.x - x - p.px(12.), ..l.title }, &format!("{} · {}", self.repo, self.computer), Style::Message, Align::Start, c.tertiary);
-        }
-        draw_button(&mut p, l.new, "New Issue", Look::Primary, lit(&Spot::New), focused(&Spot::New), theme);
+        p.text(Rect { width: wide(Style::Heading, heading, scale) + p.px(4.), ..l.title }, heading, Style::Heading, Align::Start, c.label);
+        let x = l.title.x + wide(Style::Heading, heading, scale) + p.px(10.);
+        let said = self.head_words();
+        p.text(Rect { x, width: l.new.x - x - p.px(12.), ..l.title }, &fit(&said, Style::Message, l.new.x - x - p.px(12.), scale), Style::Message, Align::Start, c.tertiary);
+        the::button(&mut p, l.new, "New issue", Some(Icon::Plus), the::Kind::Primary, State::hover(lit(&Spot::New)).focused(focused(&Spot::New)), theme);
         the::close(&mut p, l.close, lit(&Spot::Close), theme);
         let hair = p.px(1.).max(1);
         p.fill(Rect { x: l.sheet.x, y: l.search.y - p.px(11.), width: l.sheet.width, height: hair }, 0., theme.edge());
@@ -1576,6 +2103,7 @@ impl IssuesPage {
                 Which::Milestone => self.milestone.is_some(),
                 Which::Who => self.who != "all",
                 Which::State => self.state != "open",
+                Which::Project => self.scope.is_some(),
                 _ => false,
             };
             // A filter that is set says so in the ink.
@@ -1588,8 +2116,8 @@ impl IssuesPage {
         }
         // The list.
         p.marks.push(Mark::Clip(Some(l.list)));
-        match &self.listing {
-            Listing::Asking if self.issues.is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.top - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Asking GitHub…", Style::Message, Align::Start, c.tertiary),
+        match self.listing() {
+            Listing::Asking if self.merged().is_empty() => p.text(Rect { x: l.list.x + p.px(20.), y: l.top - self.list_scroll + p.px(8.), width: l.list.width - p.px(40.), height: p.px(LINE) }, "Asking GitHub…", Style::Message, Align::Start, c.tertiary),
             _ => {}
         }
         for (id, r) in &l.drafts {
@@ -1608,10 +2136,10 @@ impl IssuesPage {
             let second = format!("Draft by {} · not sent", crate::tasks::made_by(draft.str("by").unwrap_or("A program")));
             p.text(Rect { x: tx, y: r.y + p.px(28.), width: room, height: p.px(18.) }, &fit(&second, Style::Message, room, scale), Style::Message, Align::Start, theme.status_label("blocked"));
         }
-        for (n, r) in &l.rows {
-            let Some(issue) = self.listed(*n) else { continue };
-            let spot = Spot::Row(*n);
-            if self.chosen == Some(*n) && self.new.is_none() || lit(&spot) {
+        for ((at, n), r) in &l.rows {
+            let Some(issue) = self.listed(*at, *n) else { continue };
+            let spot = Spot::Row(*at, *n);
+            if self.chosen == Some(*n) && self.project == *at && self.new.is_none() || lit(&spot) {
                 p.fill(*r, the_scale::HIGHLIGHT, theme.over());
             }
             let open = issue.str("state") == Some("open");
@@ -1619,16 +2147,22 @@ impl IssuesPage {
             let mark = Rect { x: r.x + p.px(7.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
             p.sized(mark, if open { Icon::Issue } else { Icon::Complete }, 14., tone(if open { Tone::Open } else { Tone::Closed }, theme));
             let tx = r.x + p.px(28.);
-            let room = r.width - p.px(36.);
+            // How long ago it was opened, at the right.
+            let age = short_age(issue.num("created").unwrap_or(0.));
+            let age_w = wide(Style::Note, &age, scale) + p.px(4.);
+            p.text(Rect { x: r.x + r.width - age_w - p.px(6.), y: r.y + p.px(6.), width: age_w, height: p.px(20.) }, &age, Style::Note, Align::End, c.tertiary);
+            let room = r.width - p.px(36.) - age_w;
             p.text(Rect { x: tx, y: r.y + p.px(6.), width: room, height: p.px(20.) }, &fit(issue.str("title").unwrap_or_default(), Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);
-            let mut second = format!("#{n} · {} · {}", issue.str("author").unwrap_or_default(), ago(issue.num("created").unwrap_or(0.)));
+            let room = r.width - p.px(36.);
+            let project = self.projects.get(*at).map_or("", |p| p.name.as_str());
+            let mut second = format!("#{n} · {project} · {}", issue.str("author").unwrap_or_default());
             let comments = issue.num("comments").unwrap_or(0.) as u64;
             if comments > 0 {
                 second += &format!(" · {comments} {}", if comments == 1 { "comment" } else { "comments" });
             }
-            let working = self.working(*n);
+            let working = self.working(*at, *n);
             if let Some(ws) = working {
-                second = format!("#{n} · in {}", ws.name);
+                second = format!("#{n} · {project} · in {}", ws.name);
             }
             let second_room = room - self.pills_width(issue, scale).min(room / 2);
             let said = fit(&second, Style::Message, second_room, scale);
@@ -1637,6 +2171,17 @@ impl IssuesPage {
             let used = wide(Style::Message, &said, scale) + p.px(8.);
             let strip = Rect { x: tx + used, y: r.y + p.px(28.), width: room - used, height: p.px(18.) };
             self.paint_pills(&mut p, strip, &pills, theme);
+        }
+        // How many show of all, and the next page.
+        if let Some(r) = l.more {
+            let (total, more) = self.total();
+            let shown = format!("{} of {total} shown", self.merged().len());
+            p.text(Rect { x: r.x + p.px(10.), width: r.width / 2, ..r }, &shown, Style::Message, Align::Start, c.tertiary);
+            if more {
+                let w = the::button_wide("Load more", false, scale);
+                let b = Rect { x: r.x + r.width - w - p.px(4.), y: r.y + p.px(2.), width: w, height: r.height - p.px(4.) };
+                the::button(&mut p, b, "Load more", None, the::Kind::Plain, State::hover(lit(&Spot::More)).focused(focused(&Spot::More)), theme);
+            }
         }
         p.marks.push(Mark::Clip(None));
         // None to show: the window's one empty state in the detail, red only
@@ -1657,10 +2202,51 @@ impl IssuesPage {
                 // A field's label: as written, in the second ink.
                 Part::Caption(words) => p.text(r, words, Style::Caption, Align::Start, c.secondary),
                 Part::Pills(pills) => self.paint_pills(&mut p, r, pills, theme),
+                Part::Key(words) => p.text(r, words, Style::Message, Align::Start, c.tertiary),
+                Part::People(logins) => {
+                    let mut x = r.x;
+                    for login in logins {
+                        let w = wide(Style::Message, login, scale) + p.px(26.);
+                        if x + w > r.x + r.width {
+                            break;
+                        }
+                        // A round mark with its first letter, then its login.
+                        let dot = Rect { x, y: r.y + (r.height - p.px(18.)) / 2, width: p.px(18.), height: p.px(18.) };
+                        p.fill(dot, 9., tint(theme.accent(), 0x66));
+                        p.text(dot, &login.chars().next().map(|c| c.to_lowercase().to_string()).unwrap_or_default(), Style::Note, Align::Center, c.label);
+                        p.text(Rect { x: x + p.px(22.), width: w - p.px(22.), ..r }, login, Style::Message, Align::Start, c.label);
+                        x += w + p.px(4.);
+                    }
+                }
+                Part::Add(which, words) => {
+                    let spot = Spot::Select(*which, r);
+                    p.fill(r, 9., if lit(&spot) { theme.over() } else { tint(c.tertiary, 0x18) });
+                    if focused(&spot) {
+                        the::ring(&mut p, r, 9., theme);
+                    }
+                    p.text(r, words, Style::Message, Align::Center, c.secondary);
+                }
+                Part::Pick(which, words) => {
+                    let spot = Spot::Select(*which, r);
+                    let shown = fit(words, Style::Quiet, r.width - p.px(37.), scale);
+                    the::select(&mut p, r, &shown, State::hover(lit(&spot)).focused(focused(&spot)), theme);
+                }
+                Part::State(open, words) => {
+                    let ink = tone(if *open { Tone::Open } else { Tone::Closed }, theme);
+                    p.fill(r, 10., tint(ink, if theme.is_dark() { 0x30 } else { 0x26 }));
+                    p.text(r, words, Style::Pill, Align::Center, ink);
+                }
                 Part::Rule => p.fill(r, 0., theme.edge()),
                 Part::Button(spot, words, look) => {
-                    let quiet = self.busy.is_some() && matches!(spot, Spot::Toggle | Spot::Take | Spot::Labels | Spot::Send);
-                    draw_button(&mut p, r, words, if quiet { Look::Quiet } else { *look }, lit(spot), focused(spot), theme);
+                    let quiet = self.busy.is_some() && matches!(spot, Spot::Toggle | Spot::Send | Spot::SaveEdit);
+                    let kind = match if quiet { Look::Quiet } else { *look } {
+                        Look::Primary => the::Kind::Primary,
+                        Look::Danger => the::Kind::Danger,
+                        Look::Quiet => the::Kind::Quiet,
+                        Look::Plain => the::Kind::Plain,
+                    };
+                    let icon = matches!(spot, Spot::Start).then_some(Icon::Plus);
+                    the::button(&mut p, r, words, icon, kind, State::hover(lit(spot)).focused(focused(spot)), theme);
                 }
                 Part::Laid(index) => {
                     let held = self.laid.borrow();
@@ -1719,6 +2305,22 @@ impl IssuesPage {
                                 }
                             }
                         }
+                        Spot::EditTitle => {
+                            if let Some((title, _)) = &self.editing {
+                                let inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..r };
+                                if let Some(at) = title.paint_in(Style::Quiet, &mut p, theme, inner, has, hint) {
+                                    caret = Some(at);
+                                }
+                            }
+                        }
+                        Spot::EditBody => {
+                            if let Some((_, body)) = &self.editing {
+                                let at = body.draw_focused(&mut p, Self::inner(r, scale), theme, hint, has);
+                                if has {
+                                    caret = Some(at);
+                                }
+                            }
+                        }
                         _ => {
                             let at = self.comment.draw_focused(&mut p, Self::inner(r, scale), theme, hint, has);
                             if has {
@@ -1756,17 +2358,17 @@ impl IssuesPage {
     }
 
     /// The page in lines for the window's seam.
-    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+    pub fn describe(&self, room: Rect, scale: f64) -> String {
         use std::fmt::Write as _;
-        let l = self.lay_out(size, scale);
+        let l = self.lay_out(room, scale);
         let mut out = String::new();
-        let _ = writeln!(out, "issues page {} {}", l.sheet, self.repo);
-        let _ = writeln!(out, "issues button New Issue {}", l.new);
+        let _ = writeln!(out, "issues page {} {}", l.sheet, self.head_words());
+        let _ = writeln!(out, "issues button New issue {}", l.new);
         let _ = writeln!(out, "issues field Search {} {}", l.search, self.search.value);
         for (which, r, words) in &l.selects {
             let _ = writeln!(out, "issues select {which:?} {r} {words}");
         }
-        match &self.listing {
+        match self.listing() {
             Listing::Asking => {
                 let _ = writeln!(out, "issues listing asking");
             }
@@ -1774,17 +2376,22 @@ impl IssuesPage {
                 let _ = writeln!(out, "issues listing failed {why}");
             }
             Listing::Ready => {
-                let _ = writeln!(out, "issues listing ready {}", self.issues.len());
+                let (total, more) = self.total();
+                let _ = writeln!(out, "issues listing ready {} of {total}{}", self.merged().len(), if more { " more" } else { "" });
             }
+        }
+        if let Some(r) = l.more {
+            let _ = writeln!(out, "issues more {r} {} of {} shown{}", self.merged().len(), self.total().0, if self.total().1 { " · Load more" } else { "" });
         }
         for (id, r) in l.drafts.iter().filter(|(_, r)| r.y >= l.list.y && r.y + r.height <= l.list.y + l.list.height) {
             let draft = self.drafts.iter().find(|d| d.str("id") == Some(id.as_str()));
             let _ = writeln!(out, "issues draft {r} {}", draft.and_then(|d| d.str("title")).unwrap_or_default());
         }
-        for (n, r) in l.rows.iter().filter(|(_, r)| r.y >= l.list.y && r.y + r.height <= l.list.y + l.list.height) {
-            let issue = self.listed(*n);
-            let chosen = if self.chosen == Some(*n) { " chosen" } else { "" };
-            let _ = writeln!(out, "issues row #{n} {r}{chosen} {}", issue.and_then(|i| i.str("title")).unwrap_or_default());
+        for ((at, n), r) in l.rows.iter().filter(|(_, r)| r.y >= l.list.y && r.y + r.height <= l.list.y + l.list.height) {
+            let issue = self.listed(*at, *n);
+            let chosen = if self.chosen == Some(*n) && self.project == *at { " chosen" } else { "" };
+            let project = self.projects.get(*at).map_or("", |p| p.name.as_str());
+            let _ = writeln!(out, "issues row #{n} {r}{chosen} {} · {project}", issue.and_then(|i| i.str("title")).unwrap_or_default());
         }
         for (part, r) in l.parts.iter().filter(|(_, r)| r.y >= l.detail.y && r.y + r.height <= l.detail.y + l.detail.height) {
             match part {
@@ -1797,6 +2404,15 @@ impl IssuesPage {
                 Part::Pills(pills) => {
                     let _ = writeln!(out, "issues labels {r} {}", pills.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(", "));
                 }
+                Part::People(logins) => {
+                    let _ = writeln!(out, "issues assignees {r} {}", logins.join(", "));
+                }
+                Part::Pick(which, words) | Part::Add(which, words) => {
+                    let _ = writeln!(out, "issues pick {which:?} {r} {words}");
+                }
+                Part::State(_, words) | Part::Key(words) => {
+                    let _ = writeln!(out, "issues says {r} {words}");
+                }
                 Part::Laid(n) => {
                     let _ = writeln!(out, "issues text {n} {r}");
                 }
@@ -1807,6 +2423,8 @@ impl IssuesPage {
                     let value = match spot {
                         Spot::Title => self.new.as_ref().map(|f| f.title.value.clone()),
                         Spot::Body => self.new.as_ref().map(|f| f.body.field.value.clone()),
+                        Spot::EditTitle => self.editing.as_ref().map(|(t, _)| t.value.clone()),
+                        Spot::EditBody => self.editing.as_ref().map(|(_, b)| b.field.value.clone()),
                         _ => Some(self.comment.field.value.clone()),
                     };
                     let _ = writeln!(out, "issues field {spot:?} {r} {}", value.unwrap_or_default().replace('\n', "\\n"));

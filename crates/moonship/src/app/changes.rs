@@ -1,24 +1,52 @@
-//! The diff of a file that changed, in the card: of the workspace in front
-//! against its last commit, or of a commit. The panel lists what there is.
-//! Here one file of it is read, noted and given to an Agent.
+//! The diff as one page: every file of a source one under the other, of
+//! the workspace in front (what is not committed, its branch, a commit, a
+//! turn of a chat) or given to it (a pull request's files). The files are
+//! listed at its left; each has its head and its fold; find goes through
+//! all of them. Here lines are read, chosen, noted and given to an Agent.
+mod conflicts;
 mod diff;
 mod find;
+pub mod gaps;
 mod input;
+mod list;
 mod notes;
+mod page;
+mod pictures;
 mod rows;
 mod scene;
+mod sources;
 #[cfg(test)]
 mod tests;
 use super::{connection::Connection, search::fold, sidebar::{Bar, Rect}, text_field::TextField};
-use crate::review::{self, Answer, Call, File, List};
+use crate::review::{self, Call, File, List};
+pub use conflicts::{Kind as ConflictKind, Merge, Step as MergeStep, Told as MergeTold, ToldFile};
+pub use sources::{Group as SourceGroup, SourceItem};
 use desktop::window::View;
-use diff::{Diff, Kind, Row, visible};
+use diff::{Diff, Kind, visible};
+pub use gaps::{Chosen, Filler, Gap, Given, Who};
+#[allow(unused_imports, reason = "the pulls part's Files tab gives these")]
+pub use gaps::Viewed;
 pub use notes::{Notebooks, Origin};
 pub use notes::{waiting, waiting_count};
+use page::{Came, Load, Section};
 use std::{
-    sync::{Arc, mpsc},
+    sync::{Arc, atomic::{AtomicBool, AtomicU8, Ordering::Relaxed}},
     time::{Duration, Instant},
 };
+
+/// A line of a file of the page: which file, and which of its diff's
+/// lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Spot {
+    pub file: u32,
+    pub line: u32,
+}
+
+impl Spot {
+    fn of(file: usize, line: usize) -> Self {
+        Spot { file: file as u32, line: line as u32 }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
@@ -26,19 +54,18 @@ enum Action {
     EndFind,
     NextMatch,
     PrevMatch,
-    /// Two columns, or one again.
-    Split,
-    Unified,
     More,
-    /// The file before this one, and the next.
-    Previous,
-    Next,
+    /// The change before, and the next, through all files.
+    PreviousChange,
+    NextChange,
+    ExpandAll,
+    CollapseAll,
     /// All notes go to an Agent.
     Send,
-    Line(usize),
-    Extend(usize),
+    Line(Spot),
+    Extend(Spot),
     /// A note on a line, on the chosen lines, and one that is there.
-    Add(usize),
+    Add(Spot),
     Comment,
     Note(usize),
     Remove(usize),
@@ -53,8 +80,28 @@ enum Action {
     Copy,
     /// The chip that names what the diff is of.
     Sources,
-    /// The file in view is discarded, or every change.
+    /// The file in front is discarded, or every change.
     Discard(bool),
+    /// A file's head: its fold; its "Open file"; its "Stage file".
+    Fold(usize),
+    Open(usize),
+    StageFile(usize),
+    /// "Stage this change" on the head of a hunk: the file, and the line
+    /// of its head.
+    StageHunk(Spot),
+    /// "N more lines" of a long added or deleted file.
+    Whole(usize),
+    /// The list of files: a row, its filter, its button that hides it.
+    Row(usize),
+    Filter,
+    HideList,
+    ShowList,
+    /// A Viewed tick of a pull request's file.
+    Viewed(usize),
+    /// A gap the filler draws: the file, and which of its gaps.
+    Gap(usize, usize),
+    /// "N unchanged lines" between two changes: the whole file.
+    Unfold,
 }
 
 /// What a review shows: a file as it differs from the last commit, or what a
@@ -69,34 +116,53 @@ pub enum Shown {
     /// A file in conflict, by one of its sides: the branch's own, or what
     /// comes in, each against the version both started from.
     Side(String, bool),
+    /// What the branch changed since it parted from another branch or a
+    /// commit (0.31, "Compare with…").
+    Compare([u8; 32]),
 }
 
 /// How the window shapes a diff while it is open: whitespace hidden, the
 /// whole file. Every review takes it as it is.
-static SHAPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+static SHAPE: AtomicU8 = AtomicU8::new(0);
+/// Lines broken at spaces; the list of files at the page's left hidden.
+static WRAP: AtomicBool = AtomicBool::new(false);
+static NO_LIST: AtomicBool = AtomicBool::new(false);
 /// Whether the window is driven by the seam, which leaves the person's
 /// remembered choices alone.
-static DRIVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static DRIVEN: AtomicBool = AtomicBool::new(true);
 const HIDE_SPACE_KEY: &str = "ReviewHideWhitespace";
 const WHOLE_KEY: &str = "ReviewWholeFile";
+const WRAP_KEY: &str = "ReviewWordWrap";
+const NO_LIST_KEY: &str = "ReviewHideFileList";
 
-/// Reads, once, how diffs were shown before: without whitespace, whole.
-pub fn recall_shape(control: bool) {
+/// How a diff starts: whitespace and word wrap as Settings › Diffs says
+/// them (0.31, read anew at each new diff, its own "…" menu changing only
+/// what is shown now); the whole file and the list of files as they were
+/// left, read once.
+pub fn recall_shape(control: bool, diffs: &crate::app::shipping::choices::Git) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
-        DRIVEN.store(control, std::sync::atomic::Ordering::Relaxed);
+        DRIVEN.store(control, Relaxed);
         if control {
             return;
         }
-        let mut bits = 0;
-        if desktop::window::remembered(HIDE_SPACE_KEY) {
-            bits |= review::HIDE_SPACE;
-        }
         if desktop::window::remembered(WHOLE_KEY) {
-            bits |= review::WHOLE;
+            SHAPE.fetch_or(review::WHOLE, Relaxed);
         }
-        SHAPE.store(bits, std::sync::atomic::Ordering::Relaxed);
+        NO_LIST.store(desktop::window::remembered(NO_LIST_KEY), Relaxed);
     });
+    if control {
+        return;
+    }
+    let whole = SHAPE.load(Relaxed) & review::WHOLE;
+    SHAPE.store(whole | if diffs.hide_whitespace { review::HIDE_SPACE } else { 0 }, Relaxed);
+    WRAP.store(diffs.wrap, Relaxed);
+}
+
+fn remember(key: &str, on: bool) {
+    if !DRIVEN.load(Relaxed) {
+        desktop::window::remember(key, on);
+    }
 }
 
 /// What the panel has told since: how often it looked, and the commits of
@@ -119,6 +185,29 @@ pub enum Outcome {
     Sources(Rect),
     /// These files are to be discarded, once the person says so.
     Discard(Vec<String>),
+    /// A file or one change of it goes into the index (seam 1 of
+    /// `road-0310/w2/diff/SEAMS.md`).
+    Stage(Staging),
+    /// A pull request's file was ticked as viewed, or the tick taken off.
+    #[allow(dead_code, reason = "read by the pulls part's Files tab")]
+    Viewed { path: String, viewed: bool },
+    /// Lines of a pull request's file were chosen for a review comment.
+    #[allow(dead_code, reason = "read by the pulls part's Files tab")]
+    Comment(Chosen),
+    /// Another source of the workspace is to be shown.
+    Show(Option<Shown>, String),
+    /// A step of a paused merge, rebase or cherry-pick (the conflict view).
+    Merge(conflicts::Step),
+}
+
+/// One file, or one change of it, for the index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Staging {
+    pub workspace: String,
+    pub path: String,
+    /// One file's unified diff holding the one change, as Git printed it;
+    /// none for the whole file.
+    pub patch: Option<String>,
 }
 
 /// What the menu offers.
@@ -126,7 +215,6 @@ pub enum Outcome {
 pub enum Offer {
     Copy,
     CopyPath,
-    Open,
     Note(usize),
     DeleteNotes,
     BringBack,
@@ -134,9 +222,28 @@ pub enum Offer {
     /// changes alone.
     Spaces,
     Whole,
-    /// The next change in the file, and the one before.
+    /// The next change, and the one before.
     NextChange,
     PreviousChange,
+    /// Since 0.31: two columns, lines broken at spaces, find, the list of
+    /// files.
+    Split,
+    Wrap,
+    Find,
+    FileList,
+}
+
+/// A line of the menu: what it says, what it does, whether it is ticked,
+/// and its key.
+pub struct Offered {
+    pub title: String,
+    pub offer: Offer,
+    pub ticked: Option<bool>,
+    /// The key as the menu writes it, and its modifiers.
+    pub key: Option<(&'static str, usize)>,
+    /// A rule goes above it.
+    pub rule: bool,
+    pub heading: Option<&'static str>,
 }
 
 /// The workspace a review is of, and how its computer is asked: 0.17 knows
@@ -144,6 +251,7 @@ pub enum Offer {
 pub struct Home {
     pub terminal: u32,
     pub workspace: String,
+    #[allow(dead_code, reason = "kept with the workspace it is of")]
     pub project: String,
     pub folder: String,
     pub call: Call,
@@ -167,6 +275,8 @@ struct Source {
     /// What one turn of a chat changed, between the trees its checkpoints
     /// kept: the key is then theirs, for the panel to tell one from another.
     turn: Option<crate::review::Trees>,
+    /// Against another branch or a commit, as Compare with… chose it.
+    compare: bool,
 }
 
 /// What a diff is of. A branch has one for all its commits, whichever they
@@ -179,7 +289,6 @@ enum From {
     Branch,
 }
 
-
 impl From {
     fn of(source: Option<&Source>) -> Self {
         match source {
@@ -190,37 +299,10 @@ impl From {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Want {
-    First,
-    /// A file, and which part of it where an older computer tells two.
-    File(String, Option<bool>),
-}
-
-struct Page {
-    list: Arc<List>,
-    shown: Option<(File, Result<Diff, &'static str>)>,
-}
-
-struct Reading {
-    want: Want,
-    /// It was asked shaped.
-    shaped: bool,
-    /// What was in view is only read again.
-    renews: bool,
-    since: Instant,
-    answer: mpsc::Receiver<Result<Page, &'static str>>,
-}
-
-/// How long what was in view stays while another file is read, how long a
-/// word about what was done stays, and how often a list that moves is read.
-const PATIENCE: Duration = Duration::from_millis(250);
+/// How long a word about what was done stays, how often a list that
+/// moves is read, and how many lines stay in sight above a line gone to.
 const NOTICE: Duration = Duration::from_secs(2);
 const TRIES: usize = 3;
-/// How many lines stay in sight above a note that is gone to.
-const ABOVE: usize = 4;
-/// More of a diff than this is not kept while it is out of sight.
-const KEPT: usize = 256 << 10;
 const LOST: &str = "The computer cannot be reached.";
 
 pub struct Changes {
@@ -231,22 +313,28 @@ pub struct Changes {
     pub agent: Option<String>,
     /// Two columns, where there is room for them.
     pub split: bool,
+    /// Each file starts folded, as Settings › Diffs says (0.31).
+    pub folded: bool,
     source: Option<Source>,
-    /// What the diff in view is of: another file may be on its way.
+    /// What the files of the page are of.
     seen: Option<Source>,
     list: Option<Arc<List>>,
-    /// The file in view. Without a diff, why there are no lines.
+    sections: Vec<Section>,
+    /// The file the chosen lines, a note written and the keys are in, and
+    /// its diff and file as notes read them.
+    at: usize,
     file: Option<File>,
     diff: Option<Arc<Diff>>,
+    /// Why the page has no files, in words.
     trouble: String,
-    reading: Option<Reading>,
+    reading: Option<page::Loader>,
+    /// How many times the list moved while its files were read.
+    stale: usize,
     /// Something happened while it was reading, or while another tab was in
     /// front.
     again: bool,
     shelved: bool,
     looks: u64,
-    /// A newer version. It comes as soon as the user lets go of the lines.
-    newer: Option<Page>,
     selected: Option<usize>,
     anchor: Option<usize>,
     dragging: bool,
@@ -257,13 +345,24 @@ pub struct Changes {
     /// written over, and the bar says so.
     unread: Option<String>,
     find: find::Find,
-    rows: Vec<Row>,
-    display: rows::Display,
-    /// The line to have at the top once it is laid out, and the note to
-    /// go to once its file is here.
-    resume: Option<usize>,
-    wanted: Option<usize>,
-    scroll: f64,
+    layout: page::Layout,
+    /// The page must be laid out again.
+    dirty: bool,
+    /// What it was laid out for.
+    laid: Option<(rows::Room, i32)>,
+    /// How far the page is scrolled down, and the code to the left, in
+    /// points.
+    top: f64,
+    left: f64,
+    /// The file to go to once it is read, and the line in it.
+    goal: Option<(String, Option<usize>)>,
+    /// A file, and a line of it, to bring in sight once laid out.
+    reveal: Option<(usize, Option<usize>)>,
+    /// The file gone to last, in front until the page is scrolled.
+    pinned: Option<usize>,
+    /// The file at the top, and how far into it, to keep there once the
+    /// page is laid out again.
+    keep: Option<(String, f64)>,
     /// Where it was drawn last.
     room: Option<(Rect, f64)>,
     hovering: Option<Action>,
@@ -273,6 +372,20 @@ pub struct Changes {
     side: Option<(bool, String)>,
     /// Its computer does not shape a diff: it is from before 0.29.
     plain: bool,
+    /// The list of files at the left: its filter, how far it is scrolled.
+    filter: TextField,
+    filtering: bool,
+    list_top: f64,
+    /// A page of patches given to it, as a pull request's Files.
+    given: Option<Given>,
+    /// The source menu, or Compare with…, open over the page.
+    picker: Option<sources::Open>,
+    /// The person's files of the source, as the panel tells them: which
+    /// can have one change staged.
+    staging: Vec<(String, bool)>,
+    /// The view of a paused merge, rebase or cherry-pick, in place of the
+    /// diff while it is open.
+    merge: Option<conflicts::Merge>,
 }
 
 impl Changes {
@@ -283,17 +396,20 @@ impl Changes {
             connection,
             agent: None,
             split: false,
+            folded: false,
             source: None,
             seen: None,
             list: None,
+            sections: Vec::new(),
+            at: 0,
             file: None,
             diff: None,
             trouble: String::new(),
             reading: None,
+            stale: 0,
             again: false,
             shelved: false,
             looks,
-            newer: None,
             selected: None,
             anchor: None,
             dragging: false,
@@ -301,45 +417,119 @@ impl Changes {
             kept: Vec::new(),
             unread: None,
             find: find::Find::default(),
-            rows: vec![],
-            display: rows::Display::default(),
-            resume: None,
-            wanted: None,
-            scroll: 0.,
+            layout: page::Layout::default(),
+            dirty: true,
+            laid: None,
+            top: 0.,
+            left: 0.,
+            goal: None,
+            reveal: None,
+            pinned: None,
+            keep: None,
             room: None,
             hovering: None,
             pressed: None,
             notice: None,
             side: None,
             plain: false,
+            filter: TextField::default(),
+            filtering: false,
+            list_top: 0.,
+            given: None,
+            picker: None,
+            staging: Vec::new(),
+            merge: None,
+        }
+    }
+
+    /// A page of patches given to it, as a pull request's Files tab has
+    /// them: no source menu, the given title in its head (seam 2 of
+    /// `road-0310/w2/diff/SEAMS.md`).
+    #[allow(dead_code, reason = "the pulls part's Files tab opens the page so")]
+    pub fn given(home: Home, connection: Connection, given: Given) -> Self {
+        let mut page = Self::new(home, connection, 0);
+        let files: Vec<File> = given.patches.iter().map(|patch| patch.file.clone()).collect();
+        let viewed = given.viewed.clone().unwrap_or_default();
+        page.sections = given
+            .patches
+            .iter()
+            .map(|patch| {
+                let open = !viewed.files.contains(&patch.file.path) || viewed.changed_since.contains(&patch.file.path);
+                let mut section = Section::new(patch.file.clone(), open);
+                section.load = match Diff::read(crate::review::Patch { file: patch.file.clone(), text: patch.text.clone(), digest: patch.digest }) {
+                    Ok(diff) => Load::Here(Arc::new(diff)),
+                    Err(_) if patch.text.lines().any(|line| line.starts_with("Binary files ")) => Load::Failed("A binary file, not shown"),
+                    Err(reason) => Load::Failed(reason),
+                };
+                section
+            })
+            .collect();
+        page.list = Some(Arc::new(List { root: String::new(), branch: given.title.clone(), files }));
+        page.given = Some(given);
+        page.focus(0);
+        page
+    }
+
+    /// Puts a Viewed tick back, as GitHub has it.
+    #[allow(dead_code, reason = "the pulls part's Files tab puts a tick back so")]
+    pub fn set_viewed(&mut self, path: &str, viewed: bool) {
+        if let Some(given) = &mut self.given {
+            let files = &mut given.viewed.get_or_insert_default().files;
+            if viewed { files.insert(path.to_owned()) } else { files.remove(path) };
+            self.dirty = true;
+        }
+    }
+
+    /// The files of the workspace in front as the panel tells them, and
+    /// whether each has nothing staged yet: only those have a change staged
+    /// alone.
+    pub fn set_staging(&mut self, files: Vec<(String, bool)>) {
+        if self.staging != files {
+            self.staging = files;
+            self.dirty = true;
         }
     }
 
     pub fn show(&mut self, view: View, what: Option<Shown>, name: &str) {
+        self.merge = None;
         let side = match &what {
             Some(Shown::Side(_, theirs)) => Some((*theirs, name.to_owned())),
             _ => None,
         };
-        // Another side is another diff of the same file.
-        self.side = side;
-        let (source, want) = match what {
-            Some(Shown::File(path) | Shown::Side(path, _)) => (None, Want::File(path, None)),
-            Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false, turn: None }), Want::First),
-            Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true, turn: None }), Want::First),
+        let (source, goal) = match what {
+            Some(Shown::File(path) | Shown::Side(path, _)) => (None, Some(path)),
+            Some(Shown::Commit(key)) => (Some(Source { key, name: name.into(), branch: false, turn: None, compare: false }), None),
+            Some(Shown::Compare(key)) => (Some(Source { key, name: name.into(), branch: false, turn: None, compare: true }), None),
+            Some(Shown::Branch(key)) => (Some(Source { key, name: name.into(), branch: true, turn: None, compare: false }), None),
             Some(Shown::Turn(trees)) => {
                 let key = crate::sys::sha256(format!("turn {} {}", trees.began_hex(), trees.ended_hex()).as_bytes());
-                (Some(Source { key, name: name.into(), branch: false, turn: Some(trees) }), Want::First)
+                (Some(Source { key, name: name.into(), branch: false, turn: Some(trees), compare: false }), None)
             }
-            None => (None, Want::First),
+            None => (None, None),
         };
-        if want == Want::First && self.source == source && self.file.is_some() {
-            return;
+        let same = self.source == source && self.side == side && self.list.is_some();
+        self.side = side;
+        if !same {
+            self.source = source;
+            self.begin(view);
         }
-        if self.source != source {
-            (self.source, self.list) = (source, None);
+        if let Some(path) = goal {
+            self.go_to(view, &path, None);
         }
+    }
+
+    /// Another source: its page begins at its top.
+    fn begin(&mut self, view: View) {
         self.find.close();
-        self.read(view, want, false);
+        self.picker = None;
+        (self.list, self.seen) = (None, self.source.clone());
+        self.sections.clear();
+        self.clear_choice();
+        (self.goal, self.reveal, self.keep, self.pinned) = (None, None, None, None);
+        (self.top, self.left, self.list_top, self.stale) = (0., 0., 0., 0);
+        self.trouble.clear();
+        self.dirty = true;
+        self.read(view, false);
     }
 
     /// The turn of a chat in view, or about to be, and what it is called:
@@ -354,12 +544,10 @@ impl Changes {
         Some(match &self.source {
             Some(Source { turn: Some(trees), .. }) => Shown::Turn(*trees),
             Some(source) if source.branch => Shown::Branch(source.key),
+            Some(source) if source.compare => Shown::Compare(source.key),
             Some(source) => Shown::Commit(source.key),
             None => {
-                let path = match self.reading.as_ref().map(|reading| &reading.want) {
-                    Some(Want::File(path, _)) => path.clone(),
-                    _ => self.file.as_ref()?.path.clone(),
-                };
+                let path = self.front_file().map(|file| file.path.clone()).or_else(|| self.goal.as_ref().map(|(path, _)| path.clone()))?;
                 match &self.side {
                     Some((theirs, _)) => Shown::Side(path, *theirs),
                     None => Shown::File(path),
@@ -368,9 +556,24 @@ impl Changes {
         })
     }
 
-    /// The file in view, where it is one of the workspace's changes.
+    /// The file in front, where it is one of the workspace's changes.
     pub fn changed_file(&self) -> Option<String> {
-        self.source.is_none().then(|| self.file.as_ref().filter(|file| file.status != 'U').map(|file| file.path.clone())).flatten()
+        self.source.is_none().then(|| self.front_file().filter(|file| file.status != 'U').map(|file| file.path.clone())).flatten()
+    }
+
+    /// The file whose lines are at the page's top, or that the keys are in.
+    fn front_file(&self) -> Option<&File> {
+        let at = match self.find.current() {
+            Some(hit) => Some(hit.file),
+            None if self.selected.is_some() || self.writing().is_some() => Some(self.at),
+            None => self.pinned.or_else(|| self.front()),
+        };
+        self.sections.get(at?).map(|section| &section.file)
+    }
+
+    /// The file at the top of what is in sight.
+    fn front(&self) -> Option<usize> {
+        self.layout.file_at(self.top + 1.).filter(|&at| at < self.sections.len())
     }
 
     /// How a diff is shaped now.
@@ -380,7 +583,7 @@ impl Changes {
             Some((false, _)) => review::OURS,
             None => 0,
         };
-        let chosen = if self.plain { 0 } else { SHAPE.load(std::sync::atomic::Ordering::Relaxed) };
+        let chosen = if self.plain { 0 } else { SHAPE.load(Relaxed) };
         chosen | if self.source.is_none() { side } else { 0 }
     }
 
@@ -388,16 +591,13 @@ impl Changes {
         !self.dragging && self.pressed.is_none()
     }
 
-    /// Another tab is in front. What was read stays for the next look,
-    /// unless it is large.
+    /// Another tab is in front. What was read stays for the next look.
     pub fn shelve(&mut self) {
         self.find.close();
-        (self.reading, self.newer, self.again) = (None, None, false);
+        self.picker = None;
+        (self.reading, self.again) = (None, false);
         (self.hovering, self.notice) = (None, None);
         self.shelved = true;
-        if self.diff.as_ref().is_some_and(|diff| diff.patch.text.len() > KEPT) {
-            self.clear();
-        }
     }
 
     /// Whether what it shows may be from before.
@@ -405,15 +605,17 @@ impl Changes {
         self.shelved
     }
 
-    /// Reads what is in view again: nothing moves if it is the same.
+    /// Reads what is in view again: nothing moves where it is the same.
     pub fn renew(&mut self, view: View) {
-        let want = match (self.reading.take(), &self.file) {
-            (Some(reading), _) => reading.want,
-            (None, Some(file)) => Want::File(file.path.clone(), Some(file.staged)),
-            (None, None) => Want::First,
-        };
         self.shelved = false;
-        self.read(view, want, true);
+        if let Some(merge) = &mut self.merge {
+            merge.renew(view, &self.connection, &self.home);
+            return;
+        }
+        if self.given.is_some() {
+            return;
+        }
+        self.read(view, true);
     }
 
     /// The panel looked again, so something happened in the workspace.
@@ -429,105 +631,291 @@ impl Changes {
             (Some(_), _) => return,
             (None, _) => {}
         }
-        if self.reading.is_some() {
-            self.again = true;
-        } else {
-            self.renew(view);
-        }
+        // What is read now is of before: it is read again from the start.
+        self.renew(view);
     }
 
     fn call(&self) -> Call {
         let call = match self.source.as_ref() {
-            Some(Source { turn: Some(trees), .. }) => self.home.call.turn(*trees),
-            Some(source) => self.home.call.compare(source.key),
-            None => self.home.call,
+            Some(Source { turn: Some(trees), .. }) => self.home.call.clone().turn(*trees),
+            Some(source) => self.home.call.clone().compare(source.key),
+            None => self.home.call.clone(),
         };
         call.shaped(self.shape())
     }
 
-    /// Reads a file that changed: from the list that is here, or from one
-    /// as it is now.
-    fn read(&mut self, view: View, want: Want, fresh: bool) {
-        let (send, answer) = mpsc::channel();
+    /// Reads the source's files: its list as it is now, where `fresh`, and
+    /// each file again.
+    fn read(&mut self, view: View, fresh: bool) {
+        if self.given.is_some() {
+            return;
+        }
         let known = self.list.clone().filter(|_| !fresh);
-        let (connection, call) = (self.connection.clone(), self.call());
-        let (wake, wanted) = (view.waker(), want.clone());
-        let work = move || {
-            if send.send(load(&connection, call, known, &wanted)).is_ok() {
-                wake.wake();
+        self.again = false;
+        match page::start(view, self.connection.clone(), self.call(), known, fresh) {
+            Some(loader) => {
+                // The file gone to comes first.
+                if let Some((path, _)) = &self.goal
+                    && let Some(at) = self.sections.iter().position(|section| section.file.path == *path)
+                {
+                    let _ = loader.want.send(at);
+                }
+                self.reading = Some(loader);
             }
-        };
-        // Until then the last one stays in view.
-        view.waker().wake_after(PATIENCE + Duration::from_millis(2));
-        (self.newer, self.again) = (None, false);
-        let shaped = call.shape() != 0;
-        match std::thread::Builder::new().name("changes".into()).spawn(work) {
-            Ok(_) => self.reading = Some(Reading { want, shaped, renews: fresh, since: Instant::now(), answer }),
-            Err(_) => self.trouble = "This computer has no room for another task right now.".into(),
+            None => self.trouble = "This computer has no room for another task right now.".into(),
         }
         view.request_frame();
     }
 
     pub fn wake(&mut self, view: View) {
+        self.picker_wake(view);
+        if let Some(merge) = &mut self.merge {
+            merge.wake(view, &self.connection, &self.home);
+        }
         self.find_wake(view);
         if self.notice.as_ref().is_some_and(|(_, since)| since.elapsed() >= NOTICE) {
             self.notice = None;
             view.request_frame();
         }
-        if let Some(reading) = &self.reading {
-            match reading.answer.try_recv() {
-                Err(mpsc::TryRecvError::Empty) => {
-                    if self.late() {
-                        view.request_frame();
+        let mut came = Vec::new();
+        let mut ended = false;
+        if let Some(loader) = &self.reading {
+            loop {
+                match loader.rx.try_recv() {
+                    Ok(one) => came.push(one),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        ended = true;
+                        break;
                     }
-                }
-                answer => {
-                    if let Some(Reading { want, renews, shaped, .. }) = self.reading.take() {
-                        let answer = answer.unwrap_or(Err(LOST));
-                        // A computer before 0.29 is asked as before.
-                        if shaped && answer.as_ref().err().is_some_and(|reason| review::older(reason)) {
-                            (self.plain, self.side) = (true, None);
-                            self.read(view, want, true);
-                            return;
-                        }
-                        self.take(want, renews, answer);
-                    }
-                    if self.find.open && self.find.stale(self.file.as_ref()) {
-                        self.scan(view);
-                    }
-                    view.request_frame();
                 }
             }
         }
-        self.release(view);
-        // What came in is laid out with it, not first by the next frame.
-        if let Some((area, scale)) = self.room {
-            self.fit(&self.geometry(area, scale));
+        let renews = self.reading.as_ref().is_some_and(|loader| loader.renews);
+        for one in came {
+            if !self.take(view, one, renews) {
+                return;
+            }
         }
-    }
-
-    /// Whether another file is read for so long that the one before it
-    /// gives way.
-    fn late(&self) -> bool {
-        let Some(reading) = &self.reading else { return false };
-        let other = match (&reading.want, &self.file) {
-            (Want::File(path, _), Some(file)) => *path != file.path,
-            _ => self.file.is_none(),
-        };
-        (other || From::of(self.source.as_ref()) != From::of(self.seen.as_ref())) && reading.since.elapsed() >= PATIENCE
-    }
-
-    /// What was held back for the user comes now, and what happened while
-    /// the last look was taken is looked at.
-    fn release(&mut self, view: View) {
-        if !self.held()
-            && let Some(page) = self.newer.take()
-        {
-            self.put(Want::First, page);
-            view.request_frame();
+        if ended {
+            self.reading = None;
         }
         if self.reading.is_none() && std::mem::take(&mut self.again) {
             self.renew(view);
+        }
+        self.release();
+        // What came is laid out with it, not first by the next frame.
+        if let Some((area, scale)) = self.room {
+            let g = self.geometry(area, scale);
+            self.fit(&g);
+        }
+        view.request_frame();
+    }
+
+    /// Takes what the reader sent: whether to go on with what it sent after.
+    fn take(&mut self, view: View, came: Came, renews: bool) -> bool {
+        match came {
+            Came::List(Err(reason)) => {
+                // A computer before 0.29 is asked as before.
+                if self.shape() != 0 && review::older(reason) && !self.plain {
+                    (self.plain, self.side) = (true, None);
+                    self.read(view, true);
+                    return false;
+                }
+                if self.sections.is_empty() || !renews {
+                    self.sections.clear();
+                    self.trouble = review::in_words(reason).into();
+                }
+                self.reading = None;
+                self.dirty = true;
+                false
+            }
+            Came::List(Ok(list)) => {
+                self.trouble.clear();
+                self.listed(list);
+                if let Some((path, _)) = &self.goal
+                    && let (Some(loader), Some(at)) = (&self.reading, self.sections.iter().position(|section| section.file.path == *path))
+                {
+                    let _ = loader.want.send(at);
+                }
+                if self.sections.is_empty() {
+                    self.trouble = match (&self.source, &self.goal) {
+                        (None, Some((path, _))) => format!("{} has no changes any more.", visible(path.rsplit('/').next().unwrap_or(path))),
+                        (None, None) => "Nothing is changed and not committed. Changes show here as soon as a file is edited.".into(),
+                        _ => "Nothing changed here.".into(),
+                    };
+                    self.goal = None;
+                }
+                true
+            }
+            Came::File(at, result) => {
+                self.arrived(at, result, renews);
+                true
+            }
+            Came::Pictures(at, pair) => {
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.load = Load::Pictures(pair);
+                    self.dirty = true;
+                }
+                self.arrive(at);
+                true
+            }
+            Came::Done => {
+                self.reading = None;
+                false
+            }
+            Came::Stale => {
+                self.reading = None;
+                if self.stale < TRIES {
+                    self.stale += 1;
+                    self.read(view, true);
+                } else {
+                    self.trouble = review::in_words(review::STALE).into();
+                }
+                false
+            }
+        }
+    }
+
+    /// A file of the page was read: its lines go in, unless the person is
+    /// at them and they are not in the new version.
+    fn arrived(&mut self, at: usize, result: Result<Diff, &'static str>, renews: bool) {
+        let Some(section) = self.sections.get(at) else { return };
+        let had = section.diff().is_some();
+        match result {
+            Ok(diff) => {
+                let same = section.diff().is_some_and(|before| before.patch.digest == diff.patch.digest && before.patch.file == diff.patch.file);
+                if !same {
+                    let diff = Arc::new(diff);
+                    if at == self.at && self.held() && !self.stays(&diff) {
+                        if let Some(section) = self.sections.get_mut(at) {
+                            section.newer = Some(diff);
+                        }
+                    } else {
+                        self.put(at, diff);
+                    }
+                }
+            }
+            // What is in view may be right still.
+            Err(reason) if renews && had && reason != review::STALE => {}
+            Err(reason) => {
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.load = Load::Failed(review::in_words(reason));
+                    section.rows.clear();
+                    section.display = rows::Display::default();
+                }
+            }
+        }
+        self.dirty = true;
+        self.arrive(at);
+        if self.find.open {
+            self.find_more(at);
+        }
+    }
+
+    /// A list of files came: the files that are still there keep what was
+    /// read of them and their fold until they are read again.
+    fn listed(&mut self, list: Arc<List>) {
+        let mut before: Vec<Option<Section>> = std::mem::take(&mut self.sections).into_iter().map(Some).collect();
+        let front = self.front().and_then(|at| before.get(at)?.as_ref().map(|section| (section.file.path.clone(), self.top - self.layout.top_of(at))));
+        let focused = before.get(self.at).and_then(|section| section.as_ref()).map(|section| section.file.path.clone());
+        let open = self.default_open();
+        self.sections = list
+            .files
+            .iter()
+            .map(|file| {
+                let old = before.iter_mut().find(|section| section.as_ref().is_some_and(|section| section.file.path == file.path)).and_then(Option::take);
+                match old {
+                    Some(mut section) => {
+                        section.file = file.clone();
+                        section
+                    }
+                    None => Section::new(file.clone(), open),
+                }
+            })
+            .collect();
+        self.list = Some(list);
+        self.at = focused.and_then(|path| self.sections.iter().position(|section| section.file.path == path)).unwrap_or(0);
+        if self.at >= self.sections.len() || !self.sections.get(self.at).is_some_and(|section| Some(&section.file.path) == self.file.as_ref().map(|file| &file.path)) {
+            self.clear_choice();
+        }
+        self.focus(self.at);
+        self.dirty = true;
+        // The file at the top stays there.
+        self.keep = front;
+    }
+
+    /// Whether files begin open: Settings' Diffs row says so.
+    fn default_open(&self) -> bool {
+        !self.folded
+    }
+
+    /// A newer version of a file goes in: its lines stay where they are.
+    fn put(&mut self, at: usize, diff: Arc<Diff>) {
+        let Some(section) = self.sections.get_mut(at) else { return };
+        let place = notes::Place { from: From::of(self.seen.as_ref()), path: diff.patch.file.path.clone(), staged: diff.patch.file.staged };
+        let old = section.diff().cloned();
+        section.load = Load::Here(diff.clone());
+        section.rows.clear();
+        section.display = rows::Display::default();
+        section.newer = None;
+        if at == self.at {
+            // The chosen lines go along with their text.
+            if let (Some(old), Some((start, end))) = (&old, self.span()) {
+                let lines: Vec<_> = old.lines.get(start..=end).map(|lines| lines.iter().map(|line| line.trace()).collect()).unwrap_or_default();
+                match diff.find(&lines, start) {
+                    Some(moved) => (self.anchor, self.selected) = (Some(moved), Some(moved + (end - start))),
+                    None => (self.anchor, self.selected) = (None, None),
+                }
+            }
+            self.file = Some(diff.patch.file.clone());
+            self.diff = Some(diff.clone());
+        }
+        self.review.settle(&place, &diff);
+        self.keep_notes();
+        if let Some(given) = &mut self.given
+            && let Some(filler) = &mut given.filler
+        {
+            filler.settle(&diff.patch.file, &diff);
+        }
+        self.dirty = true;
+    }
+
+    /// The keys, the chosen lines and a note written are in file `at` now.
+    fn focus(&mut self, at: usize) {
+        if at != self.at {
+            self.clear_choice();
+        }
+        self.at = at;
+        let section = self.sections.get(at);
+        self.file = section.map(|section| section.file.clone());
+        self.diff = section.and_then(|section| section.diff().cloned());
+    }
+
+    fn clear_choice(&mut self) {
+        (self.selected, self.anchor, self.dragging) = (None, None, false);
+    }
+
+    /// A file came: where it was gone to, the page goes there.
+    fn arrive(&mut self, at: usize) {
+        if at == self.at {
+            self.focus(at);
+        }
+        let Some((path, line)) = self.goal.clone() else { return };
+        if self.sections.get(at).is_some_and(|section| section.file.path == path) {
+            self.goal = None;
+            (self.reveal, self.pinned) = (Some((at, line)), Some(at));
+        }
+    }
+
+    /// What was held back for the person comes now.
+    fn release(&mut self) {
+        if self.held() {
+            return;
+        }
+        let at = self.at;
+        if let Some(newer) = self.sections.get_mut(at).and_then(|section| section.newer.take()) {
+            self.put(at, newer);
         }
     }
 
@@ -535,146 +923,39 @@ impl Changes {
         self.dragging || self.find.open || self.selected.is_some() || self.writing().is_some()
     }
 
-    fn take(&mut self, want: Want, renews: bool, answer: Result<Page, &'static str>) {
-        // Find has gone on to another file meanwhile.
-        if renews
-            && let (Want::File(path, staged), Some(file)) = (&want, &self.file)
-            && (*path != file.path || staged.is_some_and(|staged| staged != file.staged))
-        {
-            return;
-        }
-        match answer {
-            Ok(page) => {
-                let here = self.diff.as_ref().map(|diff| (&diff.patch.file.path, diff.patch.file.staged));
-                let here = here.filter(|_| self.unmoved());
-                let same = match &page.shown {
-                    Some((file, _)) => here == Some((&file.path, file.staged)),
-                    None => here.is_some(),
-                };
-                if same && self.held() && !self.stays(&page) {
-                    self.newer = Some(page);
-                } else {
-                    self.put(want, page);
-                }
-            }
-            // What is in view may be right still.
-            Err(reason) => {
-                let other = !matches!((&want, &self.file), (Want::File(path, _), Some(file)) if *path == file.path);
-                if other || self.diff.is_none() {
-                    self.clear();
-                    self.file = match want {
-                        Want::File(path, _) => Some(File { path, from: None, staged: false, status: 'M' }),
-                        Want::First => None,
-                    };
-                    self.trouble = review::in_words(reason).into();
-                }
-            }
-        }
-    }
-
-    /// Whether the lines the user is at are in another version too, so that
-    /// nothing is taken out of their hands.
-    fn stays(&self, page: &Page) -> bool {
-        let (Some(diff), Some((_, Ok(next)))) = (&self.diff, &page.shown) else { return false };
+    /// Whether the lines the person is at are in another version too.
+    fn stays(&self, next: &Diff) -> bool {
+        let Some(diff) = &self.diff else { return false };
         if diff.patch.digest == next.patch.digest {
             return true;
         }
         let there = |(start, end): (usize, usize)| {
-            let lines: Vec<_> = diff.lines[start..=end].iter().map(|line| line.trace()).collect();
+            let Some(lines) = diff.lines.get(start..=end) else { return false };
+            let lines: Vec<_> = lines.iter().map(|line| line.trace()).collect();
             next.find(&lines, start).is_some()
         };
-        let writing = self.writing().map(|editor| (editor.note.start, editor.note.end)).filter(|_| self.writing().is_some_and(|editor| !editor.note.lost));
+        let writing = self.writing().filter(|editor| !editor.note.lost).map(|editor| (editor.note.start, editor.note.end));
         !self.dragging && !self.find.open && self.span().is_none_or(there) && writing.is_none_or(there)
     }
 
-    /// Whether what is in view is still what the window wants to see.
-    fn unmoved(&self) -> bool {
-        From::of(self.source.as_ref()) == From::of(self.seen.as_ref())
-    }
-
-    fn put(&mut self, want: Want, page: Page) {
-        self.list = Some(page.list);
-        match page.shown {
-            Some((file, Ok(diff))) => {
-                self.file = Some(file);
-                self.trouble.clear();
-                self.turn_to(Arc::new(diff));
+    /// Goes to a file, and a line of it: unfolded, near the top.
+    pub fn go_to(&mut self, view: View, path: &str, line: Option<usize>) {
+        match self.sections.iter().position(|section| section.file.path == path) {
+            Some(at) if self.sections[at].diff().is_some() || !matches!(self.sections[at].load, Load::Waiting) => {
+                self.sections[at].open = true;
+                self.dirty = true;
+                (self.reveal, self.pinned) = (Some((at, line)), Some(at));
+                view.request_frame();
             }
-            Some((file, Err(reason))) => {
-                self.clear();
-                (self.file, self.trouble) = (Some(file), review::in_words(reason).into());
+            Some(at) => {
+                self.sections[at].open = true;
+                self.dirty = true;
+                self.goal = Some((path.to_owned(), line));
+                if let Some(loader) = &self.reading {
+                    let _ = loader.want.send(at);
+                }
             }
-            None => {
-                self.clear();
-                self.trouble = match (want, self.file.take()) {
-                    (Want::File(path, _), _) | (_, Some(File { path, .. })) if self.source.is_none() => {
-                        let name = path.rsplit('/').next().unwrap_or(&path);
-                        format!("{} has no changes any more.", visible(name))
-                    }
-                    _ => "Nothing changed here.".into(),
-                };
-            }
-        }
-    }
-
-    /// Shows a diff: the same lines stay where they are if it is another
-    /// version of what is in view.
-    fn turn_to(&mut self, next: Arc<Diff>) {
-        let unmoved = self.unmoved();
-        self.seen = self.source.clone();
-        if let Some(diff) = &self.diff {
-            if unmoved && diff.patch.digest == next.patch.digest && diff.patch.file == next.patch.file {
-                return;
-            }
-            if unmoved && (&diff.patch.file.path, diff.patch.file.staged) == (&next.patch.file.path, next.patch.file.staged) {
-                let top = self.top_line();
-                let lines = |start: usize, end: usize| diff.lines[start..=end].iter().map(|line| line.trace()).collect::<Vec<_>>();
-                let resume = diff.lines.get(top).and_then(|_| next.find(&lines(top, top), top)).unwrap_or(top);
-                let span = self.span().and_then(|(start, end)| Some((next.find(&lines(start, end), start)?, end - start)));
-                let part = self.scroll.fract();
-                self.clear();
-                (self.resume, self.scroll) = (Some(resume), part);
-                (self.anchor, self.selected) = span.map_or((None, None), |(start, more)| (Some(start), Some(start + more)));
-            } else {
-                self.clear();
-            }
-        }
-        self.file = Some(next.patch.file.clone());
-        self.diff = Some(next.clone());
-        let Some(place) = self.place() else { return };
-        self.review.settle(&place, &next);
-        if let Some(note) = self.wanted.take().and_then(|at| self.review.notes.get(at)).filter(|note| note.place == place) {
-            self.resume = Some(note.start.saturating_sub(ABOVE));
-        }
-    }
-
-    fn clear(&mut self) {
-        (self.diff, self.selected, self.anchor, self.dragging) = (None, None, None, false);
-        self.rows.clear();
-        self.display = rows::Display::default();
-        (self.resume, self.scroll) = (None, 0.);
-    }
-
-    /// The file in view among those that changed, and how many there are.
-    fn position(&self) -> Option<(usize, usize)> {
-        let (list, file) = (self.list.as_ref()?, self.file.as_ref()?);
-        Some((list.files.iter().position(|other| other == file)?, list.files.len()))
-    }
-
-    fn step(&mut self, view: View, back: bool) {
-        let Some(list) = self.list.clone() else { return };
-        let count = list.files.len();
-        let at = match self.reading.as_ref().map(|reading| &reading.want) {
-            Some(Want::File(path, _)) => list.files.iter().position(|file| file.path == *path),
-            _ => self.position().map(|(at, _)| at),
-        };
-        if let Some(at) = at
-            && count > 1
-        {
-            let file = &list.files[if back { at + count - 1 } else { at + 1 } % count];
-            self.find.close();
-            self.side = None;
-            self.read(view, Want::File(file.path.clone(), Some(file.staged)), false);
+            None => self.goal = Some((path.to_owned(), line)),
         }
     }
 
@@ -682,38 +963,63 @@ impl Changes {
         self.notice = Some((what, Instant::now()));
     }
 
-    /// What the menu holds now, with the notes under a heading of their own.
-    pub fn offers(&self) -> Vec<(String, Offer)> {
+    fn told(&mut self, view: View, what: &'static str) {
+        self.say(what);
+        view.waker().wake_after(NOTICE + Duration::from_millis(2));
+    }
+
+    /// Lines broken at spaces; the list of files at the left.
+    fn wrap() -> bool {
+        WRAP.load(Relaxed)
+    }
+
+    fn list_shown(&self) -> bool {
+        !NO_LIST.load(Relaxed)
+    }
+
+    /// What the "…" menu holds now: the page's ways, then the notes under a
+    /// heading of their own.
+    pub fn offers(&self) -> Vec<Offered> {
         let mut offers = Vec::new();
-        let Some(file) = &self.file else { return offers };
-        if self.diff.is_some() {
-            offers.push((if self.selected.is_some() { "Copy Lines" } else { "Copy Patch" }.into(), Offer::Copy));
+        let mut add = |title: &str, offer: Offer, ticked: Option<bool>, key: Option<(&'static str, usize)>, rule: bool| {
+            offers.push(Offered { title: title.into(), offer, ticked, key, rule, heading: None });
+        };
+        let shape = SHAPE.load(Relaxed);
+        let shaped = !self.plain && self.home.call.clone().shaped(review::HIDE_SPACE).shape() != 0 && self.given.is_none();
+        add("Split", Offer::Split, Some(self.split), None, false);
+        add("Word Wrap", Offer::Wrap, Some(Self::wrap()), None, false);
+        if shaped {
+            add("Hide Whitespace", Offer::Spaces, Some(shape & review::HIDE_SPACE != 0), None, false);
+            add("Whole File", Offer::Whole, Some(shape & review::WHOLE != 0), None, false);
         }
-        offers.push(("Copy Path".into(), Offer::CopyPath));
-        if self.source.is_none() && file.status != 'D' {
-            offers.push(("Open File".into(), Offer::Open));
+        add("Next Change", Offer::NextChange, None, Some(("\u{f701}", desktop::window::modifiers::OPTION)), true);
+        add("Previous Change", Offer::PreviousChange, None, Some(("\u{f700}", desktop::window::modifiers::OPTION)), false);
+        add("Find in All Files", Offer::Find, None, Some(("f", desktop::window::modifiers::COMMAND)), false);
+        add(if self.list_shown() { "Hide File List" } else { "Show File List" }, Offer::FileList, None, None, true);
+        add("Copy Patch", Offer::Copy, None, None, false);
+        if self.front_file().is_some() {
+            add("Copy Path", Offer::CopyPath, None, None, false);
         }
-        if self.diff.is_some() {
-            offers.push(("Next Change".into(), Offer::NextChange));
-            offers.push(("Previous Change".into(), Offer::PreviousChange));
-        }
-        if !self.plain && self.home.call.shaped(review::HIDE_SPACE).shape() != 0 {
-            let shape = SHAPE.load(std::sync::atomic::Ordering::Relaxed);
-            offers.push((if shape & review::HIDE_SPACE != 0 { "Show Whitespace" } else { "Hide Whitespace" }.into(), Offer::Spaces));
-            offers.push((if shape & review::WHOLE != 0 { "Show Changes Only" } else { "Show Whole File" }.into(), Offer::Whole));
-        }
+        // The notes, until "Notes (3)" in the head lists them.
         let notes = &self.review.notes;
-        offers.extend(notes.iter().enumerate().map(|(at, note)| {
+        for (at, note) in notes.iter().enumerate() {
             let body: String = note.body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(48).collect();
-            (format!("{}   {body}", note.title.rsplit('/').next().unwrap_or(&note.title)), Offer::Note(at))
-        }));
+            offers.push(Offered {
+                title: format!("{}   {body}", note.title.rsplit('/').next().unwrap_or(&note.title)),
+                offer: Offer::Note(at),
+                ticked: None,
+                key: None,
+                rule: at == 0,
+                heading: (at == 0).then_some("Notes"),
+            });
+        }
         if !notes.is_empty() {
-            offers.push((if notes.len() == 1 { "Delete Note" } else { "Delete All Notes" }.into(), Offer::DeleteNotes));
+            offers.push(Offered { title: (if notes.len() == 1 { "Delete Note" } else { "Delete All Notes" }).into(), offer: Offer::DeleteNotes, ticked: None, key: None, rule: false, heading: None });
         }
         match self.review.removed.len() {
             0 => {}
-            1 => offers.push(("Bring Back the Note".into(), Offer::BringBack)),
-            count => offers.push((format!("Bring Back {count} Notes"), Offer::BringBack)),
+            1 => offers.push(Offered { title: "Bring Back the Note".into(), offer: Offer::BringBack, ticked: None, key: None, rule: notes.is_empty(), heading: None }),
+            count => offers.push(Offered { title: format!("Bring Back {count} Notes"), offer: Offer::BringBack, ticked: None, key: None, rule: notes.is_empty(), heading: None }),
         }
         offers
     }
@@ -722,59 +1028,53 @@ impl Changes {
         match offer {
             Offer::Copy => return self.activate(view, Action::Copy),
             Offer::CopyPath => {
-                let path = self.file.as_ref().map(|file| format!("{}/{}", self.home.folder.trim_end_matches('/'), file.path));
+                let path = self.front_file().map(|file| format!("{}/{}", self.home.folder.trim_end_matches('/'), file.path));
                 if path.is_some_and(|path| view.set_pasteboard_text(&path).is_ok()) {
                     self.told(view, "Copied");
                 }
             }
-            Offer::Open => {
-                if let Some(file) = &self.file {
-                    return Outcome::File(file.path.clone(), self.line_in_file());
-                }
-            }
             Offer::Note(at) => {
-                // It may be about another file than the one in view.
                 let Some(note) = self.review.notes.get(at) else { return Outcome::Stay };
                 let place = note.place.clone();
-                self.wanted = Some(at);
-                if self.place().as_ref() == Some(&place) {
-                    (self.wanted, self.resume) = (None, Some(note.start.saturating_sub(ABOVE)));
-                    self.display = rows::Display::default();
-                } else if place.from == From::of(self.source.as_ref()) {
-                    self.read(view, Want::File(place.path, Some(place.staged)), false);
+                let line = note.start;
+                if place.from == From::of(self.seen.as_ref()) {
+                    self.go_to(view, &place.path, Some(line));
                 } else if place.from == From::Working {
-                    self.show(view, Some(Shown::File(place.path)), "");
+                    self.show(view, Some(Shown::File(place.path.clone())), "");
+                    self.goal = Some((place.path, Some(line)));
                 }
             }
             Offer::DeleteNotes => self.review.clear(),
             Offer::BringBack => self.review.bring_back(),
-            Offer::NextChange | Offer::PreviousChange => {
-                let page = self.room.map_or(20., |(area, scale)| self.geometry(area, scale).page());
-                self.jump(view, offer == Offer::PreviousChange, page);
-            }
+            Offer::NextChange | Offer::PreviousChange => return self.activate(view, if offer == Offer::NextChange { Action::NextChange } else { Action::PreviousChange }),
             Offer::Spaces | Offer::Whole => {
                 let bit = if offer == Offer::Spaces { review::HIDE_SPACE } else { review::WHOLE };
-                let now = SHAPE.fetch_xor(bit, std::sync::atomic::Ordering::Relaxed) ^ bit;
-                if !DRIVEN.load(std::sync::atomic::Ordering::Relaxed) {
-                    desktop::window::remember(if bit == review::HIDE_SPACE { HIDE_SPACE_KEY } else { WHOLE_KEY }, now & bit != 0);
-                }
+                let now = SHAPE.fetch_xor(bit, Relaxed) ^ bit;
+                remember(if bit == review::HIDE_SPACE { HIDE_SPACE_KEY } else { WHOLE_KEY }, now & bit != 0);
                 self.renew(view);
             }
+            Offer::Split => self.split = !self.split,
+            Offer::Wrap => {
+                let now = !WRAP.fetch_xor(true, Relaxed);
+                remember(WRAP_KEY, now);
+                self.left = 0.;
+            }
+            Offer::Find => return self.activate(view, Action::Find),
+            Offer::FileList => {
+                let hidden = !NO_LIST.fetch_xor(true, Relaxed);
+                remember(NO_LIST_KEY, hidden);
+            }
         }
+        self.dirty = true;
         view.request_frame();
         Outcome::Stay
     }
 
-    /// The line of the file the user is at, as it is on disk.
-    fn line_in_file(&self) -> usize {
-        let Some(diff) = &self.diff else { return 1 };
-        let at = self.selected.unwrap_or_else(|| self.top_line());
-        diff.lines.iter().skip(at).find_map(|line| line.new).unwrap_or(1).max(1) as usize
-    }
-
-    fn told(&mut self, view: View, what: &'static str) {
-        self.say(what);
-        view.waker().wake_after(NOTICE + Duration::from_millis(2));
+    /// The line of the file the person is at, as it is on disk.
+    fn line_in_file(&self, at: usize) -> usize {
+        let Some(diff) = self.sections.get(at).and_then(Section::diff) else { return 1 };
+        let from = if at == self.at { self.selected } else { None }.unwrap_or_else(|| self.top_line_of(at));
+        diff.lines.iter().skip(from).find_map(|line| line.new).unwrap_or(1).max(1) as usize
     }
 
     fn activate(&mut self, view: View, action: Action) -> Outcome {
@@ -784,17 +1084,108 @@ impl Changes {
             Find => self.start_find(view),
             EndFind => self.find.close(),
             NextMatch | PrevMatch => self.step_hit(action == PrevMatch),
-            Split | Unified => self.split = action == Split,
-            Previous | Next => self.step(view, action == Previous),
-            Line(i) if self.span() == Some((i, i)) => (self.selected, self.anchor) = (None, None),
-            Line(i) => self.select(i, false),
-            Extend(i) => self.select(i, true),
-            Add(i) => {
-                self.select(i, false);
+            PreviousChange | NextChange => self.jump(view, action == PreviousChange),
+            ExpandAll | CollapseAll => {
+                for section in &mut self.sections {
+                    section.open = action == ExpandAll;
+                }
+                if action == CollapseAll {
+                    self.clear_choice();
+                    self.top = 0.;
+                }
+                self.dirty = true;
+            }
+            Fold(at) => {
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.open = !section.open;
+                    if !section.open && at == self.at {
+                        self.clear_choice();
+                    }
+                    // A folded file's head stays where it was pressed.
+                    if !self.sections[at].open && self.layout.top_of(at) < self.top {
+                        self.top = self.layout.top_of(at);
+                    }
+                    self.dirty = true;
+                }
+            }
+            Whole(at) => {
+                if let Some(section) = self.sections.get_mut(at) {
+                    section.whole = true;
+                    self.dirty = true;
+                }
+            }
+            Open(at) => {
+                if let Some(section) = self.sections.get(at) {
+                    return Outcome::File(section.file.path.clone(), self.line_in_file(at));
+                }
+            }
+            StageFile(at) => {
+                if let Some(section) = self.sections.get(at) {
+                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path: section.file.path.clone(), patch: None });
+                }
+            }
+            StageHunk(spot) => {
+                if let Some(patch) = self.hunk_patch(spot) {
+                    let path = self.sections.get(spot.file as usize).map(|section| section.file.path.clone()).unwrap_or_default();
+                    return Outcome::Stage(Staging { workspace: self.home.workspace.clone(), path, patch: Some(patch) });
+                }
+            }
+            Viewed(at) => {
+                let Some(section) = self.sections.get_mut(at) else { return Outcome::Stay };
+                let path = section.file.path.clone();
+                let viewed = self.given.as_ref().and_then(|given| given.viewed.as_ref()).is_some_and(|viewed| viewed.files.contains(&path) && !viewed.changed_since.contains(&path));
+                section.open = viewed;
+                if let Some(given) = &mut self.given {
+                    let seen = given.viewed.get_or_insert_default();
+                    if viewed {
+                        seen.files.remove(&path);
+                    } else {
+                        seen.files.insert(path.clone());
+                        seen.changed_since.remove(&path);
+                    }
+                }
+                self.dirty = true;
+                return Outcome::Viewed { path, viewed: !viewed };
+            }
+            Row(at) => {
+                if let Some(path) = self.sections.get(at).map(|section| section.file.path.clone()) {
+                    self.go_to(view, &path, None);
+                }
+            }
+            Filter => self.filtering = true,
+            HideList | ShowList => {
+                NO_LIST.store(action == HideList, Relaxed);
+                remember(NO_LIST_KEY, action == HideList);
+                self.dirty = true;
+            }
+            Line(spot) if self.at == spot.file as usize && self.span() == Some((spot.line as usize, spot.line as usize)) => self.clear_choice(),
+            Line(spot) => {
+                self.focus(spot.file as usize);
+                self.select(spot.line as usize, false);
+            }
+            Extend(spot) => {
+                if spot.file as usize != self.at {
+                    self.focus(spot.file as usize);
+                }
+                self.select(spot.line as usize, true);
+            }
+            Add(spot) => {
+                self.focus(spot.file as usize);
+                self.select(spot.line as usize, false);
+                if self.given.as_ref().is_some_and(|given| given.comments) {
+                    return self.comment();
+                }
                 self.write(None);
             }
+            Comment if self.given.as_ref().is_some_and(|given| given.comments) => return self.comment(),
             Comment => self.write(None),
-            Note(at) => self.write(Some(at)),
+            Note(at) => {
+                let path = self.review.notes.get(at).map(|note| note.place.path.clone());
+                if let Some(file) = path.and_then(|path| self.sections.iter().position(|section| section.file.path == path)) {
+                    self.focus(file);
+                }
+                self.write(Some(at));
+            }
             Remove(at) => self.review.remove(at),
             Save => self.save_note(),
             Cancel => self.leave_note(),
@@ -810,20 +1201,24 @@ impl Changes {
                     Err(reason) => self.told(view, reason),
                 }
             }
+            Back if self.picker.is_some() => self.picker = None,
             Back if self.find.open => self.find.close(),
-            Back if self.selected.is_some() => (self.selected, self.anchor) = (None, None),
+            Back if self.filtering => self.filtering = false,
+            Back if self.selected.is_some() => self.clear_choice(),
             Back => return Outcome::Close,
             Copy => {
-                let Some(diff) = &self.diff else { return Outcome::Stay };
-                let text = self.span().map_or_else(|| diff.patch.text.clone(), |(first, last)| diff.plain(first, last));
-                let done = view.set_pasteboard_text(&text).is_ok();
-                self.told(view, if done { "Copied" } else { "Could not copy" });
+                let text = match (&self.diff, self.span()) {
+                    (Some(diff), Some((first, last))) => diff.plain(first, last),
+                    _ => self.sections.iter().filter_map(|section| Some(section.diff()?.patch.text.clone())).collect::<String>(),
+                };
+                let done = !text.is_empty() && view.set_pasteboard_text(&text).is_ok();
+                self.told(view, if done { "Copied" } else { "Nothing to copy yet" });
             }
-            More | Body => {}
-            Sources => {}
+            Unfold => return self.take_offer(view, Offer::Whole),
+            More | Body | Sources | Gap(..) => {}
             Discard(all) => {
-                let files: Vec<String> = match (&self.list, all) {
-                    (Some(list), true) if self.source.is_none() => list.files.iter().map(|file| file.path.clone()).collect(),
+                let files: Vec<String> = match all {
+                    true if self.source.is_none() && self.given.is_none() => self.sections.iter().map(|section| section.file.path.clone()).collect(),
                     _ => self.changed_file().into_iter().collect(),
                 };
                 if !files.is_empty() {
@@ -831,58 +1226,169 @@ impl Changes {
                 }
             }
         }
+        self.dirty = true;
         Outcome::Stay
     }
 
-    /// What the chip at the top says the diff is of.
-    fn source_title(&self) -> String {
-        let source = if self.late() { &self.source } else { &self.seen };
-        match (source, &self.side) {
+    /// The chosen lines, for a pull request's review comment.
+    fn comment(&mut self) -> Outcome {
+        let (Some(diff), Some((first, last)), Some(file)) = (&self.diff, self.span(), &self.file) else { return Outcome::Stay };
+        let Ok((_, quote)) = diff.selection(first, last) else { return Outcome::Stay };
+        let line = &diff.lines[last];
+        let old = line.new.is_none();
+        let number = |at: usize| diff.lines.get(at).and_then(|line| if old { line.old } else { line.new.or(line.old) }).unwrap_or(0);
+        let chosen = Chosen { path: file.path.clone(), first: first as u32, last: last as u32, quote, numbers: (number(first), number(last)), old };
+        if let Some(filler) = self.given.as_mut().and_then(|given| given.filler.as_mut())
+            && filler.open(chosen.clone())
+        {
+            self.dirty = true;
+            return Outcome::Stay;
+        }
+        Outcome::Comment(chosen)
+    }
+
+    /// The change whose head is at `spot`, as one file's patch of its own.
+    fn hunk_patch(&self, spot: Spot) -> Option<String> {
+        let diff = self.sections.get(spot.file as usize)?.diff()?;
+        let text = &diff.patch.text;
+        let mut head = String::new();
+        let mut hunks: Vec<String> = Vec::new();
+        for line in text.split_inclusive('\n') {
+            if line.starts_with("@@ ") {
+                hunks.push(line.to_owned());
+            } else if let Some(hunk) = hunks.last_mut() {
+                hunk.push_str(line);
+            } else {
+                head.push_str(line);
+            }
+        }
+        let which = diff.hunks.iter().position(|&at| at == spot.line as usize)?;
+        Some(format!("{head}{}", hunks.get(which)?))
+    }
+
+    /// Whether a hunk of file `at` can go into the index alone: a file of
+    /// what is not committed, Git knows it, and nothing of it is staged.
+    fn stages_hunks(&self, at: usize) -> bool {
+        let Some(section) = self.sections.get(at) else { return false };
+        self.source.is_none() && self.given.is_none() && self.side.is_none() && !matches!(section.file.status, '?' | 'A' | 'U' | 'D')
+            && self.staging.iter().any(|(path, clean)| *path == section.file.path && *clean)
+    }
+
+    /// Whether file `at` can go into the index whole from its head.
+    fn stages_file(&self, at: usize) -> bool {
+        let Some(section) = self.sections.get(at) else { return false };
+        self.source.is_none() && self.given.is_none() && self.side.is_none() && section.file.status != 'U'
+            && self.staging.iter().any(|(path, clean)| *path == section.file.path && (!clean || matches!(section.file.status, '?' | 'A' | 'D')))
+    }
+
+    /// What the tab is called: what its page is of.
+    pub fn title(&self) -> String {
+        if let Some(merge) = &self.merge {
+            return merge.title();
+        }
+        if let Some(given) = &self.given {
+            return given.title.clone();
+        }
+        match (&self.source, &self.side) {
             (Some(source), _) if source.branch => "This Branch".into(),
-            (Some(source), _) => source.name.clone(),
+            (Some(source), _) if source.compare => format!("Compare with {}", source.name),
+            (Some(Source { turn: Some(_), name, .. }), _) => turn_name(name),
+            (Some(source), _) => {
+                let short = self.list.as_ref().and_then(|list| list.branch.split_whitespace().next()).filter(|short| short.len() >= 7 && short.bytes().all(|b| b.is_ascii_hexdigit()));
+                match short {
+                    Some(short) => format!("Commit {}", &short[..7]),
+                    None => format!("Commit · {}", source.name.chars().take(40).collect::<String>()),
+                }
+            }
             (None, Some((_, name))) => name.clone(),
             (None, None) => "Uncommitted".into(),
         }
     }
-}
 
-/// Reads the list, if it is not known, and the diff of the file that is
-/// wanted from it. A list that moved meanwhile is read once more.
-fn load(connection: &Connection, call: Call, known: Option<Arc<List>>, want: &Want) -> Result<Page, &'static str> {
-    let ask = |call| {
-        if connection.stale() || connection.retired() {
-            return Err(LOST);
+    /// What the chip at the top says the diff is of.
+    fn source_title(&self) -> String {
+        if let Some(given) = &self.given {
+            return given.title.clone();
         }
-        review::run(connection.stream(false).map_err(|_| LOST)?, connection.remote(), call)
-    };
-    let mut known = known;
-    for _ in 0..TRIES {
-        let (list, fresh) = match known.take() {
-            Some(list) => (list, false),
-            None => match ask(call)? {
-                Answer::Files(list) => (Arc::new(list), true),
-                _ => return Err(LOST),
-            },
-        };
-        let file = match want {
-            Want::First => list.files.first(),
-            Want::File(path, staged) => {
-                let named = || list.files.iter().filter(|file| file.path == *path);
-                named().find(|file| Some(file.staged) == *staged).or_else(|| named().next())
-            }
-        };
-        let Some(file) = file.cloned() else {
-            if fresh {
-                return Ok(Page { list, shown: None });
-            }
-            continue;
-        };
-        match ask(call.select(&list, &file)) {
-            Ok(Answer::Preview(patch)) => return Ok(Page { list, shown: Some((file, Diff::read(patch))) }),
-            Ok(_) => return Err(LOST),
-            Err(review::STALE) => {}
-            Err(reason) => return Ok(Page { list, shown: Some((file, Err(reason))) }),
+        match (&self.source, &self.side) {
+            (Some(source), _) if source.branch => "This Branch".into(),
+            (Some(Source { turn: Some(_), name, .. }), _) => turn_name(name),
+            (Some(_), _) => self.title(),
+            (None, Some((_, name))) => name.clone(),
+            (None, None) => "Uncommitted".into(),
         }
     }
-    Err(review::STALE)
+
+    /// What the bar says beside the chip: how many files, against what,
+    /// how many lines.
+    fn summary(&self) -> String {
+        let count = self.sections.len();
+        let files = if count == 1 { "1 file".to_owned() } else { format!("{count} files") };
+        match &self.source {
+            _ if self.given.is_some() => files,
+            Some(source) if source.branch => match source.name.split(" since ").nth(1) {
+                Some(base) => format!("{files} against {base}"),
+                None => files,
+            },
+            Some(Source { turn: Some(_), .. }) => format!("{files} changed in this turn"),
+            Some(source) if source.compare => format!("{files} against {}", source.name),
+            Some(_) => format!("{files} in this commit"),
+            None => format!("{files} not committed"),
+        }
+    }
+
+    /// The lines added and removed in all files, once every file is read.
+    fn totals(&self) -> Option<(usize, usize)> {
+        self.sections.iter().try_fold((0, 0), |(plus, minus), section| match &section.load {
+            Load::Here(diff) => Some((plus + diff.plus, minus + diff.minus)),
+            Load::Waiting => None,
+            _ => Some((plus, minus)),
+        })
+    }
+
+    /// Opens a paused merge, rebase or cherry-pick in its conflict view.
+    pub fn open_merge(&mut self, view: View, merge: conflicts::Merge, path: Option<String>) {
+        self.find.close();
+        self.picker = None;
+        let mut merge = merge;
+        merge.start(view, &self.connection, &self.home, path);
+        self.merge = Some(merge);
+        view.request_frame();
+    }
+
+    /// The conflict view's facts as the panel tells them now.
+    pub fn merge_told(&mut self, view: View, told: conflicts::Told) {
+        if let Some(merge) = &mut self.merge {
+            merge.told(view, told, &self.connection, &self.home);
+        }
+    }
+
+    pub fn merging(&self) -> bool {
+        self.merge.is_some()
+    }
+
+    /// A step the conflict view wants the window to take now, as a file
+    /// whose last block was resolved being marked so.
+    pub fn merge_step(&mut self) -> Option<conflicts::Step> {
+        self.merge.as_mut()?.pending()
+    }
+
+    /// Each file in conflict's blocks left, and how many it had, as the
+    /// conflict view counted them; for the panel's rows.
+    pub fn conflicts_left(&self) -> Vec<(String, usize, usize)> {
+        self.merge.as_ref().map(conflicts::Merge::counts).unwrap_or_default()
+    }
+}
+
+/// "Turn 3": what a turn is called in a tab, of "Turn 3 · Skip idle frames"
+/// or "Turn 3 of this chat".
+fn turn_name(name: &str) -> String {
+    name.split(" of ").next().unwrap_or(name).split(" · ").next().unwrap_or(name).to_owned()
+}
+
+/// The diff of the page's files as Git would print them all, cut into one
+/// patch for each file (for a pull request's `gh pr diff`).
+#[allow(dead_code, reason = "the pulls part's Files tab cuts gh pr diff so")]
+pub fn split(text: &str) -> Vec<crate::review::Patch> {
+    review::split(text)
 }

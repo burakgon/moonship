@@ -1,0 +1,184 @@
+//! A commit's menu, the stash and a repository's beginning in a real
+//! repository: nothing that is not saved is written over, a branch a pick
+//! does not apply to is left as it was, and no hook runs before the Allow.
+use super::super::tests::Repo;
+use super::steps;
+use super::tests::isolated;
+use super::*;
+
+fn quiet(repo: &Repo) {
+    fs::write(repo.0.join(".git/info/exclude"), ".gitconfig\n.local/\n.tmp/\n").unwrap();
+}
+
+fn head(repo: &Repo) -> String {
+    repo.git(&["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+fn two_commits(repo: &Repo) -> String {
+    quiet(repo);
+    repo.save("a.txt", "one\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "first"]);
+    repo.save("a.txt", "one\ntwo\n");
+    repo.git(&["commit", "-qam", "second"]);
+    head(repo)
+}
+
+#[test]
+fn a_revert_takes_a_commit_back_and_waits_while_files_are_changed() {
+    isolated(|repo, root| {
+        let second = two_commits(repo);
+        repo.save("a.txt", "one\ntwo\nmine\n");
+        assert_eq!(steps::revert(root, &second), Err("Commit or stash your changes first."));
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "one\ntwo\nmine\n");
+        repo.git(&["checkout", "--", "a.txt"]);
+        assert_eq!(steps::revert(root, &second).unwrap(), "Reverted “second”.");
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "one\n");
+        assert!(repo.git(&["log", "-1", "--format=%s"]).starts_with("Revert \"second\""));
+        // A commit that is not on the branch is refused.
+        assert!(steps::revert(root, &"0".repeat(40)).is_err());
+    });
+}
+
+#[test]
+fn a_cherry_pick_onto_another_branch_moves_only_that_branch_and_one_that_does_not_apply_leaves_it_as_it_was() {
+    isolated(|repo, root| {
+        let second = two_commits(repo);
+        repo.git(&["branch", "other", "HEAD~1"]);
+        repo.git(&["branch", "clash", "HEAD~1"]);
+        let here = head(repo);
+        // Onto a branch no folder has open: picked in Moonship's own.
+        assert_eq!(steps::cherry_pick(root, &second, "other").unwrap(), "Picked “second” onto other.");
+        assert_eq!(repo.git(&["show", "other:a.txt"]), "one\ntwo\n");
+        assert_eq!(head(repo), here);
+        assert!(repo.git(&["worktree", "list"]).lines().count() == 1);
+        // A clash: the branch stays where it was.
+        repo.git(&["checkout", "-q", "clash"]);
+        repo.save("a.txt", "one\nTHREE\n");
+        repo.git(&["commit", "-qam", "clash"]);
+        let clash = head(repo);
+        repo.git(&["checkout", "-q", "-"]);
+        assert!(steps::cherry_pick(root, &second, "clash").is_err());
+        assert_eq!(repo.git(&["rev-parse", "clash"]).trim(), clash);
+        assert!(repo.git(&["worktree", "list"]).lines().count() == 1);
+    });
+}
+
+#[test]
+fn a_checkout_of_a_commit_waits_while_files_are_changed() {
+    isolated(|repo, root| {
+        two_commits(repo);
+        let first = repo.git(&["rev-parse", "HEAD~1"]).trim().to_owned();
+        repo.save("a.txt", "kept\n");
+        assert!(steps::checkout(root, &first).is_err());
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "kept\n");
+        repo.git(&["checkout", "--", "a.txt"]);
+        steps::checkout(root, &first).unwrap();
+        assert_eq!(head(repo), first);
+    });
+}
+
+#[test]
+fn a_stash_with_new_files_comes_back_and_stays_in_the_list_until_it_is_dropped() {
+    isolated(|repo, root| {
+        two_commits(repo);
+        repo.save("a.txt", "changed\n");
+        repo.save("new file.txt", "new\n");
+        steps::stash(root, "Half done").unwrap();
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "one\ntwo\n");
+        assert!(!repo.0.join("new file.txt").exists());
+        let list = steps::stashes(root).unwrap();
+        assert_eq!(list.len(), 1);
+        assert!(list[0].message.ends_with("Half done"));
+        steps::stash_apply(root, &list[0].hash).unwrap();
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "changed\n");
+        assert_eq!(fs::read_to_string(repo.0.join("new file.txt")).unwrap(), "new\n");
+        assert_eq!(steps::stashes(root).unwrap().len(), 1);
+        // Applied again over the same files: Git refuses, nothing is lost.
+        repo.save("a.txt", "changed again\n");
+        assert!(steps::stash_apply(root, &list[0].hash).is_err());
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "changed again\n");
+        steps::stash_drop(root, &list[0].hash).unwrap();
+        assert!(steps::stashes(root).unwrap().is_empty());
+        assert!(steps::stash_drop(root, &list[0].hash).is_err());
+    });
+}
+
+#[test]
+fn a_folder_becomes_a_repository_with_a_first_commit_and_its_env_files_left_out() {
+    isolated(|repo, _| {
+        let folder = repo.0.join(".tmp").join("plain");
+        fs::create_dir_all(folder.join("src")).unwrap();
+        fs::write(folder.join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(folder.join(".env"), "TOKEN=secret\n").unwrap();
+        let root = folder.to_str().unwrap();
+        // Inside the test's own repository: refused, nothing made.
+        assert_eq!(steps::init(root), Err("This folder is already in a Git repository."));
+        // The same files where no repository is around them.
+        // Where no repository is around it: the run's own folder for
+        // temporary files, which holds this case's disposable home.
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+        let run = home.parent().unwrap();
+        assert!(run.ancestors().all(|at| !at.join(".git").exists()), "This case makes a folder in its TMPDIR, {}, which must be outside every repository.", run.display());
+        let outside = run.join(format!("ms-init-{}", std::process::id()));
+        fs::write(home.join(".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.invalid\n").unwrap();
+        fs::create_dir_all(outside.join("src")).unwrap();
+        fs::write(outside.join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(outside.join(".env"), "TOKEN=secret\n").unwrap();
+        let root = outside.to_str().unwrap();
+        let said = steps::init(root);
+        let git = |args: &[&str]| String::from_utf8(std::process::Command::new("/usr/bin/git").current_dir(&outside).args(args).output().unwrap().stdout).unwrap();
+        let files = git(&["ls-files"]);
+        let branch = git(&["branch", "--show-current"]);
+        let _ = fs::remove_dir_all(&outside);
+        assert!(said.as_deref().is_ok_and(|said| said.contains(".env files were left out")), "{said:?}");
+        assert_eq!(files, "src/main.rs\n");
+        assert_eq!(branch, "main\n");
+        // The home folder is never made one.
+        let home = std::env::var("HOME").unwrap();
+        assert!(steps::init(&home).is_err());
+    });
+}
+
+#[test]
+fn a_commit_on_a_new_branch_leaves_the_default_branch_where_it_was() {
+    isolated(|repo, root| {
+        two_commits(repo);
+        repo.git(&["branch", "-M", "main"]);
+        let main = head(repo);
+        assert_eq!(steps::default_branch(root).as_deref(), Some("main"));
+        repo.save("a.txt", "one\ntwo\nthree\n");
+        repo.git(&["add", "a.txt"]);
+        let p = commit_preview(root).unwrap();
+        steps::branch_here(root, "ms/three").unwrap();
+        let p2 = commit_preview(root).unwrap();
+        assert_ne!(p, p2);
+        commit(p2, "Three").unwrap();
+        assert_eq!(repo.git(&["rev-parse", "main"]).trim(), main);
+        assert_eq!(repo.git(&["branch", "--show-current"]).trim(), "ms/three");
+        assert!(steps::branch_here(root, "ms/three").is_err());
+        assert!(steps::branch_here(root, "bad..name").is_err());
+    });
+}
+
+#[test]
+fn a_revert_and_a_checkout_run_no_hook_of_the_repository_before_it_is_allowed() {
+    isolated(|repo, root| {
+        let second = two_commits(repo);
+        let mark = repo.0.join(".git").join("hooked");
+        let hooks = repo.0.join(".git").join("own-hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        for name in ["pre-commit", "post-checkout"] {
+            let hook = hooks.join(name);
+            fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        repo.git(&["config", "core.hooksPath", hooks.to_str().unwrap()]);
+        assert_eq!(steps::revert(root, &second), Err(UNALLOWED));
+        assert_eq!(steps::checkout(root, &second), Err(UNALLOWED));
+        assert!(steps::cherry_pick(root, &second, "nothing").is_err());
+        assert!(!mark.exists());
+        assert_eq!(fs::read_to_string(repo.0.join("a.txt")).unwrap(), "one\ntwo\n");
+    });
+}

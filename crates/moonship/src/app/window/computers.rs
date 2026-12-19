@@ -917,6 +917,11 @@ impl Viewer {
     pub(super) fn list_action(&mut self, view: View, action: Action) {
         // What tidies the list is its own.
         let Some(action) = self.tidy_action(view, action) else { return };
+        // Any other row, or what opens another surface, leaves the page in
+        // the middle; folding a heading or a look at a plan does not (0.31).
+        if !matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::Usage(_) | Action::Awake) {
+            self.close_middle(view);
+        }
         self.fleet.after = None;
         let stays = matches!(action, Action::Computer(_) | Action::Fold { .. });
         // Over a narrow window, the list goes once something is chosen.
@@ -942,6 +947,7 @@ impl Viewer {
             // A chip opens the usage popover over it, or points it there.
             Action::Usage(at) => self.open_usage(view, at),
             Action::ProjectSettings(workspace) => self.open_project_of(view, &workspace),
+            Action::Task(index) => self.open_task_row(view, index),
             Action::AddProject => self.handle(view, Event::Command(Command::AddProject as isize)),
             // The bar's usage opens the Agents page at the plan pressed.
             Action::Account(id) => self.open_agents(view, id.map_or(crate::app::agents::Show::First, crate::app::agents::Show::Account)),
@@ -984,7 +990,7 @@ impl Viewer {
     }
 
     /// Shows a Terminal of a computer that is connected.
-    fn show_on(&mut self, view: View, computer: &str, id: u32) -> bool {
+    pub(super) fn show_on(&mut self, view: View, computer: &str, id: u32) -> bool {
         if computer == self.connection.name() && !self.connection.stale() {
             let there = self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id));
             if there {
@@ -1042,5 +1048,35 @@ impl Viewer {
             || self.renaming.is_some()
             || self.changes.is_some()
             || self.computers.is_some()
+    }
+}
+
+impl Viewer {
+    /// A scheduled task's row: its last run's conversation, in its
+    /// Terminal where that is open, else as Resume a Conversation opens it
+    /// (0.31). A task that never ran opens Scheduled tasks at it.
+    fn open_task_row(&mut self, view: View, index: usize) {
+        let Some(task) = self.bar.as_ref().and_then(|bar| bar.tasks.get(index)).cloned() else { return };
+        if let Some(terminal) = task.terminal {
+            let computer = self.connection.name().to_owned();
+            self.show_on(view, &computer, terminal);
+            return;
+        }
+        if task.session.is_empty() {
+            self.open_tasks_page(view, None);
+            return;
+        }
+        let conversation = crate::app::conversations::Conversation {
+            agent: task.agent.clone(),
+            id: task.session.clone(),
+            title: task.name.clone(),
+            folder: task.folder.clone(),
+            used: 0,
+            chat: task.chat,
+            running: false,
+            terminal: None,
+            profile: String::new(),
+        };
+        self.resume_conversation(view, self.connection.clone(), conversation, None);
     }
 }

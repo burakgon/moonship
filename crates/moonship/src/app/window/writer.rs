@@ -49,7 +49,7 @@ impl Viewer {
         }
         let Some((connection, id, files)) = self.shipping.to_write() else { return };
         let Some(writer) = self.writer_of(&connection, &id) else { return };
-        match Writing::start(view, connection.clone(), id.clone(), Kind::Commit, &writer, files) {
+        match Writing::start(view, connection.clone(), id.clone(), Kind::Commit, &writer, files, self.settings.git.told()) {
             Some(writing) => self.commit_writing = Some(writing),
             None => self.shipping.written(&connection, &id, Err("This computer has no room for another task right now.".into())),
         }

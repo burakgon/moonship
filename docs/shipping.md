@@ -213,6 +213,62 @@ entry it made, only that one and only on the branch it was made on;
 otherwise the files stay in the stash and the answer says so. A workspace
 with a folder of its own keeps its branch. No step goes into a submodule.
 
+## Stage, the commits' menu and the stash
+
+```sh
+moonship projects stage WORKSPACE -- src/draw.rs "my notes.txt"
+moonship projects unstage WORKSPACE -- src/draw.rs
+moonship projects stage-all WORKSPACE
+moonship projects unstage-all WORKSPACE
+moonship projects halves WORKSPACE src/draw.rs
+moonship projects stage-hunk WORKSPACE src/draw.rs "@@ -40,6 +40,9 @@" DIGEST
+moonship projects stage-lines WORKSPACE src/draw.rs "@@ -40,6 +40,9 @@" DIGEST 2,3
+moonship projects unstage-hunk WORKSPACE src/draw.rs "@@ -40,6 +40,9 @@" DIGEST
+moonship projects discard-hunk WORKSPACE src/draw.rs "@@ -40,6 +40,9 @@" DIGEST
+moonship projects restore-hunk WORKSPACE UNDO
+moonship projects log WORKSPACE 30 30 main
+moonship projects revert WORKSPACE HASH
+moonship projects cherry-pick WORKSPACE HASH other-branch
+moonship projects checkout WORKSPACE HASH
+moonship projects stash WORKSPACE "Half done"
+moonship projects stashes WORKSPACE
+moonship projects stash-apply WORKSPACE HASH
+moonship projects stash-drop WORKSPACE HASH
+moonship projects init WORKSPACE
+moonship projects publish WORKSPACE notes private
+moonship projects commit WORKSPACE KEY "Retry the upload" --branch ms/retry-upload
+```
+
+Since 0.31 a commit takes what is staged, as `git commit` does, and what
+a person staged with `git add` stays as it was. `stage` and `unstage` name
+files as the list of `ship` names them, and only those: a submodule and a
+repository inside the folder are never staged by them, nor by `stage-all`.
+`halves` gives a file's staged half (the index against the last commit)
+and its other half (the folder against the index). A hunk is named by its
+`@@` line and DIGEST, the first 16 hex digits of the sha256 of the hunk's
+lines from its `@@` line up to the next, as `halves` gave them; where the
+hunk under that line is no longer the one seen, every hunk step refuses
+with "This change moved on. Look at the diff again." and changes nothing.
+`stage-lines` takes the indexes of the chosen added and removed lines of
+the hunk's body, counted from 0. `discard-hunk` keeps what it throws away
+in Git's own store and answers its name in `undo`, for `restore-hunk`.
+Where the repository's own clean or smudge filter was not allowed, the
+steps that write a file's bytes wait for the Allow, as a commit does.
+
+`log` lists the branch's commits after the first SKIP, at most COUNT, its
+own since BASE where that is given; each commit, there and in the answer
+of `ship`, ends with its whole `hash`, its `author` and `pushed`. `revert`,
+`checkout` and `cherry-pick` refuse while files are changed or Git is in
+the middle of something; `cherry-pick` picks in the folder that has the
+branch open, or in a worktree of Moonship's own that it removes after, and
+leaves the branch as it was where the pick does not apply cleanly. The
+stash steps find an entry by its commit, never by its place. `init` makes
+the project's folder a repository on `main` with a first commit of what is
+in it, its ignored files and `.env` files left out, and refuses a home
+folder. `publish` makes the repository on GitHub with `gh`, private or
+public, adds it as `origin` and pushes. `commit … --branch` makes the
+branch where HEAD is first, keeping what is staged.
+
 ## A repository's own programs
 
 ```sh

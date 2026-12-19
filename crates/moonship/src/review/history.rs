@@ -34,6 +34,8 @@ pub(super) struct Version {
     pub(super) parent: Option<String>,
     pub(super) branch: bool,
     time: u64,
+    /// Who wrote it, for a commit.
+    author: String,
 }
 impl Version {
     fn new(
@@ -65,6 +67,7 @@ impl Version {
             parent: parent.map(str::to_string),
             branch,
             time: 0,
+            author: String::new(),
         }
     }
 }
@@ -107,7 +110,7 @@ fn commits(root: &str, most: usize, range: &str) -> Result<Vec<Version>> {
             subject
         };
         let detail = format!("{author}  ·  {date}");
-        result.push(Version { time, ..Version::new(root, id, parent, title, &detail, false) });
+        result.push(Version { time, author: author.to_owned(), ..Version::new(root, id, parent, title, &detail, false) });
     }
     Ok(result)
 }
@@ -182,6 +185,47 @@ pub(crate) struct Commit {
     pub key: [u8; 32],
     pub subject: String,
     pub time: u64,
+    /// Since 0.31: its whole hash and who wrote it.
+    pub hash: String,
+    pub author: String,
+}
+
+impl From<Version> for Commit {
+    fn from(v: Version) -> Commit {
+        Commit { key: v.label.key, subject: v.label.name, time: v.time, hash: v.head, author: v.author }
+    }
+}
+
+/// The commits of what is checked out that no remote branch has, of the
+/// newest 1000; none where the repository has no remote branch at all.
+pub(crate) fn unpushed(root: &str) -> Option<std::collections::HashSet<String>> {
+    let remotes = git(Path::new(root), &["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes"], None, FAILED).ok()?;
+    if remotes.is_empty() {
+        return None;
+    }
+    let data = git(Path::new(root), &["rev-list", "--max-count=1000", "HEAD", "--not", "--remotes"], None, FAILED).ok()?;
+    Some(String::from_utf8_lossy(&data).lines().filter(|id| oid(id)).map(str::to_owned).collect())
+}
+
+/// The branch's commits after the newest `skip`, at most `count`: its own
+/// since `base` where that is known, else all it has; and whether there are
+/// more.
+pub(crate) fn page(root: &str, head: &str, base: &str, skip: usize, count: usize) -> Result<(Vec<Commit>, bool)> {
+    if head.is_empty() {
+        return Ok((Vec::new(), false));
+    }
+    let names = [format!("refs/remotes/origin/{base}"), format!("refs/heads/{base}")];
+    let mut found = if base.is_empty() { Vec::new() } else { references(root, head, &[&names[0], &names[1]])? };
+    found.retain(|v| v.label.name == base || v.label.name.strip_prefix("origin/") == Some(base));
+    let range = match found.into_iter().min_by_key(|v| v.label.name == base).and_then(|whole| whole.parent) {
+        Some(start) => format!("{start}..{head}"),
+        None => head.to_owned(),
+    };
+    let wanted = skip + count + 1;
+    let mut all = commits(root, wanted, &range)?;
+    let more = all.len() > skip + count;
+    all.truncate(skip + count);
+    Ok((all.into_iter().skip(skip).map(Commit::from).collect(), more))
 }
 
 /// None where the base is not in this clone, or before the first commit.
@@ -207,7 +251,7 @@ pub(crate) fn own(root: &str, head: &str, base: &str) -> Result<Option<Own>> {
     };
     Ok(Some(Own {
         key: whole.label.key,
-        commits: commits.into_iter().map(|v| Commit { key: v.label.key, subject: v.label.name, time: v.time }).collect(),
+        commits: commits.into_iter().map(Commit::from).collect(),
         more,
         added: lines("insertion"),
         removed: lines("deletion"),
@@ -222,7 +266,22 @@ pub(crate) fn recent(root: &str, head: &str) -> Result<Vec<Commit>> {
     if head.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(commits(root, OWN, "HEAD")?.into_iter().map(|v| Commit { key: v.label.key, subject: v.label.name, time: v.time }).collect())
+    Ok(commits(root, OWN, "HEAD")?.into_iter().map(Commit::from).collect())
+}
+
+/// What a saved workspace's branch can be compared with (0.31): every
+/// other branch, remote ones too, and its last commits, each as a base:
+/// what changed since the two parted.
+pub(super) fn bases(root: &str) -> Result<Catalog> {
+    let known = commits(root, MAX_COMMITS, "HEAD")?;
+    let head = known.first().ok_or(NO_HISTORY)?.head.clone();
+    let branches = references(root, &head, &["refs/heads", "refs/remotes"])?;
+    Ok(Catalog { branches: branches.into_iter().take(MAX_REFS).map(|v| v.label).collect(), commits: commit_bases(root, &head, &known).into_iter().map(|v| v.label).collect() })
+}
+
+/// Commits as bases to compare the branch with.
+fn commit_bases(root: &str, head: &str, known: &[Version]) -> Vec<Version> {
+    known.iter().skip(1).take(MAX_COMMITS).map(|v| Version::new(root, head, Some(&v.head), &v.label.name, "Commit", true)).collect()
 }
 
 pub(super) fn catalog(root: &str) -> Result<Catalog> {
@@ -324,6 +383,8 @@ impl Comparison {
     pub fn of_workspace(root: &str, key: [u8; 32]) -> Result<Self> {
         let mut known = commits(root, FAR, "HEAD")?;
         let head = known.first().ok_or(NO_HISTORY)?.head.clone();
+        let bases = commit_bases(root, &head, &known[..known.len().min(MAX_COMMITS)]);
+        known.extend(bases);
         known.extend(references(root, &head, &["refs/heads", "refs/remotes"])?);
         Self::find(root, known, key)
     }
@@ -375,6 +436,17 @@ impl Comparison {
         let data = git(Path::new(root), &comparison.args(false), None, FAILED)?;
         comparison.list = changed(root, String::new(), &data)?;
         Ok(comparison)
+    }
+    /// A picture as the change found it, or left it (0.31): nothing where
+    /// that side has no such file.
+    pub fn blob(&self, file: &File, after: bool) -> Result<Vec<u8>> {
+        let (gone, rev, path) = if after {
+            (file.status == 'D', Some(self.head.as_str()), file.path.as_str())
+        } else {
+            (file.status == 'A', self.parent.as_deref(), file.from.as_deref().unwrap_or(&file.path))
+        };
+        let Some(rev) = rev.filter(|_| !gone) else { return Ok(Vec::new()) };
+        super::changed::blob(Path::new(&self.list.root), rev, path)
     }
     pub fn preview(&self, file: &File, shape: u8) -> Result<Patch> {
         let mut args = self.args(true);

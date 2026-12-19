@@ -20,9 +20,12 @@ fn ready(app: &mut App, needle: &str) {
 }
 /// The file of the diff in front, from what else there is to do with it.
 #[track_caller]
+/// The first file of the diff's page, from its head (0.31).
 fn open_from_diff(app: &mut App) {
-    app.click("change more");
-    app.choose("Open File");
+    open_from_diff_at(app, 0);
+}
+fn open_from_diff_at(app: &mut App, at: usize) {
+    app.click(&format!("change open-file {at}"));
 }
 /// ⇧⌘Z, as the editor has no buttons for what Undo and Redo do.
 fn redo(app: &mut App) {
@@ -938,14 +941,13 @@ fn the_open_file_is_revealed_once_and_its_sibling_and_review_fit_the_narrow_stri
     app.show_files("folder Linux");
     app.ask("review-changes");
     for (i, dir) in ["Linux", "Mac"].iter().enumerate() {
-        ready(&mut app, &format!(" {dir}/Guide.md +1\n"));
-        open_from_diff(&mut app);
+        ready(&mut app, &format!(" {dir}/Guide.md new file +1\n"));
+        open_from_diff_at(&mut app, i);
         ready(&mut app, &format!("file-tab {dir}/Guide.md "));
         if i == 0 {
             app.ask("commit remember ");
             app.click("review-tab changes");
-            ready(&mut app, "change next ");
-            app.click("change next");
+            ready(&mut app, "change open-file 1 ");
         }
     }
     // Leave room for the extra browser button in an installed build.
@@ -1033,11 +1035,17 @@ fn split_review_keeps_the_original_line_and_note_after_resizing_back_to_unified(
     let [_,top,_,_]=rect_of(&app.scene(),"change-line 4 ");
     let [_,bottom,_,_]=rect_of(&app.scene(),"change-line 5 ");
     assert!(bottom>top);
-    app.click("change split");
-    ready(&mut app,"change unified ");
-    let [lx,ly,lw,_]=rect_of(&app.scene(),"change-line 4 ");
-    let [rx,ry,_,_]=rect_of(&app.scene(),"change-line 5 ");
-    assert!(lx+lw<=rx && ly==ry,"{}",app.scene());
+    app.click("change more");
+    app.choose("Split");
+    let beside = |s: &str| {
+        let ([lx,ly,lw,_],[rx,ry,_,_])=(rect_of(s,"change-line 4 "),rect_of(s,"change-line 5 "));
+        lx+lw<=rx && ly==ry
+    };
+    for _ in 0..100 {
+        if beside(&app.scene()) { break; }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(beside(&app.scene()),"{}",app.scene());
     app.click("change-line 5");
     assert!(app.ask("copy").contains("let selected"));
     app.click("change comment");
@@ -1047,12 +1055,10 @@ fn split_review_keeps_the_original_line_and_note_after_resizing_back_to_unified(
     maybe_save_frame(&mut app,&host.0,"review-side-by-side");
     app.ask("resize 955 780");
     ready(&mut app,"change-note 0 ");
-    assert!(!app.scene().contains("change unified "));
     assert!(app.ask("copy").contains("let selected"));
     app.ask("resize 1680 968");
-    ready(&mut app,"change unified ");
-    app.click("change unified");
-    ready(&mut app,"change split ");
+    app.click("change more");
+    app.choose("Split");
     maybe_save_frame(&mut app,&host.0,"review-one-column");
     app.click("change-note 0");
     ready(&mut app, "change body ");

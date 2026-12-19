@@ -70,6 +70,27 @@ pub(crate) struct Filter {
     pub label: Option<String>,
     pub milestone: Option<String>,
     pub words: String,
+    /// Assigned to this login (0.31).
+    pub assignee: Option<String>,
+    /// newest, updated, comments or oldest (0.31): updated where none.
+    pub sort: &'static str,
+    /// Where the page before ended (0.31): the host's own mark of it.
+    pub after: Option<String>,
+}
+
+/// What a new issue is given besides its title and words (0.31).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Extras {
+    pub labels: Vec<String>,
+    pub assignees: Vec<String>,
+    pub milestone: Option<String>,
+}
+
+/// Someone an issue of the repository can be assigned to (0.31).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Person {
+    pub login: String,
+    pub name: String,
 }
 
 /// The issues a filter found, and what the filters offer.
@@ -81,6 +102,8 @@ pub(crate) struct Listing {
     pub issues: Vec<Issue>,
     pub labels: Vec<Label>,
     pub milestones: Vec<String>,
+    /// Where the next page begins: none where this was the last (0.31).
+    pub cursor: Option<String>,
 }
 
 /// One issue as read, with who reads it and the labels it could have.
@@ -102,6 +125,12 @@ pub(crate) enum Act {
     /// Of the one signed in.
     Assign(bool),
     Label(String, bool),
+    /// Of anyone the repository's issues can go to, by login (0.31).
+    Assignee(String, bool),
+    /// Its milestone, by title; none where empty (0.31).
+    Milestone(String),
+    /// Its title and words, as a person wrote them anew (0.31).
+    Edit(String, String),
 }
 
 /// A host of issues.
@@ -110,7 +139,10 @@ pub(crate) trait Issues {
     fn view(&self, number: u64) -> Result<Viewed, String>;
     fn act(&self, number: u64, act: &Act) -> Result<(), String>;
     /// Files one: its number and address.
-    fn file(&self, title: &str, body: &str) -> Result<(u64, String), String>;
+    fn file(&self, title: &str, body: &str, extras: &Extras) -> Result<(u64, String), String>;
+    /// Those its issues can be assigned to, the first whose login or name
+    /// holds `words` (0.31).
+    fn people(&self, words: &str) -> Result<Vec<Person>, String>;
 }
 
 /// What a caller may ask: `issues VERB FOLDER …`, the folder any of a
@@ -141,12 +173,28 @@ pub(super) fn serve(args: &[&str]) -> Result<String, String> {
         ["assign", folder, number] => act(folder, number, Act::Assign(true)),
         ["unassign", folder, number] => act(folder, number, Act::Assign(false)),
         ["label", folder, number, name, how @ ("on" | "off")] => act(folder, number, Act::Label((*name).to_owned(), *how == "on")),
-        ["new", folder, title, body] => {
+        // Since 0.31: anyone assigned, the milestone, the title and words.
+        ["assignee", folder, number, login, how @ ("on" | "off")] => act(folder, number, Act::Assignee(person(login)?, *how == "on")),
+        ["milestone", folder, number, title] => act(folder, number, Act::Milestone(if title.is_empty() { String::new() } else { plain(title, 200)? })),
+        ["edit", folder, number, title, body] => {
             let title = title.trim();
             if title.is_empty() || title.chars().count() > TITLE || body.chars().count() > BODY {
                 return Err("An issue needs a title of at most 256 characters, and words of at most 65,536.".into());
             }
-            let (number, url) = host(folder)?.file(title, body)?;
+            act(folder, number, Act::Edit(title.to_owned(), (*body).to_owned()))
+        }
+        ["people", folder, words @ ..] => {
+            let words: String = words.join(" ").chars().filter(|c| !c.is_control() && *c != '"').take(100).collect();
+            let found = host(folder)?.people(words.trim())?;
+            let people = J::Arr(found.iter().map(|p| J::obj().with("login", p.login.as_str()).with("name", p.name.as_str())).collect());
+            Ok(J::obj().with("version", 1u64).with("people", people).text())
+        }
+        ["new", folder, title, body, options @ ..] => {
+            let title = title.trim();
+            if title.is_empty() || title.chars().count() > TITLE || body.chars().count() > BODY {
+                return Err("An issue needs a title of at most 256 characters, and words of at most 65,536.".into());
+            }
+            let (number, url) = host(folder)?.file(title, body, &extras(options)?)?;
             Ok(J::obj().with("version", 1u64).with("number", number).with("url", url).text())
         }
         ["drafts"] => Ok(drafts()),
@@ -306,8 +354,28 @@ fn plain(word: &str, most: usize) -> Result<String, String> {
     (!word.is_empty() && word.chars().count() <= most && !word.chars().any(|c| c.is_control() || c == '"')).then(|| word.to_owned()).ok_or_else(|| format!("{word} cannot be looked for."))
 }
 
+/// A login on GitHub, as it may be written: letters, digits and dashes.
+fn person(login: &str) -> Result<String, String> {
+    (!login.is_empty() && login.len() <= 39 && login.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then(|| login.to_owned()).ok_or_else(|| format!("{login} is no one on GitHub."))
+}
+
+/// What a new issue is given: `--label NAME`, `--assignee LOGIN`, each as
+/// often as wanted, and `--milestone TITLE`.
+fn extras(options: &[&str]) -> Result<Extras, String> {
+    let mut extras = Extras::default();
+    for pair in options.chunks(2) {
+        match pair {
+            ["--label", name] if extras.labels.len() < 20 => extras.labels.push(plain(name, 100)?),
+            ["--assignee", login] if extras.assignees.len() < 10 => extras.assignees.push(person(login)?),
+            ["--milestone", title] => extras.milestone = Some(plain(title, 200)?),
+            _ => return Err(format!("{} is not something a new issue is given.", pair.first().copied().unwrap_or_default())),
+        }
+    }
+    Ok(extras)
+}
+
 fn filter(options: &[&str]) -> Result<Filter, String> {
-    let mut filter = Filter { state: "open", ..Filter::default() };
+    let mut filter = Filter { state: "open", sort: "updated", ..Filter::default() };
     let mut at = 0;
     while let Some(option) = options.get(at) {
         let value = options.get(at + 1).copied();
@@ -318,6 +386,9 @@ fn filter(options: &[&str]) -> Result<Filter, String> {
             ("--label", Some(label)) => filter.label = Some(plain(label, 100)?),
             ("--milestone", Some(m)) => filter.milestone = Some(plain(m, 200)?),
             ("--search", Some(words)) => filter.words = searched(words),
+            ("--assignee", Some(login)) => filter.assignee = Some(person(login)?),
+            ("--sort", Some(s @ ("newest" | "updated" | "comments" | "oldest"))) => filter.sort = ["newest", "updated", "comments", "oldest"].into_iter().find(|w| *w == s).unwrap_or("updated"),
+            ("--after", Some(cursor)) if !cursor.is_empty() && cursor.len() <= 200 && cursor.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'=' | b'+' | b'/' | b'_' | b'-')) => filter.after = Some((*cursor).to_owned()),
             _ => return Err(format!("{option} is not a filter of issues.")),
         }
         at += if matches!(*option, "--mine" | "--assigned") { 1 } else { 2 };
@@ -426,6 +497,8 @@ impl Listing {
             .with("issues", J::Arr(self.issues.iter().map(|i| i.json(false)).collect()))
             .with("labels", labels_json(&self.labels))
             .with("milestones", strings(&self.milestones))
+            // Since 0.31: where the next page begins, empty after the last.
+            .with("cursor", self.cursor.as_deref().unwrap_or_default())
     }
 }
 
@@ -450,8 +523,17 @@ mod tests {
         // A search stays in the project and on its issues.
         assert_eq!(searched("crash repo:other/x -REPO:y is:pr org:z in:title safari\u{7}"), "crash safari");
         let read = filter(&["--state", "closed", "--mine", "--label", "bug"]).unwrap();
-        assert_eq!((read.state, read.mine, read.label.as_deref()), ("closed", true, Some("bug")));
+        assert_eq!((read.state, read.mine, read.label.as_deref(), read.sort), ("closed", true, Some("bug"), "updated"));
         assert!(filter(&["--label", "a\"b"]).is_err() && filter(&["--state"]).is_err() && filter(&["--state", "weird"]).is_err());
+        // What goes into GitHub's search is a name and nothing more.
+        let read = filter(&["--sort", "oldest", "--assignee", "omar-1", "--after", "Y3Vyc29yOjUw"]).unwrap();
+        assert_eq!((read.sort, read.assignee.as_deref(), read.after.as_deref()), ("oldest", Some("omar-1"), Some("Y3Vyc29yOjUw")));
+        for bad in [&["--assignee", "a b"][..], &["--assignee", "x\" is:pr"], &["--after", "a b"], &["--sort", "random"]] {
+            assert!(filter(bad).is_err(), "{bad:?}");
+        }
+        let given = extras(&["--label", "bug", "--assignee", "lin", "--milestone", "December release"]).unwrap();
+        assert_eq!((given.labels, given.assignees, given.milestone.as_deref()), (vec!["bug".to_owned()], vec!["lin".to_owned()], Some("December release")));
+        assert!(extras(&["--label"]).is_err() && extras(&["--assignee", "@me"]).is_err() && extras(&["--state", "open"]).is_err());
     }
 
     #[test]

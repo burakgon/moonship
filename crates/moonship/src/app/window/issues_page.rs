@@ -86,6 +86,15 @@ impl Viewer {
         {
             page.found(&view.waker(), projects, workspaces, front.as_deref());
         }
+        // A press beside the page, on the sidebar or the bar, is theirs.
+        let (mine, room) = (self.for_middle(event), self.middle_room());
+        // Its button names the agent words would go to.
+        if matches!(event, Event::Frame) {
+            let agent = self.agent_here();
+            if let Some(page) = &mut self.issues_page {
+                page.agent = agent;
+            }
+        }
         let Some(page) = &mut self.issues_page else { return false };
         match event {
             Event::Frame => return false,
@@ -123,7 +132,10 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        match page.input(view, event, self.size, self.glyphs.scale) {
+        if !mine {
+            return false;
+        }
+        match page.input(view, event, room, self.glyphs.scale) {
             Outcome::Stay => {}
             Outcome::Close => self.close_issues_page(view),
             Outcome::Menu(which, under) => {
@@ -140,6 +152,18 @@ impl Viewer {
             Outcome::Start { root, words, files } => {
                 self.close_issues_page(view);
                 self.new_workspace_with(view, &root, words, files);
+            }
+            // Words about the issue for the agent of the workspace in front,
+            // in its field: Return stays the person's.
+            Outcome::Ask(words) => {
+                let front = self.bar.as_ref().and_then(|bar| bar.focus());
+                match front {
+                    Some(id) => {
+                        self.close_issues_page(view);
+                        self.ask_agent(view, id, super::handing::Words { text: words, notes: None, files: None });
+                    }
+                    None => self.opening_failed(view, "Open a workspace with an agent first: its agent is asked."),
+                }
             }
             Outcome::Open(url) => self.open(&url),
             Outcome::Visit(terminal) => {
@@ -160,7 +184,7 @@ impl Viewer {
 
     pub(super) fn draw_issues_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.issues_page {
-            if let Some(at) = page.draw(self.size, self.glyphs.scale, &self.theme, over, &view.waker()) {
+            if let Some(at) = page.draw(self.middle_room(), self.glyphs.scale, &self.theme, over, &view.waker()) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if page.turns() {
@@ -170,6 +194,7 @@ impl Viewer {
     }
 
     pub(super) fn describe_issues_page(&self) -> String {
-        self.issues_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+        self.issues_page.as_ref().map(|page| page.describe(self.middle_room(), self.glyphs.scale)).unwrap_or_default()
     }
 }
+

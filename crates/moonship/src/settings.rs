@@ -15,13 +15,15 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 46] = [
+pub const NAMES: [&str; 56] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "pull-tell", "writer", "return-while-working",
     "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
     "quiet-hours", "done-when-merged", "done-after",
     "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
     "ring-limit", "chat-width", "sidebar-rows", "new-work-agent", "new-work-place",
     "voice-hears", "voice-models", "voice-server", "voice-microphone", "voice-tidy",
+    // Settings › Git and Pull Requests (0.31): `app/shipping/choices.rs`.
+    "commit-style", "commit-instructions", "branch-prefix", "on-default-branch", "diff-layout", "diff-wrap", "diff-whitespace", "diff-files", "diff-colours", "pull-request-drafts",
 ];
 
 /// How wide a chat's column may be, by the names the settings give it, in
@@ -149,6 +151,8 @@ pub struct Settings {
     /// Which named rows stand under the list: Pull requests, Issues and
     /// Scheduled tasks, in that order (0.30).
     pub sidebar_rows: [bool; 3],
+    /// Settings › Git and Pull Requests (0.31).
+    pub git: crate::app::shipping::choices::Git,
 }
 
 impl Default for Settings {
@@ -180,6 +184,7 @@ impl Default for Settings {
             rings: crate::notifications::Rings::default(),
             voice: Default::default(),
             sidebar_rows: [true; 3],
+            git: Default::default(),
         }
     }
 }
@@ -383,6 +388,7 @@ impl Settings {
             }
             "sidebar-rows" => self.sidebar_rows = sidebar_rows(value)?,
             _ if crate::notifications::NAMES.contains(&name) => self.rings.set(name, value)?,
+            _ if crate::app::shipping::choices::NAMES.contains(&name) => self.git.set(name, value)?,
             "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.set(name, value)?,
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
@@ -415,6 +421,7 @@ impl Settings {
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
             "sidebar-rows" => self.sidebar_rows = now.sidebar_rows,
+            _ if crate::app::shipping::choices::NAMES.contains(&name) => self.git.keep(name, &now.git),
             "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" | "voice-hears" | "voice-models" | "voice-server" | "voice-microphone" | "voice-tidy" => self.voice.keep(name, &now.voice),
             _ => self.rings.keep(name, &now.rings),
         }
@@ -457,6 +464,7 @@ impl fmt::Display for Settings {
         write!(f, "{}", self.rings)?;
         // Talking, on a Mac and on Linux since 0.30.
         write!(f, "{}", self.voice)?;
+        write!(f, "{}", self.git)?;
         // The rows under the list are told only where some are hidden.
         if self.sidebar_rows != [true; 3] {
             writeln!(f, "sidebar-rows = {}", sidebar_rows_value(self.sidebar_rows))?;

@@ -63,9 +63,6 @@ pub(super) enum Offer {
     Diff(String),
     Changed(String),
     CopyPath(String),
-    /// What a diff is of: a source, with what it is called; none is the
-    /// changes not committed.
-    Source(Option<changes::Shown>, String),
     /// These files are discarded, once the person says so.
     Discard(Vec<String>),
     /// One file of a conflict settled one way.
@@ -141,6 +138,10 @@ pub(super) enum Offer {
     ProjectStart(usize, String, String),
     /// A link in a Terminal, opened as a ⌘-click opens it.
     Link(u32, String),
+    /// Of the panel's Changes (0.31): a choice of its menus, and an
+    /// address on GitHub (`window/shipping.rs`).
+    Ship(crate::app::shipping::Pick),
+    Web(String),
 }
 
 /// What a chat's menu does.
@@ -409,10 +410,20 @@ impl Viewer {
     }
 
     /// Under the panel's button: the other steps that are possible now.
-    pub(super) fn steps_menu(&mut self, view: View, steps: Vec<(Step, String)>, under: Rect) {
+    pub(super) fn steps_menu(&mut self, view: View, steps: Vec<Option<(Step, String, String)>>, under: Rect) {
         let mut menu = Menu::new();
-        for (step, says) in steps {
+        for step in steps {
+            let Some((step, says, beside)) = step else {
+                menu.rule();
+                continue;
+            };
             menu.add(says, Offer::Step(Some(step)));
+            if !beside.is_empty() {
+                menu.key(&beside);
+            }
+            if step == Step::Discard {
+                menu.danger();
+            }
         }
         menu.rule();
         menu.add("Refresh", Offer::Step(None));
@@ -433,21 +444,25 @@ impl Viewer {
     pub(super) fn review_menu(&mut self, view: View, under: Rect) {
         let Some(changes) = &self.changes else { return };
         let mut menu = Menu::new();
-        let mut notes = false;
-        for (title, offer) in changes.offers() {
-            let about = matches!(offer, changes::Offer::Note(_));
-            if about && !notes {
-                menu.items.push(MenuItem::Heading("Notes".into()));
-            } else if !about && (notes || matches!(offer, changes::Offer::BringBack | changes::Offer::NextChange | changes::Offer::Spaces)) {
+        // The page's ways, ticked where they are on, with their keys; the
+        // notes under a heading of their own.
+        for offered in changes.offers() {
+            if offered.rule {
                 menu.rule();
             }
-            notes = about;
-            match offer {
-                changes::Offer::NextChange => menu.command("Next Change", Offer::Review(offer), "\u{f701}", modifiers::OPTION),
-                changes::Offer::PreviousChange => menu.command("Previous Change", Offer::Review(offer), "\u{f700}", modifiers::OPTION),
-                _ => menu.add(title, Offer::Review(offer)),
+            if let Some(heading) = offered.heading {
+                menu.items.push(MenuItem::Heading(heading.into()));
+            }
+            let offer = Offer::Review(offered.offer);
+            match (offered.offer, offered.ticked, offered.key) {
+                (changes::Offer::NextChange, _, Some((key, held))) => menu.command("Next Change", offer, key, held),
+                (changes::Offer::PreviousChange, _, Some((key, held))) => menu.command("Previous Change", offer, key, held),
+                (changes::Offer::Find, _, Some((key, held))) => menu.command("Find in All Files", offer, key, held),
+                (_, Some(on), _) => menu.choose(offered.title, on, offer),
+                _ => menu.add(offered.title, offer),
             }
         }
+        let _ = modifiers::OPTION;
         self.offer_at(view, menu, Some(under));
     }
 
@@ -462,8 +477,11 @@ impl Viewer {
                 self.editor_items(&mut menu, target);
             }
         }
+        // Stage or Unstage, as its row offers (0.31, `window/shipping.rs`).
+        self.staging_items(&mut menu, &path);
         menu.rule();
         menu.add("Copy Path", Offer::CopyPath(path.clone()));
+        self.path_items(&mut menu, &path);
         let settles = self.shipping.resolutions(&path);
         if !settles.is_empty() {
             menu.rule();
@@ -947,6 +965,8 @@ impl Viewer {
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
             Offer::Step(step) => self.take_step(view, step),
+            Offer::Ship(pick) => self.ship_pick(view, pick),
+            Offer::Web(address) => self.open_web(view, &address),
             Offer::Review(offer) => {
                 if let Some(changes) = &mut self.changes {
                     let outcome = changes.take_offer(view, offer);
@@ -956,7 +976,6 @@ impl Viewer {
             Offer::Diff(path) => self.open_change(view, changes::Shown::File(path), ""),
             Offer::Changed(path) => self.open_changed_file(view, path),
             Offer::CopyPath(path) => self.copy_changed_path(view, &path),
-            Offer::Source(shown, name) => self.open_change_source(view, shown, &name),
             Offer::Discard(files) => self.discard_changes(view, files),
             Offer::Settle(path, how) => self.settle_conflict(view, path, how),
             Offer::Preview(preview, how) => {

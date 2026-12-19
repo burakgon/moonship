@@ -48,13 +48,15 @@ const REPLY_LIMIT: usize = 8 << 20;
 /// The verbs of 0.29 that go to the worker of a workspace's changes, as
 /// ship, commit, push and pr do.
 fn shipping_verb(verb: &str) -> bool {
-    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve" | "programs" | "allow-programs" | "forget-programs")
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve" | "programs" | "allow-programs" | "forget-programs"
+        | "stage" | "unstage" | "stage-all" | "unstage-all" | "halves" | "stage-hunk" | "unstage-hunk" | "stage-lines" | "unstage-lines" | "discard-hunk" | "restore-hunk"
+        | "log" | "revert" | "cherry-pick" | "checkout" | "stash" | "stashes" | "stash-apply" | "stash-drop" | "init" | "publish")
 }
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
 /// Since 0.29: what a repository's own Git programs may run is allowed, and
 /// stopped, in the Moonship window alone.
-pub(crate) const WINDOW_ONLY: &str = "Only the Moonship window allows a repository’s own Git hooks, or asks again before running them: Allow for This Repository, or Ask Again, in the Changes panel of its project.";
+pub(crate) const WINDOW_ONLY: &str = "Only the Moonship window allows a repository’s own Git hooks, or asks again before running them: Allow, in the Changes panel of its project.";
 /// The last word of an Allow, or of its Stop, that another computer's
 /// window sends through its Bridge once its own Core knew it as the App.
 const FROM_THE_WINDOW: &str = "from-the-window";
@@ -424,7 +426,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if let ["issues", rest @ ..] = args {
         let program = rest.contains(&"--by-program");
         let rest: Vec<&str> = rest.iter().copied().filter(|a| *a != "--by-program").collect();
-        let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label")));
+        let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "assignee" | "milestone" | "edit")));
         // An issue a program reads comes with who wrote each of its words.
         let viewed = rest.first() == Some(&"view");
         // A draft is the person's to send or throw away.

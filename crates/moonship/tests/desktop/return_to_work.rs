@@ -351,6 +351,8 @@ fn scrolling_to_either_end_and_finding_work_on_what_is_in_front() {
     send_key(&mut app, 0x35, 0);
     app.ask("review-changes");
     until(|| app.scene().contains("change-line 2 "));
+    // A long new file shows its first lines; the rest come with a press.
+    app.click("change more-lines 0");
     app.ask("command 18");
     until(|| app.scene().contains("change-line 300 ") && !app.scene().contains("change-line 2 "));
     app.ask("command 15");
@@ -446,7 +448,7 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
     for width in [1280, 820] {
         app.ask(&format!("resize {width} 700"));
         app.ask("review-changes");
-        see(&mut app, " 1 of 2\n");
+        see(&mut app, " 2 files not committed ");
         // (Computers is a section of Settings since 0.30, over the panel:
         // no card leaves the panel seen to compare the tab chosen under it.)
         if width == 1280 {
@@ -470,11 +472,11 @@ fn a_review_returns_to_the_file_and_a_tool_returns_to_the_review() {
     }
     // Left for another tab, it reads its files again when it is back.
     app.ask("review-changes");
-    see(&mut app, " 1 of 2\n");
+    see(&mut app, " 2 files not committed ");
     app.click("file-tab notes.txt");
     std::fs::write(host.0.join("Orbit/third.txt"), "New\n").unwrap();
     app.click("review-tab changes");
-    see(&mut app, " 1 of 3\n");
+    see(&mut app, " 3 files not committed ");
     app.ask("command 7");
     continue_editing(&host, &mut app);
 }
