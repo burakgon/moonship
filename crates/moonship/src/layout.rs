@@ -306,6 +306,10 @@ pub struct Layout {
     /// What the conversation is called that the Antigravity in each Terminal
     /// shows, as it sets no title; found again by each Core.
     called: BTreeMap<u32, String>,
+    /// What each chat called its conversation in its own title, kept for
+    /// while its agent's own program has the Terminal and tells none
+    /// (0.30); found again by each Core.
+    chat_called: BTreeMap<u32, String>,
     /// The name the user gave each Terminal, which the Sidebar shows in
     /// place of its title: it names the Terminal, not what runs in it, so
     /// it comes back after a reboot, as Rex brings back its panes' labels.
@@ -548,6 +552,7 @@ impl Layout {
         self.away.remove(&id);
         self.untold.remove(&id);
         self.called.remove(&id);
+        self.chat_called.remove(&id);
         self.names.remove(&id);
         self.questions.clear(id);
     }
@@ -830,6 +835,21 @@ impl Layout {
             self.called.insert(id, title.to_owned());
         }
         news
+    }
+
+    /// Keeps what the chat in Terminal `id` calls its conversation, where
+    /// its title names one; whether that is news.
+    pub fn chat_call(&mut self, id: u32, title: &str) -> bool {
+        let news = !title.is_empty() && self.chat_called(id) != title;
+        if news {
+            self.chat_called.insert(id, title.to_owned());
+        }
+        news
+    }
+
+    /// What the chat in Terminal `id` last called its conversation.
+    pub fn chat_called(&self, id: u32) -> &str {
+        self.chat_called.get(&id).map_or("", String::as_str)
     }
 
     /// What the conversation is called that the Antigravity in Terminal `id`

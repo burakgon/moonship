@@ -652,6 +652,21 @@ impl Core {
     fn find_untold(&mut self, id: u32) {
         self.find_antigravity(id);
         self.find_codex(id);
+        self.keep_chat_title(id);
+    }
+
+    /// Keeps what a chat calls its conversation in its title: its agent's
+    /// own program, in front of it in Terminal form, may set one that names
+    /// only the project, as Pi does, and the row keeps the chat's (0.30).
+    fn keep_chat_title(&mut self, id: u32) {
+        let Some(t) = self.terminals.get(&id) else { return };
+        if self.layout.program(id) != "moonship" {
+            return;
+        }
+        let called = facts(id, t, &self.layout).title;
+        if self.layout.chat_call(id, &called) {
+            self.changed.insert(id);
+        }
     }
 
     /// Finds the agent that was typed to a Terminal's shell. Not all report
@@ -2894,6 +2909,11 @@ fn facts(id: u32, t: &Terminal, layout: &Layout) -> wire::Facts {
         // Antigravity says it nowhere but in its files.
         if title.is_empty() && app == antigravity::APP {
             layout.called(id).clone_into(&mut title);
+        }
+        // A chat's agent in Terminal form, whose title names no
+        // conversation: the one the chat called it.
+        if title.is_empty() && program == "moonship" {
+            layout.chat_called(id).clone_into(&mut title);
         }
     }
     // This flag directs clients to Inbox controls requiring an opener.
