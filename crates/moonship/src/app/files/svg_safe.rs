@@ -11,12 +11,12 @@ pub struct Refusal {
     pub why: &'static str,
 }
 
-const DECLARES: Refusal = Refusal { notice: "Opened as source: it declares a document type or entities.", why: "It declares a document type or entities, which are not drawn here." };
-const STYLE: Refusal = Refusal { notice: "Opened as source: it names a style sheet.", why: "It names a style sheet, which is not fetched here." };
-const INCLUDES: Refusal = Refusal { notice: "Opened as source: it includes other files.", why: "It includes other files, which are not read here." };
-const REPEATS: Refusal = Refusal { notice: "Opened as source: its parts are repeated too often.", why: "Its parts are repeated more than 10,000 times." };
-const LOOPS: Refusal = Refusal { notice: "Opened as source: its parts refer to themselves.", why: "Its parts refer to themselves." };
-const DEEP: Refusal = Refusal { notice: "Opened as source: its parts are nested too deep.", why: "Its parts are nested more than 512 deep." };
+const DECLARES: Refusal = Refusal { notice: "Not drawn: it declares a document type.", why: "It declares a document type or entities, which are not drawn here." };
+const STYLE: Refusal = Refusal { notice: "Not drawn: it names a style sheet.", why: "It names a style sheet, which is not fetched here." };
+const INCLUDES: Refusal = Refusal { notice: "Not drawn: it includes other files.", why: "It includes other files, which are not read here." };
+const REPEATS: Refusal = Refusal { notice: "Not drawn: its parts repeat too often.", why: "Its parts are repeated more than 10,000 times." };
+const LOOPS: Refusal = Refusal { notice: "Not drawn: a part refers to itself.", why: "Its parts refer to themselves." };
+const DEEP: Refusal = Refusal { notice: "Not drawn: its parts nest too deep.", why: "Its parts are nested more than 512 deep." };
 
 /// The most parts drawn through `use`, counted through every nesting.
 const MOST: u64 = 10_000;
