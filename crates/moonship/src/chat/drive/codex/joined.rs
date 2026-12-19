@@ -430,7 +430,7 @@ impl Joined {
         let sandbox = joined.get("sandboxPolicy").or_else(|| joined.get("sandbox")).cloned().unwrap_or_default();
         let left = joined.str("approvalPolicy") == Some(PLANNING.0) && matches!(sandbox.str("type").or_else(|| sandbox.as_str()), Some("readOnly" | "read-only"));
         let kept = self.kept.clone().or_else(|| own::kept_access(&self.session).filter(|kept| policy_of(kept).is_some()));
-        if let Some(kept) = kept.filter(|_| left && self.access.is_empty() && self.own_ref().is_some()) {
+        if let Some(kept) = kept.filter(|_| left && self.access.is_empty()) {
             self.access = kept;
             self.planning = true;
             if !self.active {
