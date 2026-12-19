@@ -307,7 +307,9 @@ pub fn failed(said: &str, provider: Option<&str>) -> String {
 /// that, the sentence the provider wrote, after its name where Pi tells
 /// it. Words with no answer in them stay as Pi said them.
 pub fn sentence(said: &str, provider: Option<&str>) -> String {
-    let Some(at) = said.find('{') else { return said.to_owned() };
+    // An answer begins where a brace opens a name in quotes; a brace in
+    // plain words begins none.
+    let Some(at) = said.match_indices('{').map(|(at, _)| at).find(|at| said[at + 1..].trim_start().starts_with('"')) else { return said.to_owned() };
     let end = said.rfind('}').filter(|end| *end > at);
     let answer = end.and_then(|end| J::parse(&said[at..=end]));
     let words = match &answer {
@@ -319,7 +321,12 @@ pub fn sentence(said: &str, provider: Option<&str>) -> String {
         }),
     };
     let Some(words) = words.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty()) else {
-        // No sentence in it: what came before it, or that it was refused.
+        // No sentence in an answer that ends it: what came before it, or
+        // that it was refused. Words around anything else stay whole.
+        let last = answer.is_some() && end.is_some_and(|end| said.get(end + 1..).is_some_and(|after| after.trim().is_empty()));
+        if !last {
+            return said.to_owned();
+        }
         let before = said[..at].trim().trim_end_matches(':').trim();
         let before = if before.is_empty() || before.bytes().all(|b| b.is_ascii_digit()) { "It refused the request." } else { before };
         return provider.map_or_else(|| before.to_owned(), |provider| format!("{}: {before}", name_of(provider)));
@@ -703,6 +710,12 @@ mod tests {
         assert_eq!(failed(r#"500: {"code":7}"#, None), "It refused the request.");
         assert_eq!(failed(r#"429: {"message":"Cut short, as it came"#, None), "Cut short, as it came");
         assert_eq!(failed("The network is down.", Some("openai")), "The network is down.");
+        // Braces in plain words are words: nothing is cut.
+        for plain in ["Could not read {config}: no such file", "Use {} here", "Expected {a} or {b", r#"Unknown option {"x": 1} in the line"#] {
+            assert_eq!(failed(plain, Some("openai")), plain);
+        }
+        assert_eq!(failed(r#"Template {x} failed: 400 {"message":"bad"}"#, None), "bad");
+        assert_eq!(failed(r#"Provider failed: {"code":7}"#, None), "Provider failed");
     }
 
     #[test]
