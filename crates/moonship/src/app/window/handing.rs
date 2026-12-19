@@ -171,11 +171,15 @@ impl Viewer {
 
     /// Every write of words for an Agent into its Terminal goes through
     /// here, at once or once "Paste several lines?" is answered: what they
-    /// take with them leaves only once they are in. This is the one place
-    /// that is to ask first whether the agent's program still holds the
-    /// Terminal's foreground, so that words never land on the command line
-    /// of the shell it left (the pull request part's `agent_in_front`, put
-    /// in here once both are joined; FOR-NEIGHBOURS.md).
+    /// take with them leaves only once they are in. Nothing here asks which
+    /// program holds the Terminal's foreground: the words go on the
+    /// person's press, with the Terminal in front; they are pasted and never
+    /// sent; several lines without bracketed paste are asked about first;
+    /// and words held for an agent that starts wait for its status and for
+    /// bracketed paste. An agent stopped with Ctrl-Z leaves its shell in
+    /// front, and the words then stand on the shell's line, unsent, for the
+    /// person to see. (`agent_in_front` is the Core's, for words that go by
+    /// themselves, as a chat's follower's; the window cannot ask it.)
     pub(super) fn write_words_for_agent(&mut self, view: View, index: usize, inputs: Vec<Input>, approved: Option<Subscription>, given: Given) {
         if inputs.iter().any(Input::multiline_paste) {
             if self.paste_batch(view, index, inputs, approved, Some(given.clone())) {
