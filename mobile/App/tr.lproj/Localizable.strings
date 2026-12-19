@@ -1530,7 +1530,6 @@
 "Waiting for You" = "Sizi Bekliyor";
 "Done, Nothing to Say" = "Bitti, Söylenecek Bir Şey Yok";
 "Missed" = "Kaçırıldı";
-"Its agent's plan stopped it, which is no failure." = "Ajanının planı durdurdu; bu bir başarısızlık değil.";
 "Caught up" = "Telafi edildi";
 "After the last" = "Öncekinden sonra";
 "Press to open its conversation." = "Konuşmasını açmak için basın.";
@@ -1600,3 +1599,14 @@
 "Discard Draft" = "Taslağı Sil";
 "Cut short after %@" = "%@ sonra yarıda kesildi";
 "Cut short" = "Yarıda kesildi";
+"Its agent reached its %@, which is no failure: %@." = "Ajanı sınırına ulaştı (%1$@); bu bir başarısızlık değil: %2$@.";
+"%@ and %@ at %@" = "%1$@ ve %2$@ günleri %3$@";
+"Mondays" = "Pazartesi";
+"Tuesdays" = "Salı";
+"Wednesdays" = "Çarşamba";
+"Thursdays" = "Perşembe";
+"Fridays" = "Cuma";
+"Saturdays" = "Cumartesi";
+"Sundays" = "Pazar";
+"Once, on %@ at %@" = "Bir kez: %1$@ %2$@";
+"task.pattern.date" = "d MMMM EEEE";

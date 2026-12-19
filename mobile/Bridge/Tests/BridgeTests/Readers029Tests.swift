@@ -409,10 +409,11 @@ private func line(_ json: String) -> [String: ChatValue] {
             {"version":1,"now":1797000000,"zone":10800,"clock":false,"clockWhy":"This computer's Moonship does not run scheduled tasks: it is off.",
              "tasks":[
               {"id":"0123456789abcdef0123456789abcdef","name":"Nightly","words":"Run the tests","profile":"claude","place":{"kind":"new","folder":"/w","branch":""},
-               "when":"daily 02:00","whenWords":"Every day at 02:00","next":1797040800,"nextWords":"Tomorrow 02:00 (in 11 hours)","on":true,
+               "when":"daily 02:00","whenWords":"Every day at 02:00","shape":{"kind":"weekly","days":4130,"at":"02:00","date":"2026-02-31x"},"next":1797040800,"nextWords":"Tomorrow 02:00 (in 11 hours)","on":true,
                "may":"root","overlap":"sometimes","limit":-5,"by":"",
                "last":{"run":"r1","end":"stopped","why":"Its agent reached its 5-hour limit, which is no failure: Plan used up until 15:00.","began":1796990000,"ended":1796990600}},
-              {"id":"fedcba9876543210fedcba9876543210","name":"Ask","place":{"kind":"conversation","agent":"codex","id":"s-1","title":"Review"},"on":false,"by":"Terminal 3"},
+              {"id":"fedcba9876543210fedcba9876543210","name":"Ask","place":{"kind":"conversation","agent":"codex","id":"s-1","title":"Review"},"on":false,"by":"Terminal 3",
+               "shape":{"kind":"once","date":"2027-01-04","at":"9:30"}},
               {"id":"has space","name":"Odd","place":{"kind":"new","folder":"/w"}},
               {"id":"00000000000000000000000000000001","name":"Nowhere","place":{"kind":"teleport"}},
               {"name":"No id","place":{"kind":"new","folder":"/w"}}]}
@@ -425,6 +426,11 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(nightly.place == .workspace(folder: "/w", branch: "") && !nightly.waits)
         let last = try #require(nightly.last)
         #expect(last.byPlan && last.end == "stopped" && last.began == 1_796_990_000 && last.ended == 1_796_990_600)
+        // A schedule's parts: its days to seven, a time and a date only as written.
+        let weekly = try #require(nightly.shape)
+        #expect(weekly.kind == "weekly" && weekly.days == 0x22 && weekly.at == "02:00" && weekly.date == nil)
+        let once = try #require(book.tasks[1].shape)
+        #expect(once.kind == "once" && once.at == "" && once.date == DateComponents(year: 2027, month: 1, day: 4))
         // One a program made waits for a person to switch it on.
         #expect(book.tasks[1].waits && book.tasks[1].place == .conversation(agent: "codex", id: "s-1", title: "Review"))
         // An unreadable file comes first; a clock that runs says nothing.

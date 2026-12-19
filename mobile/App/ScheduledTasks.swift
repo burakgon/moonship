@@ -112,13 +112,51 @@ enum TaskWords {
         }
     }
 
-    /// Why a run ended as it did: a plan's stop in the phone's own words.
+    /// Why a run ended as it did. One its agent's plan stopped names the
+    /// limit and the plan's line, each said on its own, as Android says it:
+    /// "Its agent reached its 5-hour limit, which is no failure: Goes on at 14:00."
     static func why(_ run: TaskRun) -> String {
-        guard run.byPlan else { return ChatWords.sentences(run.why) }
-        let own = String(localized: "Its agent's plan stopped it, which is no failure.")
-        guard let range = run.why.range(of: ", which is no failure: ") else { return own }
-        let rest = run.why[range.upperBound...].trimmingCharacters(in: .whitespaces)
-        return rest.isEmpty ? own : own + " " + ChatWords.sentences(rest)
+        let reached = "Its agent reached its ", failure = ", which is no failure: "
+        guard run.why.hasPrefix(reached), run.why.hasSuffix("."), let split = run.why.range(of: failure),
+            split.lowerBound > run.why.index(run.why.startIndex, offsetBy: reached.count)
+        else { return ChatWords.sentences(run.why) }
+        let limit = String(run.why[run.why.index(run.why.startIndex, offsetBy: reached.count)..<split.lowerBound])
+        let line = String(run.why[split.upperBound...].dropLast())
+        guard !line.isEmpty else { return ChatWords.sentences(run.why) }
+        return String(localized: "Its agent reached its \(ChatWords.local(limit)), which is no failure: \(ChatWords.local(line)).")
+    }
+
+    /// How often a task runs: as its computer says it where the table has its
+    /// words; two days or more of a week, and a once on a day that is no
+    /// weekday near, from its parts, as Android words them.
+    static func when(_ task: ScheduledTask, now: Double, zone: Int) -> String {
+        let said = ChatWords.local(task.whenWords)
+        guard said == task.whenWords, let shape = task.shape, !shape.at.isEmpty else { return said }
+        switch shape.kind {
+        case "weekly":
+            // Monday first, as the window says them.
+            let names = [1, 2, 3, 4, 5, 6, 0].filter { shape.days & (1 << $0) != 0 }.map(dayNames)
+            guard names.count > 1, ![0x7f, 0x3e, 0x41].contains(shape.days), let last = names.last else { return said }
+            return String(localized: "\(names.dropLast().joined(separator: ", ")) and \(last) at \(shape.at)")
+        case "once":
+            guard let date = shape.date, let day = TaskTime.day(date, now: now, zone: zone) else { return said }
+            return String(localized: "Once, on \(day) at \(shape.at)")
+        default:
+            return said
+        }
+    }
+
+    /// A day of the week as a schedule says it: "Mondays".
+    private static func dayNames(_ day: Int) -> String {
+        switch day {
+        case 1: String(localized: "Mondays")
+        case 2: String(localized: "Tuesdays")
+        case 3: String(localized: "Wednesdays")
+        case 4: String(localized: "Thursdays")
+        case 5: String(localized: "Fridays")
+        case 6: String(localized: "Saturdays")
+        default: String(localized: "Sundays")
+        }
     }
 
     static func how(_ how: String) -> String? {
@@ -194,13 +232,14 @@ enum TaskWords {
 
 /// Times as the computer's clock reads them, in the phone's language.
 enum TaskTime {
+    /// The computer's calendar, which counts its days as the Gregorian one.
     static func calendar(_ zone: Int) -> Calendar {
-        var calendar = Calendar.current
+        var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: zone) ?? .current
         return calendar
     }
 
-    /// "Today at 09:00", "Tomorrow at 09:00", "Monday at 09:00", "Mon 3 Jan at 09:00".
+    /// "Today at 09:00", "Tomorrow at 09:00", "Monday at 09:00", "Monday 21 December at 09:00".
     static func moment(_ at: Double, now: Double, zone: Int) -> String {
         let calendar = calendar(zone)
         let then = Date(timeIntervalSince1970: at)
@@ -216,14 +255,35 @@ enum TaskTime {
         case 1: return String(localized: "Tomorrow at \(time)")
         case -1: return String(localized: "Yesterday at \(time)")
         default:
-            var day = Date.FormatStyle().weekday(.wide)
-            if !(2...6).contains(days) {
-                day = Date.FormatStyle().weekday(.abbreviated).day().month(.abbreviated)
-                if !calendar.isDate(then, equalTo: Date(timeIntervalSince1970: now), toGranularity: .year) { day = day.year() }
-            }
-            day.timeZone = calendar.timeZone
-            return String(localized: "\(then.formatted(day)) at \(time)")
+            let parts = calendar.dateComponents([.year, .month, .day], from: then)
+            let day = (2...6).contains(days) ? weekday(then, zone: calendar.timeZone) : self.day(parts, now: now, zone: zone)
+            return String(localized: "\(day ?? then.formatted(.dateTime)) at \(time)")
         }
+    }
+
+    /// A day on the computer's calendar that is no weekday near, as Android
+    /// says it: "Monday 21 December", the year where it is another
+    /// ("21 December 2027"); nil for one near enough to say by its weekday,
+    /// as the computer's own words do.
+    static func day(_ date: DateComponents, now: Double, zone: Int) -> String? {
+        let plain = calendar(0)
+        let today = calendar(zone).dateComponents([.year, .month, .day], from: Date(timeIntervalSince1970: now))
+        guard let then = plain.date(from: DateComponents(year: date.year, month: date.month, day: date.day)),
+            let start = plain.date(from: today), let days = plain.dateComponents([.day], from: start, to: then).day,
+            !(-1...6).contains(days)
+        else { return nil }
+        let words = DateFormatter()
+        words.locale = .current
+        words.timeZone = plain.timeZone
+        words.dateFormat =
+            date.year == today.year ? String(localized: "task.pattern.date", defaultValue: "EEEE d MMMM") : "d MMMM yyyy"
+        return words.string(from: then)
+    }
+
+    private static func weekday(_ then: Date, zone: TimeZone) -> String {
+        var day = Date.FormatStyle().weekday(.wide)
+        day.timeZone = zone
+        return then.formatted(day)
     }
 
     /// "in 2 hours", "3 days ago".
@@ -366,7 +426,7 @@ private struct TaskRow: View {
                 ? String(localized: "Off")
                 : task.next.map { String(localized: "Next \(TaskTime.moment($0, now: book.now, zone: book.zone))") }
                     ?? String(localized: "No more runs")
-        var parts = [next, ChatWords.local(task.whenWords)]
+        var parts = [next, TaskWords.when(task, now: book.now, zone: book.zone)]
         if task.notInGit { parts.append(String(localized: "In the folder itself")) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -473,7 +533,7 @@ struct TaskPage: View {
                 pair("Made By", String(localized: "Made by \(TaskWords.madeBy(task.by)). Switch it on to let it run."), Ink.waitingText)
             }
             pair("Next", next(task), task.on ? .primary : Ink.secondary)
-            pair("When", ChatWords.local(task.whenWords))
+            pair("When", TaskWords.when(task, now: book.now, zone: book.zone))
             if !task.words.isEmpty { pair("Says", task.words.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }
             pair("Where", place(task))
             if task.notInGit {

@@ -38,6 +38,9 @@ public struct ScheduledTask: Equatable, Sendable, Identifiable {
     public let place: Place
     /// "Weekdays at 09:00".
     public let whenWords: String
+    /// How often it runs, in its parts, for what the words cannot say in
+    /// the phone's language; nil from a computer that does not tell them.
+    public let shape: Shape?
     /// "Tomorrow 09:00 (in 14 hours)", "Off", "No more runs".
     public let nextWords: String
     /// "Mon 09:00"; empty where none comes.
@@ -79,6 +82,7 @@ public struct ScheduledTask: Equatable, Sendable, Identifiable {
         self.name = String(name.prefix(100))
         words = text("words", 64 << 10)
         whenWords = text("whenWords")
+        shape = value["shape"].flatMap(Shape.init)
         nextWords = text("nextWords")
         nextShort = text("nextShort", 100)
         on = value["on"]?.bool ?? false
@@ -101,6 +105,31 @@ public struct ScheduledTask: Equatable, Sendable, Identifiable {
 
     /// One a program made, switched off until a person switches it on.
     public var waits: Bool { !by.isEmpty && !on }
+
+    /// How often a task runs, as its computer tells it apart.
+    public struct Shape: Equatable, Sendable {
+        /// once, every, daily, weekdays, weekly, monthly or cron.
+        public let kind: String
+        /// A once's day on its computer's calendar: year, month, day.
+        public let date: DateComponents?
+        /// Its time of day, "09:30"; empty for every and cron.
+        public let at: String
+        /// The days of a week it runs on: bit 0 Sunday to bit 6 Saturday.
+        public let days: Int
+
+        init?(_ value: ChatValue) {
+            guard let kind = value["kind"]?.string, !kind.isEmpty, kind.utf8.count <= 16 else { return nil }
+            self.kind = kind
+            let at = value["at"]?.string ?? ""
+            let clock = at.split(separator: ":").compactMap { Int($0) }
+            self.at = at.count == 5 && clock.count == 2 && (0..<24).contains(clock[0]) && (0..<60).contains(clock[1]) ? at : ""
+            let day = (value["date"]?.string ?? "").split(separator: "-").compactMap { Int($0) }
+            date =
+                day.count == 3 && (1...9999).contains(day[0]) && (1...12).contains(day[1]) && (1...31).contains(day[2])
+                ? DateComponents(year: day[0], month: day[1], day: day[2]) : nil
+            days = (value["days"]?.int ?? 0) & 0x7f
+        }
+    }
 }
 
 /// One run of a task, as its history keeps it.
