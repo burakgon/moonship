@@ -614,6 +614,35 @@ fn a_dropped_file_goes_up_and_along_with_the_message() {
     assert!(read.contains(r#""bytes":300000"#) && read.contains("Why is the left edge cut?"), "{read}");
 }
 
+/// A picture past what an agent is given whole goes by its path also
+/// after its draft was put aside and taken up again, and the conversation
+/// says so (0.29: one picture rule for every agent).
+#[test]
+fn a_large_picture_of_a_draft_put_aside_and_taken_up_goes_by_its_path() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let picture = host.0.join("orbit.png");
+    std::fs::File::create(&picture).unwrap().set_len(6 << 20).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, picture.display()));
+    see(&mut app, "| files orbit.png");
+    until(|| !app.scene().contains("(on its way)"));
+    app.ask("commit Look at the orbit");
+    // ⌘S puts it aside, and in the empty field takes the only one up.
+    press(&mut app, 0x01, COMMAND, ["s"; 3]);
+    until(|| written(&app.scene()).is_some_and(|w| !w.contains("Look at the orbit")) && !app.scene().contains("| files orbit.png"));
+    press(&mut app, 0x01, COMMAND, ["s"; 3]);
+    // The field's line names its files after its words.
+    until(|| written(&app.scene()).is_some_and(|w| w.starts_with("Look at the orbit")));
+    see(&mut app, "| files orbit.png");
+    until(|| !app.scene().contains("(on its way)"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains("orbit.png, 6.0 MB, is given by its path."));
+}
+
 /// The values of a column of the picker over a chat's model chip, a star
 /// before the one that holds, and what the agent says of a model after it.
 fn held_values(app: &mut App, name: &str) -> Vec<String> {

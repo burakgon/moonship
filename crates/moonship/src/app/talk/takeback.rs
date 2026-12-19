@@ -175,7 +175,10 @@ fn put_aside_last(talk: &Talk) -> Option<f64> {
 }
 
 /// Takes the words put aside at `at` up into the field again, where it is
-/// still empty: whether they are there.
+/// still empty and only while the project's list still has them: whether
+/// they are in the field. They leave the list once the field kept them
+/// (`Talk::take_parked`); where either fails, both copies stay and the
+/// field's warning says which.
 fn give_back(talk: &mut Talk, at: f64) -> bool {
     let Some((computer, project)) = talk.composer.project.clone() else { return false };
     if !talk.composer.empty() || talk.composer.editing.is_some() {
@@ -199,10 +202,14 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
                 // the files): the words put aside come back into the field,
                 // as everything else stays as it was.
                 Some(why) => {
+                    // Taking them up says what of it failed (write's road):
+                    // said after why nothing went back.
+                    talk.composer.warning = None;
                     let back = aside.is_some_and(|at| give_back(talk, at));
+                    let also = talk.composer.warning.take().map(|also| format!(" {also}")).unwrap_or_default();
                     talk.composer.warning = Some(match aside {
-                        Some(_) if !back => format!("{why} The words that were in the field stay put aside in this project's drafts."),
-                        _ => why,
+                        Some(_) if !back => format!("{why} The words that were in the field stay put aside in this project's drafts.{also}"),
+                        _ => format!("{why}{also}"),
                     });
                 }
                 None => {
