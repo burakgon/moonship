@@ -616,10 +616,12 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, mut tur
                 turns = chat.turns();
             }
         }
-        // Its own turn: the first one begun once its words went.
+        // Its own turn: the one its words went into where the person sent
+        // them now, else the first one begun once they went.
+        let steered = || chat.items.iter().find(|i| i.str("id") == Some(message)).and_then(|i| i.str("turn")).map(str::to_owned);
         if ours.is_none()
             && went.is_some()
-            && let Some(turn) = chat.turn_after(&turns)
+            && let Some(turn) = steered().or_else(|| chat.turn_after(&turns))
         {
             ours = Some(turn);
             run.met = chat.met();
