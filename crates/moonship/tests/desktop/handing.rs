@@ -240,7 +240,7 @@ fn a_file_beside_the_terminal_stays_beside_the_agent_it_gave_its_lines_to() {
     app.show_files("file notes.txt");
     app.click("explorer-file notes.txt");
     see(&mut app, "file-line 1 ");
-    app.ask("new-pane-right");
+    app.dock_file(true);
     see(&mut app, "file-divider right ");
     // The button to ask shows where lines are chosen.
     let [x, y, _, h] = rect_of(&app.scene(), "file-line 1 ");

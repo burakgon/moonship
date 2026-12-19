@@ -59,7 +59,7 @@ fn a_tab_is_closed_from_its_menu_or_its_cross_with_a_file_in_front() {
 fn what_a_panes_menu_does_is_done_to_that_pane_and_not_to_the_file_beside_it() {
     let host = Client::new();
     let mut app = with_a_draft(&host);
-    app.ask("new-pane-right");
+    app.dock_file(true);
     see(&mut app, "file-divider right ");
     app.ask("select-all"); // The file has the keys.
     host.ok(&["write", "1", "in the terminal"]);
@@ -188,7 +188,8 @@ fn a_files_tab_has_a_menu_and_so_has_its_cross() {
     keeps_the_draft(&host, &mut app);
     app.ask("review-changes");
     see(&mut app, "\nchanges ");
-    assert_eq!(app.menu_of("review-tab changes"), ["Close"]);
+    // A review takes the whole width: it moves nowhere, and says so.
+    assert_eq!(app.menu_of("review-tab changes"), ["Move to Right Split", "Move to Bottom Split", "Close"]);
     app.choose("Close");
     assert!(!app.scene().contains("review-tab changes "), "{}", app.scene());
     see(&mut app, "files-lines ");
@@ -245,7 +246,8 @@ fn a_tab_moved_into_a_split_and_back_keeps_its_program_running_and_nothing_is_st
     let mut app = App::start(&host, &["app", "--control"]);
     app.ask("resize 1280 800");
     see(&mut app, &format!("button {second}.close "));
-    let terminals = host.ok(&["list"]).lines().count();
+    let tabs = |host: &Client| host.ok(&["layout"]).lines().filter(|line| line.starts_with("tab ")).count();
+    let before = tabs(&host);
     // Beside the one in front, at its right: the same Terminal, its
     // program still running there.
     app.menu_of(&format!("tab {second}"));
@@ -265,7 +267,7 @@ fn a_tab_moved_into_a_split_and_back_keeps_its_program_running_and_nothing_is_st
     host.ok(&["write", &second, "again\r"]);
     until(|| host.ok(&["read", &second]).matches("again").count() >= 2);
     // Nothing was started, nothing ended.
-    assert_eq!(host.ok(&["list"]).lines().count(), terminals, "{:?}", tabs_of(&host));
+    assert_eq!(tabs(&host), before, "{:?}", tabs_of(&host));
 }
 
 #[test]
