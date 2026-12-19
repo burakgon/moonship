@@ -318,7 +318,9 @@ impl Files {
             e.field.clear_composing();
             let mut preview = Preview::at(e.line(e.field.cursor) + 1);
             preview.both = both;
-            preview.drawing = svg.then(super::seen::Drawing::default);
+            // The drawing the view has, under way or done.
+            let drawing = self.preview.take().and_then(|p| p.drawing).or_else(|| self.drawn.take());
+            preview.drawing = svg.then(|| drawing.unwrap_or_default());
             self.preview = Some(preview);
         }
     }
@@ -333,6 +335,7 @@ impl Files {
                 e.top = e.shown(e.rows.partition_point(|r| r.line + 1 < line)) as f64;
                 e.reveal = false;
             }
+            self.drawn = preview.drawing;
         }
     }
     /// Only what it means shows: the keys move through it.

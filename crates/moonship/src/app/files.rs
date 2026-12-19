@@ -15,6 +15,7 @@ mod outline;
 mod table;
 pub mod notes;
 mod wrap;
+mod svg_safe;
 use crate::app::text_field::TextField;
 pub(super) mod syntax;
 use super::{
@@ -226,6 +227,9 @@ pub struct Files {
     /// What is said of kept edits of the file just read that did not come
     /// back, or of others that wait.
     kept_words: Option<&'static str>,
+    /// An SVG's drawing while its source is shown: the same one comes
+    /// back with its picture, so that a switch never starts another.
+    drawn: Option<seen::Drawing>,
     seeing: Option<(seen::Loading, bool)>,
     on_disk: bool,
     dialog: Dialog,
@@ -306,6 +310,7 @@ impl Files {
             holder: Arc::new(()),
             watch: unsaved::Watch::default(),
             kept_words: None,
+            drawn: None,
             seeing: None,
             on_disk: false,
             dialog: Dialog::None,
@@ -363,6 +368,7 @@ impl Files {
         previous.catalog=self.catalog.clone();
         previous.editor=editor;
         previous.preview=self.preview.take();
+        previous.drawn = self.drawn.take();
         previous.table = self.table.take();
         previous.outside=self.outside.take();
         previous.on_disk=self.on_disk;
@@ -704,7 +710,12 @@ impl Files {
                 if came {
                     self.show_table();
                     if line <= 1 && self.svg() {
-                        self.show_preview(false);
+                        // One AppKit is never given opens as its source,
+                        // with why.
+                        match self.editor.as_ref().and_then(|e| svg_safe::refused(&e.field.value)) {
+                            Some(refusal) => self.say(refusal.notice),
+                            None => self.show_preview(false),
+                        }
                     }
                 }
                 if rejected {
