@@ -78,6 +78,7 @@ enum Doing {
     Reading,
     /// The repository's own settings that run programs are allowed.
     Allow,
+    Disallow,
 }
 
 impl Doing {
@@ -100,6 +101,7 @@ impl Doing {
             Self::Unsettle => "Putting it back…",
             Self::Reading => "Reading…",
             Self::Allow => "Allowing…",
+            Self::Disallow => "Stopping…",
         }
     }
 }
@@ -1512,6 +1514,12 @@ impl Shipping {
                 if let Some(hash) = state.programs.as_ref().map(|programs| programs.hash.clone()).filter(|_| !work.offline() && work.doing().is_none()) {
                     (work.notice, work.trouble, work.scroll) = (None, None, 0.);
                     work.run(view, Some(Doing::Allow), move |connection, id| onward::allow_programs(connection, id, &hash));
+                }
+            }
+            Action::Disallow => {
+                if state.programs_allowed && !work.offline() && work.doing().is_none() {
+                    (work.notice, work.trouble, work.scroll) = (None, None, 0.);
+                    work.run(view, Some(Doing::Disallow), onward::forget_programs);
                 }
             }
             Action::Settings => {

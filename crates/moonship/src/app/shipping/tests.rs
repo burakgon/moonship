@@ -419,6 +419,8 @@ fn every() -> Vec<(&'static str, Work)> {
     }
     all.push(("programs", work(state(&[("programs", &programs_of(false))]), None)));
     all.push(("programs changed", work(state(&[("programs", &programs_of(true))]), None)));
+    let allowed = programs_of(false).replace(r#""allowed":false"#, r#""allowed":true"#);
+    all.push(("programs allowed", work(state(&[("next", "\"push\""), ("ahead", "1"), ("programs", &allowed)]), None)));
     let mut unknown = work(state(&[]), None);
     unknown.state = None;
     all.push(("reading", unknown));
@@ -648,7 +650,11 @@ fn a_repositorys_own_programs_are_shown_whole_in_place_of_the_changes_with_the_w
         // list scrolls where it is longer than the room.
         let folds = scene.marks.iter().filter(|mark| matches!(mark, Mark::Label { text, .. } if text == "↪")).count();
         assert!(folds > 0, "{width}");
-        let _ = area;
+        // What is allowed comes before the button that allows it, which
+        // stays at the foot of the panel.
+        let allow = scene.place(Action::Allow).unwrap();
+        assert!(allow.y >= scene.list.y + scene.list.height && allow.y + allow.height <= area.y + area.height, "{width}");
+        assert!(scene.place(Action::Settings).unwrap().y >= scene.list.y + scene.list.height);
     }
     // Low: what does not fit scrolls, and nothing of it is cut.
     let mut low = work(state(&[("programs", &programs_of(true))]), None);
@@ -656,7 +662,15 @@ fn a_repositorys_own_programs_are_shown_whole_in_place_of_the_changes_with_the_w
     let look = |height: i32| Seeing { area: Rect { x: 0, y: 0, width: 480, height }, scale: 2., step: 0, now: 0, front: None, older: None, writer: None };
     let short = shipping(work(state(&[("programs", &programs_of(true))]), None)).scene(&look(500), &DARK);
     assert!(short.most > 0.);
+    assert!(short.place(Action::Allow).is_some_and(|allow| allow.y + allow.height <= 500 && allow.y >= short.list.y + short.list.height));
     low.scroll = short.most;
     let end = shipping(low).scene(&look(500), &DARK);
     assert!(end.words.contains("No longer set: credential.helper"));
+    assert!(end.place(Action::Allow).is_some_and(|allow| allow.y + allow.height <= 500));
+    // Allowed, the changes are back, and the line under the step offers
+    // to take it back.
+    let allowed = programs_of(false).replace(r#""allowed":false"#, r#""allowed":true"#);
+    let (scene, _) = shown(work(state(&[("next", "\"commit\""), ("changes", &files), ("programs", &allowed)]), None), 304, &DARK);
+    assert!(scene.place(Action::Next).is_some() && scene.place(Action::Allow).is_none(), "{}", scene.words);
+    assert!(scene.place(Action::Disallow).is_some() && scene.words.contains("Allowed for this repository."), "{}", scene.words);
 }

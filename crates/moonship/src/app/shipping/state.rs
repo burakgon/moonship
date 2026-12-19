@@ -338,6 +338,8 @@ pub struct State {
     /// The repository's own settings that run programs no person allowed
     /// yet: the panel asks for them in place of the changes.
     pub programs: Option<Programs>,
+    /// A person allowed them as they are: the panel offers to stop.
+    pub programs_allowed: bool,
 }
 
 /// The settings of a repository that run programs, as its computer tells
@@ -504,6 +506,9 @@ impl State {
             kept: root.get("kept").and_then(|kept| Some((text(kept, "stash")?, text(kept, "to")?))).filter(|(stash, _): &(String, String)| stash.len() >= 40 && stash.bytes().all(|b| b.is_ascii_hexdigit())),
             onward: onward.is_some(),
             programs: root.get("programs").and_then(|value| Programs::read(body, value)),
+            programs_allowed: root
+                .get("programs")
+                .is_some_and(|value| flag(body, value, "allowed") == Some(true) && array(value, "list").is_some_and(|list| !list.is_empty())),
         })
     }
 
@@ -512,7 +517,7 @@ impl State {
             git, branch: String::new(), head: String::new(), base: String::new(), files: vec![], lines: (0, 0), complete: false, ahead: 0,
             published: false, remote: String::new(), target: String::new(), repo: String::new(), refresh: false, checked: false, pull: None,
             next: None, reason: String::new(), commits: None, recent: Vec::new(), behind: 0, rewritten: false, base_new: 0, base_from: String::new(), paused: None,
-            why: String::new(), kept: None, onward: false, programs: None,
+            why: String::new(), kept: None, onward: false, programs: None, programs_allowed: false,
         }
     }
 

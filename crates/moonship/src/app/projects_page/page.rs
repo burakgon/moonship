@@ -84,6 +84,8 @@ pub enum Act {
     Make,
     OpenFolder,
     Paste,
+    /// What the repository's own Git settings run, no longer allowed.
+    StopAllowing,
 }
 
 impl Act {
@@ -109,6 +111,7 @@ impl Act {
             Act::Make => "make".into(),
             Act::OpenFolder => "open-folder".into(),
             Act::Paste => "paste".into(),
+            Act::StopAllowing => "stop-allowing".into(),
         }
     }
 }
@@ -708,6 +711,27 @@ impl ProjectsPage {
         // Its variables.
         form.caption("Variables");
         self.env_parts(form);
+        // What its repository's own Git settings run, where a person
+        // allowed it: each setting whole, and the way to stop.
+        if let Some(allowed) = section.programs.get(root).filter(|allowed| !allowed.is_empty()) {
+            form.caption("Git programs");
+            form.words("Allowed for this repository: Moonship runs what its own Git settings name as Git does.", Ink::Secondary, Style::Message, 3);
+            for (key, value) in allowed {
+                let shown = format!("{} = {}", crate::review::ship::shown(key), crate::review::ship::shown(value));
+                form.words(&shown, Ink::Label, Style::Code, 64);
+            }
+            let y = form.y;
+            let stop = form.button(Spot::Act(Act::StopAllowing), "Stop Allowing", Look::Plain, form.x, y);
+            if self.on_way.contains("stop-allowing") {
+                form.push(Part::Spinner, Rect { x: stop.x + stop.width + form.px(8.), width: form.px(16.), ..stop });
+            }
+            form.y += form.px(CONTROL + 8.);
+            if let Some((key, why)) = &self.refused
+                && key == "stop-allowing"
+            {
+                form.words(why, Ink::Blocked, Style::Message, 3);
+            }
+        }
         // Cleanup.
         form.caption("Cleanup");
         self.rule_rows(form, &all, Some(&told));
@@ -1405,6 +1429,7 @@ impl ProjectsPage {
                     self.focus = Some(Spot::Act(Act::Clone));
                 }
             }
+            Act::StopAllowing => self.stop_allowing(waker),
         }
         Outcome::Stay
     }
@@ -2155,6 +2180,7 @@ mod tests {
         section.told.insert("/code/orbit".into(), told);
         section.all = Some(all);
         section.about.insert("/code/orbit".into(), Ok(About { shown: "~/code/orbit".into(), default: "main".into(), candidates: vec![("node_modules".into(), 412_000_000, false)], cheap: true, user: "tester".into(), ..About::default() }));
+        section.programs.insert("/code/orbit".into(), vec![("core.hookspath".into(), ".husky".into()), ("filter.nbstripout.clean".into(), "\"/usr/local/bin/python3\" -m nbstripout".into())]);
         let mut page = ProjectsPage::new(vec![section], chosen);
         page.fill(true);
         page

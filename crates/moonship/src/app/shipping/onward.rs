@@ -262,9 +262,19 @@ pub fn discard(connection: &Connection, id: &str, key: &str, files: &[String]) -
 
 /// Allows the repository's own settings that run programs, as the card
 /// showed them: by their fingerprint, which a change of them changes.
+/// The panel then says it on the line that offers to stop.
 pub fn allow_programs(connection: &Connection, id: &str, hash: &str) -> Done {
     match request(connection, &["allow-programs", id, hash]) {
-        Ok(body) => said(connection, id, &body),
+        Ok(_) => made(connection, id),
+        Err(reason) => Done::Failed(reason),
+    }
+}
+
+/// Forgets what was allowed of the repository's own settings: the card
+/// stands again, which says it.
+pub fn forget_programs(connection: &Connection, id: &str) -> Done {
+    match request(connection, &["forget-programs", id]) {
+        Ok(_) => made(connection, id),
         Err(reason) => Done::Failed(reason),
     }
 }

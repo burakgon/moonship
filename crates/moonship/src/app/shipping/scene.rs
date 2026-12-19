@@ -58,6 +58,7 @@ pub enum Action {
     /// The repository's own settings that run programs are allowed, or
     /// their file is shown where the system shows files.
     Allow,
+    Disallow,
     Settings,
 }
 
@@ -449,33 +450,19 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
         y = d.sentence(area, y, words, warn);
         d.say(format_args!("ship programs-changed"), Rect { y: top, height: y - top, ..area }, words);
     }
-    let rect = Rect { x: area.x + d.px(8.), y: y + d.px(12.), width: area.width - d.px(16.), height: d.px(BUTTON) };
-    let label = "Allow for This Repository";
-    if let Some(doing) = work.doing() {
-        let ink = d.raised(rect, 10., false);
-        turning(d, rect, doing.says(), step, ink);
-        d.say(format_args!("ship busy"), rect, doing.says());
-    } else if d.away.is_some() {
-        d.p.fill(rect, 10., tint(c.label, 0x12));
-        d.p.text(rect, label, Style::Heading, Align::Center, c.tertiary);
-        d.say(format_args!("ship allow"), rect, &format!("{label} off"));
-    } else {
-        let ink = d.face(rect, 10., if d.over(Action::Allow) { 0xdd } else { 0xff });
-        d.p.text(rect, label, Style::Heading, Align::Center, ink);
-        d.say(format_args!("ship allow"), rect, label);
-        d.hit(Action::Allow, rect);
-    }
-    y = rect.y + rect.height;
+    // What is allowed comes before the button that allows it: the foot,
+    // pinned to the bottom, holds what went wrong, the file and the Allow,
+    // and the list scrolls between.
+    let allow = Rect { x: area.x + d.px(8.), y: area.y + area.height - d.px(8. + BUTTON), width: area.width - d.px(16.), height: d.px(BUTTON) };
     // The file is shown where this computer shows files: of another
     // computer, each setting says where it is.
-    if !work.connection.remote() && d.away.is_none() {
-        y = small(d, area, y + d.px(2.), "Show the Settings File", Action::Settings, "settings-file");
+    let file = !work.connection.remote() && d.away.is_none();
+    let mut foot = allow.y - if file { d.px(8. + 28. + 4.) } else { d.px(4.) };
+    let reason = work.trouble.as_ref().map(|(reason, _)| reason.as_str());
+    if let Some(reason) = reason {
+        foot -= d.px(8.) + d.px(LINE) * wrap(reason, room.max(40.), |text| wide(Style::Note, text)).len() as i32;
     }
-    if let Some((reason, _)) = &work.trouble {
-        let top = y;
-        y = d.sentence(area, y + d.px(4.), reason, d.theme.status_label("error"));
-        d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, reason);
-    }
+    foot -= d.px(12.);
     // The settings, each whole: what scrolls.
     let mut lines = Vec::new();
     let text = |value: &str| crate::review::ship::shown(value);
@@ -510,7 +497,7 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
         let gone = format!("No longer set: {}", text(key));
         folded(&mut lines, &gone, (Style::Note, warn), 0., room, 12., Some(gone.clone()));
     }
-    let list = Rect { y: y + d.px(12.), height: (area.y + area.height - y - d.px(12.)).max(0), ..area };
+    let list = Rect { y: y + d.px(12.), height: (foot - y - d.px(12.)).max(0), ..area };
     let line = d.px(LINE + 1.);
     let full: i32 = lines.iter().map(|row| d.px(row.gap) + line).sum::<i32>() + d.px(12.);
     let most = f64::from(full - list.height).max(0.);
@@ -540,6 +527,33 @@ fn card(d: &mut Draft<'_>, area: Rect, work: &Work, programs: &Programs, step: u
         let height = (f64::from(list.height) * f64::from(list.height) / f64::from(full)).max(f64::from(d.px(24.))) as i32;
         let at = list.y + (f64::from(list.height - height) * (work.scroll / most).clamp(0., 1.)) as i32;
         d.p.fill(Rect { x: area.x + area.width - d.px(3.), y: at, width: d.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+    }
+    // The foot.
+    let top = list.y + list.height;
+    d.p.fill(Rect { y: top, height: rule, x: area.x + d.px(12.), width: area.width - d.px(24.) }, 0., c.rule);
+    let mut y = top + d.px(4.);
+    if let Some(reason) = reason {
+        let at = y;
+        y = d.sentence(area, y, reason, d.theme.status_label("error"));
+        d.say(format_args!("ship reason"), Rect { y: at, height: y - at, ..area }, reason);
+    }
+    if file {
+        small(d, area, y, "Show the Settings File", Action::Settings, "settings-file");
+    }
+    let label = "Allow for This Repository";
+    if let Some(doing) = work.doing() {
+        let ink = d.raised(allow, 10., false);
+        turning(d, allow, doing.says(), step, ink);
+        d.say(format_args!("ship busy"), allow, doing.says());
+    } else if d.away.is_some() {
+        d.p.fill(allow, 10., tint(c.label, 0x12));
+        d.p.text(allow, label, Style::Heading, Align::Center, c.tertiary);
+        d.say(format_args!("ship allow"), allow, &format!("{label} off"));
+    } else {
+        let ink = d.face(allow, 10., if d.over(Action::Allow) { 0xdd } else { 0xff });
+        d.p.text(allow, label, Style::Heading, Align::Center, ink);
+        d.say(format_args!("ship allow"), allow, label);
+        d.hit(Action::Allow, allow);
     }
     (list, most)
 }
@@ -742,6 +756,12 @@ fn lines(d: &mut Draft<'_>, area: Rect, mut y: i32, work: &Work, state: &State) 
         let top = y;
         y = d.sentence(area, y, why, c.secondary);
         d.say(format_args!("ship reason"), Rect { y: top, height: y - top, ..area }, why);
+    }
+    // What the repository's own settings run, a person allowed: they can
+    // take it back here.
+    if state.programs_allowed {
+        let kept = "Moonship runs this repository’s own Git programs as Git does.";
+        y = offer(d, area, y, ("Allowed for this repository.", "programs-allowed"), (Action::Disallow, "Stop Allowing", "stop-allowing"), kept);
     }
     y
 }
