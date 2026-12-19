@@ -437,6 +437,40 @@ fn words_for_claude_code_stopped_in_its_shell_wait_for_it_and_never_reach_the_sh
     assert_eq!(log(&ms).matches("pasted").count(), pastes + 1);
 }
 
+/// Words for Claude Code stopped in its shell never go to a second
+/// `claude` started there after it, which has not told Moonship of its
+/// conversation yet: the Terminal still tells of the first.
+#[test]
+fn words_for_claude_code_stopped_in_its_shell_never_go_to_a_second_claude_started_there() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["bash", "--noprofile", "--norc", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "claude\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "\x1a"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")));
+    // The second tells nothing of its conversation, and draws its prompt
+    // over the whole screen.
+    ms.ok(&["write", &id, "env -u OSC7577_TOKEN claude\r"]);
+    let end = Instant::now() + Duration::from_secs(10);
+    while log(&ms).matches("interactive").count() < 2 {
+        assert!(Instant::now() < end, "{}", log(&ms));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    ms.ok(&["write", &id, "box\r"]);
+    ms.wait_for_screen(&id, |rows| !rows.iter().any(|r| r.contains("Stopped")) && rows.iter().any(|r| r.trim() == "boxed"));
+    let pastes = log(&ms).matches("pasted").count();
+    client.ask(r#"{"do":"send","text":"for the first"}"#);
+    let held = client.until(|l| l.contains(r#""text":"for the first""#) && (l.contains("is stopped or behind another program") || l.contains(r#""state":"sent""#) || l.contains(r#""state":"failed""#))).pop().unwrap();
+    assert!(held.contains("is stopped or behind another program") && held.contains(r#""state":"sending""#), "{held}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(log(&ms).matches("pasted").count(), pastes, "{}", log(&ms));
+}
+
 /// Process `pid` uses less than a tenth of a second of processor time in
 /// the next five seconds.
 fn rests(pid: &str, what: &str) {
