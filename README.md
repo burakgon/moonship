@@ -109,11 +109,11 @@ Mark a row Done when you have finished with it, snooze it until later or archive
 
 Choose a file to read its diff. Write notes on the lines and send them to the agent. Commit exactly the files you tick. Settle a conflict one file at a time or hand it to the agent. A discard goes to Git’s stash first, with Undo, and a push that replaces the remote branch never goes over what someone else pushed. When the work is merged, Delete removes the folder and the branch. It never loses a commit that is nowhere else, and it puts files you haven’t committed in Git’s stash.
 
-The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed in your agent’s field, for you to send.
+The pull request has a page in the window: its checks, a failed one at the step it failed, its review threads to answer and resolve, and Merge. Its mark on the workspace’s row says how its checks go, and one press puts what failed before your agent, for you to read and send.
 
 ## Edit and run your project
 
-- **Files you can manage.** Make, rename, move and duplicate files in the **Files** tab. A file you delete goes to the system’s Trash, with Undo. What you typed and did not save is there after a restart, and bars beside the lines show what changed since the last commit.
+- **Files you can manage.** Make, rename, move and duplicate files in the **Files** tab. A file you delete goes to the Trash of its computer, with Undo. What you typed and did not save is there after a restart, and bars beside the lines show what changed since the last commit.
 - **Read anything.** Markdown as the chat shows it, pictures to zoom, tables from CSV that sort, and on a Mac a PDF page by page.
 - **Actions.** Dev, Test, Build and your own, proposed from your project’s files and run with one press or **⌘R** in a tab named after them. Keep them in the repository, and everyone who works on it has them. One that runs by itself from the repository waits for your Allow.
 - **Your editor.** **⌥⌘O** opens the workspace, or the file at its line, in Cursor, VS Code, Zed, Xcode or a JetBrains IDE, and a workspace of another computer over SSH in VS Code, Cursor or Zed.
