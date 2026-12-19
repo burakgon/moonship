@@ -34,6 +34,8 @@ pub struct Workspace {
     /// Of a temp project whose folder is in a saved project: the id of
     /// that project's own workspace, where keeping it makes a workspace.
     pub keep_in: Option<String>,
+    /// Of a temp project: a person gave it its name.
+    pub named: bool,
 }
 
 /// A project's setup as its computer tells it: the command, whether a
@@ -277,11 +279,13 @@ fn decode(body: &str) -> Option<Directory> {
                 setup: v.get("setup").filter(|_| !temp).and_then(|setup| Setup::read(body, setup)),
                 temp,
                 keep_in: text(v, "keepIn").filter(|id| temp && !id.is_empty()),
+                named: temp && v.get("named").is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true"),
             })
         };
     let mut workspaces = list.iter().map(|v| row(v, false)).collect::<Option<Vec<_>>>()?;
-    // Since 0.31: the temp projects, beside the saved list and never in
-    // it. One that cannot be read is left out; the saved list stands.
+    // The temp projects, where the computer has them: beside the saved
+    // list and never in it. One that cannot be read is left out; the
+    // saved list stands.
     let mut temps: Vec<Workspace> = array(&root, "temps").unwrap_or_default().iter().take(MAX_TEMPS).filter_map(|v| row(v, true)).collect();
     for temp in &mut temps {
         temp.keep_in.take_if(|id| !workspaces.iter().any(|ws| ws.id == *id));
@@ -305,7 +309,7 @@ fn decode(body: &str) -> Option<Directory> {
     let says = |key: &str| root.get(key).is_some_and(|flag| matches!(flag.kind, Kind::Bool) && &body[flag.start..flag.end] == "true");
     Some(Directory {
         workspaces,
-        // Since 0.31: the computer opens temp projects.
+        // The computer opens temp projects.
         temps: says("tempProjects"),
         named_workspaces: says("sharedWorkspaces"),
         tasks: says("workspaceTasks"),
@@ -437,7 +441,7 @@ pub struct Projects {
     /// The computer shows its workspaces' pull requests, and has an agent
     /// write a commit message or a pull request: since 0.29.
     pub pulls: bool,
-    /// The computer opens temp projects, and lists them: since 0.31.
+    /// The computer opens temp projects, and lists them.
     pub temps: bool,
     by_terminal: HashMap<u32, usize>,
     /// What this window opened itself, where no listing told of it yet.
@@ -513,6 +517,7 @@ impl Projects {
                     setup: None,
                     temp: false,
                     keep_in: None,
+                    named: false,
                 });
                 rows.len() - 1
             });
@@ -812,6 +817,7 @@ mod tests {
             setup: None,
             temp: false,
             keep_in: None,
+            named: false,
         };
         workspaces.iter().map(row).collect()
     }

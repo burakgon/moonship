@@ -2085,6 +2085,7 @@ mod tests {
                 setup: None,
                 temp: false,
                 keep_in: None,
+                named: false,
             });
             bar.sidebar.rows.extend(terminals.iter().map(|&id| Node::Terminal(id)));
         }
@@ -2368,6 +2369,7 @@ mod tests {
                         setup: None,
                         temp: false,
                         keep_in: None,
+                        named: false,
                     });
                 }
                 ("terminal", &[_, program, app, status, message, title, name]) => {

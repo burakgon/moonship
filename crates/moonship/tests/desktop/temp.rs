@@ -66,4 +66,23 @@ fn a_temp_project_is_a_row_of_its_own_from_its_command_until_its_last_tab_closes
     let list = host.ok(&["projects", "list"]);
     assert!(list.trim_end().ends_with(r#""temps":[]}"#) && list.split_once(r#""temps":["#).is_some_and(|(saved, _)| saved.contains(r#""terminals":[3]"#)), "{list}");
     see(&mut app, "\npane 3 ");
+    // One in a folder of no saved project, given a name and kept: the
+    // project it becomes goes by that name.
+    let loose = host.0.join("Loose");
+    std::fs::create_dir(&loose).unwrap();
+    assert!(host.command(&["projects", "temp"]).current_dir(&loose).output().unwrap().status.success());
+    see(&mut app, "\ntemp local.Loose ");
+    app.menu_of("temp local.Loose");
+    app.choose("Rename…");
+    see(&mut app, "\nrename card ");
+    app.ask("commit Named");
+    app.ask(RETURN);
+    see(&mut app, "\ntemp local.Named ");
+    until(|| host.ok(&["projects", "list"]).contains(r#""name":"Named""#));
+    let items = app.menu_of("temp local.Named");
+    assert_eq!(items.first().map(String::as_str), Some("Keep as Project"), "{items:?}");
+    app.choose("Keep as Project");
+    until(|| host.ok(&["projects", "list"]).contains(r#""project":"Named""#));
+    let list = host.ok(&["projects", "list"]);
+    assert!(list.trim_end().ends_with(r#""temps":[]}"#) && list.contains(r#""terminals":[4]"#), "{list}");
 }

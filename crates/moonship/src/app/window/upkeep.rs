@@ -156,6 +156,8 @@ impl Viewer {
             return;
         }
         ws.name.clone_from(&name);
+        // A temp project a person names has a name to keep from now on.
+        ws.named |= ws.temp;
         bar.lay_out(self.size, self.glyphs.scale);
         self.upkeep.naming.push((self.connection.clone(), asked(view, &self.connection, vec!["rename".into(), id, name], |_| Some(()))));
     }
@@ -165,7 +167,28 @@ impl Viewer {
     /// list is asked again when it answers, and what it refuses is said in
     /// the line over the list's foot, as for a name.
     pub(super) fn keep_temp(&mut self, view: View, id: String) {
-        self.upkeep.naming.push((self.connection.clone(), asked(view, &self.connection, vec!["keep".into(), id], |_| Some(()))));
+        // A name a person gave it becomes the project's, where the project
+        // is its folder: a project goes by the name its settings give it.
+        let named = self
+            .bar
+            .as_ref()
+            .and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.temp && ws.id == id))
+            .filter(|ws| ws.named && ws.keep_in.is_none() && ws.root == ws.folder)
+            .map(|ws| (ws.root.clone(), ws.name.clone()));
+        let (tx, rx) = mpsc::channel();
+        let (route, waker) = (self.connection.clone(), view.waker());
+        let _ = std::thread::Builder::new().name("workspace".into()).spawn(move || {
+            let kept = projects::request(&route, &["keep", &id]).map_err(|reason| if reason == crate::projects::UNKNOWN { projects::older(&route) } else { reason });
+            // It is kept either way: a name that could not be given here
+            // is given in the project's settings.
+            if let (Ok(_), Some((root, name))) = (&kept, &named) {
+                let _ = projects::request(&route, &["settings", root, "name", name]);
+            }
+            if tx.send(kept.map(drop)).is_ok() {
+                waker.wake();
+            }
+        });
+        self.upkeep.naming.push((self.connection.clone(), rx));
     }
 
     /// Asks what a workspace takes with it, and shows the question at once.

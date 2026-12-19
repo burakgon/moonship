@@ -662,6 +662,7 @@ mod tests {
                 setup: None,
                 temp: false,
                 keep_in: None,
+                named: false,
             });
         }
         bar.projects.index();
