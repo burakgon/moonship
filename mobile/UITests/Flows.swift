@@ -6476,6 +6476,17 @@ final class Flows: XCTestCase {
         keyboardDown()
         sleep(2)
         capture("A plan that ran out", fold: false)
+        // Set to go on at the reset, then not.
+        let at = app.buttons["chat-going-at"].firstMatch
+        if at.exists && at.isHittable {
+            at.tap()
+            if app.buttons["chat-going-off"].firstMatch.waitForExistence(timeout: 5) {
+                sleep(1)
+                capture("A plan that ran out, set to go on", fold: false)
+                app.buttons["chat-going-off"].firstMatch.tap()
+                sleep(1)
+            }
+        }
         if field.exists {
             field.tap()
             sleep(1)
