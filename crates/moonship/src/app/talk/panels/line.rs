@@ -107,7 +107,7 @@ impl Talk {
     /// Whether the chat has the line: a chat that is still read, has a
     /// panel, or has something going on.
     pub(in crate::app::talk) fn line_shown(&self) -> bool {
-        !self.conv.ready || !self.line_panels().is_empty() || !self.reading.works.is_empty() || self.reading.plan.is_some()
+        !self.line_dropped.get() && (!self.conv.ready || !self.line_panels().is_empty() || !self.reading.works.is_empty() || self.reading.plan.is_some())
     }
 
     /// How high the line is, in points, with the gap under it.

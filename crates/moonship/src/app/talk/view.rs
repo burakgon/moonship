@@ -200,6 +200,9 @@ pub struct Talk {
     pub(super) card_width: std::cell::Cell<f64>,
     pub(super) code_room: std::cell::Cell<Option<usize>>,
     pub(super) plan_hidden: std::cell::Cell<bool>,
+    /// The line of the agent's panels gave way, in a window too low for it
+    /// beside what is asked at the foot (0.30).
+    pub(super) line_dropped: std::cell::Cell<bool>,
     /// Where the cards were drawn last: their column and their foot.
     pub(super) cards_place: Option<(Rect, i32)>,
     /// The approval asked for whole, having come cut, and the one whose
@@ -350,6 +353,7 @@ impl Talk {
             card_width: std::cell::Cell::new(720.),
             code_room: std::cell::Cell::new(None),
             plan_hidden: std::cell::Cell::new(false),
+            line_dropped: std::cell::Cell::new(false),
             cards_place: None,
             whole_asked: None,
             whole_got: None,

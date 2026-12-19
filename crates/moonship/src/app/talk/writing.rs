@@ -108,6 +108,8 @@ impl Talk {
         self.card_cap.set(None);
         let card = self.card_natural(width, scale);
         let question = self.question_shown();
+        // Whether the line stands is decided anew below, from the room.
+        self.line_dropped.set(false);
         let total = |rows: usize, cut: f64| {
             let cards = self.cards_height(width, scale);
             if question {
@@ -157,6 +159,12 @@ impl Talk {
                 let over = ((height - most) / super::asking::ROW).ceil() as usize;
                 self.code_room.set(Some(full.saturating_sub(over)));
                 height = total(rows, 0.);
+            }
+            // Still too high: the line of the agent's panels gives way, as
+            // the strip does, so that the feed keeps its least.
+            if height > most && line > 0. {
+                self.line_dropped.set(true);
+                height -= line;
             }
             return height;
         }
