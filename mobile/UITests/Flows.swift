@@ -5999,14 +5999,14 @@ final class Flows: XCTestCase {
     /// Opens a played chat of 0.29 (MS_TEST_CHAT_PLAY=round) by its name:
     /// from the list in the window's scene, else among the fixture's tabs.
     private func openPlayed(_ name: String) {
-        let tab = app.buttons.matching(
-            NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-' AND label CONTAINS %@", name)
-        ).firstMatch
+        // By its title, not by a state that holds the same word ("Waiting for you").
+        let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
+            .containing(NSPredicate(format: "label == %@", name)).firstMatch
+        if !tab.exists, !app.buttons["new-workspace"].exists { showList() }
         if !tab.exists, app.buttons["new-workspace"].exists {
             // From the list: its row, else the workspace it was opened in.
-            let row = app.buttons.matching(
-                NSPredicate(format: "identifier BEGINSWITH 'agent-row-' AND label CONTAINS %@", name)
-            ).firstMatch
+            let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-row-'"))
+                .containing(NSPredicate(format: "label == %@", name)).firstMatch
             if row.waitForExistence(timeout: 6) {
                 row.tap()
             } else {
@@ -6020,8 +6020,16 @@ final class Flows: XCTestCase {
             }
         }
         XCTAssertTrue(tab.waitForExistence(timeout: 15), app.debugDescription)
-        for _ in 0..<4 where !tab.isHittable {
-            element("workspace-tabs").swipeLeft()
+        // The strip scrolls until the tab is whole before New Tab.
+        let strip = element("workspace-tabs")
+        for _ in 0..<6 {
+            let end = app.buttons["workspace-new-tab"].firstMatch
+            let limit = end.exists ? end.frame.minX : strip.frame.maxX
+            if tab.frame.maxX <= limit + 1 { break }
+            let y = tab.frame.midY
+            let window = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            window.withOffset(CGVector(dx: limit - 16, dy: y))
+                .press(forDuration: 0.05, thenDragTo: window.withOffset(CGVector(dx: max(strip.frame.minX, 60) + 10, dy: y)))
             sleep(1)
         }
         if !tab.isSelected { tab.tap() }
@@ -6079,7 +6087,7 @@ final class Flows: XCTestCase {
         }
         openPlayed("Waiting")
         let field = element("chat-field")
-        XCTAssertTrue(said("Fold the field").waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(said("Now make the cover screen").waitForExistence(timeout: 15), app.debugDescription)
         queue("Check the cover screen too")
         // With the keyboard up the queue is one line.
         let folded = element("chat-queue-folded")
@@ -6186,21 +6194,33 @@ final class Flows: XCTestCase {
             }
         }
         // Snoozed by a swipe.
+        backToList()
         let flaky = app.buttons["workspace-row-Flaky test"].firstMatch
         if flaky.waitForExistence(timeout: 5) {
-            flaky.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).press(
-                forDuration: 0.05, thenDragTo: flaky.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)))
+            flaky.swipeLeft()
             sleep(1)
-            capture("List, a row swiped", fold: false)
             let snooze = app.buttons["swipe-snooze"].firstMatch
             if snooze.waitForExistence(timeout: 3) {
+                capture("List, a row swiped", fold: false)
                 snooze.tap()
                 let hour = app.buttons["In 1 Hour"].firstMatch
                 if hour.waitForExistence(timeout: 3) { hour.tap() }
                 sleep(3)
                 capture("List, done and snoozed at the foot", fold: false)
             }
+            backToList()
+            // Swiped the other way: Done.
+            let review = app.buttons.matching(
+                NSPredicate(format: "identifier BEGINSWITH 'agent-row-' AND label CONTAINS 'Review of render'")
+            ).firstMatch
+            if review.exists {
+                review.swipeRight()
+                sleep(1)
+                if app.buttons["swipe-done"].firstMatch.exists { capture("List, a row swiped to Done", fold: false) }
+                review.swipeLeft()
+            }
         }
+        backToList()
         // One that asks is only snoozed: the computer says so.
         let asking = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH 'agent-row-' AND label CONTAINS 'Release 0.24'")
@@ -6216,6 +6236,7 @@ final class Flows: XCTestCase {
                 putAway()
             }
         }
+        backToList()
         let bell = app.buttons["list-bell"].firstMatch
         if bell.waitForExistence(timeout: 4) {
             bell.tap()
@@ -6225,10 +6246,17 @@ final class Flows: XCTestCase {
         }
     }
 
+    /// Back to the list, from wherever a step left the app.
+    private func backToList() {
+        if app.buttons["new-workspace"].exists { return }
+        putAway()
+        if !app.buttons["new-workspace"].exists { showList() }
+    }
+
     private func chatPictures() {
         openPlayed("Waiting")
         let field = element("chat-field")
-        _ = said("Fold the field").waitForExistence(timeout: 15)
+        _ = said("Now make the cover screen").waitForExistence(timeout: 15)
         keyboardDown()
         sleep(3)
         capture("Chat at work", fold: false)
@@ -6250,7 +6278,7 @@ final class Flows: XCTestCase {
         button("workspace-menu").tap()
         sleep(1)
         capture("The chat's menu", fold: false)
-        let shows = app.buttons["Chats Show"].firstMatch
+        let shows = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Chats Show'")).firstMatch
         if shows.waitForExistence(timeout: 3) {
             shows.tap()
             sleep(1)
@@ -6261,8 +6289,8 @@ final class Flows: XCTestCase {
                 sleep(2)
                 capture("Chat, everything", fold: false)
                 button("workspace-menu").tap()
-                if app.buttons["Chats Show"].firstMatch.waitForExistence(timeout: 3) {
-                    app.buttons["Chats Show"].firstMatch.tap()
+                if shows.waitForExistence(timeout: 3) {
+                    shows.tap()
                     if app.buttons["chat-shows-hide"].firstMatch.waitForExistence(timeout: 3) {
                         app.buttons["chat-shows-hide"].firstMatch.tap()
                     }
@@ -6327,9 +6355,10 @@ final class Flows: XCTestCase {
             access.tap()
         } else if plus.exists {
             plus.tap()
-            if app.buttons["What It May Do"].firstMatch.waitForExistence(timeout: 3) {
+            let may = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'What It May Do'")).firstMatch
+            if may.waitForExistence(timeout: 3) {
                 capture("The field's menu", fold: false)
-                app.buttons["What It May Do"].firstMatch.tap()
+                may.tap()
             }
         }
         sleep(1)

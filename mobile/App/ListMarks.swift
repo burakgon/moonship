@@ -90,6 +90,15 @@ enum SnoozeChoice: CaseIterable, Identifiable {
 final class ListMarking {
     /// Each computer's pull requests by their workspaces (0.29).
     var pulls: [UUID: [String: PullNote]] = [:]
+    /// When a row was last swiped: the finger that swiped lifts inside the
+    /// row, and that is no tap that opens it.
+    @ObservationIgnored var swiped: ContinuousClock.Instant?
+
+    /// Whether a row's tap opens it: not at the end of a swipe.
+    func takesTap() -> Bool {
+        guard let swiped else { return true }
+        return ContinuousClock.now - swiped > .milliseconds(600)
+    }
     /// What was done last, said at the list's foot for a moment, with Undo.
     struct Said: Identifiable {
         let id = UUID()
@@ -222,6 +231,10 @@ struct SwipeMarks: ViewModifier {
     func body(content: Content) -> some View {
         if let row, host.keepsList, host.online, host.putAway(row) == nil {
             content
+                // An open row closes with a tap, rather than opening.
+                .overlay {
+                    if offset != 0 { Color.clear.contentShape(.rect).onTapGesture { close() } }
+                }
                 .offset(x: offset)
                 .background(alignment: .leading) {
                     if offset > 0 {
@@ -251,10 +264,12 @@ struct SwipeMarks: ViewModifier {
                     DragGesture(minimumDistance: 24, coordinateSpace: .local)
                         .onChanged { drag in
                             guard abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
+                            marking.swiped = .now
                             offset = min(button * 1.4, max(-trailing * 1.2, settled + drag.translation.width))
                         }
                         .onEnded { drag in
                             guard abs(drag.translation.width) > abs(drag.translation.height) * 1.6 else { return }
+                            marking.swiped = .now
                             withAnimation(.snappy) {
                                 if offset > button * 0.6 {
                                     offset = button

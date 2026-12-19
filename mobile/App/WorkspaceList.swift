@@ -880,6 +880,7 @@ struct WorkspaceList: View {
         let line = says ? entry.line : ""
         let age = says ? entry.ago : nil
         return Button {
+            guard marking.takesTap() else { return }
             if let start = entry.start {
                 if start.failure != nil { fleet.reopen(start, on: host) }
             } else if !host.online {
@@ -944,6 +945,7 @@ struct WorkspaceList: View {
     private func agent(_ agent: ListAgent, _ row: ListRow, of page: ListPage, on host: Computer) -> some View {
         let maker = agent.maker
         return Button {
+            guard marking.takesTap() else { return }
             if host.online { fleet.select(host, agent.id) } else { fleet.connect(host) }
         } label: {
             lines(

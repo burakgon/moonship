@@ -198,7 +198,13 @@ extension Fleet {
     }
 
     private func make(_ order: StartOrder, on host: Computer, bridge: Bridge) async throws -> StartedWorkspace {
-        let named = host.projects.catalog?.named == true
+        // The road of before 0.16 only for a computer known to be that old:
+        // a catalog still on its way is waited for, a few seconds at most.
+        if host.projects.awaited {
+            host.projects.readIfAwaited(on: host)
+            for _ in 0..<50 where host.projects.awaited { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        let named = !host.projects.older
         var key: Data?
         var listing: WorkspaceProject?
         if order.place != .folder && order.source.isGit {
@@ -409,7 +415,10 @@ struct NewWorkspaceSheet: View {
             }
             focused = true
         }
-        .task(id: source?.id.key) { await readBranches() }
+        .task(id: BranchReading(source: source?.id.key, awaited: computer.projects.awaited)) { await readBranches() }
+        .task(id: computer.projects.awaited) {
+            computer.projects.readIfAwaited(on: computer)
+        }
         .task(id: program) {
             guard computer.agentProfiles != nil else { return }
             async let plans: Void = computer.readPlans()
@@ -465,12 +474,18 @@ struct NewWorkspaceSheet: View {
                 .pickerStyle(.segmented).padding(.top, 12)
                 .accessibilityIdentifier("new-workspace-form")
             }
+            // Until the computer's catalog has come, the button says it waits.
+            let waits = computer.projects.awaited
             Button(action: start) {
-                Text("Start").font(.headline).frame(maxWidth: .infinity, minHeight: 50)
-                    .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
+                HStack(spacing: 8) {
+                    if waits { ProgressView().tint(Ink.buttonLabel) }
+                    Text(waits ? "Waiting for the Computer…" : "Start")
+                }
+                .font(.headline).frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(Ink.buttonLabel).background(Ink.button, in: .rect(cornerRadius: 17))
             }
             .buttonStyle(.plain).padding(.top, 14)
-            .disabled(source == nil || !computer.canInteract)
+            .disabled(source == nil || !computer.canInteract || waits)
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("start-workspace")
         }
@@ -480,11 +495,12 @@ struct NewWorkspaceSheet: View {
     private func readBranches() async {
         listing = nil
         unborn = false
-        guard let source, source.isGit, let bridge = computer.bridge else { return }
+        // Read once the computer's catalog says which road it takes.
+        guard let source, source.isGit, let bridge = computer.bridge, !computer.projects.awaited else { return }
         reading = true
         defer { reading = false }
         do {
-            let project = try await bridge.workspaces(in: source, named: computer.projects.catalog?.named == true)
+            let project = try await bridge.workspaces(in: source, named: !computer.projects.older)
             guard self.source?.id == source.id else { return }
             listing = project
             unborn = project.bases.isEmpty
@@ -768,4 +784,11 @@ private struct ResumeBand: View {
             Divider().padding(.top, 4).padding(.bottom, 8)
         }
     }
+}
+
+/// What the branches are read anew for: another project, or the catalog
+/// that came.
+private struct BranchReading: Equatable {
+    let source: Data?
+    let awaited: Bool
 }
