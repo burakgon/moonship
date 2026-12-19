@@ -15,7 +15,16 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
+pub const NAMES: [&str; 13] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-width"];
+
+/// How wide a chat's column may be, by the names the settings give it, in
+/// points: as wide as the chat is for `full`.
+pub const CHAT_WIDTHS: [(&str, f64); 4] = [("narrow", 600.), ("medium", 720.), ("wide", 960.), ("full", f64::INFINITY)];
+
+/// The name the settings give a chat's width.
+pub fn chat_width_name(points: f64) -> &'static str {
+    CHAT_WIDTHS.iter().find(|(_, wide)| *wide == points).map_or("medium", |(name, _)| name)
+}
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,6 +77,8 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// How wide a chat's column may be, in points, from `CHAT_WIDTHS`.
+    pub chat_width: f64,
 }
 
 impl Default for Settings {
@@ -85,6 +96,7 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            chat_width: 720.,
         }
     }
 }
@@ -218,6 +230,10 @@ impl Settings {
                 }
                 self.folder = value.into();
             }
+            "chat-width" => {
+                let names = CHAT_WIDTHS.map(|(name, _)| name);
+                self.chat_width = CHAT_WIDTHS.iter().find(|(name, _)| *name == value).map(|(_, wide)| *wide).ok_or_else(|| format!("chat-width is {}, not {value:?}", names.join(", ")))?;
+            }
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -238,6 +254,7 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "chat-width" => self.chat_width = now.chat_width,
             _ => {}
         }
     }
@@ -266,7 +283,8 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
-        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
+        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        writeln!(f, "chat-width = {}", chat_width_name(self.chat_width))
     }
 }
 
@@ -658,7 +676,18 @@ mod tests {
         assert!(Settings::parse("agent-updates = check\n", &settings).0.agent_updates);
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
-        assert!(Settings::default().to_string().ends_with("agent-updates = check\n"));
+        assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
+    }
+
+    #[test]
+    fn a_chat_is_as_wide_as_the_settings_say() {
+        assert_eq!(Settings::default().chat_width, 720.);
+        let (settings, problems) = Settings::parse("chat-width = wide\n", &Settings::default());
+        assert!(problems.is_empty() && settings.chat_width == 960., "{problems:?}");
+        assert!(settings.to_string().ends_with("\nchat-width = wide\n"));
+        assert_eq!(Settings::parse("chat-width = full\n", &settings).0.chat_width, f64::INFINITY);
+        let (kept, problems) = Settings::parse("chat-width = huge\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1.contains("narrow, medium, wide, full") && kept.chat_width == 960., "{problems:?}");
     }
 
     #[test]

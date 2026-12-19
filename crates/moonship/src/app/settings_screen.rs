@@ -60,6 +60,8 @@ pub enum Part {
     Awake,
     Updates,
     OpenAs,
+    /// How wide a chat's column may be.
+    ChatWidth,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
     /// The card that sets up Moonship's skill and hook in the agents.
@@ -135,6 +137,7 @@ enum Row {
     Awake,
     Updates,
     OpenAs,
+    ChatWidth,
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
@@ -205,7 +208,7 @@ impl Section {
     fn groups(self) -> &'static [(&'static str, &'static [Row])] {
         match self {
             Section::General => &[("Updates", &[Row::Updates]), ("Agents", &[Row::OpenAs, Row::Awake])],
-            Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar])],
+            Section::Appearance => &[("Theme", &[Row::Theme, Row::Light, Row::Dark]), ("Text", &[Row::Font, Row::Size]), ("Window", &[Row::Bar]), ("Chat", &[Row::ChatWidth])],
             Section::Terminal => &[("New Terminals", &[Row::Command, Row::Folder]), ("Keyboard", &[Row::Option])],
             Section::Profiles => &[("Agents", &[Row::Profiles, Row::Skill])],
             Section::Notifications => &[("Sounds", &[Row::Sounds])],
@@ -249,6 +252,7 @@ impl Row {
             Row::Awake => "Keep awake while agents work",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
+            Row::ChatWidth => "Chat width",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
             Row::Computers => "Computers and phones",
@@ -274,6 +278,7 @@ impl Row {
             Row::Awake => "awake sleep caffeinate energy battery idle",
             Row::Updates => "updates update version upgrade download install",
             Row::OpenAs => "chat terminal open as conversation agent",
+            Row::ChatWidth => "chat width wide narrow column messages reading line length",
             Row::Profiles => "profiles agents accounts models arguments quota login",
             Row::Skill => "skill hook claude codex set up mcp",
             Row::Computers => "computers phones remote ssh pair devices iphone android mac linux",
@@ -303,6 +308,7 @@ impl Row {
             Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
+            Row::ChatWidth => "How wide a chat's messages may be on a wide window.".into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Computers => "The computers this window reaches, and the phones paired with them.".into(),
@@ -354,6 +360,7 @@ impl Row {
             "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
+            "chat-width" => Row::ChatWidth,
             _ => return None,
         })
     }
@@ -373,6 +380,7 @@ impl Row {
             Part::Awake => Row::Awake,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
+            Part::ChatWidth => Row::ChatWidth,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
             Part::Computers => Row::Computers,
@@ -425,6 +433,16 @@ fn updates_line(mode: Mode) -> &'static str {
 }
 
 /// What an agent opens as, in a sentence.
+/// What the chat width's menu calls a width the settings name.
+fn chat_width_label(name: &str) -> &'static str {
+    match name {
+        "narrow" => "Narrow",
+        "wide" => "Wide",
+        "full" => "Full width",
+        _ => "Medium",
+    }
+}
+
 fn open_as_line(chat: bool) -> &'static str {
     if chat {
         "A chat: the conversation as messages, where the agent can be one. Its own screen shows the same conversation; either switches to the other."
@@ -812,6 +830,7 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
+            Part::ChatWidth => settings::CHAT_WIDTHS.iter().map(|&(name, wide)| (chat_width_label(name).to_owned(), wide == settings.chat_width, "chat-width", name.to_owned())).collect(),
             _ => Vec::new(),
         }
     }
@@ -847,6 +866,7 @@ impl SettingsScreen {
             Part::Option => option_label(settings.option).into(),
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
+            Part::ChatWidth => chat_width_label(settings::chat_width_name(settings.chat_width)).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
             Part::Computers => "Open Computers".into(),
@@ -995,6 +1015,7 @@ impl SettingsScreen {
                     Row::Option => controls.push(pop(Part::Option)),
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
+                    Row::ChatWidth => controls.push(pop(Part::ChatWidth)),
                     Row::Command | Row::Folder => {
                         let part = if row == Row::Command { Part::Command } else { Part::Folder };
                         controls.push((part, at(right, px(280.).min(room).max(px(190.).min(room)), CONTROL)));
@@ -1109,6 +1130,7 @@ impl SettingsScreen {
                     Row::Awake => vec![Part::Awake],
                     Row::Updates => vec![Part::Updates],
                     Row::OpenAs => vec![Part::OpenAs],
+                    Row::ChatWidth => vec![Part::ChatWidth],
                     Row::Profiles => vec![Part::Profiles],
                     Row::Skill => vec![Part::Agents],
                     Row::Computers => vec![Part::Computers],
@@ -1209,7 +1231,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => match form.rect(part) {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -1322,7 +1344,7 @@ impl SettingsScreen {
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs)) => {
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth)) => {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
@@ -1472,7 +1494,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs))) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth))) => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -1681,7 +1703,7 @@ impl SettingsScreen {
             Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::ChatWidth => {
                 the::select(p, r, &Self::shows(part, now), state, theme);
             }
             Part::Close | Part::Search | Part::Section(_) => {}
@@ -1714,6 +1736,7 @@ impl SettingsScreen {
                 Part::Awake => "awake".to_owned(),
                 Part::Updates => "updates".to_owned(),
                 Part::OpenAs => "agents-open-as".to_owned(),
+                Part::ChatWidth => "chat-width".to_owned(),
                 Part::Agents => "agents".to_owned(),
                 Part::Profiles => "agent-profiles".to_owned(),
                 Part::File => "open-file".to_owned(),
@@ -1807,7 +1830,7 @@ mod tests {
         assert_eq!(form.card, Rect { x: 180, y: 65, width: 1000, height: 720 });
         assert_eq!((form.nav.width, form.crumb.height), (232, 46));
         assert_eq!(form.search, Rect { x: 192, y: 77, width: 208, height: 30 });
-        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Theme", "Text", "Window"]));
+        assert!(form.heads.iter().map(|(name, _)| *name).eq(["Theme", "Text", "Window", "Chat"]));
         let groups = &form.groups;
         assert!(groups.iter().all(|r| r.width == 720 && r.x == 180 + 233 + (767 - 720) / 2), "{groups:?}");
         // Every section in the list, under its caption.
@@ -1892,12 +1915,12 @@ mod tests {
         let now = now(&settings);
         let mut card = on(Section::Appearance);
         let mut seen = Vec::new();
-        for _ in 0..9 {
-            card.step(card.focus.unwrap_or(Part::Bar), false, &now);
+        for _ in 0..10 {
+            card.step(card.focus.unwrap_or(Part::ChatWidth), false, &now);
             seen.push(card.focus.unwrap());
         }
         // Always dark: no light theme to choose.
-        assert_eq!(seen, [Part::Search, Part::Section(Section::Appearance), Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar, Part::Search]);
+        assert_eq!(seen, [Part::Search, Part::Section(Section::Appearance), Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar, Part::ChatWidth, Part::Search]);
         let mut card = on(Section::Terminal);
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

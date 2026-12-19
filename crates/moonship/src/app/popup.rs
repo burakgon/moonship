@@ -589,6 +589,10 @@ pub fn key_text(key: &str, held: usize) -> String {
     if key.is_empty() {
         return String::new();
     }
+    // On Linux, as the menus there write it: ⌘ is Ctrl+Shift for most.
+    if cfg!(target_os = "linux") {
+        return super::finder::shortcut(key, held);
+    }
     let name = match key {
         "\u{8}" | "\u{7f}" => "⌫".to_owned(),
         "\r" => "↩".to_owned(),
@@ -598,15 +602,6 @@ pub fn key_text(key: &str, held: usize) -> String {
         other => other.to_uppercase(),
     };
     let shift = held & modifiers::SHIFT != 0 || key.chars().all(|c| c.is_uppercase());
-    if cfg!(target_os = "linux") {
-        let mut out = String::new();
-        for (holds, word) in [(held & (modifiers::CONTROL | modifiers::COMMAND) != 0, "Ctrl+"), (held & modifiers::OPTION != 0, "Alt+"), (shift, "Shift+")] {
-            if holds {
-                out.push_str(word);
-            }
-        }
-        return out + &name;
-    }
     let mut out = String::new();
     for (holds, sign) in [(held & modifiers::CONTROL != 0, '⌃'), (held & modifiers::OPTION != 0, '⌥'), (shift, '⇧'), (held & modifiers::COMMAND != 0, '⌘')] {
         if holds {
@@ -615,7 +610,6 @@ pub fn key_text(key: &str, held: usize) -> String {
     }
     out + &name
 }
-
 
 /// The ink of a row's icon by its words, for the rows of the window's own
 /// menus that come without one.

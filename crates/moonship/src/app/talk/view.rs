@@ -21,9 +21,21 @@ use desktop::window::View;
 use std::fmt::Write as _;
 use std::time::Instant;
 
-/// The column's widest, and the room beside it, in points.
+/// The column's widest by default, and the room beside it, in points.
 pub const COLUMN: f64 = 720.;
 const SIDE: f64 = 24.;
+
+/// The column's widest as the settings' `chat-width` says, in points.
+static WIDEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(COLUMN.to_bits());
+
+/// Lets chats be as wide as `points`, or as their Pane for infinity.
+pub fn set_widest(points: f64) {
+    WIDEST.store(points.max(COLUMN / 2.).to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn widest() -> f64 {
+    f64::from_bits(WIDEST.load(std::sync::atomic::Ordering::Relaxed))
+}
 /// The room over the composer and under it.
 const DOCK_TOP: f64 = 14.;
 const DOCK_BOTTOM: f64 = 18.;
@@ -51,7 +63,7 @@ impl Frame {
         let part = shown.part;
         let top = shown.header.y + shown.header.height;
         let area = Rect { x: part.x + px(1.), y: top, width: part.width - px(2.), height: part.y + part.height - top - px(1.) };
-        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., COLUMN);
+        let width = (f64::from(area.width) / scale - 2. * SIDE).clamp(120., widest().max(120.));
         let column = Rect { x: area.x + (area.width - px(width)) / 2, y: area.y, width: px(width), height: area.height };
         let room = f64::from(area.height) / scale - DOCK_TOP - DOCK_BOTTOM;
         let dock_height = px(DOCK_TOP + dock(width, room) + DOCK_BOTTOM);

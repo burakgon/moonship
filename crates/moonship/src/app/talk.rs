@@ -19,6 +19,8 @@ pub(super) mod text;
 mod view;
 mod writing;
 
+pub(super) use view::set_widest;
+
 use crate::app::{
     card::Paint,
     connection::Connection,

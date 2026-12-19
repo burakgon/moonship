@@ -411,6 +411,7 @@ fn open(
         (path, seen)
     });
     let (settings, problems) = read_settings(&Settings::default()).unwrap_or_default();
+    super::talk::set_widest(settings.chat_width);
     let bar = bar.map(|mut bar| {
         bar.foot.on = settings.bar;
         bar
@@ -2383,6 +2384,7 @@ impl Viewer {
         if let Some(bar) = &mut self.bar {
             bar.foot.on = settings.bar;
         }
+        super::talk::set_widest(settings.chat_width);
         let updates = settings.agent_updates != self.settings.agent_updates;
         self.settings = settings;
         // The bar's count of this computer's updates goes at once where
