@@ -517,7 +517,6 @@ impl Bar {
 
     /// What a press does on a place of the list that is tidy's own.
     pub(super) fn tidy_tip(&self, kind: Kind) -> Option<String> {
-        let keys = |mac: &'static str, linux: &'static str| if cfg!(target_os = "linux") { linux } else { mac };
         Some(match kind {
             Kind::Shelf(..) => {
                 let (group, entry) = self.list.entry(kind)?;
@@ -528,9 +527,9 @@ impl Bar {
                 let put = self.mark_of(&computer, &row).map(|mark| mark.put);
                 match (quick, put) {
                     (Quick::Done, Some(Put::Done)) => "Mark as Not Done".into(),
-                    (Quick::Done, _) => format!("Mark as Done ({})", keys("⌘⇧S", "Ctrl+Alt+Shift+S")),
+                    (Quick::Done, _) => crate::app::shortcuts::hint("Mark as Done", crate::app::menus::Command::MarkDone),
                     (Quick::Snooze, Some(Put::Snoozed(_))) => "Wake or snooze again".into(),
-                    (Quick::Snooze, _) => format!("Snooze ({})", keys("⌃⌘S", "Ctrl+Alt+Shift+Z")),
+                    (Quick::Snooze, _) => crate::app::shortcuts::hint("Snooze", crate::app::menus::Command::Snooze),
                 }
             }
             _ => return None,
