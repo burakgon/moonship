@@ -632,7 +632,7 @@ impl Talk {
         let more = self.more_offered().then(|| Rect { x: frame.column.x + frame.column.width - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) });
         let end = more.map_or(frame.column.x + frame.column.width, |m| m.x - frame.px(4.));
         let words = self.reading_shows().name();
-        let shows_wide = frame.px(Style::Note.wide(words) + 46.);
+        let shows_wide = frame.px(Style::Note.wide(words) + 50.);
         let shows = Rect { x: end - shows_wide, y, width: shows_wide, height: frame.px(26.) };
         let title_wide = frame.px(Style::Tab.wide(&self.reading.title) + 30.).min(shows.x - frame.column.x - frame.px(16.)).max(frame.px(80.));
         let title = Rect { x: frame.column.x - frame.px(8.), y: shows.y, width: title_wide, height: shows.height };
@@ -912,7 +912,7 @@ impl Talk {
             let eye = Rect { x: shows.x + p.px(8.), y: shows.y + (shows.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
             p.sized(eye, Icon::Eye, 13., c.secondary);
             let words = self.reading_shows().name();
-            p.text(Rect { x: eye.x + p.px(20.), width: shows.width - p.px(46.), ..shows }, words, Style::Note, Align::Start, c.secondary);
+            p.text(Rect { x: eye.x + p.px(20.), width: shows.width - p.px(46.) + 2, ..shows }, words, Style::Note, Align::Start, c.secondary);
             p.sized(Rect { x: shows.x + shows.width - p.px(20.), y: eye.y, width: p.px(14.), height: p.px(16.) }, Icon::Down, 11., c.tertiary);
             self.reading.shows_at = Some(shows);
             if let Some(more) = more {
