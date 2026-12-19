@@ -89,7 +89,7 @@ private fun RowScope.WideTools(state: WorkspaceState) {
     val pr = ship?.pr
     // In words, as on the phone (0.31): "Changes 2" opens the panel (or Changes over the card), "Terminal" or "Chat" the other form.
     if (!fleet.panelOpen || !room) ChangesWord(state, 34.dp) {
-        if (room) { fleet.panelOpen = true; fleet.panelFiles = false } else state.openChanges()
+        if (room) { fleet.panelOpen = true; fleet.panelOf = "changes" } else state.openChanges()
     }
     Box(Modifier.padding(horizontal = 4.dp)) { FormWord(state, 34.dp) }
     Box {

@@ -324,7 +324,8 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
     val pull = page.pull
     val uri = LocalUriHandler.current
     Column(Modifier.fillMaxSize().testTag("pull-page")) {
-        Top(page.shown?.let { "#$it" } ?: t(R.string.pull_title), visibleText(page.ws.name), { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
+        Top(page.shown?.let { "#$it" } ?: t(R.string.pull_title), visibleText(page.ws.name),
+            if (LocalAsTab.current) null else ({ Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })) {
             Tool(G.RefreshCw, t(R.string.pull_refresh), Modifier.testTag("pull-refresh")) { page.load() }
             if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { try { uri.openUri(pull.text("url")) } catch (_: Exception) {} }
         }

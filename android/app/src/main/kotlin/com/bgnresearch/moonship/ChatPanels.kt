@@ -57,16 +57,22 @@ internal fun ChatPanel(room: ChatRoom) {
             ?.let { steps -> t(R.string.todos_title, steps.count { it.optString("state") == "done" }, steps.size) } ?: t(R.string.panel_todos)
     }
     Sheet(title, close) {
-        Column(Modifier.fillMaxWidth().testTag("panel-$at"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val told = room.panels[at]
-            when {
-                at == "todos" -> Todos(room)
-                told == null && room.reading == at -> Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { WorkSign(size = 20.dp) }
-                told == null -> Text(room.problem?.let { said(it) } ?: t(R.string.panel_not_told), color = ink.muted, fontSize = 15.sp)
-                at == "status" -> Status(room, told)
-                at == "context" -> Context(room, told)
-                at == "mcp" -> Servers(room, told)
-            }
+        PanelBody(room, at)
+    }
+}
+
+/** What one panel says: in its sheet, or in a wide screen's third column under About (0.31). */
+@Composable
+internal fun PanelBody(room: ChatRoom, at: String) {
+    Column(Modifier.fillMaxWidth().testTag("panel-$at"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        val told = room.panels[at]
+        when {
+            at == "todos" -> Todos(room)
+            told == null && room.reading == at -> Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { WorkSign(size = 20.dp) }
+            told == null -> Text(room.problem?.let { said(it) } ?: t(R.string.panel_not_told), color = ink.muted, fontSize = 15.sp)
+            at == "status" -> Status(room, told)
+            at == "context" -> Context(room, told)
+            at == "mcp" -> Servers(room, told)
         }
     }
 }

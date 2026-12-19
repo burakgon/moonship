@@ -56,4 +56,5 @@
     <string name="key_attach">Resim, dosya ya da metin ekle</string>
     <string name="key_more_word">Daha Fazla</string>
     <string name="terminal_backtab">Shift-Tab</string>
+    <string name="panel_about">Hakkında</string>
 </resources>

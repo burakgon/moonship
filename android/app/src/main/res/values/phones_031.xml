@@ -56,4 +56,5 @@
     <string name="key_attach">Attach a picture, a file or words</string>
     <string name="key_more_word">More</string>
     <string name="terminal_backtab">Shift-Tab</string>
+    <string name="panel_about">About</string>
 </resources>

@@ -25,6 +25,9 @@ internal val LocalPanelRoom = androidx.compose.runtime.compositionLocalOf { fals
  * wide, a tablet); one column below, and one where the window is too low for a list (a phone on its side). */
 internal val WIDE = 700.dp
 
+/** Room beside the list from which a third column stands at the right of the work (0.31): the inner screen of a folding phone. */
+internal val PANEL_ROOM = 600.dp
+
 /** Whether a window of [width] by [height] has the list at the left of the workspace, [height] taken without the
  * keyboard: its coming up never changes the columns. A change there would let the Terminal that holds the focus go
  * while the window is measured, and Android hands the focus on with Compose searching for it in that pass, which
@@ -76,7 +79,7 @@ internal fun Window(fleet: Fleet, host: Computer?) {
                 .background(Color(ink.terminal.background or 0xff000000.toInt())).border(1.dp, ink.hairline, RoundedCornerShape(12.dp))
             Box(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp, bottom = 8.dp, end = 8.dp, start = if (hinge != null) 8.dp else 0.dp)) {
                 if (host != null) Box(card) {
-                    androidx.compose.runtime.CompositionLocalProvider(LocalPanelRoom provides (room >= 720.dp)) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPanelRoom provides (room >= PANEL_ROOM)) {
                         key(host) { Workspace(fleet, host, back = false) }
                     }
                 }
@@ -84,8 +87,9 @@ internal fun Window(fleet: Fleet, host: Computer?) {
                     Text(t(R.string.wide_choose), color = ink.quiet, fontSize = 15.sp)
                 }
             }
-            // The panel needs room beside a terminal that is still worth reading.
-            if (host != null && fleet.panelOpen && room >= 720.dp) SidePanel(fleet, host, Modifier.width(340.dp).fillMaxHeight())
+            // 0.31: the third column (Changes, the pull request, About) from an open folding phone's inner screen on; the work
+            // keeps what is left, the column a third of it at most.
+            if (host != null && fleet.panelOpen && room >= PANEL_ROOM) SidePanel(fleet, host, Modifier.width(if (room >= 900.dp) 380.dp else 300.dp).fillMaxHeight())
         }
     }
 }

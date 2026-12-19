@@ -112,6 +112,8 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     /** A wide screen's panel: open or put away, and which of Changes | Files it shows. */
     var panelOpen by mutableStateOf(true)
     var panelFiles by mutableStateOf(false)
+    /** What a wide screen's third column shows (0.31): changes, pull, about or files. */
+    var panelOf by mutableStateOf("changes")
     /** The page under a sheet. */
     val below get() = pages.lastOrNull { it !is Overlay }
     var searchFocus by mutableStateOf(false)
