@@ -1396,6 +1396,16 @@ impl SettingsScreen {
         }
     }
 
+    /// What a section's icon says, where the sections show their icons
+    /// alone.
+    pub fn tip(&self, now: &Now, size: (usize, usize), scale: f64, x: f64, y: f64) -> Option<&'static str> {
+        let form = self.form(now, size, scale);
+        match Self::at(&form, now, x, y) {
+            Some(Part::Section(section)) if form.narrow => Some(section.title()),
+            _ => None,
+        }
+    }
+
     /// The pointer over a pixel of the window.
     pub fn pointer(&self, now: &Now, size: (usize, usize), scale: f64, x: f64, y: f64) -> Pointer {
         Self::pointer_for(Self::at(&self.form(now, size, scale), now, x, y))

@@ -47,6 +47,7 @@ impl Viewer {
             _ => {}
         }
         self.screen = None;
+        view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         self.forget_pointer(view);
     }
@@ -99,6 +100,9 @@ impl Viewer {
         let Answer { writes, then } = card.input(view, event, &now, self.size, self.glyphs.scale);
         if let Event::Mouse(mouse) = event {
             self.pointer = card.pointer(&now, self.size, self.glyphs.scale, mouse.x, mouse.y);
+            if mouse.kind == MouseKind::Moved {
+                view.tool_tip(card.tip(&now, self.size, self.glyphs.scale, mouse.x, mouse.y));
+            }
         }
         view.request_frame();
         for (name, value) in writes {
