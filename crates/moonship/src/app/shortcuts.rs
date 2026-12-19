@@ -879,6 +879,8 @@ fn by_place(key: &Key) -> Option<(Command, Chord)> {
         (held, 0x7b) if held == CONTROL | COMMAND => (Command::DividerLeft, chord("\u{f702}", held)),
         (held, 0x7c) if held == CONTROL | COMMAND => (Command::DividerRight, chord("\u{f703}", held)),
         (held, 0x7e) if held == CONTROL | COMMAND => (Command::DividerUp, chord("\u{f700}", held)),
+        (held, 0x7e) if held == CONTROL | OPTION => (Command::PreviousMessage, chord("\u{f700}", held)),
+        (held, 0x7d) if held == CONTROL | OPTION => (Command::NextMessage, chord("\u{f701}", held)),
         (held, 0x7d) if held == CONTROL | COMMAND => (Command::DividerDown, chord("\u{f701}", held)),
         (held, 0x18) if held == CONTROL | COMMAND => (Command::BalanceSplit, chord("=", held)),
         _ => return None,
