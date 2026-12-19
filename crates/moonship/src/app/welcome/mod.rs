@@ -1208,7 +1208,7 @@ impl Welcome {
         let gap = px(14.);
         let side = at.width < px(420.);
         let card_w = if side { at.width } else { (at.width - gap) / 2 };
-        let card_h = px(214.);
+        let card_h = px(248.);
         let mut end = at.y;
         for (n, chat) in [true, false].into_iter().enumerate() {
             let r = if side { Rect { x: at.x, y: at.y + n as i32 * (card_h + gap), width: card_w, height: card_h } } else { Rect { x: at.x + n as i32 * (card_w + gap), y: at.y, width: card_w, height: card_h } };
@@ -1225,7 +1225,7 @@ impl Welcome {
                 p.fill(r, 12., tint(theme.chrome.card, 0xff));
                 p.fill(r, 12., if lit && !chosen { theme.chrome.tab } else { theme.chrome.group });
             }
-            let picture = Rect { x: r.x + px(12.), y: r.y + px(12.), width: r.width - px(24.), height: px(118.) };
+            let picture = Rect { x: r.x + px(12.), y: r.y + px(12.), width: r.width - px(24.), height: px(152.) };
             if let Some((theme, p)) = &mut pen.paint {
                 preview(p, picture, chat, theme);
             }
@@ -1603,55 +1603,75 @@ fn ago(used: u64) -> String {
     }
 }
 
-/// A small picture of how an agent opens: as a chat, or in its Terminal.
+/// A small picture of an agent at work in each: the same ask, the same
+/// change and the same answer, as a chat draws them and as a Terminal shows
+/// them.
 fn preview(p: &mut Paint<'_, '_>, r: Rect, chat: bool, theme: &Theme) {
     let c = &theme.chrome;
-    let ground = theme.background;
+    let (ground, ink) = (theme.background, theme.foreground);
+    let (added, removed) = (theme.status_label("done"), theme.status_label("error"));
     p.fill(r, 9., tint(ground, 0xff));
-    let ink = theme.foreground;
-    let bar = |p: &mut Paint<'_, '_>, x: i32, y: i32, w: i32, color: [u8; 4]| {
-        let h = p.px(5.);
-        p.fill(Rect { x, y, width: w, height: h }, 2.5, color);
+    let inside = p.inset(r, 12., 10.);
+    let line_h = p.px(15.);
+    // A line of the change, on its tint.
+    let diff = |p: &mut Paint<'_, '_>, y: i32, sign: &str, words: &str, color: [u8; 3]| {
+        let band = Rect { x: inside.x, y, width: inside.width, height: line_h - p.px(1.) };
+        p.fill(band, 3., tint(color, 0x2a));
+        p.text(Rect { x: band.x + p.px(6.), width: p.px(12.), ..band }, sign, Style::Code, Align::Start, color);
+        p.text(Rect { x: band.x + p.px(18.), width: band.width - p.px(22.), ..band }, words, Style::Code, Align::Start, ink);
     };
-    let inside = p.inset(r, 14., 12.);
     if chat {
-        // The person's message on the right, the answer under it, a step,
-        // and the field at the foot.
-        let bubble = Rect { x: inside.x + inside.width * 45 / 100, y: inside.y, width: inside.width * 55 / 100, height: p.px(22.) };
-        p.fill(bubble, 9., tint(theme.accent(), 0x40));
-        bar(p, bubble.x + p.px(10.), bubble.y + p.px(8.5), bubble.width * 6 / 10, tint(ink, 0x99));
-        let mut y = bubble.y + bubble.height + p.px(10.);
-        for (n, share) in [92, 78, 60].into_iter().enumerate() {
-            bar(p, inside.x, y, inside.width * share / 100, tint(ink, if n == 0 { 0x80 } else { 0x5a }));
-            y += p.px(10.);
-        }
-        let step = Rect { x: inside.x, y: y + p.px(2.), width: inside.width * 40 / 100, height: p.px(14.) };
-        p.fill(step, 7., c.tile);
-        p.sized(Rect { width: p.px(14.), ..step }, Icon::Check, 8., theme.status_label("done"));
-        bar(p, step.x + p.px(16.), step.y + p.px(4.5), step.width - p.px(24.), tint(ink, 0x50));
-        let field = Rect { x: inside.x, y: r.y + r.height - p.px(12. + 20.), width: inside.width, height: p.px(20.) };
-        p.fill(field, 10., c.edge);
-        p.fill(p.inset(field, 0.5, 0.5), 9.5, c.tile);
-        let send = Rect { x: field.x + field.width - p.px(18.), y: field.y + p.px(3.), width: p.px(14.), height: p.px(14.) };
+        // The ask on the right, the step that changed a file and its
+        // change, the answer, and the field at the foot.
+        let ask = "Fix the flaky login test";
+        let ask_w = ((Style::Note.wide(ask) * p.scale).ceil() as i32 + p.px(20.)).min(inside.width);
+        let bubble = Rect { x: inside.x + inside.width - ask_w, y: inside.y, width: ask_w, height: p.px(22.) };
+        p.fill(bubble, 11., tint(theme.accent(), 0x38));
+        p.text(p.inset(bubble, 10., 0.), ask, Style::Note, Align::Start, ink);
+        let mut y = bubble.y + bubble.height + p.px(7.);
+        let step = Rect { x: inside.x, y, width: inside.width, height: p.px(15.) };
+        p.sized(Rect { width: p.px(13.), ..step }, Icon::File, 10., c.secondary);
+        let edited = "Edited auth.test.ts";
+        let edited_w = (Style::Caption.wide(edited) * p.scale).ceil() as i32;
+        p.text(Rect { x: step.x + p.px(17.), width: edited_w + p.px(2.), ..step }, edited, Style::Caption, Align::Start, c.secondary);
+        let counts = Rect { x: step.x + p.px(23.) + edited_w, width: p.px(60.), ..step };
+        p.text(counts, "+1", Style::Code, Align::Start, added);
+        p.text(Rect { x: counts.x + p.px(18.), ..counts }, "−1", Style::Code, Align::Start, removed);
+        y += p.px(19.);
+        diff(p, y, "−", "await sleep(100)", removed);
+        y += line_h;
+        diff(p, y, "+", "await findByText(\"Welcome\")", added);
+        y += line_h + p.px(6.);
+        p.text(Rect { x: inside.x, y, width: inside.width, height: p.px(15.) }, "The test now waits for the page, not a timer.", Style::Note, Align::Start, ink);
+        let field = Rect { x: inside.x, y: r.y + r.height - p.px(10. + 22.), width: inside.width, height: p.px(22.) };
+        p.fill(field, 11., c.edge);
+        p.fill(p.inset(field, 0.5, 0.5), 10.5, c.tile);
+        p.text(Rect { x: field.x + p.px(10.), width: field.width - p.px(36.), ..field }, "Ask a follow-up…", Style::Note, Align::Start, c.tertiary);
+        let send = Rect { x: field.x + field.width - p.px(19.), y: field.y + p.px(4.), width: p.px(14.), height: p.px(14.) };
         p.fill(send, 7., tint(theme.accent(), 0xff));
+        p.sized(send, Icon::Up, 8., [0xff; 3]);
     } else {
-        // A prompt, the agent's frame, its lines and a cursor.
-        let mut y = inside.y + p.px(2.);
-        p.text(Rect { x: inside.x, y: y - p.px(3.), width: p.px(14.), height: p.px(12.) }, "❯", Style::Code, Align::Start, theme.accent());
-        bar(p, inside.x + p.px(14.), y, inside.width * 30 / 100, tint(ink, 0x99));
-        y += p.px(14.);
-        let frame = Rect { x: inside.x, y, width: inside.width, height: p.px(48.) };
-        p.fill(frame, 5., tint(ink, 0x30));
-        p.fill(p.inset(frame, 0.5, 0.5), 4.5, tint(ground, 0xff));
-        let mut line = frame.y + p.px(9.);
-        for (n, share) in [70, 85, 55].into_iter().enumerate() {
-            let color = if n == 1 { tint(theme.hue(2).0, 0xb0) } else { tint(ink, 0x70) };
-            bar(p, frame.x + p.px(10.), line, (frame.width - p.px(20.)) * share / 100, color);
-            line += p.px(12.);
-        }
-        y = frame.y + frame.height + p.px(10.);
-        p.text(Rect { x: inside.x, y: y - p.px(3.), width: p.px(14.), height: p.px(12.) }, ">", Style::Code, Align::Start, ink);
-        p.fill(Rect { x: inside.x + p.px(14.), y: y - p.px(1.), width: p.px(7.), height: p.px(11.) }, 1., tint(theme.cursor, 0xff));
+        // What the agent's own screen shows of the same: the prompt, the
+        // ask, the step, its change, the answer and the cursor.
+        let mut y = inside.y;
+        let text = |p: &mut Paint<'_, '_>, y: i32, mark: (&str, Rgb), words: &str, color: Rgb| {
+            let row = Rect { x: inside.x, y, width: inside.width, height: line_h };
+            p.text(Rect { width: p.px(14.), ..row }, mark.0, Style::Code, Align::Start, mark.1);
+            p.text(Rect { x: row.x + p.px(14.), width: row.width - p.px(14.), ..row }, words, Style::Code, Align::Start, color);
+        };
+        text(p, y, ("❯", theme.accent()), "claude", ink);
+        y += line_h;
+        text(p, y, (">", c.tertiary), "fix the flaky login test", ink);
+        y += line_h;
+        text(p, y, ("●", added), "Update(auth.test.ts)", ink);
+        y += line_h;
+        diff(p, y, "−", "await sleep(100)", removed);
+        y += line_h;
+        diff(p, y, "+", "await findByText(\"Welcome\")", added);
+        y += line_h;
+        text(p, y, ("●", added), "Done. It waits for the page.", ink);
+        y += line_h;
+        p.fill(Rect { x: inside.x, y: y + p.px(2.), width: p.px(7.), height: p.px(12.) }, 1., tint(theme.accent(), 0xff));
     }
 }
 
