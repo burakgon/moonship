@@ -122,6 +122,22 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_micros() as u64)
 }
 
+/// The parent of process `pid`, whoever's it is: the kernel tells it of
+/// root's processes too, as `ps` reads it, where `process` tells nothing.
+pub fn parent(pid: Pid) -> Option<Pid> {
+    // CTL_KERN, KERN_PROC, KERN_PROC_PID: one `struct kinfo_proc`, 648
+    // bytes on 64-bit macOS, whose `kp_eproc.e_ppid` is at 560.
+    let mut asked = [1, 14, 1, pid];
+    let mut info = [0u8; 648];
+    let mut size = info.len();
+    // SAFETY: the buffer holds as many bytes as `size` says.
+    let told = unsafe { sysctl(asked.as_mut_ptr(), 4, info.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    if told != 0 || size != info.len() {
+        return None;
+    }
+    Some(Pid::from_ne_bytes(info[560..564].try_into().ok()?))
+}
+
 /// What the kernel tells of process `pid`, if it is still running: of one
 /// that has exited, still to be collected by its parent, it tells nothing.
 pub fn process(pid: Pid) -> Option<Process> {

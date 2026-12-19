@@ -203,6 +203,11 @@ pub fn children(pid: Pid) -> Vec<Pid> {
         .collect()
 }
 
+/// The parent of process `pid`, whoever's it is.
+pub fn parent(pid: Pid) -> Option<Pid> {
+    since_boot(pid).map(|process| process.parent)
+}
+
 pub fn process(pid: Pid) -> Option<Process> {
     let mut process = since_boot(pid)?;
     // A PID and time since boot can recur on the next boot. Include when

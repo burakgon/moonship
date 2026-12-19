@@ -55,13 +55,19 @@ impl Core {
     /// own commands, not a wall: a program of the person's own account can
     /// write the files they guard itself.
     pub(super) fn person(&self, pid: Pid) -> bool {
+        // Up to launchd or init, through root's processes too, as `login`
+        // and `sshd` are: a Terminal of this Core on the way is its.
         let mut at = pid;
         for _ in 0..64 {
             if at <= 1 {
                 break;
             }
-            let Some(process) = sys::process(at) else { return false };
-            at = process.parent;
+            let here = |(&id, t): (&u32, &Terminal)| self.live(id) && (t.pid == at || self.layout.shown_from_background(id) == Some(at));
+            if self.terminals.iter().any(here) {
+                return false;
+            }
+            let Some(parent) = sys::parent(at) else { return false };
+            at = parent;
         }
         if at > 1 {
             return false;
@@ -69,7 +75,7 @@ impl Core {
         // A session outlives its leader: one a Terminal began whose program
         // ended is still that Terminal's, where no process took its number.
         let Some(session) = sys::session(pid) else { return false };
-        let ended = |t: &Terminal| t.pid == session && sys::process(session).is_none();
+        let ended = |t: &Terminal| t.pid == session && sys::parent(session).is_none();
         if self.terminals.values().any(ended) {
             return false;
         }

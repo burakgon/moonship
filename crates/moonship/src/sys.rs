@@ -834,6 +834,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_process_s_parent_is_told_as_ps_tells_it_for_root_s_processes_too() {
+        let own = std::process::id() as Pid;
+        assert_eq!(parent(own), process(own).map(|process| process.parent));
+        let listed = std::process::Command::new("ps").args(["-axo", "pid=,ppid=,user="]).output().unwrap().stdout;
+        let rows: Vec<(Pid, Pid, String)> = String::from_utf8_lossy(&listed)
+            .lines()
+            .filter_map(|row| {
+                let mut words = row.split_whitespace();
+                Some((words.next()?.parse().ok()?, words.next()?.parse().ok()?, words.next()?.to_owned()))
+            })
+            .collect();
+        // Root's first, where this computer shows them: a Mac always does.
+        let mut asked: Vec<_> = rows.iter().filter(|(pid, _, user)| user == "root" && *pid > 1).take(20).collect();
+        assert!(cfg!(not(target_os = "macos")) || !asked.is_empty());
+        asked.extend(rows.iter().filter(|(pid, _, user)| user != "root" && *pid > 1).take(20));
+        // A process may end between the two looks: most are still there.
+        let same = asked.iter().filter(|(pid, ppid, _)| parent(*pid) == Some(*ppid)).count();
+        assert!(asked.is_empty() || same * 2 > asked.len(), "{same} of {}", asked.len());
+    }
+
+    #[test]
     fn a_process_tells_the_files_it_holds_open_and_no_more_once_it_closed_them() {
         let path = std::env::temp_dir().join(format!("ms-open-{}", std::process::id()));
         let file = std::fs::File::create(&path).unwrap();
