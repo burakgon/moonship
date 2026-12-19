@@ -1113,9 +1113,9 @@ impl Welcome {
         let end_w = end_words.map_or(0, |(words, _)| (Style::Note.wide(words) * pen.scale).ceil() as i32 + px(8.));
         let text_x = at.x + px(13. + 34. + 12.);
         let room = at.x + at.width - px(14.) - button_w.max(end_w) - px(if button_w + end_w > 0 { 12. } else { 0. }) - text_x;
-        // Words too long for a narrow window take a second line, and the
-        // row grows for it; a line of code stays one, beside its Copy.
-        let lines = if line.1 == Style::Code { Vec::new() } else { wrap(line.0, line.1, room, scale, 2) };
+        // Words too long for the room take a second line, and the row grows
+        // for it.
+        let lines = wrap(line.0, line.1, room, scale, 2);
         let r = Rect { height: px(ROW) + if lines.len() > 1 { px(17.) } else { 0 }, ..at };
         Self::group(pen, r);
         let tile = Rect { x: r.x + px(13.), y: r.y + (r.height - px(34.)) / 2, width: px(34.), height: px(34.) };
@@ -1132,8 +1132,7 @@ impl Welcome {
                 pen.text(Rect { x: text_x, y: r.y + px(31.) + n as i32 * px(17.), width: room, height: px(17.) }, words, line.1, Align::Start, line.2);
             }
         } else {
-            let line_room = if line.1 == Style::Code { room - px(COPY) } else { room };
-            pen.text(Rect { x: text_x, y: r.y + px(31.), width: line_room, height: px(17.) }, line.0, line.1, Align::Start, line.2);
+            pen.text(Rect { x: text_x, y: r.y + px(31.), width: room, height: px(17.) }, line.0, line.1, Align::Start, line.2);
         }
         pen.said(&format!("{title_words}: {}", line.0));
         if let Some((part, words, face)) = button {
@@ -1142,6 +1141,46 @@ impl Welcome {
         } else if let Some((words, ink)) = end_words {
             pen.text(Rect { x: r.x + r.width - px(14.) - end_w, y: r.y, width: end_w, height: r.height }, words, Style::Note, Align::End, ink);
             pen.said(words);
+        }
+        r.y + r.height
+    }
+
+    /// A missing agent: the line its makers give, whole, with its Copy, and
+    /// what installs it. The line goes beside the button where it fits
+    /// there whole, else under the name and the button, as wide as the row.
+    fn install_row(pen: &mut Pen<'_, '_, '_>, at: Rect, agent: Agent, line: &str, button: Button<'_>, copied: bool) -> i32 {
+        let scale = pen.scale;
+        let px = move |points: f64| (points * scale).round() as i32;
+        let button_w = button.as_ref().map_or(0, |(_, words, _)| pen.button_wide(words));
+        let text_x = at.x + px(13. + 34. + 12.);
+        let beside = at.x + at.width - px(14.) - button_w - px(if button_w > 0 { 12. } else { 0. }) - text_x;
+        let whole = |lines: &[String], room: i32| lines.iter().all(|line| (Style::Code.wide(line) * scale).ceil() as i32 <= room);
+        let next_to = wrap(line, Style::Code, beside - px(COPY), scale, 2);
+        let (under, room, lines) = match whole(&next_to, beside - px(COPY)) {
+            true => (false, beside - px(COPY), next_to),
+            false => {
+                let room = at.x + at.width - px(14. + COPY) - text_x;
+                (true, room, wrap(line, Style::Code, room, scale, 3))
+            }
+        };
+        let top = px(if under { 44. } else { 31. });
+        let r = Rect { height: (top + lines.len() as i32 * px(17.) + px(12.)).max(px(ROW)), ..at };
+        Self::group(pen, r);
+        let tile = Rect { x: r.x + px(13.), y: if under { r.y + px(13.) } else { r.y + (r.height - px(34.)) / 2 }, width: px(34.), height: px(34.) };
+        pen.tile(tile, Some(agent), true);
+        pen.text(Rect { x: text_x, y: r.y + px(11.), width: beside, height: px(18.) }, agent.title(), Style::Name, Align::Start, |t| t.chrome.label);
+        for (n, words) in lines.iter().enumerate() {
+            pen.text(Rect { x: text_x, y: r.y + top + n as i32 * px(17.), width: room, height: px(17.) }, words, Style::Code, Align::Start, |t| t.chrome.secondary);
+        }
+        pen.said(&format!("{}: {line}", agent.title()));
+        // Copy, after the end of the line.
+        let last = lines.last().map_or(line, String::as_str);
+        let line_w = ((Style::Code.wide(last) * scale).ceil() as i32).min(room);
+        let copy = Rect { x: text_x + line_w.max(0) + px(4.), y: r.y + top - px(2.) + lines.len().saturating_sub(1) as i32 * px(17.), width: px(22.), height: px(20.) };
+        pen.icon_button(copy, Part::CopyLine(agent), if copied { Icon::Check } else { Icon::Copy }, if copied { "Copied" } else { "Copy" });
+        if let Some((part, words, face)) = button {
+            let y = if under { r.y + px(9.) } else { r.y + (r.height - px(BUTTON)) / 2 };
+            pen.button(Rect { x: r.x + r.width - px(14.) - button_w, y, width: button_w, height: px(BUTTON) }, part, words, face);
         }
         r.y + r.height
     }
@@ -1164,17 +1203,9 @@ impl Welcome {
             let known = |found: &Found| [found.version.as_str(), found.plan.as_str(), found.at.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
             y = match found.is {
                 Is::Missing => {
-                    // The line its makers give, and what installs it.
                     let install = now.here.then_some((Part::Install(found.agent), "Install in a Terminal", Face::Plain));
-                    let line = entry.line();
-                    let end = Self::row(pen, r, Lead::Agent(found.agent, true), title_words, (&line, Style::Code, |t| t.chrome.secondary), install, None);
-                    // Copy, beside the line's end.
-                    let button_w = if now.here { pen.button_wide("Install in a Terminal") + px(12.) } else { 0 };
-                    let line_w = ((Style::Code.wide(&line) * pen.scale).ceil() as i32).min(at.width - px(13. + 34. + 12. + 14. + COPY) - button_w);
                     let copied = self.copied.as_ref().is_some_and(|(part, _)| *part == Part::CopyLine(found.agent));
-                    let copy = Rect { x: r.x + px(13. + 34. + 12.) + line_w.max(0) + px(4.), y: r.y + px(29.), width: px(22.), height: px(20.) };
-                    pen.icon_button(copy, Part::CopyLine(found.agent), if copied { Icon::Check } else { Icon::Copy }, if copied { "Copied" } else { "Copy" });
-                    end
+                    Self::install_row(pen, r, found.agent, &entry.line(), install, copied)
                 }
                 Is::Checking => Self::row(pen, r, Lead::Agent(found.agent, false), title_words, ("Checking…", Style::Note, |t| t.chrome.tertiary), None, None),
                 Is::Installing => Self::row(pen, r, Lead::Agent(found.agent, true), title_words, ("Installing in its Terminal…", Style::Note, |t| t.chrome.secondary), None, None),
