@@ -298,7 +298,7 @@ private fun block(entries: List<Entry>, starts: List<Starting>, folded: Boolean,
             is HelperRow -> found(row.entry.workspace) && !row.entry.own || row.helper.name.contains(query, true) ||
                 row.helper.line.text.contains(query, true) || row.helper.made?.contains(query, true) == true
             is StartRow -> row.start.name.contains(query, true)
-            is ProjectRow -> false
+            is ProjectRow, is AwayRow -> false
         }
     }.toMutableSet()
     // What a found row stands under comes with it: the agent a Helper hangs under, the name of a task with several.

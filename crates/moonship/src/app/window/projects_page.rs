@@ -1,0 +1,245 @@
+//! The Projects page in the window: the computers it shows, where what is
+//! chosen on it goes, and the cleanup a project's rule lets go by itself.
+use super::*;
+use super::menu::{Menu, Offer};
+use crate::app::projects_page::{Listed, Outcome, Pick, ProjectsPage, Section, title_of};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// When the window next asks each computer to delete what its projects'
+/// rules let go by themselves: a while after it starts, then every hour.
+static NEXT_CLEANUP: Mutex<Option<Instant>> = Mutex::new(None);
+const FIRST_CLEANUP: Duration = Duration::from_secs(120);
+const EVERY_CLEANUP: Duration = Duration::from_secs(3600);
+
+impl Viewer {
+    /// Opens the page on `pick`, on the computer named, or the one in
+    /// front: a tab for each computer that answers, the one in front
+    /// first. Open, it goes there.
+    pub(super) fn open_projects(&mut self, view: View, pick: Pick, computer: Option<String>) {
+        view.request_frame();
+        let waker = view.waker();
+        let paste = matches!(pick, Pick::Add).then(|| pasted_address(view)).flatten();
+        if let Some(page) = &mut self.projects_page {
+            if let Some(at) = computer.as_ref().and_then(|name| page.sections.iter().position(|section| section.computer == *name)) {
+                page.go_to_tab(at, &waker);
+            }
+            if paste.is_some() {
+                page.adding.paste = paste;
+            }
+            page.choose(pick, &waker);
+            return;
+        }
+        let mut sections = vec![section(&self.connection, self.bar.as_ref(), true)];
+        let routes = self.fleet.routes();
+        let mut others: Vec<Section> = Vec::new();
+        for (name, bar) in self.fleet.ready_bars() {
+            if name == self.connection.name() {
+                continue;
+            }
+            if let Some(route) = routes.iter().find(|route| route.name() == name) {
+                others.push(section(route, Some(bar), false));
+            }
+        }
+        others.sort_by_key(|section| section.computer != "local");
+        sections.extend(others);
+        self.agent_picker = None;
+        self.agents_card = None;
+        self.finding = None;
+        self.screen = None;
+        let mut page = ProjectsPage::new(sections, Pick::All);
+        if let Some(at) = computer.as_ref().and_then(|name| page.sections.iter().position(|section| section.computer == *name)) {
+            page.tab = at;
+        }
+        page.adding.paste = paste;
+        page.choose(pick, &waker);
+        self.projects_page = Some(page);
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// Opens the page on the project of a workspace of the list.
+    pub(super) fn open_project_of(&mut self, view: View, workspace: &str) {
+        let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == workspace)).map(|ws| ws.root.clone());
+        match root {
+            Some(root) => self.open_projects(view, Pick::Project(root), None),
+            None => self.open_projects(view, Pick::All, None),
+        }
+    }
+
+    /// The cleanup of the project of a workspace of the list.
+    pub(super) fn clean_up_project_of(&mut self, view: View, workspace: &str) {
+        let root = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == workspace)).map(|ws| ws.root.clone());
+        self.open_projects(view, Pick::Cleanup(root), None);
+    }
+
+    pub(super) fn close_projects_page(&mut self, view: View) {
+        self.projects_page = None;
+        native::set_pointer(Pointer::Arrow);
+        view.request_frame();
+    }
+
+    pub(super) fn projects_input(&mut self, view: View, event: &Event) -> bool {
+        if matches!(event, Event::Frame) {
+            self.tend_projects(view);
+            return false;
+        }
+        let Some(page) = &mut self.projects_page else { return false };
+        match event {
+            Event::Wake => {
+                if page.poll(&view.waker()) {
+                    view.request_frame();
+                }
+                return false;
+            }
+            Event::Command(number) => match Command::numbered(*number) {
+                Some(Command::SelectAll) => {
+                    page.select_all();
+                    view.request_frame();
+                    return true;
+                }
+                Some(Command::CloseTerminal) => {
+                    self.close_projects_page(view);
+                    return true;
+                }
+                Some(Command::ClearScrollback) => return true,
+                Some(Command::Bigger | Command::Smaller | Command::ActualSize | Command::AddProject | Command::Projects | Command::CleanUpWorkspaces) | None => return false,
+                Some(_) => {
+                    self.close_projects_page(view);
+                    return false;
+                }
+            },
+            Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
+            Event::Drop { .. } => return true,
+            _ => return false,
+        }
+        match page.input(view, event, self.size, self.glyphs.scale) {
+            Outcome::Stay => {}
+            Outcome::Close => self.close_projects_page(view),
+            Outcome::Start(under) => {
+                let Some(root) = page.root().map(str::to_owned) else { return true };
+                let Some(section) = page.sections.get(page.tab) else { return true };
+                let told = section.told.get(&root).map(|told| told.start.clone()).unwrap_or_default();
+                let (default, branches) = match section.about.get(&root) {
+                    Some(Ok(about)) => (about.default.clone(), about.branches.clone()),
+                    _ => (String::new(), Vec::new()),
+                };
+                let mut menu = Menu::new();
+                let first = if default.is_empty() { "Its default branch".to_owned() } else { format!("{default} (its default)") };
+                menu.choose(first, told.is_empty(), Offer::ProjectStart(page.tab, root.clone(), String::new()));
+                menu.rule();
+                for branch in branches.into_iter().filter(|branch| *branch != default).take(40) {
+                    let holds = branch == told;
+                    menu.choose(branch.clone(), holds, Offer::ProjectStart(page.tab, root.clone(), branch));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Outcome::OpenFolder => {
+                let computer = page.sections.get(page.tab).map(|section| section.computer.clone()).unwrap_or_default();
+                self.close_projects_page(view);
+                if computer == self.connection.name() {
+                    self.want_folder(view, starting::Wanted::Project);
+                } else {
+                    self.list_action(view, crate::app::sidebar::Action::Folder(computer));
+                }
+            }
+        }
+        true
+    }
+
+    /// The branch a project's new work starts from, as its menu chose it.
+    pub(super) fn project_start(&mut self, view: View, section: usize, root: String, branch: String) {
+        if let Some(page) = &mut self.projects_page {
+            page.set_start(section, root, branch, &view.waker());
+            view.request_frame();
+        }
+    }
+
+    /// Tells the page each computer's projects as its list has them now,
+    /// and asks each computer, now and then, to delete what its projects'
+    /// rules let go by themselves.
+    fn tend_projects(&mut self, view: View) {
+        if let Some(page) = &mut self.projects_page {
+            let here = self.connection.name().to_owned();
+            if let Some(bar) = self.bar.as_ref().filter(|bar| bar.projects.ready) {
+                page.listed(&here, listed(bar));
+            }
+            for (name, bar) in self.fleet.ready_bars() {
+                if name != here && bar.projects.ready {
+                    page.listed(name, listed(bar));
+                }
+            }
+        }
+        let now = Instant::now();
+        let Ok(mut next) = NEXT_CLEANUP.lock() else { return };
+        match *next {
+            None => *next = Some(now + FIRST_CLEANUP),
+            Some(at) if at <= now => {
+                *next = Some(now + EVERY_CLEANUP);
+                let mut routes = vec![self.connection.clone()];
+                routes.extend(self.fleet.routes().into_iter().filter(|route| route.name() != self.connection.name()));
+                let waker = view.waker();
+                let _ = std::thread::Builder::new().name("projects-cleanup-auto".into()).spawn(move || {
+                    let mut any = false;
+                    for route in routes {
+                        // A computer of before 0.29 does not know it, and
+                        // one whose rules let nothing go answers at once.
+                        if let Ok(said) = crate::app::projects::request(&route, &["cleanup-auto"]) {
+                            any |= !said.contains(r#""deleted":[]"#);
+                        }
+                    }
+                    if any {
+                        waker.wake();
+                    }
+                });
+            }
+            Some(_) => {}
+        }
+    }
+
+    pub(super) fn draw_projects_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if let Some(page) = &self.projects_page {
+            let at = page.draw(self.size, self.glyphs.scale, &self.theme, over);
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    pub(super) fn describe_projects_page(&self) -> String {
+        self.projects_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+    }
+}
+
+/// The tab of the computer of `connection`, whose list is `bar`.
+fn section(connection: &Connection, bar: Option<&Bar>, here: bool) -> Section {
+    let mut section = Section::new(connection.name().to_owned(), title_of(connection), connection.clone(), here);
+    if let Some(bar) = bar.filter(|bar| bar.projects.ready) {
+        section.projects = listed(bar);
+        section.unread = false;
+    }
+    section
+}
+
+/// A computer's projects, as its list has them: each project once, by its
+/// own folder, the computer's home left out.
+fn listed(bar: &Bar) -> Vec<Listed> {
+    bar.projects
+        .mains()
+        .filter(|ws| bar.called(&ws.root, &ws.project) != "Home")
+        .map(|ws| {
+            let (letters, hue) = bar.tile(&ws.root, &ws.project);
+            Listed { root: ws.root.clone(), name: ws.project.clone(), workspace: ws.id.clone(), letters, hue, missing: bar.projects.missing.contains(&ws.root), git: ws.git }
+        })
+        .collect()
+}
+
+/// An address of a repository on the pasteboard, to offer in Add Project.
+fn pasted_address(view: View) -> Option<String> {
+    let text = view.pasteboard_text()?;
+    let text = text.trim();
+    if text.is_empty() || text.len() > 512 || text.contains(char::is_whitespace) {
+        return None;
+    }
+    let address = crate::projects::address::read(text, crate::projects::address::Protocol::Https).ok()?;
+    // A folder of this computer is no address to clone from.
+    (!address.local).then(|| text.to_owned())
+}

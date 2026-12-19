@@ -66,6 +66,9 @@ pub(super) struct Editor {
     redo: Vec<TextField>,
     run: Run,
     look: Look,
+    /// Words being said into the field, shown at its cursor until they
+    /// land (voice, 0.29).
+    pub heard: Option<crate::app::voice::Shown>,
 }
 
 #[derive(Clone, Copy)]
@@ -231,6 +234,7 @@ impl Editor {
             redo: vec![],
             run: Run::default(),
             look: MESSAGE,
+            heard: None,
         }
     }
     /// The message of a commit, in the panel.
@@ -265,21 +269,29 @@ impl Editor {
     }
     fn layout(&self, a: Area) -> (Ref<'_, Layout>, usize) {
         let f = &self.field;
-        let cursor = f.cursor
-            + f.composing
-                .chars()
-                .take(f.composing_cursor)
-                .map(char::len_utf8)
-                .sum::<usize>();
+        let heard = self.heard.as_ref().map_or("", |h| h.text.as_str());
+        // While words are heard, the caret stands after them.
+        let cursor = if heard.is_empty() {
+            f.cursor
+                + f.composing
+                    .chars()
+                    .take(f.composing_cursor)
+                    .map(char::len_utf8)
+                    .sum::<usize>()
+        } else {
+            f.cursor + f.composing.len() + heard.len()
+        };
         {
             let mut cached = self.layout.borrow_mut();
             if cached.room != a.r.width
                 || cached.scale != a.scale
                 || !f.composing.is_empty()
+                || !heard.is_empty()
                 || cached.text != f.value
             {
                 let mut text = f.value.clone();
                 text.insert_str(f.cursor, &f.composing);
+                text.insert_str(f.cursor + f.composing.len(), heard);
                 let style = self.look.style;
                 let rows = wrap(&text, (a.r.width as f64 / a.scale - 3.).max(3.), |s| style.wide(s));
                 *cached = Layout {
@@ -427,7 +439,7 @@ impl Editor {
         let (l, _) = self.layout(a);
         let y = (m.y - a.r.y as f64) / a.line as f64;
         let i = (y + self.offset.get()).floor().max(0.) as usize;
-        let at = l.pos(i.min(l.rows.len() - 1), m.x - a.r.x as f64);
+        let at = self.unheard(l.pos(i.min(l.rows.len() - 1), m.x - a.r.x as f64));
         drop(l);
         self.changed();
         self.run.end();
@@ -445,6 +457,20 @@ impl Editor {
         }
         true
     }
+    /// A place in what is laid out, as a place in what is written: the
+    /// words heard at the cursor are not written yet.
+    fn unheard(&self, at: usize) -> usize {
+        let Some(heard) = &self.heard else { return at };
+        let f = &self.field;
+        let extra = f.composing.len() + heard.text.len();
+        if at <= f.cursor {
+            at
+        } else if at < f.cursor + extra {
+            f.cursor
+        } else {
+            (at - extra).min(f.value.len())
+        }
+    }
     fn vertical(&mut self, dir: isize, extend: bool, rect: Rect, scale: f64) {
         let (l, pos) = self.layout(self.area(rect, scale));
         let row = l.row(pos);
@@ -456,6 +482,7 @@ impl Editor {
         } else {
             l.pos(row.saturating_add_signed(dir).min(l.rows.len() - 1), x)
         };
+        let at = self.unheard(at);
         drop(l);
         self.column = Some(x);
         self.run.end();
@@ -600,10 +627,14 @@ impl Editor {
                 height: a.line,
                 ..a.r
             };
+            // What is selected is replaced by the words heard, which stand
+            // at the cursor, at its one end.
+            let shifted = |at: usize| if self.heard.is_some() && at > self.field.cursor { at + self.heard.as_ref().map_or(0, |h| h.text.len()) } else { at };
             if let Some((s, e)) = self
                 .field
                 .selection()
                 .filter(|_| self.field.composing.is_empty())
+                .map(|(s, e)| (shifted(s), shifted(e)))
                 && s < row.end
                 && row.start < e
             {
@@ -637,6 +668,21 @@ impl Editor {
                     Align::Start,
                     theme.chrome.secondary,
                 );
+            } else if let Some(heard) = self.heard.as_ref().filter(|h| !h.text.is_empty()) {
+                // The words being said: those that may still change are
+                // lighter than what stands.
+                let start = self.field.cursor + self.field.composing.len();
+                let soft = start + heard.settled.min(heard.text.len());
+                let end = start + heard.text.len();
+                let mut at = row.start;
+                for (to, ink) in [(start, theme.chrome.label), (soft, theme.chrome.label), (end, theme.chrome.tertiary), (row.end, theme.chrome.label)] {
+                    let to = to.clamp(at, row.end);
+                    if to > at && l.text.is_char_boundary(at) && let Some(piece) = l.text.get(at..to) {
+                        let x = l.x(i, at).round() as i32;
+                        p.text(Rect { x: r.x + x, width: (r.width - x).max(0), ..r }, piece, self.look.style, Align::Start, ink);
+                    }
+                    at = to;
+                }
             } else {
                 p.text(
                     r,

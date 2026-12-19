@@ -130,18 +130,37 @@ pub(in crate::app) fn draw(
     text:&str,
     lang:Language,
 ) {
+    draw_row(p, theme, room, text, 0, lang)
+}
+
+/// As `draw`, for what of `text` is from its byte `from`: `text` is the
+/// line up to the end of a row that starts there, so that a row a comment
+/// or a string goes on into has its colour.
+pub(in crate::app) fn draw_row(
+    p:&mut crate::app::card::Paint<'_, '_>,
+    theme:&Theme,
+    room:crate::app::sidebar::Rect,
+    text:&str,
+    from:usize,
+    lang:Language,
+) {
     use crate::app::{glyphs::Style,renderer::Align,sidebar::Rect,text_field::{visible,measure}};
     let end = room.x+room.width;
     let mut x = room.x;
     let line=visible(text);
+    // Each character is made visible alone: what is before the row is the
+    // start of the line made visible.
+    let skip = text.get(..from).map_or(0, |before| visible(before).len());
     let cell = if line.is_ascii() {measure("0000000000000000",p.scale) as f64 / 16.}else{0.};
     for (span,tone) in lex(lang,&line) {
+        if span.end <= skip {continue;}
         if x>=end {break;}
+        let span = span.start.max(skip)..span.end;
         let token=&line[span.clone()];
         if !token.trim().is_empty() {
             p.text(Rect { x, width: end - x + p.px(48.), ..room },token,Style::Diff, Align::Start, tone.ink(theme));
         }
-        x=room.x+if cell>0. { (span.end as f64*cell).round() as i32 } else {measure(&line[..span.end],p.scale)};
+        x=room.x+if cell>0. { ((span.end - skip) as f64*cell).round() as i32 } else {measure(&line[skip..span.end],p.scale)};
     }
 }
 

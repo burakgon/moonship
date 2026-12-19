@@ -127,19 +127,47 @@ pub(super) fn list(root: &str) -> Result<List> {
     Ok(List { root: root.into(), branch, files: files.into_values().map(|change| change.file).collect() })
 }
 
-pub(super) fn patch(root: &str, file: &File) -> Result<Patch> {
-    let patch = if file.status == '?' {
-        super::patch(Path::new(root), file)
+pub(super) fn patch(root: &str, file: &File, shape: u8) -> Result<Patch> {
+    let at = Path::new(root);
+    let patch = if file.status == 'U' && shape & (OURS | THEIRS) != 0 {
+        side(at, file, shape)
+    } else if file.status == '?' {
+        // A new file is all its lines: hiding whitespace or showing the
+        // whole of it changes nothing of that.
+        super::patch(at, file)
     } else {
-        let head = git(Path::new(root), &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"], None, FAILED)
-            .or_else(|_| git(Path::new(root), &["hash-object", "-t", "tree", "/dev/null"], None, FAILED))?;
+        let head = git(at, &["rev-parse", "--quiet", "--verify", "HEAD^{commit}"], None, FAILED)
+            .or_else(|_| git(at, &["hash-object", "-t", "tree", "/dev/null"], None, FAILED))?;
         let mut args = PATCH.to_vec();
+        super::shape(&mut args, shape);
         args.extend(["--find-renames", str::from_utf8(&head).map_err(|_| FAILED)?.trim(), "--"]);
         args.extend(file.from.as_deref());
         args.push(&file.path);
-        finish_patch(Path::new(root), file, git(Path::new(root), &args, None, FAILED)?)
+        super::shaped(at, file, git(at, &args, None, FAILED)?, shape)
     };
     patch.map_err(|reason| if reason == UNSUPPORTED && file.status != 'U' { BINARY } else { reason })
+}
+
+/// One side of a file in conflict against the version both sides started
+/// from: what the branch changed, or what comes in.
+fn side(root: &Path, file: &File, shape: u8) -> Result<Patch> {
+    if !valid_path(&file.path) {
+        return Err(FAILED);
+    }
+    let stage = |n: u8| format!(":{n}:{}", file.path);
+    let (base, theirs) = (stage(1), stage(if shape & THEIRS != 0 { 3 } else { 2 }));
+    if git(root, &["rev-parse", "--quiet", "--verify", &base], None, FAILED).is_err() {
+        return Err(NO_SIDE);
+    }
+    git(root, &["rev-parse", "--quiet", "--verify", &theirs], None, SIDE_GONE)?;
+    let mut args = PATCH.to_vec();
+    super::shape(&mut args, shape);
+    args.extend([base.as_str(), theirs.as_str()]);
+    let data = git(root, &args, None, FAILED)?;
+    if data.is_empty() && shape & HIDE_SPACE == 0 {
+        return Err(SIDE_SAME);
+    }
+    super::shaped(root, file, data, shape)
 }
 
 /// The lines of a new file, or that it has none. Nothing is told of one that

@@ -73,6 +73,26 @@ public struct ChatItem: Sendable, Equatable, Identifiable {
 /// The program's answer to hello: which chat this is.
 public struct ChatHello: Sendable, Equatable {
     public let chat, epoch, agent, name, folder, version: String
+    /// The chat it began as a copy of (0.29): a fork, a side question or a
+    /// continuation by another agent.
+    public var from: ChatFrom? = nil
+}
+
+/// Where a chat that began as a copy of another came from (0.29).
+public struct ChatFrom: Sendable, Equatable {
+    public let chat, at, agent, name: String
+    /// side, continue, or empty for a fork.
+    public let way: String
+
+    public init?(_ value: ChatValue?) {
+        guard let object = value?.object, let chat = object["chat"]?.string, !chat.isEmpty, chat.utf8.count <= 256
+        else { return nil }
+        self.chat = chat
+        at = object["at"]?.string ?? ""
+        agent = object["agent"]?.string ?? ""
+        name = object["name"]?.string ?? ""
+        way = object["as"]?.string ?? ""
+    }
 }
 
 /// The chat as a whole: its phase, what waits, what it can do.
@@ -87,6 +107,70 @@ public struct ChatState: Sendable, Equatable {
     public var can: Set<String> { Set(fields["can"]?.strings ?? []) }
     public var form: String { fields["form"]?.string ?? "chat" }
     public var held: String? { fields["held"]?.string }
+    /// The tokens the conversation holds and may hold (0.29: only where the
+    /// agent tells both).
+    public var context: (used: Double, of: Double)? {
+        guard let used = fields["context"]?["used"]?.number, let of = fields["context"]?["of"]?.number, of > 0,
+            used >= 0, used.isFinite, of.isFinite
+        else { return nil }
+        return (used, of)
+    }
+    /// What the whole conversation used (0.29).
+    public var usage: ChatUsage? { fields["usage"].flatMap(ChatUsage.init) }
+    /// Sub-agents still at work in the background; 0 for none.
+    public var background: Int { max(0, fields["background"]?.int ?? 0) }
+    /// It goes on at this time unless someone writes first (0.29), in
+    /// milliseconds since 1970.
+    public var goOn: Double? { fields["goOn"]?["at"]?.number.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+}
+
+/// The tokens a conversation used (0.29): read fresh, read from the cache,
+/// written; its cost in US dollars only as the agent counts it.
+public struct ChatUsage: Sendable, Equatable {
+    public let input, cached, output: Double
+    public let cost: Double?
+
+    init?(_ value: ChatValue) {
+        func count(_ key: String) -> Double? {
+            value[key]?.number.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        }
+        guard let input = count("input"), let output = count("output") else { return nil }
+        self.input = input
+        self.cached = count("cached") ?? 0
+        self.output = output
+        self.cost = count("cost")
+    }
+}
+
+/// What stands in a chat's field, as a client last wrote it (0.29): kept
+/// beside the conversation, so every window and phone finds it.
+public struct ChatDraft: Sendable, Equatable {
+    public let text: String
+    /// When, in milliseconds since 1970, and by whom.
+    public let at: Double
+    public let by: String
+    /// Quotes and files, as the program tells them.
+    public let quotes: [ChatValue]
+    public let files: [ChatValue]
+
+    public init(text: String, at: Double = 0, by: String = "", quotes: [ChatValue] = [], files: [ChatValue] = []) {
+        self.text = text
+        self.at = at
+        self.by = by
+        self.quotes = quotes
+        self.files = files
+    }
+
+    /// A draft line's member; nil where it is not one.
+    init?(_ value: ChatValue) {
+        guard let object = value.object, let text = object["text"]?.string, text.utf8.count <= 1 << 20 else { return nil }
+        self.init(
+            text: text, at: object["at"]?.number ?? 0, by: object["by"]?.string ?? "",
+            quotes: object["quotes"]?.array ?? [], files: object["files"]?.array ?? [])
+    }
+
+    /// A field emptied: a client lets older words of this chat go.
+    public var empty: Bool { text.isEmpty && quotes.isEmpty && files.isEmpty }
 }
 
 public enum ChatFailure: Error, Equatable, LocalizedError {
@@ -116,6 +200,9 @@ public final class ChatSession {
     /// In the program's order, by `at`.
     public private(set) var items: [ChatItem] = []
     public private(set) var state: ChatState?
+    /// What stands in the field, as a client last wrote it (0.29); nil where
+    /// none was told.
+    public private(set) var draft: ChatDraft?
     /// Everything up to `n` of `epoch` is held.
     public private(set) var n = 0
     public private(set) var epoch: String?
@@ -261,12 +348,13 @@ public final class ChatSession {
                 chat: line["chat"]?.string ?? "", epoch: line["epoch"]?.string ?? "",
                 agent: line["agent"]?.string ?? "",
                 name: line["name"]?.string ?? "", folder: line["folder"]?.string ?? "",
-                version: line["version"]?.string ?? "")
+                version: line["version"]?.string ?? "", from: ChatFrom(line["from"]))
             // Another epoch: another numbering; what was held goes.
             if hello.epoch != epoch {
                 items = []
                 n = 0
                 more = true
+                draft = nil
             }
             epoch = hello.epoch
             self.hello = hello
@@ -281,6 +369,7 @@ public final class ChatSession {
             insert(item)
         }
         if let grow = line["grow"]?.object { self.grow(grow) }
+        if let draft = line["draft"].flatMap(ChatDraft.init) { self.draft = draft }
         if let state = line["state"]?.object { self.state = ChatState(fields: state) }
         if let number = line["n"]?.int { n = max(n, number) }
         if line["ready"]?.bool == true { ready = true }

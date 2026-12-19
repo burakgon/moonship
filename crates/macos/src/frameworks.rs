@@ -160,6 +160,16 @@ framework! {
         fn CGEventSetIntegerValueField(event: CFTypeRef, field: u32, value: i64);
         fn CGMainDisplayID() -> u32;
         fn CGDisplayBounds(display: u32) -> CGRect;
+        fn CGDataProviderCreateWithCFData(data: CFTypeRef) -> CFTypeRef;
+        fn CGPDFDocumentCreateWithProvider(provider: CFTypeRef) -> CFTypeRef;
+        fn CGPDFDocumentIsUnlocked(document: CFTypeRef) -> bool;
+        fn CGPDFDocumentGetNumberOfPages(document: CFTypeRef) -> usize;
+        fn CGPDFDocumentGetPage(document: CFTypeRef, number: usize) -> CFTypeRef;
+        fn CGPDFPageGetBoxRect(page: CFTypeRef, kind: i32) -> CGRect;
+        fn CGPDFPageGetRotationAngle(page: CFTypeRef) -> i32;
+        fn CGPDFPageGetDrawingTransform(page: CFTypeRef, kind: i32, rect: CGRect, rotate: i32, preserve_aspect_ratio: bool) -> CGAffineTransform;
+        fn CGContextConcatCTM(context: CFTypeRef, transform: CGAffineTransform);
+        fn CGContextDrawPDFPage(context: CFTypeRef, page: CFTypeRef);
     }
     const {
         kCGColorSpaceSRGB: CFTypeRef;
@@ -279,4 +289,17 @@ pub(crate) fn loaded() -> &'static Os {
         Some(Ok(os)) => os,
         _ => panic!("the frameworks are used before they are loaded"),
     }
+}
+
+/// How a drawing is turned, moved and scaled: x' = a·x + c·y + tx,
+/// y' = b·x + d·y + ty.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CGAffineTransform {
+    pub a: f64,
+    pub b: f64,
+    pub c: f64,
+    pub d: f64,
+    pub tx: f64,
+    pub ty: f64,
 }

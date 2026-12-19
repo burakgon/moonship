@@ -237,10 +237,10 @@ impl Viewer {
         }
         let id = source.unwrap().terminal;
         let panel = panel.unwrap();
+        let scale = self.glyphs.scale;
+        let l = Layout::new(panel, scale, &self.explorer);
         let tree = &mut self.explorer;
         let f = tree.filter.as_mut().unwrap();
-        let scale = self.glyphs.scale;
-        let l = Layout::new(panel, scale);
         let mut changed = false;
         let mut open = false;
         let mut close = false;
@@ -394,9 +394,7 @@ impl Explorer {
         if changed {
             self.rebuild();
         }
-        if let Some(c) = &self.catalog
-            && let Some(i) = self.rows.iter().position(|r| r.path(c) == path)
-        {
+        if let Some(i) = self.rows.iter().position(|r| r.path == path) {
             let offset = self.offset.clamp((i + 1).saturating_sub(l.count().max(1)) as f64, i as f64);
             if offset != self.offset {
                 self.hover = None;

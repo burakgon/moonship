@@ -68,6 +68,12 @@ pub(super) struct Github {
 }
 
 impl Github {
+    /// One that reaches no GitHub, for a test of what is made of a page.
+    #[cfg(test)]
+    pub(super) fn nowhere(repo: &str) -> Self {
+        Self { program: PathBuf::from("/nonexistent/gh"), repo: repo.into() }
+    }
+
     pub(super) fn connect(repo: String) -> Result<Self, String> {
         let program = crate::agents::github_program().ok_or(INSTALL)?;
         let gh = Self { program, repo };

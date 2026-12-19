@@ -83,14 +83,10 @@ impl New {
         self.terminal = terminal;
         self
     }
-    // Called by the parts that post: `tasks` and `pr` of 0.29.
-    #[allow(dead_code)]
     pub fn link(mut self, link: impl Into<String>) -> New {
         self.link = link.into();
         self
     }
-    // Called by the parts that post: `tasks` and `pr` of 0.29.
-    #[allow(dead_code)]
     pub fn key(mut self, key: impl Into<String>) -> New {
         self.key = key.into();
         self
@@ -99,8 +95,6 @@ impl New {
     /// As `Request::List` carries it: `notify KIND TITLE BODY WORKSPACE
     /// TERMINAL LINK KEY`, each part clipped as the Core keeps it, so that
     /// the request stays under what the Core takes.
-    // Called by the parts that post: `tasks` and `pr` of 0.29.
-    #[allow(dead_code)]
     pub fn words(&self) -> Vec<String> {
         let words = ["notify", self.kind.word(), &clip(&self.title, TITLE), &clip(&self.body, BODY), &self.workspace, &self.terminal.to_string(), &clip(&self.link, LINK), &clip(&self.key, TITLE)];
         words.map(str::to_owned).to_vec()
@@ -131,8 +125,6 @@ impl New {
 
 /// The request by which any part posts a notification on the computer it
 /// asks: from a window, the command line or another computer.
-// Called by the parts that post: `tasks` and `pr` of 0.29.
-#[allow(dead_code)]
 pub fn request(new: &New) -> crate::wire::Request {
     crate::wire::Request::List(new.words())
 }

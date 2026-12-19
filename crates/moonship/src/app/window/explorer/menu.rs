@@ -2,84 +2,197 @@
 //! A remote path is never interpreted as a local path.
 use super::*;
 const MENU: isize = 1 << 19;
-const OPEN: isize = MENU;
-const SIDE: isize = MENU + 1;
-const ENTER: isize = MENU + 2;
-const RELATIVE: isize = MENU + 3;
-const FULL: isize = MENU + 4;
-const REVEAL: isize = MENU + 5;
-const REVIEW: isize = MENU + 6;
-/// actions: Open In, with the editor used last and with another.
-const OPEN_IN: isize = MENU + 7;
-const OPEN_IN_MENU: isize = MENU + 8;
+
+/// What an item of the tree's menus does, by its number after `MENU`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Do {
+    Open,
+    Side,
+    Find,
+    RelativePath,
+    Path,
+    Reveal,
+    Review,
+    NewFile,
+    NewFolder,
+    Rename,
+    Duplicate,
+    Trash,
+    Collapse,
+    Hidden,
+    Refresh,
+    Undo,
+    /// actions: Open In, with the editor used last and with another.
+    OpenIn,
+    OpenInMenu,
+}
+const ALL: [Do; 18] = [
+    Do::Open,
+    Do::Side,
+    Do::Find,
+    Do::RelativePath,
+    Do::Path,
+    Do::Reveal,
+    Do::Review,
+    Do::NewFile,
+    Do::NewFolder,
+    Do::Rename,
+    Do::Duplicate,
+    Do::Trash,
+    Do::Collapse,
+    Do::Hidden,
+    Do::Refresh,
+    Do::Undo,
+    Do::OpenIn,
+    Do::OpenInMenu,
+];
 
 pub(super) struct Target {
     source: Source,
     catalog: Arc<Catalog>,
-    path: String,
+    /// The items it is about, top first; none for the folder's own menu.
+    paths: Vec<String>,
     directory: bool,
 }
 
+fn item(title: impl Into<String>, what: Do) -> MenuItem {
+    MenuItem::Choice(title.into(), MENU + what as isize)
+}
+
+fn keyed(title: &'static str, what: Do, key: &'static str, held: usize) -> MenuItem {
+    MenuItem::Command(title, MENU + what as isize, key, held)
+}
+
+const REVEAL: &str = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+const TRASH: &str = "Move to Trash";
+
 impl Viewer {
-    pub(super) fn file_menu(&mut self, view: View, i: usize) {
+    fn tree_target(&self, paths: Vec<String>, directory: bool) -> Option<Target> {
         let tree = &self.explorer;
-        let Some(bar) = &self.bar else { return };
-        let Some(source) = tree.source.as_ref().filter(|s| s.current(&self.connection, bar)) else {
-            return;
-        };
-        let (Some(catalog), Some(row)) = (&tree.catalog, tree.rows.get(i)) else {
-            return;
-        };
-        let path = row.path(catalog).to_owned();
-        let directory = row.directory;
-        let mut items = vec![];
-        if directory {
-            items.push(MenuItem::Choice("Find in Folder".into(), ENTER));
-        } else {
-            items.push(MenuItem::Choice("Open".into(), OPEN));
-            if bar.can_dock_file() {
-                items.push(MenuItem::Choice("Open to the Side".into(), SIDE));
-            }
-            if tree.badges.contains_key(&path) {
-                items.push(MenuItem::Choice("Review Changes".into(), REVIEW));
-            }
-        }
-        items.push(MenuItem::Separator);
-        items.push(MenuItem::Choice("Copy Relative Path".into(), RELATIVE));
-        items.push(MenuItem::Choice("Copy Path".into(), FULL));
-        if !source.computer.remote() {
-            let label = if cfg!(target_os = "macos") {
-                "Show in Finder"
-            } else {
-                "Show in File Manager"
-            };
-            items.push(MenuItem::Choice(label.into(), REVEAL));
-        }
-        if let Some((_, name, more)) = self.editor_for(directory) {
-            items.push(MenuItem::Choice(format!("Open in {name}"), OPEN_IN));
-            if more {
-                items.push(MenuItem::Choice("Open In…".into(), OPEN_IN_MENU));
-            }
-        }
-        self.explorer.menu = Some(Target {
-            source: source.clone(),
-            catalog: catalog.clone(),
-            path,
-            directory,
-        });
+        let bar = self.bar.as_ref()?;
+        let source = tree.source.as_ref().filter(|s| s.current(&self.connection, bar))?;
+        Some(Target { source: source.clone(), catalog: tree.catalog.clone()?, paths, directory })
+    }
+
+    fn show_menu(&mut self, view: View, items: Vec<MenuItem>, target: Target, under: Option<Rect>) {
+        self.explorer.menu = Some(target);
         self.explorer.pressed = None;
         if self.control {
             self.context = Some(items);
+        } else if let Some(r) = under {
+            view.pop_up_menu_at(items, f64::from(r.x), f64::from(r.y + r.height) + 5. * self.glyphs.scale);
         } else {
             view.pop_up_menu(items);
         }
     }
 
+    /// The menu of a row, of the rows chosen with it, or of the folder's
+    /// own empty space.
+    pub(super) fn file_menu(&mut self, view: View, i: Option<usize>) {
+        let tree = &self.explorer;
+        let Some(bar) = &self.bar else { return };
+        let row = i.and_then(|i| tree.rows.get(i)).filter(|r| !r.path.is_empty());
+        let whole = tree.catalog.as_ref().is_some_and(|c| c.whole);
+        let paths = match row {
+            Some(row) if tree.selected.contains(&row.path) => tree.chosen(),
+            Some(row) => vec![row.path.clone()],
+            None => vec![],
+        };
+        let directory = row.is_some_and(|r| r.folder);
+        let local = !self.connection.remote();
+        let mut items = vec![];
+        if paths.len() > 1 {
+            items.push(item(format!("{TRASH} ({})", paths.len()), Do::Trash));
+            items.push(item(format!("Duplicate {} Items", paths.len()), Do::Duplicate));
+            items.push(MenuItem::Separator);
+            items.push(item("Copy Paths", Do::Path));
+            items.push(item("Copy Relative Paths", Do::RelativePath));
+        } else if let Some(row) = row {
+            if directory {
+                items.push(item("Find in Folder", Do::Find));
+            } else {
+                items.push(item("Open", Do::Open));
+                if bar.can_dock_file() {
+                    items.push(item("Open to the Side", Do::Side));
+                }
+                if tree.badges.contains_key(&row.path) {
+                    items.push(item("Review Changes", Do::Review));
+                }
+            }
+            if whole {
+                items.push(MenuItem::Separator);
+                items.push(item("New File…", Do::NewFile));
+                items.push(item("New Folder…", Do::NewFolder));
+                items.push(MenuItem::Separator);
+                items.push(keyed("Rename…", Do::Rename, "\r", 0));
+                items.push(keyed("Duplicate", Do::Duplicate, "d", modifiers::COMMAND));
+                items.push(keyed(TRASH, Do::Trash, "\u{8}", modifiers::COMMAND));
+            }
+            items.push(MenuItem::Separator);
+            items.push(keyed("Copy Path", Do::Path, "c", modifiers::COMMAND | modifiers::OPTION));
+            items.push(keyed("Copy Relative Path", Do::RelativePath, "c", modifiers::COMMAND | modifiers::OPTION | modifiers::SHIFT));
+            if local {
+                items.push(item(REVEAL, Do::Reveal));
+            }
+            if let Some((_, name, more)) = self.editor_for(directory) {
+                items.push(item(format!("Open in {name}"), Do::OpenIn));
+                if more {
+                    items.push(item("Open In…", Do::OpenInMenu));
+                }
+            }
+        } else {
+            if whole {
+                items.push(item("New File…", Do::NewFile));
+                items.push(item("New Folder…", Do::NewFolder));
+                items.push(MenuItem::Separator);
+            }
+            items.extend(self.folder_items());
+        }
+        let Some(target) = self.tree_target(paths, directory) else { return };
+        self.show_menu(view, items, target, None);
+    }
+
+    fn folder_items(&self) -> Vec<MenuItem> {
+        let tree = &self.explorer;
+        let whole = tree.catalog.as_ref().is_some_and(|c| c.whole);
+        let mut items = vec![item("Collapse All Folders", Do::Collapse)];
+        if whole {
+            let hidden = "Show Hidden Files".to_owned();
+            items.push(if tree.hidden { MenuItem::Chosen(hidden, MENU + Do::Hidden as isize) } else { item(hidden, Do::Hidden) });
+        }
+        items.push(item("Refresh", Do::Refresh));
+        if tree.source.as_ref().is_some_and(|s| tree.manage_undo_here(s)) {
+            items.push(MenuItem::Separator);
+            items.push(item("Undo", Do::Undo));
+        }
+        if !self.connection.remote() {
+            items.push(MenuItem::Separator);
+            items.push(item(REVEAL, Do::Reveal));
+        }
+        items
+    }
+
+    /// The menu of the + at the top: a new file or folder where the choice
+    /// is.
+    pub(super) fn new_menu(&mut self, view: View, under: Rect) {
+        let items = vec![item("New File…", Do::NewFile), item("New Folder…", Do::NewFolder)];
+        let place = self.explorer.cursor.clone().into_iter().collect();
+        let Some(target) = self.tree_target(place, false) else { return };
+        self.show_menu(view, items, target, Some(under));
+    }
+
+    /// The menu of the … at the top: the tree's own switches.
+    pub(super) fn tree_menu(&mut self, view: View, under: Rect) {
+        let items = self.folder_items();
+        let Some(target) = self.tree_target(vec![], true) else { return };
+        self.show_menu(view, items, target, Some(under));
+    }
+
     pub(in crate::app::window) fn file_menu_input(&mut self, view: View, event: &Event) -> bool {
         let Event::Command(n) = event else { return false };
-        if !(MENU..=OPEN_IN_MENU).contains(n) {
+        let Some(what) = n.checked_sub(MENU).and_then(|i| ALL.get(usize::try_from(i).ok()?)).copied() else {
             return false;
-        }
+        };
         let Some(target) = self.explorer.menu.take() else {
             return true;
         };
@@ -90,49 +203,75 @@ impl Viewer {
                 .explorer
                 .catalog
                 .as_ref()
-                .is_some_and(|c| Arc::ptr_eq(c, &target.catalog))
+                .is_some_and(|c| c.project == target.catalog.project)
         {
             return true;
         }
         let id = target.source.terminal;
-        let full = Path::new(&target.catalog.root).join(&target.path);
-        match *n {
-            RELATIVE => {
-                let _ = view.set_pasteboard_text(&target.path);
+        let first = target.paths.first().cloned();
+        let full = Path::new(&target.catalog.root).join(first.as_deref().unwrap_or(""));
+        match what {
+            Do::RelativePath | Do::Path => {
+                self.explorer.selected = target.paths.iter().cloned().collect();
+                self.copy_chosen(view, what == Do::RelativePath);
             }
-            FULL => {
-                if let Some(s) = full.to_str() {
-                    let _ = view.set_pasteboard_text(s);
-                }
-            }
-            ENTER if target.directory => self.find_in_tree(view, Some(format!("{}/", target.path))),
-            OPEN | SIDE if !target.directory => {
-                self.open_file(view, id, target.path, 1);
-                if *n == SIDE
+            Do::Find if target.directory => self.find_in_tree(view, first.map(|p| format!("{p}/"))),
+            Do::Open | Do::Side if !target.directory => {
+                let Some(path) = first else { return true };
+                self.open_file(view, id, path, 1);
+                // The file opened has the keys, as when it is pressed.
+                self.explorer.focused = false;
+                if what == Do::Side
                     && let Some(file) = &mut self.files
                 {
                     file.split.get_or_insert(5000);
                     file.terminal_focus = false;
                 }
             }
-            OPEN_IN | OPEN_IN_MENU => {
+            Do::OpenIn | Do::OpenInMenu => {
                 let Some(path) = full.to_str() else { return true };
                 let opened = crate::app::editors::Target { path: path.to_owned(), line: None, folder: target.directory, root: Some(target.catalog.root.clone()) };
-                if *n == OPEN_IN_MENU {
+                if what == Do::OpenInMenu {
                     self.editors_menu(view, opened, None);
                 } else if let Some((id, ..)) = self.editor_for(target.directory) {
                     self.open_in(view, id, opened);
                 }
             }
-            REVIEW if !target.directory => {
-                self.open_change(view, crate::app::changes::Shown::File(target.path), "");
+            Do::Review if !target.directory => {
+                let Some(path) = first else { return true };
+                self.open_change(view, crate::app::changes::Shown::File(path), "");
             }
-            REVEAL if !self.connection.remote() && full.is_absolute() && !self.control => {
+            Do::NewFile | Do::NewFolder => {
+                let place = first.map(|p| if self.explorer.rows.iter().any(|r| r.path == p && r.folder) { p } else { parent_of(&p).to_owned() });
+                self.start_name(view, Some(place.unwrap_or_default()), what == Do::NewFolder, None);
+            }
+            Do::Rename => {
+                if let Some(path) = first {
+                    self.start_name(view, None, target.directory, Some(path));
+                }
+            }
+            Do::Duplicate | Do::Trash => {
+                self.explorer.selected = target.paths.iter().cloned().collect();
+                self.explorer.cursor = first;
+                if what == Do::Trash {
+                    self.trash_chosen(view);
+                } else {
+                    self.duplicate_chosen(view);
+                }
+            }
+            Do::Collapse => self.explorer.collapse_all(),
+            Do::Hidden => {
+                let hidden = !self.explorer.hidden;
+                self.explorer.show_hidden(view, hidden);
+            }
+            Do::Refresh if self.explorer.pending.is_none() => self.explorer.load(view.waker(), false),
+            Do::Undo => self.undo_in_tree(view),
+            Do::Reveal if !self.connection.remote() && full.is_absolute() && !self.control => {
                 let _ = std::thread::Builder::new().name("reveal-file".into()).spawn(move || {
                     #[cfg(target_os = "macos")]
                     let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(full).status();
                     #[cfg(target_os = "linux")]
-                    if let Some(dir) = full.parent() {
+                    if let Some(dir) = if full.is_dir() { Some(full.as_path()) } else { full.parent() } {
                         let _ = std::process::Command::new("xdg-open").arg(dir).status();
                     }
                 });
@@ -141,5 +280,12 @@ impl Viewer {
         }
         view.request_frame();
         true
+    }
+}
+
+impl Explorer {
+    /// Whether something done in this folder can be undone.
+    fn manage_undo_here(&self, source: &Source) -> bool {
+        self.manage.can_undo(source)
     }
 }

@@ -1267,6 +1267,11 @@ fn aliases(command: Command) -> &'static str {
         Command::AgentReview => "/review codex chat diff branch commit inceleme",
         Command::Shortcuts => "keys keyboard keybindings keybind hotkeys bind remap ghostty kısayol tuş",
         Command::FindInProject => "search text files grep ripgrep find in files code project ara dosyalarda bul",
+        Command::Welcome => "welcome start set up onboarding first run install agent sign in getting started hoş geldin kurulum başlangıç",
+        Command::BrowserProfiles => "browser chromium cookies sign in accounts separate profil çerez oturum",
+        Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
+        Command::PrivateBrowser => "incognito private browser page window gizli",
+        Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         _ => "",
     }
 }
