@@ -146,6 +146,19 @@ impl Viewer {
                 self.show_file(&full);
                 return handled;
             }
+            // As the tree's menu opens a file elsewhere.
+            Outcome::OpenIn(under) => {
+                let Some(target) = self.files.as_deref().and_then(|file| self.file_target(file)) else { return handled };
+                match under {
+                    Some(under) => self.editors_menu(view, target, Some(under)),
+                    None => {
+                        if let Some((id, ..)) = self.editor_for(false) {
+                            self.open_in(view, id, target);
+                        }
+                    }
+                }
+                return handled;
+            }
             Outcome::Link(url) => {
                 self.open(&url);
                 return handled;

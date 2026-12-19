@@ -84,6 +84,9 @@ enum Action {
     Following,
     CopyPath,
     Reveal,
+    /// Opened in the editor used last, or the menu of the others.
+    OpenIn,
+    OpenInMenu,
     /// Markdown beside its source; the Markdown there; a link in it.
     Both,
     Rendered,
@@ -180,6 +183,9 @@ pub enum Outcome {
     File(String, usize),
     /// The notes, on lines of files and on the diff, for an agent.
     Notes,
+    /// Opened in the editor used last; with a place, the menu of the
+    /// editors under it.
+    OpenIn(Option<Rect>),
 }
 
 pub struct Files {
@@ -194,6 +200,9 @@ pub struct Files {
     pub id: u32,
     pub attached: bool,
     pub saved: bool,
+    /// The editor a file opens in on this computer, and whether there are
+    /// others: told by the window as it draws.
+    pub open_in: Option<(&'static str, bool)>,
     call: Call,
     catalog: Option<Arc<Catalog>>,
     pending: Option<Pending>,
@@ -290,6 +299,7 @@ impl Files {
             id,
             attached: true,
             saved: false,
+            open_in: None,
             call,
             catalog: None,
             pending: None,
@@ -1253,6 +1263,9 @@ impl Files {
                     return Outcome::Reveal(full);
                 }
             }
+            OpenIn => return Outcome::OpenIn(None),
+            // Of the card of a file that is not text: taken there.
+            OpenInMenu => {}
             Draft => self.on_disk = false,
             Disk => self.on_disk = true,
             Keep | UseDisk => {

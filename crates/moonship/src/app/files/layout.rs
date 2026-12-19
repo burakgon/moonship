@@ -619,7 +619,9 @@ impl Files {
         }
         if let Some(seen) = self.seen.as_deref().filter(|_| self.editor.is_none()) {
             let (field, cursor) = self.seen_chrome(&mut c, b, seen);
-            if paint {
+            // Its body has what can be pressed too: laid out to be found,
+            // but for a large file's, which takes its own presses.
+            if paint || seen.big.is_none() {
                 self.seen_body(&mut c, b, seen);
             }
             return Scene { marks, cursor, field, hits };

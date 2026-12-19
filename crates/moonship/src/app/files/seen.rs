@@ -735,16 +735,25 @@ impl Files {
                 c.p.text(rect(body.x + p(20.), mid - p(24.), body.width - p(40.), p(24.)), name, Style::Title, Align::Center, ch.label);
                 c.p.text(rect(body.x + p(20.), mid + p(2.), body.width - p(40.), p(22.)), what, Style::Message, Align::Center, ch.secondary);
                 c.p.text(rect(body.x + p(20.), mid + p(24.), body.width - p(40.), p(22.)), &bytes(seen.info.size), Style::Message, Align::Center, ch.tertiary);
-                let mut buttons: Vec<(Action, &str)> = vec![(Action::CopyPath, "Copy Path")];
+                // What can be done with it elsewhere: its folder, another
+                // program, its path, as the tree's menu offers them.
+                let mut buttons: Vec<(Action, std::borrow::Cow<'_, str>)> = vec![];
                 if !self.connection.remote() {
-                    buttons.insert(0, (Action::Reveal, if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" }));
+                    buttons.push((Action::Reveal, std::borrow::Cow::Borrowed(if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" })));
                 }
+                if let Some((name, more)) = self.open_in {
+                    buttons.push((Action::OpenIn, std::borrow::Cow::Owned(format!("Open in {name}"))));
+                    if more {
+                        buttons.push((Action::OpenInMenu, std::borrow::Cow::Borrowed("Open In…")));
+                    }
+                }
+                buttons.push((Action::CopyPath, std::borrow::Cow::Borrowed("Copy Path")));
                 let wide = |t: &str| (Style::Tab.wide(t) * b.scale).ceil() as i32 + p(28.);
                 let total: i32 = buttons.iter().map(|(_, t)| wide(t)).sum::<i32>() + p(8.) * (buttons.len() as i32 - 1);
                 let mut x = body.x + (body.width - total) / 2;
                 for (action, title) in buttons {
-                    let r = rect(x, mid + p(60.), wide(title), p(28.));
-                    c.button(action, r, title, Style::Tab, ch.label);
+                    let r = rect(x, mid + p(60.), wide(&title), p(28.));
+                    c.button(action, r, &title, Style::Tab, ch.label);
                     x = right(r) + p(8.);
                 }
             }
@@ -833,6 +842,11 @@ impl Files {
             && let Some(&(_, under)) = self.scene(b, theme, false).hits.iter().find(|(hit, _)| *hit == Action::More)
         {
             return super::Outcome::Menu(under);
+        }
+        if a == Some(Action::OpenInMenu)
+            && let Some(&(_, under)) = self.scene(b, theme, false).hits.iter().find(|(hit, _)| *hit == Action::OpenInMenu)
+        {
+            return super::Outcome::OpenIn(Some(under));
         }
         let result = a.map_or(super::Outcome::Stay, |a| self.activate(view, a));
         view.request_frame();

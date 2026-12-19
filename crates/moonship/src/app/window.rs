@@ -3680,7 +3680,9 @@ impl Viewer {
             changes.draw(view, page, self.glyphs.scale, &self.theme, reads, &mut over);
         }
         let file_area = self.file_area();
+        let open_in = self.editor_for(false).map(|(_, name, more)| (name, more));
         if let Some(f) = &mut self.files && self.renaming.is_none() {
+            f.open_in = open_in;
             f.draw(view, file_area, self.glyphs.scale, &self.theme, &mut over);
         }
         self.draw_new_work(view, &mut over);
