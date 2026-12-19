@@ -233,7 +233,7 @@ def cut():
             {"id": "u2", "kind": "user", "text": "Start with the bar above the keyboard", "state": "sent"},
             {"id": "t2", "kind": "turn", "began": -370000, "ms": 52000, "end": "done"},
             {"id": "x2", "kind": "text", "turn": "t2",
-             "text": "The bar above the keyboard keeps every key in sight on the cover, the direction key too."},
+             "text": "The bar above the keyboard keeps the direction key in sight on the cover, beside keys that scroll."},
         ]},
     ]
 

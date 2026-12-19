@@ -320,7 +320,8 @@ for name, value in (("gh-reply", reply), ("gh-page", page)):
     with open(os.path.join(sys.argv[1], name), "w", encoding="utf-8") as out:
         json.dump(value, out)
 PULL
-            (cd "$shop" && "$MS_TEST_BIN" open --tab -- /bin/sh -i >/dev/null)
+            # Its Terminal is a row of the list: an agent done in it.
+            talk "$shop" claude-code done "Draw less" "Draws only the rows that changed" "" "" >/dev/null
         fi
     fi
     played=$(cd "$where" && "$MS_TEST_BIN" open --tab -- "$MS_TEST_BIN" chat --play "$MS_TEST_DIR/waiting.jsonl")
@@ -337,7 +338,7 @@ PULL
     # while the lab lives; one's history as its runs left it, a run its
     # plan stopped among them, in the Core's own words.
     if [[ "${MS_TEST_TASKS:-}" == 1 && -n "${dev:-}" ]]; then
-        made() { fixture tasks add "$@" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["id"])'; }
+        made() { fixture tasks add "$@" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["task"]["id"])'; }
         nightly=$(made "Nightly tests" --when "weekly mon,fri 09:30" --words "Run the tests and say what failed." \
             --project "$dev/orbit" --limit 30) || echo "The lab could not make a task." >&2
         made "Release notes" --when "once 2027-01-04 09:30" --words "Write the release notes from the merged pull requests." \

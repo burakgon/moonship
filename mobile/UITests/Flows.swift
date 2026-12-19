@@ -5998,7 +5998,7 @@ final class Flows: XCTestCase {
 
     /// Opens a played chat of 0.29 (MS_TEST_CHAT_PLAY=round) by its name:
     /// from the list in the window's scene, else among the fixture's tabs.
-    private func openPlayed(_ name: String) {
+    private func openPlayed(_ name: String, chat: Bool = true) {
         // By its title, not by a state that holds the same word ("Waiting for you").
         let tab = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'workspace-tab-'"))
             .containing(NSPredicate(format: "label == %@", name)).firstMatch
@@ -6033,6 +6033,10 @@ final class Flows: XCTestCase {
             sleep(1)
         }
         if !tab.isSelected { tab.tap() }
+        guard chat else {
+            sleep(2)
+            return
+        }
         XCTAssertTrue(element("chat-field").waitForExistence(timeout: 20), app.debugDescription)
     }
 
@@ -6159,7 +6163,7 @@ final class Flows: XCTestCase {
     /// it may do, going back; a plan that ran out; a project's actions.
     /// MS_TEST_PARTS (list, chat, work, terminal; all by default) names the
     /// parts; those of 2b are tasks (MS_TEST_TASKS=1), issues and pull
-    /// (MS_TEST_GH=lab), cut and behind. MS_TEST_TURKISH=1 shows them in
+    /// (MS_TEST_GH=lab), cut, remote and behind. MS_TEST_TURKISH=1 shows them in
     /// Turkish.
     func testThePhonesOf029InPictures() throws {
         let environment = ProcessInfo.processInfo.environment
@@ -6181,6 +6185,7 @@ final class Flows: XCTestCase {
         if parts.contains("issues") { issuePictures() }
         if parts.contains("pull") { pullPictures(turkish ? ", Turkish" : "") }
         if parts.contains("cut") { cutPictures() }
+        if parts.contains("remote") { remotelessPictures() }
         if parts.contains("behind") { behindPictures(turkish ? ", Turkish" : "") }
     }
 
@@ -6214,7 +6219,8 @@ final class Flows: XCTestCase {
     /// Issues (2b), of shop: its list, and an issue's page with its words,
     /// its comments and Start a Workspace. GitHub is the lab's stand-in.
     private func issuePictures() {
-        guard openWorkspace("workspace-row-shop") else { return }
+        backToList()
+        openPlayed("Draw less", chat: false)
         guard let issues = menuItem("workspace-issues", "Issues") else { return XCTFail(app.debugDescription) }
         issues.tap()
         let row = app.descendants(matching: .any)["issue-41"].firstMatch
@@ -6236,7 +6242,8 @@ final class Flows: XCTestCase {
     /// The pull request of shop's branch from its Changes (2b): a check that
     /// failed and a reviewer's question.
     private func pullPictures(_ said: String) {
-        guard openWorkspace("workspace-row-shop") else { return }
+        backToList()
+        openPlayed("Draw less", chat: false)
         guard openChanges() else { return XCTFail(app.debugDescription) }
         let line = app.buttons["changes-pull-request"].firstMatch
         guard line.waitForExistence(timeout: 20) else { return XCTFail(app.debugDescription) }
@@ -6273,18 +6280,18 @@ final class Flows: XCTestCase {
         capture("A message that waits to be written" + said, fold: false)
     }
 
-    /// A workspace of the list in front, its tabs in sight.
-    private func openWorkspace(_ id: String) -> Bool {
+    /// Changes of a repository with no remote and nothing to commit (2b),
+    /// atlas's: Commit is off and says why. Its pill shows only where there
+    /// is something, so on the inner screen there may be none.
+    private func remotelessPictures() {
         backToList()
-        let row = app.buttons[id].firstMatch
-        guard row.waitForExistence(timeout: 8) else {
-            XCTFail(app.debugDescription)
-            return false
+        openPlayed("Limits for four routes", chat: false)
+        guard openChanges() else { return }
+        if element("next-step-off").waitForExistence(timeout: 10) {
+            sleep(1)
+            capture("Changes, no remote", fold: false)
         }
-        row.tap()
-        _ = element("workspace-tabs").waitForExistence(timeout: 10)
-        sleep(2)
-        return true
+        putAway()
     }
 
     /// Changes of the workspace in front, by its pill or its button.
@@ -6301,13 +6308,13 @@ final class Flows: XCTestCase {
     }
 
     /// A plain Terminal with the keyboard up: the bar above the keyboard
-    /// keeps every key and the direction key in sight without scrolling.
+    /// keeps the direction key in sight beside its keys, which scroll where
+    /// they are more than the width holds.
     private func terminalPictures() {
-        showList()
-        // The notes folder holds one shell and nothing else.
-        let notes = app.buttons["workspace-row-notes"].firstMatch
-        guard notes.waitForExistence(timeout: 8) else { return XCTFail(app.debugDescription) }
-        notes.tap()
+        // orbit's shell, a tab of its own: a plain Terminal. (A folder's
+        // row with no agent at work starts a workspace in 0.29's list.)
+        backToList()
+        openPlayed("sh", chat: false)
         let keyboard = app.buttons["keyboard"].firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 10), app.debugDescription)
         sleep(2)
@@ -6322,8 +6329,10 @@ final class Flows: XCTestCase {
         print(
             "MEASURE terminal keys: \(keys.count) keys, \(hidden.count) out of sight \(hidden); direction key \(pad.exists && pad.isHittable ? "in sight" : "not in sight"); keyboard \(Int(app.keyboards.firstMatch.frame.height)) pt; window \(Int(window.width))x\(Int(window.height))"
         )
-        XCTAssertTrue(!keys.isEmpty && hidden.isEmpty, app.debugDescription)
-        XCTAssertTrue(pad.exists && pad.isHittable, app.debugDescription)
+        // The band of keys scrolls where they are more than fit; the
+        // direction key stands beside it, always in sight.
+        XCTAssertTrue(keys.contains { $0.isHittable && window.contains($0.frame) }, app.debugDescription)
+        XCTAssertTrue(pad.exists && pad.isHittable && window.contains(pad.frame), app.debugDescription)
         capture("A Terminal, keyboard", fold: false)
     }
 
@@ -6443,6 +6452,7 @@ final class Flows: XCTestCase {
     private func menuItem(_ id: String, _ words: String) -> XCUIElement? {
         for _ in 0..<2 {
             sleep(1)
+            guard app.buttons["workspace-menu"].firstMatch.waitForExistence(timeout: 4) else { return nil }
             button("workspace-menu").tap()
             let item = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label BEGINSWITH %@", id, words))
                 .firstMatch
@@ -6719,15 +6729,6 @@ final class Flows: XCTestCase {
             pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
             sleep(3)
             capture("Changes", fold: false)
-            putAway()
-        }
-        // A repository with no remote and nothing to commit (2b): Commit is
-        // off, and says why; a pill shows only where there is something.
-        if openWorkspace("workspace-row-atlas"), openChanges() {
-            if element("next-step-off").waitForExistence(timeout: 10) {
-                sleep(1)
-                capture("Changes, no remote", fold: false)
-            }
             putAway()
         }
         showList()
