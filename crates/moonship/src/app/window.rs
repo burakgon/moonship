@@ -27,6 +27,7 @@ mod agent_chosen;
 mod agents_card;
 mod tasks_page;
 mod middle;
+mod pull_tabs;
 mod issues_page;
 mod pulls_page;
 mod of_message;
@@ -533,7 +534,6 @@ fn open(
         issues_page: None,
         pulls: Default::default(),
         pulls_page: None,
-        pulls_behind: None,
         projects_page: None,
         usage_popover: None,
         desk: Default::default(),
@@ -576,6 +576,9 @@ fn open(
         pull_requests: Vec::new(),
         pull_page: None,
         pull_pages: Vec::new(),
+        pull_tabs: Vec::new(),
+        pull_tabs_read: false,
+        pull_focus: false,
         commit_writing: None,
         writer_tip: false,
         pull_marks: Default::default(),
@@ -1196,8 +1199,6 @@ struct Viewer {
     /// for the Sidebar's count, and the page of them (0.30).
     pulls: super::pulls_page::PullList,
     pulls_page: Option<super::pulls_page::PullsPage>,
-    /// The page of them, set aside while the page of one it opened is up.
-    pulls_behind: Option<super::pulls_page::PullsPage>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,
@@ -1259,6 +1260,12 @@ struct Viewer {
     /// The page of a pull request, and those closed, with what was written.
     pull_page: Option<super::pull_page::PullPage>,
     pull_pages: Vec<super::pull_page::PullPage>,
+    /// The pull requests open as tabs of their workspaces (0.31), whether
+    /// those kept before were read, and whether the keys go to the one in
+    /// front rather than to the chat beside it.
+    pull_tabs: Vec<pull_tabs::PullTab>,
+    pull_tabs_read: bool,
+    pull_focus: bool,
     /// The agent writing a commit message, and whether the pointer's tip
     /// over its button is shown.
     commit_writing: Option<super::writer::Writing>,
@@ -2807,7 +2814,6 @@ impl Viewer {
             self.tasks_page = None;
             self.issues_page = None;
             self.pulls_page = None;
-            self.pulls_behind = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;

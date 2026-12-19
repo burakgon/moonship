@@ -5,9 +5,6 @@ use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::pull_page::{Outcome as Pulled, PullPage};
 
-/// How many pages closed are kept, with what was written on them.
-const KEPT: usize = 8;
-
 impl Viewer {
     /// Opens the page of pull request `number` of the workspace in front.
     /// A computer of before 0.29 shows it on GitHub, as before.
@@ -33,6 +30,7 @@ impl Viewer {
     /// Opens the page of pull request `number` of workspace `id`; 0 is the
     /// one of its branch.
     pub(super) fn open_pull_page_of(&mut self, view: View, id: String, number: u64, url: String) {
+        let url_given = url.clone();
         let Some(bar) = &self.bar else { return };
         if !bar.projects.pulls {
             self.open(&url);
@@ -53,19 +51,24 @@ impl Viewer {
         // Beside its branch, the issue it works on.
         let workspace = self.bar.as_ref().and_then(|bar| bar.projects.workspaces.iter().find(|ws| ws.id == page.id));
         page.issue = workspace.and_then(|ws| crate::projects::issues::of_workspace(&ws.name, &ws.branch));
-        self.pull_page = Some(page);
+        // A tab of its workspace, which comes in front (0.31).
+        let (page_id, number) = (page.id.clone(), page.number);
+        self.pull_pages.insert(0, page);
+        self.open_pull_tab(view, &page_id, number, &url_given);
+        if let Some(key) = self.pull_tabs.iter().find(|tab| tab.workspace == page_id && tab.computer == self.connection.name()).map(|tab| tab.tab) {
+            self.show_pull_tab(view, key);
+        }
         self.tell_page_its_agent();
         self.pressed = None;
         self.forget_pointer(view);
         view.request_frame();
     }
 
+    /// Puts the page in front behind its tab: the chat of its workspace
+    /// shows again, and the tab stays in the strip.
     pub(super) fn close_pull_page(&mut self, view: View) {
-        if let Some(page) = self.pull_page.take() {
-            self.pull_pages.insert(0, page);
-            self.pull_pages.truncate(KEPT);
-        }
-        self.back_to_pulls();
+        self.park_pull();
+        self.pull_focus = false;
         native::set_pointer(Pointer::Arrow);
         view.tool_tip(None);
         view.request_frame();
@@ -81,7 +84,7 @@ impl Viewer {
         self.bar.as_ref()?.projects.workspaces.iter().find(|ws| ws.id == workspace)?.terminals.first().copied()
     }
 
-    fn tell_page_its_agent(&mut self) {
+    pub(super) fn tell_page_its_agent(&mut self) {
         let agent = self.page_terminal().and_then(|first| {
             let agents = self.agents_beside(first);
             let bar = self.bar.as_ref()?;
@@ -120,8 +123,32 @@ impl Viewer {
         self.ask_agent(view, first, Words { text, notes: None, files: None });
     }
 
-    /// The page gets every event while it is open.
+    /// The tab in front, its key.
+    pub(super) fn pull_in_front(&self) -> Option<u64> {
+        let page = self.pull_page.as_ref().filter(|page| page.connection.same(&self.connection))?;
+        self.pull_tabs.iter().find(|tab| tab.workspace == page.id && tab.computer == self.connection.name()).map(|tab| tab.tab)
+    }
+
+    /// The page in its tab gets the presses in its room, and the keys while
+    /// it has them: beside the chat, a press on the chat gives the keys to
+    /// the chat.
     pub(super) fn pull_page_input(&mut self, view: View, event: &Event) -> bool {
+        if self.pull_page.is_none() {
+            return false;
+        }
+        let room = self.pull_room();
+        match event {
+            Event::Mouse(mouse) if !room.contains(mouse.x, mouse.y) => {
+                if mouse.kind == MouseKind::Down && self.bar.as_ref().is_some_and(|bar| bar.main_area().contains(mouse.x, mouse.y)) {
+                    self.pull_focus = false;
+                }
+                return false;
+            }
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Down => self.pull_focus = true,
+            Event::Scroll(scroll) if !room.contains(scroll.x, scroll.y) => return false,
+            Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Copy if !self.pull_focus => return false,
+            _ => {}
+        }
         let Some(page) = &mut self.pull_page else { return false };
         match event {
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Copy | Event::Left => {}
@@ -142,7 +169,20 @@ impl Viewer {
             }
             _ => return false,
         }
-        let outcome = page.input(view, event, self.size, self.glyphs.scale, &self.theme);
+        let outcome = page.input(view, event, room, self.glyphs.scale, &self.theme);
+        // Esc closes nothing of a tab (0.31); the page's own close button
+        // closes the tab, as its × does.
+        let esc = matches!(event, Event::Key(key) if key.code == 0x35);
+        let outcome = match outcome {
+            Pulled::Close if esc => Pulled::Stay,
+            Pulled::Close => {
+                if let Some(key) = self.pull_in_front() {
+                    self.close_pull_tab(view, key);
+                }
+                return true;
+            }
+            other => other,
+        };
         self.copy_told(view, event);
         self.pulled(view, outcome);
         true
@@ -154,7 +194,7 @@ impl Viewer {
         let (id, methods, more, people, anyway) = (page.id.clone(), page.methods(), page.more(), page.people(), page.anyway());
         match outcome {
             Pulled::Stay => {}
-            Pulled::Close => self.close_pull_page(view),
+            Pulled::Close => {}
             Pulled::Url(url) => self.open(&url),
             Pulled::Files => {
                 let branch = self.shipping.branch();
@@ -226,12 +266,12 @@ impl Viewer {
 
     pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let (Some(page), Some(bar)) = (&self.pull_page, &self.bar) else { return };
-        if let Some(at) = page.draw(bar.step(), self.size, self.glyphs.scale, &self.theme, marks) {
+        if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }
 
     pub(super) fn describe_pull_page(&self) -> String {
-        self.pull_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale, &self.theme)).unwrap_or_default()
+        self.pull_page.as_ref().map(|page| page.describe(self.pull_room(), self.glyphs.scale, &self.theme)).unwrap_or_default()
     }
 }

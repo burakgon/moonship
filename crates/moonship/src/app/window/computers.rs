@@ -989,7 +989,7 @@ impl Viewer {
     }
 
     /// Shows a Terminal of a computer that is connected.
-    fn show_on(&mut self, view: View, computer: &str, id: u32) -> bool {
+    pub(super) fn show_on(&mut self, view: View, computer: &str, id: u32) -> bool {
         if computer == self.connection.name() && !self.connection.stale() {
             let there = self.bar.as_ref().is_some_and(|bar| bar.ids().contains(&id));
             if there {
