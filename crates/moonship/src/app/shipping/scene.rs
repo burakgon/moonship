@@ -1085,7 +1085,13 @@ fn group_head(d: &mut Draft<'_>, row: Rect, title: &str, count: usize, buttons: 
             d.p.fill(rect, 5., c.hover);
         }
         d.p.text(rect, label, Style::Note, Align::Center, d.theme.accent());
-        d.say(format_args!("ship group-button"), rect, label);
+        let name = match action {
+            Action::StageAll => "stage-all",
+            Action::UnstageAll => "unstage-all",
+            Action::Own => "open-diff",
+            _ => "group-button",
+        };
+        d.say(format_args!("ship {name}"), rect, label);
         d.hit(action, rect);
         right = rect.x - d.px(4.);
         words.push(label.to_owned());
@@ -1154,7 +1160,7 @@ fn grouped(d: &mut Draft<'_>, row: Rect, work: &Work, state: &State, at: usize, 
         d.p.text(Rect { x: x + width + d.px(8.), width: rest, ..row }, &folder, Style::Note, Align::Start, c.tertiary);
     }
     let group = if staged { "staged" } else { "changes" };
-    d.say(format_args!("ship-file {at} {group}"), row, &format!("{letter} {path}{}{counts}", if counts.is_empty() { "" } else { " " }));
+    d.say(format_args!("ship-file {at}"), row, &format!("{group} {letter} {path}{}{counts}{}", if counts.is_empty() { "" } else { " " }, if shown { " front" } else { "" }));
     d.hit(main, row);
     for (action, rect) in hits {
         d.hit(action, rect);
@@ -1357,7 +1363,12 @@ fn compose(d: &mut Draft<'_>, area: Rect, work: &Work, state: &State, keys: bool
         if let Some(key) = fits {
             d.p.text(Rect { x: x + width + d.px(8.), width: beside, ..face }, key, Style::Title, Align::Start, tint_rgb(ink, 0xbf));
         }
-        d.say(format_args!("ship next"), rect, &format!("{label}{}", if ready { "" } else { " off" }));
+        // Its computer out of reach: the step is there, and none is taken.
+        if d.away.is_some() {
+            d.say(format_args!("ship off"), rect, &label);
+        } else {
+            d.say(format_args!("ship next"), rect, &format!("{label}{}", if ready { "" } else { " off" }));
+        }
         if ready {
             d.hit(Action::Next, face);
         }

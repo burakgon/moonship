@@ -250,6 +250,8 @@ struct Work {
     /// it was written: the commit goes at the next look.
     commit_written: bool,
     commit_go: bool,
+    /// The message opened by itself: its preview is to be read.
+    preview_due: bool,
     /// The commit that waits for its message is pushed too.
     commit_push: bool,
     /// The repository's own programs, by their fingerprint, allowed at the
@@ -317,6 +319,7 @@ impl Work {
             branch_first: None,
             commit_written: false,
             commit_go: false,
+            preview_due: false,
             commit_push: false,
             allowing: None,
             prefix: front.prefix.clone(),
@@ -473,6 +476,9 @@ impl Work {
         // (0.31), but not while Git waits in the middle of something.
         if !state.files.is_empty() && state.paused.is_none() && self.form.is_none() && !self.older {
             self.form = Some(Form::open(&state.files, self.draft.take()));
+            // Its preview proposes a first commit's words: asked at the
+            // next look, with the window at hand.
+            self.preview_due = true;
         }
         self.state = Some(state);
     }
@@ -1815,8 +1821,23 @@ impl Shipping {
         self.work_mut().is_some_and(|work| std::mem::take(&mut work.opening))
     }
 
-    /// A commit that waited for its message goes, now that it is written.
+    /// A commit that waited for its message goes, now that it is written;
+    /// a message that opened by itself reads its preview.
     pub fn go_on_writing(&mut self, view: View) {
+        if let Some(work) = self.work_mut()
+            && work.preview_due
+            && work.job.is_none()
+            && !work.offline()
+        {
+            work.preview_due = false;
+            if work.form.as_ref().is_some_and(|form| !form.amend && form.preview.is_none()) {
+                // Asked by itself: where it cannot be had, nothing is said.
+                work.run(view, None, |connection, id| match request(connection, &["commit", id]).map(|body| Preview::parse(&body)) {
+                    Ok(Some(preview)) => Done::Preview(preview),
+                    _ => Done::Staged(None),
+                });
+            }
+        }
         if let Some(work) = self.work_mut()
             && std::mem::take(&mut work.commit_go)
         {
@@ -1928,7 +1949,10 @@ impl Shipping {
         }
         let files = if amend { form.named(&state.files) } else { Vec::new() };
         let place = (state.branch.clone(), state.head.clone());
-        let key = form.preview.as_ref().map(|preview| preview.key.clone());
+        // What is staged is what the panel shows as it is now: the commit
+        // reads its preview at the press (the branch and its head still
+        // checked). An amend's question showed a preview: its key goes.
+        let key = if amend { form.preview.as_ref().map(|preview| preview.key.clone()) } else { None };
         let push_too = push_too || form.push;
         let doing = if amend { Doing::Amend } else { Doing::Commit };
         work.open_after = open_after;
@@ -2162,11 +2186,18 @@ impl Shipping {
     }
 
     fn write(&mut self, view: View, event: &Event, field: Rect, scale: f64) {
+        let amend = self.work().and_then(|work| work.form.as_ref()).is_some_and(|form| form.amend);
         let Some(form) = self.work_mut().and_then(|work| work.form.as_mut()) else { return };
         let before = form.text.field.value.clone();
         let fits = match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => match Self::meant(key) {
-                Some(Action::Cancel) => return self.put_away(),
+                // Esc leaves the field: the message stays, always open;
+                // an amend is put away.
+                Some(Action::Cancel) if amend => return self.put_away(),
+                Some(Action::Cancel) => {
+                    self.keys = false;
+                    return;
+                }
                 Some(_) => {
                     let _ = self.commit(view, false, false);
                     return;
