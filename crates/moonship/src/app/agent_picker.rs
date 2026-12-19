@@ -621,6 +621,9 @@ pub struct AgentPicker {
     /// Opened to choose the agent that continues a chat (0.29): agents
     /// that have a chat alone, each as one.
     continues: bool,
+    /// The agent and profile of the chat it continues (0.30): its own
+    /// profile is left out, its agent's others come after every other.
+    own: Option<(crate::agents::Agent, Option<String>)>,
     hover: Option<Part>,
     /// The profiles as the computer tells them now: asked as it opens.
     asked: Option<mpsc::Receiver<Option<Vec<Profile>>>>,
@@ -743,8 +746,9 @@ impl AgentPicker {
 
     /// The same, to choose the agent that continues a chat: what has a
     /// chat alone, as a chat.
-    pub fn continuing(mut self) -> Self {
+    pub fn continuing(mut self, own: Option<(crate::agents::Agent, Option<String>)>) -> Self {
         self.continues = true;
+        self.own = own;
         self.chat = true;
         if !self.accounts().contains(&self.at) {
             self.at = self.accounts().first().copied().unwrap_or(Row::Shell);
@@ -777,6 +781,7 @@ impl AgentPicker {
             wanted: None,
             chat: false,
             continues: false,
+            own: None,
             hover: None,
             asked: None,
             held: RefCell::new(None),
@@ -1004,9 +1009,38 @@ impl AgentPicker {
             // Never one hidden from pickers, nor, for a fallback, the
             // profile it is one of; one that continues a chat only where
             // its agent can hold a chat.
-            Some(profiles) => profiles.iter().enumerate().filter(|(_, profile)| self.offered(profile) && chats(profile.agent)).map(|(at, _)| Row::Account(at)).collect(),
-            None => self.offers.agents.iter().copied().filter(|&agent| chats(agent)).map(Row::Agent).collect(),
+            Some(profiles) => {
+                // Continuing, the chat's own profile is no choice, and
+                // another agent comes before another account of its own.
+                let own = self.own.as_ref().filter(|_| self.continues);
+                let mut rows: Vec<(bool, Row)> = profiles
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, profile)| self.offered(profile) && chats(profile.agent))
+                    .filter(|(_, profile)| own.and_then(|(_, id)| id.as_deref()) != Some(profile.id.as_str()))
+                    .map(|(at, profile)| (own.is_some_and(|(agent, _)| *agent == profile.agent), Row::Account(at)))
+                    .collect();
+                rows.sort_by_key(|(same, _)| *same);
+                rows.into_iter().map(|(_, row)| row).collect()
+            }
+            None => {
+                let own = self.own.as_ref().filter(|_| self.continues).map(|(agent, _)| *agent);
+                let mut rows: Vec<crate::agents::Agent> = self.offers.agents.iter().copied().filter(|&agent| chats(agent)).collect();
+                rows.sort_by_key(|agent| Some(*agent) == own);
+                rows.into_iter().map(Row::Agent).collect()
+            }
         }
+    }
+
+    /// Whether what it offers is known: no list of profiles is still
+    /// asked for.
+    pub fn offers_listed(&self) -> bool {
+        self.asked.is_none()
+    }
+
+    /// Whether it offers anything to continue with (0.30).
+    pub fn has_choices(&self) -> bool {
+        !self.accounts().is_empty()
     }
 
     /// What a profile's row says of its plan: used up, until when and what

@@ -99,7 +99,7 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     }
     match under {
         Under::Said if editable(conv, item) => {
-            all.push(Action { id: EDIT.into(), icon: Icon::Pencil, words: None, tip: "Edit from Here".into() });
+            all.push(Action { id: EDIT.into(), icon: Icon::Pencil, words: Some("Edit from Here".into()), tip: "Change this message and go on from it".into() });
         }
         Under::Said => {}
         Under::Answer => {
@@ -110,7 +110,7 @@ pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
                 all.push(Action { id: ADD.into(), icon: Icon::Chat, words: Some("Add to the Chat".into()), tip: "Quote this answer in the field of the chat it was asked beside".into() });
             }
             if can(conv, "fork") && side_of(conv).is_none() {
-                all.push(Action { id: FORK.into(), icon: Icon::Fork, words: None, tip: "Fork from Here".into() });
+                all.push(Action { id: FORK.into(), icon: Icon::Fork, words: Some("Fork".into()), tip: "Go on from this answer in a new chat".into() });
             }
         }
     }

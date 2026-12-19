@@ -422,6 +422,7 @@ impl Talks {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {
                             (Some(composer::Press::Room), _) => talk.fullness(),
+                            (Some(composer::Press::Model), _) => talk.model_tip(),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
@@ -689,7 +690,9 @@ impl Talks {
         let shows = self.shows(route, bar, id)?;
         let talks = self.talks.borrow();
         let agent = talks.iter().find(|t| t.terminal == id && t.route.same(route)).and_then(|t| t.conv.hello.str("agent")).filter(|a| !a.is_empty());
-        let only = bar.chat_of(id).is_some() && agent.is_some_and(|a| !crate::chat::goes_on_in_terminal(a));
+        // A chat of its own whose agent has no Terminal form, or is not
+        // told yet, has no switch that would only refuse (0.30).
+        let only = bar.chat_of(id).is_some() && agent.is_none_or(|a| !crate::chat::goes_on_in_terminal(a));
         (!only).then_some(shows)
     }
 

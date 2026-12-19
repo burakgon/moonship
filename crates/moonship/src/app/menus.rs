@@ -602,7 +602,7 @@ pub const APP: [Menu; 7] = [
             Do("New Tab…", Command::NewTabCard as isize, "t", CONTROL | COMMAND),
             Do("New Tab", Command::NewTerminal as isize, "t", COMMAND),
             Do("Resume a Conversation…", Command::ResumeConversation as isize, "y", COMMAND),
-            Do("Fork Conversation", Command::ForkConversation as isize, "", 0),
+            Do("Fork from the Last Answer", Command::ForkConversation as isize, "", 0),
             Do("Ask on the Side", Command::AskOnTheSide as isize, "", 0),
             Do("Continue with Another Agent…", Command::ContinueConversation as isize, "", 0),
             Do("Split Right", Command::NewPaneRight as isize, "d", COMMAND),

@@ -58,10 +58,11 @@ impl Action {
 /// the other parts. `under` says whether it is the person's or an answer.
 pub fn actions(conv: &Conversation, item: &Item, under: Under) -> Vec<Action> {
     let _ = (conv, under);
-    let mut all = vec![Action { id: COPY.into(), icon: Icon::Copy, words: None, tip: "Copy".into() }];
+    // Each with its word (0.30): a sign alone says little.
+    let mut all = vec![Action { id: COPY.into(), icon: Icon::Copy, words: Some("Copy".into()), tip: "Copy its words".into() }];
     // Further actions go here, each with an id of its own part.
     if item.str("text").lines().any(|l| !l.trim().is_empty()) {
-        all.push(Action { id: REPLY.into(), icon: Icon::Reply, words: None, tip: "Reply".into() });
+        all.push(Action { id: REPLY.into(), icon: Icon::Chat, words: Some("Reply".into()), tip: "Quote it in the field to answer it".into() });
     }
     all.extend(super::takeback::actions(conv, item, under));
     all.retain(|a| !a.id.is_empty());

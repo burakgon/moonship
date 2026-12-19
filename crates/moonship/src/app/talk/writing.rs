@@ -197,6 +197,22 @@ impl Talk {
         self.conv.running().is_some() || matches!(self.conv.phase(), "working" | "asking" | "compacting" | "stopping" | "starting")
     }
 
+    /// Whether the model cannot be chosen here: told so, or not told at
+    /// all by one followed in its Terminal.
+    pub(super) fn model_locked(&self) -> bool {
+        self.conv.state.arr("options").iter().find(|o| o.str("id") == Some("model")).is_none_or(|o| o.flag("locked"))
+    }
+
+    /// What the model's chip says under the pointer, where it cannot be
+    /// chosen here (0.30).
+    pub(super) fn model_tip(&self) -> Option<String> {
+        if !self.model_locked() {
+            return None;
+        }
+        let name = self.conv.agent_name();
+        Some(if self.conv.state.flag("follows") { format!("{name} in a Terminal: change the model there (Show Terminal)") } else { format!("{name} chooses its model itself") })
+    }
+
     fn can(&self, what: &str) -> bool {
         self.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what))
     }
@@ -231,20 +247,15 @@ impl Talk {
         let approval = self.open_ask().is_some_and(|a| a.str("of") == "allow" && !super::asking::of_trust(a));
         let adds = self.return_adds();
         self.composer.queue = QueueShown { moves: self.can("move"), now: self.can("steer"), files: self.queued_files(), adds, working };
-        let placeholder = if fresh {
-            "What should it do?"
-        } else if approval && self.refusable() {
+        // What the field takes, without what this agent lacks (0.30): what
+        // Return does while it works is said beside Send.
+        let asks = if self.can("shell") { "Ask anything · @ files · / commands · ! run a line" } else { "Ask anything · @ files · / commands" };
+        let placeholder = if approval && self.refusable() {
             "Or tell it what to do instead"
         } else if self.composer.editing.is_some() {
             "Change what waits"
-        } else if working && !approval && adds {
-            "Add to what it does now · ⌘↩ waits its turn"
-        } else if working && !approval && self.can("steer") {
-            "Write what comes next · ⌘↩ adds to this turn"
-        } else if working && !approval {
-            "Write what comes next: it waits its turn"
         } else {
-            "Ask for the next step"
+            asks
         };
         let state = self.conv.state.clone();
         // Pictures about to be sent are themselves, 44 points square.
@@ -1539,9 +1550,16 @@ impl Talk {
     fn dock_press(&mut self, press: Press) {
         match press {
             Press::Field => {}
+            // What fills the conversation, where the agent tells it (0.30).
+            Press::Room if super::panels::offered(&self.facts(), "context") => super::panels::open(self, "context"),
             Press::Room => self.reading.toggle_about(super::reading::Anchor::Ring),
             Press::Plus if self.dock.folded => self.offer_folded(),
             Press::Plus => self.wants.push(Want::Choose),
+            // One that changes in its Terminal shows the Terminal.
+            Press::Model if self.model_locked() && self.conv.state.flag("follows") => {
+                self.ask(J::obj().with("do", "form").with("form", "terminal"));
+            }
+            Press::Model if self.model_locked() => {}
             Press::Model => self.wants.push(Want::Menu(self.terminal, "model".into(), self.dock.model)),
             Press::Mode => self.wants.push(Want::Menu(self.terminal, "mode".into(), self.dock.mode)),
             Press::Access => {
@@ -1766,7 +1784,7 @@ impl Talk {
     }
 
     /// The next of what the agent may do, as Shift-Tab goes round them in
-    /// Claude Code's own field: Ask First, Accept Edits, Plan First, Auto,
+    /// Claude Code's own field: Ask before edits, Accept Edits, Plan First, Auto,
     /// and back, those the agent has. Full Access is chosen in the menu
     /// only, never by a key pressed once too often. Whether it went on.
     pub fn next_access(&mut self) -> bool {

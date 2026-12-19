@@ -341,6 +341,15 @@ impl Viewer {
                 continue;
             }
             let value = o.str("value").unwrap_or_default().to_owned();
+            // Thinking is a switch with its key (0.30), where the agent
+            // turns it on and off.
+            let switch = |v: &str| o.arr("choices").iter().any(|c| c.str("id") == Some(v));
+            if *name == "thinking" && switch("on") && switch("off") {
+                let on = value != "off";
+                menu.choose("Thinking", on, Offer::Talk(id, (*name).to_owned(), if on { "off" } else { "on" }.to_owned()));
+                menu.key(crate::app::talk::panels::THINKING_KEY);
+                continue;
+            }
             for choice in o.arr("choices") {
                 let (Some(choice_id), Some(title)) = (choice.str("id"), choice.str("name")) else { continue };
                 let title = match choice.str("about") {

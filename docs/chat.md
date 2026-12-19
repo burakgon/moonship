@@ -266,7 +266,7 @@ STATE:
      "options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id","name","about"?}]},
                 {"id":"effort",…},{"id":"mode",…},{"id":"fast",…}],  only what this agent has; "locked":true while it can't change
           A choice of "mode" may carry, since 0.29, "access":"ask|edits|auto|full": what it lets the agent do unasked,
-          the same four for every agent, its `name` "Ask First", "Accept Edits", "Auto", "Full Access" and its `about`
+          the same four for every agent, its `name` "Ask before edits", "Accept Edits", "Auto", "Full Access" and its `about`
           what that means for this agent; or "plan":true for the mode that plans first and changes nothing ("Plan
           First"). While the plan's choice holds, the option has "before": the access choice it goes back to. A client
           shows the access choices as one control and the plan's as a switch beside it; choices with neither are the

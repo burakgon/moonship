@@ -77,7 +77,7 @@ impl Viewer {
         }
         menu.rule();
         if self.talks.can(route, id, "fork") {
-            menu.add("Fork Conversation", Offer::Takeback(id, Command::ForkConversation));
+            menu.add("Fork from the Last Answer", Offer::Takeback(id, Command::ForkConversation));
         }
         if self.talks.can(route, id, "side") {
             menu.add("Ask on the Side", Offer::Takeback(id, Command::AskOnTheSide));
@@ -169,8 +169,18 @@ impl Viewer {
             self.close_agent_picker(view);
         }
         self.open_agent_picker(view);
+        let own = self.bar.as_ref().and_then(|bar| bar.profile_of(id).map(|p| (p.agent, Some(p.id.clone()))).or_else(|| bar.agent_in(id).map(|a| (a, None))));
         if let Some(picker) = self.agent_picker.take() {
-            self.agent_picker = Some(picker.continuing());
+            let picker = picker.continuing(own);
+            // Where nothing else can take it over, it says so and how
+            // (0.30), rather than offering the same agent.
+            if picker.offers_listed() && !picker.has_choices() {
+                self.agent_picker = Some(picker);
+                self.close_agent_picker(view);
+                self.talks.takeback_refused(&self.connection, id, "No other agent can take this over. Set one up in Settings, Agents.");
+                return;
+            }
+            self.agent_picker = Some(picker);
             self.takeback.continuing = Some((self.connection.clone(), id));
         }
     }

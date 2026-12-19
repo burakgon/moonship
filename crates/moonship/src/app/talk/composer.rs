@@ -869,7 +869,9 @@ impl Composer {
         let mut access_r = Rect::default();
         // In a narrow column the effort goes first, then the mode keeps only
         // its icon, then the model's name is cut.
-        let model_o = option("model");
+        // The model's chip is always there (0.30): an agent followed in its
+        // Terminal changes it there, and the chip says so, dimmed.
+        let model_o = option("model").or_else(|| shown.options.flag("follows").then(|| J::obj().with("id", "model").with("shown", "Model").with("locked", true)));
         // The agent's modes in Moonship's words, where it tells them: what
         // it may do, and planning first beside it.
         let access = super::access::Access::of(shown.options);
@@ -881,7 +883,11 @@ impl Composer {
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
         let parked_w = if parked > 0 && width >= 420. { 8. + 15. + 5. + text::wide(Style::Quiet, &parked.to_string()) + 8. } else { 0. };
-        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. } + crate::app::voice::room()) - x) / scale - parked_w;
+        // The ring, whole and faint with its filled part, and its number
+        // beside it (0.30): never an arc alone that reads as loading.
+        let percent = full.map(|(used, of)| format!("{}%", (used / of * 100.).round().clamp(0., 100.)));
+        let full_w = percent.as_deref().map_or(0., |n| 22. + 4. + text::wide(Style::Note, n) + 4.);
+        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + full_w + crate::app::voice::room()) - x) / scale - parked_w;
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -980,11 +986,21 @@ impl Composer {
             hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode));
         }
         let mut right = right - px(6.);
-        if let Some((used, of)) = full.filter(|_| !covered) {
-            let r = Rect { x: right - px(28.), y: send.y + px(2.), width: px(28.), height: px(28.) };
-            let step = (used / of * f64::from(crate::app::icons::TURN)).round().clamp(1., f64::from(crate::app::icons::TURN)) as u8;
-            let ink = if used >= of * 0.8 { c.status[2] } else if hover == Some(&Press::Room) { c.label } else { c.secondary };
-            p.sized(r, Icon::Room(step), 16., ink);
+        if let (Some((used, of)), Some(n)) = (full.filter(|_| !covered), percent.as_deref()) {
+            let r = Rect { x: right - px(full_w), y: send.y + px(2.), width: px(full_w), height: px(28.) };
+            let turn = crate::app::icons::TURN;
+            let step = (used / of * f64::from(turn)).round().clamp(1., f64::from(turn)) as u8;
+            let lit = hover == Some(&Press::Room);
+            if lit {
+                p.fill(r, 8., tint(c.label, 0x10));
+            }
+            let ink = if used >= of * 0.8 { c.status[2] } else if lit { c.label } else { c.secondary };
+            let ring = Rect { x: r.x + px(4.), width: px(18.), ..r };
+            let face = super::view::composer_face(t);
+            let faint: [u8; 3] = std::array::from_fn(|i| ((u16::from(face[i]) * 3 + u16::from(c.tertiary[i]) * 2) / 5) as u8);
+            p.sized(ring, Icon::Room(turn), 15., faint);
+            p.sized(ring, Icon::Room(step), 15., ink);
+            p.text(Rect { x: ring.x + ring.width + px(4.), width: r.x + r.width - ring.x - ring.width - px(4.), ..r }, n, Style::Note, Align::Start, if lit { c.label } else { c.tertiary });
             hits.push((Press::Room, r));
             right = r.x - px(4.);
         }
@@ -1001,13 +1017,17 @@ impl Composer {
         }
         // What Return does now, while the agent works and words wait to go,
         // where there is room for it.
-        if !covered && (runs || self.queue.working && !self.empty() && self.editing.is_none() && !shown.fresh) {
+        // One line, always while it works (0.30): the placeholder says it
+        // no more.
+        if !covered && (runs || self.queue.working && self.editing.is_none() && !shown.fresh) {
             let says = if runs {
                 "↩ runs it in the workspace"
             } else if self.queue.adds {
-                "↩ adds to this turn"
+                "↩ adds to this turn · ⌘↩ sends after it"
+            } else if self.queue.now {
+                "↩ sends after it · ⌘↩ adds to this turn"
             } else {
-                "↩ waits its turn"
+                "↩ sends after it"
             };
             let w = px(text::wide(Style::Note, says));
             if right - w - px(8.) > x {

@@ -216,6 +216,9 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
     }
 }
 
+/// The thinking key as menus show it beside its switch (0.30).
+pub const THINKING_KEY: &str = if cfg!(target_os = "macos") { "⌥T" } else { "Alt+T" };
+
 /// Whether ⌥T is the thinking key here: where the keyboard types a letter
 /// of its own with it, as a Turkish keyboard types ₺, that letter goes in
 /// the field.
