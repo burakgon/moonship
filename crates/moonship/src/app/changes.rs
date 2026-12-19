@@ -706,12 +706,17 @@ impl Changes {
             }
         }
         let renews = self.reading.as_ref().is_some_and(|loader| loader.renews);
+        // What came after a word that ends the reading is not taken; what
+        // was taken is laid out below all the same, so that no file is
+        // ever drawn between its old lines and its new ones.
+        let mut stopped = false;
         for one in came {
             if !self.take(view, one, renews) {
-                return;
+                stopped = true;
+                break;
             }
         }
-        if ended {
+        if ended && !stopped {
             self.reading = None;
         }
         if self.reading.is_none() && std::mem::take(&mut self.again) {

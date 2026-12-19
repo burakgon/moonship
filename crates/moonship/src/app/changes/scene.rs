@@ -419,8 +419,11 @@ impl Changes {
         right -= side;
         c.square(Action::More, "more", at(right, side), Icon::More, 16.);
         let mut caret = None;
-        // The chip keeps its room at the left; what has none is left out.
-        let floor = bar.x + c.px(140.);
+        // The source's chip keeps its whole name: it is the last to give
+        // room. What has none at its right is left out.
+        let lead = if !self.list_shown() && !self.sections.is_empty() { side + c.px(6.) } else { 0 };
+        let named = (c.wide(Style::Message, &visible(&self.source_title())) + c.px(52.)).min(c.px(360.));
+        let floor = (bar.x + c.px(10.) + lead + named + c.px(10.)).min(end(bar) - c.px(120.));
         // The project's notes: their list, and Send to the agent it names
         // (0.31, `line_notes::head`); not in a pull request's Files.
         if self.given.as_ref().is_none_or(|given| !given.comments) {
@@ -451,7 +454,7 @@ impl Changes {
             if !narrow {
                 for (action, what, label) in [(Action::CollapseAll, "collapse", "Collapse all"), (Action::ExpandAll, "expand", "Expand all")] {
                     let width = c.button_wide(label, false, None);
-                    if right - width - c.px(4.) < floor + c.px(400.) {
+                    if right - width - c.px(4.) < floor {
                         continue;
                     }
                     right -= width + c.px(4.);
@@ -500,7 +503,7 @@ impl Changes {
         }
         // What the diff is of, in a chip that opens the others there are.
         let title = visible(&self.source_title());
-        let most = ((right - x) / 2).max(c.px(90.));
+        let most = (right - x).max(c.px(90.));
         let label = cut(Style::Message, &title, f64::from(most - c.px(52.)).max(20.) / c.p.scale);
         let icon = match &self.source {
             _ if self.given.is_some() => Icon::PullRequest,
