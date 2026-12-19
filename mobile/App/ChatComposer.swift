@@ -559,6 +559,7 @@ struct ChatComposer: View {
                     .prefix(6).map { ($0, "") }
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(shown, id: \.0) { name, about in
+                    let away = asking.mark == "/" && slashes.first(where: { $0.name == name })?.run == .computerOnly
                     Button {
                         if asking.mark == "/", let slash = slashes.first(where: { $0.name == name }) {
                             choose(slash)
@@ -575,8 +576,10 @@ struct ChatComposer: View {
                             }
                         }
                         .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(.rect)
+                        .opacity(away ? 0.45 : 1)
                     }
                     .buttonStyle(.plain)
+                    .disabled(away)
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
@@ -622,6 +625,7 @@ struct ChatComposer: View {
                 feed.problemWithSend = String(localized: "Available after the first answer.")
             }
         case .changes: fleet.panel = .changes(host.id, terminal.id)
+        case .computerOnly: break
         }
         text = ""
         feed.typed()
