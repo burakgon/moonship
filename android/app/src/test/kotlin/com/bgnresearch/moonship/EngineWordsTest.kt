@@ -98,6 +98,33 @@ class EngineWordsTest {
         assertEquals("Terminal 3 içinde kuruluyor.", words.say("It is being installed in Terminal 3."))
     }
 
+    /** The round after the lab with the real Codex and Pi (road-0290's last pass): what a phone may show of it. */
+    @Test fun whatTheRealLabsRoundSaysIsSaidInTurkish() {
+        // A step Codex refused, or whose review failed or stopped, keeps its title as told: never "Ran" or "Edited".
+        assertEquals("Çalıştırılmadı", words.step("Not run", "run", "refused"))
+        assertEquals("Yapılmadı", words.step("Not made", "edit", "refused"))
+        assertEquals("Codex’in denetçisi reddetti", words.step("Refused by Codex’s reviewer", "run", "refused"))
+        assertEquals("Yapılmadı, Codex’in denetimi başarısız oldu", words.step("Not made, Codex’s review failed", "edit", "failed"))
+        assertEquals("Çalıştırılmadı, denetimi durduruldu", words.step("Not run, its review was stopped", "run", "stopped"))
+        assertEquals("Declined by the sandbox", words.step("Declined by the sandbox", "run", "refused"))
+        assertEquals("Çalıştırdı", words.step("Ran", "run", "failed"))
+        assertEquals("Çalıştırıyor, Pi’den gizli", words.step("Running, kept from Pi", "run", "doing"))
+        // A message not sent says why, each sentence said.
+        assertEquals("Codex on dakika içinde yeniden öne gelmedi. Sözleri Codex istem satırında gönderilmeden duruyor.",
+            words.sentences("Codex was not in front again within ten minutes. Its words stand unsent in Codex's prompt."))
+        // The list's line of an agent stopped with Ctrl-Z, and a note of Codex's.
+        assertEquals("Ctrl-Z ile durduruldu · fg yazın", words.say(com.bgnresearch.moonship.bridge.Facts.STOPPED_JOB))
+        assertEquals("Codex, gönderdiğiniz mesajdan sonra yanıtına yeniden başladı.",
+            words.sentences("Codex began its answer again after the message you sent."))
+        // A provider's refusal in a Pi chat is the provider's own: its name and what follows stay as they came.
+        val provider = "OpenAI: You exceeded your current quota, please check your plan and billing details."
+        assertEquals(provider, words.sentences(provider))
+        // The two access lines of Codex reworded: the old ones are no rows.
+        assertEquals("Çalışma alanında ve geçici klasörlerde düzenler ve komut çalıştırır; Codex bunların dışına çıkmak ya da ağı kullanmak istediğinde size sorar",
+            words.say("Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network"))
+        assertEquals("Reads and runs what changes nothing; asks before anything else", words.say("Reads and runs what changes nothing; asks before anything else"))
+    }
+
     @Test fun aStepIsTitledByItsVerbAndStateWhereItsTitleIsNotInTheTable() {
         assertEquals("Düzenledi", words.step("Edited", "edit", "done"))
         assertEquals("Çalıştırıyor", words.step("Running", "run", "doing"))

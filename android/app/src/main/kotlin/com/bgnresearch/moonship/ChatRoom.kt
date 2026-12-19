@@ -607,6 +607,14 @@ private fun worked(item: ChatItem) = when (item.kind) {
     else -> false
 }
 
+/** Why a message was not sent, as the window and `moonship chat read` say it (`chat::refusal`): its `why` without a leading
+ * "It was not sent:" or "It was not sent.", its first letter made capital; none where it says no more than that. */
+internal fun refusal(why: String): String? {
+    val told = why.trim()
+    val rest = if (told.startsWith("It was not sent")) told.removePrefix("It was not sent").trimStart(':', '.').trim() else told
+    return rest.takeIf { it.isNotEmpty() }?.replaceFirstChar { it.uppercase() }
+}
+
 /** A turn that ended `failed` because its agent's plan stopped it (0.29, `"by":"plan"`): it waits for its plan. */
 internal fun byPlan(turn: ChatItem) = turn.json.optString("end") == "failed" && turn.json.optString("by") == "plan"
 

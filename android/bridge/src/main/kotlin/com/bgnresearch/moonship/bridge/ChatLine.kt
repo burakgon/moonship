@@ -13,9 +13,11 @@ class ChatItem internal constructor(val json: JSONObject, val text: String, val 
     val kind: String = json.optString("kind")
     /** A fraction: items are in this order. */
     val at: Double = json.optDouble("at", 0.0)
-    val turn: String? = json.optString("turn").ifEmpty { null }
+    /** The turn it belongs to; none where the item tells none, or `"turn":null` (0.29: a plain note after its turn, a line the
+     * person ran with `!`), which Android's `optString` would read as the word "null". */
+    val turn: String? = (json.opt("turn") as? String)?.ifEmpty { null }
     /** The step of a sub-agent this belongs to. */
-    val within: String? = json.optString("in").ifEmpty { null }
+    val within: String? = (json.opt("in") as? String)?.ifEmpty { null }
     val state: String get() = json.optString("state")
     val open: Boolean get() = json.optBoolean("open")
     val title: String get() = json.optString("title")
