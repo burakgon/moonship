@@ -983,12 +983,12 @@ mod tests {
 
     #[test]
     fn only_what_a_gone_process_was_copying_is_taken_away() {
-        let gone = |pid: u32| pid != 4242;
-        assert!(left_by_the_dead(".moonship-copy-77-0", 1000, gone));
-        assert!(left_by_the_dead(".moonship-copy-77-99", 1000, gone));
+        let alive = |pid: u32| pid == 4242;
+        assert!(left_by_the_dead(".moonship-copy-77-0", 1000, alive));
+        assert!(left_by_the_dead(".moonship-copy-77-99", 1000, alive));
         // A living process's, this one's, and every other name stay.
         for name in [".moonship-copy-4242-0", ".moonship-copy-1000-3", ".moonship-copy-1-0", ".moonship-copy-0-0", ".moonship-copy-77", ".moonship-copy-77-", ".moonship-copy--0", ".moonship-copy-77-0 copy", ".moonship-copy-7a-0", ".moonship-copy-99999999999-0", "moonship-copy-77-0", ".moonship-copy-77-0-1", "notes.md"] {
-            assert!(!left_by_the_dead(name, 1000, gone), "{name}");
+            assert!(!left_by_the_dead(name, 1000, alive), "{name}");
         }
     }
 
