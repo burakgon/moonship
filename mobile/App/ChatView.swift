@@ -76,7 +76,9 @@ struct ChatView: View {
                 }
                 // A followed conversation is written to in its Terminal until
                 // the computer says it can take a message here.
-                if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
+                if terminal.chatID == nil && feed.over && !feed.unsent.isEmpty {
+                    ChatEndedUnsent(feed: feed) { host.endTalk(terminal.id) }
+                } else if terminal.chatID != nil || feed.state?.can.contains("queue") == true {
                     ChatComposer(host: host, terminal: terminal, feed: feed, focused: $composing)
                 } else {
                     ChatFollowStop(feed: feed)
@@ -106,7 +108,8 @@ struct ChatView: View {
         .onChange(of: host.bridge.map(ObjectIdentifier.init)) { feed.attach(host.bridge) }
         .onChange(of: terminal.conversation) { resume() }
         // A followed conversation that ended gives the Terminal back.
-        .onChange(of: terminal.chatID == nil && (feed.gone || feed.state?.phase == "ended"), initial: true) {
+        // What was not sent stays to be read, until Show Terminal.
+        .onChange(of: terminal.chatID == nil && feed.over && feed.unsent.isEmpty, initial: true) {
             if $1 { host.endTalk(terminal.id) }
         }
         // A card that comes while nothing is written gets the room the
@@ -330,19 +333,24 @@ struct ChatBubble: View {
             }
             switch item.state {
             case "sending": Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
-            case "unsure", "failed":
-                // "It may have arrived." or "It was not sent.", and the message once more.
+            case _ where item.state == "unsure" || item.state == "failed" || item.state == "waiting" && feed.over:
+                // "It may have arrived." or "It was not sent.", and the message once more
+                // while the conversation goes on.
                 HStack(spacing: 10) {
                     Text(
-                        verbatim: ChatWords.local(
-                            item["why"]?.string
-                                ?? (item.state == "unsure" ? "It may have arrived." : String(localized: "Not sent.")))
+                        verbatim: item.state == "waiting"
+                            ? String(localized: "Not sent.")
+                            : ChatWords.local(
+                                item["why"]?.string
+                                    ?? (item.state == "unsure" ? "It may have arrived." : String(localized: "Not sent.")))
                     )
                     .foregroundStyle(item.state == "unsure" ? Ink.waitingText : Ink.failed)
-                    Button("Send Again") {
-                        if let chat = terminal.conversation { feed.send(item.text, after: false, chat: chat) }
+                    if !feed.over {
+                        Button("Send Again") {
+                            if let chat = terminal.conversation { feed.send(item.text, after: false, chat: chat) }
+                        }
+                        .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
                     }
-                    .fontWeight(.semibold).accessibilityIdentifier("chat-send-again")
                 }
                 .font(.caption)
             default: EmptyView()
@@ -732,6 +740,42 @@ private struct Measured: ViewModifier {
                 height = $0
             }
             .onDisappear { height = 0 }
+    }
+}
+
+/// The foot of a followed conversation that ended while the person's words
+/// waited: they stay readable as not sent, with Copy, until Show Terminal.
+struct ChatEndedUnsent: View {
+    let feed: ChatFeed
+    let showTerminal: () -> Void
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
+    @State private var copied = false
+
+    var body: some View {
+        let unsent = feed.unsent
+        VStack(alignment: .leading, spacing: 10) {
+            Text(
+                unsent.count == 1
+                    ? "The conversation ended in its Terminal. Your message was not sent."
+                    : "The conversation ended in its Terminal. Your \(unsent.count) messages were not sent."
+            )
+            .chatFont(size: 14.5).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 12) {
+                Button(copied ? "Copied" : unsent.count == 1 ? "Copy It" : "Copy Them", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = unsent.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
+                    copied = true
+                }
+                .buttonStyle(.bordered).accessibilityIdentifier("chat-unsent-copy")
+                Spacer(minLength: 0)
+                Button("Show Terminal", action: showTerminal).buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("chat-unsent-terminal")
+            }
+            .chatFont(size: 14.5, weight: .medium)
+        }
+        .padding(14)
+        .background(Ink.failed.opacity(0.08), in: .rect(cornerRadius: 14))
+        .frame(maxWidth: measure).padding(.horizontal, 12).padding(.bottom, 10)
+        .accessibilityIdentifier("chat-unsent")
     }
 }
 

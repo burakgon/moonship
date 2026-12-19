@@ -213,7 +213,7 @@ final class ChatFeed {
     /// and what it left running in the background; a running one shows what
     /// comes, with steps beyond the last three of a row folded. Messages
     /// waiting in the queue stand above the composer, not here.
-    var rows: [Row] { Self.rows(items, state: state, opened: opened, shows: shows) }
+    var rows: [Row] { Self.rows(items, state: state, opened: opened, shows: shows, over: over) }
     /// How much of the work shows: the phone's one choice for every chat.
     var shows = ChatShows.current
 
@@ -228,7 +228,9 @@ final class ChatFeed {
         return items[start...]
     }
 
-    static func rows(_ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide) -> [Row] {
+    static func rows(
+        _ all: [ChatItem], state: ChatState?, opened: Set<String>, shows: ChatShows = .hide, over: Bool = false
+    ) -> [Row] {
         var rows = [Row]()
         // What is inside a step, by that step, apart from the rest.
         var inside = [String: [ChatItem]]()
@@ -306,7 +308,8 @@ final class ChatFeed {
             }
         }
         for item in items {
-            if item.kind == "user", item.state == "waiting" { continue }
+            // What waits stands over the field, until the conversation ends.
+            if item.kind == "user", item.state == "waiting", !over { continue }
             let turn = item.turn.flatMap { turns[$0] }
             let finished = turn?["end"]?.string != nil
             // Everything: a finished turn stands open until a press folds it.
@@ -372,8 +375,19 @@ final class ChatFeed {
 
     /// Waiting messages, in the order they will go.
     var queued: [ChatItem] {
+        if over { return [] }
         let order = state?.queue ?? []
         return order.compactMap { id in items.first { $0.id == id } }
+    }
+
+    /// Nothing more is said here: a followed conversation ended, or its
+    /// program did.
+    var over: Bool { gone || state?.phase == "ended" }
+
+    /// What the person wrote that waited, or was not taken, when the
+    /// conversation ended: readable as not sent, never lost with it.
+    var unsent: [ChatItem] {
+        over ? items.filter { $0.kind == "user" && ($0.state == "waiting" || $0.state == "failed") } : []
     }
 }
 
