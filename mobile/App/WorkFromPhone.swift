@@ -408,7 +408,7 @@ struct PullRequestPage: View {
                 Text(verbatim: "\(PullWords.state(page.state)) · \(page.branch) → \(page.base)")
                     .font(.subheadline).foregroundStyle(Ink.secondary)
                 HStack(spacing: 8) {
-                    Text("\(page.files) files")
+                    Text(page.files == 1 ? "1 file" : "\(page.files) files")
                     Text(verbatim: "+\(page.added)").foregroundStyle(Ink.added)
                     Text(verbatim: "−\(page.removed)").foregroundStyle(Ink.removed)
                 }
