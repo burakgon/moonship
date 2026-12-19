@@ -896,6 +896,36 @@ pub fn set_size(fd: RawFd, size: &Winsize) -> io::Result<()> {
     check(unsafe { ioctl(fd, TIOCSWINSZ, size as *const Winsize) }).map(drop)
 }
 
+/// The C library's broken-down time, as macOS and glibc lay it out.
+#[repr(C)]
+struct Tm {
+    sec: c_int,
+    min: c_int,
+    hour: c_int,
+    mday: c_int,
+    mon: c_int,
+    year: c_int,
+    wday: c_int,
+    yday: c_int,
+    isdst: c_int,
+    gmtoff: std::ffi::c_long,
+    zone: *const std::ffi::c_char,
+}
+
+/// How far east of Greenwich this computer's clock is at `at` (seconds
+/// since 1970), as its time zone says: read with no program started, which
+/// the Core would wait for. 0 where it cannot be read.
+pub fn utc_offset(at: u64) -> i64 {
+    unsafe extern "C" {
+        fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
+    }
+    let time = i64::try_from(at).unwrap_or(i64::MAX);
+    let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+    // SAFETY: localtime_r reads `time` and writes only the whole `tm` it is given.
+    let told = unsafe { localtime_r(&time, &mut tm) };
+    if told.is_null() { 0 } else { tm.gmtoff }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

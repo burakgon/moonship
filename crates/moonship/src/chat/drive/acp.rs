@@ -459,6 +459,8 @@ impl Acp {
                         }
                         self.note("plain", &format!("{} is finishing work of its own. Send again in a moment.", self.title()));
                     } else if dialect::limited(agent, &refusal) {
+                        // Its provider's limit stops this turn: the chat waits for it (0.29).
+                        self.events.push(Event::State(J::obj().with("usedUp", true)));
                         self.note("bad", &format!("{} reached a usage limit of its model's provider: {error}", self.title()));
                     } else {
                         self.note("bad", &error);
