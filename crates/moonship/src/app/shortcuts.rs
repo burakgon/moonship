@@ -1344,7 +1344,8 @@ mod tests {
         // The keys of each place, as this computer presses them and as a
         // Mac names them: within a place, no two rows have the same keys
         // unless their conditions differ; and a key a command of the menus
-        // has too says which of the two has it there, as the page says it.
+        // has too is that command's own, doing it there, as the page says:
+        // a menu has its keys first, so a place never takes another's.
         let default = Keymap::default();
         for (mac, menus) in [(false, menu_keys(&default, false)), (true, menu_keys(&default, true))] {
             for place in &place_keys::PLACES {
@@ -1358,8 +1359,8 @@ mod tests {
                     let shared = place_keys::shared(&keys(row), &menus);
                     let said = place_keys::says(row, &shared, Chord::label_as_held);
                     for ((key, name, title), said) in shared.iter().zip(&said) {
-                        let named = matches!(row.over, place_keys::Over::Menu(over) | place_keys::Over::Same(over) if over == *name);
-                        if !named || !said.contains(title) || matches!(row.over, place_keys::Over::Menu(_)) && !said.ends_with("first") {
+                        let named = matches!(row.over, place_keys::Over::Same(over) if over == *name);
+                        if !named || !said.contains(title) {
                             both.push(format!("{} in {} ({}) is {name}'s{}", key.label_as_held(), place.word, row.does, if mac { " on a Mac" } else { "" }));
                         }
                     }

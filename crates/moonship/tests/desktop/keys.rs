@@ -47,7 +47,7 @@ fn a_search_on_the_shortcuts_page_finds_a_places_keys_and_opens_its_fold() {
     let lets_go = if cfg!(target_os = "linux") { "Ctrl+Backspace or Ctrl+Delete" } else { "⌘⌫ or ⌘⌦" };
     assert!(line(&mut app, "keys-fold drafts ").ends_with(" copied | Drafts put aside"), "{}", app.scene());
     let row = line(&mut app, "keys-key drafts:3 ");
-    assert!(row.ends_with(&format!(" Lets the chosen draft go | {lets_go} | While the field is empty")), "{}", app.scene());
+    assert!(row.ends_with(&format!(" Let the chosen draft go | {lets_go} | While the field is empty")), "{}", app.scene());
     // A place none of whose keys is about drafts is not there.
     assert!(!app.scene().contains("\nkeys-fold copy-mode "), "{}", app.scene());
     // Closed by a click, its keys go; the search is as it was.
@@ -73,14 +73,14 @@ fn find_in_project_and_welcome_do_on_a_key_what_their_rows_on_the_shortcuts_page
     see(&mut app, "\nkeys page ");
     app.ask("commit match case");
     see(&mut app, "\nkeys-key find-in-project:5 ");
-    assert!(line(&mut app, "keys-key find-in-project:5 ").contains(&format!(" Match Case on or off | {case} |")), "{}", app.scene());
+    assert!(line(&mut app, "keys-key find-in-project:5 ").contains(&format!(" Turn Match Case on or off | {case} |")), "{}", app.scene());
     assert!(line(&mut app, "keys-fold find-in-project ").contains(" reads | "), "{}", app.scene());
     key(&mut app, 0x35, 0, "\u{1b}");
     until(|| line(&mut app, "keys find ").ends_with(" text "));
     app.ask("commit welcome");
     see(&mut app, "\nkeys-key welcome:0 ");
-    assert!(line(&mut app, "keys-key welcome:0 ").contains(&format!(" The step before, or after | {steps} |")), "{}", app.scene());
-    assert!(line(&mut app, "keys-key welcome:5 ").contains(" Closes Welcome | Esc |"), "{}", app.scene());
+    assert!(line(&mut app, "keys-key welcome:0 ").contains(&format!(" Go to the step before, or after | {steps} |")), "{}", app.scene());
+    assert!(line(&mut app, "keys-key welcome:5 ").contains(" Close Welcome | Esc |"), "{}", app.scene());
     key(&mut app, 0x35, 0, "\u{1b}");
     key(&mut app, 0x35, 0, "\u{1b}");
     until(|| !app.scene().contains("\nkeys page "));
