@@ -39,3 +39,35 @@ fn an_agent_installs_from_the_picker_in_a_terminal_named_for_it_and_the_page_com
     see(&mut app, "\nwelcome-says ✓ Ready\n");
     assert!(line(&mut app, "welcome-step agents ").ends_with(" done shown"), "{}", app.scene());
 }
+
+/// Droid as it stands in: it tells its version and does nothing else.
+const DROID: &str = "#!/bin/sh\necho 0.30.1\n";
+
+#[test]
+fn more_agents_open_by_themselves_where_one_is_found_and_each_missing_one_shows_its_makers_line() {
+    let host = Client::new();
+    terminal_in(&host, "Orbit", "Shell");
+    install_in(&host, ".local/bin/droid", DROID);
+    let mut app = App::start(&host, &["app", "--control"]);
+    app.ask("resize 1280 800");
+    until(|| app.scene().contains("\npane 1 "));
+    app.ask("command 360");
+    see(&mut app, "\nwelcome-page ");
+    // Droid is here, so the fold is open by itself: Droid with its version,
+    // its sign-in not told, as nothing but --version ran.
+    see(&mut app, "\nwelcome-says Droid: 0.30.1 · ");
+    assert!(line(&mut app, "welcome-says Droid: ").ends_with(" · Its sign-in shows when it starts"), "{}", app.scene());
+    assert!(line(&mut app, "welcome-button more-agents ").ends_with(" More agents open"), "{}", app.scene());
+    // A missing one shows its makers' own line and installs in a Terminal.
+    see(&mut app, "\nwelcome-says Kimi: curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash\n");
+    see(&mut app, "\nwelcome-says Gemini CLI: npm install -g @google/gemini-cli\n");
+    assert!(app.scene().contains("\nwelcome-button install-kimi ") && app.scene().contains("\nwelcome-button install-gemini "), "{}", app.scene());
+    // An npm line says what it needs before the press.
+    assert!(app.scene().contains(" need npm, which comes with Node.js. Auggie's line needs Node.js 22 or later."), "{}", app.scene());
+    // Closed, the six are out of sight; open again, back.
+    app.click("welcome-button more-agents");
+    until(|| line(&mut app, "welcome-button more-agents ").ends_with(" More agents") && !app.scene().contains("\nwelcome-button install-kimi "));
+    assert!(!app.scene().contains("Auggie's line needs"), "{}", app.scene());
+    app.click("welcome-button more-agents");
+    see(&mut app, "\nwelcome-button install-kimi ");
+}

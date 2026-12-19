@@ -197,6 +197,11 @@ impl Viewer {
                     None if connection.asking_usage(&profile.id) => Is::Checking,
                     None => Is::Ready,
                 };
+                // One that speaks ACP alone tells its sign-in only when it
+                // starts, which this page does not do.
+                if found.is == Is::Ready && matches!(agent, crate::agents::Agent::Acp(_)) {
+                    found.is = Is::Found;
+                }
                 found
             })
             .collect();

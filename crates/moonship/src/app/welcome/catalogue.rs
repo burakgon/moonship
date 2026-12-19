@@ -2,10 +2,14 @@
 //! give for it, in one table; and the Terminal that runs that line where
 //! the person watches it, as an update runs (ADR 0027): never silently.
 //!
-//! Each line is one a peer runs too, checked against its source: Orca's
+//! Each line of the five Moonship knows well is one a peer runs too,
+//! checked against its source: Orca's
 //! `src/shared/agent-session/lifecycle/launch/agent-session-setup-commands.ts`
-//! and T3 Code's `packages/shared/src/vendorCliInstall.ts`. A line that is
-//! in neither, nor in Moonship's own code, has no place here.
+//! and T3 Code's `packages/shared/src/vendorCliInstall.ts`. Each of the
+//! agents that speak ACP alone has the line its makers' own page or
+//! repository gave on 2026-12-19, read there (the Welcome part's STUDY.md
+//! names each address). An agent whose line could not be read there has no
+//! entry, and so no install: its makers' page is the way.
 use crate::agents::{Agent, OFFERED};
 use std::path::Path;
 
@@ -22,12 +26,15 @@ pub enum How {
     /// By a line its makers give, run by a shell.
     Line(&'static str),
     /// By npm, as the package it is published as (`versions::way`), so that
-    /// no package is named in two places.
-    Npm,
+    /// no package is named in two places; with what its makers write after
+    /// the package, if anything (`@latest`), and the version of Node.js
+    /// they say it needs, where they say one.
+    Npm { tag: &'static str, node: Option<u8> },
 }
 
-/// Every agent offered, in the order a new tab offers them.
-pub const CATALOGUE: [Entry; 5] = [
+/// Every agent offered, in the order a new tab offers them: the five
+/// Moonship knows well, then those that speak ACP alone (`acp::SPOKEN`).
+pub const CATALOGUE: [Entry; 11] = [
     // Orca's and T3 Code's alike.
     Entry { agent: Agent::Claude, how: How::Line("curl -fsSL https://claude.ai/install.sh | bash") },
     // T3 Code's; Orca's runs the same script without the variable, which
@@ -37,9 +44,26 @@ pub const CATALOGUE: [Entry; 5] = [
     Entry { agent: Agent::OpenCode, how: How::Line("curl -fsSL https://opencode.ai/install | bash") },
     // In neither table: T3 Code's `packages/provider-pi/src/server/status.ts`
     // names the package, as Moonship's own `versions/way.rs` does.
-    Entry { agent: Agent::Pi, how: How::Npm },
+    Entry { agent: Agent::Pi, how: How::Npm { tag: "", node: None } },
     // Orca's and T3 Code's alike.
     Entry { agent: Agent::Antigravity, how: How::Line("curl -fsSL https://antigravity.google/cli/install.sh | bash") },
+    // Gemini CLI: github.com/google-gemini/gemini-cli, README, "Install
+    // globally with npm".
+    Entry { agent: Agent::Acp(0), how: How::Npm { tag: "", node: None } },
+    // Qwen Code: github.com/QwenLM/qwen-code, README, Installation, "Linux /
+    // macOS". Orca's too.
+    Entry { agent: Agent::Acp(1), how: How::Line("curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash") },
+    // Auggie: github.com/augmentcode/auggie, README, Quick start: "Install
+    // Auggie (Node 22+ required)".
+    Entry { agent: Agent::Acp(2), how: How::Npm { tag: "@latest", node: Some(22) } },
+    // Kimi: github.com/MoonshotAI/kimi-code, README, Install ("No Node.js
+    // required"); the archived kimi-cli's README gives the same. Orca's too.
+    Entry { agent: Agent::Acp(3), how: How::Line("curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash") },
+    // Cline: github.com/cline/cline, apps/cli/README.md, Install.
+    Entry { agent: Agent::Acp(4), how: How::Npm { tag: "", node: None } },
+    // Droid: docs.factory.com/cli/getting-started/quickstart, "Install and
+    // start Droid", macOS/Linux. Orca's too.
+    Entry { agent: Agent::Acp(5), how: How::Line("curl -fsSL https://app.factory.ai/cli | sh") },
 ];
 
 impl Entry {
@@ -47,13 +71,17 @@ impl Entry {
     pub fn line(&self) -> String {
         match self.how {
             How::Line(line) => line.to_owned(),
-            How::Npm => crate::versions::way::packages(self.agent, None).first().map_or_else(String::new, |package| format!("npm install -g {package}")),
+            How::Npm { tag, .. } => crate::versions::way::packages(self.agent, None).first().map_or_else(String::new, |package| format!("npm install -g {package}{tag}")),
         }
     }
 
-    /// A program the line needs that not every computer has.
-    pub fn needs(&self) -> Option<&'static str> {
-        matches!(self.how, How::Npm).then_some("npm")
+    /// A program the line needs that not every computer has: npm, and the
+    /// version of Node.js its makers name, if they do.
+    pub fn needs(&self) -> Option<(&'static str, Option<u8>)> {
+        match self.how {
+            How::Npm { node, .. } => Some(("npm", node)),
+            How::Line(_) => None,
+        }
     }
 }
 
@@ -197,13 +225,25 @@ mod tests {
         for name in ["", "sh", "../claude", "claude;rm", "/bin/sh", "claude code"] {
             assert!(installing("/m", name, None).is_err(), "{name}");
         }
-        // Every agent Moonship knows well; one that speaks ACP alone (the
-        // agents part of 0.29) is offered where it is found, not installed.
+        // Every agent Moonship knows well has its line; one that speaks ACP
+        // alone has the line its makers gave, or none and no install.
         let known = |agent: &&Agent| !matches!(agent, Agent::Acp(_));
         assert!(CATALOGUE.iter().all(|entry| OFFERED.contains(&entry.agent)) && OFFERED.iter().filter(known).all(|agent| entry(*agent).is_some()));
         for agent in OFFERED.iter().filter(|agent| !known(agent)) {
-            assert!(installing("/m", agent.name(), None).is_err() && installs(&word(&[&format!("{INSTALL}{}", agent.name())])).is_none(), "{}", agent.name());
+            let asked = word(&[&format!("{INSTALL}{}", agent.name())]);
+            match entry(*agent) {
+                Some(_) => assert!(installing("/m", agent.name(), None).is_ok() && installs(&asked) == Some(agent.name()), "{}", agent.name()),
+                None => assert!(installing("/m", agent.name(), None).is_err() && installs(&asked).is_none(), "{}", agent.name()),
+            }
         }
+        // Each line stands where its makers' page has it, read there.
+        let line = |name: &str| OFFERED.iter().find(|agent| agent.name() == name).and_then(|agent| entry(*agent)).map(Entry::line);
+        assert_eq!(line("gemini").as_deref(), Some("npm install -g @google/gemini-cli"));
+        assert_eq!(line("qwen").as_deref(), Some("curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash"));
+        assert_eq!(line("auggie").as_deref(), Some("npm install -g @augmentcode/auggie@latest"));
+        assert_eq!(line("kimi").as_deref(), Some("curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash"));
+        assert_eq!(line("cline").as_deref(), Some("npm install -g cline"));
+        assert_eq!(line("droid").as_deref(), Some("curl -fsSL https://app.factory.ai/cli | sh"));
     }
 
     #[test]
@@ -213,11 +253,14 @@ mod tests {
             let line = entry.line();
             if let Some(package) = line.strip_prefix("npm install -g ") {
                 npm += 1;
+                // What follows the package's name, as `@latest`, is no part
+                // of it; a scope's `@` is.
+                let package = package.rfind('@').filter(|at| *at > 0).map_or(package, |at| &package[..at]);
                 assert!(crate::versions::way::packages(entry.agent, None).contains(&package), "{line}");
             }
             assert!(!line.is_empty() && line.starts_with("npm ") == entry.needs().is_some(), "{line}");
         }
-        assert_eq!(npm, 1);
+        assert_eq!(npm, 4);
         assert_eq!(entry(Agent::Pi).map(Entry::line).as_deref(), Some("npm install -g @earendil-works/pi-coding-agent"));
     }
 }
