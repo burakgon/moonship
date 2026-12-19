@@ -11,17 +11,22 @@
 //! answer to a window, a phone or a program carries one.
 
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
 use std::sync::mpsc;
+#[cfg(target_os = "macos")]
 use std::time::Duration;
 
 /// The service the keychain's items are kept under.
+#[cfg(target_os = "macos")]
 pub const SERVICE: &str = "Moonship profile variable";
 
 /// How long a look at the keychain is waited for: where macOS asks the
 /// person first, nobody who asked waits for their answer.
+#[cfg(target_os = "macos")]
 const WAIT: Duration = Duration::from_secs(2);
 
 /// What a person reads where the keychain did not answer in time.
+#[cfg(target_os = "macos")]
 pub const SLOW: &str = "The Keychain did not answer in time. If macOS asks whether Moonship may use it, choose Always Allow, then try again.";
 
 /// Where the values are kept, as a person reads it beside a locked one.
@@ -48,12 +53,14 @@ fn file() -> Option<PathBuf> {
 }
 
 /// The account of a variable's item: its profile and its name.
+#[cfg(target_os = "macos")]
 fn account(id: &str, name: &str) -> String {
     format!("{id} {name}")
 }
 
 /// What `look` gives, on a thread of its own, waited for no longer than
 /// `WAIT`.
+#[cfg(target_os = "macos")]
 fn apart<T: Send + 'static>(look: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let (tell, told) = mpsc::channel();
     std::thread::Builder::new().name("profile-secret".into()).spawn(move || drop(tell.send(look()))).map_err(|_| "The Keychain could not be asked.".to_owned())?;
