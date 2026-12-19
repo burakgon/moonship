@@ -56,6 +56,7 @@ mod parity;
 mod takeback;
 mod shortcut_card;
 mod project_finding;
+mod notes_menu;
 mod carry_on;
 mod tidying;
 mod welcome;
@@ -1723,9 +1724,9 @@ impl Viewer {
                 let notes = notes.then(|| changes.origin());
                 // The notes on lines of the project's files go with the
                 // diff's, in one message.
-                let files = notes.as_ref().and_then(|_| changes.files_place()).and_then(crate::app::files::notes::InMessage::waiting);
+                let files = notes.as_ref().and_then(|_| changes.files_place()).and_then(crate::app::line_notes::InMessage::waiting);
                 let text = match &files {
-                    Some(message) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &message.notes),
+                    Some(message) => crate::app::line_notes::bundle_with(changes.has_notes().then_some(text), &message.notes),
                     None => Ok(text),
                 };
                 match text {
@@ -1739,6 +1740,10 @@ impl Viewer {
             Outcome::Stage(staging) => self.stage_change(view, staging),
             Outcome::Show(shown, name) => self.open_change_source(view, shown, &name),
             Outcome::Merge(step) => self.merge_step(view, step),
+            Outcome::Notes(press) => {
+                let place = changes.notes_store();
+                self.notes_press(view, id, place, press);
+            }
             // Only a pull request's Files tab has these.
             Outcome::Viewed { .. } | Outcome::Comment(_) => {}
         }

@@ -1,0 +1,834 @@
+//! Notes on lines, one store a project's folder on a computer (0.31): the
+//! notes written on lines of its files and on lines of its diffs, each with
+//! the lines it is about as they were, its words, whether it was sent and
+//! when, and whether it is resolved. Every window of the App has the same,
+//! and a file keeps them while no window is open.
+//!
+//! Before 0.31 a file's notes and a diff's were kept apart: the file's in
+//! `file-notes`, one file a project, the diff's in `notes`, one file a
+//! workspace. The first time a store is opened their notes come into it,
+//! and the old file goes only once the new one is written: a person's words
+//! are never lost on the way (`bring_in`). A file that cannot be read, or is
+//! of a newer Moonship, is never written over.
+//!
+//! As Orca's "Annotate AI Diff" (`docs/.../review/annotate-ai-diff.mdx`):
+//! notes stay on their lines once sent, Resolve folds them, and only those
+//! not resolved and not sent yet go in the next message.
+use super::kept;
+use crate::wire::{Reader, Writer};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+pub mod head;
+
+/// The kind of the store's file, and the version of what it holds.
+pub const KIND: &str = "line-notes";
+const VERSION: u8 = 1;
+/// The kinds of the files before 0.31: a project's files' notes, and a
+/// workspace's diff's.
+pub const OLD_FILES: &str = "file-notes";
+pub const OLD_DIFF: &str = "notes";
+/// The most lines one note is on, and notes a project keeps that are not
+/// resolved. Resolved ones past `RESOLVED` go, the oldest first.
+pub const LINES: usize = 400;
+pub const MOST: usize = 200;
+const RESOLVED: usize = 100;
+const DRAFTS: usize = 50;
+const INTRO: &str = "Please review these notes against the current files. The quoted lines are as they were when I wrote each note.\n";
+pub const TOO_LONG: &str = "That is too much for one message. Shorten a note or choose fewer lines.";
+pub const FULL: &str = "That is as many notes as a project keeps. Send or resolve some first.";
+pub const NEWER: &str = "A newer Moonship keeps the notes of this project. Write them there.";
+pub const UNREADABLE: &str = "The notes of this project could not be read, so nothing is written over them.";
+
+/// Lines of a file, from 0, and their text as it was when the note was
+/// written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileAt {
+    pub path: String,
+    pub start: usize,
+    pub end: usize,
+    pub lines: Vec<String>,
+    /// Its lines are no longer in the file as they were.
+    pub changed: bool,
+}
+
+/// Lines of a diff: which diff (what is not committed, a commit, the
+/// branch), the file, the lines by their index in the diff with their
+/// mark and text, and how they read in a message.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DiffAt {
+    /// 0 what is not committed, 1 a commit, 2 the branch.
+    pub source: u32,
+    pub commit: Vec<u8>,
+    pub path: String,
+    pub staged: bool,
+    pub digest: [u8; 32],
+    pub start: usize,
+    pub end: usize,
+    /// Each line: whether it was added (else there before), and its text.
+    pub lines: Vec<(bool, String)>,
+    /// Its lines are no longer in the diff.
+    pub lost: bool,
+    pub title: String,
+    pub within: String,
+    pub quote: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum At {
+    File(FileAt),
+    Diff(DiffAt),
+}
+
+impl Default for At {
+    fn default() -> Self {
+        At::File(FileAt::default())
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Note {
+    /// Which note it is while the App runs, never kept.
+    pub id: u64,
+    pub at: At,
+    pub body: String,
+    pub resolved: bool,
+    /// When it was sent, in seconds since 1970; 0 while it was not.
+    pub sent: u64,
+    /// When it was written.
+    pub written: u64,
+}
+
+/// Notes are alike by where they are and what they say, whoever they are.
+impl PartialEq for Note {
+    fn eq(&self, other: &Note) -> bool {
+        (&self.at, &self.body, self.resolved, self.sent) == (&other.at, &other.body, other.resolved, other.sent)
+    }
+}
+
+impl Eq for Note {}
+
+/// The next note's name for this run of the App.
+pub fn fresh() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Note {
+    pub fn new(at: At, body: String) -> Note {
+        Note { id: fresh(), at, body, resolved: false, sent: 0, written: crate::core::seconds() }
+    }
+
+    /// The file it is on, as the project names it.
+    pub fn path(&self) -> &str {
+        match &self.at {
+            At::File(at) => &at.path,
+            At::Diff(at) => &at.path,
+        }
+    }
+
+    /// Its first and last line, from 0: of the file, or of the diff.
+    pub fn span(&self) -> (usize, usize) {
+        match &self.at {
+            At::File(at) => (at.start, at.end),
+            At::Diff(at) => (at.start, at.end),
+        }
+    }
+
+    /// Whether its lines are no longer as they were.
+    pub fn moved_away(&self) -> bool {
+        match &self.at {
+            At::File(at) => at.changed,
+            At::Diff(at) => at.lost,
+        }
+    }
+
+    /// Waits to be sent: neither resolved nor sent yet.
+    pub fn open(&self) -> bool {
+        !self.resolved && self.sent == 0
+    }
+
+    /// Where it is, as a person reads it in a list: `orbit.rs:13–15`.
+    pub fn place(&self) -> String {
+        let name = self.path().rsplit('/').next().unwrap_or_default();
+        let name = crate::app::text_field::visible(name);
+        match &self.at {
+            At::File(at) if at.start == at.end => format!("{name}:{}", at.start + 1),
+            At::File(at) => format!("{name}:{}–{}", at.start + 1, at.end + 1),
+            // A diff's lines are named by the title it made of them.
+            At::Diff(at) => at.title.rsplit('/').next().unwrap_or(&at.title).replace("–#", "–").replace('#', ":"),
+        }
+    }
+
+    /// The words of a message for it: where, the lines, and what it says.
+    fn told(&self) -> String {
+        let body = self.body.trim();
+        match &self.at {
+            At::File(at) => {
+                let path = crate::app::text_field::visible(&at.path);
+                let lines = if at.start == at.end { format!("{path}#{}", at.start + 1) } else { format!("{path}#{}–#{}", at.start + 1, at.end + 1) };
+                let changed = if at.changed { " (these lines have changed since)" } else { "" };
+                let quoted: String = at.lines.iter().map(|line| format!("> {line}\n")).collect();
+                format!("{lines}{changed}\n{quoted}{body}\n")
+            }
+            At::Diff(at) => format!("{}{}\n{}\n{body}\n", at.title, at.within, at.quote),
+        }
+    }
+
+    fn write(&self, w: &mut Writer) {
+        match &self.at {
+            At::File(at) => {
+                w.u32(0).str(&at.path).u64(at.start as u64).u64(at.end as u64).strs(&at.lines).u32(at.changed.into());
+            }
+            At::Diff(at) => {
+                w.u32(1).u32(at.source).bytes(&at.commit).str(&at.path).u32(at.staged.into()).bytes(&at.digest);
+                w.u64(at.start as u64).u64(at.end as u64).u32(at.lines.len() as u32);
+                for (added, text) in &at.lines {
+                    w.u32((*added).into()).str(text);
+                }
+                w.u32(at.lost.into()).str(&at.title).str(&at.within).str(&at.quote);
+            }
+        }
+        w.str(&self.body).u32(self.resolved.into()).u64(self.sent).u64(self.written);
+    }
+
+    fn read(r: &mut Reader<'_>) -> Option<Note> {
+        let at = match r.u32()? {
+            0 => {
+                let path = r.str().filter(|p| crate::review::files::wide(p))?;
+                let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
+                let lines = r.strs()?;
+                lines_fit(start, end, lines.len())?;
+                At::File(FileAt { path, start, end, lines, changed: flag(r)? })
+            }
+            1 => {
+                let (source, commit) = (r.u32()?, r.bytes()?.to_vec());
+                (source <= 2 && commit.len() <= 64).then_some(())?;
+                let (path, staged) = (r.str()?, flag(r)?);
+                let digest = r.bytes()?.try_into().ok()?;
+                let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
+                let count = r.u32()? as usize;
+                (count <= r.0.len() / 8).then_some(())?;
+                lines_fit(start, end, count)?;
+                let lines = (0..count).map(|_| Some((flag(r)?, r.str()?))).collect::<Option<_>>()?;
+                At::Diff(DiffAt { source, commit, path, staged, digest, start, end, lines, lost: flag(r)?, title: r.str()?, within: r.str()?, quote: r.str()? })
+            }
+            _ => return None,
+        };
+        Some(Note { id: fresh(), at, body: r.str()?, resolved: flag(r)?, sent: r.u64()?, written: r.u64()? })
+    }
+}
+
+fn flag(r: &mut Reader<'_>) -> Option<bool> {
+    match r.u32()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+/// Lines from `start` to `end` are `count`, and not too many.
+fn lines_fit(start: usize, end: usize, count: usize) -> Option<()> {
+    (count > 0 && count <= LINES && end.checked_sub(start)? + 1 == count).then_some(())
+}
+
+/// The notes of one project's folder.
+#[derive(Debug, Default)]
+pub struct Book {
+    pub notes: Vec<Note>,
+    /// What was typed for lines and left, there again for the same lines.
+    pub drafts: Vec<Note>,
+    /// The notes the last message took, by id: Undo makes them unsent.
+    last_sent: Vec<u64>,
+    /// The note deleted last, where it was: there to bring back.
+    deleted: Option<(usize, Note)>,
+    /// Its file is of a newer Moonship: nothing is written over it.
+    pub newer: bool,
+    /// Its file is there and could not be read: nothing is written over it.
+    pub unreadable: bool,
+    /// Something changed that its file does not have yet.
+    changed: bool,
+    /// It only rises: every time there is something else to show.
+    pub edition: u64,
+}
+
+impl Book {
+    /// Something changed, to be written down and shown again.
+    pub fn touch(&mut self) {
+        self.changed = true;
+        self.edition += 1;
+    }
+
+    /// The note `id`, by where it is.
+    pub fn index(&self, id: u64) -> Option<usize> {
+        self.notes.iter().position(|note| note.id == id)
+    }
+
+    /// How many notes are not resolved.
+    pub fn unresolved(&self) -> usize {
+        self.notes.iter().filter(|note| !note.resolved).count()
+    }
+
+    /// Resolved ones past their number go, the oldest first.
+    fn trim(&mut self) {
+        let resolved = self.notes.iter().filter(|note| note.resolved).count();
+        if resolved > RESOLVED {
+            let mut old: Vec<(u64, u64)> = self.notes.iter().filter(|n| n.resolved).map(|n| (n.written, n.id)).collect();
+            old.sort_unstable();
+            let gone: Vec<u64> = old.iter().take(resolved - RESOLVED).map(|(_, id)| *id).collect();
+            self.notes.retain(|note| !gone.contains(&note.id));
+        }
+        if self.drafts.len() > DRAFTS {
+            self.drafts.drain(..self.drafts.len() - DRAFTS);
+        }
+    }
+}
+
+/// What a kept file holds.
+#[derive(Debug, PartialEq, Eq)]
+enum Kept {
+    Notes { notes: Vec<Note>, drafts: Vec<Note> },
+    Newer,
+    Rubbish,
+}
+
+fn encode(book: &Book, at: &[String; 2]) -> Vec<u8> {
+    if book.notes.is_empty() && book.drafts.is_empty() {
+        return Vec::new();
+    }
+    let mut w = Writer::default();
+    w.tag(VERSION).str(&at[0]).str(&at[1]).u32(book.notes.len() as u32);
+    book.notes.iter().for_each(|note| note.write(&mut w));
+    w.u32(book.drafts.len() as u32);
+    book.drafts.iter().for_each(|note| note.write(&mut w));
+    w.finish()
+}
+
+/// The length first, then the version: a file cut short, or with a byte
+/// of its counts changed, is rubbish, never fewer notes.
+fn decode(bytes: &[u8]) -> Kept {
+    let (Some(head), Some(body)) = (bytes.get(..4).and_then(|h| <[u8; 4]>::try_from(h).ok()), bytes.get(4..)) else { return Kept::Rubbish };
+    if u32::from_le_bytes(head) as usize != body.len() {
+        return Kept::Rubbish;
+    }
+    let mut r = Reader(body);
+    match r.u8() {
+        Some(v) if v > VERSION => return Kept::Newer,
+        Some(VERSION) => {}
+        _ => return Kept::Rubbish,
+    }
+    let read = |mut r: Reader<'_>| {
+        let _at = [r.str()?, r.str()?];
+        let some = |r: &mut Reader<'_>| {
+            let count = r.u32()? as usize;
+            (count <= r.0.len() / 40).then_some(())?;
+            (0..count).map(|_| Note::read(r)).collect::<Option<Vec<_>>>()
+        };
+        let (notes, drafts) = (some(&mut r)?, some(&mut r)?);
+        r.end(Kept::Notes { notes, drafts })
+    };
+    read(r).unwrap_or(Kept::Rubbish)
+}
+
+/// The books of the projects whose notes were read, by where they are
+/// kept: every window of the App has the same.
+static BOOKS: Mutex<Vec<(PathBuf, Book)>> = Mutex::new(Vec::new());
+/// The computer and folder of the project whose notes are kept at a place.
+static WHERE: Mutex<Vec<(PathBuf, [String; 2])>> = Mutex::new(Vec::new());
+/// The old files looked at in this run of the App, so each is read once.
+static LOOKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Where the notes of the project in folder `root` on a computer are kept.
+/// The first time in a run, the notes on its files kept before 0.31 come
+/// in.
+pub fn place(computer: &str, root: &str) -> Option<PathBuf> {
+    if root.is_empty() {
+        return None;
+    }
+    let place = kept::path(KIND, &[computer, root])?;
+    let new = {
+        let mut known = WHERE.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = !known.iter().any(|(p, _)| *p == place);
+        if new {
+            known.push((place.clone(), [computer.to_owned(), root.to_owned()]));
+        }
+        new
+    };
+    if new && let Some(old) = kept::path(OLD_FILES, &[computer, root]) {
+        bring_in(&place, &old, Old::Files);
+    }
+    Some(place)
+}
+
+/// The same, with the notes of a workspace's diff kept before 0.31 brought
+/// in too, the first time in a run.
+pub fn place_of_workspace(computer: &str, root: &str, workspace: &str) -> Option<PathBuf> {
+    let place = place(computer, root)?;
+    if !super::projects::Projects::stands_in(workspace)
+        && let Some(old) = kept::path(OLD_DIFF, &[computer, workspace])
+    {
+        bring_in(&place, &old, Old::Diff);
+    }
+    Some(place)
+}
+
+fn place_of(place: &Path) -> [String; 2] {
+    let known = WHERE.lock().unwrap_or_else(PoisonError::into_inner);
+    known.iter().find(|(p, _)| p == place).map(|(_, at)| at.clone()).unwrap_or_default()
+}
+
+fn load(place: &Path) -> Book {
+    match kept::read(place).map(|bytes| bytes.map(|bytes| decode(&bytes))) {
+        Ok(None) => Book::default(),
+        Ok(Some(Kept::Notes { notes, drafts })) => Book { notes, drafts, ..Book::default() },
+        Ok(Some(Kept::Newer)) => Book { newer: true, ..Book::default() },
+        Ok(Some(Kept::Rubbish)) | Err(_) => Book { unreadable: true, ..Book::default() },
+    }
+}
+
+/// Writes the book down, where it may be: whether it is on the disk.
+fn save(place: &Path, book: &mut Book) -> bool {
+    if book.newer || book.unreadable {
+        return false;
+    }
+    book.trim();
+    let written = kept::put(place, &encode(book, &place_of(place))).is_ok();
+    if written {
+        book.changed = false;
+    }
+    written
+}
+
+/// Does `f` to the notes kept at `place`, which are read first if they
+/// were not, and written down after if it changed them.
+pub fn with<T>(place: &Path, f: impl FnOnce(&mut Book) -> T) -> T {
+    let mut books = BOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let at = match books.iter().position(|(p, _)| p == place) {
+        Some(at) => at,
+        None => {
+            books.push((place.to_owned(), load(place)));
+            books.len() - 1
+        }
+    };
+    let book = &mut books[at].1;
+    let out = f(book);
+    if book.changed {
+        save(place, book);
+    }
+    out
+}
+
+/// The edition of the notes at `place`: it rises with every change.
+pub fn edition(place: &Path) -> u64 {
+    with(place, |book| book.edition)
+}
+
+/// Which old store a file is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Old {
+    Files,
+    Diff,
+}
+
+/// The notes of an old file come into the store at `place`, those it has
+/// already left out; the old file goes only once the store, with them, is
+/// on the disk. An old file that cannot be read stays as it is, and so do
+/// all where the store is of a newer Moonship or cannot be read.
+pub fn bring_in(place: &Path, old: &Path, which: Old) {
+    {
+        let mut looked = LOOKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if looked.iter().any(|p| p == old) {
+            return;
+        }
+        looked.push(old.to_owned());
+    }
+    let Ok(Some(bytes)) = kept::read(old) else { return };
+    let Some((notes, drafts)) = (match which {
+        Old::Files => old_files(&bytes),
+        Old::Diff => old_diff(&bytes),
+    }) else {
+        return;
+    };
+    let written = with(place, |book| {
+        if book.newer || book.unreadable {
+            return false;
+        }
+        for note in notes {
+            if !book.notes.iter().any(|n| n.at == note.at && n.body == note.body) {
+                book.notes.push(note);
+            }
+        }
+        for draft in drafts {
+            if !book.drafts.iter().any(|d| d.at == draft.at) {
+                book.drafts.push(draft);
+            }
+        }
+        book.edition += 1;
+        // All of them, also past the number a project keeps, written now:
+        // nothing a person wrote is left out on the way.
+        let written = kept::put(place, &encode(book, &place_of(place))).is_ok();
+        book.changed = !written;
+        written
+    });
+    if written {
+        let _ = kept::put(old, &[]);
+    }
+}
+
+/// The notes of a `file-notes` file of 0.29 or 0.30: version 1, or 2 with
+/// the computer and folder.
+fn old_files(bytes: &[u8]) -> Option<(Vec<Note>, Vec<Note>)> {
+    let head = <[u8; 4]>::try_from(bytes.get(..4)?).ok()?;
+    let body = bytes.get(4..)?;
+    (u32::from_le_bytes(head) as usize == body.len()).then_some(())?;
+    let mut r = Reader(body);
+    let version = r.u8()?;
+    (1..=2).contains(&version).then_some(())?;
+    if version == 2 {
+        r.str()?;
+        r.str()?;
+    }
+    let count = r.u32()? as usize;
+    (count <= r.0.len() / 40).then_some(())?;
+    let notes = (0..count)
+        .map(|_| {
+            let path = r.str().filter(|p| crate::review::files::wide(p))?;
+            let (start, end) = (usize::try_from(r.u64()?).ok()?, usize::try_from(r.u64()?).ok()?);
+            let lines = r.strs()?;
+            lines_fit(start, end, lines.len())?;
+            let body = r.str()?;
+            let changed = flag(&mut r)?;
+            Some(Note::new(At::File(FileAt { path, start, end, lines, changed }), body))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    r.end((notes, Vec::new()))
+}
+
+/// The notes and what was typed and left of a workspace's diff, as 0.29
+/// and 0.30 kept them in `notes`.
+fn old_diff(bytes: &[u8]) -> Option<(Vec<Note>, Vec<Note>)> {
+    let mut r = Reader(bytes.get(4..)?);
+    (r.u8()? == 1).then_some(())?;
+    let some = |r: &mut Reader<'_>| {
+        let count = r.u32()? as usize;
+        (count <= r.0.len() / 32).then_some(())?;
+        (0..count)
+            .map(|_| {
+                let (source, commit) = (r.u32()?, r.bytes()?.to_vec());
+                (source <= 2).then_some(())?;
+                let (path, staged) = (r.str()?, r.u32()? != 0);
+                let digest = r.bytes()?.try_into().ok()?;
+                let (start, end) = (r.u64()? as usize, r.u64()? as usize);
+                let count = r.u32()? as usize;
+                (count <= r.0.len() / 8 && end.checked_sub(start)? + 1 == count).then_some(())?;
+                let lines = (0..count).map(|_| Some((r.u32()? != 0, r.str()?))).collect::<Option<_>>()?;
+                let (lost, title, within, quote, body) = (r.u32()? != 0, r.str()?, r.str()?, r.str()?, r.str()?);
+                Some(Note::new(At::Diff(DiffAt { source, commit, path, staged, digest, start, end, lines, lost, title, within, quote }), body))
+            })
+            .collect::<Option<Vec<_>>>()
+    };
+    let (notes, drafts) = (some(&mut r)?, some(&mut r)?);
+    r.end((notes, drafts))
+}
+
+/// Once, as a window opens: in a store nobody came back to for ninety
+/// days, the notes on files that are gone go. Notes on a file that is there
+/// stay, and so do those of another computer and of a project whose folder
+/// is not there (`kept::gone`).
+pub fn tidy() {
+    let Some(folder) = kept::place(KIND) else { return };
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let file = entry.path();
+        if kept::left_partial(&entry) {
+            let _ = std::fs::remove_file(&file);
+            continue;
+        }
+        if kept::partial(&entry.file_name()) || !entry.metadata().is_ok_and(|meta| meta.is_file() && kept::old(&meta)) {
+            continue;
+        }
+        let Ok(Some(bytes)) = kept::read(&file) else { continue };
+        let Kept::Notes { notes, drafts } = decode(&bytes) else { continue };
+        let Some(at) = at_of(&bytes) else { continue };
+        let [computer, root] = &at;
+        if computer != "local" || root.is_empty() {
+            continue;
+        }
+        let mut book = Book { notes, drafts, ..Book::default() };
+        let before = book.notes.len() + book.drafts.len();
+        book.notes.retain(|note| !kept::gone(root, note.path()));
+        book.drafts.retain(|note| !kept::gone(root, note.path()));
+        if book.notes.len() + book.drafts.len() != before {
+            let _ = kept::put(&file, &encode(&book, &at));
+        }
+    }
+}
+
+/// The computer and folder a store's file says it is of.
+fn at_of(bytes: &[u8]) -> Option<[String; 2]> {
+    let mut r = Reader(bytes.get(5..)?);
+    Some([r.str()?, r.str()?])
+}
+
+/// The notes that wait to be sent: not resolved, not sent yet.
+pub fn waiting(place: &Path) -> Vec<Note> {
+    with(place, |book| book.notes.iter().filter(|note| note.open()).cloned().collect())
+}
+
+/// The notes on lines of files a message for an agent holds, as they were
+/// when Send was pressed: only these are marked sent once it is in.
+#[derive(Clone, Debug)]
+pub struct InMessage {
+    pub place: PathBuf,
+    pub notes: Vec<Note>,
+}
+
+impl InMessage {
+    /// Those that wait at `place` now, if any do.
+    pub fn waiting(place: PathBuf) -> Option<InMessage> {
+        let notes = waiting(&place);
+        (!notes.is_empty()).then_some(InMessage { place, notes })
+    }
+}
+
+/// An agent has the notes of `message` in its field or at its prompt:
+/// those of them still there as they were are marked sent now, and stay on
+/// their lines. A note written or changed since Send was pressed waits.
+/// How many: none leaves nothing to bring back but what was there before.
+pub fn given(message: &InMessage) -> usize {
+    let now = crate::core::seconds().max(1);
+    with(&message.place, |book| {
+        let mut taken = Vec::new();
+        for note in &mut book.notes {
+            if note.open() && message.notes.iter().any(|n| n.id == note.id && n.at == note.at && n.body == note.body) {
+                note.sent = now;
+                taken.push(note.id);
+            }
+        }
+        if !taken.is_empty() {
+            book.last_sent = taken;
+            book.touch();
+        }
+        book.last_sent.len().min(message.notes.len())
+    })
+}
+
+/// The notes the last message took wait to be sent again, as they were
+/// (the Undo of "3 notes added to the message"): how many.
+pub fn bring_back(place: &Path) -> usize {
+    with(place, |book| {
+        let ids = std::mem::take(&mut book.last_sent);
+        let mut count = 0;
+        for note in book.notes.iter_mut().filter(|note| ids.contains(&note.id)) {
+            note.sent = 0;
+            count += 1;
+        }
+        if count > 0 {
+            book.touch();
+        }
+        count
+    })
+}
+
+/// Resolves the note `id`, or takes that back: whether it was there.
+pub fn resolve(place: &Path, id: u64, resolved: bool) -> bool {
+    with(place, |book| {
+        let Some(note) = book.notes.iter_mut().find(|note| note.id == id) else { return false };
+        if note.resolved != resolved {
+            note.resolved = resolved;
+            book.touch();
+        }
+        true
+    })
+}
+
+/// Deletes the note `id`; Undo brings it back where it was.
+pub fn delete(place: &Path, id: u64) -> bool {
+    with(place, |book| {
+        let Some(at) = book.index(id) else { return false };
+        book.deleted = Some((at, book.notes.remove(at)));
+        book.touch();
+        true
+    })
+}
+
+/// Whether a note deleted can still be brought back.
+pub fn can_undelete(place: &Path) -> bool {
+    with(place, |book| book.deleted.is_some())
+}
+
+/// The note deleted last comes back as it was, where it was.
+pub fn undelete(place: &Path) -> bool {
+    with(place, |book| {
+        let Some((at, note)) = book.deleted.take() else { return false };
+        book.notes.insert(at.min(book.notes.len()), note);
+        book.touch();
+        true
+    })
+}
+
+/// The words for an agent of `notes`, numbered, each with its lines as
+/// they were.
+pub fn bundle(notes: &[Note]) -> Result<String, &'static str> {
+    let mut out = INTRO.to_owned();
+    for (i, note) in notes.iter().enumerate() {
+        out.push_str(&format!("\n{}. {}", i + 1, note.told()));
+        if out.len() > crate::consult::QUESTION - 512 {
+            return Err(TOO_LONG);
+        }
+    }
+    Ok(out)
+}
+
+/// The words for an agent where a diff's notes kept apart come first, as
+/// they are until that diff keeps its notes here too: theirs, then these.
+pub fn bundle_with(diff: Option<String>, notes: &[Note]) -> Result<String, &'static str> {
+    let Some(mut out) = diff else { return bundle(notes) };
+    if notes.is_empty() {
+        return Ok(out);
+    }
+    out.push_str("\nNotes on lines of files, quoted as they were when written:\n");
+    for (i, note) in notes.iter().enumerate() {
+        out.push_str(&format!("\n{}. {}", i + 1, note.told()));
+        if out.len() > crate::consult::QUESTION - 512 {
+            return Err(TOO_LONG);
+        }
+    }
+    Ok(out)
+}
+
+/// Whether one more note, or `notes` as they would be, still go in one
+/// message.
+pub fn fits(notes: &[Note]) -> Result<(), &'static str> {
+    let open: Vec<Note> = notes.iter().filter(|note| note.open()).cloned().collect();
+    bundle(&open).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own for what is kept, for this test's thread.
+    fn own(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("ms-line-notes-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
+        folder
+    }
+
+    fn file_note(start: usize, body: &str) -> Note {
+        Note::new(At::File(FileAt { path: "src/a b.rs".into(), start, end: start + 1, lines: vec!["one".into(), "two ✓".into()], changed: false }), body.into())
+    }
+
+    /// A `file-notes` file as 0.30 writes it (version 2).
+    fn old_files_file(notes: &[(usize, &str)]) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.tag(2).str("local").str("/tmp/orbit").u32(notes.len() as u32);
+        for (start, body) in notes {
+            w.str("src/a b.rs").u64(*start as u64).u64(*start as u64 + 1).strs(&["one".into(), "two ✓".into()]).str(body).u32(0);
+        }
+        w.finish()
+    }
+
+    /// A `notes` file of a workspace's diff as 0.30 writes it.
+    fn old_diff_file(notes: &[&str], drafts: &[&str]) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.tag(1);
+        for list in [notes, drafts] {
+            w.u32(list.len() as u32);
+            for body in list {
+                w.u32(0).bytes(&[]).str("src/İş.rs").u32(0).bytes(&[7; 32]).u64(3).u64(3).u32(1).u32(1).str("new").u32(0);
+                w.str("src/İş.rs#4").str("").str("> +new").str(body);
+            }
+        }
+        w.finish()
+    }
+
+    #[test]
+    fn both_old_stores_come_into_one_and_no_note_is_lost_or_doubled() {
+        let folder = own("bring-in");
+        let (computer, root) = ("local", "/tmp/orbit-bring-in");
+        let old_files = kept::path(OLD_FILES, &[computer, root]).unwrap();
+        let old_diff = kept::path(OLD_DIFF, &[computer, "orbit"]).unwrap();
+        kept::put(&old_files, &old_files_file(&[(0, "Why one?"), (4, "And this ✓")])).unwrap();
+        kept::put(&old_diff, &old_diff_file(&["Is this meant?"], &["Half typed"])).unwrap();
+        let place = place_of_workspace(computer, root, "orbit").unwrap();
+        let bodies = |book: &Book| book.notes.iter().map(|n| n.body.clone()).collect::<Vec<_>>();
+        with(&place, |book| {
+            assert_eq!(bodies(book), ["Why one?", "And this ✓", "Is this meant?"]);
+            assert_eq!(book.drafts.len(), 1);
+            assert!(book.notes.iter().all(Note::open));
+        });
+        // The new store is on the disk with all of them, and only then are
+        // the old files gone.
+        let Kept::Notes { notes, drafts } = decode(&std::fs::read(&place).unwrap()) else { panic!("not written") };
+        assert_eq!((notes.len(), drafts.len()), (3, 1));
+        assert!(!old_files.exists() && !old_diff.exists());
+        // An older Moonship that writes its old file again meanwhile: the
+        // same notes are not taken twice, a new one is.
+        kept::put(&old_files, &old_files_file(&[(0, "Why one?"), (9, "Written in 0.30")])).unwrap();
+        LOOKED.lock().unwrap().clear();
+        bring_in(&place, &old_files, Old::Files);
+        with(&place, |book| assert_eq!(bodies(book), ["Why one?", "And this ✓", "Is this meant?", "Written in 0.30"]));
+        // An old file that cannot be read stays as it was.
+        kept::put(&old_diff, b"not notes").unwrap();
+        LOOKED.lock().unwrap().clear();
+        bring_in(&place, &old_diff, Old::Diff);
+        assert_eq!(std::fs::read(&old_diff).unwrap(), b"not notes");
+        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_store_cut_short_is_rubbish_and_one_of_a_newer_moonship_is_never_written_over() {
+        let folder = own("kept");
+        let mut book = Book { notes: vec![file_note(0, "Why?"), file_note(3, "Sent")], ..Book::default() };
+        book.notes[1].sent = 1_766_000_000;
+        book.notes.push(Note { resolved: true, ..file_note(6, "Done") });
+        let at = ["local".to_owned(), "/tmp/orbit".to_owned()];
+        let bytes = encode(&book, &at);
+        let Kept::Notes { notes, .. } = decode(&bytes) else { panic!() };
+        assert_eq!(notes, book.notes);
+        for end in 0..bytes.len() {
+            assert_eq!(decode(&bytes[..end]), Kept::Rubbish, "{end}");
+        }
+        let mut newer = bytes.clone();
+        newer[4] = VERSION + 1;
+        assert_eq!(decode(&newer), Kept::Newer);
+        for (name, bytes) in [("newer", newer), ("rubbish", b"not notes".to_vec())] {
+            let file = folder.join(name);
+            std::fs::write(&file, &bytes).unwrap();
+            with(&file, |book| {
+                book.notes.push(file_note(7, "Over it?"));
+                book.touch();
+            });
+            assert_eq!(std::fs::read(&file).unwrap(), bytes, "{name}");
+        }
+        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_message_marks_only_its_notes_sent_and_undo_makes_them_wait_again() {
+        let folder = own("sent");
+        let place = folder.join("store");
+        with(&place, |book| {
+            book.notes = vec![file_note(0, "One"), file_note(3, "Two")];
+            book.touch();
+        });
+        let message = InMessage::waiting(place.clone()).unwrap();
+        // Written after Send was pressed: it waits for the next message.
+        with(&place, |book| {
+            book.notes.push(file_note(6, "Three"));
+            book.notes[1].body = "Two, changed".into();
+            book.touch();
+        });
+        assert_eq!(given(&message), 1);
+        let open = |place: &Path| waiting(place).into_iter().map(|n| n.body).collect::<Vec<_>>();
+        assert_eq!(open(&place), ["Two, changed", "Three"]);
+        assert_eq!(bring_back(&place), 1);
+        assert_eq!(open(&place), ["One", "Two, changed", "Three"]);
+        BOOKS.lock().unwrap().retain(|(p, _)| !p.starts_with(&folder));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}

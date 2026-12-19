@@ -134,9 +134,9 @@ impl Viewer {
                 let id = f.id;
                 self.ask_agent(view, id, super::handing::Words { text, notes: None, files: None });
             }
-            Outcome::Notes => {
-                let (id, connection, place) = (f.id, f.connection.clone(), f.notes_place());
-                self.send_notes(view, id, connection, place);
+            Outcome::Notes(press) => {
+                self.notes_pressed(view, press);
+                return handled;
             }
             Outcome::Menu(under) => {
                 self.more_menu(view, under);

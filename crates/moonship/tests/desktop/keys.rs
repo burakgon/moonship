@@ -84,17 +84,17 @@ fn find_in_project_and_welcome_do_on_a_key_what_their_rows_on_the_shortcuts_page
     key(&mut app, 0x35, 0, "\u{1b}");
     key(&mut app, 0x35, 0, "\u{1b}");
     until(|| !app.scene().contains("\nkeys page "));
-    // Find in Project: its case goes on and off by the key, and Escape
-    // closes it.
+    // Find in files: its case goes on and off by the key, and Escape
+    // puts it away.
     app.ask("command 231");
-    see(&mut app, "\nfind-in-project case ");
-    assert!(!line(&mut app, "find-in-project case ").ends_with(" on"), "{}", app.scene());
+    see(&mut app, "\nfind-in-files case ");
+    assert!(!line(&mut app, "find-in-files case ").ends_with(" on"), "{}", app.scene());
     key(&mut app, 0x08, case_held, "c");
-    until(|| line(&mut app, "find-in-project case ").ends_with(" on"));
+    until(|| line(&mut app, "find-in-files case ").ends_with(" on"));
     key(&mut app, 0x08, case_held, "c");
-    until(|| !line(&mut app, "find-in-project case ").ends_with(" on"));
+    until(|| !line(&mut app, "find-in-files case ").ends_with(" on"));
     key(&mut app, 0x35, 0, "\u{1b}");
-    until(|| !app.scene().contains("\nfind-in-project card "));
+    until(|| !app.scene().contains("\nfind-in-files panel "));
     // Welcome: Down goes to the step after, Up back, Escape closes it.
     app.ask("command 360");
     see(&mut app, "\nwelcome-page ");

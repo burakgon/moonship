@@ -50,6 +50,9 @@ pub struct Row {
     /// The rows of its sub-menu; none for a row that does something.
     pub sub: Vec<Line>,
     pub what: Option<What>,
+    /// A second thing the row does, written as a link at its right, as a
+    /// note's "Resolve" in the list of notes (0.31).
+    pub aside: Option<(String, What)>,
 }
 
 /// A line of a menu.
@@ -142,6 +145,7 @@ fn wide(lines: &[Line], lead: bool, scale_: f64) -> i32 {
                 let title = text(Style::Quiet, &row.title);
                 let line = if row.line.is_empty() { 0 } else { text(Style::Message, &row.line).min(px(420., scale_)) };
                 let end = if !row.sub.is_empty() { px(12. + 16., scale_) } else if row.key.is_empty() { 0 } else { text(Style::Message, &row.key) + px(24., scale_) };
+                let end = end + row.aside.as_ref().map_or(0, |(words, _)| text(Style::Message, words) + px(24., scale_));
                 let tick_end = if row.tick && row.icon.is_some() { px(24., scale_) } else { 0 };
                 title.max(line) + end + tick_end + px(if lead { 8. + 15. + 9. + 10. } else { 18. }, scale_) + 2 * px(scale::MENU_PAD, scale_)
             }
@@ -464,6 +468,7 @@ impl Popup {
                         self.open_sub(at, &layout, false);
                         Took::Stay
                     }
+                    Some(Row { aside: Some((words, what)), .. }) if layout.lines.get(at).is_some_and(|r| aside_at(*r, &words, scale_).contains(mouse.x, mouse.y)) => Took::Choose(what),
                     Some(row) => row.what.map_or(Took::Stay, Took::Choose),
                     None => Took::Stay,
                 }
@@ -501,6 +506,9 @@ impl Popup {
                     }
                     let key = if row.key.is_empty() { String::new() } else { format!(" | {}", row.key) };
                     out.push_str(&format!("menu-row {at} {r}{flags} {}{key}\n", row.title));
+                    if let Some((words, _)) = &row.aside {
+                        out.push_str(&format!("menu-aside {at} {} {words}\n", aside_at(*r, words, scale_)));
+                    }
                 }
                 Line::Caption(words) => out.push_str(&format!("menu-caption {at} {r} {words}\n")),
                 Line::Rule => {}
@@ -565,6 +573,11 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
     }
     let x = r.x + p.px(if lead { 8. + 15. + 9. } else { 10. });
     let mut end = r.x + r.width - p.px(8.);
+    if let Some((words, _)) = &row.aside {
+        let at = aside_at(r, words, p.scale);
+        p.text(Rect { y: top.y, height: top.height, ..at }, words, Style::Message, Align::Center, look::link_ink(theme));
+        end = at.x - p.px(6.);
+    }
     if !row.sub.is_empty() {
         p.sized(Rect { x: end - p.px(12.), width: p.px(12.), ..top }, Icon::Right, 12., c.tertiary);
         end -= p.px(12. + 10.);
@@ -582,6 +595,13 @@ pub fn draw_row(p: &mut Paint<'_, '_>, r: Rect, row: &Row, lit: bool, lead: bool
         let under = Rect { x, y: top.y + top.height, width: r.x + r.width - p.px(10.) - x, height: p.px(16.) };
         p.text(under, &row.line, Style::Message, Align::Start, if row.off { c.tertiary } else { c.secondary });
     }
+}
+
+/// Where a row's second action is: its words at the row's right, with
+/// room to press round them.
+fn aside_at(r: Rect, words: &str, scale_: f64) -> Rect {
+    let wide = (Style::Message.wide(words) * scale_).ceil() as i32 + px(16., scale_);
+    Rect { x: r.x + r.width - px(4., scale_) - wide, width: wide, ..r }
 }
 
 /// A key as a menu shows it: ⌃⌥⇧⌘ and the key, as macOS writes them; on

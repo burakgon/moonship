@@ -5,7 +5,7 @@
 //! permission question is never answered by accident.
 use super::*;
 use crate::app::changes::Origin;
-use crate::app::files::notes::InMessage;
+use crate::app::line_notes::InMessage;
 use pane::{Input, Subscription};
 
 #[derive(Debug, Clone)]
@@ -21,6 +21,16 @@ pub(super) struct Words {
 /// What words for an Agent take with them once they are in its prompt or
 /// its field, and not before: the notes of a diff, and notes on lines of
 /// files. Several words held for one Agent on its way take all theirs.
+/// Where notes go: to the agent Send names, to another running one, to a
+/// new one, or to the pasteboard (0.31).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotesTo {
+    Named,
+    Agent(u32),
+    New(agents::Agent),
+    Copy,
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Given {
     pub diff: Vec<Origin>,
@@ -61,7 +71,7 @@ impl Viewer {
     /// The Agents of the other workspaces in the folder of Terminal `id`'s,
     /// the last looked at first: what words say of its files is the same
     /// for them (0.29).
-    fn agents_sharing(&self, id: u32) -> Vec<u32> {
+    pub(super) fn agents_sharing(&self, id: u32) -> Vec<u32> {
         let Some(bar) = &self.bar else { return Vec::new() };
         let Some(ws) = bar.projects.workspace(id).filter(|ws| !ws.folder.is_empty()) else { return Vec::new() };
         let others = bar.projects.workspaces.iter().filter(|other| other.id != ws.id && other.folder == ws.folder);
@@ -131,59 +141,85 @@ impl Viewer {
     }
 
     /// The notes that wait for the workspace of Terminal `id`, on lines of
-    /// files and on its diff, for an Agent in one message.
-    pub(super) fn send_notes(&mut self, view: View, id: u32, connection: crate::app::connection::Connection, files: Option<std::path::PathBuf>) {
-        let origin = self.bar.as_ref().and_then(|bar| crate::app::changes::Home::of(bar, id, false)).map(|home| Origin::of(home.workspace, id, connection));
-        let diff = origin.as_ref().and_then(|origin| crate::app::changes::waiting(origin, self.changes.iter().chain(self.editors.reviews()), &self.notebooks));
-        let diff = match diff.transpose() {
-            Ok(diff) => diff,
-            Err(reason) => return self.opening_failed(view, reason),
-        };
-        // Only notes that are there go, and only they leave once sent: with
-        // none on files, the message holds the diff's alone.
+    /// files and on its diff, for an Agent in one message: the one Send
+    /// names, another, a new one, or the pasteboard as text.
+    pub(super) fn send_notes(&mut self, view: View, id: u32, _connection: crate::app::connection::Connection, files: Option<std::path::PathBuf>, to: NotesTo) {
+        // Only notes that wait go, and only they are marked sent once they
+        // are in.
         let files = files.and_then(InMessage::waiting);
         let notes = files.as_ref().map(|m| m.notes.clone()).unwrap_or_default();
-        match crate::app::files::notes::bundle(diff.clone(), &notes) {
-            Ok(text) => self.ask_agent(view, id, Words { text, notes: origin.filter(|_| diff.is_some()), files }),
-            Err(reason) => self.opening_failed(view, reason),
+        let text = match crate::app::line_notes::bundle(&notes) {
+            Ok(text) => text,
+            Err(reason) => return self.opening_failed(view, reason),
+        };
+        let words = Words { text, notes: None, files };
+        match to {
+            NotesTo::Named => match self.notes_target(id) {
+                Some((agent, _)) => self.hand(view, agent, words),
+                None => self.ask_agent(view, id, words),
+            },
+            NotesTo::Agent(agent) => self.hand(view, agent, words),
+            NotesTo::New(agent) => self.hand_to_new(view, agent, words),
+            NotesTo::Copy => self.copy_and_say(view, &words.text),
         }
     }
 
-    /// How many of the diff's notes wait for the workspace of Terminal
-    /// `id`: told to the file in front now and then.
-    pub(super) fn count_diff_notes(&mut self) {
-        let Some(f) = self.files.as_deref().filter(|f| f.diff_notes_due()) else { return };
-        let (id, connection) = (f.id, f.connection.clone());
-        let origin = self.bar.as_ref().and_then(|bar| crate::app::changes::Home::of(bar, id, false)).map(|home| Origin::of(home.workspace, id, connection));
-        let count = origin.map_or(0, |origin| crate::app::changes::waiting_count(&origin, self.changes.iter().chain(self.editors.reviews()), &self.notebooks));
+    /// The agent Send gives notes to, for the workspace of Terminal `id`:
+    /// the one there looked at last, by its Terminal and its name.
+    pub(super) fn notes_target(&self, id: u32) -> Option<(u32, String)> {
+        let &(agent, _) = self.agents_beside(id).first()?;
+        Some((agent, self.agent_name(agent)))
+    }
+
+    /// An agent's name as a person knows it: "Claude Code", else its tab's.
+    pub(super) fn agent_name(&self, id: u32) -> String {
+        let Some(bar) = &self.bar else { return String::new() };
+        let known = bar.terminal_facts(id).and_then(|facts| agents::Agent::offered(facts.agent()));
+        known.map_or_else(|| bar.name(id).into_owned(), |agent| agent.title().to_owned())
+    }
+
+    /// What the head of the file in front says of the notes of its project,
+    /// on lines of files and of diffs, and the agent Send names. At once
+    /// after a change, else once a second.
+    pub(super) fn tell_files_notes(&mut self) {
+        let Some(f) = self.files.as_deref().filter(|f| f.notes_due()) else { return };
+        let (id, place) = (f.id, f.notes_place());
+        let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
+        let (unresolved, waiting, resolved) = place.as_ref().map_or((0, 0, 0), |place| crate::app::line_notes::with(place, counts));
+        let agent = self.notes_target(id).map(|(_, name)| name);
+        let shown = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent };
         if let Some(f) = self.files.as_deref_mut() {
-            f.set_diff_notes(count);
+            f.set_notes_head(shown);
         }
     }
 
-    /// They are in the prompt: the review can let go of its notes, wherever
-    /// it is: closed, behind, or in front again.
-    pub(super) fn words_given(&mut self, origin: &Origin) {
-        // Read from their kept file only where no review here holds them.
-        if self.changes.iter().chain(self.editors.reviews()).any(|changes| origin.is(changes)) {
-            self.notebooks.given(origin);
-        } else {
-            self.notebooks.give(origin);
-        }
-        self.editors.given(origin);
-        if let Some(changes) = self.changes.as_mut().filter(|changes| origin.is(changes)) {
-            changes.give_notes();
+    /// What the head of the diff in front says of the notes of its project:
+    /// read again with every frame, as its notes are its own to change.
+    pub(super) fn tell_changes_notes(&mut self) {
+        let Some(changes) = self.changes.as_ref() else { return };
+        let (id, place) = (changes.home.terminal, changes.notes_store());
+        let counts = |book: &mut crate::app::line_notes::Book| (book.unresolved(), book.notes.iter().filter(|n| n.open()).count(), book.notes.len() - book.unresolved());
+        let (unresolved, waiting, resolved) = place.as_ref().map_or((0, 0, 0), |place| crate::app::line_notes::with(place, counts));
+        let agent = self.notes_target(id).map(|(_, name)| name);
+        if let Some(changes) = self.changes.as_mut() {
+            changes.notes_head = crate::app::line_notes::head::Shown { unresolved, waiting, resolved, agent };
+            // What changed in the store elsewhere (sent, resolved in the
+            // list, written on a file) shows here at once.
             changes.keep_notes();
         }
     }
 
-    /// The diff's notes given last come back where they were.
-    pub(super) fn words_taken_back(&mut self, origin: &Origin) {
-        self.notebooks.bring_back(origin);
-        self.editors.bring_back(origin);
+    /// The diff's notes were given, or taken back: the reviews read the
+    /// store again, wherever they are (0.31: the store marks them).
+    pub(super) fn words_given(&mut self, origin: &Origin) {
+        self.editors.given(origin);
         if let Some(changes) = self.changes.as_mut().filter(|changes| origin.is(changes)) {
-            changes.bring_back_notes();
+            changes.keep_notes();
         }
+    }
+
+    pub(super) fn words_taken_back(&mut self, origin: &Origin) {
+        self.words_given(origin);
     }
 
     /// Every write of words for an Agent into its Terminal goes through
