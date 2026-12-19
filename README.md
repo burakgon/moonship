@@ -39,7 +39,9 @@
 
 ## Say what you want done
 
-Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi or Antigravity starts on a branch and in a folder of its own, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
+Press **⌘N**, write the task and press Return. Claude Code, Codex, OpenCode, Pi, Antigravity, Gemini CLI or another agent that speaks ACP starts on a branch and in a folder of its own, with your words as its first message. The workspace takes its name from them. You can go on at once, and start the next one while the first is being made.
+
+Start from one of the project’s GitHub issues, and its words and pictures come along. On a Mac you can say the task instead of typing it: it is heard on the Mac alone.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/start-dark.png">
@@ -52,7 +54,7 @@ The branch starts from the latest commit on your Git server. Files you haven’t
 
 In a terminal you have the agent’s own program, as always. As a chat you read what it says, what it changed and what it ran, and you answer it with a press. Choose the one you like where you start, and change it whenever you want: the conversation goes on.
 
-An agent that you started yourself, by typing `claude`, `codex` or `agy` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
+An agent that you started yourself, by typing `claude`, `codex`, `pi` or `agy` in a shell, shows as a chat too. Press **Chat** above the tabs, and **Terminal** to get back. It is the same conversation in both, and nothing stops for it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/chat-dark.png">
@@ -61,14 +63,17 @@ An agent that you started yourself, by typing `claude`, `codex` or `agy` in a sh
 
 - **You see all of what you allow.** The whole command, the whole change. Nothing is cut short or folded away from a card.
 - **Its questions are cards.** Press a choice or write your own answer. A plan stands whole in the conversation: start on it, or say what to change.
-- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Drop pictures and files on the field, type **@** for a file and **/** for a command.
+- **Write on while it works.** Return adds to what it is doing, **⌘Return** waits its turn, Esc stops it. Messages that wait stand over the field, to change, move or send at once. Drop pictures and files on the field, type **@** for a file and **/** for a command.
+- **Take a turn back.** Edit a message of yours and go on from there, with the files as they were at that turn if you want them back. Fork a conversation from any answer, ask a side question that stays out of it, or let another agent continue it.
+- **The agent’s own commands.** /status, /mcp, /memory, /permissions and /agents open as panels in the chat, as far as the agent has them.
+- **A long conversation, read quickly.** Hide the steps that worked, keep only the messages, or go from one of your messages to the next on the rail at the right.
 - **It goes on without the window.** Quit, update or lose the connection: the same chat is there when you come back, and on your phone meanwhile.
 
-Claude Code, Codex and Antigravity can be used this way, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
+Claude Code, Codex, Pi and Antigravity can be used both ways, and OpenCode and the agents that speak ACP as chats, on every computer you connect. [More about chats](docs/agents.md#as-a-chat-or-in-a-terminal).
 
 ## Start an agent as you want it
 
-Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
+Press **+** beside the tabs. One list has a terminal, your conversations to resume, the browser and every profile of your agents, each with what its plan has left, so you see which one to give a long task. Return starts the one this project was started with last, or the one it always starts with, and → opens its models and efforts beside it. The same list opens where you start new work, and from the model of a chat that runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
@@ -76,9 +81,11 @@ Press **+** beside the tabs. One list has a terminal, your conversations to resu
 </picture>
 
 - **Profiles, set up once.** A profile is an agent as you start it: a name of yours, its sign-in, its program, its model and effort, its arguments such as `--chrome`, and its variables. Make as many of one agent as you start it in ways. Nothing is typed again at a start, and every window, phone and script starts it the same.
-- **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and never changes accounts by itself.
+- **Two accounts of one agent.** Give a profile a sign-in of its own, and the agent is there twice: your own account and your employer’s, each with its conversations and settings. You sign in once, with the agent’s own program. Moonship keeps no key and no token, and changes accounts only where you named a fallback.
+- **When a plan runs out.** Name the profile that starts in its place, and the window says so when it does. A chat stopped by its limit can go on by itself when the plan starts anew.
 - **What is left, where you choose.** Claude Code, Codex and Antigravity tell it themselves. It turns amber when little is left and says when it starts anew. A quiet bar along the window’s bottom shows the same for the computer in front, all the time, and a press on it every limit of every plan, with the pace you use it at.
 - **Current, on every computer.** The Agents page shows each agent’s version and the newest one. **Update** brings it in a tab you can watch, on the computer that runs the agent, and never under an agent at work without asking. `moonship agents update --all` does the same from a shell.
+- **From the first minute.** The Welcome page finds your agents and whether they are signed in, installs a missing one with its makers’ own line in a terminal you watch, takes your Ghostty or iTerm2 look, and offers a first project from where your agents worked lately.
 - **Kept where the agent runs.** A window or a phone that reaches a computer starts its agents as they are set up there.
 
 [More about starting agents](docs/agents.md#start-an-agent-as-you-want-it).
