@@ -184,15 +184,21 @@ impl Snapshot {
             }
             // Nor does a worker of before read anything after the names:
             // the temp projects go only to one that asked for them.
+            // Each section after the names is its tag and its bytes, so that
+            // a reader skips one a later version adds (0.31).
             if self.temps {
-                w.u32(TEMPS.into()).u32(self.temp().count() as u32);
+                let mut section = Writer::default();
+                section.tag(TEMPS).u32(self.temp().count() as u32);
                 for (workspace, terminals) in self.temp() {
-                    w.str(&workspace.id).str(&workspace.folder).str(&workspace.title);
-                    w.u32(terminals.len() as u32);
+                    section.str(&workspace.id).str(&workspace.folder).str(&workspace.title);
+                    section.u32(terminals.len() as u32);
                     for id in terminals {
-                        w.u32(*id);
+                        section.u32(*id);
                     }
                 }
+                // Without the frame's length and tag.
+                let framed = section.finish();
+                w.u32(TEMPS.into()).bytes(framed.get(5..).unwrap_or_default());
             }
         }
     }
@@ -222,11 +228,17 @@ impl Snapshot {
                 workspace.read_title(r)?;
             }
         }
-        let temps = titles && !r.0.is_empty();
-        if temps {
-            if r.u32()? != u32::from(TEMPS) {
-                return None;
+        // The sections after the names: the temp projects, and whatever a
+        // later version adds, which is skipped.
+        let mut temps = false;
+        while titles && !r.0.is_empty() {
+            let tag = r.u32()?;
+            let section = r.bytes()?;
+            if tag != u32::from(TEMPS) || temps {
+                continue;
             }
+            temps = true;
+            let r = &mut Reader(section);
             let n = r.u32()? as usize;
             if n > MAX_TEMPS {
                 return None;
@@ -242,6 +254,9 @@ impl Snapshot {
                 }
                 let terminals = (0..count).map(|_| r.u32()).collect::<Option<_>>()?;
                 rows.push((Workspace { id, folder, title, additional: false, temp: true }, terminals));
+            }
+            if !r.0.is_empty() {
+                return None;
             }
         }
         Some(Self { rows, titles, temps })
@@ -1144,3 +1159,41 @@ fn made_with(root: &str, branch: &str, folder: &str) -> bool {
     crate::review::capture(&mut git, None, std::time::Duration::from_secs(5), 8 << 10, false, STALE).is_ok_and(|said| String::from_utf8_lossy(&said).trim_end_matches('\n') == folder)
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A list from a later version, with a section this one does not know
+    /// before and after the temp projects, reads as the rest of it says.
+    #[test]
+    fn a_section_after_the_names_that_this_version_does_not_know_is_skipped() {
+        let row = |id: char, folder: &str, temp: bool| (Workspace { id: id.to_string().repeat(32), folder: folder.into(), title: if temp { "Notes".into() } else { "Orbit".into() }, additional: false, temp }, vec![1, 2]);
+        let snapshot = Snapshot { rows: vec![row('a', "/work/orbit", false), row('b', "/work/notes", true)], titles: true, temps: true };
+        let mut w = Writer::default();
+        w.tag(1);
+        snapshot.write(&mut w);
+        let mut later = w.finish();
+        // Another section after the temp projects, as a later version adds.
+        later.extend_from_slice(&7u32.to_le_bytes());
+        later.extend_from_slice(&3u32.to_le_bytes());
+        later.extend_from_slice(b"new");
+        let read = Snapshot::read(&mut Reader(&later[5..])).unwrap();
+        assert!(read == snapshot);
+        // One that stands before them is skipped too, and one cut short is
+        // no list.
+        let mut w = Writer::default();
+        w.tag(1);
+        Snapshot { rows: snapshot.rows.clone(), titles: true, temps: false }.without_temps().write(&mut w);
+        let saved = w.finish();
+        let section = later[saved.len()..later.len() - 11].to_vec();
+        let mut before = saved.clone();
+        before.extend_from_slice(&9u32.to_le_bytes());
+        before.extend_from_slice(&2u32.to_le_bytes());
+        before.extend_from_slice(b"xy");
+        before.extend_from_slice(&section);
+        let read = Snapshot::read(&mut Reader(&before[5..])).unwrap();
+        assert!(read == snapshot);
+        assert!(Snapshot::read(&mut Reader(&before[5..before.len() - 1])).is_none());
+    }
+}
