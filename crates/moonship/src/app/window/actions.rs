@@ -42,7 +42,9 @@ pub(super) enum Act {
 /// What a thread of theirs found.
 enum Done {
     /// The end of what a failed action printed, for its workspace's agent.
-    Output { terminal: u32, words: String },
+    /// `choose` offers the agents to give it to, also where one is at
+    /// work.
+    Output { terminal: u32, words: String, choose: bool },
     /// The address a server said, once.
     Address { terminal: u32, url: String },
     /// What a computer answered for the Edit Actions page; after a
@@ -60,6 +62,8 @@ pub(super) struct Desk {
     /// The editor used last, by its id.
     favourite: Option<&'static str>,
     jobs: Vec<mpsc::Receiver<Done>>,
+    /// The failed action in front, as its bar says it (0.31).
+    pub(super) failure: super::failure_bar::Failure,
     /// Runs this window started whose server's address it opens once said:
     /// by workspace and action, until their Terminal is known.
     wanted: Vec<(String, String, Instant)>,
@@ -121,9 +125,14 @@ impl Viewer {
 
     fn actions_done(&mut self, view: View, done: Done) {
         match done {
-            Done::Output { terminal, words } => {
+            Done::Output { terminal, words, choose } => {
                 if self.bar.as_ref().is_some_and(|bar| bar.terminal_facts(terminal).is_some()) {
-                    self.hand_failure(view, terminal, words);
+                    if choose {
+                        let running: Vec<u32> = self.agents_beside(terminal).into_iter().map(|(id, _)| id).collect();
+                        self.offer_agents(view, &running, &super::handing::Words { text: words, notes: None, files: None });
+                    } else {
+                        self.hand_failure(view, terminal, words);
+                    }
                 }
             }
             Done::Address { terminal, url } => {
@@ -351,7 +360,7 @@ impl Viewer {
             }
             Act::Restart(workspace, id) => self.restart_action(view, &workspace, &id),
             Act::Stop(terminal) => self.stop_action(terminal),
-            Act::Hand(workspace, id) => self.read_failure(view, &workspace, &id),
+            Act::Hand(workspace, id) => self.read_failure(view, &workspace, &id, false),
             Act::Address(terminal, url) => self.open_address(view, terminal, &url),
             Act::Edit(id) => self.open_actions_page(view, id),
             Act::Editor(id, target) => self.open_in(view, id, target),
@@ -394,7 +403,7 @@ impl Viewer {
                 match failed {
                     Some((action, _)) => {
                         if let Some(ws) = self.bar.as_ref().and_then(Bar::workspace_in_front).map(|ws| ws.id.clone()) {
-                            self.read_failure(view, &ws, &action.id);
+                            self.read_failure(view, &ws, &action.id, false);
                         }
                     }
                     None => self.opening_failed(view, "No test, lint or build of this workspace failed."),
@@ -436,7 +445,7 @@ impl Viewer {
 
     /// Reads the end of what a failed action printed, off the window's
     /// thread, for its workspace's agent.
-    fn read_failure(&mut self, view: View, workspace: &str, id: &str) {
+    pub(super) fn read_failure(&mut self, view: View, workspace: &str, id: &str, choose: bool) {
         let Some((ws, action)) = self.found_action(workspace, id) else { return };
         let Some(bar) = &self.bar else { return };
         let State::Failed(terminal, code) = bar.action_state(&ws, id) else {
@@ -450,7 +459,7 @@ impl Viewer {
             let done = match read_rows(&route, terminal, true) {
                 Some(rows) => {
                     let output = crate::projects::actions::tail(&rows, 60);
-                    Done::Output { terminal, words: crate::app::actions::failure_words(&action.name, &action.command, code, &output) }
+                    Done::Output { terminal, words: crate::app::actions::failure_words(&action.name, &action.command, code, &output), choose }
                 }
                 None => Done::Said(format!("Could not read what {} printed.", action.name)),
             };
@@ -861,7 +870,7 @@ fn handable(action: &Action) -> bool {
 
 /// What a Terminal shows, read on a connection of its own: its rows, with
 /// those scrolled off when `history` is set. None once it is gone.
-fn read_rows(route: &Connection, terminal: u32, history: bool) -> Option<Vec<String>> {
+pub(super) fn read_rows(route: &Connection, terminal: u32, history: bool) -> Option<Vec<String>> {
     let mut stream = route.stream(false).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
     crate::wire::send(&mut stream, &Request::Read { id: terminal, history }.encode()).ok()?;

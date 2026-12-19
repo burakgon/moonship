@@ -1228,7 +1228,7 @@ pub fn act(args: &[&str]) -> Result<u8, String> {
         Ok(status) if super::setup::stopped(status) => (format!("{name} was stopped."), 130),
         Ok(status) => match status.code() {
             Some(0) => (format!("{name} is done."), 0),
-            Some(code) => (format!("{name} ended with {code}."), code.clamp(1, 255) as u8),
+            Some(code) => (format!("{name} failed (exit {code})."), code.clamp(1, 255) as u8),
             None => (format!("{name} was stopped."), 130),
         },
         Err(e) => (format!("{name} could not start: {e}"), 127),

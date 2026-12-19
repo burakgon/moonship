@@ -1,0 +1,216 @@
+//! The bar under a failed action's output (0.31): "Test failed", how many
+//! of its tests failed where its output says so, its exit code; then
+//! "Ask Claude Code to fix" with a caret for the other agents, and "Run
+//! again" in the same tab. It stands while the action's Terminal is the
+//! one in front and the action's last run there failed.
+use super::*;
+use crate::app::actions::{Action, State};
+use crate::app::card::{Paint, tint};
+use crate::app::icons::Icon;
+use crate::app::projects::Workspace;
+use crate::app::look::{self as the, State as Face};
+
+/// How high the bar is, in points.
+const HIGH: f64 = 40.;
+
+/// What the bar knows of the failure in front: its Terminal, and how many
+/// tests failed of how many, once its output was read.
+#[derive(Default)]
+pub(super) struct Failure {
+    terminal: u32,
+    counted: Option<(u32, u32)>,
+    reading: Option<mpsc::Receiver<Option<(u32, u32)>>>,
+    /// Where the pointer rests on the bar.
+    over: Option<(f64, f64)>,
+}
+
+/// Where its parts are.
+struct Placed {
+    bar: Rect,
+    ask: Rect,
+    caret: Rect,
+    again: Rect,
+}
+
+impl Viewer {
+    /// The failed action whose Terminal is in front: its workspace, the
+    /// action and its exit code.
+    fn failed_in_front(&self) -> Option<(Workspace, Action, u32, i32)> {
+        let bar = self.bar.as_ref()?;
+        let front = self.panes.get(self.focused)?.id;
+        let (ws, actions) = bar.front_actions()?;
+        actions.list.iter().find_map(|action| match bar.action_state(ws, &action.id) {
+            State::Failed(terminal, code) if terminal == front => Some((ws.clone(), action.clone(), terminal, code)),
+            _ => None,
+        })
+    }
+
+    fn failure_placed(&self, action: &Action) -> Option<Placed> {
+        let pane = self.panes.get(self.focused)?;
+        let scale = self.glyphs.scale;
+        let p = |n: f64| (n * scale).round() as i32;
+        let (x, y) = (pane.at.0 as i32, pane.at.1 as i32);
+        let (w, h) = (pane.room.0 as i32, pane.room.1 as i32);
+        if w < p(360.) || h < p(120.) {
+            return None;
+        }
+        let bar = Rect { x, y: y + h - p(HIGH), width: w, height: p(HIGH) };
+        let again_w = the::button_wide("Run again", true, scale);
+        let again = Rect { x: bar.x + bar.width - p(12.) - again_w, y: bar.y + (bar.height - p(28.)) / 2, width: again_w, height: p(28.) };
+        let ask_w = the::button_wide(&self.ask_words(action), false, scale);
+        let caret = Rect { x: again.x - p(8.) - p(24.), width: p(24.), ..again };
+        let ask = Rect { x: caret.x - ask_w, width: ask_w, ..again };
+        Some(Placed { bar, ask, caret, again })
+    }
+
+    /// "Ask Claude Code to fix": the one verb, with the agent's name.
+    fn ask_words(&self, _action: &Action) -> String {
+        format!("Ask {} to fix", self.agent_here().unwrap_or_else(|| "the agent".into()))
+    }
+
+    /// Reads how many tests failed once for each failure in front.
+    fn count_failure(&mut self, view: View, terminal: u32) {
+        let failure = &mut self.desk.failure;
+        if failure.terminal == terminal && (failure.counted.is_some() || failure.reading.is_some()) {
+            if let Some(rx) = &failure.reading
+                && let Ok(counted) = rx.try_recv()
+            {
+                failure.counted = counted.or(Some((0, 0)));
+                failure.reading = None;
+                view.request_frame();
+            }
+            return;
+        }
+        *failure = Failure { terminal, counted: None, reading: None, over: None };
+        let (tx, rx) = mpsc::channel();
+        let (route, waker) = (self.connection.clone(), view.waker());
+        let spawned = std::thread::Builder::new().name("failure-count".into()).spawn(move || {
+            let counted = super::actions::read_rows(&route, terminal, true).and_then(|rows| tests_failed(&rows));
+            if tx.send(counted).is_ok() {
+                waker.wake();
+            }
+        });
+        if spawned.is_ok() {
+            self.desk.failure.reading = Some(rx);
+        }
+    }
+
+    pub(super) fn draw_failure_bar(&self, over: &mut Vec<Mark<'_>>) {
+        let Some((_, action, _, code)) = self.failed_in_front() else { return };
+        let Some(at) = self.failure_placed(&action) else { return };
+        let theme = &self.theme;
+        let c = &theme.chrome;
+        let mut p = Paint { marks: over, scale: self.glyphs.scale };
+        let bad = theme.status_label("error");
+        p.fill(at.bar, 0., tint(theme.plane(1), 0xff));
+        p.fill(Rect { height: p.px(1.).max(1), ..at.bar }, 0., tint(bad, 0x80));
+        let x = at.bar.x + p.px(14.);
+        let title = format!("{} failed", action.name);
+        let title_w = (Style::Heading.wide(&title) * p.scale).ceil() as i32;
+        p.text(Rect { x, width: title_w + p.px(4.), ..at.bar }, &title, Style::Heading, Align::Start, bad);
+        let said = match self.desk.failure.counted.filter(|(_, all)| *all > 0) {
+            Some((failed, all)) => format!("{failed} of {all} · exit {code}"),
+            None => format!("exit {code}"),
+        };
+        p.text(Rect { x: x + title_w + p.px(10.), width: at.ask.x - x - title_w - p.px(16.), ..at.bar }, &said, Style::Message, Align::Start, c.secondary);
+        let over = self.desk.failure.over;
+        let lit = |r: Rect| over.is_some_and(|(px, py)| r.contains(px, py));
+        the::button(&mut p, at.ask, &self.ask_words(&action), None, the::Kind::Primary, Face::hover(lit(at.ask)), theme);
+        the::button(&mut p, at.caret, "", Some(Icon::Down), the::Kind::Plain, Face::hover(lit(at.caret)), theme);
+        the::button(&mut p, at.again, "Run again", Some(Icon::Refresh), the::Kind::Plain, Face::hover(lit(at.again)), theme);
+    }
+
+    /// A press on the bar: Ask, the other agents, Run again.
+    pub(super) fn failure_bar_input(&mut self, view: View, event: &Event) -> bool {
+        if matches!(event, Event::Frame | Event::Wake)
+            && let Some((_, _, terminal, _)) = self.failed_in_front()
+        {
+            self.count_failure(view, terminal);
+        }
+        let Event::Mouse(m) = event else { return false };
+        let Some((ws, action, _, _)) = self.failed_in_front() else { return false };
+        let Some(at) = self.failure_placed(&action) else { return false };
+        if !at.bar.contains(m.x, m.y) {
+            if self.desk.failure.over.take().is_some() {
+                view.request_frame();
+            }
+            return false;
+        }
+        if m.kind == MouseKind::Moved {
+            self.desk.failure.over = Some((m.x, m.y));
+            native::set_pointer(Pointer::Arrow);
+            view.request_frame();
+            return true;
+        }
+        if m.kind != MouseKind::Up || m.button != 0 {
+            return true;
+        }
+        if at.ask.contains(m.x, m.y) {
+            self.read_failure(view, &ws.id, &action.id, false);
+        } else if at.caret.contains(m.x, m.y) {
+            self.read_failure(view, &ws.id, &action.id, true);
+        } else if at.again.contains(m.x, m.y) {
+            self.run_action(view, ws, action);
+        }
+        true
+    }
+
+    /// The bar in the window's scene.
+    pub(super) fn describe_failure_bar(&self) -> String {
+        let Some((_, action, _, code)) = self.failed_in_front() else { return String::new() };
+        let Some(at) = self.failure_placed(&action) else { return String::new() };
+        let counted = self.desk.failure.counted.filter(|(_, all)| *all > 0).map_or_else(String::new, |(f, a)| format!(" {f} of {a}"));
+        format!(
+            "failure-bar {} {} failed{counted} exit {code}\nfailure-button ask {} {}\nfailure-button others {}\nfailure-button again {} Run again\n",
+            at.bar,
+            action.name,
+            at.ask,
+            self.ask_words(&action),
+            at.caret,
+            at.again
+        )
+    }
+}
+
+/// How many tests failed of how many, as a test runner's summary says it:
+/// Vitest's "Tests  1 failed | 12 passed (13)", Jest's "Tests: 1 failed,
+/// 12 passed, 13 total", Cargo's "test result: FAILED. 12 passed; 1
+/// failed", pytest's "1 failed, 12 passed in 0.52s". The last such line
+/// counts; none where no line says it.
+pub(super) fn tests_failed(rows: &[String]) -> Option<(u32, u32)> {
+    rows.iter().rev().find_map(|row| {
+        let lower = row.to_lowercase();
+        if !lower.contains("failed") || !(lower.contains("passed") || lower.contains("total")) {
+            return None;
+        }
+        let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let number_before = |name: &str| words.windows(2).find(|w| w[1] == name).and_then(|w| w[0].parse::<u32>().ok());
+        let failed = number_before("failed")?;
+        let passed = number_before("passed").unwrap_or(0);
+        let skipped = number_before("skipped").unwrap_or(0);
+        let total = number_before("total").or_else(|| {
+            // Vitest's "(13)" at the end of the line.
+            let end = lower.trim_end().strip_suffix(')')?;
+            end.rsplit('(').next()?.trim().parse::<u32>().ok()
+        });
+        let total = total.unwrap_or(failed.checked_add(passed)?.checked_add(skipped)?);
+        (failed > 0 && total >= failed).then_some((failed, total))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tests_failed;
+
+    #[test]
+    fn a_test_runners_summary_says_how_many_failed_of_how_many_and_any_other_line_nothing() {
+        let rows = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(tests_failed(&rows(" ✓ src/a.test.ts (12 tests)\n Tests  1 failed | 12 passed (13)\n Duration 1s")), Some((1, 13)));
+        assert_eq!(tests_failed(&rows("Tests:       2 failed, 11 passed, 13 total")), Some((2, 13)));
+        assert_eq!(tests_failed(&rows("test result: FAILED. 12 passed; 1 failed; 0 ignored; 0 measured")), Some((1, 13)));
+        assert_eq!(tests_failed(&rows("===== 3 failed, 9 passed, 1 skipped in 0.52s =====")), Some((3, 13)));
+        for nothing in ["Build failed with 3 errors", "test result: ok. 13 passed; 0 failed", "", "99999999999 failed, 1 passed"] {
+            assert_eq!(tests_failed(&rows(nothing)), None, "{nothing}");
+        }
+    }
+}
