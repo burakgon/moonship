@@ -337,10 +337,10 @@ What it tells by itself goes only through `moonship chat give`, under
 the name "Pull requests", to a Terminal that holds a chat, or an agent
 whose conversation Moonship follows, at that moment: after what goes on
 there, never into a turn under way. Nothing is typed into a Terminal.
-Words that wait in the agent's conversation are told, and leave no note:
-you see them there, as "Pull requests: …" in the queue, with why they
-wait and **Don't Send**, and once they go "Pull requests sent this."
-stands over them. Where there is no such agent, or the words are
+Words that wait in the agent's conversation count as told, and the page
+keeps no note of them: you see them in the conversation, as "Pull
+requests: …" in the queue, with why they wait and **Don't Send**, and once
+they go "Pull requests sent this." stands over them. Where there is no such agent, or the words are
 refused, nothing is sent: `untold` in the `pull-page` answer says why, the
 page shows it with **Hand to the Agent**, and `pull-ask WORKSPACE NUMBER
 news` gives the text for you to send. A give that runs out of time is not

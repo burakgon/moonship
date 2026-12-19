@@ -51,7 +51,7 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   none where two could be meant. An Antigravity is there with the conversation whose lock (`presence/ID.lock`) it keeps
   open, while it has written down where its own server is heard. A follower joins either's server as one more client
   (ADR-0023): nothing is typed into the Terminal.
-  `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what waits after a stop goes on, `{"do":"go"}`;
+  `moonship chat connect`, `read`, `send`, `stop`, `resume` (0.29: what a hold keeps waiting goes on, `{"do":"go"}`;
   `read` ends with why a queue is held) and the Bridge's host end start it themselves, waiting at most 3
   seconds for its socket. One that an older version started is told `{"do":"yield"}` by them first (0.19.1): it ends,
   its other clients connect again, and all of them have what the update brought. A chat's own program takes no notice.
@@ -74,8 +74,9 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
   where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as
   "Pull requests" (`moonship chat give TERMINAL --by "Pull requests" -`, started outside every Terminal), and counts
-  words that wait in the conversation as told. Its words say so: "Pull requests: …" in their row while they wait,
-  "Pull requests sent this." over them once they go. In the tree nothing else runs `chat send` but tests.
+  words that wait in the conversation as told. They are named as every message the person did not write is (`by`,
+  below): "Pull requests: …" in their row while they wait, "Pull requests sent this." over them once they go. In the
+  tree nothing else runs `chat send` but tests.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
@@ -186,7 +187,13 @@ can read, change and run files here, and settings kept in the folder can run com
 queue. The yes is kept in Moonship's record (never the agent's: Codex itself writes its record for the folder when the
 chat begins a conversation there, as it does for its own program) and the words go; the no is a note "Claude Code was
 not started. Its folder is not trusted." and every waiting message `failed`, "It was not sent."; sending again asks
-once more. People answer it, as any approval.
+once more. People answer it, as any approval. OpenCode and the agents over ACP but Antigravity have Moonship's record
+alone, and Pi's chat asks nothing. A scheduled task's run asks the same before its agent starts, with no card: of the
+record where the agent keeps it as the task's profile starts it (Claude Code's `.claude.json` in the profile's
+`CLAUDE_CONFIG_DIR`, Codex's `config.toml` in its `CODEX_HOME`, Antigravity's settings under its `HOME`, else where
+the agent's own program finds them), and of Moonship's. Where none says yes, the run fails: "Trust this folder for
+OpenCode first: open a chat of it in /…/orbit and answer its card." A task whose profile is gone fails with
+"There is no profile called claude@work on this computer."
 
 Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when the Core does not say a
 person asks, by the one road every person check of Moonship takes (its parents, its session and its terminal, see
@@ -265,14 +272,17 @@ STATE:
           shows the access choices as one control and the plan's as a switch beside it; choices with neither are the
           agent's own and are shown as they are. A client before 0.29 shows every choice by its name
      "asks":["i40"],                      items that wait for an answer, oldest first
-     "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves;
-                                          "Paused since you stopped it." after a stop while some waited (0.29): `go`
-                                          sends them, and the pause ends by itself once none waits. After a turn its
-                                          plan stopped "A message waits to be sent: send it once its plan starts
-                                          anew." (0.29); either hold of a turn that ended so ends once a later turn
-                                          ends `done`, and they go one turn after another (a line the person ran is
-                                          no sign of the plan). "Moonship was restarted." while some waited at a
-                                          restart: it ends, as the pause does, once none waits
+     "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves,
+                                          and `go` sends them at once, whatever it says. "The last turn failed."
+                                          after a failed turn, and after a turn its plan stopped "A message waits to
+                                          be sent: send it once its plan starts anew.": since 0.29 either ends once a
+                                          later turn ends `done`, and they go one turn after another; a turn
+                                          that held only a line the person ran ends the first, never the plan's, of
+                                          which it is no sign. A message sent past it does not end it by going.
+                                          "Paused since you stopped it." after a stop while some waited (0.29): a
+                                          person's next message ends it, and so does a queue none waits in any more.
+                                          "Moonship was restarted." where some waited as the chat began again: `go`
+                                          ends it, and so does a queue none waits in any more
      "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
                                           "move" and "draft": it takes the requests of 0.29 below;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
@@ -324,12 +334,15 @@ has no `turn`; a message sent into a running turn has it.
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
-            ("Pull requests"), and "Moonship at the reset" for the "continue" of a plan's reset; a person's message
-            has none, nor has a scheduled task's. Each one the person did not write, a scheduled task's and every
-            `by` but "Terminal", goes with a plain note over it, `ID-task`, put as it goes: "Scheduled task
-            “Nightly review” sent this.", "Pull requests sent this.", "Terminal 2 sent this.", "Moonship sent this
-            at the plan's reset." While it waits, the window's row in the queue and `moonship chat read` name the
-            sender before its words ("Pull requests: …"). On a draft and on a card's answer, `by` is the client that wrote it, as its
+            ("Pull requests"), the computer's name for words a person gave with `moonship chat give` from a shell
+            outside Moonship and no `--by`, and "Moonship at the reset" for the "continue" of a plan's reset; a
+            person's message has none, nor has a scheduled task's, which carries `task`, `{"id","name"}`, instead.
+            Every one with a `by` but "Terminal", and a scheduled task's, goes with a plain note over it, `ID-task`,
+            put as it goes (0.29):
+            "Scheduled task “Nightly review” sent this.", "Pull requests sent this.", "Terminal 2 sent this.",
+            "studio sent this.", "Moonship sent this at the plan's reset." While it waits, the window's row in the
+            queue and `moonship chat read` name the sender before its words ("Pull requests: …"). A chat before 0.29
+            puts no note. On a draft and on a card's answer, `by` is the client that wrote it, as its
             hello signs it, or "someone". On a `turn`, `by` says why it ended instead (below).
             A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
@@ -767,7 +780,7 @@ before 0.29 refuses the request; one whose repository no longer has a tree says 
    card of a turn that did not end done. A card still open when the turn is done belongs to work in the background: it
    stays, the chat says it waits, and it is answered like any other; it goes when the agent cancels it or ends. Steps in
    the background and what is inside them go on past their turn: they end when the agent says how, or with its process.
-4. After a failed turn the queue is held.
+4. After a failed turn the queue is held, until a later turn ends well or a person sends what waits.
 5. An "always" answer is given only where the agent itself offers one, in its words, and for this conversation where it
    has that: never written to the person's settings files unless the choice says so.
 6. Approval never by Return alone, and a card that appears while someone types takes no key for 1.5 seconds.
