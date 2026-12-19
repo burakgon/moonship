@@ -513,6 +513,42 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(try since("main", "") == nil)
     }
 
+    /// The table the phone carries (App/tr.lproj/Engine.strings, word for
+    /// word Android's), read where it lies in the repository.
+    private var turkish: ChatWords {
+        get throws {
+            let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("App/tr.lproj/Engine.strings")
+            return ChatWords(try #require(NSDictionary(contentsOf: file) as? [String: String]))
+        }
+    }
+
+    /// Who made a task or drafted an issue, in the computer's three forms,
+    /// said in Turkish wherever a phone shows one, and nowhere else.
+    @Test func aMakerIsSaidWhereAMakerStands() throws {
+        let words = try turkish
+        #expect(words.maker("A program in Terminal 24") == "Terminal 24 içindeki bir program")
+        #expect(words.maker("a program in Terminal 24") == "Terminal 24 içindeki bir program")
+        #expect(words.maker("Claude Code in Terminal 3") == "Terminal 3 içindeki Claude Code")
+        #expect(words.maker("A program in a Terminal") == "Bir Terminal’deki bir program")
+        // A Core before 0.29 named the Terminal alone.
+        #expect(words.maker("Terminal 7", older: true) == "Terminal 7 içindeki bir program")
+        for other in ["Terminal 7", "Claude Code", "Codex in Terminal three", "It is on its way. Codex in Terminal 3", ""] {
+            #expect(words.maker(other) == nil, "\(other)")
+        }
+        // The bell's entry the computer titles, its maker said too.
+        #expect(words.local("Made by a program in Terminal 24") == "Oluşturan: Terminal 24 içindeki bir program")
+        #expect(words.local("Made by Codex in Terminal 3") == "Oluşturan: Terminal 3 içindeki Codex")
+        #expect(words.local("Made by a program in a Terminal") == "Oluşturan: Bir Terminal’deki bir program")
+        // A sentence that names an agent in a Terminal is no maker.
+        for sentence in ["Codex in Terminal 3 is working. It is sent once it can take it.", "Stopped by Claude Code in Terminal 3.", "Codex in Terminal 3"] {
+            #expect(words.sentences(sentence) == sentence)
+        }
+        #expect(words.local("It is being installed in Terminal 3.") == "Terminal 3 içinde kuruluyor.")
+        // In English there is no table: the maker as the computer wrote it.
+        #expect(ChatWords([:]).maker("Codex in Terminal 3") == nil)
+    }
+
     @Test func aMakerIsSaidInTheComputersWholeWords() {
         #expect(ScheduledTask.maker("Codex in Terminal 3") == "Codex in Terminal 3")
         #expect(ScheduledTask.maker("A program in Terminal 3") == "A program in Terminal 3")

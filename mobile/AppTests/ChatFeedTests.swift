@@ -341,6 +341,16 @@ import Testing
         #expect(rows.count > 200)
         let words = ChatWords(Dictionary(rows.map { (Self.phone($0.english), Self.phone($0.turkish)) }) { first, _ in first })
         for row in rows {
+            if ChatWords.makerKeys.contains(Self.phone(row.english)) {
+                // A maker is said where a maker stands, never as a sentence of its own.
+                let maker = { (text: String) in
+                    text.replacingOccurrences(of: "%1$s", with: "Codex").replacingOccurrences(of: "%2$s", with: "24")
+                        .replacingOccurrences(of: "%s", with: "24")
+                }
+                #expect(words.maker(maker(row.english)) == maker(row.turkish), "\(row.english)")
+                #expect(words.local(maker(row.english)) == maker(row.english), "\(row.english)")
+                continue
+            }
             // Every sentence, its places filled.
             #expect(words.local(Self.filled(row.english)) == Self.filled(row.turkish), "\(row.english)")
         }

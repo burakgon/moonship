@@ -227,14 +227,13 @@ enum TaskWords {
     }
 
     /// Who made it, as the window says it, "a program in Terminal 3"; in
-    /// Turkish as the table says the computer's whole words ("Terminal 3
-    /// içindeki bir program"). At the `start` of a line, as the computer says it.
+    /// Turkish by the table's maker rows ("Terminal 3 içindeki bir
+    /// program"). At the `start` of a line, as the computer says it.
     static func madeBy(_ by: String, start: Bool = false, words: ChatWords = .shared, bundle: Bundle = .main) -> String {
+        if by.isEmpty { return String(localized: "a program", bundle: bundle) }
+        if let said = words.maker(by, older: true) { return said }
         let whole = ScheduledTask.maker(by)
-        let said = words.local(whole)
-        if said != whole || start { return said }
-        if whole == "A program" { return String(localized: "a program", bundle: bundle) }
-        return whole.hasPrefix("A program") ? "a" + whole.dropFirst() : whole
+        return start || !whole.hasPrefix("A program") ? whole : "a" + whole.dropFirst()
     }
 }
 
