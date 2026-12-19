@@ -78,13 +78,16 @@ pub fn keep(agent: &str, session: &str, items: Vec<J>) -> Result<(), String> {
 }
 
 /// What is kept for the conversation `session` of `agent`, taken: it is
-/// kept no more.
+/// kept no more. Claimed first under a name of this program's own, so that
+/// of two chats that start together one takes it whole and the other none.
 pub fn take(agent: &str, session: &str) -> Vec<J> {
     let Some(path) = path(agent, session) else { return Vec::new() };
-    let items = read(&path);
-    if !items.is_empty() {
-        let _ = std::fs::remove_file(&path);
+    let claimed = path.with_extension(format!("{}.taken", std::process::id()));
+    if std::fs::rename(&path, &claimed).is_err() {
+        return Vec::new();
     }
+    let items = read(&claimed);
+    let _ = std::fs::remove_file(&claimed);
     items
 }
 
