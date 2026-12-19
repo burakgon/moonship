@@ -77,14 +77,18 @@
 - The button in Changes names the next step for every state of the branch: Continue merge, Commit 3 files…, Pull 1 commit, Push 2 commits, Push (replaces the remote branch)…, Update from main, Open pull request… or View #12. The arrow beside it lists every other step, and one that cannot be taken yet says why.
 - Pull brings in what was pushed to the branch. Update from main merges the base into it, and before the branch is pushed Rebase onto main… puts its commits on top instead.
 - A push that replaces the remote branch, after a rebase or an amend, asks first and says how many commits it replaces. If someone pushed in the meantime, it replaces nothing.
-- Moonship fetches by itself when the window comes to the front and every few minutes while Changes is open. It never asks for a password.
-- A conflict is a state of the panel. Each file is settled by one press on the side to use, with Undo, or the whole is handed to the agent, and Continue or Abort finishes it. A branch in a conflict says so on its row in the list.
+- Moonship fetches by itself when the window comes to the front and every few minutes while Changes is open, never while one of its questions is open. It never asks for a password: where the remote wants a sign-in, the panel says so once and waits for Fetch from origin. A remote that cannot be reached is looked at again by itself, later each time.
+- A conflict is a state of the panel. Each file is settled by one press on the side to use, with Undo whatever its size, or the whole is handed to the agent, and Continue or Abort finishes it. A branch in a conflict says so on its row in the list.
+- Continue and Abort throw no work away: while a file holds changes saved nowhere else, they do nothing and name it. Before Continue runs the commands a rebase was given, it shows each one whole, with how often.
+- Every question acts on what it showed. If the files, the conflict or the remote branch changed while it was open, nothing is done, and the panel says to look again.
 - Discard Changes… on a file, Discard all changes… under the arrow, or ⌘⌫ in a diff asks first, then keeps the changes in Git’s stash, “Discarded from” the workspace’s name, with Undo.
 - Amend last commit… corrects the last message or adds files to it.
-- Switch branch… lists the project’s branches and its remotes’, makes a new one, and takes changed files along or keeps them in the stash, with Restore when you come back.
+- Switch branch… lists the project’s branches and its remotes’, makes a new one, and takes changed files along or keeps them in the stash, with Restore when you come back. A switch that fails gives back what it kept, and nothing else of the stash.
+- A repository whose own Git settings run programs, a filter, a merge driver, a credential helper or a hooks folder, shows them in Changes, each with its value whole: “This repository’s own Git settings run programs. Moonship runs none of them until you allow it.” Until you press Allow for This Repository, every Git command Moonship runs there runs with them turned off. When one changes, the panel asks again and marks what changed. What git lfs install writes asks nothing.
 - A diff shows the uncommitted work, This Branch or one commit, side by side in a wide window, with Hide Whitespace or Show Whole File. ⌥↓ and ⌥↑ go from change to change.
 - When a hook refuses a commit, the panel shows what it printed and offers it to the agent.
-- From a shell: moonship projects fetch, pull, update, continue, abort, resolve, discard, restore, amend, refused, branches, switch, and push … replace.
+- In a repository of 100,000 files the list of changes comes in 173 ms where it took 408, and the file listing in 28 ms where it took 253 (on Linux, a debug build, the medians of five).
+- From a shell: moonship projects fetch, pull, update, continue, abort, resolve, discard, restore, amend, refused, branches, switch, programs, allow-programs, and push … replace. Only a person allows a repository’s programs: a program in a Terminal cannot.
 
 ### Pull requests in the window
 
