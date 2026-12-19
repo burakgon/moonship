@@ -571,15 +571,18 @@ impl Agents {
         if cfg!(target_os = "macos") && x < px(84.) {
             y = y.max(px(44.)).min((h - height).max(0));
         }
-        let sheet = Rect { x, y, width, height };
-        let mut head = Rect { height: px(HEAD), ..sheet };
+        // In Settings, its place there.
+        let sheet = self.inside.map_or(Rect { x, y, width, height }, |place| place.area);
+        let (width, inside) = (sheet.width, self.inside.is_some());
+        // In Settings the crumb's row is its head.
+        let mut head = Rect { height: self.inside.map_or(px(HEAD), |place| place.head), ..sheet };
         let section = self.section();
         let count = self.sections.len();
         // The head, from its end back: esc, Update N agents, Checked.
         let mid = |high: f64| head.y + (head.height - px(high)) / 2;
-        let mut end = sheet.x + sheet.width - px(18.);
+        let mut end = self.inside.map_or(sheet.x + sheet.width - px(18.), |place| place.to - px(12.));
         let esc_w = crate::app::look::caps_wide(&["Esc"], crate::app::look::Cap::Small, scale);
-        let esc = (sheet.width >= px(420.)).then(|| {
+        let esc = (!inside && sheet.width >= px(420.)).then(|| {
             let r = Rect { x: end - esc_w, y: mid(18.), width: esc_w, height: px(18.) };
             end = r.x - px(12.);
             r
@@ -592,9 +595,13 @@ impl Agents {
             (r, words)
         });
         let words = section.and_then(Section::checked).map(|read| super::checked_words(read, limits::now()));
-        let title_w = wide(Style::Dialog, "Agents", scale);
+        // Settings' crumb names it there.
+        let title_w = if inside { 0 } else { wide(Style::Dialog, "Agents", scale) };
         let title = Rect { x: sheet.x + px(20.), y: head.y + px(12.), width: title_w, height: px(HEAD - 24.) };
-        let tabs_x = title.x + title_w + px(18.);
+        let tabs_x = match self.inside {
+            Some(place) => place.from + px(18.),
+            None => title.x + title_w + px(18.),
+        };
         let tab_words: Vec<i32> = self.sections.iter().map(|s| wide(Style::Message, &s.title, scale) + px(20.)).collect();
         let tabs_need: i32 = if count > 1 { tab_words.iter().sum::<i32>() + px(4.) } else { 0 };
         let quiet = |words: &Option<String>| px(14. + 22.) + words.as_ref().map_or(0, |words| px(7.) + wide(Style::Entry, words, scale));
@@ -610,7 +617,7 @@ impl Agents {
             // Squeezed, then on a line of their own under the head's.
             let (line_x, line_y, room) = if tabs_room >= px(44.) * count as i32 + px(4.) { (tabs_x, mid(28.), tabs_room) } else {
                 head.height += px(36.);
-                (sheet.x + px(20.), head.y + px(HEAD) - px(4.), sheet.width - px(40.))
+                (sheet.x + px(20.), head.y + self.inside.map_or(px(HEAD), |place| place.head) - px(4.), sheet.width - px(40.))
             };
             let share = if tabs_need <= room { None } else { Some((room - px(4.)) / count as i32) };
             let mut tx = line_x + px(2.);
@@ -2081,6 +2088,8 @@ impl Agents {
                         });
                         self.hover = spot;
                     }
+                    // In Settings the rest is Settings'.
+                    MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) && self.inside.is_some() => return Outcome::Stay,
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {
                         self.blur(&waker);
                         return Outcome::Close;
@@ -2149,14 +2158,18 @@ impl Agents {
         let layout = self.lay_out(size, scale);
         let c = &theme.chrome;
         // A page as Settings is.
-        crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, layout.sheet, theme);
+        if self.inside.is_none() {
+            crate::app::look::page(&mut Paint { marks: &mut *marks, scale }, size, layout.sheet, theme);
+        }
         let mut p = Paint { marks, scale };
         let mut caret = Rect::default();
         let clock = (limits::now(), new_tab::offset());
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot) || self.waits(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         // The head.
-        p.text(layout.title, "Agents", Style::Dialog, Align::Start, c.label);
+        if self.inside.is_none() {
+            p.text(layout.title, "Agents", Style::Dialog, Align::Start, c.label);
+        }
         // The computers as the window's segments.
         if let Some(r) = layout.tabs_box {
             let each: Vec<Rect> = layout.tabs.iter().map(|&(_, t)| t).collect();

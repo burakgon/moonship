@@ -18,6 +18,12 @@ impl Viewer {
     /// want and the window has room for.
     pub(super) fn shortcuts_card(&self, page: &ShortcutsPage) -> Rect {
         let scale = self.glyphs.scale;
+        // In Settings, where Settings has it.
+        if page.embedded
+            && let Some((_, place)) = self.settings_page()
+        {
+            return Rect { y: place.area.y + place.head, height: place.area.height - place.head, ..place.area };
+        }
         picker::place(self.size, scale, page.height(&shortcuts::now(), scale).min(px(TALLEST, scale)))
     }
 
@@ -25,21 +31,19 @@ impl Viewer {
     pub(super) fn draw_shortcuts(&self, page: &ShortcutsPage, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let area = self.shortcuts_card(page);
         // A page as Settings is.
-        let mut p = crate::app::card::Paint { marks: &mut *marks, scale: self.glyphs.scale };
-        crate::app::look::page(&mut p, self.size, area, &self.theme);
+        if !page.embedded {
+            let mut p = crate::app::card::Paint { marks: &mut *marks, scale: self.glyphs.scale };
+            crate::app::look::page(&mut p, self.size, area, &self.theme);
+        }
         page.draw(&shortcuts::now(), self.settings.ghostty_keys, area, self.glyphs.scale, &self.theme, marks)
     }
 
     /// Opens the Shortcuts page: in place of the rows of Settings where
     /// they show, or over the window with Settings behind it.
-    pub(super) fn open_shortcuts(&mut self, view: View, from_settings: bool) {
-        if self.screen.is_none() {
-            self.toggle_settings(view);
-        }
-        if let Some(card) = &mut self.screen {
-            card.keys = Some(ShortcutsPage::new(from_settings));
-        }
-        view.request_frame();
+    /// Since 0.30 it is a section of Settings: Settings opens there.
+    pub(super) fn open_shortcuts(&mut self, view: View, _from_settings: bool) {
+        self.settings_section(view, "keyboard-shortcuts");
+        self.tend_settings_pages(view);
     }
 
     /// Makes the menus again with the keys the settings give, where they
@@ -70,6 +74,7 @@ impl Viewer {
 
     /// Every event for the page, while it shows: whether it was the page's.
     pub(super) fn shortcuts_input(&mut self, view: View, event: &Event) -> bool {
+        let in_settings = self.settings_page();
         let Some(page) = self.screen.as_mut().and_then(|card| card.keys.as_mut()) else { return false };
         match event {
             Event::Mouse(_) | Event::Key(_) | Event::Paste(_) | Event::Text(_) | Event::Marked { .. } | Event::Scroll(_) | Event::Left => {}
@@ -100,8 +105,13 @@ impl Viewer {
             }
             _ => return false,
         }
+        let embedded = page.embedded;
         let map = shortcuts::now();
-        let area = picker::place(self.size, self.glyphs.scale, page.height(&map, self.glyphs.scale).min(px(TALLEST, self.glyphs.scale)));
+        let area = match in_settings.filter(|_| embedded) {
+            Some((_, place)) => Rect { y: place.area.y + place.head, height: place.area.height - place.head, ..place.area },
+            None => picker::place(self.size, self.glyphs.scale, page.height(&map, self.glyphs.scale).min(px(TALLEST, self.glyphs.scale))),
+        };
+        let Some(page) = self.screen.as_mut().and_then(|card| card.keys.as_mut()) else { return false };
         let asked = page.input(view, event, &map, area, self.glyphs.scale);
         if let Event::Mouse(mouse) = event {
             self.pointer = page.pointer(&map, area, self.glyphs.scale, mouse.x, mouse.y);
@@ -111,6 +121,7 @@ impl Viewer {
         match asked {
             Asked::Stay => {}
             Asked::Close => self.close_settings(view, false),
+            Asked::Back if embedded => self.close_settings(view, false),
             Asked::Back => {
                 if let Some(card) = &mut self.screen {
                     card.keys = None;

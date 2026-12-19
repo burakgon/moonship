@@ -3576,6 +3576,8 @@ impl Viewer {
     }
 
     fn draw(&mut self, view: View) {
+        // The page Settings shows in its place, opened or put away.
+        self.tend_settings_pages(view);
         self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();

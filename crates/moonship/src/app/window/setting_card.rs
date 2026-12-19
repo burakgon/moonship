@@ -1,7 +1,7 @@
 //! The settings card over the window: what it asks is written to the
 //! settings file, its own line and no other, and shows at once behind it.
 use super::*;
-use crate::app::settings_screen::{Answer, Now, Outcome, Part, SettingsScreen};
+use crate::app::settings_screen::{Answer, Now, Outcome, Part, Section, SettingsScreen};
 
 impl Viewer {
     /// Shows the settings card, or puts it away as the user asked.
@@ -57,6 +57,8 @@ impl Viewer {
             _ => {}
         }
         self.screen = None;
+        // The pages it showed in its place go with it.
+        self.tend_settings_pages(view);
         view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         self.forget_pointer(view);
@@ -71,9 +73,10 @@ impl Viewer {
             }
             return false;
         }
-        // The Shortcuts page, in place of the rows.
-        if self.hooking.is_none() && self.screen.as_ref().is_some_and(|card| card.keys.is_some()) {
-            return self.shortcuts_input(view, event);
+        // A page of Settings takes what is pressed in its place and the
+        // keys; the list at the left and the crumb are Settings'.
+        if self.hooking.is_none() && self.page_input(view, event) {
+            return true;
         }
         // A question asked over it comes first.
         let Some(card) = self.screen.as_mut().filter(|_| self.hooking.is_none()) else { return false };
@@ -96,8 +99,7 @@ impl Viewer {
                     Some(Command::SelectAll) => card.select_all(),
                     Some(Command::Find) => card.find(),
                     Some(Command::Settings | Command::CloseTerminal) => self.close_settings(view, false),
-                    // Opened from here, Escape comes back.
-                    Some(Command::Shortcuts) => card.keys = Some(crate::app::shortcuts_page::ShortcutsPage::new(true)),
+                    Some(Command::Shortcuts) => card.open_section(Section::Shortcuts),
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,
@@ -136,15 +138,10 @@ impl Viewer {
             Outcome::Close => self.close_settings(view, false),
             Outcome::Menu(part, under) => self.settings_menu(view, part, under),
             Outcome::Agents => self.ask_about_agents(view),
-            Outcome::Profiles => self.open_agents_card(view),
             Outcome::Play => self.play_alert(alerts::Sound::Done),
-            Outcome::Browser => self.open_browser_page(view, None, false),
-            Outcome::Projects => self.open_projects(view, crate::app::projects_page::Pick::All, None),
             Outcome::File => self.open_settings_file(view),
-            Outcome::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
             Outcome::CheckUpdates => self.handle(view, Event::Command(Command::CheckForUpdates as isize)),
             Outcome::Licences => self.open_licences(view),
-            Outcome::Shortcuts => self.open_shortcuts(view, true),
         }
         true
     }
@@ -225,7 +222,7 @@ impl Viewer {
     /// Draws the card, and tells an input method where its caret is.
     pub(super) fn draw_settings(&self, view: View, marks: &mut Vec<Mark<'_>>) {
         let Some(card) = &self.screen else { return };
-        if let Some(page) = &card.keys {
+        if let Some(page) = card.keys.as_ref().filter(|page| !page.embedded) {
             if let Some(at) = self.draw_shortcuts(page, marks) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
@@ -235,14 +232,94 @@ impl Viewer {
         if let Some(at) = card.draw(&now, self.size, self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
+        // Keyboard Shortcuts in its place.
+        if let Some(page) = card.keys.as_ref().filter(|page| page.embedded)
+            && let Some(at) = self.draw_shortcuts(page, marks)
+        {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+    }
+
+    /// The section Settings shows where it is a page of its own, and the
+    /// place it has for it.
+    pub(super) fn settings_page(&self) -> Option<(Section, crate::app::settings_screen::Place)> {
+        let now = Now { settings: &self.settings, chosen: self.remembered };
+        self.screen.as_ref()?.page(&now, self.size, self.glyphs.scale)
+    }
+
+    /// What is pressed in a page's place, and every key, go to the page
+    /// Settings shows: whether it took the event.
+    fn page_input(&mut self, view: View, event: &Event) -> bool {
+        let Some((section, place)) = self.settings_page() else {
+            // Over the window (the menu's Keyboard Shortcuts of before).
+            if self.screen.as_ref().is_some_and(|card| card.keys.is_some()) {
+                return self.shortcuts_input(view, event);
+            }
+            return false;
+        };
+        // Settings' own: the list, the search, the crumb's words and Esc.
+        let area = crate::app::sidebar::Rect { x: place.from, width: place.to - place.from, height: place.head, ..place.area };
+        let below = crate::app::sidebar::Rect { y: place.area.y + place.head, height: place.area.height - place.head, ..place.area };
+        let outside = match event {
+            Event::Mouse(mouse) => !area.contains(mouse.x, mouse.y) && !below.contains(mouse.x, mouse.y),
+            Event::Scroll(scroll) => !below.contains(scroll.x, scroll.y),
+            _ => false,
+        };
+        let settings_has_keys = self.screen.as_ref().is_some_and(SettingsScreen::searching);
+        if outside || settings_has_keys {
+            return false;
+        }
+        match section {
+            Section::Shortcuts => self.shortcuts_input(view, event),
+            Section::Profiles => self.agents_event(view, event, true),
+            _ => false,
+        }
+    }
+
+    /// Opens the page of the section Settings shows in its place, and puts
+    /// away one it no longer shows: called before each frame.
+    pub(super) fn tend_settings_pages(&mut self, view: View) {
+        let shown = self.settings_page().map(|(section, _)| section);
+        let place = self.settings_page().map(|(_, place)| place);
+        // Agents: made in its place, kept as its place moves, and put away
+        // where Settings shows another section.
+        match (self.agents_card.as_ref().map(|card| card.inside.is_some()), shown == Some(Section::Profiles)) {
+            (None, true) => {
+                self.make_agents(view, crate::app::agents::Show::First);
+                if let Some(card) = &mut self.agents_card {
+                    card.inside = place;
+                }
+            }
+            (Some(_), true) => {
+                if let Some(card) = &mut self.agents_card {
+                    card.inside = place;
+                }
+            }
+            (Some(true), false) => self.agents_card = None,
+            _ => {}
+        }
+        if let Some(card) = &mut self.screen {
+            match (card.keys.as_ref().map(|page| page.embedded), shown == Some(Section::Shortcuts)) {
+                (None | Some(false), true) => {
+                    let mut page = crate::app::shortcuts_page::ShortcutsPage::new(true);
+                    page.embedded = true;
+                    card.keys = Some(page);
+                }
+                (Some(true), false) => card.keys = None,
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn describe_settings(&self) -> String {
-        if let Some(page) = self.screen.as_ref().and_then(|card| card.keys.as_ref()) {
-            return page.describe(&crate::app::shortcuts::now(), self.settings.ghostty_keys, self.shortcuts_card(page), self.glyphs.scale);
+        let keys = self.screen.as_ref().and_then(|card| card.keys.as_ref()).map(|page| page.describe(&crate::app::shortcuts::now(), self.settings.ghostty_keys, self.shortcuts_card(page), self.glyphs.scale));
+        if let Some(keys) = keys.clone().filter(|_| self.settings_page().is_none()) {
+            return keys;
         }
         let now = Now { settings: &self.settings, chosen: self.remembered };
-        self.screen.as_ref().map(|card| card.describe(&now, self.size, self.glyphs.scale)).unwrap_or_default()
+        let mut said = self.screen.as_ref().map(|card| card.describe(&now, self.size, self.glyphs.scale)).unwrap_or_default();
+        said += &keys.unwrap_or_default();
+        said
     }
 
     /// The menu of a control, ticked where it holds.
