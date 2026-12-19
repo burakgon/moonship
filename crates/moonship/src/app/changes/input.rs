@@ -469,7 +469,10 @@ impl Changes {
         let hit = scene.at(mouse.x, mouse.y);
         // A press on what has gone or changed since it was shown does
         // nothing: the page is drawn again as it is now.
-        if matches!(mouse.kind, MouseKind::Down | MouseKind::Up) && mouse.button == 0 && !self.reaches(hit, mouse.x, mouse.y) {
+        // Only what acts on a file, a change or a note is held to this: a
+        // press that only shows or chooses goes where it lands.
+        let acts = matches!(hit, Some(Action::StageHunk(_) | Action::StageFile(_) | Action::Viewed(_) | Action::Remove(_) | Action::Note(_) | Action::Add(_) | Action::Gap(..)));
+        if acts && matches!(mouse.kind, MouseKind::Down | MouseKind::Up) && mouse.button == 0 && !self.reaches(hit, mouse.x, mouse.y) {
             (self.pressed, self.dragging) = (None, false);
             view.request_frame();
             return Outcome::Stay;

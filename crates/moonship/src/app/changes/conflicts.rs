@@ -1140,7 +1140,8 @@ impl Merge {
                         // What was shown under the press has gone or changed
                         // since it was drawn: nothing is done, and the view
                         // shows the files as they are now.
-                        if !self.reaches(hit, mouse.x, mouse.y) {
+                        let acts = !matches!(hit, Some(Action::Previous | Action::Next | Action::AskAgent | Action::File(_) | Action::Open(_) | Action::Body));
+                        if acts && !self.reaches(hit, mouse.x, mouse.y) {
                             return Done::Stay;
                         }
                         match hit.filter(|_| same) {
