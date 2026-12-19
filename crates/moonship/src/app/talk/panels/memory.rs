@@ -1,4 +1,4 @@
-//! Memory Files (`/memory`): the files of instructions the agent reads
+//! Instructions (`/memory`): the files of instructions the agent reads
 //! for this folder, in the order it reads them, each opened in Files or as
 //! this computer opens it; and a line added to one, as Claude Code's `#`
 //! once did and its `/memory` does.
@@ -25,7 +25,7 @@ impl Memory {
 
 impl Kind for Memory {
     fn title(&self) -> String {
-        "Memory Files".into()
+        "Instructions".into()
     }
 
     fn look(&self) -> Option<J> {

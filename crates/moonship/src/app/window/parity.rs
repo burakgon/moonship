@@ -1,8 +1,8 @@
 //! The panels of an agent's own in the window (0.29, part `parity`): from
-//! the View menu and the Command Palette for the chat in front, and from a
-//! chat tab's menu for its chat. The panels are `app::talk::panels`.
+//! the View menu and the Command Palette for the chat in front; the line
+//! above a chat's field opens them too (0.30). The panels are
+//! `app::talk::panels`.
 
-use super::menu::{Menu, Offer, TalkDo};
 use super::*;
 
 impl Viewer {
@@ -19,17 +19,17 @@ impl Viewer {
             Command::AgentReview => crate::app::talk::panels::REVIEW,
             _ => return,
         };
-        let Some(id) = self.bar.as_ref().and_then(Bar::focus) else {
-            return self.tell_failure(view, "Open an agent as a chat first.");
-        };
+        let Some(id) = self.bar.as_ref().and_then(Bar::focus) else { return };
         self.open_panel(view, id, of);
     }
 
-    /// Opens panel `of` in the chat of Terminal `id`, or says why not.
+    /// Opens panel `of` in the chat of Terminal `id`, or says why not: in
+    /// the chat's own line where there is a chat (0.30). A chat that shows
+    /// its Terminal shows as a chat first.
     pub(super) fn open_panel(&mut self, view: View, id: u32, of: &'static str) {
-        let covers = self.bar.as_ref().is_some_and(|bar| self.talks.covers(&self.connection, bar, id));
-        if !covers {
-            return self.tell_failure(view, "Its panels open in a chat: show the conversation as a chat first (⌥⌘T).");
+        let shows = self.bar.as_ref().and_then(|bar| self.talks.shows(&self.connection, bar, id));
+        if shows == Some(false) {
+            self.show_form(view, id, true);
         }
         match self.talks.panel(&self.connection, id, of) {
             Ok(()) => view.request_frame(),
@@ -58,18 +58,6 @@ impl Viewer {
             }
         } else if let Err(reason) = native::show_file(path) {
             eprintln!("moonship: {reason}");
-        }
-    }
-
-    /// The panels a chat has now, in its tab's menu.
-    pub(super) fn panel_items(&self, menu: &mut Menu, id: u32) {
-        let panels = self.talks.panels(&self.connection, id);
-        if panels.is_empty() {
-            return;
-        }
-        menu.rule();
-        for (of, words) in panels {
-            menu.add(words, Offer::TalkDo(id, TalkDo::Panel(of)));
         }
     }
 }

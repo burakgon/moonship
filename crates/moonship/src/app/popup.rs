@@ -628,7 +628,7 @@ pub fn icon_for(title: &str) -> Option<Icon> {
         "Copy" | "Copy Path" | "Copy Relative Path" | "Copy Last Answer" => Icon::Copy,
         "Split Right" => Icon::PaneRight,
         "Split Down" => Icon::PaneDown,
-        "Show as Chat" => Icon::Chat,
+        "Show as Chat" | "Show Chat" => Icon::Chat,
         "Find…" => Icon::Search,
         "Keep as Its Own Tab" | "Move to Its Own Tab" | "Open" => Icon::OpenOut,
         "Move Beside Terminal" | "Open to the Side" => Icon::PaneRight,

@@ -70,6 +70,7 @@ impl Viewer {
     }
 
     /// The menu of a chat's tab: what can go on from it.
+    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     pub(super) fn takeback_items(&self, menu: &mut Menu, id: u32) {
         let route = &self.connection;
         if !self.talks.has_answer(route, id) || self.talks.is_side(route, id) {

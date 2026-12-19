@@ -21,7 +21,9 @@ use desktop::window::{Key, Mouse, MouseKind, modifiers};
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-/// How long a panel asks before it says that no answer came.
+/// How long a change asked of the agent waits before the panel says that
+/// no answer came yet. What a panel shows is waited for without a clock
+/// (0.30): it says that it asks, and Refresh asks again.
 const UNANSWERED: Duration = Duration::from_secs(20);
 
 /// Its title's line, and the room under its lines, in points.
@@ -164,6 +166,9 @@ pub struct Sheet {
     /// The agent by its name, for what is said while it is asked.
     agent: String,
     asking: bool,
+    /// Opened before the conversation was read: it says so, and asks once
+    /// it is (0.30).
+    reading: bool,
     failed: Option<String>,
     /// What the last change did, or why it did not.
     notice: Option<(String, Tone)>,
@@ -180,17 +185,14 @@ pub struct Sheet {
     writing: bool,
     /// Whether it is waiting for what one of its acts asked.
     busy: bool,
-    /// Since when it asks for what it shows, and since when for a change,
-    /// while it does.
-    looking: Option<Instant>,
+    /// Since when it asks for a change, while it does.
     changing: Option<Instant>,
 }
 
 impl Sheet {
-    pub fn new(of: &'static str, agent: &str, kind: Box<dyn Kind>) -> Sheet {
-        let asking = kind.look().is_some();
-        let looking = asking.then(Instant::now);
-        Sheet { of, kind, agent: agent.to_owned(), asking, failed: None, notice: None, chosen: None, top: 0., tall: 0., room: 0., hits: vec![], pressed: None, field: TextField::default(), writing: false, busy: false, looking, changing: None }
+    pub fn new(of: &'static str, agent: &str, kind: Box<dyn Kind>, reading: bool) -> Sheet {
+        let asking = kind.look().is_some() && !reading;
+        Sheet { of, kind, agent: agent.to_owned(), asking, reading, failed: None, notice: None, chosen: None, top: 0., tall: 0., room: 0., hits: vec![], pressed: None, field: TextField::default(), writing: false, busy: false, changing: None }
     }
 
     /// The lines as they are now: what it says while it asks, or why it
@@ -199,6 +201,10 @@ impl Sheet {
         let mut lines = vec![];
         if let Some((words, tone)) = &self.notice {
             lines.push(Line::Say(words.clone(), *tone, vec![]));
+        }
+        if self.reading {
+            lines.push(Line::Say("Reading the conversation…".into(), Tone::Quiet, vec![]));
+            return lines;
         }
         if let Some(why) = &self.failed {
             lines.push(Line::Say(why.clone(), Tone::Bad, vec![button("Try Again", "\u{1}again")]));
@@ -252,7 +258,6 @@ impl Sheet {
         match self.kind.look() {
             Some(look) => {
                 self.asking = true;
-                self.looking = Some(Instant::now());
                 Reply::taken().and(Do::Ask(look))
             }
             None => Reply::taken(),
@@ -274,7 +279,6 @@ impl Sheet {
         for asked in does.iter().filter_map(|d| if let Do::Ask(asked) = d { Some(asked) } else { None }) {
             if asked.str("do") == Some("look") {
                 self.asking = true;
-                self.looking = Some(Instant::now());
             } else {
                 self.busy = true;
                 self.notice = None;
@@ -360,10 +364,20 @@ impl Panel for Sheet {
         let title = self.kind.title();
         let tw = px(text::wide(Style::Section, &title)).min(right - r.x - px(2. * SIDE));
         p.text(Rect { x: r.x + px(SIDE), width: tw + 2, ..head }, &title, Style::Section, Align::Start, c.label);
+        // What it is, in the words of its name's tip on the line (0.30);
+        // its keys where there is room for both.
+        let about = super::line::about(self.of);
+        let aw = px(text::wide(Style::Note, about));
+        let ax = r.x + px(SIDE) + tw + px(12.);
+        let mut end = right - px(6.);
         let keys = if self.writing { "↩ to save · esc to leave" } else { self.kind.keys() };
         let kw = px(text::wide(Style::Note, keys));
-        if !keys.is_empty() && r.x + px(SIDE) + tw + px(16.) + kw < right - px(6.) {
-            p.text(Rect { x: right - px(6.) - kw, width: kw + 2, ..head }, keys, Style::Note, Align::Start, c.tertiary);
+        if !keys.is_empty() && ax + aw + px(16.) + kw < end {
+            p.text(Rect { x: end - kw, width: kw + 2, ..head }, keys, Style::Note, Align::Start, c.tertiary);
+            end -= kw + px(16.);
+        }
+        if !about.is_empty() && ax + aw <= end {
+            p.text(Rect { x: ax, width: (end - ax).min(aw + 2), ..head }, about, Style::Note, Align::Start, c.tertiary);
         }
         p.fill(Rect { x: r.x + px(1.), y: head.y + head.height, width: r.width - px(2.), height: px(1.).max(1) }, 0., tint(c.label, 0x14));
         // The lines, scrolled within the room under it.
@@ -662,7 +676,6 @@ impl Panel for Sheet {
         // An answer ends the wait for what it answers, and nothing else.
         if request.str("do") == Some("look") {
             self.asking = false;
-            self.looking = None;
             match error {
                 Some(why) => self.failed = Some(why),
                 None => {
@@ -700,12 +713,6 @@ impl Panel for Sheet {
         let now = Instant::now();
         let late = |since: Option<Instant>, waits: bool| waits && since.is_some_and(|since| now >= since + UNANSWERED);
         let mut changed = false;
-        // Asked for long with no answer: it says so, with Try Again.
-        if late(self.looking, self.asking) {
-            (self.asking, self.looking) = (false, None);
-            self.failed = Some(format!("No answer came from {}.", self.agent));
-            changed = true;
-        }
         // A change with no answer may still be made: a second is not sent
         // for it, and the person is told.
         if late(self.changing, self.busy) {
@@ -713,12 +720,14 @@ impl Panel for Sheet {
             self.notice = Some(("No answer came yet: it may still be made.".into(), Tone::Warn));
             changed = true;
         }
-        let next = [self.looking.filter(|_| self.asking), self.changing.filter(|_| self.busy)].into_iter().flatten().map(|since| since + UNANSWERED).min();
+        let next = self.changing.filter(|_| self.busy).map(|since| since + UNANSWERED);
         (changed, next)
     }
 
     fn describe(&self, _r: Rect, out: &mut String) {
-        let phase = if self.failed.is_some() {
+        let phase = if self.reading {
+            "reading"
+        } else if self.failed.is_some() {
             "failed"
         } else if self.asking {
             "asking"

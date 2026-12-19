@@ -108,6 +108,7 @@ pub(super) enum Offer {
     /// A choice of a menu of a chat's field, by its key (0.29).
     Pick(u32, String),
     /// What goes on from the chat of a Terminal (0.29).
+    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Takeback(u32, Command),
     /// What a message's menu does to message `item` of the chat of a
     /// Terminal, in the word of the action (0.29, `window/of_message.rs`).
@@ -139,9 +140,12 @@ pub(super) enum Offer {
 /// What a chat's menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TalkDo {
+    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Find,
     CopyLast,
+    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Compact,
+    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Clear,
     /// A panel of the agent's own (0.29, `window/parity.rs`).
     Panel(&'static str),
@@ -688,25 +692,16 @@ impl Viewer {
         menu.caption(&bar.name(id));
         // A conversation that has two forms shows in the other.
         let shows = self.talks.shows(&self.connection, bar, id);
+        // What belongs to a tab (0.30): the agent's panels are on the line
+        // above its field, and what goes on from a chat is in its head.
         match self.talks.forms(&self.connection, bar, id) {
             Some(true) => menu.add("Show Terminal", Offer::Show(id, false)),
-            Some(false) => menu.add("Show as Chat", Offer::Show(id, true)),
+            Some(false) => menu.add("Show Chat", Offer::Show(id, true)),
             None => {}
         }
         menu.add("Rename…", Offer::Rename(id));
         if shows == Some(true) {
-            menu.rule();
-            menu.command("Find…", Offer::TalkDo(id, TalkDo::Find), "f", COMMAND);
             menu.add("Copy Last Answer", Offer::TalkDo(id, TalkDo::CopyLast));
-            // What the program says it can do now.
-            if self.talks.can(&self.connection, id, "compact") {
-                menu.add("Compact", Offer::TalkDo(id, TalkDo::Compact));
-            }
-            if self.talks.can(&self.connection, id, "clear") {
-                menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
-            }
-            self.panel_items(&mut menu, id);
-            self.takeback_items(&mut menu, id);
         }
         if bar.parent(id).is_some() {
             menu.add("Keep as Its Own Tab", Offer::Detach(id));

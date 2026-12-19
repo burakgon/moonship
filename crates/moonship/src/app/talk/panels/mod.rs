@@ -4,10 +4,12 @@
 //! review; its keys (⌥T for thinking, ⌃B to put a command in the
 //! background, ⌃T for the to-dos; Shift-Tab is the field's, `next_access`,
 //! which never lands on Full Access); and a line that begins
-//! with `!`, run in the workspace. Each panel opens from the `/` list, from
-//! the tab's menu and from the View menu (FOR-NEIGHBOURS.md of `parity`).
+//! with `!`, run in the workspace. Each panel opens from its name on the
+//! line above the field (0.30, `line`), from the `/` list and from the View
+//! menu's Agent heading (FOR-NEIGHBOURS.md of `parity`).
 
 mod agents;
+pub mod line;
 mod context;
 mod mcp;
 mod memory;
@@ -30,10 +32,10 @@ pub const PARITY: &[Slash] = &[
     Slash { name: "/status", about: "Version, account, model, folder and what is left", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
     Slash { name: "/context", about: "What fills the conversation's room, by kind", hint: "", agents: &[], offered: |f| f.can("context"), run: Run::Chat(|talk, _| open(talk, CONTEXT)) },
     Slash { name: "/mcp", about: "MCP servers, their tools, and signing in", hint: "", agents: &[], offered: |f| f.can("mcp"), run: Run::Chat(|talk, _| open(talk, MCP)) },
-    Slash { name: "/memory", about: "The memory files it reads, and a line added to one", hint: "", agents: &[], offered: |f| f.can("memory"), run: Run::Chat(|talk, _| open(talk, MEMORY)) },
-    Slash { name: "/permissions", about: "What it may do unasked: its rules, and taking one out", hint: "", agents: &[], offered: |f| f.can("rules"), run: Run::Chat(|talk, _| open(talk, RULES)) },
-    Slash { name: "/agents", about: "The sub-agents it may hand work to", hint: "", agents: &[], offered: |f| f.can("agents"), run: Run::Chat(|talk, _| open(talk, AGENTS)) },
-    Slash { name: "/todos", about: "The to-do list of this conversation (⌃T)", hint: "", agents: &["claude", "codex"], offered: |_| true, run: Run::Chat(|talk, _| open(talk, TODOS)) },
+    Slash { name: "/memory", about: "Instructions: the files it reads at every start, and a line added to one", hint: "", agents: &[], offered: |f| f.can("memory"), run: Run::Chat(|talk, _| open(talk, MEMORY)) },
+    Slash { name: "/permissions", about: "Allowed commands: what it may run without asking, and taking one out", hint: "", agents: &[], offered: |f| f.can("rules"), run: Run::Chat(|talk, _| open(talk, RULES)) },
+    Slash { name: "/agents", about: "Sub-agents: the helpers at work, and the types it may start", hint: "", agents: &[], offered: |f| f.can("agents"), run: Run::Chat(|talk, _| open(talk, AGENTS)) },
+    Slash { name: "/todos", about: "To-dos: what it does in this turn (⌃T)", hint: "", agents: &["claude", "codex"], offered: |_| true, run: Run::Chat(|talk, _| open(talk, TODOS)) },
     Slash { name: "/review", about: "Codex reviews changes, a branch or a commit", hint: "", agents: &[], offered: |f| f.can("review"), run: Run::Chat(|talk, _| open(talk, REVIEW)) },
     Slash { name: "/cost", about: "What this conversation used, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
     Slash { name: "/usage", about: "How much of the plan is left, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
@@ -69,24 +71,17 @@ pub fn offered(facts: &Facts<'_>, of: &str) -> bool {
     }
 }
 
-/// The panels with the words a menu says for each, in the order the menus
-/// list them.
-pub const MENU: [(&str, &str); 8] = [
-    (STATUS, "Agent Status"),
-    (CONTEXT, "Context"),
-    (MCP, "MCP Servers"),
-    (MEMORY, "Memory Files"),
-    (RULES, "Permissions"),
-    (AGENTS, "Sub-agents"),
-    (TODOS, "To-dos"),
-    (REVIEW, "Review…"),
-];
+/// Every panel, in the menus' order.
+pub const ALL: [&str; 8] = [STATUS, CONTEXT, MCP, MEMORY, RULES, AGENTS, TODOS, REVIEW];
 
 /// Opens the panel `of` over the chat's field, and asks for what it shows.
 pub fn open(talk: &mut Talk, of: &'static str) {
     let facts = talk.facts();
-    if !offered(&facts, of) {
-        talk.composer.warning = Some("This chat can't show that.".into());
+    // Until the chat has said what it can, a panel waits and says so; it
+    // is asked for once the conversation is read (`ready`).
+    let reading = !talk.conv.ready;
+    if !reading && !offered(&facts, of) {
+        talk.composer.warning = Some(format!("{} cannot show {} in this chat.", talk.conv.agent_name(), line::name(of)));
         return;
     }
     let agent = talk.conv.hello.str("agent").unwrap_or_default().to_owned();
@@ -98,13 +93,16 @@ pub fn open(talk: &mut Talk, of: &'static str) {
         MCP => Box::new(mcp::Mcp::new(&agent)),
         MEMORY => Box::new(memory::Memory::new(&name, place)),
         RULES => Box::new(rules::Rules::new(&agent, &talk.conv.state)),
-        AGENTS => Box::new(agents::Agents::new(place)),
+        AGENTS => Box::new(agents::Agents::new(place, super::reading::works(&talk.conv).into_iter().filter(|w| w.agent).map(|w| if w.what.is_empty() { w.title } else { w.what }).collect())),
         TODOS => Box::new(todos::Todos::new(talk)),
         REVIEW => Box::new(review::Review::new()),
         _ => return,
     };
-    let look = kind.look();
-    talk.open_panel(of, Box::new(sheet::Sheet::new(of, &name, kind)));
+    let look = kind.look().filter(|_| !reading);
+    talk.open_panel(of, Box::new(sheet::Sheet::new(of, &name, kind, reading)));
+    if let Some(open) = talk.panel.as_mut() {
+        open.reading = reading;
+    }
     if let Some(look) = look {
         let key = talk.ask(look);
         if let Some(open) = talk.panel.as_mut() {
@@ -326,19 +324,28 @@ impl crate::app::talk::Talks {
     /// Opens the panel `of` in the chat of Terminal `id`: from a menu.
     /// Why not, where it cannot.
     pub fn panel(&mut self, route: &crate::app::connection::Connection, id: u32, of: &'static str) -> Result<(), &'static str> {
-        let talk = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)).ok_or("Show the conversation as a chat first (⌥⌘T).")?;
-        if !offered(&talk.facts(), of) {
-            return Err("This chat can't show that.");
-        }
+        let talk = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)).ok_or("Open an agent as a chat first.")?;
+        // Why not, where it cannot, is said in the chat's own line.
         open(talk, of);
         Ok(())
     }
 
-    /// The panels the chat of `id` has now, for its tab's menu.
-    pub fn panels(&self, route: &crate::app::connection::Connection, id: u32) -> Vec<(&'static str, &'static str)> {
-        let talks = self.talks.borrow();
-        let Some(talk) = talks.iter().find(|t| t.terminal == id && t.route.same(route)) else { return vec![] };
-        let facts = talk.facts();
-        MENU.iter().copied().filter(|(of, _)| offered(&facts, of)).collect()
+}
+
+/// The conversation is read (`ready`): a panel opened before is asked for
+/// now, or says in the chat's line why this chat has none of it.
+pub fn read(talk: &mut Talk) {
+    let Some(of) = talk.panel.as_ref().filter(|o| o.reading).map(|o| o.of) else { return };
+    talk.panel = None;
+    open(talk, of);
+}
+
+/// An answer to a request of the chat's: how many MCP servers it names,
+/// kept for the line.
+pub fn heard(talk: &mut Talk, request: &J, answer: &J) {
+    if request.str("do") == Some("look") && request.str("at") == Some(MCP)
+        && let Some(n) = line::servers(answer)
+    {
+        talk.reading.mcp = Some(n);
     }
 }

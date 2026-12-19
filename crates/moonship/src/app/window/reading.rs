@@ -1,7 +1,7 @@
 //! What reading a conversation asks of the window: the menu of how much of
 //! an agent's work chats show, and a conversation's new name.
 use super::*;
-use super::menu::{Menu, Offer};
+use super::menu::{Menu, Offer, TalkDo};
 use crate::app::talk::Read;
 
 impl Viewer {
@@ -27,6 +27,14 @@ impl Viewer {
                     menu.add(name, Offer::Copy(text.clone()));
                 }
                 self.offer_at(view, menu, None);
+            }
+            // The agent's panels the line folded into More (parity, 0.30).
+            Read::Panels(id, under, panels) => {
+                let mut menu = Menu::new();
+                for (of, words, open) in panels {
+                    menu.choose(words, open, Offer::TalkDo(id, TalkDo::Panel(of)));
+                }
+                self.offer_at(view, menu, Some(under));
             }
             // The name is its Terminal's: the tab, the list and the phones
             // show it too.

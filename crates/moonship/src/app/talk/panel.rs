@@ -87,6 +87,9 @@ pub struct Open {
     pub keys: Vec<String>,
     pub place: Rect,
     pub pressed: bool,
+    /// Opened while the conversation was still read (parity, 0.30): it is
+    /// opened anew once it is.
+    pub reading: bool,
 }
 
 impl std::fmt::Debug for Open {

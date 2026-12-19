@@ -75,7 +75,7 @@ impl Kind for Context {
         lines.push(Line::Row(Row { dot: Some(Tone::Quiet), title: "Free".into(), value: format!("{} · {:.0}%", tokens(free), free / of * 100.), ..Row::default() }));
         let files = told.arr("files");
         if !files.is_empty() {
-            lines.push(Line::Heading("Memory files in it".into()));
+            lines.push(Line::Heading("Instructions in it".into()));
             for file in files {
                 let Some(path) = file.str("path") else { continue };
                 let shown = file.str("shown").or_else(|| path.strip_prefix(&format!("{}/", self.place.folder))).unwrap_or(path).to_owned();

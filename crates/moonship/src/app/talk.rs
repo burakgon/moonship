@@ -133,7 +133,7 @@ impl Talks {
 
     /// Where a chat's parts are in its Pane, its foot as high as it needs.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
-        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), |width| talk.reading.strip_height(width))
+        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), |_| talk.line_height())
     }
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
@@ -426,6 +426,7 @@ impl Talks {
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::More))) => Some("More: fork, ask on the side, continue elsewhere".to_owned()),
+                            (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),

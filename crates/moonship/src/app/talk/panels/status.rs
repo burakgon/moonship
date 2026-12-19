@@ -26,7 +26,7 @@ impl Status {
     pub fn new(agent: &str, talk: &Talk) -> Status {
         let held = talk.held_by.as_ref();
         let facts = talk.facts();
-        let others = super::MENU.iter().copied().filter(|(of, _)| *of != super::STATUS && super::offered(&facts, of)).collect();
+        let others = super::ALL.iter().copied().filter(|of| *of != super::STATUS && super::offered(&facts, of)).map(|of| (of, super::line::name(of))).collect();
         Status { agent: agent.to_owned(), told: None, state: talk.conv.state.clone(), profile: held.map(|h| h.account.clone()).filter(|a| !a.is_empty()), left: held.and_then(|h| h.left).map(|(n, _)| n), others }
     }
 
@@ -44,7 +44,7 @@ fn row(icon: Icon, title: &str, value: String) -> Line {
 
 impl Kind for Status {
     fn title(&self) -> String {
-        format!("{} Status", self.agent)
+        "Status".into()
     }
 
     fn look(&self) -> Option<J> {
@@ -137,7 +137,7 @@ impl Kind for Status {
                 vec![Do::Then(Box::new(move |talk| talk.wants.push(Want::Clipboard(session))))]
             }
             Some(("panel", of)) => {
-                let Some(of) = super::MENU.iter().map(|(of, _)| *of).find(|o| *o == of) else { return vec![] };
+                let Some(of) = super::ALL.iter().copied().find(|o| *o == of) else { return vec![] };
                 vec![Do::Then(Box::new(move |talk| super::open(talk, of)))]
             }
             _ => vec![],

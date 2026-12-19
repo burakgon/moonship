@@ -34,7 +34,7 @@ const LISTS: [(&str, &str); 5] = [
 
 impl Kind for Rules {
     fn title(&self) -> String {
-        "Permissions".into()
+        "Allowed commands".into()
     }
 
     fn look(&self) -> Option<J> {
