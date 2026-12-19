@@ -292,6 +292,8 @@ struct NewWorkspaceSheet: View {
     @State private var unborn = false
     @State private var choosingBranch = false
     @State private var picking = false
+    /// What the card holds, measured: its height.
+    @State private var height: CGFloat = 0
 
     private var draft: StartDraft { fleet.startDraft }
     private var computer: Computer {
@@ -333,10 +335,9 @@ struct NewWorkspaceSheet: View {
                     ? "Name this workspace" : "What should \(agentTitle) do?",
                 text: Binding(get: { draft.words }, set: { draft.words = $0 }), axis: .vertical
             )
-            .font(.title3).lineLimit(3...8).focused($focused)
-            .padding(.horizontal, 4).padding(.top, 6)
+            .font(.title3).lineLimit(1...8).focused($focused)
+            .padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 16)
             .accessibilityIdentifier("new-workspace-task")
-            Spacer(minLength: 16)
             if !tasks, computer.projects.catalog != nil {
                 Text("Update Moonship on \(fleet.computerName(computer)) to start its agents with a task.")
                     .font(.footnote).foregroundStyle(Ink.secondary).padding(.bottom, 10)
@@ -371,9 +372,16 @@ struct NewWorkspaceSheet: View {
             .keyboardShortcut(.return, modifiers: .command)
             .accessibilityIdentifier("start-workspace")
         }
-        .padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 12)
+        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+        // As tall as what it holds, its words growing it line by line; the
+        // card in the middle of a wide screen likewise.
+        .fixedSize(horizontal: false, vertical: true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = ceil($0) }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(idealHeight: height > 0 ? height + 16 : nil)
         .tint(.primary)
-        .presentationDetents([.medium, .large])
+        .presentationDetents(height > 0 ? [.height(height + 16), .large] : [.medium, .large])
+        .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .presentationDragIndicator(.visible)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {

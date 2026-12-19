@@ -25,6 +25,10 @@ final class Flows: XCTestCase {
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
             ]
         }
+        // A measuring session's other way of the top line.
+        if let top = ProcessInfo.processInfo.environment["MS_TEST_TOP"], !top.isEmpty {
+            app.launchArguments += ["-MoonshipTop", top]
+        }
         app.launch()
         if list {
             XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
@@ -109,7 +113,8 @@ final class Flows: XCTestCase {
     /// Back to the list of workspaces from a workspace.
     private func showList() {
         let back = app.buttons["BackButton"].firstMatch
-        if back.exists && back.isHittable { back.tap() }
+        let line = app.buttons["workspace-back"].firstMatch
+        if back.exists && back.isHittable { back.tap() } else if line.exists && line.isHittable { line.tap() }
         XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 5), app.debugDescription)
     }
 
@@ -5732,7 +5737,11 @@ final class Flows: XCTestCase {
             RunLoop.current.run(until: Date() + 0.2)
         }
         let rows = (grid.value as? String ?? "").split(separator: "\n", omittingEmptySubsequences: false).count
-        let words = "MEASURE \(name): stty \(said.isEmpty ? "?" : said), lines in sight \(rows), canvas \(Int(grid.frame.width))x\(Int(grid.frame.height)) at y \(Int(grid.frame.minY)), window \(Int(app.windows.firstMatch.frame.width))x\(Int(app.windows.firstMatch.frame.height))"
+        func place(_ element: XCUIElement) -> String {
+            element.exists ? "\(Int(element.frame.minX)),\(Int(element.frame.minY)) \(Int(element.frame.width))x\(Int(element.frame.height))" : "none"
+        }
+        let tops = "tabs \(place(app.scrollViews["workspace-tabs"].firstMatch)), bar \(place(app.navigationBars.firstMatch)), keys \(place(app.buttons["arrow-pad"].firstMatch))"
+        let words = "MEASURE \(name): stty \(said.isEmpty ? "?" : said), lines in sight \(rows), canvas \(Int(grid.frame.width))x\(Int(grid.frame.height)) at y \(Int(grid.frame.minY)), window \(Int(app.windows.firstMatch.frame.width))x\(Int(app.windows.firstMatch.frame.height)), \(tops)"
         print(words)
         let note = XCTAttachment(string: words)
         note.name = "Measure " + name
@@ -5900,6 +5909,8 @@ final class Flows: XCTestCase {
                 _ = said("Paragraph 20 of turn 1").waitForExistence(timeout: 40)
                 if button("keyboard").exists && button("keyboard").isHittable { button("keyboard").tap() }
                 app.swipeUp()
+                // A tap on the answer puts the keyboard away: the chat as it is read.
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.35)).tap()
                 sleep(3)
                 capture("14 Chat", fold: false)
                 field.tap()

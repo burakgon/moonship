@@ -51,6 +51,17 @@ enum Panel: Identifiable {
         }
     }
 
+    /// A list or page that is often short: the sheet is as tall as it is,
+    /// a card in the middle of a wide screen.
+    var fits: Bool {
+        switch self {
+        case .connections, .changes, .sessions, .resume, .addProject, .project, .computer, .discover, .keyBar,
+            .login:
+            true
+        default: false
+        }
+    }
+
     /// A short form over the list, drawn as the mock-up's card.
     var isCard: Bool {
         switch self {
@@ -112,6 +123,32 @@ final class Fleet {
     var visibility: NavigationSplitViewVisibility = .all
     var locked = Preferences.shared.lock
     var expanded = false
+    /// The window is short: one thin line at the top of the work.
+    var short = false
+    /// The bars' buttons stand in a column at the side, as on a Duo's
+    /// cover: the ones a thumb uses most go to its foot.
+    var sideBar = false
+
+    /// How a short screen with a side bar lays out its top: a measuring
+    /// session's choice (SPACE.md).
+    enum TopStyle: String {
+        /// The navigation bar without a title, its buttons in the side bar.
+        case line
+        /// No navigation bar: back and the menu at the two ends of the tabs.
+        case hidden
+        /// The tabs in the navigation bar.
+        case bar
+    }
+    #if DEBUG
+        static let topStyle = TopStyle(rawValue: UserDefaults.standard.string(forKey: "MoonshipTop") ?? "") ?? .line
+    #else
+        static let topStyle = TopStyle.line
+    #endif
+    /// The work's navigation bar goes: its buttons stand at the ends of the
+    /// line of tabs and at the foot of the side bar.
+    var barHidden: Bool { short && sideBar && Self.topStyle == .hidden }
+    /// The list's buttons stand in its first heading, with no bar over it.
+    var listBarHidden: Bool { short && sideBar }
     var roomForPanes = false {
         didSet {
             guard oldValue != roomForPanes else { return }
