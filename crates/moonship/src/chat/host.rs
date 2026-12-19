@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod takeback;
+mod held;
 
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
@@ -220,6 +221,21 @@ pub struct Host {
     leaving_front: Option<Instant>,
     /// What was said in the Terminal, read on a thread of its own.
     reading: Option<std::sync::mpsc::Receiver<Vec<J>>>,
+    /// parity (0.29): which conversation the Terminal form held, asked of
+    /// the Core on a thread; and the same, still asked after the chat came
+    /// back without an answer.
+    holding: Option<held::Holding>,
+    late: Option<held::Holding>,
+    /// The chat said that this computer's Moonship is of before 0.29.
+    earlier_told: bool,
+    /// The chat told the agent's program in front to go, rather than it
+    /// ending itself.
+    ended_front: bool,
+    /// When the agent's program in front was started.
+    front_begun: Option<std::time::SystemTime>,
+    /// The agent's own record of what its program in front held, read as
+    /// it was told to go.
+    said: Option<super::drive::Said>,
     /// The socket's own file: only it is removed at the end.
     own: Option<u64>,
     /// The conversation of the agent's that was told beside the socket.
@@ -277,6 +293,12 @@ impl Host {
             own: identity(&path),
             session: String::new(),
             reading: None,
+            holding: None,
+            late: None,
+            earlier_told: false,
+            ended_front: false,
+            front_begun: None,
+            said: None,
             yielded: false,
             later: HashMap::new(),
             closing,
@@ -286,14 +308,17 @@ impl Host {
 
     pub fn run(mut self) -> Result<(), String> {
         let mut events = [EMPTY; 64];
+        held::probe();
         self.settle();
         loop {
             self.watch_driver();
             // Nothing rests or renews while the agent's own program runs in
             // front: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none()).map(|since| since + self.quiet);
-            let soon = (self.going.is_some() || self.reading.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
-            let wake = [self.talk.wake(), self.driver.wake(), rest, super::drive::process::wake(), self.leaving_front, self.back.wake(), soon].into_iter().flatten().min();
+            let soon = (self.going.is_some() || self.reading.is_some() || self.holding.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
+            // An answer that comes late is looked for now and then.
+            let later = self.late.as_ref().map(|_| Instant::now() + Duration::from_millis(250));
+            let wake = [self.talk.wake(), self.driver.wake(), rest, super::drive::process::wake(), self.leaving_front, self.back.wake(), soon, later].into_iter().flatten().min();
             let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
             for event in &events[..n] {
@@ -375,10 +400,15 @@ impl Host {
         if self.talk.working() && !self.driver.keeps() {
             return Err("It works now: stop it first.".into());
         }
-        if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() {
+        if self.going.is_some() || self.leaving_front.is_some() || self.reading.is_some() || self.holding.is_some() {
             return Err("It changes form now: a moment.".into());
         }
-        let command = self.driver.terminal()?;
+        let mut command = self.driver.terminal()?;
+        self.late = None;
+        self.ended_front = false;
+        // A Core of before would take what it tells for the Terminal's own
+        // agent: it tells only to one that keeps it for the chat (parity).
+        held::told_to(&mut command);
         self.settle();
         if self.raw.is_some() {
             let _ = self.kq.change(0, sys::EVFILT_READ, sys::EV_DELETE, 0);
@@ -401,6 +431,7 @@ impl Host {
     fn forms(&mut self, now: Instant) {
         if self.going.is_some() && !super::drive::process::leaving() {
             let mut command = self.going.take().unwrap();
+            self.front_begun = Some(std::time::SystemTime::now());
             match sys::in_front(&mut command) {
                 Ok(child) => {
                     let _ = self.kq.change(child.id() as usize, sys::EVFILT_PROC, sys::EV_ADD | sys::EV_ONESHOT, sys::NOTE_EXIT);
@@ -420,6 +451,7 @@ impl Host {
                 self.finish_back();
             }
         }
+        self.held_heard();
         if let Some(reading) = &self.reading {
             match reading.try_recv() {
                 Ok(mut items) => {
@@ -456,10 +488,12 @@ impl Host {
             self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
             return;
         }
-        let Some(child) = self.front.as_mut() else { return };
+        let Some(pid) = self.front.as_ref().map(std::process::Child::id) else { return };
         if self.leaving_front.is_none() {
+            // What it holds, in its own words, before it goes (parity).
+            self.heed(pid);
             // TERM now; the loop kills it after the grace, if need be.
-            let _ = sys::signal_group(child.id() as sys::Pid, sys::SIGTERM);
+            let _ = sys::signal_group(pid as sys::Pid, sys::SIGTERM);
             self.leaving_front = Some(Instant::now() + super::drive::process::GRACE);
         }
     }
@@ -481,12 +515,8 @@ impl Host {
             }
         }
         self.show.pause(false);
-        let read = self.driver.reader(self.talk.last_key().as_deref());
-        let (tell, heard) = std::sync::mpsc::channel();
-        let _ = std::thread::Builder::new().name("chat-back".into()).spawn(move || {
-            let _ = tell.send(read());
-        });
-        self.reading = Some(heard);
+        // Which conversation it held, then what was said there (parity).
+        self.ask_held(child.id());
     }
 
     /// Quiet, and the app was updated meanwhile: the program goes on as the

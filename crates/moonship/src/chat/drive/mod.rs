@@ -295,6 +295,10 @@ pub struct Message<'a> {
 /// in its Terminal.
 pub const ELSEWHERE: &str = "The Terminal shows something else now.";
 
+/// What an agent's own record says its program holds: the conversation,
+/// and since when, in seconds since 1970, where it says (parity).
+pub type Said = (String, Option<u64>);
+
 pub trait Driver {
     /// Whether the agent works, in a turn or in the background: a chat
     /// is quiet only when not.
@@ -322,6 +326,25 @@ pub trait Driver {
     /// An item `{"unread":true}` among them says it could not be read.
     fn reader(&mut self, _after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
         Box::new(Vec::new)
+    }
+    /// parity (0.29): how the agent's own program in the Terminal form names
+    /// itself where it tells how its conversation is resumed ("claude",
+    /// "codex", "pi"): none where it does not tell.
+    fn tells(&self) -> Option<&'static str> {
+        None
+    }
+    /// The conversation the agent's own program `pid`, started at `begun`,
+    /// holds now, in its own record kept apart from what it tells (Claude
+    /// Code's `sessions/PID.json`), with since when where it says: read as
+    /// the chat tells that program to go, while it still runs.
+    fn says(&self, _pid: crate::sys::Pid, _begun: std::time::SystemTime) -> Option<Said> {
+        None
+    }
+    /// Back from the Terminal form, which holds another conversation than
+    /// this: `session`, or "" for a new one where nothing was said yet. The
+    /// chat goes on in it from here.
+    fn take_up(&mut self, _session: &str) -> Result<(), String> {
+        Err("This agent cannot take up another conversation.".into())
     }
     /// Whether a message must wait before it goes to the agent: the last
     /// process is not proven gone yet.
