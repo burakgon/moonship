@@ -312,6 +312,17 @@ fn shared(root: &Path) -> Vec<Shared> {
     shared_of(&body)
 }
 
+/// Whether the repository's file is there but cannot be read as a list
+/// of actions: Moonship then writes nothing over it and says so.
+fn broken(root: &Path) -> bool {
+    let file = root.join(FILE);
+    if std::fs::symlink_metadata(&file).is_err() {
+        return false;
+    }
+    let Some(body) = read(root, FILE) else { return true };
+    !matches!(json::parse(&body).and_then(|v| v.get("actions").map(|a| matches!(a.kind, Kind::Array(_)))), Some(true))
+}
+
 fn shared_of(body: &str) -> Vec<Shared> {
     let Some(value) = json::parse(body) else { return vec![] };
     let Some(Value { kind: Kind::Array(items), .. }) = value.get("actions") else { return vec![] };
@@ -439,12 +450,13 @@ pub fn answer(root: &str) -> String {
     let items: Vec<String> = listed.iter().map(Listed::json).collect();
     let last = all.get(root).map(|k| k.last.as_str()).unwrap_or_default();
     format!(
-        r#"{{"version":1,"root":{},"actions":[{}],"last":{},"proposed":[{}],"file":{}}}"#,
+        r#"{{"version":1,"root":{},"actions":[{}],"last":{},"proposed":[{}],"file":{}{}}}"#,
         quoted(root),
         items.join(","),
         quoted(last),
         proposed.join(","),
-        quoted(FILE)
+        quoted(FILE),
+        if broken(Path::new(root)) { r#","broken":true"# } else { "" }
     )
 }
 
@@ -619,12 +631,19 @@ pub fn change(root: &str, args: &[&str], person: bool) -> Result<String, String>
         }
         _ => return Err(USAGE.into()),
     }
+    let unread = broken(Path::new(root));
     if repository_changed {
+        if unread {
+            return Err(format!("{FILE} cannot be read: correct it or take it away, and Moonship writes it again. It writes nothing over it."));
+        }
         write_shared(Path::new(root), &old, &repository)?;
     }
-    // Consents to what the repository no longer says go.
-    let now = list_with(root, Some(&kept), &setups);
-    kept.allowed.retain(|h| now.iter().any(|l| l.source == Source::Repository && consent(&l.action) == *h));
+    // Consents to what the repository no longer says go; while its file
+    // cannot be read, say in the middle of a merge, they stay.
+    if !unread {
+        let now = list_with(root, Some(&kept), &setups);
+        kept.allowed.retain(|h| now.iter().any(|l| l.source == Source::Repository && consent(&l.action) == *h));
+    }
     all.insert(root.to_owned(), kept);
     store(&all)?;
     Ok(answer(root))
@@ -682,10 +701,14 @@ pub fn note_last(root: &str, id: &str) {
 /// Terminal opens in: `action:test`.
 pub const WORD: &str = "action:";
 
+/// What a Terminal of an action runs: the words of its program, the
+/// Terminal's name, and the word it is known by.
+pub type Program = (Vec<String>, String, String);
+
 /// The program of a Terminal opened with `action:ID` in `folder`: this
 /// program runs the action's command with the person's shell; the
 /// Terminal's name, and the word it is known by.
-pub fn program_of(exe: &str, argv: &[String], folder: &str) -> Option<Result<(Vec<String>, String, String), String>> {
+pub fn program_of(exe: &str, argv: &[String], folder: &str) -> Option<Result<Program, String>> {
     let [word] = argv else { return None };
     let id = word.strip_prefix(WORD)?;
     Some(match find(folder, id) {
@@ -951,7 +974,7 @@ fn titled(word: &str) -> String {
 }
 
 /// The icon a name suggests, and whether its address opens.
-fn icon_of(name: &str) -> (&'static str, bool) {
+pub fn icon_of(name: &str) -> (&'static str, bool) {
     let name = name.to_ascii_lowercase();
     let starts = |words: &[&str]| words.iter().any(|w| name == *w || name.starts_with(&format!("{w}:")) || name.starts_with(&format!("{w}-")) || name.starts_with(&format!("{w}_")));
     if starts(&["dev", "start", "serve", "server", "preview", "watch", "run"]) {
@@ -1292,8 +1315,15 @@ mod tests {
         assert!(text.contains(r#""team":"web""#), "{text}");
         let again: Vec<Action> = shared(&folder).into_iter().map(|s| s.action).collect();
         assert_eq!(again, actions);
+        assert!(!broken(&folder));
         write_shared(&folder, &shared(&folder), &[]).unwrap();
         assert!(!file.exists() && !folder.join(".moonship").exists());
+        assert!(!broken(&folder));
+        // A file in the middle of a merge is not read, and nothing is
+        // written over it.
+        std::fs::create_dir_all(folder.join(".moonship")).unwrap();
+        std::fs::write(&file, "{\"actions\":[\n<<<<<<< HEAD\n").unwrap();
+        assert!(broken(&folder) && shared(&folder).is_empty());
         let _ = std::fs::remove_dir_all(&folder);
     }
 

@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod actions;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -492,6 +493,7 @@ fn open(
         agent_picker: None,
         agents_card: None,
         usage_popover: None,
+        desk: Default::default(),
         started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
@@ -1124,6 +1126,8 @@ struct Viewer {
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
     usage_popover: Option<super::agents::usage::Popover>,
+    /// A project's actions and Open In: what they found and asked.
+    desk: actions::Desk,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
@@ -1627,7 +1631,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1701,6 +1705,7 @@ impl Viewer {
                 self.settle_startup(view);
                 self.tend_empty(view);
                 self.sync_explorer(view);
+                self.tend_actions(view);
             }
             Event::Browser { id, action } => self.page_told(view, id, action),
             Event::Appearance => self.apply(view, self.settings.clone()),
@@ -1853,6 +1858,10 @@ impl Viewer {
                         }
                         Command::Help => self.open(HELP),
                         Command::SetUpAgents => self.ask_about_agents(view),
+                        Command::RunAction | Command::ActionsMenu | Command::EditActions | Command::StopAction | Command::HandFailure
+                        | Command::Action1 | Command::Action2 | Command::Action3 | Command::Action4 | Command::Action5
+                        | Command::Action6 | Command::Action7 | Command::Action8 | Command::Action9
+                        | Command::OpenInEditor | Command::OpenInMenu => self.actions_command(view, command),
                         Command::SecureKeyboardEntry => self.toggle_secure_keyboard(view),
                         Command::CopyMode => {
                             if let Some(pane) = self.panes.get_mut(self.focused) {
@@ -2592,6 +2601,7 @@ impl Viewer {
             self.finding = None;
             self.agent_picker = None;
             self.agents_card = None;
+            self.desk.page = None;
             self.usage_popover = None;
             self.computers = None;
             self.notes = None;
@@ -3282,6 +3292,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
+        rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
@@ -3547,6 +3558,7 @@ impl Viewer {
         }
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
+        self.draw_actions_page(view, &mut over);
         self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {

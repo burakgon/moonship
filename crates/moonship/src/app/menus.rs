@@ -117,10 +117,32 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// actions: the project's action used last runs in the workspace in
+    /// front, or comes in front while it runs; the menu of all of them;
+    /// the page where they are kept; the one that runs stops; and the
+    /// failure of the one that failed goes to the workspace's agent.
+    RunAction = 210,
+    ActionsMenu = 211,
+    EditActions = 212,
+    StopAction = 213,
+    HandFailure = 214,
+    /// actions: the action that has key 1 to 9 runs.
+    Action1 = 215,
+    Action2 = 216,
+    Action3 = 217,
+    Action4 = 218,
+    Action5 = 219,
+    Action6 = 220,
+    Action7 = 221,
+    Action8 = 222,
+    Action9 = 223,
+    /// actions: Open In, with the editor used last, and the menu of all.
+    OpenInEditor = 224,
+    OpenInMenu = 225,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 85] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +212,22 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::RunAction,
+        Command::ActionsMenu,
+        Command::EditActions,
+        Command::StopAction,
+        Command::HandFailure,
+        Command::Action1,
+        Command::Action2,
+        Command::Action3,
+        Command::Action4,
+        Command::Action5,
+        Command::Action6,
+        Command::Action7,
+        Command::Action8,
+        Command::Action9,
+        Command::OpenInEditor,
+        Command::OpenInMenu,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -233,6 +271,11 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            // A run comes in front in its tab; an editor opens beside the
+            // window, which keeps what it shows.
+            RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
+            | Action5 | Action6 | Action7 | Action8 | Action9 => Reach::Front,
+            OpenInEditor | OpenInMenu => Reach::Window,
         }
     }
 }
@@ -361,6 +404,23 @@ pub const APP: [Menu; 7] = [
             Do("Split Down", Command::NewPaneBelow as isize, "d", COMMAND | SHIFT),
             Separator,
             Do("Open Folder…", Command::OpenFolder as isize, "o", COMMAND),
+            Do("Open in Editor", Command::OpenInEditor as isize, "o", COMMAND | OPTION),
+            Do("Open In…", Command::OpenInMenu as isize, "", 0),
+            Separator,
+            Do("Run Action", Command::RunAction as isize, "r", COMMAND),
+            Do("Run Another Action…", Command::ActionsMenu as isize, "r", COMMAND | OPTION),
+            Do("Stop Action", Command::StopAction as isize, "", 0),
+            Do("Hand Failure to the Agent", Command::HandFailure as isize, "", 0),
+            Do("Edit Actions…", Command::EditActions as isize, "", 0),
+            Hidden(Command::Action1 as isize, "1", CONTROL | COMMAND),
+            Hidden(Command::Action2 as isize, "2", CONTROL | COMMAND),
+            Hidden(Command::Action3 as isize, "3", CONTROL | COMMAND),
+            Hidden(Command::Action4 as isize, "4", CONTROL | COMMAND),
+            Hidden(Command::Action5 as isize, "5", CONTROL | COMMAND),
+            Hidden(Command::Action6 as isize, "6", CONTROL | COMMAND),
+            Hidden(Command::Action7 as isize, "7", CONTROL | COMMAND),
+            Hidden(Command::Action8 as isize, "8", CONTROL | COMMAND),
+            Hidden(Command::Action9 as isize, "9", CONTROL | COMMAND),
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
