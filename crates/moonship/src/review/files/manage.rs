@@ -929,7 +929,7 @@ pub(super) fn perform(folder: &Path, key: Key, act: &Act) -> Result<Answer> {
                 return Err(Issue::NotGit);
             }
             let range = format!("{line},{line}");
-            let mut args = vec!["blame", "--porcelain", "-L", &range];
+            let mut args = vec!["blame", "--porcelain", "--no-ext-diff", "--no-textconv", "-L", &range];
             if text.is_some() {
                 args.extend(["--contents", "-"]);
             }

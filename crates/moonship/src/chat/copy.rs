@@ -91,26 +91,7 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     if kind != "continue" && theirs != agent {
         return Err("A fork goes on with the same agent: continue with another agent instead.".into());
     }
-    let session = copied.head.str("session").unwrap_or_default().to_owned();
-    let fork = match (kind, agent) {
-        ("continue", _) => None,
-        (_, "claude") => {
-            if !crate::resume::uuid(&session) {
-                return Err("That conversation has not begun at Claude Code yet.".into());
-            }
-            let next = copied.next.as_deref().map(super::drive::claude::uuid_of);
-            let at = super::drive::back::claude_after(&session, next.as_deref()).ok_or("Claude Code has no record of that answer on this computer.")?;
-            Some(Fork { from: session, at: Some(at) })
-        }
-        (_, "codex") => {
-            if session.is_empty() {
-                return Err("That conversation has not begun at Codex yet.".into());
-            }
-            let turn = copied.turn.strip_prefix("t-").ok_or("Codex has no record of that turn.")?.to_owned();
-            Some(Fork { from: session, at: Some(turn) })
-        }
-        _ => return Err(format!("{name} cannot fork a conversation.")),
-    };
+    let fork = fork_of(&copied, kind, agent, &name)?;
     let place = copied.head.str("folder").unwrap_or(folder.as_str()).to_owned();
     let carry = (kind == "continue").then(|| super::brief::brief(&name, &place, &copied.items));
     let mut branch = None;
@@ -138,6 +119,52 @@ pub fn of(from: &str, at: &str, kind: Option<&str>, agent: &str, chat: &str, fol
     Ok(Some(Copy { copied, from: record, fork, carry, branch, draft: None, title }))
 }
 
+/// Whether a chat can begin as a copy of chat `from` of this computer
+/// after item `at`, as `of` begins one with the same agent: asked before
+/// its tab opens, so that one that cannot is refused where it was asked
+/// (`{"do":"fork-check"}`, 0.29).
+pub fn check(from: &str, at: &str, kind: Option<&str>) -> Result<(), String> {
+    let copied = talk::up_to(from, at)?;
+    let agent = copied.head.str("agent").unwrap_or_default().to_owned();
+    let name = copied.head.str("name").unwrap_or(&agent).to_owned();
+    fork_of(&copied, kind.unwrap_or("fork"), &agent, &name).map(|_| ())
+}
+
+/// Where `agent` goes on from for a copy of `copied` of kind `kind`: none
+/// for another agent, which gets a brief.
+fn fork_of(copied: &Copied, kind: &str, agent: &str, name: &str) -> Result<Option<Fork>, String> {
+    let session = copied.head.str("session").unwrap_or_default().to_owned();
+    match (kind, agent) {
+        ("continue", _) => Ok(None),
+        (_, "claude") => claude_fork(copied, super::drive::back::claude_copy).map(Some),
+        (_, "codex") => {
+            if session.is_empty() {
+                return Err("That conversation has not begun at Codex yet.".into());
+            }
+            let turn = copied.turn.strip_prefix("t-").ok_or("Codex has no record of that turn.")?.to_owned();
+            Ok(Some(Fork { from: session, at: Some(turn) }))
+        }
+        _ => Err(format!("{name} cannot fork a conversation.")),
+    }
+}
+
+/// Where Claude Code goes on from for a copy of `copied`: after the answer
+/// it ends with, found by `find` (`back::claude_copy`) above the record of
+/// the message after it. A message typed in the agent's Terminal, or a turn
+/// begun there, is named by that record (`u-`, `t-`); where the next is
+/// named by nothing, it is not known which answer comes before it.
+fn claude_fork(copied: &Copied, find: impl Fn(&J, &[String], Option<&str>) -> Result<Fork, String>) -> Result<Fork, String> {
+    let next = match (&copied.next, &copied.after) {
+        (Some(key), _) => Some(super::drive::claude::uuid_of(key)),
+        (None, Some(id)) => {
+            let record = id.strip_prefix("u-").or_else(|| id.strip_prefix("t-")).filter(|uuid| crate::resume::uuid(uuid));
+            Some(record.ok_or(super::drive::back::NO_ANSWER)?.to_ascii_lowercase())
+        }
+        (None, None) => None,
+    };
+    find(&copied.head, &copied.sessions, next.as_deref())
+}
+
 /// A workspace of its own for a fork of chat `from`: a work tree on a new
 /// branch at the commit of the end of its turn, with its files as the
 /// checkpoint kept them then. Its folder and branch.
@@ -153,4 +180,108 @@ fn own_workspace(from: &str, copied: &Copied, place: &str, chat: &str) -> Result
     let inside = repo.branch_at(from, &target, &branch, head, tree)?;
     std::env::set_current_dir(&inside).map_err(|e| format!("The new workspace could not be opened ({e})."))?;
     Ok((inside.display().to_string(), branch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::drive::back;
+    use super::super::drive::claude::uuid_of;
+    use super::*;
+
+    const BEFORE: &str = "ff23b1e0-d7dd-4d69-8522-9e47431abb38";
+    const COPY: &str = "306505f1-ed48-4685-bd9d-5cff75e4f1e3";
+    const TYPED: &str = "cb5146a0-4882-4553-91cf-7b5b38d4dbd0";
+
+    /// A transcript as Claude Code writes one: a message of the person, an
+    /// answer with a tool, its result, the answer's last words; lines that
+    /// are no record between them.
+    fn transcript(session: &str, turns: &[(&str, &str)]) -> Vec<u8> {
+        let mut lines = vec![format!(r#"{{"type":"permission-mode","sessionId":"{session}"}}"#)];
+        let mut parent: Option<String> = None;
+        for (message, end) in turns {
+            let record = |kind: &str, uuid: &str, parent: &Option<String>| {
+                let parent = parent.as_ref().map_or("null".to_owned(), |p| format!("\"{p}\""));
+                format!(r#"{{"type":"{kind}","uuid":"{uuid}","parentUuid":{parent},"sessionId":"{session}","message":{{"content":[]}}}}"#)
+            };
+            lines.push(r#"{"type":"file-history-snapshot","snapshot":{}}"#.to_owned());
+            lines.push(record("user", message, &parent));
+            let (tool, result) = (format!("{end}-tool"), format!("{end}-result"));
+            lines.push(record("assistant", &tool, &Some((*message).to_owned())));
+            lines.push(record("user", &result, &Some(tool)));
+            lines.push(record("assistant", end, &Some(result)));
+            lines.push(format!(r#"{{"type":"system","uuid":"{end}-system","parentUuid":"{end}","sessionId":"{session}"}}"#));
+            parent = Some(format!("{end}-system"));
+        }
+        lines.join("\n").into_bytes()
+    }
+
+    fn find<'a>(transcripts: &'a [(&'a str, Vec<u8>)]) -> impl Fn(&J, &[String], Option<&str>) -> Result<Fork, String> + 'a {
+        move |head: &J, sessions: &[String], next: Option<&str>| back::copy_in(head, sessions, next, &|session| transcripts.iter().find(|(s, _)| *s == session).map(|(_, bytes)| back::parse(bytes)))
+    }
+
+    /// Three turns, the last two gone back from with the files: the
+    /// journal names a copy of the conversation that is not made until
+    /// the next message, as Moonship writes it.
+    fn went_back() -> Vec<u8> {
+        let lines = [
+            format!(r#"{{"chat":"9589f30a032635c2f587d6c0f2866404","agent":"claude","name":"Claude Code","folder":"/tmp/orbit","session":"{BEFORE}","version":"0.29.0","created":1}}"#),
+            r#"{"id":"i1","kind":"user","at":1,"text":"write notes/a.txt: one","files":[],"key":"w1-27","state":"sent"}"#.to_owned(),
+            r#"{"id":"i2","kind":"turn","at":2,"began":1,"end":"done","ms":5,"checkpoint":{"before":"aa","head":"hh","after":"bb","then":"hh"}}"#.to_owned(),
+            r#"{"id":"msg_1.0","kind":"text","at":3,"turn":"i2","text":"Done."}"#.to_owned(),
+            r#"{"begun":"yes"}"#.to_owned(),
+            r#"{"id":"i3","kind":"user","at":4,"text":"edit notes/a.txt","files":[],"key":"w1-28","state":"sent"}"#.to_owned(),
+            r#"{"id":"i4","kind":"turn","at":5,"began":2,"end":"done","ms":5,"checkpoint":{"before":"bb","head":"hh","after":"cc","then":"hh"}}"#.to_owned(),
+            r#"{"id":"msg_2.0","kind":"text","at":6,"turn":"i4","text":"Done."}"#.to_owned(),
+            r#"{"id":"i5","kind":"user","at":7,"text":"write notes/b.txt: bee","files":[],"key":"w1-29","state":"sent"}"#.to_owned(),
+            r#"{"id":"i6","kind":"turn","at":8,"began":3,"end":"done","ms":5,"checkpoint":{"before":"cc","head":"hh","after":"dd","then":"hh"}}"#.to_owned(),
+            r#"{"id":"msg_3.0","kind":"text","at":9,"turn":"i6","text":"Done."}"#.to_owned(),
+            r#"{"id":"i5","kind":"gone"}"#.to_owned(),
+            r#"{"id":"i6","kind":"gone"}"#.to_owned(),
+            r#"{"id":"msg_3.0","kind":"gone"}"#.to_owned(),
+            r#"{"id":"back-i7","kind":"note","at":10,"tone":"plain","text":"Went back to before “write notes/b.txt: bee”. The files were taken back too.","action":{"id":"undo","name":"Undo"}}"#.to_owned(),
+            format!(r#"{{"rewound":{{"message":"i5","note":"back-i7","items":[],"was":{{"session":"{BEFORE}","begun":"yes","fork":null}},"files":"dd","to":"cc"}}}}"#),
+            format!(r#"{{"session":"{COPY}"}}"#),
+            r#"{"begun":"no"}"#.to_owned(),
+            format!(r#"{{"fork":{{"from":"{BEFORE}","at":"a4"}}}}"#),
+        ];
+        lines.join("\n").into_bytes()
+    }
+
+    #[test]
+    fn a_fork_after_a_going_back_goes_on_from_the_answer_in_the_conversation_before_where_the_copy_is_not_made_yet() {
+        let before = transcript(BEFORE, &[(&uuid_of("w1-27"), "a2"), (&uuid_of("w1-28"), "a4"), (&uuid_of("w1-29"), "a6")]);
+        let transcripts = [(BEFORE, before)];
+        let journal = went_back();
+        // An earlier answer: the one above the message after it.
+        let copied = talk::copied(&journal, "msg_1.0").unwrap();
+        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a2".into()) }));
+        // The last one left: where the copy not made yet is cut, not the
+        // last answer of the transcript, which was gone back from.
+        let copied = talk::copied(&journal, "msg_2.0").unwrap();
+        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a4".into()) }));
+        // Where no transcript has the message after it, none is guessed.
+        let copied = talk::copied(&journal, "msg_1.0").unwrap();
+        assert_eq!(claude_fork(&copied, find(&[])), Err(back::NO_ANSWER.to_owned()));
+    }
+
+    #[test]
+    fn a_fork_from_before_a_message_typed_in_the_terminal_goes_on_from_the_answer_above_its_record() {
+        let typed = TYPED.to_owned();
+        let lines = [
+            format!(r#"{{"chat":"9589f30a032635c2f587d6c0f2866404","agent":"claude","name":"Claude Code","folder":"/tmp/orbit","session":"{BEFORE}","version":"0.29.0","created":1}}"#),
+            r#"{"id":"i1","kind":"user","at":1,"text":"one","files":[],"key":"w1-27","state":"sent"}"#.to_owned(),
+            r#"{"id":"i2","kind":"turn","at":2,"began":1,"end":"done","ms":5}"#.to_owned(),
+            r#"{"id":"msg_1.0","kind":"text","at":3,"turn":"i2","text":"Done."}"#.to_owned(),
+            format!(r#"{{"id":"u-{typed}","kind":"user","at":4,"text":"write notes/d.txt: dee","files":[],"state":"sent","by":"Terminal"}}"#),
+            format!(r#"{{"id":"t-{typed}","kind":"turn","at":5,"began":2,"end":"done","ms":5}}"#),
+            format!(r#"{{"id":"r-x.0","kind":"text","at":6,"turn":"t-{typed}","text":"Done."}}"#),
+            // A new conversation begun in the Terminal since.
+            r#"{"id":"note-e7d16489","kind":"note","at":7,"tone":"plain","text":"A new conversation began in the Terminal."}"#.to_owned(),
+            r#"{"session":"e7d16489-cea3-4a44-bf75-4c905c767d90"}"#.to_owned(),
+        ];
+        let journal = lines.join("\n").into_bytes();
+        let transcripts = [(BEFORE, transcript(BEFORE, &[(&uuid_of("w1-27"), "a2"), (TYPED, "a3")]))];
+        let copied = talk::copied(&journal, "msg_1.0").unwrap();
+        assert_eq!(claude_fork(&copied, find(&transcripts)), Ok(Fork { from: BEFORE.into(), at: Some("a2".into()) }));
+    }
 }

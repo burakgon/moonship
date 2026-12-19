@@ -8,7 +8,6 @@
 //! of the project's folder.
 use crate::chat::js::J;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 
 pub(super) const NO_REPO: &str = "This project has no GitHub repository among its remotes.";
@@ -271,13 +270,10 @@ fn host(folder: &str) -> Result<Box<dyn Issues>, String> {
     if !Path::new(folder).is_absolute() || !Path::new(folder).is_dir() {
         return Err(format!("{folder} is not a folder on this computer."));
     }
-    let mut git = Command::new("/usr/bin/git");
-    git.current_dir(folder).args(["--no-pager", "config", "--get-regexp", r"^remote\..*\.url$"]).env("GIT_TERMINAL_PROMPT", "0");
-    for (key, _) in std::env::vars_os() {
-        if key.as_encoded_bytes().starts_with(b"GIT_") && key != "GIT_TERMINAL_PROMPT" {
-            git.env_remove(key);
-        }
-    }
+    // Git as every part of Moonship starts it: where the repository's
+    // settings cannot be read, it says why.
+    let mut git = crate::review::ship::programs::git(Path::new(folder)).map_err(str::to_owned)?;
+    git.args(["--no-pager", "config", "--get-regexp", r"^remote\..*\.url$"]);
     let told = crate::review::capture(&mut git, None, Duration::from_secs(5), 64 << 10, false, NO_REPO).map_err(|_| NO_REPO)?;
     let told = String::from_utf8_lossy(&told);
     let remotes: Vec<(&str, String)> = told

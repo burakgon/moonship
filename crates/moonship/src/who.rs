@@ -1,0 +1,576 @@
+//! Who asked: a person, or a program. One answer for every part, the
+//! Core's, from the process at the other end of a request; and one table
+//! of what only a person asks, which the Core reads for what comes to it
+//! and the Bridge for what goes from this computer to another.
+//!
+//! Where Moonship cannot find out who asked, it was a program. A person
+//! loses nothing by it: the App, a phone and another computer's Bridge are
+//! persons. It keeps an agent's ordinary commands from doing what only a
+//! person should; a program that leaves its session on purpose (`setsid`,
+//! a launchd or systemd job, a second login over ssh) passes, and a
+//! program of the person's own account can write the files these guard.
+use crate::sys::Pid;
+use crate::wire::Request;
+
+/// Who asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    /// A person: the App, a phone or another computer through its Bridge,
+    /// or a shell outside Moonship's Terminals.
+    Person,
+    /// A program in a Terminal, by its number where it is known.
+    Program(Option<u32>),
+    /// A program inside tmux, screen or another server of terminals, whose
+    /// panes have sessions and terminals of their own.
+    Multiplexed,
+    /// One Moonship could not see, taken for a program.
+    Unseen,
+    /// This computer's Core did not answer: taken for a program, and asked
+    /// again the next time.
+    Silent,
+    /// This computer's Core is of before 0.29, as between an update and
+    /// its restart: taken for a program, and asked again the next time.
+    Older,
+}
+
+/// What is said where this computer's Core is older than the program that
+/// asks it who asked.
+pub const OLDER: &str = "This computer's Moonship has not restarted since it was updated. Quit and reopen Moonship, then try again.";
+
+/// What the person is told where a request came from inside tmux or screen.
+pub const INSIDE: &str = "A shell inside tmux or screen counts as a program here. Use the App, or a shell outside it.";
+
+impl Who {
+    pub fn person(self) -> bool {
+        self == Who::Person
+    }
+
+    /// The Terminal a program works for, where it is known: never a person.
+    pub fn terminal(self) -> Option<u32> {
+        match self {
+            Who::Program(terminal) => terminal,
+            _ => None,
+        }
+    }
+
+    /// The refusal of what `cannot` names, to anyone but a person.
+    pub fn refuse(self, cannot: &str) -> Result<(), String> {
+        if self.person() { Ok(()) } else { Err(self.refusal(cannot)) }
+    }
+
+    /// Whether the answer stands for the process from now on: one where
+    /// this computer's Core said nothing, or is older, is asked again.
+    pub fn lasting(self) -> bool {
+        !matches!(self, Who::Silent | Who::Older)
+    }
+
+    /// The words that refuse what `cannot` names: one family, which says
+    /// what to do. Inside a Terminal they are true to a person who typed
+    /// the command too, as Moonship cannot tell the two apart there.
+    pub fn refusal(self, cannot: &str) -> String {
+        match self {
+            Who::Multiplexed => format!("A program cannot {cannot}. {INSIDE}"),
+            Who::Unseen | Who::Silent => format!("Moonship could not see who asked to {cannot}, so it took this for a program. Use the App."),
+            Who::Older => OLDER.to_owned(),
+            Who::Person | Who::Program(_) => format!("Moonship cannot tell a person from a program inside a Terminal, so nothing there can {cannot}. Use the App, or a shell outside Moonship."),
+        }
+    }
+
+    /// As the Core tells it to a Bridge of its own computer.
+    pub fn word(self) -> String {
+        match self {
+            Who::Person => "person".into(),
+            Who::Program(Some(terminal)) => format!("terminal {terminal}"),
+            Who::Program(None) => "program".into(),
+            Who::Multiplexed => "multiplexed".into(),
+            Who::Unseen => "unseen".into(),
+            Who::Silent => "silent".into(),
+            Who::Older => "older".into(),
+        }
+    }
+
+    /// What `word` told; one that does not read was not seen.
+    pub fn parse(word: &str) -> Who {
+        match word.split_once(' ') {
+            Some(("terminal", number)) => number.parse().map_or(Who::Unseen, |terminal| Who::Program(Some(terminal))),
+            _ => match word {
+                "person" => Who::Person,
+                "program" => Who::Program(None),
+                "multiplexed" => Who::Multiplexed,
+                "silent" => Who::Silent,
+                "older" => Who::Older,
+                _ => Who::Unseen,
+            },
+        }
+    }
+}
+
+/// Who process `pid` is, as this computer's Core tells it to a process of
+/// this computer that is not the Core: a Bridge for the peer of its own
+/// socket, a chat's program for one of its clients. Where no Keeper runs
+/// here, no Terminal is open, so none asks from one: a person. Where the
+/// Core does not answer, is older or answers what does not read, a
+/// program. It may wait seconds for the Core: the Bridge asks on a thread
+/// of its own; a chat's program as a client comes, and again only while
+/// the Core could not tell.
+pub fn told(pid: Option<u32>) -> Who {
+    use std::time::Duration;
+    let runtime = crate::runtime::Runtime::locate();
+    let keeper = std::fs::read_to_string(runtime.keeper_pid_file()).ok().and_then(|text| text.trim().parse::<Pid>().ok());
+    if keeper.is_none_or(|keeper| keeper <= 1 || crate::sys::process(keeper).is_none()) {
+        return Who::Person;
+    }
+    let Some(pid) = pid else { return Who::Unseen };
+    let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return Who::Silent };
+    let _ = core.set_read_timeout(Some(Duration::from_secs(3)));
+    let _ = core.set_write_timeout(Some(Duration::from_secs(3)));
+    answered(crate::cli::exchange(&mut core, &Request::Who { pid }).ok())
+}
+
+/// What the Core's answer to `Request::Who` tells; none where it did not
+/// answer.
+fn answered(reply: Option<crate::wire::Reply>) -> Who {
+    match reply {
+        Some(crate::wire::Reply::Text { text }) => Who::parse(&text),
+        // A Core of before 0.29 knows no such request.
+        Some(crate::wire::Reply::Failed { reason }) if reason == "malformed request" => Who::Older,
+        Some(_) => Who::Unseen,
+        None => Who::Silent,
+    }
+}
+
+/// What a request needs of who asks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    /// Anyone, a program as well as a person.
+    Anyone,
+    /// A person alone; `cannot` names it in a refusal.
+    Person(&'static str),
+    /// A person, or a program for its own Terminal's row, which the part
+    /// that answers decides. Nothing on another computer is a program's
+    /// own: on the way there it is a person's alone.
+    Own(&'static str),
+    /// Anyone, a program's with `word` among its words at `at` (after the
+    /// last where none), so that the computer that answers takes it for a
+    /// program's: added by the Bridge on the way to another computer.
+    Marked { word: &'static str, at: Option<usize> },
+}
+
+/// One line of the table: a request by its tag and its first words, what
+/// it needs where it has at least `least` words and `only` says so of them.
+pub struct Line {
+    /// Its tag on the wire.
+    pub tag: u8,
+    /// Its first words; `*` stands for any one.
+    pub words: &'static [&'static str],
+    /// How many words it has at least: a change, where fewer only read.
+    pub least: usize,
+    /// What its words must also be, where words alone do not tell.
+    pub only: Option<fn(&[&str]) -> bool>,
+    pub need: Need,
+}
+
+/// Every request that a program may not make as a person does, by part. A
+/// part adds its lines here, under its name; the Core answers by them, and
+/// the Bridge refuses by them before a request goes to another computer.
+/// What is not here anyone asks.
+pub const TABLE: &[Line] = &[
+    // sidebar. The list: a program puts away, snoozes and brings back its own row,
+    // and posts as its own Terminal; the rest is a person's.
+    line(Request::LIST_TAG, &["archive"], 2, Need::Person("archive a workspace")),
+    line(Request::LIST_TAG, &["mute"], 3, Need::Person("mute a row")),
+    line(Request::LIST_TAG, &["read"], 2, Need::Person("mark notifications read")),
+    line(Request::LIST_TAG, &["unread"], 2, Need::Person("mark a notification unread")),
+    line(Request::LIST_TAG, &["done"], 2, Need::Own("put away another Terminal's row")),
+    line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze another Terminal's row")),
+    line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back another Terminal's row")),
+    line(Request::LIST_TAG, &["notify"], 2, Need::Own("post a notification in another Terminal's name")),
+    // projects. A project's settings, variables, place, setup and files, asked of
+    // this computer's Core by the command that does them, or of another
+    // computer itself.
+    line(Request::PROJECTS_TAG, &["settings-access"], 1, Need::Person("change a project's settings or read its variables")),
+    line(Request::PROJECTS_TAG, &["setup-access"], 1, Need::Person("change a project's setup")),
+    line(Request::PROJECTS_TAG, &["upload-access"], 1, Need::Person("send files to another computer")),
+    line(Request::PROJECTS_TAG, &["settings"], 3, Need::Person("change a project's settings or read its variables")),
+    line(Request::PROJECTS_TAG, &["value"], 3, Need::Person("read a project's variables")),
+    line(Request::PROJECTS_TAG, &["relocate"], 3, Need::Person("move a project")),
+    line(Request::PROJECTS_TAG, &["remove"], 2, Need::Person("remove a project")),
+    line(Request::PROJECTS_TAG, &["setup"], 3, Need::Person("change a project's setup")),
+    line(Request::PROJECTS_TAG, &["upload"], 1, Need::Person("send files to another computer")),
+    line(Request::PROJECTS_TAG, &["upload-part"], 1, Need::Person("send files to another computer")),
+    // actions. What runs by itself, and a key a repository brings: a person's.
+    // The rest of a change of actions a program makes as a program.
+    Line { tag: Request::PROJECTS_TAG, words: &["actions-access"], least: 1, only: None, need: Need::Person(crate::projects::actions::CANNOT) },
+    Line { tag: Request::PROJECTS_TAG, words: &["actions", "*"], least: 3, only: Some(actions_by_a_person), need: Need::Person(crate::projects::actions::CANNOT) },
+    Line { tag: Request::PROJECTS_TAG, words: &["actions", "*"], least: 3, only: Some(actions_changed), need: Need::Marked { word: crate::projects::actions::BY_PROGRAM, at: Some(2) } },
+    // profiles. What every later start of the person's agents runs with.
+    // Reading them stays open, without the values of their variables.
+    line(Request::PROFILES_TAG, &["add"], 1, Need::Person("change a profile")),
+    line(Request::PROFILES_TAG, &["set"], 1, Need::Person("change a profile")),
+    line(Request::PROFILES_TAG, &["remove"], 1, Need::Person("change a profile")),
+    line(Request::PROFILES_TAG, &["rename"], 1, Need::Person("change a profile")),
+    line(Request::PROFILES_TAG, &["values"], 1, Need::Person("read a profile's variables")),
+    line(Request::PROFILES_TAG, &["value"], 1, Need::Person("read a profile's variables")),
+    line(Request::PROFILES_TAG, &["always"], 3, Need::Person("change what a project starts with")),
+    // helpers. The person's own answer, and a Helper or a tab they start.
+    line(CONSULT, &["human-reply"], 1, Need::Person("answer for the person")),
+    line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
+    line(CONSULT, &["start"], 1, Need::Person("start a Helper")),
+    line(AGENT_TAB, &[], 0, Need::Person("open an agent tab")),
+];
+
+const fn line(tag: u8, words: &'static [&'static str], least: usize, need: Need) -> Line {
+    Line { tag, words, least, only: None, need }
+}
+
+/// The tags of a Helper's requests and of an agent tab, by which the table
+/// knows them.
+const CONSULT: u8 = 40;
+/// A Helper's request as a Moonship of before 0.18 sends it: read as 40.
+const LEGACY_CONSULT: u8 = 38;
+const AGENT_TAB: u8 = 54;
+
+/// Whether a request with `tag` may be one the table names: a Bridge holds
+/// such a request whole on the way to another computer, to read it first.
+/// Made of the table itself, so that a part's new line is never missed.
+pub fn gated(tag: u8) -> bool {
+    tag == LEGACY_CONSULT || TABLE.iter().any(|line| line.tag == tag)
+}
+
+fn actions_by_a_person(words: &[&str]) -> bool {
+    crate::projects::actions::needs_person(&words[2..])
+}
+
+fn actions_changed(words: &[&str]) -> bool {
+    !matches!(words[2..], [] | ["run", ..]) && words[2] != crate::projects::actions::BY_PROGRAM
+}
+
+/// A request as the table reads it: its tag, and its words.
+fn read(request: &Request) -> Option<(u8, Vec<&str>)> {
+    use crate::consult::Call;
+    fn strs(words: &[String]) -> Vec<&str> {
+        words.iter().map(String::as_str).collect()
+    }
+    Some(match request {
+        Request::List(words) => (Request::LIST_TAG, strs(words)),
+        Request::Profiles { words } => (Request::PROFILES_TAG, strs(words)),
+        Request::Projects(call) => {
+            let mut words = strs(&call.0);
+            // A window's list, as it asks it, is the list.
+            if matches!(words.first(), Some(&("with-titles" | "with-tasks"))) {
+                words.remove(0);
+            }
+            (Request::PROJECTS_TAG, words)
+        }
+        Request::Consult(call) | Request::LegacyConsult(call) => (
+            CONSULT,
+            vec![match call {
+                Call::HumanReply { .. } => "human-reply",
+                Call::Continue { .. } => "continue",
+                Call::Start { .. } | Call::StartTab { .. } | Call::StartIn { .. } => "start",
+                _ => return None,
+            }],
+        ),
+        Request::AgentTab(_) => (AGENT_TAB, Vec::new()),
+        _ => return None,
+    })
+}
+
+/// What `request` needs of who asks it, by the table.
+pub fn need(request: &Request) -> Need {
+    let Some((tag, words)) = read(request) else { return Need::Anyone };
+    TABLE
+        .iter()
+        .find(|line| {
+            line.tag == tag
+                && words.len() >= line.least.max(line.words.len())
+                && line.words.iter().zip(&words).all(|(want, word)| *want == "*" || want == word)
+                && line.only.is_none_or(|only| only(&words))
+        })
+        .map_or(Need::Anyone, |line| line.need)
+}
+
+/// `request` as it goes on from a program: refused with the words for
+/// `who`, or with the mark its line asks for.
+pub fn for_program(request: &Request, who: Who) -> Result<Option<Request>, String> {
+    match need(request) {
+        Need::Anyone => Ok(None),
+        Need::Person(cannot) | Need::Own(cannot) => Err(who.refusal(cannot)),
+        Need::Marked { word, at } => {
+            let Request::Projects(call) = request else { return Ok(None) };
+            let mut words = call.0.clone();
+            words.insert(at.unwrap_or(words.len()).min(words.len()), word.to_owned());
+            Ok(Some(Request::Projects(crate::projects::Call(words))))
+        }
+    }
+}
+
+/// What a computer tells of its processes, as `judge` asks it.
+pub(crate) trait Seen {
+    /// The live Terminal whose program `pid` is, or whose conversation it
+    /// shows from the background.
+    fn terminal(&self, pid: Pid) -> Option<u32>;
+    /// Whether `pid` is the Keeper, whose children are the Terminals'
+    /// programs and the Core.
+    fn keeper(&self, pid: Pid) -> bool;
+    /// Whether `pid` is the Core that asks.
+    fn core(&self, pid: Pid) -> bool;
+    /// Its parent, where it can be read.
+    fn parent(&self, pid: Pid) -> Option<Pid>;
+    /// The names it goes by: its process's and its program file's.
+    fn names(&self, pid: Pid) -> Vec<String>;
+    /// Its session, where it can be read.
+    fn session(&self, pid: Pid) -> Option<Pid>;
+    /// The live Terminal whose session it is in, or whose terminal is its
+    /// controlling one, as `( … & )`, `nohup` and `disown` keep both.
+    fn of_session(&self, pid: Pid) -> Option<u32>;
+    /// Whether `session` is one a Terminal began whose program ended: still
+    /// that Terminal's, where no process took its number.
+    fn ended(&self, session: Pid) -> bool;
+    /// The Terminal it works for otherwise: the one opening now, for a
+    /// program the Keeper started that no Terminal is known by yet
+    /// (`opening`); or the one showing the conversation a server of
+    /// Codex's runs it for.
+    fn borrowed(&self, pid: Pid, opening: bool) -> Option<u32>;
+}
+
+/// Who process `pid` is, as `seen` tells: a program in a Terminal, by its
+/// parents, its session or its controlling terminal, or run for a
+/// conversation of one; a program inside tmux or screen, wherever that
+/// server began; a person where none of these is so; and a program where
+/// Moonship cannot see.
+pub(crate) fn judge(pid: Option<u32>, seen: &impl Seen) -> Who {
+    let Some(pid) = pid.and_then(|pid| Pid::try_from(pid).ok()).filter(|pid| *pid > 1) else { return Who::Unseen };
+    let mut at = pid;
+    let mut opening = false;
+    let mut steps = 0;
+    // Up to launchd or init, through root's processes too, as `login` and
+    // `sshd` are: a Terminal of this Core on the way is its.
+    while at > 1 {
+        steps += 1;
+        // More than any real way up: a loop, or a way made to hide.
+        if steps > 64 {
+            return Who::Unseen;
+        }
+        if let Some(terminal) = seen.terminal(at) {
+            return Who::Program(Some(terminal));
+        }
+        if seen.names(at).iter().any(|name| multiplexer(name)) {
+            return Who::Multiplexed;
+        }
+        match seen.parent(at) {
+            // A Terminal's program the Keeper started a moment ago.
+            Some(parent) if seen.keeper(parent) && !seen.core(at) => {
+                opening = true;
+                break;
+            }
+            Some(parent) => at = parent,
+            // Not even its own process reads: not one of a person's.
+            None if at == pid => return Who::Unseen,
+            // A parent that cannot be read, as root's `sshd` is to a Bridge
+            // where `/proc` hides others' processes: told by its session
+            // and its terminal below.
+            None => break,
+        }
+    }
+    if opening {
+        return Who::Program(seen.borrowed(pid, true));
+    }
+    let Some(session) = seen.session(pid) else { return Who::Unseen };
+    if let Some(terminal) = seen.of_session(pid) {
+        return Who::Program(Some(terminal));
+    }
+    if seen.ended(session) {
+        return Who::Program(None);
+    }
+    match seen.borrowed(pid, false) {
+        Some(terminal) => Who::Program(Some(terminal)),
+        None => Who::Person,
+    }
+}
+
+/// Whether a process or program of this name serves terminals of its own:
+/// tmux, tmate, screen, zellij, dtach, abduco or WezTerm's mux server, by
+/// any version or title, as `tmux: server`, `SCREEN` or `screen-5.0.1` are.
+fn multiplexer(name: &str) -> bool {
+    let name = name.rsplit('/').next().unwrap_or(name);
+    let name = name.split([' ', ':']).next().unwrap_or(name).to_ascii_lowercase();
+    // A version after a dash, as Homebrew names screen's program.
+    let name = match name.split_once('-') {
+        Some((base, version)) if version.starts_with(|c: char| c.is_ascii_digit()) => base,
+        _ => &name,
+    };
+    matches!(name, "tmux" | "tmate" | "screen" | "zellij" | "dtach" | "abduco" | "wezterm-mux-server")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A made-up computer: each process's parent (none where it cannot be
+    /// read), name, session and terminal; the Terminals' programs and their
+    /// terminals; the Keeper and the Core.
+    struct Made {
+        processes: Vec<(Pid, Option<Pid>, &'static str, Pid, u64)>,
+        terminals: Vec<(u32, Pid, u64)>,
+        keeper: Pid,
+        core: Pid,
+    }
+
+    impl Made {
+        fn of(&self, pid: Pid) -> Option<&(Pid, Option<Pid>, &'static str, Pid, u64)> {
+            self.processes.iter().find(|p| p.0 == pid)
+        }
+    }
+
+    impl Seen for Made {
+        fn terminal(&self, pid: Pid) -> Option<u32> {
+            self.terminals.iter().find(|t| t.1 == pid).map(|t| t.0)
+        }
+        fn keeper(&self, pid: Pid) -> bool {
+            pid == self.keeper
+        }
+        fn core(&self, pid: Pid) -> bool {
+            pid == self.core
+        }
+        fn parent(&self, pid: Pid) -> Option<Pid> {
+            self.of(pid)?.1
+        }
+        fn names(&self, pid: Pid) -> Vec<String> {
+            self.of(pid).map(|p| vec![p.2.to_owned()]).unwrap_or_default()
+        }
+        fn session(&self, pid: Pid) -> Option<Pid> {
+            self.of(pid).map(|p| p.3)
+        }
+        fn of_session(&self, pid: Pid) -> Option<u32> {
+            let (_, _, _, session, tty) = *self.of(pid)?;
+            self.terminals.iter().find(|t| t.1 == session || tty != 0 && t.2 == tty).map(|t| t.0)
+        }
+        fn ended(&self, _: Pid) -> bool {
+            false
+        }
+        fn borrowed(&self, _: Pid, _: bool) -> Option<u32> {
+            None
+        }
+    }
+
+    #[test]
+    fn who_asked_is_told_by_the_way_up_the_session_and_the_terminal_and_unseen_is_a_program() {
+        // Terminal 3's shell is 500, on terminal 77; the Keeper is 50,
+        // the Core 60.
+        let made = |processes: Vec<(Pid, Option<Pid>, &'static str, Pid, u64)>| Made { processes, terminals: vec![(3, 500, 77)], keeper: 50, core: 60 };
+        let base = [(500, Some(50), "zsh", 500, 77), (50, Some(1), "moonship", 50, 0), (60, Some(50), "moonship", 60, 0)];
+        let with = |more: &[(Pid, Option<Pid>, &'static str, Pid, u64)]| made([&base[..], more].concat());
+        // A Terminal's direct child.
+        assert_eq!(judge(Some(900), &with(&[(900, Some(500), "moonship", 500, 77)])), Who::Program(Some(3)));
+        // An orphan that kept the Terminal's pty, as `( … & )`, `nohup`
+        // and `disown` leave one: its parent is launchd.
+        assert_eq!(judge(Some(900), &with(&[(900, Some(1), "moonship", 500, 77)])), Who::Program(Some(3)));
+        // Even with a session of its own, its controlling terminal tells.
+        assert_eq!(judge(Some(900), &with(&[(900, Some(1), "moonship", 900, 77)])), Who::Program(Some(3)));
+        // A shell inside tmux, whose server left the Terminal's session.
+        let tmux = [(900, Some(800), "moonship", 800, 88), (800, Some(700), "zsh", 800, 88), (700, Some(1), "tmux: server", 700, 0)];
+        assert_eq!(judge(Some(900), &with(&tmux)), Who::Multiplexed);
+        // A parent that cannot be read, on the Terminal's terminal: its.
+        let hidden = [(900, Some(800), "moonship", 800, 77), (800, None, "sudo", 800, 77)];
+        assert_eq!(judge(Some(900), &with(&hidden)), Who::Program(Some(3)));
+        // Its own process does not read: not seen.
+        assert_eq!(judge(Some(900), &with(&[(900, None, "moonship", 900, 0)])), Who::Unseen);
+        // No process at the other end: not seen.
+        assert_eq!(judge(None, &with(&[])), Who::Unseen);
+        // A way up longer than any real one.
+        let long: Vec<_> = (1000..1070).map(|pid| (pid, Some(pid + 1), "sh", 1000, 0)).collect();
+        assert_eq!(judge(Some(1000), &with(&long)), Who::Unseen);
+        // A program the Keeper started that no Terminal knows yet.
+        assert_eq!(judge(Some(900), &with(&[(900, Some(50), "claude", 900, 0)])), Who::Program(None));
+        // The Core's own helpers are not Terminals'.
+        assert_eq!(judge(Some(900), &with(&[(900, Some(60), "moonship", 60, 0)])), Who::Person);
+        // The App: launchd's child, no terminal.
+        assert_eq!(judge(Some(900), &with(&[(900, Some(1), "Moonship", 900, 0)])), Who::Person);
+        // A Bridge under sshd, as a phone and another computer reach this
+        // one: root's sshd may not read, its session and terminal are its own.
+        let bridge = [(900, Some(800), "moonship", 800, 0), (800, Some(700), "sshd-session", 800, 0), (700, None, "sshd", 700, 0)];
+        assert_eq!(judge(Some(900), &with(&bridge)), Who::Person);
+        let readable = [(900, Some(800), "moonship", 800, 0), (800, Some(700), "sshd-session", 800, 0), (700, Some(1), "sshd", 700, 0)];
+        assert_eq!(judge(Some(900), &with(&readable)), Who::Person);
+        // A shell in another terminal program, through root's login.
+        let elsewhere = [(900, Some(800), "moonship", 800, 99), (800, Some(300), "-zsh", 800, 99), (300, Some(200), "login", 300, 99), (200, Some(1), "Terminal", 200, 0)];
+        assert_eq!(judge(Some(900), &with(&elsewhere)), Who::Person);
+    }
+
+    #[test]
+    fn a_process_below_tmux_or_screen_is_a_program_wherever_that_server_began() {
+        let made = |chain: &[(Pid, Option<Pid>, &'static str, Pid, u64)]| Made { processes: chain.to_vec(), terminals: vec![(3, 500, 77)], keeper: 50, core: 60 };
+        // Run in the foreground of a Terminal: the server is met first.
+        let below = [(900, Some(800), "moonship", 800, 88), (800, Some(700), "zsh", 800, 88), (700, Some(500), "/usr/bin/tmux", 500, 77), (500, Some(50), "zsh", 500, 77)];
+        assert_eq!(judge(Some(900), &made(&below)), Who::Multiplexed);
+        for server in ["SCREEN", "screen", "/opt/homebrew/Cellar/screen/5.0.1/bin/screen-5.0.1", "zellij", "dtach", "abduco", "tmux", "tmate", "/Applications/WezTerm.app/Contents/MacOS/wezterm-mux-server"] {
+            let chain = [(900, Some(800), "moonship", 800, 0), (800, Some(700), "bash", 800, 0), (700, Some(1), server, 700, 0)];
+            assert_eq!(judge(Some(900), &made(&chain)), Who::Multiplexed, "{server}");
+        }
+        // Names that only begin as one does are not one.
+        for other in ["screencapture", "screen-recorder", "tmuxinator-helper", "zsh", "wezterm-gui", "wezterm"] {
+            let chain = [(900, Some(800), "moonship", 800, 0), (800, Some(700), "bash", 800, 0), (700, Some(1), other, 700, 0)];
+            assert_eq!(judge(Some(900), &made(&chain)), Who::Person, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_table_tells_what_only_a_person_asks_and_marks_a_programs_change_of_actions() {
+        let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+        let projects = |w: &[&str]| Request::Projects(crate::projects::Call(words(w)));
+        assert_eq!(need(&Request::List(words(&["archive", "ws"]))), Need::Person("archive a workspace"));
+        assert_eq!(need(&Request::List(words(&["rows"]))), Need::Anyone);
+        assert_eq!(need(&Request::List(words(&["done", "3"]))), Need::Own("put away another Terminal's row"));
+        assert_eq!(need(&Request::Profiles { words: Vec::new() }), Need::Anyone);
+        assert_eq!(need(&Request::Profiles { words: words(&["set", "claude", "name", "Work"]) }), Need::Person("change a profile"));
+        assert_eq!(need(&Request::Profiles { words: words(&["always", "/p"]) }), Need::Anyone);
+        assert_eq!(need(&projects(&["settings", "/p"])), Need::Anyone);
+        assert_eq!(need(&projects(&["settings", "/p", "set", "a", "b"])), Need::Person("change a project's settings or read its variables"));
+        assert_eq!(need(&projects(&["actions", "/p"])), Need::Anyone);
+        assert_eq!(need(&projects(&["actions", "/p", "run", "Dev"])), Need::Anyone);
+        assert_eq!(need(&projects(&["actions", "/p", "allow", "Dev"])), Need::Person(crate::projects::actions::CANNOT));
+        // A program's own action goes on, marked as a program's.
+        let add = projects(&["actions", "/p", "add", "Dev", "make", "--key", "1"]);
+        assert_eq!(for_program(&add, Who::Program(Some(3))), Ok(Some(projects(&["actions", "/p", "by-program", "add", "Dev", "make", "--key", "1"]))));
+        let marked = projects(&["actions", "/p", "by-program", "add", "Dev", "make"]);
+        assert_eq!(for_program(&marked, Who::Unseen), Ok(None));
+        // A person's word, refused to a program in the family's words.
+        assert_eq!(
+            for_program(&Request::List(words(&["archive", "ws"])), Who::Program(Some(3))),
+            Err("Moonship cannot tell a person from a program inside a Terminal, so nothing there can archive a workspace. Use the App, or a shell outside Moonship.".into())
+        );
+        assert_eq!(Who::Unseen.refusal("archive a workspace"), "Moonship could not see who asked to archive a workspace, so it took this for a program. Use the App.");
+        assert_eq!(Who::Older.refusal("archive a workspace"), OLDER);
+        for who in [Who::Person, Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen, Who::Silent, Who::Older] {
+            assert_eq!(Who::parse(&who.word()), who);
+            // An older Core, or one that said nothing, is asked again.
+            assert_eq!(who.lasting(), !matches!(who, Who::Silent | Who::Older));
+        }
+        assert_eq!(Who::parse("something new"), Who::Unseen);
+        // A Core of 0.28 knows no such request; one that said nothing is
+        // asked again; neither is a person.
+        use crate::wire::Reply;
+        assert_eq!(answered(Some(Reply::Failed { reason: "malformed request".into() })), Who::Older);
+        assert_eq!(answered(Some(Reply::Failed { reason: "anything else".into() })), Who::Unseen);
+        assert_eq!(answered(Some(Reply::Text { text: "terminal 4".into() })), Who::Program(Some(4)));
+        assert_eq!(answered(None), Who::Silent);
+        // Every request the table can name is held by the Bridge to be read:
+        // each kind `read` takes, as it goes on the wire.
+        let kinds = [
+            Request::List(words(&["archive", "ws"])),
+            Request::Profiles { words: words(&["set", "claude"]) },
+            projects(&["settings", "/p", "name", "x"]),
+            Request::Consult(crate::consult::Call::Start { question: Default::default(), env: Vec::new() }),
+            Request::LegacyConsult(crate::consult::Call::Start { question: Default::default(), env: Vec::new() }),
+            Request::AgentTab(crate::launch::Tab { parent: 5, folder: "/p".into(), agent: crate::agents::Agent::Claude, options: crate::launch::Options { browser: false, questions: false, review: false }, key: "ab".repeat(16) }),
+        ];
+        for request in kinds {
+            let tag = request.encode()[4];
+            assert!(gated(tag) && read(&request).is_some(), "{tag}");
+        }
+        for line in TABLE {
+            assert!(gated(line.tag));
+        }
+    }
+}

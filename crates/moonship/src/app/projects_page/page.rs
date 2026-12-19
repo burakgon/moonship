@@ -81,9 +81,13 @@ pub enum Act {
     Dismiss(String),
     TryAgain(String),
     Show(String),
+    /// Show in Finder, or in the file manager: a folder a clone left.
+    Reveal(String),
     Make,
     OpenFolder,
     Paste,
+    /// What the repository's own Git settings run, no longer allowed.
+    StopAllowing,
 }
 
 impl Act {
@@ -106,9 +110,11 @@ impl Act {
             Act::Dismiss(_) => "dismiss".into(),
             Act::TryAgain(_) => "try-again".into(),
             Act::Show(_) => "show-project".into(),
+            Act::Reveal(_) => "reveal".into(),
             Act::Make => "make".into(),
             Act::OpenFolder => "open-folder".into(),
             Act::Paste => "paste".into(),
+            Act::StopAllowing => "stop-allowing".into(),
         }
     }
 }
@@ -128,6 +134,8 @@ pub enum Outcome {
     Start(Rect),
     /// Open Folder… on the computer of the tab in front.
     OpenFolder,
+    /// A folder of this computer in Finder, or in the file manager.
+    Reveal(String),
 }
 
 /// How a button looks.
@@ -708,6 +716,27 @@ impl ProjectsPage {
         // Its variables.
         form.caption("Variables");
         self.env_parts(form);
+        // What its repository's own Git settings run, where a person
+        // allowed it: each setting whole, and the way to stop.
+        if let Some(allowed) = section.programs.get(root).filter(|allowed| !allowed.is_empty()) {
+            form.caption("Git programs");
+            form.words("Allowed for this repository: Moonship runs what its own Git settings and hooks name, as Git does.", Ink::Secondary, Style::Message, 3);
+            for (key, value) in allowed {
+                let shown = format!("{} = {}", crate::review::ship::shown(key), crate::review::ship::shown(value));
+                form.words(&shown, Ink::Label, Style::Code, 64);
+            }
+            let y = form.y;
+            let stop = form.button(Spot::Act(Act::StopAllowing), "Stop Allowing", Look::Plain, form.x, y);
+            if self.on_way.contains("stop-allowing") {
+                form.push(Part::Spinner, Rect { x: stop.x + stop.width + form.px(8.), width: form.px(16.), ..stop });
+            }
+            form.y += form.px(CONTROL + 8.);
+            if let Some((key, why)) = &self.refused
+                && key == "stop-allowing"
+            {
+                form.words(why, Ink::Blocked, Style::Message, 3);
+            }
+        }
         // Cleanup.
         form.caption("Cleanup");
         self.rule_rows(form, &all, Some(&told));
@@ -1043,17 +1072,32 @@ impl ProjectsPage {
                 form.words(&said, Ink::Blocked, Style::Message, 5);
                 let y = form.y;
                 let again = form.button(Spot::Act(Act::TryAgain(clone.id.clone())), "Try Again", Look::Plain, form.x, y);
-                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, again.x + again.width + form.px(8.), y);
+                let x = self.reveal_button(form, clone, again.x + again.width + form.px(8.), y);
+                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, x, y);
                 form.y += form.px(CONTROL + 6.);
             }
             _ => {
-                form.words("Stopped. Nothing of it was kept.", Ink::Tertiary, Style::Message, 1);
+                let said = if clone.left && !clone.said.is_empty() { clone.said.as_str() } else { "Stopped. Nothing of it was kept." };
+                form.words(said, Ink::Tertiary, Style::Message, 3);
                 let y = form.y;
-                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, form.x, y);
+                let x = self.reveal_button(form, clone, form.x, y);
+                form.button(Spot::Act(Act::Dismiss(clone.id.clone())), "Dismiss", Look::Quiet, x, y);
                 form.y += form.px(CONTROL + 6.);
             }
         }
         form.y += form.px(10.);
+    }
+
+    /// Show in Finder, or in the file manager, for the folder a clone left
+    /// on this computer, at `x`: where the next button goes.
+    fn reveal_button(&self, form: &mut Form, clone: &super::Cloning, x: i32, y: i32) -> i32 {
+        let here = self.section().is_some_and(|section| !section.connection.remote());
+        if !clone.left || !here {
+            return x;
+        }
+        let label = if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in File Manager" };
+        let reveal = form.button(Spot::Act(Act::Reveal(clone.folder.clone())), label, Look::Plain, x, y);
+        reveal.x + reveal.width + form.px(8.)
     }
 
     fn cleanup_parts(&self, section: &Section, of: Option<&str>, form: &mut Form) {
@@ -1399,12 +1443,14 @@ impl ProjectsPage {
             }
             Act::Make => self.make_now(waker),
             Act::OpenFolder => return Outcome::OpenFolder,
+            Act::Reveal(folder) => return Outcome::Reveal(folder),
             Act::Paste => {
                 if let Some(paste) = self.adding.paste.take() {
                     self.fields.insert(Control::Address, TextField::new(paste, false));
                     self.focus = Some(Spot::Act(Act::Clone));
                 }
             }
+            Act::StopAllowing => self.stop_allowing(waker),
         }
         Outcome::Stay
     }
@@ -2155,6 +2201,7 @@ mod tests {
         section.told.insert("/code/orbit".into(), told);
         section.all = Some(all);
         section.about.insert("/code/orbit".into(), Ok(About { shown: "~/code/orbit".into(), default: "main".into(), candidates: vec![("node_modules".into(), 412_000_000, false)], cheap: true, user: "tester".into(), ..About::default() }));
+        section.programs.insert("/code/orbit".into(), vec![("core.hookspath".into(), ".husky".into()), ("filter.nbstripout.clean".into(), "\"/usr/local/bin/python3\" -m nbstripout".into())]);
         let mut page = ProjectsPage::new(vec![section], chosen);
         page.fill(true);
         page

@@ -50,7 +50,7 @@ fn a_project_proposes_its_setup_and_only_a_person_saves_it() {
     host.ok(&["open", "--", "/bin/sh", "-c", &line]);
     until(|| fs::read_to_string(&out).is_ok_and(|t| t.contains("exit")));
     let said = fs::read_to_string(&out).unwrap();
-    assert!(said.contains("cannot change a project's setup") && !said.contains("exit 0"), "{said}");
+    assert!(said.contains("nothing there can change a project's setup") && !said.contains("exit 0"), "{said}");
     assert_eq!(setup(&[]), r#"{"command":"bun i","on":false,"from":"conductor.json"}"#);
 }
 

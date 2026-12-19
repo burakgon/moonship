@@ -263,16 +263,17 @@ pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
     });
 }
 
-/// Whether the peer of socket `fd` speaks for a program in one of this
-/// computer's Terminals (`host::inside`), by this computer's Keeper. A peer
-/// that cannot be told counts as inside.
-pub fn inside_peer(fd: std::os::fd::RawFd) -> bool {
-    let keeper = std::fs::read_to_string(crate::runtime::Runtime::locate().keeper_pid_file()).ok().and_then(|t| t.trim().parse().ok());
-    match (keeper, crate::sys::peer_pid(fd)) {
-        (Some(keeper), Some(pid)) => host::inside(pid as crate::sys::Pid, keeper),
-        (Some(_), None) => true,
-        (None, _) => false,
-    }
+/// Whether the process `peer` of a socket speaks for a program, as this
+/// computer's Core told `who` it is (`host::inside_as`). A peer that cannot
+/// be told counts as inside.
+pub fn inside_as(peer: Option<u32>, who: crate::who::Who) -> bool {
+    host::inside_as(peer.map(|pid| pid as crate::sys::Pid), who)
+}
+
+/// Whether the process `peer` runs Moonship's own program, through which
+/// alone a person's windows, phones and commands speak.
+pub fn moonship_peer(peer: Option<u32>) -> bool {
+    peer.is_some_and(|pid| host::moonship(pid as crate::sys::Pid))
 }
 
 /// The Terminal whose program holds chat `chat`, asked of every chat's
@@ -962,7 +963,7 @@ pub(crate) fn as_a_part(command: &mut std::process::Command) -> &mut std::proces
 
 /// Answers, a change of form: a person's, never a program's in a Terminal.
 fn person() -> Result<(), String> {
-    if in_terminal() { Err("Only a person answers this, in a window or on a phone.".into()) } else { Ok(()) }
+    if in_terminal() { Err("Moonship cannot tell a person from a program inside a Terminal, so nothing there can answer this. Answer in a window or on a phone.".into()) } else { Ok(()) }
 }
 
 /// `moonship chat connect ID`: the chat's lines on standard input and output,
@@ -1354,13 +1355,17 @@ fn giving(key: &str, words: &str) -> J {
 /// where there is none.
 fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, String> {
     let terminal: u32 = terminal.parse().map_err(|_| USAGE)?;
-    // Who asked, as the environment tells it (the who-asked seam is to take
-    // it from the asking process instead).
-    let by = match (in_terminal(), by) {
-        (true, Some(_)) => return Err("A program in a Terminal gives words as its Terminal: --by is not its to choose.".into()),
-        (true, None) => crate::cli::terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
-        (false, Some(by)) => by.to_owned(),
-        (false, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
+    // Who asked, as this computer's Core places this very process: the
+    // chat names a program's words by its Terminal again, whatever it says.
+    let who = crate::who::told(Some(std::process::id()));
+    if who == crate::who::Who::Older {
+        return Err(crate::who::OLDER.into());
+    }
+    let by = match (who.person(), by) {
+        (false, Some(_)) => return Err("Moonship cannot tell a person from a program inside a Terminal, so words given there are that Terminal's: --by is not for them.".into()),
+        (false, None) => who.terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
+        (true, Some(by)) => by.to_owned(),
+        (true, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),
     };
     let text = if text == "-" {
         let mut all = String::new();

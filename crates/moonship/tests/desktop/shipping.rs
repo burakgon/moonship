@@ -491,6 +491,9 @@ fn a_commit_goes_through_while_an_agent_stages_and_a_hook_that_refuses_keeps_the
     install_in(&ship.host, "Orbit/.git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
     ship.write("README.md", "three\n");
     ship.stir();
+    // A hook of the Git folder runs once the window allows it.
+    ship.see("\nship allow ");
+    ship.app.click("ship allow");
     ship.see(" Commit 1 file…\n");
     ship.app.click("ship next");
     ship.see(" Runs this repository’s hooks\n");

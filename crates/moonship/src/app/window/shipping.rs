@@ -170,6 +170,7 @@ impl Viewer {
                 self.computer_choice(view, name, Choice::Install);
             }
             Pressed::Ask(asking) => self.ask_step(view, asking),
+            Pressed::Reveal(path) => self.reveal_settings(path),
             Pressed::Hand(text) => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
                     self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
@@ -179,6 +180,24 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// Shows a repository's settings file where this computer shows files.
+    fn reveal_settings(&mut self, path: String) {
+        let path = std::path::PathBuf::from(path);
+        if self.control {
+            self.opened = Some(path);
+            return;
+        }
+        let _ = std::thread::Builder::new().name("reveal".into()).spawn(move || {
+            let mut command = std::process::Command::new(if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" });
+            if cfg!(target_os = "macos") {
+                command.arg("-R").arg(&path);
+            } else {
+                command.arg(path.parent().unwrap_or(&path));
+            }
+            let _ = command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        });
+    }
+
     /// Asks before a step that throws away or rewrites, in a sentence that
     /// says what happens.
     fn ask_step(&mut self, view: View, asking: Asking) {
@@ -186,6 +205,7 @@ impl Viewer {
         let words = Asked { card: "ship question", cancel: "cancel", accept: "confirm" };
         let mut question = Question::new(words, asking.title.clone(), lines, &asking.accept);
         question.check = asking.check.clone().map(|check| (check, false));
+        question.block = asking.block.clone();
         self.set_aside();
         self.ask(view, confirm::Matter::Ship(asking), question);
     }

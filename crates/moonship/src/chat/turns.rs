@@ -23,6 +23,13 @@ pub const NOT_YET: &str = "its files were not yet kept when it began.";
 /// Why such a turn has none where its files changed since the last
 /// checkpoint taken before it began.
 pub const CHANGED: &str = "its files were not kept when it began, and some had changed since they last were.";
+/// Why a turn begun and ended in the agent's own program in the Terminal
+/// has none: the chat reads it once it is back, when the files are as the
+/// turn left them.
+pub const TYPED: &str = "it was typed in the Terminal, where its files are not kept as a turn begins.";
+/// Why a turn has none where Git took too long to list the repository's
+/// settings, which the next turn asks again.
+const SLOW: &str = "Git took longer than 8 seconds to list this repository’s settings, so Moonship ran no Git there as the turn began. The next turn tries again.";
 
 /// How the files of a turn were kept as it began.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,13 +137,27 @@ impl Turns {
             {
                 let _ = found.set(why.clone());
             }
-            let mut repo = refused.is_none().then(|| Repo::of(&folder)).flatten().filter(|repo| match repo.keeps(home.as_deref()) {
-                Ok(()) => true,
-                Err(why) => {
-                    let _ = found.set(why);
-                    false
+            // Where the repository's settings could not be read, why: they
+            // are asked again at every job, and the checkpoints begin as soon
+            // as they can be.
+            let find = |unread: &mut Option<String>| match Repo::found(&folder) {
+                Ok(repo) => {
+                    *unread = None;
+                    repo.filter(|repo| match repo.keeps(home.as_deref()) {
+                        Ok(()) => true,
+                        Err(why) => {
+                            let _ = found.set(why);
+                            false
+                        }
+                    })
                 }
-            });
+                Err(why) => {
+                    *unread = Some(if why == crate::review::ship::programs::SLOW { SLOW.to_owned() } else { why });
+                    None
+                }
+            };
+            let mut unread = None;
+            let mut repo = if refused.is_none() { find(&mut unread) } else { None };
             let mut began: std::collections::HashMap<String, (Taken, u64)> = std::collections::HashMap::new();
             let mut ahead: Option<(Taken, std::time::Instant)> = None;
             // Why the files could not be kept ahead of the last message.
@@ -161,6 +182,9 @@ impl Turns {
                 take(repo, what).ok().map(|taken| Quiet { tree: taken.tree, began, done: std::time::SystemTime::now() })
             };
             for job in asked {
+                if repo.is_none() && unread.is_some() {
+                    repo = find(&mut unread);
+                }
                 // Files taken back: kept again once that is done.
                 let taking_back = matches!(job, Job::Restore { .. } | Job::Undo { .. });
                 let done = (|| match job {
@@ -178,7 +202,7 @@ impl Turns {
                         Some(Done::Ahead { slow: start.elapsed() > AHEAD_MOST })
                     }
                     Job::Began { turn, start, seen } => {
-                        let repo = repo.as_ref()?;
+                        let Some(repo) = repo.as_ref() else { return unrecorded(turn, unread.clone()?, false) };
                         let kept = ahead.take().filter(|(_, at)| at.elapsed() < AHEAD_KEPT).map(|(taken, _)| taken);
                         let failed = ahead_failed.take();
                         let taken = match (start, kept) {
@@ -249,14 +273,14 @@ impl Turns {
                     Job::Restore { key, to, what, check } => {
                         let result = match &repo {
                             Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.restore(&conversation, &to, &what)),
-                            None => Err(none(&found)),
+                            None => Err(none(&found, unread.as_deref())),
                         };
                         Some(Done::Restored { key, result })
                     }
                     Job::Undo { key, back, to, what, check } => {
                         let result = match &repo {
                             Some(repo) => check.map_or(Ok(()), |check| (check.0)()).and_then(|()| repo.undo(&conversation, &back, &to, &what)),
-                            None => Err(none(&found)),
+                            None => Err(none(&found, unread.as_deref())),
                         };
                         Some(Done::Restored { key, result })
                     }
@@ -367,11 +391,13 @@ impl Turns {
     }
 }
 
-/// Why files cannot be taken back where there are no checkpoints.
-fn none(off: &OnceLock<String>) -> String {
-    match off.get() {
-        Some(why) => format!("This conversation keeps no checkpoints of its files. {why}"),
-        None => "This folder is not in a Git repository, so it has no checkpoints.".into(),
+/// Why files cannot be taken back where there are no checkpoints: also
+/// where the repository's settings cannot be read now.
+fn none(off: &OnceLock<String>, unread: Option<&str>) -> String {
+    match (off.get(), unread) {
+        (Some(why), _) => format!("This conversation keeps no checkpoints of its files. {why}"),
+        (None, Some(why)) => format!("This conversation keeps no checkpoints of its files for now. {why}"),
+        (None, None) => "This folder is not in a Git repository, so it has no checkpoints.".into(),
     }
 }
 

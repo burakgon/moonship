@@ -1,6 +1,7 @@
 use super::*;
 
 const TARGET: &str = "Choose one remote branch and push destination in Git first.";
+pub(crate) const NO_ORIGIN: &str = "Add a Git remote named origin or set the upstream in Terminal.";
 const DESTINATION: &str =
     "Use one HTTPS, SSH or local bare Git remote without embedded credentials.";
 const REJECTED: &str =
@@ -235,7 +236,7 @@ pub(super) fn preview(root: &str, checkout: Checkout) -> Result<Push> {
     }
     read(root, &["check-ref-format", &format!("refs/heads/{target}")]).map_err(|_| TARGET)?;
     if config.get(&format!("remote.{remote}.url")).is_none() {
-        return Err("Add a Git remote named origin or set the upstream in Terminal.");
+        return Err(NO_ORIGIN);
     }
     let urls = read(root, &["remote", "get-url", "--push", "--all", remote]).map_err(|_| TARGET)?;
     let url = urls.strip_suffix('\n').ok_or(DESTINATION)?;
@@ -289,7 +290,7 @@ pub fn replace(preview: Push) -> Result<String> {
 
 fn send(preview: Push, replace: bool) -> Result<String> {
     let root = &preview.state.root;
-    let mut git = command(root);
+    let mut git = command(root)?;
     if preview.local.is_none() {
         crate::agents::publishing_env(&mut git, false);
     }
@@ -356,7 +357,7 @@ fn send(preview: Push, replace: bool) -> Result<String> {
         });
         if !ok
             || update(
-                command(root).args([
+                command(root)?.args([
                     "branch",
                     &format!("--set-upstream-to={reference}"),
                     "--",

@@ -634,6 +634,12 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, own: bo
         if !waiting && went.is_none() {
             went = Some(Instant::now());
         }
+        // Words sent into the person's turn that the agent took up as a
+        // turn of their own (Claude Code, 0.29) are in that one from then
+        // on: the run follows it as one they began.
+        if persons && !matches!(chat.turn_of(message, own), Some((turn, true)) if ours.as_deref() == Some(turn.as_str())) {
+            (ours, persons) = (None, false);
+        }
         if ours.is_none()
             && went.is_some()
             && let Some((turn, of_person)) = chat.turn_of(message, own)
