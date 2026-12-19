@@ -816,6 +816,7 @@ pub struct Voice {
     checks: Vec<(String, String)>,
     offers: Vec<(String, Result<Vec<Offer>, String>)>,
     fetching: Vec<(String, mpsc::Receiver<Fetched>)>,
+    told: Vec<mpsc::Receiver<Fetched>>,
     tested: Option<String>,
     microphones: Option<(Instant, Vec<(String, String)>)>,
     /// This computer's models, as read last, and when.
@@ -855,6 +856,7 @@ impl Default for Voice {
             checks: Vec::new(),
             offers: Vec::new(),
             fetching: Vec::new(),
+            told: Vec::new(),
             tested: None,
             microphones: None,
             models: Models::default(),
@@ -908,6 +910,14 @@ impl Voice {
     /// the settings show its rows.
     pub fn possible(&self) -> bool {
         self.ear.is_some()
+    }
+
+    /// A way to tell the window what was fetched, from a thread that runs
+    /// on: each message is taken as a fetch's.
+    pub fn teller(&mut self) -> mpsc::Sender<Fetched> {
+        let (tx, rx) = mpsc::channel();
+        self.told.push(rx);
+        tx
     }
 
     /// Runs `work` beside the window once for `key`: what it brings is
@@ -964,6 +974,13 @@ impl Voice {
             }
             Err(mpsc::TryRecvError::Empty) => true,
             Err(mpsc::TryRecvError::Disconnected) => false,
+        });
+        self.told.retain(|rx| loop {
+            match rx.try_recv() {
+                Ok(fetched) => came.push(fetched),
+                Err(mpsc::TryRecvError::Empty) => break true,
+                Err(mpsc::TryRecvError::Disconnected) => break false,
+            }
         });
         let any = !came.is_empty();
         for fetched in came {

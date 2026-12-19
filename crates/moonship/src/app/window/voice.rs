@@ -210,6 +210,40 @@ impl Viewer {
         self.write_setting(view, "voice-hears", id)
     }
 
+    /// Downloads a Whisper model on another computer, from here: said under
+    /// its row as it comes, read there each second until it is in.
+    pub(super) fn voice_remote_download(&mut self, view: View, computer: String, id: String) {
+        let Some(route) = self.fleet.routes().into_iter().find(|r| r.remote() && r.name() == computer) else { return };
+        let name = crate::hear::model(&id).map_or(id.clone(), |m| m.name.to_owned());
+        self.voice.check("computer", format!("Asking {computer} to download {name}…"));
+        self.voice.forget_offers(&computer);
+        let (waker, who) = (view.waker(), computer.clone());
+        let tell = self.voice.teller();
+        let _ = std::thread::Builder::new().name("voice-download".into()).spawn(move || {
+            let ask = |words: &[&str]| -> Result<String, String> {
+                let mut stream = route.stream(false).map_err(|_| "it cannot be reached".to_owned())?;
+                crate::hear::over::ask(&mut stream, words)
+            };
+            let say = |text: String| {
+                let _ = tell.send(talking::Fetched::Check("computer".into(), text));
+                waker.wake();
+            };
+            if let Err(why) = ask(&["download", &id]) {
+                return say(format!("{who} could not download {name}: {why}"));
+            }
+            for _ in 0..3600 {
+                std::thread::sleep(Duration::from_secs(1));
+                let models = ask(&["models"]).ok().and_then(|text| talking::Models::read(&text));
+                let Some(m) = models.and_then(|ms| ms.list.into_iter().find(|m| m.id == id)) else { continue };
+                match m.state.as_str() {
+                    "ready" => return say(format!("{who} has {name}. Choose it above to hear with it.")),
+                    "failed" => return say(format!("{who} could not download {name}: {}", m.error)),
+                    _ => say(format!("{who} is downloading {name}: {} of {}.", crate::hear::bytes(m.have), crate::hear::bytes(m.size))),
+                }
+            }
+        });
+    }
+
     /// Asks once before a service's key is forgotten.
     pub(super) fn voice_forget(&mut self, view: View, i: u8) {
         use crate::app::question::{Question, Tone, Words};
@@ -349,7 +383,8 @@ impl Viewer {
                                 let what = format!("{} {model}", offer.id);
                                 let holds = choices.hears == format!("computer {computer}") && choices.model(&format!("@{computer}")).as_deref() == Some(&what);
                                 let writes = vec![("voice-models", choices.with_model(&format!("@{computer}"), &what)), ("voice-hears", format!("computer {computer}"))];
-                                menu.choose(format!("{}: {model}", offer.name), holds, Offer::Voice(writes));
+                                let shown = if offer.id == "model" { crate::hear::model(model).map_or(model.clone(), |m| m.name.to_owned()) } else { model.clone() };
+                                menu.choose(format!("{}: {shown}", offer.name), holds, Offer::Voice(writes));
                             }
                         }
                         // A service it lacks a key for: given from here.
@@ -364,6 +399,12 @@ impl Viewer {
                         if !keys.is_empty() {
                             menu.sub(format!("Give {computer} a Key"), keys);
                         }
+                        // A Whisper model downloaded there, from here.
+                        let mut models = Menu::new();
+                        for m in crate::hear::MODELS {
+                            models.add(format!("{} · {}", m.name, crate::hear::bytes(m.size)), Offer::VoiceRemoteDownload(computer.clone(), m.id.to_owned()));
+                        }
+                        menu.sub(format!("Download a Model on {computer}"), models);
                     }
                 }
                 menu.rule();

@@ -810,8 +810,8 @@ fn hears_line(row: Row, settings: &Settings) -> Option<String> {
                     }
                 }
                 "computer" => match voice.hears.strip_prefix("computer ") {
-                    Some(name) => format!("{now}{name} hears with its own keys and models. Words come when you stop.{check}"),
-                    None => "One of your computers hears with its own keys and models. Words come when you stop.".into(),
+                    Some(name) => format!("{now}{name} hears with its own keys and models: its services when you stop, its Whisper models as you talk.{check}"),
+                    None => format!("One of your computers hears with its own keys and models.{check}"),
                 },
                 "server" if providers::root(&voice.server).is_none() => format!("{}. Words come when you stop.", providers::CUSTOM.line),
                 "server" => format!("{now}Sent to {} alone. Words come when you stop.{check}", voice.server),
