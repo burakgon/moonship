@@ -133,11 +133,12 @@
 - File ▸ Projects…, Project Settings… in a project’s menu, or Open Projects in Settings opens the Projects page: every project of the computer, and All Projects, which each project follows unless its own page says otherwise.
 - A project’s page sets its name, colour and mark in the list, where its workspaces go, how their branches are named and the branch new work starts from.
 - Project variables are NAME and value rows given to every Terminal, agent, action and setup of the project, pasted from a .env file if you like. A profile’s value wins. They stay on that computer, never in the repository and never on a phone.
+- Only you change a project’s settings or read a hidden value, in the window or in a shell of your own. A program in a Terminal, an agent too, cannot, and a shell inside tmux or screen counts as a program. Where the settings file cannot be read, Moonship says why and changes nothing in it.
 - Brought along: a new workspace can have the project’s node_modules, target or other ignored folders, copied at almost no cost in room on APFS and on Linux disks that can, or linked.
-- File ▸ Add Project… clones from an HTTPS or SSH address or owner/name, finds your GitHub repositories as you type, and clones in the background with its progress and Stop. A clone can go in a folder per host and owner.
+- File ▸ Add Project… clones from an HTTPS or SSH address or owner/name, finds your GitHub repositories as you type, and clones in the background with its progress and Stop. A clone can go in a folder per host and owner. One stopped before Git finished leaves nothing behind, and only what its own Git made goes; a clone Git finished always stays.
 - New Project makes a project with Git, a README, a .gitignore of its kind and a first commit, and its repository on GitHub if you like. Publish to GitHub… does that later.
-- Clean Up Workspaces… proposes the merged and the untouched ones with their size and what each holds, and deletes only what you tick, keeping work as Delete always has. Delete by themselves, off until you turn it on, lets merged ones that hold nothing go.
-- A project whose folder moved says “Its folder is missing”, finds a clone of it nearby or takes its new place, and joins its workspaces to it again. Remove from Moonship… forgets a project and leaves its files where they are.
+- Clean Up Workspaces… proposes the merged and the untouched ones with their size and what each holds, and deletes only what you tick, keeping work as Delete always has. Delete by themselves, off until you turn it on, lets merged ones go that hold nothing, have no Terminal open and were left untouched for a day.
+- A project whose folder moved says “Its folder is missing”, finds where it went by its first commit and origin, never in place of another project, and joins its workspaces to it again. It asks before it joins them to a copy, and takes the folder you type where it cannot tell. Remove from Moonship… forgets a project and leaves its files where they are.
 - From a shell: moonship projects settings, clone, new, publish, cleanup, relocate and remove.
 
 ### Files you can manage and read
