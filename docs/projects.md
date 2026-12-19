@@ -408,6 +408,13 @@ moonship projects remove FOLDER
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.
+  The one road is request `Who { pid }`, tag 68 (0.29), which a process
+  of this computer asks its Core of the process at the other end of its
+  own socket, a Bridge of its peer and a chat's program of a client. It is
+  answered `Text`: `person`, `terminal 3`, `program` or `multiplexed`, and
+  anything else is taken for a program. A Core of before 0.29 answers
+  `Failed "malformed request"` and keeps the connection: that is the
+  restart above, and is never kept as the answer.
 - A settings file that does not read (another mode than 600, another
   owner, a link, larger than 4 MB, or text Moonship did not write) is
   left exactly as it is: every change is refused until it reads again,
