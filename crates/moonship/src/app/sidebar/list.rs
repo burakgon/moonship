@@ -1308,9 +1308,10 @@ impl Bar {
         // reach, the list shown or not.
         if let Some(piece) = self.foot.at(x, y) {
             return match piece {
-                // Agents, at the plan pressed, or at the first.
+                // The word opens the Agents page at its first account; a
+                // chip, what each plan has left, over it.
                 Piece::Usage => Some(Action::Account(None)),
-                Piece::Plan(at) => Some(Action::Account(self.foot.plan_id(at))),
+                Piece::Plan(at) => Some(Action::Usage(Some(at))),
                 Piece::More => Some(Action::Usage(None)),
                 Piece::Updates => Some(Action::Agents),
                 Piece::Servers => Some(Action::Servers),
@@ -2147,7 +2148,7 @@ mod tests {
         assert_eq!(lit(&bar), [Kind::Agent(0, 0, 1)]);
         bar.look_at(3);
         shown(&mut bar);
-        assert_eq!(lit(&bar), [Kind::Project(0, 0), Kind::Fold(0, 0), Kind::Add(0, 0)]);
+        assert_eq!(lit(&bar), [Kind::Project(0, 0), Kind::Fold(0, 0), Kind::Add(0, 0), Kind::Gear(0, 0)]);
         bar.look_at(4);
         shown(&mut bar);
         assert_eq!(lit(&bar), [Kind::Entry(0, 1)]);

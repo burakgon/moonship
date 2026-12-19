@@ -27,6 +27,30 @@ pub const NAMES: [&str; 38] = [
 /// points: as wide as the chat is for `full`.
 pub const CHAT_WIDTHS: [(&str, f64); 4] = [("narrow", 600.), ("medium", 720.), ("wide", 960.), ("full", f64::INFINITY)];
 
+/// The words of the named rows under the list, in their order, as the
+/// settings file says them (0.30).
+pub const SIDEBAR_ROWS: [&str; 3] = ["pull-requests", "issues", "tasks"];
+
+/// Which named rows stand, from the setting's value: the rows' words in
+/// any order, or `none`.
+pub fn sidebar_rows(value: &str) -> Result<[bool; 3], String> {
+    let mut rows = [false; 3];
+    if value.trim() == "none" {
+        return Ok(rows);
+    }
+    for word in value.split([' ', ',']).filter(|word| !word.is_empty()) {
+        let at = SIDEBAR_ROWS.iter().position(|row| *row == word).ok_or_else(|| format!("sidebar-rows is none, or any of {}, not {value:?}", SIDEBAR_ROWS.join(", ")))?;
+        rows[at] = true;
+    }
+    Ok(rows)
+}
+
+/// The setting's value for the rows that stand.
+pub fn sidebar_rows_value(rows: [bool; 3]) -> String {
+    let words: Vec<&str> = SIDEBAR_ROWS.iter().zip(rows).filter(|(_, on)| *on).map(|(word, _)| *word).collect();
+    if words.is_empty() { "none".into() } else { words.join(" ") }
+}
+
 /// The name the settings give a chat's width.
 pub fn chat_width_name(points: f64) -> &'static str {
     CHAT_WIDTHS.iter().find(|(_, wide)| *wide == points).map_or("medium", |(name, _)| name)
@@ -1244,26 +1268,3 @@ mod tests {
     }
 }
 
-/// The words of the named rows under the list, in their order, as the
-/// settings file says them (0.30).
-pub const SIDEBAR_ROWS: [&str; 3] = ["pull-requests", "issues", "tasks"];
-
-/// Which named rows stand, from the setting's value: the rows' words in
-/// any order, or `none`.
-pub fn sidebar_rows(value: &str) -> Result<[bool; 3], String> {
-    let mut rows = [false; 3];
-    if value.trim() == "none" {
-        return Ok(rows);
-    }
-    for word in value.split([' ', ',']).filter(|word| !word.is_empty()) {
-        let at = SIDEBAR_ROWS.iter().position(|row| *row == word).ok_or_else(|| format!("sidebar-rows is none, or any of {}, not {value:?}", SIDEBAR_ROWS.join(", ")))?;
-        rows[at] = true;
-    }
-    Ok(rows)
-}
-
-/// The setting's value for the rows that stand.
-pub fn sidebar_rows_value(rows: [bool; 3]) -> String {
-    let words: Vec<&str> = SIDEBAR_ROWS.iter().zip(rows).filter(|(_, on)| *on).map(|(word, _)| *word).collect();
-    if words.is_empty() { "none".into() } else { words.join(" ") }
-}

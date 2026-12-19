@@ -718,7 +718,7 @@ mod tests {
         };
         let plans = plans(&profiles, reading);
         let said: Vec<_> = plans.iter().map(|plan| (plan.id.as_str(), plan.words(), tone_word(plan.tone))).collect();
-        assert_eq!(said, [("claude", "11%".into(), "waiting"), ("claude@work", "Work 81%".into(), "plain"), ("codex", "0%".into(), "failed")]);
+        assert_eq!(said, [("claude", "Claude Code 11% left".into(), "waiting"), ("claude@work", "Work 81% left".into(), "plain"), ("codex", "Codex 0% left".into(), "failed")]);
         // As its row on the start card says it, every window after it.
         assert_eq!(plans[1].tip(0, 0), "Claude Code · Work: Week 81% left · Opus week 59% left");
         assert_eq!(plans[2].tip(0, 0), "Codex: Week used up");
@@ -735,10 +735,10 @@ mod tests {
         // At 25 left it is plain, under it the warning's.
         let quarter = plans_of(left(&[(Kind::Week, "", 75.)], Some(0)));
         let under = plans_of(left(&[(Kind::Week, "", 75.5)], Some(0)));
-        assert_eq!((quarter.number(), quarter.tone, under.number(), under.tone), ("25%".into(), Tone::Plain, "24%".into(), Tone::Warning));
+        assert_eq!((quarter.number(), quarter.tone, under.number(), under.tone), ("25% left".into(), Tone::Plain, "24% left".into(), Tone::Warning));
         // A whole window used is red, and a moment before it not yet.
         let almost = plans_of(left(&[(Kind::Week, "", 99.5)], Some(0)));
-        assert_eq!((almost.number(), almost.tone), ("0%".into(), Tone::Warning));
+        assert_eq!((almost.number(), almost.tone), ("0% left".into(), Tone::Warning));
     }
 
     #[test]
@@ -747,7 +747,7 @@ mod tests {
         let profiles = [of("claude", "", "claude"), of("claude@work", "Work", "claude@work"), of("claude@nightly", "Nightly", "claude@work"), of("claude@spare", "Spare", "claude")];
         let reading = |_: &str| Some(left(&[(Kind::Week, "", 40.)], Some(0)));
         let ids = |plans: Vec<Plan>| plans.into_iter().map(|plan| (plan.words(), plan.id)).map(|(words, id)| (id, words)).collect::<Vec<_>>();
-        assert_eq!(ids(plans(&profiles, reading)), [("claude".into(), "60%".into()), ("claude@work".into(), "Work 60%".into())]);
+        assert_eq!(ids(plans(&profiles, reading)), [("claude".into(), "Claude Code 60% left".into()), ("claude@work".into(), "Work 60% left".into())]);
         // A computer of before tells no reading's first: each is its own,
         // as is one whose first is not among those told.
         let before = [of("claude", "", ""), of("claude@work", "Work", ""), of("claude@nightly", "Nightly", "claude@gone")];
@@ -776,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn the_buttons_stand_where_the_sidebars_foot_had_them_and_the_chips_after_its_edge() {
+    fn the_bar_says_usage_then_each_plan_in_words_and_holds_no_navigation() {
         let mut foot = Foot::default();
         let profiles: Vec<_> = (0..8).map(|n| profile(&format!("claude@{n}"), Agent::Claude, &format!("Account {n}"))).collect();
         assert!(foot.tell("local", plans(&profiles, |id| Some(left(&[(Kind::Week, "", if id.ends_with('3') { 90. } else { 40. })], Some(0))))));
@@ -784,13 +784,13 @@ mod tests {
         foot.lay_out((1000, 800), 1., Some(284));
         let laid = foot.laid().clone();
         assert_eq!(laid.bar, Rect { x: 0, y: 770, width: 1000, height: 30 });
-        // Centred on the bar's line, the square where the old one was.
-        assert_eq!(laid.settings, Rect { x: 284 - 38, y: 772, width: 26, height: 26 });
-        assert_eq!(laid.computers, Rect { x: 15, y: 772, width: 26, height: 26 });
-        // The first words 12 points after the Sidebar's edge, the next 14
-        // after the last.
+        // The word Usage 12 points from the window's edge, whatever the
+        // Sidebar's width; the first chip's words 14 after it.
+        let usage = laid.usage.unwrap();
+        assert_eq!(usage.x + 7, 12);
         let (first, second) = (laid.chips[0].1, laid.chips[1].1);
-        assert_eq!((first.x + 7, second.x + 7 - (first.x + first.width - 7)), (284 + 12, 14));
+        assert_eq!((first.x + 7 - (usage.x + usage.width - 7), second.x + 7 - (first.x + first.width - 7)), (14, 14));
+        assert_eq!(foot.plans[0].words(), "Account 0 60% left");
         // Not all fit: the one with least left stands, and the last chip
         // ends 12 points before the window's.
         let (more, folded) = laid.more.clone().unwrap();
@@ -798,21 +798,15 @@ mod tests {
         assert!(more.x + more.width - 7 <= 1000 - 12 && laid.chips.len() + folded.len() == 8);
         assert_eq!(foot.at(f64::from(first.x + 2), 785.), Some(Piece::Plan(laid.chips[0].0)));
         assert_eq!(foot.at(f64::from(more.x + 2), 785.), Some(Piece::More));
-        assert_eq!(foot.at(20., 785.), Some(Piece::Computers));
+        assert_eq!(foot.at(f64::from(usage.x + 2), 785.), Some(Piece::Usage));
         assert_eq!(foot.at(20., 760.), None);
         assert_eq!(foot.tip(Piece::More).unwrap().lines().count(), folded.len());
-        // With the Sidebar put away, Computers is its sign alone, Settings
-        // after Issues, Scheduled Tasks and the bell, each 4 points from the
-        // next, and the chips after them all.
-        foot.lay_out((1280, 800), 1., None);
-        let laid = foot.laid();
-        assert!(!laid.words && laid.computers.width == 26 && laid.settings.x == laid.computers.x + 4 * 30);
-        let xs: Vec<i32> = laid.row.iter().map(|(r, _)| r.x).collect();
-        assert_eq!(xs, [15, 45, 75, 105, 135]);
-        assert_eq!(laid.chips[0].1.x + 7, laid.settings.x + 26 + 12);
+        // The Sidebar put away changes nothing of it.
+        foot.lay_out((1000, 800), 1., None);
+        assert_eq!(foot.laid(), &laid);
         // A narrow window has none; one that is off has nothing.
         foot.lay_out((519, 800), 1., None);
-        assert!(foot.laid().chips.is_empty() && foot.laid().more.is_none());
+        assert!(foot.laid().chips.is_empty() && foot.laid().more.is_none() && foot.laid().usage.is_none());
         foot.lay_out((1040, 1600), 2., None);
         assert!(!foot.laid().chips.is_empty());
         foot.on = false;
@@ -837,11 +831,11 @@ mod tests {
         foot.lay_out((1000, 800), 1., Some(284));
         let laid = foot.laid().clone();
         let (servers, cup) = (laid.servers.unwrap(), laid.awake.unwrap());
-        // The cup's mark ends 12 points before the window's edge, the
-        // servers' words 14 before the cup's mark, and the last chip 14
-        // before those.
-        assert_eq!(cup, Rect { x: 1000 - 12 + 5 - 26, y: 772, width: 26, height: 26 });
-        assert_eq!(servers.x + servers.width - 7, cup.x + 5 - 14);
+        // Kept awake's words end 12 points before the window's edge, the
+        // servers' words 14 before its mark, and the last chip 14 before
+        // those.
+        assert_eq!(cup.x + cup.width - 7, 1000 - 12);
+        assert_eq!(servers.x + servers.width - 7, cup.x + 7 - 14);
         let (last, _) = laid.more.clone().unwrap();
         assert!(last.x + last.width - 7 <= servers.x + 7 - 14, "{laid:?}");
         assert!(laid.chips.len() < before.chips.len());
@@ -851,7 +845,7 @@ mod tests {
         assert_eq!(foot.tip(Piece::Awake).unwrap(), "Kept awake while agents work");
         let mut said = String::new();
         foot.describe(&mut said);
-        assert!(said.contains(&format!("\nfoot-servers servers {servers} 2 servers\nfoot-awake awake {cup} button\n")), "{said}");
+        assert!(said.contains(&format!("\nfoot-servers servers {servers} 2 servers\nfoot-awake awake {cup} button Kept awake\n")), "{said}");
         // Another computer in front: none of this one's servers, and its cup
         // a sign that says whose it is.
         foot.tell("studio", Vec::new());
@@ -863,13 +857,13 @@ mod tests {
         foot.lay_out((1000, 800), 1., Some(284));
         let mut said = String::new();
         foot.describe(&mut said);
-        assert!(said.contains(" 1 server\nfoot-awake awake ") && said.ends_with(" sign\n"), "{said}");
+        assert!(said.contains(" 1 server\nfoot-awake awake ") && said.ends_with(" sign Kept awake\n"), "{said}");
         // Not kept awake: the servers stand at the end.
         foot.tell_end(None, None);
         foot.lay_out((1000, 800), 1., Some(284));
         let laid = foot.laid();
         assert!(laid.awake.is_none() && laid.servers.unwrap().x + laid.servers.unwrap().width - 7 == 1000 - 12);
-        // Where nothing but the buttons fits, nothing stands after them.
+        // Where nothing fits, nothing stands.
         foot.tell_end(None, Some(false));
         foot.lay_out((60, 800), 1., None);
         assert!(foot.laid().servers.is_none() && foot.laid().awake.is_none());
@@ -886,7 +880,7 @@ mod tests {
         foot.lay_out((1400, 800), 1., Some(284));
         let laid = foot.laid().clone();
         let (updates, servers) = (laid.updates.unwrap(), laid.servers.unwrap());
-        assert_eq!(foot.updates_word(), "2 updates");
+        assert_eq!(foot.updates_word(), "2 agents to update");
         // As far before the servers' words as those are before the cup, and
         // the chips all standing before them.
         assert_eq!(updates.x + updates.width - 7, servers.x + 7 - 14);
@@ -902,13 +896,13 @@ mod tests {
         foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into()]);
         foot.lay_out((1400, 800), 1., Some(284));
         assert!(said_of(&foot).contains(" 1 Codex 0.178.0 → 0.179.0\n"));
-        assert_eq!(foot.updates_word(), "1 update");
+        assert_eq!(foot.updates_word(), "1 agent to update");
         let four: Vec<String> = ["A 1.0.0 → 1.0.1", "B 1.0.0 → 1.0.1", "C 1.0.0 → 1.0.1", "D 1.0.0 → 1.0.1"].map(String::from).to_vec();
         foot.tell_updates(four);
         assert_eq!(foot.tip(Piece::Updates).unwrap(), "A 1.0.0 → 1.0.1, B 1.0.0 → 1.0.1, C 1.0.0 → 1.0.1, …");
         foot.tell_updates(vec!["Codex 0.178.0 → 0.179.0".into(), "Pi 1.9.0 → 1.10.0".into()]);
         // Narrower: the chips fold first, then the updates go, then the
-        // servers; the buttons and the cup stay last.
+        // servers; kept awake stays last.
         let widths = |foot: &mut Foot, width: usize| {
             foot.lay_out((width, 800), 1., None);
             let laid = foot.laid();
