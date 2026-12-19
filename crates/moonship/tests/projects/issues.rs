@@ -19,7 +19,7 @@ fn a_projects_issues_are_read_and_changed_through_gh_and_a_search_stays_in_the_p
     // A search that names another repository or pull requests stays here.
     let found = ask(&["list", "--label", "bug", "--search", "safari repo:else/where is:pr"]);
     assert!(found.contains(r#""count":1"#) && found.contains(r#""number":41"#), "{found}");
-    let asked = std::fs::read_to_string(host.0.join("gh/log")).unwrap();
+    let asked = std::fs::read_to_string(host.0.join("gh-state/log")).unwrap();
     assert!(asked.contains(r#""q":"repo:shop-co/shop is:issue sort:updated-desc is:open label:\"bug\" safari""#) && !asked.contains("else/where"), "{asked}");
     // One issue, with the pictures GitHub's hosts keep, and its comments.
     let view = ask(&["view", "41"]);

@@ -614,7 +614,11 @@ impl TasksPage {
                             }
                             self.ask(&waker);
                         }
-                        Err(why) => form.refused = Some(why),
+                        Err(why) => {
+                            // Said under the title: brought into sight.
+                            form.refused = Some(why);
+                            form.scroll = 0;
+                        }
                     }
                 }
                 Answer::Preview(stamp, result) => {

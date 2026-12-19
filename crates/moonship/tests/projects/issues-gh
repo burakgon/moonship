@@ -1,11 +1,11 @@
 #!/usr/bin/perl
 # A stand-in for GitHub's CLI with three issues of one repository: it signs
 # in as "mira", answers the GraphQL queries Moonship sends for issues, and
-# keeps what is done to them in $HOME/gh.
+# keeps what is done to them in $HOME/gh-state.
 use strict;
 use warnings;
 
-my $dir = "$ENV{HOME}/gh";
+my $dir = "$ENV{HOME}/gh-state";
 mkdir $dir unless -d $dir;
 open(my $log, '>>', "$dir/log") or die;
 print $log join(' ', @ARGV), "\n";
