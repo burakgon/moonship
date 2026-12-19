@@ -37,9 +37,12 @@ const ROW: f64 = 56.;
 const GROUP: f64 = 34.;
 const PAD: f64 = 24.;
 const BUTTON: f64 = 30.;
-/// How often the list is read by itself, for the Sidebar's count; an open
-/// page reads it again when asked or when it opens after a minute.
-const AGAIN: Duration = Duration::from_secs(300);
+/// How often the list is read by itself, for the Sidebar's count, while the
+/// window is the key one and the row is shown; at once when the window
+/// becomes key with a list older than `STALE`. An open page reads it again
+/// when asked or when it opens after a minute.
+const AGAIN: Duration = Duration::from_secs(600);
+const STALE: Duration = Duration::from_secs(300);
 const FRESH: Duration = Duration::from_secs(60);
 const OLDER: &str = "Update Moonship on that computer to see its pull requests here.";
 
@@ -171,6 +174,9 @@ pub struct PullList {
     stamp: u64,
     asked_at: Option<Instant>,
     read: bool,
+    /// Whether it might read by itself when last tended: the window key,
+    /// the row shown.
+    was_free: bool,
     tell: mpsc::Sender<Answer>,
     answers: mpsc::Receiver<Answer>,
 }
@@ -178,26 +184,41 @@ pub struct PullList {
 impl Default for PullList {
     fn default() -> Self {
         let (tell, answers) = mpsc::channel();
-        PullList { connection: None, projects: Vec::new(), rows: Vec::new(), failed: Vec::new(), waiting: 0, total: 0, stamp: 0, asked_at: None, read: false, tell, answers }
+        PullList { connection: None, projects: Vec::new(), rows: Vec::new(), failed: Vec::new(), waiting: 0, total: 0, stamp: 0, asked_at: None, read: false, was_free: false, tell, answers }
     }
 }
 
 impl PullList {
-    /// The computer and its projects as the window knows them now: another
-    /// computer, or projects that changed, are read anew; else the list is
-    /// read again once it is old.
-    pub fn tend(&mut self, waker: &Waker, connection: &Connection, projects: Vec<Project>) {
+    /// The computer and its projects as the window knows them now. Where
+    /// it may read by itself (`free`: the window is the key one, the
+    /// Sidebar shows the row, and no lab turned the watcher off), another
+    /// computer or projects that changed are read anew, a list older than
+    /// five minutes is read as the window becomes key, and any list every
+    /// ten minutes. Else nothing is asked until the page opens.
+    pub fn tend(&mut self, waker: &Waker, connection: &Connection, projects: Vec<Project>, free: bool) {
+        let free = free && std::env::var("MOONSHIP_PULL_WATCH").ok().as_deref() != Some("off");
+        let became = free && !std::mem::replace(&mut self.was_free, free);
         let other = self.connection.as_ref().is_none_or(|c| !c.same(connection));
-        if other || projects != self.projects {
-            if other {
-                self.rows.clear();
-                self.failed.clear();
-                self.read = false;
-            }
-            self.connection = Some(connection.clone());
+        let changed = other || projects != self.projects;
+        if other {
+            self.rows.clear();
+            self.failed.clear();
+            self.read = false;
+        }
+        self.connection = Some(connection.clone());
+        if changed {
             self.projects = projects;
-            self.ask(waker);
-        } else if self.waiting == 0 && self.asked_at.is_none_or(|at| at.elapsed() >= AGAIN) {
+            // What was asked of other projects is let go, and the list is
+            // read anew as soon as it may be.
+            self.stamp += 1;
+            self.waiting = 0;
+            self.asked_at = None;
+        }
+        if !free || self.waiting > 0 {
+            return;
+        }
+        let age = self.asked_at.map(|at| at.elapsed());
+        if age.is_none_or(|age| age >= AGAIN || became && age >= STALE) {
             self.ask(waker);
         }
     }
@@ -350,7 +371,8 @@ impl PullsPage {
         let refresh = Rect { x: close.x - p(10.) - refresh_w, y: sheet.y + (p(HEAD) - p(BUTTON)) / 2, width: refresh_w, height: p(BUTTON) };
         let bar_y = sheet.y + p(HEAD);
         let search = Rect { x: sheet.x + p(PAD), y: bar_y + (p(BAR) - p(30.)) / 2, width: (sheet.width - 2 * p(PAD)).min(p(420.)), height: p(30.) };
-        let list_r = Rect { x: sheet.x, y: bar_y + p(BAR), width: sheet.width, height: sheet.y + sheet.height - bar_y - p(BAR) };
+        // Its foot stays clear of the card's round corners.
+        let list_r = Rect { x: sheet.x, y: bar_y + p(BAR), width: sheet.width, height: sheet.y + sheet.height - bar_y - p(BAR) - p(14.) };
         let mut y = list_r.y + p(8.) - self.scroll;
         let mut notes = Vec::new();
         for (root, why) in &list.failed {
@@ -650,6 +672,18 @@ impl PullsPage {
             p.text(Rect { x: tx, y: r.y + p.px(29.), width: room, height: p.px(18.) }, &fit(&second, Style::Message, room, scale), Style::Message, Align::Start, c.tertiary);
         }
         p.marks.push(Mark::Clip(None));
+        // Where the list goes on past an end, a short fade and a rule there,
+        // as the Sidebar's list has: no row ends cut.
+        let bottom = l.rows.iter().map(|(_, r)| r.y + r.height).max().unwrap_or(0);
+        let ground = theme.plane(0);
+        let band = p.px(28.);
+        if bottom > l.list.y + l.list.height {
+            fade(&mut p, Rect { x: l.list.x + hair, y: l.list.y + l.list.height - band, width: l.list.width - 2 * hair, height: band }, ground, false);
+            p.fill(Rect { x: l.list.x, y: l.list.y + l.list.height, width: l.list.width, height: hair }, 0., theme.edge());
+        }
+        if self.scroll > 0 {
+            fade(&mut p, Rect { x: l.list.x + hair, y: l.list.y + hair, width: l.list.width - 2 * hair, height: band }, ground, true);
+        }
         if let Some((words, failed, button)) = self.empty(list) {
             let below = l.notes.last().map_or(l.list.y, |(_, r)| r.y + r.height);
             let room = Rect { y: below, height: l.list.y + l.list.height - below, ..l.list };
@@ -694,6 +728,19 @@ impl PullsPage {
     /// Whether it should be read anew as it opens.
     pub fn stale(list: &PullList) -> bool {
         list.waiting == 0 && list.asked_at.is_none_or(|at| at.elapsed() >= FRESH)
+    }
+}
+
+/// A band over what was drawn under it, from the page's ground at one end to
+/// nothing at the other: at the top where `down`, else at the foot.
+fn fade(p: &mut Paint<'_, '_>, band: Rect, ground: [u8; 3], down: bool) {
+    let steps = 12;
+    let each = (band.height / steps).max(1);
+    for s in 0..steps {
+        let strength = if down { steps - s } else { s + 1 };
+        let alpha = (255 * strength / (steps + 1)) as u8;
+        let r = Rect { y: band.y + s * each, height: if s + 1 == steps { band.height - s * each } else { each }, ..band };
+        p.fill(r, 0., super::card::tint(ground, alpha));
     }
 }
 

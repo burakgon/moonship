@@ -177,6 +177,8 @@ enum Done {
     Acted(Spot, u64, Sent, Result<Page, String>),
     Asked(Result<String, String>),
     Watch(Result<bool, String>),
+    /// What the computer said of the comments shown: nothing to show.
+    Shown,
 }
 
 pub struct PullPage {
@@ -211,6 +213,9 @@ pub struct PullPage {
     hover: Option<Spot>,
     held: Option<Spot>,
     scroll: f64,
+    /// Read Them was pressed: the body goes to the first comment from
+    /// outside the repository once it is laid out.
+    seek_outside: bool,
     /// The presses whose acts are on their way.
     acting: Vec<Spot>,
     asking: bool,
@@ -250,6 +255,8 @@ struct Scene {
     sheet: Rect,
     body: Rect,
     most: f64,
+    /// Where the first comment from outside the repository begins.
+    outside_at: Option<i32>,
 }
 
 impl Scene {
@@ -285,8 +292,6 @@ fn in_body(spot: Spot) -> bool {
             | Spot::Unrequest(_)
             | Spot::CopyLog(_)
             | Spot::LogSite(_)
-            | Spot::Untold
-            | Spot::Outside
     )
 }
 
@@ -403,6 +408,7 @@ impl PullPage {
             hover: None,
             held: None,
             scroll: 0.,
+            seek_outside: false,
             acting: Vec::new(),
             asking: false,
             watching: false,
@@ -538,6 +544,27 @@ impl PullPage {
         }
     }
 
+    /// The person was shown the comments from outside the repository: the
+    /// computer is told which, and the line that counts them goes.
+    fn show_outside(&mut self, view: View) {
+        let Some(page) = &self.page else { return };
+        if self.outside == 0 {
+            return;
+        }
+        let threads = page.open_threads().flat_map(|thread| &thread.comments);
+        let ids: Vec<String> = page.comments.iter().chain(threads).filter(|c| c.author != page.viewer && !c.trusted()).map(|c| c.id.clone()).take(300).collect();
+        self.outside = 0;
+        if ids.is_empty() {
+            return;
+        }
+        self.work(view, move |connection, id| {
+            let mut args = vec!["pull-shown", id];
+            args.extend(ids.iter().map(String::as_str));
+            let _ = request(connection, &args);
+            Done::Shown
+        });
+    }
+
     fn turn_watch(&mut self, view: View) {
         if self.watching {
             return;
@@ -652,6 +679,7 @@ impl PullPage {
                         Err(reason) => self.says = Some((reason, true)),
                     }
                 }
+                Done::Shown => {}
                 Done::Watch(answer) => {
                     self.watching = false;
                     match answer {
@@ -757,6 +785,18 @@ impl PullPage {
     }
 
     pub fn input(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, theme: &Theme) -> Outcome {
+        let outcome = self.input_here(view, event, size, scale, theme);
+        // Read Them: the first comment from outside, at the top of the body.
+        if std::mem::take(&mut self.seek_outside) {
+            let scene = self.scene(size, scale, theme, 0);
+            if let Some(y) = scene.outside_at {
+                self.scroll = (f64::from(y - scene.body.y) - 14. * scale).clamp(0., scene.most);
+            }
+        }
+        outcome
+    }
+
+    fn input_here(&mut self, view: View, event: &Event, size: (usize, usize), scale: f64, theme: &Theme) -> Outcome {
         let scene = self.scene(size, scale, theme, 0);
         match event {
             Event::Key(key) if key.kind == Some(KeyKind::Down) => {
@@ -1000,6 +1040,9 @@ impl PullPage {
             Spot::Watch => self.turn_watch(view),
             Spot::Tab(tab) => {
                 (self.tab, self.chosen, self.scroll) = (tab, true, 0.);
+                if tab == Tab::Conversation {
+                    self.show_outside(view);
+                }
             }
             Spot::Files => return Outcome::Files,
             Spot::Methods => return scene.place(Spot::Merge).or_else(|| scene.place(Spot::Methods)).map_or(Outcome::Stay, Outcome::Methods),
@@ -1025,7 +1068,10 @@ impl PullPage {
             Spot::Reopen => self.act(view, spot, vec!["reopen".into()]),
             Spot::Fix => self.ask(view, vec!["checks".into()]),
             Spot::Untold => self.ask(view, vec!["news".into()]),
-            Spot::Outside => (self.tab, self.chosen, self.scroll) = (Tab::Conversation, true, 0.),
+            Spot::Outside => {
+                (self.tab, self.chosen, self.scroll, self.seek_outside) = (Tab::Conversation, true, 0., true);
+                self.show_outside(view);
+            }
             Spot::Answer => self.ask(view, vec!["review".into()]),
             Spot::Conflicts => self.ask(view, vec!["conflicts".into()]),
             Spot::Hand(at) => {
@@ -1463,7 +1509,7 @@ impl PullPage {
             y = y.max(px(44.)).min((h - height).max(0));
         }
         let sheet = Rect { x, y, width, height };
-        let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held };
+        let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held, outside_at: None };
         let c = theme.chrome;
         // A page as Settings is.
         super::look::page(&mut Paint { marks: &mut d.marks, scale }, size, sheet, theme);
@@ -1533,7 +1579,7 @@ impl PullPage {
             let at = (f64::from(body.height) - bar) * self.scroll.min(most) / most;
             d.fill(Rect { x: sheet.x + sheet.width - px(9.), y: body.y + at.round() as i32, width: px(4.), height: bar.round() as i32 }, 2., tint(c.secondary, 0x70));
         }
-        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, most }
+        Scene { marks: d.marks, hits: d.hits, words: d.words, caret, sheet, body, most, outside_at: d.outside_at }
     }
 
     fn head(&self, d: &mut Draw<'_>, head: Rect, left: i32, right: i32, step: u8) {
@@ -2384,6 +2430,19 @@ impl PullPage {
             d.text(tag, word, Style::Age, Align::Center, ink);
             x = tag.x + tag.width + d.px(10.);
         }
+        // Words from outside the repository say so, beside who wrote them.
+        if comment.author != page.viewer && !comment.trusted() && !comment.body.trim().is_empty() {
+            let word = "Outside the repository";
+            let ink = d.theme.status_label("blocked");
+            let tag = Rect { x, y: line.y + d.px(1.), width: d.wide(Style::Age, word) + d.px(12.), height: d.px(18.) };
+            d.fill(tag, 5., tint(ink, 0x24));
+            d.text(tag, word, Style::Age, Align::Center, ink);
+            x = tag.x + tag.width + d.px(10.);
+            if d.outside_at.is_none() {
+                d.outside_at = Some(at.y);
+            }
+            let _ = writeln!(d.words, "pr outside-comment {} {}", Rect { height: d.px(20.), ..at }, comment.author);
+        }
         if comment.at > 0 {
             let age = super::shipping::age(now, comment.at);
             d.text(Rect { x, width: d.wide(Style::Age, &age) + 1, ..line }, &age, Style::Age, Align::Start, c.tertiary);
@@ -2415,6 +2474,7 @@ struct Draw<'t> {
     theme: &'t Theme,
     hover: Option<Spot>,
     held: Option<Spot>,
+    outside_at: Option<i32>,
 }
 
 impl Draw<'_> {

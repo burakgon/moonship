@@ -20,7 +20,7 @@ const NOTE: usize = 64 << 10;
 
 /// The commands of this file, as `projects` names them.
 pub(crate) fn ours(command: &str) -> bool {
-    matches!(command, "pull-page" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "write" | "write-stop")
+    matches!(command, "pull-page" | "pull-log" | "pull-do" | "pull-ask" | "pulls" | "pull-watch" | "pull-shown" | "write" | "write-stop")
 }
 
 /// The host of a workspace's branch, and the branch there.
@@ -74,6 +74,18 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
             let note = note.ok_or("Moonship has not seen a pull request of this workspace yet. Open its page first.")?;
             Ok(format!(r#"{{"version":1,"watch":{}}}"#, note.watch))
         }
+        // The comments from outside the repository the person was shown on
+        // the page (0.30): the page's line counts the others.
+        ("pull-shown", ids) if !ids.is_empty() && ids.len() <= 300 => {
+            if ids.iter().any(|id| id.is_empty() || id.len() > 100 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))) {
+                return Err("Name comments by their ids.".into());
+            }
+            Note::change(id, |note| {
+                note.show(ids.iter().map(|id| (*id).to_owned()).collect());
+                true
+            });
+            Ok(r#"{"version":1}"#.into())
+        }
         ("pull-page", [] | [_]) => {
             let number = match rest {
                 [number] => Some(number.parse::<u64>().map_err(|_| "Name a pull request by its number.")?),
@@ -87,7 +99,7 @@ pub(super) fn run(mut core: UnixStream, args: &[&str]) -> Result<String, String>
                 Note::seen(id, &gh.repo, &branch, page, false);
             }
             let note = Note::read(id).filter(|note| note.watch);
-            let outside = note.as_ref().zip(page.as_ref()).map_or(0, |(note, page)| note.outside(page).len());
+            let outside = note.as_ref().zip(page.as_ref()).map_or(0, |(note, page)| note.unshown(page).len());
             Ok(J::obj()
                 .with("version", 1u64)
                 .with("pull", page.as_ref().map_or(J::Null, Page::json))
@@ -463,6 +475,9 @@ pub(super) struct Note {
     /// The comments of people outside the repository that the person
     /// handed over or saw before the eye opened, by id.
     pub handed: Vec<String>,
+    /// Those the person was shown on the page, by id (0.30): the page's
+    /// line counts every other, whatever was handed.
+    pub shown: Vec<String>,
     /// Why the agent was not told what waits, where it was not: said on
     /// the page with a button that hands it over.
     pub untold: String,
@@ -539,6 +554,7 @@ impl Note {
             streak: n("streak"),
             vouched: j.get("vouched").map(words).unwrap_or_default(),
             handed: j.get("handed").map(words).unwrap_or_default(),
+            shown: j.get("shown").map(words).unwrap_or_default(),
             untold: s("untold"),
             missed: j.get("missed").map(words).unwrap_or_default(),
         })
@@ -572,6 +588,7 @@ impl Note {
             .with("handed", list(&self.handed))
             .with("untold", self.untold.as_str())
             .with("missed", list(&self.missed))
+            .with("shown", list(&self.shown))
     }
 
     pub(super) fn write(&self, id: &str) {
@@ -610,6 +627,30 @@ impl Note {
             .filter(|c| c.author != page.viewer && !c.trusted() && !c.body.trim().is_empty() && !self.handed.contains(&c.id))
             .map(|c| c.id.clone())
             .collect()
+    }
+
+    /// The comments of people outside the repository on it that the person
+    /// was not shown on the page yet, by id, whether or not they were
+    /// handed over or there when the eye opened.
+    pub(super) fn unshown(&self, page: &Page) -> Vec<String> {
+        let threads = page.open_threads().flat_map(|thread| &thread.comments);
+        page.comments
+            .iter()
+            .chain(threads)
+            .filter(|c| c.author != page.viewer && !c.trusted() && !c.body.trim().is_empty() && !self.shown.contains(&c.id))
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
+    /// Notes ids as shown to the person, keeping the newest 300.
+    pub(super) fn show(&mut self, ids: Vec<String>) {
+        for id in ids {
+            if !self.shown.contains(&id) {
+                self.shown.push(id);
+            }
+        }
+        let keep = self.shown.len().saturating_sub(300);
+        self.shown.drain(..keep);
     }
 
     /// Notes ids as handed over, keeping the newest 300.

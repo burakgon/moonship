@@ -29,8 +29,16 @@ impl Viewer {
         }
         if let Some(projects) = self.pulls_projects() {
             let connection = self.connection.clone();
-            self.pulls.tend(&view.waker(), &connection, projects);
+            let free = self.key && self.pulls_row_shown();
+            self.pulls.tend(&view.waker(), &connection, projects, free);
         }
+    }
+
+    /// Whether the Sidebar shows its row of pull requests: the `sidebar`
+    /// builder's setting "Sidebar rows" answers it once the row is joined;
+    /// until then it is shown.
+    fn pulls_row_shown(&self) -> bool {
+        true
     }
 
     /// What the Sidebar's row of pull requests says of them: "2 need you",
@@ -60,7 +68,7 @@ impl Viewer {
         self.finding = None;
         self.screen = None;
         let connection = self.connection.clone();
-        self.pulls.tend(&view.waker(), &connection, projects);
+        self.pulls.tend(&view.waker(), &connection, projects, false);
         if PullsPage::stale(&self.pulls) {
             self.pulls.ask(&view.waker());
         }
