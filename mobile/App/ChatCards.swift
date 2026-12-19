@@ -24,23 +24,163 @@ enum ChatVisible {
 }
 
 /// The engine's own fixed sentences in the phone's language: whole ones,
-/// and those with one place (a command, a file, a name). What is not in the
+/// and those with places (a command, a file, a name). What is not in the
 /// table, the agent's own words among them, is shown as it came.
+///
+/// A key of one place says it `%@`; one of more names them in the order
+/// the English says them, `%1$@`, `%2$@`, and its Turkish holds each once,
+/// in any order. Each place takes as little as it can, the last the rest;
+/// the whole sentence must match. A key whose places are not 1 to n in
+/// order, or whose Turkish lacks one or has one twice, is not read
+/// (`TURKISH-REVIEW.md`, "Rows of two places", as Android's reader).
 struct ChatWords: Sendable {
-    let whole: [String: String]
-    let patterns: [(prefix: String, suffix: String, local: String)]
+    /// A key with places: its words around them, and the phone's words.
+    struct Pattern: Sendable {
+        /// One more than its places: the words before the first, between
+        /// each two, and after the last.
+        let pieces: [String]
+        /// With `%@` for its one place, `%1$@`… for more.
+        let local: String
+        let key: String
 
-    /// The keys with a place that are more than one sentence: "%@ was not
+        /// How long its own words are, to try the longest first.
+        var length: Int { pieces.reduce(0) { $0 + $1.count } }
+
+        init?(key: String, local: String) {
+            let (pieces, places) = Self.split(key)
+            guard let places, !places.isEmpty else { return nil }
+            if places == [0] {
+                guard pieces.count == 2 else { return nil }
+            } else {
+                // %1$@ to %n$@, in the order the English says them, and the
+                // Turkish holds each once, and no other.
+                guard places == Array(1...places.count), let said = Self.split(local).places,
+                    said.sorted() == places
+                else { return nil }
+            }
+            self.pieces = pieces
+            self.local = local
+            self.key = key
+        }
+
+        /// The words around the places of `text`, and the places in order:
+        /// 0 for `%@`, k for `%k$@`; nil places where both kinds stand.
+        static func split(_ text: String) -> (pieces: [String], places: [Int]?) {
+            var pieces = [String]()
+            var places = [Int]()
+            var piece = ""
+            var at = text.startIndex
+            var bare = false
+            var numbered = false
+            while at < text.endIndex {
+                if text[at] == "%" {
+                    let rest = text[text.index(after: at)...]
+                    if rest.hasPrefix("@") {
+                        pieces.append(piece)
+                        piece = ""
+                        places.append(0)
+                        bare = true
+                        at = text.index(at, offsetBy: 2)
+                        continue
+                    }
+                    let digits = rest.prefix { $0.isASCII && $0.isNumber }
+                    let after = rest[digits.endIndex...]
+                    if !digits.isEmpty, digits.count <= 3, after.hasPrefix("$@"), let n = Int(digits), n > 0 {
+                        pieces.append(piece)
+                        piece = ""
+                        places.append(n)
+                        numbered = true
+                        at = text.index(after.startIndex, offsetBy: 2)
+                        continue
+                    }
+                }
+                piece.append(text[at])
+                at = text.index(after: at)
+            }
+            pieces.append(piece)
+            return (pieces, bare && numbered || bare && places.count > 1 ? nil : places)
+        }
+
+        /// What each place of `text` holds, where it is this key's sentence:
+        /// each but the last as little as it can, the last the rest.
+        func places(in text: String) -> [Substring]? {
+            guard let first = pieces.first, let last = pieces.last, text.hasPrefix(first), text.hasSuffix(last) else {
+                return nil
+            }
+            let end = text.index(text.endIndex, offsetBy: -last.count)
+            var found = [Substring](repeating: "", count: pieces.count - 1)
+            func from(_ at: String.Index, place: Int) -> Bool {
+                guard at < end else { return false }
+                if place == pieces.count - 2 {
+                    found[place] = text[at..<end]
+                    return true
+                }
+                let next = pieces[place + 1]
+                var stop = text.index(after: at)
+                while stop < end {
+                    if text[stop...].hasPrefix(next), from(text.index(stop, offsetBy: next.count), place: place + 1) {
+                        found[place] = text[at..<stop]
+                        return true
+                    }
+                    stop = text.index(after: stop)
+                }
+                return false
+            }
+            guard text.count > length, from(text.index(text.startIndex, offsetBy: first.count), place: 0) else { return nil }
+            return found
+        }
+
+        /// The phone's words with the places filled, in one pass: what a
+        /// place holds is never read as a place itself.
+        func said(_ places: [Substring]) -> String {
+            var said = ""
+            var at = local.startIndex
+            while at < local.endIndex {
+                if local[at] == "%" {
+                    let rest = local[local.index(after: at)...]
+                    if rest.hasPrefix("@"), places.count == 1 {
+                        said += places[0]
+                        at = local.index(at, offsetBy: 2)
+                        continue
+                    }
+                    let digits = rest.prefix { $0.isASCII && $0.isNumber }
+                    let after = rest[digits.endIndex...]
+                    if !digits.isEmpty, after.hasPrefix("$@"), let n = Int(digits), (1...places.count).contains(n) {
+                        said += places[n - 1]
+                        at = local.index(after.startIndex, offsetBy: 2)
+                        continue
+                    }
+                }
+                said.append(local[at])
+                at = local.index(after: at)
+            }
+            return said
+        }
+    }
+
+    let whole: [String: String]
+    /// The keys with places, the longest first.
+    let patterns: [Pattern]
+
+    /// The keys with places that are more than one sentence: "%@ was not
     /// started. Its folder is not trusted."
-    let across: [(prefix: String, suffix: String, local: String)]
+    let across: [Pattern]
 
     init(_ entries: [String: String]) {
-        whole = entries.filter { !$0.key.contains("%@") }
-        patterns = entries.compactMap { key, local in
-            let parts = key.components(separatedBy: "%@")
-            return parts.count == 2 ? (parts[0], parts[1], local) : nil
-        }.sorted { $0.prefix.count + $0.suffix.count > $1.prefix.count + $1.suffix.count }
-        across = patterns.filter { Self.sentences(of: $0.prefix + "%@" + $0.suffix).count > 1 }
+        var whole = [String: String]()
+        var patterns = [Pattern]()
+        for (key, local) in entries {
+            let (_, places) = Pattern.split(key)
+            if places?.isEmpty == true {
+                whole[key] = local
+            } else if let pattern = Pattern(key: key, local: local) {
+                patterns.append(pattern)
+            }
+        }
+        self.whole = whole
+        // The longest first; of the same length, by key, as each run the same.
+        self.patterns = patterns.sorted { $0.length != $1.length ? $0.length > $1.length : $0.key < $1.key }
+        across = self.patterns.filter { Self.sentences(of: $0.key).count > 1 }
     }
 
     /// The table for the phone's language: tr.lproj/Engine.strings; none in English.
@@ -55,16 +195,10 @@ struct ChatWords: Sendable {
         return Self.placed(english, in: patterns) ?? english
     }
 
-    /// `english` as a key with one place says it, the longest first.
-    private static func placed(_ english: String, in patterns: [(prefix: String, suffix: String, local: String)])
-        -> String?
-    {
-        for pattern in patterns
-        where english.count > pattern.prefix.count + pattern.suffix.count && english.hasPrefix(pattern.prefix)
-            && english.hasSuffix(pattern.suffix)
-        {
-            let place = String(english.dropFirst(pattern.prefix.count).dropLast(pattern.suffix.count))
-            return pattern.local.replacingOccurrences(of: "%@", with: place)
+    /// `english` as a key with places says it, the longest first.
+    private static func placed(_ english: String, in patterns: [Pattern]) -> String? {
+        for pattern in patterns {
+            if let places = pattern.places(in: english) { return pattern.said(places) }
         }
         return nil
     }
