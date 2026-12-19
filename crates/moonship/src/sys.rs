@@ -1010,6 +1010,16 @@ pub fn utc_offset(at: u64) -> i64 {
     if told.is_null() { 0 } else { tm.gmtoff }
 }
 
+/// Reads the computer's time zone again, as it may have changed since this
+/// process started (a laptop that travelled).
+pub fn reread_time_zone() {
+    unsafe extern "C" {
+        fn tzset();
+    }
+    // SAFETY: tzset takes nothing and sets the C library's own zone.
+    unsafe { tzset() };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

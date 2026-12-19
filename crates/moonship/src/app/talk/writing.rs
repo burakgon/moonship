@@ -166,7 +166,8 @@ impl Talk {
         height
     }
 
-    /// The messages that wait, oldest first: their ids and words.
+    /// The messages that wait, oldest first: their ids and words, a
+    /// scheduled task's said to be its own.
     pub fn queued(&self) -> Vec<(String, String)> {
         self.conv
             .state
@@ -174,7 +175,10 @@ impl Talk {
             .iter()
             .filter_map(|id| id.as_str())
             .filter_map(|id| self.conv.get(id))
-            .map(|item| (item.id.clone(), item.str("text").to_owned()))
+            .map(|item| match item.j.get("task").and_then(|task| task.str("name")) {
+                Some(name) => (item.id.clone(), format!("Scheduled task “{name}”: {}", item.str("text"))),
+                None => (item.id.clone(), item.str("text").to_owned()),
+            })
             .collect()
     }
 

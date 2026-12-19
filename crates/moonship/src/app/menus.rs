@@ -117,6 +117,16 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// The Scheduled Tasks page: what each computer's Core tells agents on
+    /// a clock, and how each run ended.
+    ScheduledTasks = 400,
+    /// Its form, for a new task.
+    NewScheduledTask = 401,
+    /// The Issues page: the GitHub issues of a project of the computer in
+    /// front.
+    Issues = 402,
+    /// Its form, for a new issue.
+    NewIssue = 403,
     /// In a chat: the person's message before the one at the top, the one
     /// after it; the card about the conversation.
     PreviousMessage = 180,
@@ -227,7 +237,7 @@ pub enum Command {
 }
 
 impl Command {
-    const ALL: [Command; 132] = [
+    const ALL: [Command; 136] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -297,6 +307,10 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::ScheduledTasks,
+        Command::NewScheduledTask,
+        Command::Issues,
+        Command::NewIssue,
         Command::PreviousMessage,
         Command::NextMessage,
         Command::AboutConversation,
@@ -391,7 +405,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome
+                | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome | ScheduledTasks
         )
     }
 
@@ -426,6 +440,7 @@ impl Command {
             AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
             ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
             MarkDone | Snooze | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
+            ScheduledTasks | NewScheduledTask | Issues | NewIssue => Reach::Front,
         }
     }
 }
@@ -662,6 +677,10 @@ pub const APP: [Menu; 7] = [
             Do("Pane Above", Command::PaneUp as isize, "\u{f700}", COMMAND | OPTION),
             Do("Pane Below", Command::PaneDown as isize, "\u{f701}", COMMAND | OPTION),
             Separator,
+            Do("Scheduled Tasks", Command::ScheduledTasks as isize, "", 0),
+            Do("New Scheduled Task…", Command::NewScheduledTask as isize, "", 0),
+            Do("Issues", Command::Issues as isize, "", 0),
+            Do("New Issue…", Command::NewIssue as isize, "", 0),
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),

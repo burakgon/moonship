@@ -577,6 +577,39 @@ fn a_follower_whose_words_wait_for_claude_code_rests_and_once_nobody_had_its_cha
     assert!(first.contains("when you are back") && first.contains("It was not sent: nobody had this chat open for a minute while it waited."), "{first}");
 }
 
+/// Claude Code stops itself on Ctrl+Z, as the real program does, and gives
+/// its screen back: the shell's prompt is all the Terminal shows of it. A
+/// message sent then waits with why, never typed at the shell's prompt;
+/// brought back with `fg`, Claude Code gets it.
+#[test]
+fn a_message_for_claude_code_that_stopped_itself_under_its_shell_waits_with_why_and_goes_once_it_is_brought_back() {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let id = ms.open(&["bash", "--noprofile", "--norc", "-i"]);
+    ms.wait_for_screen(&id, at_prompt);
+    ms.ok(&["write", &id, "claude\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stand-in Claude Code in a terminal")));
+    say(&ms, &id, "begun in the terminal", "answered", 1);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "stop itself\r"]);
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("Stopped")) && !rows.iter().any(|r| r.contains('❯')));
+    let pastes = log(&ms).matches("pasted").count();
+    let sent = client.ask(r#"{"do":"send","text":"when you are back"}"#);
+    let mine = field(&sent, "id").unwrap_or_else(|| panic!("{sent}"));
+    let why = format!("Claude Code in Terminal {id} is stopped or behind another program. It is typed once Claude Code is in front again.");
+    let waits = client.until(|l| l.contains(r#""text":"when you are back""#) && (l.contains(&why) || l.contains(r#""state":"failed""#)));
+    assert!(waits.last().is_some_and(|l| l.contains(&why) && l.contains(r#""state":"sending""#)), "{}", waits.join("\n"));
+    // Nothing goes to the shell meanwhile.
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(log(&ms).matches("pasted").count(), pastes);
+    let screen = ms.ok(&["read", &id]);
+    assert!(!screen.contains("when you are back"), "{screen}");
+    ms.ok(&["write", &id, "fg\r"]);
+    let went = client.until(|l| l.contains(&format!(r#""id":"{mine}""#)) && (l.contains(r#""state":"sent""#) || l.contains(r#""state":"failed""#))).join("\n");
+    assert!(!went.contains(r#""state":"failed""#) && log(&ms).matches("pasted").count() == pastes + 1, "{went}\n{}", log(&ms));
+}
+
 #[test]
 fn pictures_go_with_a_message_into_the_terminal_where_claude_code_marks_each_before_the_words() {
     let ms = agents();
