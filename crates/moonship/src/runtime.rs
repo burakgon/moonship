@@ -1,7 +1,8 @@
 //! Where a Core keeps its socket, lock and pid: one directory per user,
 //! private to them. `MOONSHIP_RUNTIME_DIR` points elsewhere, as tests do.
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct Runtime {
@@ -67,12 +68,23 @@ fn default_dir() -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn default_dir() -> PathBuf {
-    let uid = crate::sys::uid();
-    let run = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
-    if run.is_dir() { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) }
+    runtime_in(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), crate::sys::uid(), &|p| p.is_dir())
+}
+
+/// The folder of a Linux session whose XDG_RUNTIME_DIR is `xdg`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn runtime_in(xdg: Option<&OsStr>, uid: u32, is_dir: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let run = xdg.map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
+    if is_dir(&run) { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) }
+}
+
+/// The account's own folder on Linux: its session's, as XDG_RUNTIME_DIR
+/// says, where HOME is the account's home by its password entry, wherever
+/// its desktop keeps it; else the one the system keeps for the account.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn account_runtime(home: Option<&OsStr>, account: Option<&Path>, xdg: Option<&OsStr>, uid: u32, is_dir: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let own = home.is_some_and(|home| Some(Path::new(home)) == account);
+    runtime_in(xdg.filter(|_| own), uid, is_dir)
 }
 
 /// Where the person's own directory is, by the account as the system keeps
@@ -85,7 +97,6 @@ pub(crate) fn account_dir() -> Option<PathBuf> {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn account_dir() -> Option<PathBuf> {
-    let uid = crate::sys::uid();
-    let run = PathBuf::from(format!("/run/user/{uid}"));
-    Some(if run.is_dir() { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) })
+    let (home, xdg) = (std::env::var_os("HOME"), std::env::var_os("XDG_RUNTIME_DIR"));
+    Some(account_runtime(home.as_deref(), crate::sys::account_home().as_deref(), xdg.as_deref(), crate::sys::uid(), &|p| p.is_dir()))
 }
