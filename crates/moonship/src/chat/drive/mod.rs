@@ -319,6 +319,7 @@ pub trait Driver {
     }
     /// Back from the Terminal: how to read what was said there since the
     /// message with key `after`, as items; it runs on a thread of its own.
+    /// An item `{"unread":true}` among them says it could not be read.
     fn reader(&mut self, _after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
         Box::new(Vec::new)
     }

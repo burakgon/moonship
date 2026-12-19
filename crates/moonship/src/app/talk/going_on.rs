@@ -119,6 +119,19 @@ impl Talk {
         let can = self.conv.state.arr("can").iter().any(|c| c.as_str() == Some("go-on"));
         let carry = (Press::Carry, plan.fallback.as_ref().map_or_else(|| "Continue With…".to_owned(), |to| format!("Continue with {to}")));
         let past = until.is_some_and(|until| until / 1000. <= plan.now as f64);
+        // Where it cannot be known, it did not go on, and says why.
+        if let Some(missed) = self.limit().and_then(|limit| limit.str("missed")) {
+            let then = if past { "Did not go on at the reset".to_owned() } else { until.map_or_else(|| "Will not go on at the reset".to_owned(), |until| format!("Will not go on at {}", clock(until))) };
+            let (why, short) = match missed {
+                "terminal" => ("Moonship could not read the Terminal", "Could not read the Terminal."),
+                _ => ("Moonship could not tell which conversation the chat holds", "Conversation not known."),
+            };
+            let controls = if past { vec![(Press::Now, "Go On Now".to_owned()), carry] } else { vec![carry] };
+            return (format!("{then}: {why}."), short.to_owned(), controls);
+        }
+        if self.limit().is_some_and(|limit| limit.flag("passed")) {
+            return (format!("{name} plan stopped this turn. The reset time it gave has passed: send a message to go on."), "Its reset time passed.".to_owned(), vec![carry]);
+        }
         match (self.going_at(), until) {
             (Some(at), _) => (format!("Goes on at {} unless you write first.", clock(at)), format!("Goes on at {}.", clock(at)), vec![(Press::Off, "Don't Go On".to_owned()), carry]),
             (None, Some(until)) if past => (format!("{name} plan started anew at {}.", clock(until)), format!("Started anew at {}.", clock(until)), vec![(Press::Now, "Go On Now".to_owned())]),

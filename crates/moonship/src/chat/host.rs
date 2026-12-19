@@ -422,9 +422,16 @@ impl Host {
         }
         if let Some(reading) = &self.reading {
             match reading.try_recv() {
-                Ok(items) => {
+                Ok(mut items) => {
                     self.reading = None;
+                    // What could not be read is not known: going on at a
+                    // reset is off for the turn its plan stopped.
+                    let unread = items.iter().any(|item| item.flag("unread"));
+                    items.retain(|item| !item.flag("unread"));
                     self.talk.import(items);
+                    if unread {
+                        self.talk.going_unread();
+                    }
                     self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
                     self.settle();
                     // An update that came meanwhile takes over now.
@@ -433,6 +440,7 @@ impl Host {
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.reading = None;
+                    self.talk.going_unread();
                     self.talk.apply(super::drive::Event::State(J::obj().with("form", J::Null)), self.driver.as_mut());
                 }
             }
