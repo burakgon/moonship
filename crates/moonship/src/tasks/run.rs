@@ -682,8 +682,11 @@ fn following(task: &Task, run: &mut Run, chat: &mut Chat, message: &str, own: bo
         let asked = asked_to_stop(&task.id);
         // A turn of the person's is never stopped for a task.
         if persons && ours.is_some() && (asked.is_some() || passed) {
-            let why = if asked.is_some() { "Stopped by you. The turn of yours its words went into goes on." } else { "Its time limit passed in your turn, which goes on." };
-            return Ok((End::Stopped, why.into()));
+            let why = match &asked {
+                Some(asked) => format!("{asked} The turn of yours its words went into goes on."),
+                None => "Its time limit passed in your turn, which goes on.".into(),
+            };
+            return Ok((End::Stopped, why));
         }
         let why = if let Some(why) = asked {
             why

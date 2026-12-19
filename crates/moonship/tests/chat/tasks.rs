@@ -152,13 +152,18 @@ fn conversation(ms: &Moonship, folder: &str, id: &str) {
 /// conversation's Terminal, the person's connection to it and the id of
 /// the run's message, once it waits in its queue.
 fn busy_conversation(ms: &Moonship) -> (String, String, Client, String) {
+    busy_with(ms, "Fix it")
+}
+
+/// As `busy_conversation`, with the task's words.
+fn busy_with(ms: &Moonship, words: &str) -> (String, String, Client, String) {
     write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
     let folder = ms.dir.join("folder").canonicalize().unwrap();
     let folder = folder.to_str().unwrap();
     ms.ok(&["projects", "add", folder]);
     let id = "6f1d3c2a-8b4e-4f5a-9c7d-0e1f2a3b4c5d";
     conversation(ms, folder, id);
-    let made = ms.ok(&["tasks", "add", "Nightly review", "--when", "daily 03:00", "--words", "Fix it", "--conversation", "claude", id]);
+    let made = ms.ok(&["tasks", "add", "Nightly review", "--when", "daily 03:00", "--words", words, "--conversation", "claude", id]);
     let task = field(&made, "id").unwrap();
     let opened = ms.ok(&["projects", "resume", "claude", id, "chat"]);
     let terminal = number(&opened, "terminal").unwrap().to_string();
@@ -167,7 +172,7 @@ fn busy_conversation(ms: &Moonship) -> (String, String, Client, String) {
     super::claude::logged(ms, "turn wait");
     ms.ok(&["tasks", "run", &task]);
     // Its words wait behind the person's turn, as the task's.
-    let lines = person.until(|l| l.contains(r#""task":{"id":""#) && l.contains(r#""state":"waiting""#) && l.contains("Fix it"));
+    let lines = person.until(|l| l.contains(r#""task":{"id":""#) && l.contains(r#""state":"waiting""#) && l.contains(words));
     let message = lines.last().and_then(|line| field(line, "id")).unwrap();
     (task, terminal, person, message)
 }
@@ -506,10 +511,11 @@ fn a_task_s_words_waiting_in_a_chat_of_a_terminal_go_with_it_and_are_not_kept_as
 #[test]
 fn a_task_s_words_the_person_sends_into_their_own_turn_leave_that_turn_to_them() {
     let ms = agents();
-    let (task, _, mut person, message) = busy_conversation(&ms);
+    // Words that keep the stand-in's turn going once they are in it.
+    let (task, _, mut person, message) = busy_with(&ms, "wait");
     // Sent now, into the person's turn under way: that turn is theirs.
     person.ask(&format!(r#"{{"do":"now","id":"{message}"}}"#));
-    super::claude::logged(&ms, "steer now Fix it");
+    super::claude::logged(&ms, "steer now wait");
     let deadline = Instant::now() + Duration::from_secs(20);
     while newest(&ms, &task).contains(r#""met":"""#) {
         assert!(Instant::now() < deadline, "{}", newest(&ms, &task));

@@ -798,6 +798,8 @@ sub turn {
                 out({ type => 'user', message => $next->{message}, parent_tool_use_id => undef, uuid => $next->{uuid}, isReplay => JSON::PP::true, session_id => $session });
                 begin_message("${msg}s");
                 stream_text("${msg}s", 0, 'text', 'Steered: ' . $next->{message}{content}[-1]{text});
+                # Steered with "wait", the turn goes on until it is stopped.
+                if (($next->{message}{content}[-1]{text} // '') eq 'wait') { $uuid = $next->{uuid}; next; }
                 return finish($next->{uuid});
             }
             if (($next->{type} // '') eq 'user') {
