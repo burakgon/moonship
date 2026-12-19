@@ -182,8 +182,9 @@
 
 - Browser profiles keep their cookies, storage and cache apart, so a site can be signed in twice, as two accounts: View ▸ Browser Profiles…. A project can have its own, and its pages and its agents’ open there.
 - A private page (⇧⌘N) keeps nothing once the last private page closes.
-- Import Cookies… brings your sign-ins from Chrome, Arc, Brave, Edge, Chromium, Vivaldi, Opera, Helium, Safari, Firefox or Zen, for the sites you tick and no others. Nothing is ticked before you choose.
+- Import Cookies… brings your sign-ins from Chrome, Arc, Brave, Edge, Chromium, Vivaldi, Opera, Helium, Safari, Firefox or Zen, for the sites you tick and no others. Nothing is ticked before you choose, and only the cookies the profile has of those sites are replaced.
 - Point at Elements, in the page’s … menu: press parts of a page and write a note on each. Add to Chat puts them in the agent’s field with their pictures, and Paste in Terminal writes them as words.
+- The agent reads what the page wrote under the page’s name, never as yours. Field values, scripts and secrets of known shapes are left out, and the card says so. A picture you hand to an agent stays for a day, through quits and updates.
 - A page’s tab shows when it plays sound, and a press mutes it. A red count shows the errors it logged, and a press lists them.
 - Reload Without Cache (⇧⌘R) and Find in Page… (⌘F) are in the page’s menu, and zoom is kept per site.
 - From a shell: moonship browser open --profile Work, moonship browser profiles and moonship browser elements.
