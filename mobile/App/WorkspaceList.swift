@@ -27,7 +27,7 @@ extension Computer {
         for id in layout.profiles.keys { titles[id] = profileTitle(of: id) }
         return ListComputer(
             rows: rows, facts: facts, layout: layout, selected: selected, starts: projects.starts, names: names,
-            last: last, user: profile.endpoint.user, plain: plain, profiles: titles)
+            last: last, user: profile.endpoint.user, plain: plain, profiles: titles, now: clock())
     }
 
     /// This computer's clock at `date`, where it told how far it is from
@@ -39,7 +39,22 @@ extension Computer {
     /// This computer's workspaces, as the list shows them.
     var entries: [ListEntry] { listing.entries(now: clock()) }
 
-    func state(of id: TerminalID) -> WorkspaceState { ListComputer.state(facts[id], unseen: layout.unseen) }
+    func state(of id: TerminalID) -> WorkspaceState {
+        let plan = facts[id].flatMap { $0.attentionStatus == "error" ? layout.list?.plans[id] : nil }
+        return ListComputer.state(facts[id], unseen: layout.unseen, plan: plan, now: clock())
+    }
+
+    /// Whether a Terminal's conversation waits for its plan: its Status is
+    /// the error a reader of before shows, which is no failure.
+    func waitsForPlan(_ id: TerminalID) -> Bool { [.plan, .planNeedsYou].contains(state(of: id)) }
+
+    /// A Terminal's sign and how it goes, as a tab and a menu say it.
+    func glyph(of id: TerminalID) -> String {
+        waitsForPlan(id) ? "clock" : (facts[id] ?? Facts(id: id)).glyph
+    }
+    func subtitle(of id: TerminalID) -> String {
+        waitsForPlan(id) ? says(id) : (facts[id] ?? Facts(id: id)).subtitle
+    }
 
     /// The home folder of the account as `~`, where it can be told.
     func abbreviate(_ path: String) -> String {
@@ -49,7 +64,8 @@ extension Computer {
     /// One line of what a Terminal's program or agent says. `words`: the
     /// engine's, for a chat's line, which the engine writes.
     func says(_ id: TerminalID, words: ChatWords = .shared) -> String {
-        var listing = ListComputer(rows: [], facts: facts, layout: layout, selected: selected, user: profile.endpoint.user)
+        var listing = ListComputer(
+            rows: [], facts: facts, layout: layout, selected: selected, user: profile.endpoint.user, now: clock())
         listing.words = words
         return listing.says(id)
     }
@@ -149,6 +165,8 @@ extension WorkspaceState {
         case .waiting: String(localized: "Waiting for you")
         case .done: String(localized: "Done")
         case .failed: String(localized: "Failed")
+        case .plan: String(localized: "Waiting for its plan")
+        case .planNeedsYou: String(localized: "Its plan stopped it")
         case .quiet: nil
         }
     }
@@ -185,6 +203,10 @@ struct WorkspaceSignal: View {
         case .failed:
             Image(systemName: "exclamationmark.circle").foregroundStyle(Ink.failed).font(.system(size: size * 0.9))
                 .frame(width: size, height: size).accessibilityLabel("Failed")
+        case .plan, .planNeedsYou:
+            // A plan's stop is no failure: a clock, in the warning colour.
+            Image(systemName: "clock").foregroundStyle(Ink.waiting).font(.system(size: size * 0.85))
+                .frame(width: size, height: size).accessibilityLabel(Text(state.spoken ?? ""))
         case .quiet: EmptyView()
         }
     }
@@ -733,7 +755,7 @@ struct WorkspaceList: View {
 
     private func lineInk(_ state: WorkspaceState, failed: Bool = false) -> Color {
         switch state {
-        case .waiting: Ink.waitingText
+        case .waiting, .planNeedsYou: Ink.waitingText
         case .failed: Ink.failed
         case .quiet: failed ? Ink.failed : Ink.tertiary
         default: Ink.secondary
@@ -1004,7 +1026,8 @@ struct WorkspaceList: View {
                     Text(verbatim: helper.name).fontWeight(.medium).foregroundStyle(.primary)
                     if !helper.line.isEmpty {
                         Text(verbatim: helper.line).foregroundStyle(
-                            helper.state == .waiting ? Ink.waitingText : helper.state == .failed ? Ink.failed : Ink.secondary)
+                            helper.state == .waiting || helper.state == .planNeedsYou
+                                ? Ink.waitingText : helper.state == .failed ? Ink.failed : Ink.secondary)
                     }
                 }
                 .font(.system(size: size.helperWords)).lineLimit(1).padding(.leading, size.gap)

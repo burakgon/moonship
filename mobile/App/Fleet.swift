@@ -578,9 +578,17 @@ final class Fleet {
         else { return }
         let message = UNMutableNotificationContent()
         message.title = "Moonship"
+        let plan = facts.attentionStatus == "error" ? host.layout.list?.plans[facts.id] : nil
         message.body =
             switch facts.attentionStatus {
             case "blocked": String(localized: "An agent is waiting for you.")
+            // A plan's stop is no failure: what the bell says of it.
+            case "error" where plan != nil:
+                plan.map { plan in
+                    let agent = AgentName.maker(facts)?.title ?? String(localized: "An agent")
+                    let now = host.clock() ?? UInt64(Date.now.timeIntervalSince1970)
+                    return "\(PlanStopWords.title(plan.limit, agent: agent)). \(PlanStopWords.line(plan, now: now))."
+                } ?? ""
             case "error": String(localized: "An agent reported an error.")
             default: String(localized: "An agent finished a task.")
             }

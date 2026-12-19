@@ -154,12 +154,17 @@ struct ChatRowView: View {
                     Button {
                         toggle(item.id)
                     } label: {
+                        // One its plan stopped did not fail: it waits for its plan.
+                        let plan = item["end"]?.string == "failed" && item["by"]?.string == "plan"
                         HStack(spacing: 4) {
-                            Text(ChatTime.worked(ms, end: item["end"]?.string, steps: steps))
+                            Text(
+                                plan
+                                    ? ChatTime.steps(PlanStopWords.fold(ms), steps)
+                                    : ChatTime.worked(ms, end: item["end"]?.string, steps: steps))
                             Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                         }
-                        .chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+                        .chatFont(size: 14.5).foregroundStyle(plan ? Ink.waitingText : Ink.secondary)
                         .frame(minHeight: 34)
                     }
                     .buttonStyle(.plain)
@@ -403,8 +408,10 @@ enum ChatTime {
     }
 
     /// "Worked for 1 m 12 s · 5 steps".
-    static func worked(_ ms: Int, end: String?, steps: Int) -> String {
-        let head = worked(ms, end: end)
+    static func worked(_ ms: Int, end: String?, steps: Int) -> String { Self.steps(worked(ms, end: end), steps) }
+
+    /// A turn's head with how many steps it folds.
+    static func steps(_ head: String, _ steps: Int) -> String {
         guard steps > 0 else { return head }
         return head + " · " + (steps == 1 ? String(localized: "1 step") : String(localized: "\(steps) steps"))
     }

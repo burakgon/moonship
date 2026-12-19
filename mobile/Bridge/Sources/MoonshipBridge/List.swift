@@ -67,14 +67,110 @@ public struct ListState: Equatable, Sendable {
     /// How the notifications changed: a new number asks for them anew.
     public var revision: UInt64 = 0
     public var unread: UInt32 = 0
+    /// Each Terminal whose conversation waits for its plan (0.29): told
+    /// only while its Status is the error a reader of before shows.
+    public var plans: [TerminalID: PlanStop] = [:]
     /// The awake flag told again at its end; nil where it was not.
     public var awake: Bool?
     public init() {}
 }
 
+/// A conversation whose turn its agent's plan stopped: it waits for its
+/// plan, and is no failure (`plan_stop.rs`). One fact, told in the Sidebar
+/// answer and in a chat's state, in the same words everywhere.
+public struct PlanStop: Equatable, Sendable {
+    public enum Case: String, Sendable, CaseIterable {
+        /// It goes on by itself at the reset.
+        case goesOn = "goes-on"
+        /// Used up until the reset, and nothing set to go on then.
+        case usedUp = "used-up"
+        /// Never told: one used up whose reset passed.
+        case anew
+        /// The reset its agent named had passed when the turn stopped.
+        case passed
+        /// It will not go on: the Terminal could not be read back.
+        case willNotTerminal = "will-not-terminal"
+        /// It will not go on: which conversation the chat holds is not known.
+        case willNotConversation = "will-not-conversation"
+    }
+
+    public let `case`: Case
+    /// When its plan starts anew, or when it goes on, in seconds since 1970
+    /// by the clock of the computer that told it.
+    public let until: UInt64?
+    /// What its limit is called: "5-hour limit", "weekly limit".
+    public let limit: String
+
+    public init(case: Case, until: UInt64?, limit: String) {
+        self.case = `case`
+        self.until = until.flatMap { $0 > 0 ? $0 : nil }
+        self.limit = Self.called(limit)
+    }
+
+    /// The name of a limit as told, at most 48 bytes, else "usage limit".
+    static func called(_ name: String) -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            return "usage limit"
+        }
+        var cut = String.UnicodeScalarView()
+        var bytes = 0
+        for scalar in name.unicodeScalars {
+            bytes += String(scalar).utf8.count
+            guard bytes <= 48 else { break }
+            cut.append(scalar)
+        }
+        return String(cut)
+    }
+
+    /// As a chat's state tells it (`planStop`, its time in ms); of a chat's
+    /// program of before, made of what it told (`usedUp`, `goOn`).
+    public init?(state: [String: ChatValue]) {
+        if let told = state["planStop"], let word = told["case"]?.string {
+            guard let known = Case(rawValue: word) else { return nil }
+            self.init(case: known, until: Self.seconds(told["until"]?.number), limit: told["limit"]?.string ?? "")
+            return
+        }
+        let used = state["usedUp"].flatMap { $0.object == nil ? nil : $0 }
+        let goingAt = state["goOn"]?["at"]?.number
+        guard used != nil || goingAt != nil else { return nil }
+        let until = Self.seconds(used?["until"]?.number)
+        let going = Self.seconds(goingAt)
+        let known: Case =
+            switch (used?["missed"]?.string, used?["passed"]?.bool == true, going) {
+            case ("terminal"?, _, _): .willNotTerminal
+            case (.some(_), _, _): .willNotConversation
+            case (nil, true, _): .passed
+            case (nil, false, .some(_)): .goesOn
+            case (nil, false, nil): .usedUp
+            }
+        self.init(case: known, until: known == .goesOn ? going : until ?? going, limit: "")
+    }
+
+    private static func seconds(_ ms: Double?) -> UInt64? {
+        guard let ms, ms.isFinite, ms > 0, ms < 1e15 else { return nil }
+        return UInt64(ms / 1000)
+    }
+
+    /// Its way at `now`: one used up started anew once its reset passed.
+    public func caseAt(_ now: UInt64) -> Case {
+        if self.case == .usedUp, let until, until <= now { return .anew }
+        return self.case
+    }
+
+    /// Whether nothing goes on without the person at `now`.
+    public func needsYou(_ now: UInt64) -> Bool {
+        switch caseAt(now) {
+        case .goesOn: false
+        case .usedUp: until == nil
+        case .anew, .passed, .willNotTerminal, .willNotConversation: true
+        }
+    }
+}
+
 /// One entry of the bell's list, as the computer keeps it.
 public struct ListNotice: Identifiable, Equatable, Sendable, Decodable {
-    public enum Kind: String, Sendable { case done, asks, failed, checks, tasks }
+    public enum Kind: String, Sendable { case done, asks, failed, checks, tasks, limit }
     public let number: UInt64
     public let kind: Kind?
     public let title, body, workspace, link, about: String

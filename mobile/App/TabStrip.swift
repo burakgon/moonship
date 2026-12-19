@@ -158,7 +158,7 @@ struct TabStrip: View {
             .accessibilityShowsLargeContentViewer {
                 Text(verbatim: title(item, terminal))
             }
-            .accessibilityValue(Text(verbatim: terminal.facts.subtitle))
+            .accessibilityValue(Text(verbatim: host.subtitle(of: terminal.id)))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .contextMenu { TerminalMenu(host: host, id: terminal.id) }
         }

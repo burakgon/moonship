@@ -4,7 +4,10 @@ import MoonshipBridge
 /// What goes on in a workspace or a Terminal, by how much it asks of the
 /// person. The same order as the desktop's.
 enum WorkspaceState: Int, Comparable {
-    case quiet, done, working, waiting, failed
+    /// `plan`: its conversation waits for its plan, which goes on by itself
+    /// or could; `planNeedsYou`: nothing goes on without the person (0.29).
+    /// Neither is a failure. In the window's order of what asks most.
+    case quiet, plan, done, working, planNeedsYou, waiting, failed
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 }
 
@@ -35,23 +38,40 @@ enum WorkspaceState: Int, Comparable {
     /// would be.
     var profiles: [TerminalID: String] = [:]
     var words = ChatWords.shared
+    /// The computer's clock now, where it told one: whether a plan's reset
+    /// passed is told by it.
+    var now: UInt64?
 
     private static let shells: Set<String> = [
         "sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh",
     ]
 
-    static func state(_ facts: Facts?, unseen: Set<TerminalID>) -> WorkspaceState {
+    static func state(_ facts: Facts?, unseen: Set<TerminalID>, plan: PlanStop? = nil, now: UInt64? = nil)
+        -> WorkspaceState
+    {
         guard let facts, facts.exitStatus == nil, !facts.status.isEmpty || facts.questions > 0 else { return .quiet }
         switch facts.attentionStatus {
         case "working": return .working
         case "blocked": return .waiting
+        // A plan's stop is no failure: it waits for its plan.
+        case "error" where plan != nil:
+            return plan?.needsYou(now ?? UInt64(Date.now.timeIntervalSince1970)) == true ? .planNeedsYou : .plan
         case "error": return .failed
         case "done" where unseen.contains(facts.id): return .done
         default: return .quiet
         }
     }
 
-    func state(of id: TerminalID) -> WorkspaceState { Self.state(facts[id], unseen: layout.unseen) }
+    func state(of id: TerminalID) -> WorkspaceState {
+        Self.state(facts[id], unseen: layout.unseen, plan: plan(id), now: now)
+    }
+
+    /// What its computer told of a Terminal's conversation waiting for its
+    /// plan, while its Status is the error a reader of before shows.
+    func plan(_ id: TerminalID) -> PlanStop? {
+        guard let facts = facts[id], facts.exitStatus == nil, facts.attentionStatus == "error" else { return nil }
+        return layout.list?.plans[id]
+    }
 
     /// The home folder of the account as `~`, where it can be told.
     func abbreviate(_ path: String) -> String {
@@ -75,6 +95,8 @@ enum WorkspaceState: Int, Comparable {
             return shell && Self.shells.contains(facts.program) ? folder : facts.displayName
         }
         if facts.exitStatus != nil { return String(localized: "Ended") }
+        // Its plan's stop says the way it waits, whatever its agent said.
+        if let plan = plan(id) { return PlanStopWords.line(plan, now: now ?? UInt64(Date.now.timeIntervalSince1970)) }
         let said =
             switch (facts.attentionKind, facts.questions) {
             case ("question", 1): String(localized: "There’s a question for you")
@@ -434,8 +456,8 @@ enum ListShows: String, CaseIterable, Identifiable {
     func shows(_ state: WorkspaceState) -> Bool {
         switch self {
         case .all, .archived: true
-        case .needsYou: state == .waiting || state == .failed
-        case .working: state == .working
+        case .needsYou: state == .waiting || state == .failed || state == .planNeedsYou
+        case .working: state == .working || state == .plan
         }
     }
 }

@@ -35,8 +35,13 @@ private func line(_ json: String) -> [String: ChatValue] {
 
     private let workspace = "0123456789abcdef0123456789abcdef"
 
-    /// The list's part after the awake flag, as `Sidebar::write` puts it.
-    private func tail(_ w: inout Writer, put: UInt32 = 1, kind: UInt32 = 1) {
+    /// The list's part after the awake flag, as `Sidebar::write` puts it;
+    /// `plans`, where given, between the unread count and the flag that
+    /// closes it, as a Core with plans' stops writes them.
+    private func tail(
+        _ w: inout Writer, put: UInt32 = 1, kind: UInt32 = 1,
+        plans: [(UInt32, String, UInt64, String)]? = nil
+    ) {
         w.u32(2)
         w.u32(7)
         w.string(workspace)
@@ -63,6 +68,15 @@ private func line(_ json: String) -> [String: ChatValue] {
         w.u64(5050)
         w.u64(44)
         w.u32(3)
+        if let plans {
+            w.u32(UInt32(plans.count))
+            for (id, word, until, limit) in plans {
+                w.u32(id)
+                w.string(word)
+                w.u64(until)
+                w.string(limit)
+            }
+        }
         w.u32(0)
     }
 
@@ -101,6 +115,81 @@ private func line(_ json: String) -> [String: ChatValue] {
             let read = try sidebar(torn)
             #expect(read.list == nil && read.ordered == before.ordered)
         }
+    }
+
+    @Test func aSidebarTellsEachConversationThatWaitsForItsPlanOrNoneAsAComputerOfBeforeDoes() throws {
+        // With the field: of a Terminal it lists, in a case this app knows.
+        var w = head()
+        tail(
+            &w,
+            plans: [
+                (7, "goes-on", 6000, "5-hour limit"), (8, "passed", 0, "not listed"), (9, "a-later-case", 0, "x"),
+                (9, "used-up", 0, ""),
+            ])
+        let told = try sidebar(w)
+        let list = try #require(told.list)
+        #expect(list.plans == [7: PlanStop(case: .goesOn, until: 6000, limit: "5-hour limit"), 9: PlanStop(case: .usedUp, until: nil, limit: "usage limit")])
+        #expect(list.revision == 44 && list.unread == 3 && list.marks.count == 2 && !told.awake)
+        // With an empty list, and without the field as a Core of 0.29
+        // without plans' stops tells it: none, and the rest as it was.
+        for plans in [[], nil] as [[(UInt32, String, UInt64, String)]?] {
+            var w = head()
+            tail(&w, plans: plans)
+            let read = try sidebar(w)
+            #expect(read.list?.plans.isEmpty == true && read.list?.unread == 3 && !read.awake)
+        }
+        // As 0.28 tells it: no list at all.
+        #expect(try sidebar(head()).list == nil)
+        // A part that does not read: none, and the flag read where it ends
+        // the answer.
+        for broken in [[(7, String(repeating: "c", count: 65), 1, "x")], [(7, "goes-on", 1, String(repeating: "n", count: 300))]]
+            as [[(UInt32, String, UInt64, String)]]
+        {
+            var w = head()
+            tail(&w, plans: broken)
+            let read = try sidebar(w)
+            #expect(read.list?.plans.isEmpty == true && read.list?.revision == 44 && !read.awake)
+        }
+        var counted = head()
+        tail(&counted, plans: [])
+        var torn = Writer()
+        torn.data = counted.data.dropLast(8) + Data(little: UInt32(3)) + Data(little: UInt32(1))
+        let read = try sidebar(torn)
+        #expect(read.list?.plans.isEmpty == true && read.awake)
+    }
+
+    @Test func aPlansStopIsReadFromTheChatAsEveryPlaceSaysIt() throws {
+        let now: UInt64 = 1_800_000_000
+        let told = try #require(PlanStop(state: line(#"{"planStop":{"case":"used-up","until":1800003600000,"limit":"weekly limit"}}"#)))
+        #expect(told == PlanStop(case: .usedUp, until: 1_800_003_600, limit: "weekly limit"))
+        #expect(told.caseAt(now) == .usedUp && !told.needsYou(now))
+        // Once its reset passed it started anew, and needs the person.
+        #expect(told.caseAt(now + 3600) == .anew && told.needsYou(now + 3600))
+        #expect(PlanStop(case: .usedUp, until: nil, limit: "").needsYou(now))
+        #expect(!PlanStop(case: .goesOn, until: 0, limit: "").needsYou(now))
+        for word in ["passed", "will-not-terminal", "will-not-conversation"] {
+            #expect(PlanStop(case: try #require(PlanStop.Case(rawValue: word)), until: now + 60, limit: "").needsYou(now))
+        }
+        #expect(PlanStop(state: line(#"{"planStop":{"case":"later"}}"#)) == nil)
+        // A chat's program of before: made of what it told.
+        let made: [(String, PlanStop.Case, UInt64)] = [
+            (#"{"usedUp":{"until":1800003600000},"goOn":{"at":1800003660000}}"#, .goesOn, 1_800_003_660),
+            (#"{"usedUp":{"until":1800003600000}}"#, .usedUp, 1_800_003_600),
+            (#"{"usedUp":{"until":1800003600000,"passed":true}}"#, .passed, 1_800_003_600),
+            (#"{"usedUp":{"missed":"terminal"},"goOn":{"at":1800003660000}}"#, .willNotTerminal, 1_800_003_660),
+            (#"{"usedUp":{"missed":"conversation"}}"#, .willNotConversation, 0),
+        ]
+        for (json, known, until) in made {
+            let stop = try #require(PlanStop(state: line(json)), "\(json)")
+            #expect(stop.case == known && stop.until == (until == 0 ? nil : until) && stop.limit == "usage limit", "\(json)")
+        }
+        #expect(PlanStop(state: line(#"{"usedUp":null,"limit":{"until":1}}"#)) == nil)
+        // A name is cut at 48 bytes, never inside a letter.
+        #expect(PlanStop(case: .usedUp, until: nil, limit: String(repeating: "é", count: 30)).limit.utf8.count == 48)
+        #expect(PlanStop(case: .usedUp, until: nil, limit: "a\u{7}b").limit == "usage limit")
+        // The bell's kind of it.
+        let bell = try #require(ListNotices.reading(#"{"notifications":[{"number":1,"kind":"limit","title":"Claude Code reached its 5-hour limit"}]}"#))
+        #expect(bell.notifications.first?.kind == .limit)
     }
 
     @Test func theListIsAskedByTag130AndNeverPastEightKilobytes() throws {

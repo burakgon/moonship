@@ -505,6 +505,8 @@ struct NoticesSheet: View {
         case .failed?: "exclamationmark.triangle"
         case .checks?: "checklist"
         case .tasks?: "calendar.badge.clock"
+        // A plan's stop is no failure: a clock, in the warning colour.
+        case .limit?: "clock"
         case nil: "bell"
         }
     }
@@ -512,7 +514,7 @@ struct NoticesSheet: View {
     static func ink(_ kind: ListNotice.Kind?) -> Color {
         switch kind {
         case .done?: Ink.done
-        case .asks?: Ink.waitingText
+        case .asks?, .limit?: Ink.waitingText
         case .failed?: Ink.failed
         default: Ink.secondary
         }

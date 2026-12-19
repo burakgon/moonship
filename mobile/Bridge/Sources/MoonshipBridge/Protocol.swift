@@ -680,12 +680,42 @@ struct Reader {
             }
             state.revision = try u64()
             state.unread = try u32()
+            // Each Terminal whose conversation waits for its plan, its count
+            // first: a computer of before tells only the awake flag after the
+            // unread count. A part that does not read is passed by, and the
+            // flag is read where it ends the answer.
+            if available >= 8 {
+                let at = offset
+                if let plans = try? plans(ids) {
+                    state.plans = plans
+                } else {
+                    offset = max(at, data.count - 4)
+                }
+            }
             if available >= 4 { state.awake = try u32() == 1 }
             return state
         } catch {
             offset = start
             return nil
         }
+    }
+
+    /// The plans' stops of the Sidebar answer (0.29): each with its
+    /// Terminal, its case, its time (0 for none) and its limit's name. One of
+    /// a case this app does not know is read past.
+    mutating func plans(_ ids: Set<TerminalID>) throws -> [TerminalID: PlanStop] {
+        var plans = [TerminalID: PlanStop]()
+        for _ in 0..<(try count(limit: 4096, stride: 20)) {
+            let id = try u32()
+            let word = try string()
+            let until = try u64()
+            let limit = try string()
+            guard word.utf8.count <= 64, limit.utf8.count <= 256 else { throw BridgeFailure.malformed }
+            if ids.contains(id), let known = PlanStop.Case(rawValue: word) {
+                plans[id] = PlanStop(case: known, until: until, limit: limit)
+            }
+        }
+        return plans
     }
 
     mutating func turn() throws -> Turn {

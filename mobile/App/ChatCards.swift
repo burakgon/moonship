@@ -845,6 +845,87 @@ struct ChatQuestionCard: View {
     }
 }
 
+/// The words of a plan's stop, as every place of the window says them
+/// (`plan_stop.rs`): a row's line, the line over a chat's field, the fold of
+/// its turn and the bell's title. Never a failure's.
+enum PlanStopWords {
+    /// A time of the computer whose clock says `now`, as this phone's clock
+    /// reads it: "09:24" today, "Fri 09:24" within the week, "22 Dec" later.
+    static func when(_ at: UInt64, now: UInt64, phone: Date = .now) -> String {
+        let ahead = Double(Int64(clamping: now)) - phone.timeIntervalSince1970
+        let date = Date(timeIntervalSince1970: Double(at) - ahead)
+        let calendar = Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: phone), to: calendar.startOfDay(for: date)).day ?? 0
+        switch days {
+        case ...0: return date.formatted(date: .omitted, time: .shortened)
+        case 1...6: return date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+        default: return date.formatted(.dateTime.day().month(.abbreviated))
+        }
+    }
+
+    /// A row's line: "Goes on at 12:54", "Plan used up", "Plan started anew
+    /// at 09:34".
+    static func line(_ stop: PlanStop, now: UInt64, phone: Date = .now) -> String {
+        line(stop, now: now) { when($0, now: now, phone: phone) }
+    }
+
+    static func line(_ stop: PlanStop, now: UInt64, clock: (UInt64) -> String) -> String {
+        switch (stop.caseAt(now), stop.until) {
+        case (.goesOn, let at?): String(localized: "Goes on at \(clock(at))")
+        case (.goesOn, nil): String(localized: "Goes on at the reset")
+        case (.usedUp, let until?): String(localized: "Plan used up until \(clock(until))")
+        case (.usedUp, nil): String(localized: "Plan used up")
+        case (.anew, let until?): String(localized: "Plan started anew at \(clock(until))")
+        case (.anew, nil): String(localized: "Plan started anew")
+        case (.passed, _): String(localized: "Its reset time passed")
+        case (.willNotTerminal, let until?), (.willNotConversation, let until?):
+            until <= now
+                ? String(localized: "Did not go on at \(clock(until))")
+                : String(localized: "Will not go on at \(clock(until))")
+        case (.willNotTerminal, nil), (.willNotConversation, nil): String(localized: "Will not go on at the reset")
+        }
+    }
+
+    /// The long words, over a chat's field: `whose` plan it is, "Work's
+    /// plan" or "Its plan".
+    static func long(_ stop: PlanStop, whose: String, now: UInt64, clock: (UInt64) -> String) -> String {
+        switch (stop.caseAt(now), stop.until) {
+        case (.willNotTerminal, _), (.willNotConversation, _):
+            let then =
+                switch stop.until {
+                case let until? where until <= now: String(localized: "Did not go on at the reset")
+                case let until?: String(localized: "Will not go on at \(clock(until))")
+                case nil: String(localized: "Will not go on at the reset")
+                }
+            let why =
+                stop.case == .willNotTerminal
+                ? String(localized: "Moonship could not read the Terminal")
+                : String(localized: "Moonship could not tell which conversation the chat holds")
+            return "\(then): \(why)."
+        case (.passed, _):
+            return String(
+                localized: "\(whose) stopped this turn. The reset time it gave has passed: send a message to go on.")
+        case (.goesOn, let at?): return String(localized: "Goes on at \(clock(at)) unless you write first.")
+        case (.anew, let until?): return String(localized: "\(whose) started anew at \(clock(until)).")
+        case (.usedUp, let until?): return String(localized: "\(whose) is used up until \(clock(until)).")
+        case (.goesOn, nil), (.anew, nil), (.usedUp, nil): return String(localized: "\(whose) is used up.")
+        }
+    }
+
+    /// What a notice of it is called: "Claude Code reached its 5-hour
+    /// limit".
+    static func title(_ limit: String, agent: String) -> String {
+        String(localized: "\(agent) reached its \(ChatWords.local(limit))")
+    }
+
+    /// The fold of a turn its plan stopped: for how long it worked, where
+    /// that can be told.
+    static func fold(_ ms: Int?) -> String {
+        ms.flatMap(ChatTime.duration).map { String(localized: "Plan ran out after \($0)") }
+            ?? String(localized: "Plan ran out")
+    }
+}
+
 /// The agent can't go on: its limit, or it isn't signed in. Over the
 /// composer, unless the agent's own note already says it with its action.
 struct ChatBlocked: View {
@@ -904,18 +985,14 @@ struct ChatBlocked: View {
     /// or its reset had passed already, why.
     @ViewBuilder private func goingOn(_ usedUp: ChatValue?) -> some View {
         let plan = profile.map { $0.name.isEmpty ? $0.agentTitle : $0.name }
-        let goOn = feed.state?.goOn
-        let until = usedUp?["until"]?.number ?? goOn
-        let now = Date().timeIntervalSince1970 * 1000
-        let past = until.map { $0 <= now } ?? false
+        let stop = feed.state.flatMap { PlanStop(state: $0.fields) }
+        // Times by its computer's clock, shown by this phone's.
+        let now = host.clock() ?? UInt64(Date.now.timeIntervalSince1970)
+        let until = stop?.until
         let can = feed.state?.can.contains("go-on") == true
-        let clock = { (ms: Double) in
-            ProfileWords.when(UInt64(max(0, ms / 1000)), now: UInt64(now / 1000))
-        }
+        let clock = { (at: UInt64) in PlanStopWords.when(at, now: now) }
         let whose = plan.map { String(localized: "\($0)'s plan") } ?? String(localized: "Its plan")
-        let (words, presses) = Self.going(
-            whose: whose, until: until.map(clock), past: past, can: can, goOn: goOn.map(clock),
-            missed: usedUp?["missed"]?.string, passed: usedUp?["passed"]?.bool == true)
+        let (words, presses) = stop.map { Self.going($0, whose: whose, now: now, can: can, clock: clock) } ?? ("", [.carry])
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 PlanRing(left: .share(0, .failed), size: 15)
@@ -971,32 +1048,20 @@ struct ChatBlocked: View {
     enum Press: Hashable { case off, now, at, carry }
 
     /// What the line says and what it offers, case by case as the window's
-    /// (`talk/going_on.rs`): times as the clock reads them.
+    /// (`talk/going_on.rs`), in the words of its plan's stop.
     nonisolated static func going(
-        whose: String, until: String?, past: Bool, can: Bool, goOn: String?, missed: String?, passed: Bool
+        _ stop: PlanStop, whose: String, now: UInt64, can: Bool, clock: (UInt64) -> String
     ) -> (String, [Press]) {
-        if let missed {
-            let then =
-                past
-                ? String(localized: "Did not go on at the reset")
-                : until.map { String(localized: "Will not go on at \($0)") }
-                    ?? String(localized: "Will not go on at the reset")
-            let why =
-                missed == "terminal"
-                ? String(localized: "Moonship could not read the Terminal")
-                : String(localized: "Moonship could not tell which conversation the chat holds")
-            return ("\(then): \(why).", past ? [.now, .carry] : [.carry])
+        let long = PlanStopWords.long(stop, whose: whose, now: now, clock: clock)
+        switch stop.caseAt(now) {
+        // Where it cannot be known, it did not go on, and says why.
+        case .willNotTerminal, .willNotConversation:
+            return (long, stop.until.map { $0 <= now } == true ? [.now, .carry] : [.carry])
+        case .passed: return (long, [.carry])
+        case .goesOn: return (long, [.off, .carry])
+        case .anew: return (long, [.now])
+        case .usedUp: return (long, stop.until != nil && can ? [.at, .carry] : [.carry])
         }
-        if passed {
-            return (
-                String(localized: "\(whose) stopped this turn. The reset time it gave has passed: send a message to go on."),
-                [.carry]
-            )
-        }
-        if let goOn { return (String(localized: "Goes on at \(goOn) unless you write first."), [.off, .carry]) }
-        guard let until else { return (String(localized: "\(whose) is used up."), [.carry]) }
-        if past { return (String(localized: "\(whose) started anew at \(until)."), [.now]) }
-        return (String(localized: "\(whose) is used up until \(until)."), can ? [.at, .carry] : [.carry])
     }
 
     private func button(_ words: String, id: String, main: Bool = false, act: @escaping () -> Void) -> some View {
