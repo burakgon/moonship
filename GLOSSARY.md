@@ -397,6 +397,67 @@ _Avoid_: alert (for the entry), inbox, event
 A span of the day when no **Alert** sounds or comes up. **Notifications** still come into the list.
 _Avoid_: do not disturb, focus
 
+### Around the work
+
+**Scheduled task**:
+Words said to an Agent on a clock by the **Core** of a computer, each **Run** a **Chat**, with a history of every run (ADR-0041). Not a **Task**, which is a workspace's first message.
+_Avoid_: bot, routine, automation, cron job
+
+**Run** (of a scheduled task):
+One time a **Scheduled task** was started, skipped or missed, as its history keeps it, with why.
+
+**Run Now**:
+A **Run** started by hand, at once, without the task's **Check First**.
+
+**Check First**:
+A command run before a scheduled **Run**, whose exit code decides whether it goes.
+_Avoid_: gate, precheck
+
+**Catch up**:
+The one **Run**, at wake, for the times a computer slept through.
+
+**Issue**:
+A GitHub issue of a **Project**'s repository, as its Issues page shows it: its words, pictures, comments and labels. A **Task** can start from one on the **New workspace page**.
+_Avoid_: ticket, task
+
+**Welcome page**:
+The page of first steps, shown at a first start and from Help ▸ Welcome…: the agents, chat or terminal, the look, alerts, the `moonship` command, a first Project and other devices. Each step can be skipped.
+_Avoid_: onboarding, wizard
+
+**Browser profile**:
+A set of browser pages that share cookies, storage and cache with each other and with no other, on a Mac. Always called by both words: a **Profile** is an Agent's.
+_Avoid_: profile (alone), container, session
+
+**Private page**:
+A page of the built-in Private **Browser profile**, which keeps nothing once its last page closes.
+_Avoid_: incognito
+
+**Import Cookies**:
+Copying the cookies of the sites the user ticks from another browser of the Mac into a **Browser profile** (ADR-0039).
+
+**Elements card**:
+Where the elements the user pointed at in a page wait, each with its note, until they go into an Agent's field.
+
+**Talk**:
+Saying words instead of typing them, heard on the Mac alone: Start Talking, or the Talk key. The words stand where the user was typing, and in a Terminal they never end with a Return (ADR-0040).
+_Avoid_: dictation (but for macOS's own setting), voice input, speech-to-text
+
+**Your words**:
+The user's list of names and words that **Talk** is told to expect.
+_Avoid_: vocabulary, dictionary
+
+**Section** (of Settings):
+A page of settings on one subject, listed at the left of Settings.
+_Avoid_: tab; pane (a **Pane** is a Terminal)
+
+**Toast**:
+A short note at the window's bottom right that goes by itself after five seconds.
+_Avoid_: snackbar; banner (an **Alert**'s)
+
+**Short screen**:
+A phone's window lower than 720 points, as a folding phone's cover or a phone on its side: it gives its height to the work, with one line at the top, a thinner key bar and a field of one row.
+_Avoid_: compact mode, landscape
+
 ### What runs underneath
 
 **Core**:
