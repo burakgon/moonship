@@ -109,7 +109,7 @@ impl Drop for Spare {
 pub fn transcribe(ask: &Ask<'_>, recording: &[u8]) -> Result<String, Fault> {
     let provider = ask.provider;
     let base = base(provider, ask.server).ok_or(Fault::Missing)?;
-    let key = key_of(provider, ask.server);
+    let key = key_of(provider, ask.server)?;
     if provider.needs_key && key.is_none() {
         return Err(Fault::Key);
     }
@@ -166,7 +166,7 @@ pub fn transcribe(ask: &Ask<'_>, recording: &[u8]) -> Result<String, Fault> {
 /// where `writing`; each an id and a name.
 pub fn models(provider: &Provider, server: &str, writing: bool) -> Result<Vec<(String, String)>, Fault> {
     let base = base(provider, server).ok_or(Fault::Missing)?;
-    let key = key_of(provider, server);
+    let key = key_of(provider, server)?;
     if provider.needs_key && key.is_none() {
         return Err(Fault::Key);
     }
@@ -202,7 +202,7 @@ pub fn models(provider: &Provider, server: &str, writing: bool) -> Result<Vec<(S
 /// say: what it wrote, its wrappers taken off.
 pub fn write(provider: &Provider, server: &str, model: &str, rules: &str, words: &str) -> Result<String, Fault> {
     let base = base(provider, server).ok_or(Fault::Missing)?;
-    let key = key_of(provider, server);
+    let key = key_of(provider, server)?;
     if provider.needs_key && key.is_none() {
         return Err(Fault::Key);
     }
@@ -262,8 +262,13 @@ pub fn ready(provider: &Provider, server: &str) -> bool {
 
 /// The key a service is sent: the person's own server's only for the
 /// address it was given for.
-fn key_of(provider: &Provider, server: &str) -> Option<String> {
-    if provider.base.is_empty() { providers::root(server).and_then(|at| keys::server_key(&at)) } else { keys::get(provider.id) }
+fn key_of(provider: &Provider, server: &str) -> Result<Option<String>, Fault> {
+    if provider.base.is_empty() {
+        let item = keys::server_item().map_err(Fault::Keychain)?;
+        Ok(providers::root(server).and_then(|at| item.and_then(|_| keys::server_key(&at))))
+    } else {
+        keys::read(provider.id).map_err(Fault::Keychain)
+    }
 }
 
 /// Which services have a key here, and whether the own server's key was
@@ -285,11 +290,12 @@ pub fn keyed(server: &str) -> Result<Keyed, String> {
             ids.push(p.id);
         }
     }
+    // The own server's key, kept with the address it was given for.
+    let item = keys::server_item()?;
     let at = providers::root(server);
-    let server_key = keys::read("server")?.is_some();
-    let saved_at = keys::read("server-address")?;
-    let moved = server_key && at.as_deref().map(|a| a.trim_end_matches('/')) != saved_at.as_deref();
-    if server_key && !moved {
+    let bound = at.as_deref().is_some_and(|at| keys::server_key(at).is_some());
+    let moved = item.is_some() && !bound;
+    if bound {
         ids.push(providers::CUSTOM.id);
     }
     Ok(Keyed { ids, moved })

@@ -290,6 +290,13 @@ fn switches(tag: u8, length: usize) -> bool {
 /// The most of one held request: a project's files, and room for a
 /// Helper's environment.
 const HELD_MOST: usize = crate::projects::FILES_LIMIT + (256 << 10);
+/// What the sending end said of the gates it judges, as it started this
+/// end: none from one before 0.30.
+fn told_gates() -> Option<&'static str> {
+    static TOLD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    TOLD.get_or_init(|| std::env::var(super::GATES_VAR).ok()).as_deref()
+}
+
 /// The most of a held request about talking: a recording, and its words.
 const HELD_VOICE: usize = crate::hearing::MOST + (64 << 10);
 
@@ -1044,6 +1051,18 @@ impl Link<'_> {
                     loop {
                         let request = match ch.partial.take_frame(MAX_REQUEST) {
                             Ok(Some(frame)) => {
+                                // A person's request from a sender that does not
+                                // judge it: refused, whatever it is.
+                                if let Some(&tag) = frame.first()
+                                    && let Err(reason) = super::served(tag, told_gates())
+                                {
+                                    self.pending = self.pending - before + ch.ready.len() + ch.partial.len();
+                                    self.remove(id, false);
+                                    let (read, mut write) = UnixStream::pair()?;
+                                    self.add(id, read)?;
+                                    let _ = write.write_all(&crate::wire::Reply::Failed { reason }.encode());
+                                    return Ok(());
+                                }
                                 let first = std::mem::take(&mut ch.fresh);
                                 // A chat's own socket, its lines passed through.
                                 // A client may say its first line without waiting:

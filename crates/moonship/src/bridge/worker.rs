@@ -398,10 +398,15 @@ fn diagnostic(mut pipe: impl Read, told: impl Fn(Version)) -> String {
 /// What the other side runs to serve a Bridge. The only user-controlled
 /// token can be an absolute path with a strictly validated character set.
 fn serving(host: &Host) -> String {
+    // The far end is told which of a person's requests this end judges
+    // (`super::GATES`); one before 0.30 knows no such word and ignores it.
+    let gates = format!("{}={}", super::GATES_VAR, super::GATES);
     if let Some(bin) = &host.binary {
-        return format!("exec /bin/sh -c '{bin} --version >&2; exec {bin} bridge serve'");
+        return format!("exec /bin/sh -c '{bin} --version >&2; {gates} exec {bin} bridge serve'");
     }
-    r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then "$p" --version >&2; exec "$p" bridge serve; fi; done; if command -v moonship > /dev/null; then exec moonship bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#.into()
+    format!(
+        r#"exec /bin/sh -c 'for p in /Applications/Moonship.app/Contents/MacOS/moonship "$HOME/.local/bin/moonship" /usr/local/bin/moonship /usr/bin/moonship; do if test -x "$p"; then "$p" --version >&2; {gates} exec "$p" bridge serve; fi; done; if command -v moonship > /dev/null; then {gates} exec moonship bridge serve; fi; echo "moonship: not found on $(uname -sm)" >&2; exit 127'"#
+    )
 }
 
 /// SSH as every connection of ours uses it, with `command` there.
