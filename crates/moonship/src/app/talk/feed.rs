@@ -163,7 +163,7 @@ pub struct Picture {
 pub fn pictures(item: &Item) -> Vec<Picture> {
     let all = item.j.arr(if item.kind == "user" { "files" } else { "pictures" });
     let name = |p: &crate::chat::js::J| {
-        let of = p.str("name").unwrap_or_else(|| item.str("what").lines().next().unwrap_or_default());
+        let of = p.str("name").or_else(|| p.str("file")).unwrap_or_else(|| item.str("what").lines().next().unwrap_or_default());
         let last = of.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
         if last.is_empty() { item.j.str("title").unwrap_or("Picture").to_owned() } else { last.to_owned() }
     };
@@ -1058,8 +1058,16 @@ impl<'a> Builder<'a> {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
                     self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole, warn: false }, Some(Act::Whole(item.id.clone())));
                 }
-                // The pictures an answer shows, of this computer: as tiles.
-                if self.cache.thumbs && !item.open() {
+                // The pictures an answer names, as its chat tells them, from
+                // wherever it is (0.31): as a step's are.
+                let named = pictures(item);
+                if !named.is_empty() && !item.open() {
+                    let chips = tiles(&named, room, None);
+                    let (wide, high) = reach(&chips);
+                    self.y += 4.;
+                    self.push(item, 9, Kind::Pictures, high, indent, wide, Body::Files { chips }, None);
+                } else if self.cache.thumbs && !item.open() {
+                    // The pictures an answer shows, of this computer: as tiles.
                     let folder = self.c.hello.str("folder").unwrap_or_default();
                     let shown = shown_pictures(item.str("text"), folder);
                     if !shown.is_empty() {

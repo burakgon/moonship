@@ -251,7 +251,13 @@ pub struct Talk {
     /// told in the hello where it is not, for a window to say why no
     /// checkpoint was kept (0.29).
     pub outside_git: bool,
+    /// The pictures each answer names, by its text, as last looked at.
+    named: HashMap<String, Named>,
 }
+
+/// What an answer's text named, by a mark of the text: where its pictures
+/// are and what it says of them, or none.
+type Named = ([u8; 8], Option<(J, J)>);
 
 /// Where a conversation's draft is kept: in its own folder, beside the
 /// files sent in it, which go with it. A test keeps none but in its own
@@ -389,6 +395,7 @@ impl Talk {
             sent_count: 0,
             taking_up: false,
             outside_git: false,
+            named: HashMap::new(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -700,6 +707,7 @@ impl Talk {
     pub fn put(&mut self, item: J) -> bool {
         self.flush_growth();
         let item = self.carry(item);
+        let item = self.name_pictures(item);
         let Some(item) = self.normalize(item) else { return false };
         let id = item.str("id").unwrap_or_default().to_owned();
         self.growth.retain(|g| g.id != id);
@@ -753,6 +761,41 @@ impl Talk {
         self.gone.retain(|(g, _)| *g != id);
         self.after_put(&item, new);
         streams || place.is_some()
+    }
+
+    /// An answer that names pictures' files shows them (0.31): looked at
+    /// once for each of its texts, as its program has them on this computer.
+    fn name_pictures(&mut self, mut item: J) -> J {
+        // An answer, or what a tool of the agent's said it saved (a
+        // screenshot): not a command's output, which may list many.
+        let field = match (item.str("kind"), item.str("verb")) {
+            (Some("text"), _) if !item.flag("open") => "text",
+            (Some("step"), Some("tool")) if item.str("state") != Some("doing") => "out",
+            _ => return item,
+        };
+        if item.get("pictures").is_some() {
+            return item;
+        }
+        let (Some(id), Some(text)) = (item.str("id").map(str::to_owned), item.str(field).filter(|text| text.contains('/')).map(str::to_owned)) else { return item };
+        let mark: [u8; 8] = crate::sys::sha256(text.as_bytes())[..8].try_into().unwrap_or_default();
+        if let Some((known, got)) = self.named.get(&id)
+            && *known == mark
+        {
+            if let Some((from, pictures)) = got {
+                item.set(pictures::FROM, from.clone());
+                item.set("pictures", pictures.clone());
+            }
+            return item;
+        }
+        let home = std::env::var("HOME").ok();
+        let paths = pictures::named_in(&text, self.head.str("folder").unwrap_or_default(), home.as_deref());
+        pictures::files(&mut item, &paths);
+        if self.named.len() >= 512 {
+            self.named.clear();
+        }
+        let got = item.get(pictures::FROM).cloned().zip(item.get("pictures").cloned());
+        self.named.insert(id, (mark, got));
+        item
     }
 
     /// An item with `id`, `kind` and `at` first, then `turn`, then the

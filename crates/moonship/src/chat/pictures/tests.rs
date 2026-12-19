@@ -222,3 +222,48 @@ fn a_file_that_was_sent_is_read_where_it_is_and_only_a_picture() {
     }
     let _ = std::fs::remove_dir_all(folder);
 }
+
+/// The pictures an answer names, in every way an agent writes one: a
+/// link, a picture of Markdown, a quoted path, backticks, `~`, a path in
+/// the chat's folder; each once. Never `file://` of another host, nor `..`,
+/// nor what is no picture by its name.
+#[test]
+fn the_pictures_an_answer_names_are_found_however_it_names_them() {
+    let text = r#"Saved at "/w/brain/a/x.jpg". [x.jpg](file:///w/brain/a/x.jpg) and `/w/b c/y.PNG`? also ~/shots/z.webp, ![s](shots/s.gif)
+not [far](file://host/w/far.png), not /w/../etc/up.png, not /w/notes.md, not https://x.com/p.png"#;
+    let found = named_in(text, "/w/orbit", Some("/home/dev"));
+    let found: Vec<String> = found.iter().map(|p| p.display().to_string()).collect();
+    assert_eq!(found, ["/w/brain/a/x.jpg", "/w/orbit/shots/s.gif", "/home/dev/shots/z.webp"], "{found:?}");
+    // A path with a space is found only where it is written whole.
+    assert!(named_in("`/w/b c/y.PNG`", "", None).is_empty());
+    assert!(named_in("~/a.png", "", None).is_empty(), "no home, no ~");
+}
+
+/// Only files that are pictures by their own bytes are shown: a `.jpg`
+/// that is words is not, a folder, a pipe and a file gone are passed over
+/// at once, and the same file named twice is one picture.
+#[test]
+fn files_named_are_shown_only_when_they_are_pictures_and_never_hold_the_chat() {
+    let dir = std::env::temp_dir().join(format!("ms-named-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("folder.png")).unwrap();
+    std::fs::write(dir.join("real.png"), png(640, 480)).unwrap();
+    std::fs::write(dir.join("words.jpg"), "not a picture").unwrap();
+    let fifo = dir.join("pipe.png");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status().is_ok_and(|s| s.success());
+    let paths = [dir.join("real.png"), dir.join("words.jpg"), dir.join("folder.png"), fifo.clone(), dir.join("gone.png"), dir.join("real.png"), PathBuf::from("/dev/zero.png")];
+    let began = std::time::Instant::now();
+    let mut item = J::obj().with("id", "t1").with("kind", "text");
+    files(&mut item, &paths);
+    assert!(began.elapsed() < Duration::from_secs(1), "held the chat");
+    let pictures = item.arr("pictures");
+    assert_eq!(pictures.len(), 1, "{}", item.text());
+    assert_eq!(pictures[0].str("file"), Some(dir.join("real.png").display().to_string().as_str()));
+    assert_eq!((pictures[0].num("w"), pictures[0].num("h")), (Some(640.0), Some(480.0)));
+    // Its bytes come from the file, when asked, by number.
+    let mut shelf = Shelf::default();
+    shelf.take("t1", item.get(FROM).unwrap());
+    assert_eq!(shelf.part("t1", 0, None, 0).unwrap().0, png(640, 480));
+    assert!(shelf.part("t1", 1, None, 0).is_err());
+    let _ = made;
+    let _ = std::fs::remove_dir_all(&dir);
+}

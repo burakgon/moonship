@@ -135,6 +135,8 @@ pub struct Joined {
     compacting: bool,
     asks: HashMap<String, Ask>,
     kin: HashMap<String, Kin>,
+    /// The step each sub-agent was begun by, and its turn.
+    parents: HashMap<String, (String, String)>,
     /// Sub-agents its steps name, not listened to yet.
     found: Vec<(String, String)>,
     out: Outbox<()>,
@@ -169,6 +171,7 @@ impl Joined {
             compacting: false,
             asks: HashMap::new(),
             kin: HashMap::new(),
+            parents: HashMap::new(),
             found: Vec::new(),
             out: Outbox::new(),
             models: HashMap::new(),
@@ -411,6 +414,9 @@ impl Joined {
         if let Some(model) = step.get("metadata").and_then(|about| about.str("generatorModel")).filter(|_| new) {
             self.model = model.to_owned();
         }
+        for (kid, _) in steps::kin(step) {
+            self.parents.insert(kid, (id.clone(), run.clone()));
+        }
         self.found.extend(steps::kin(step));
         let items = items.into_iter().map(|item| {
             // What it means to do is one list for the turn.
@@ -579,7 +585,15 @@ impl Joined {
         let steps = update.get("mainTrajectoryUpdate").and_then(|main| main.get("stepsUpdate")).map(|told| told.arr("steps")).unwrap_or_default();
         for (n, step) in places(update).into_iter().zip(steps) {
             self.found.extend(steps::kin(step));
-            self.asked(id, n, step, &format!("{}-{}", &id[..id.len().min(8)], called(n, step)), Some(&name));
+            let key = format!("{}-{}", &id[..id.len().min(8)], called(n, step));
+            // What it made or looked at is in sight under the step that
+            // asked it (0.31): its other steps are its own.
+            if let Some((parent, run)) = self.parents.get(id).cloned() {
+                for item in steps::items(step, &key, &self.folder).into_iter().filter(|item| item.get("pictures").is_some()) {
+                    self.tell(item.with("id", format!("{key}-made")).with("in", parent.as_str()).with("turn", named(&run)));
+                }
+            }
+            self.asked(id, n, step, &key, Some(&name));
         }
         if update.flag("fullyIdle") {
             self.unasked(Some(id));

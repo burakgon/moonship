@@ -238,7 +238,98 @@ pub fn file(step: &mut J, path: &Path, until: Option<f64>) {
     }
     let fresh = until.is_none_or(|until| js::now_ms() - until < 30_000.0);
     step.set(FROM, seen.j().with("fresh", fresh));
-    step.set("pictures", J::Arr(vec![said(facts, seen.len as usize)]));
+    step.set("pictures", J::Arr(vec![said(facts, seen.len as usize).with("file", path.display().to_string())]));
+}
+
+/// How long the files an answer or a step names may take to be looked at:
+/// one on a mount that does not answer never holds the chat.
+const LOOK_MOST: Duration = Duration::from_millis(400);
+
+/// Gives an item the pictures in the files at `paths`, those that are
+/// pictures by their own bytes and within the limits, each once, in their
+/// order; each says its file. The files are looked at on a thread of their
+/// own, for at most a moment; what is not looked at by then is not shown.
+pub fn files(item: &mut J, paths: &[PathBuf]) {
+    let paths: Vec<PathBuf> = paths.iter().take(MOST * 2).cloned().collect();
+    if paths.is_empty() {
+        return;
+    }
+    let (tell, heard) = std::sync::mpsc::channel();
+    let looked = std::thread::Builder::new().name("chat-named-pictures".into()).spawn(move || {
+        let mut found: Vec<(PathBuf, Seen, Facts)> = Vec::new();
+        for path in paths {
+            // Only a file of its own: never a device, a pipe or a folder.
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            if !meta.is_file() || found.len() >= MOST {
+                continue;
+            }
+            let (Some(seen), Some(facts)) = (Seen::of(&path, &meta), of_file(&path)) else { continue };
+            if !found.iter().any(|(_, other, _)| (other.device, other.node) == (seen.device, seen.node)) {
+                found.push((path, seen, facts));
+            }
+        }
+        let _ = tell.send(found);
+    });
+    if looked.is_err() {
+        return;
+    }
+    let Ok(found) = heard.recv_timeout(LOOK_MOST) else { return };
+    if found.is_empty() {
+        return;
+    }
+    item.set(FROM, J::obj().with("files", J::Arr(found.iter().map(|(_, seen, _)| seen.j()).collect())));
+    item.set("pictures", J::Arr(found.iter().map(|(path, seen, facts)| said(*facts, seen.len as usize).with("file", path.display().to_string())).collect()));
+}
+
+/// The pictures' files an answer names, whole, as it names them: in a
+/// link or a picture of Markdown, in backticks, or as they stand, from `/`,
+/// `~/` (in `home`) or `file:///`; one in the chat's `folder` by a path
+/// that begins there. Never one with `..`, nor `file://` of another host.
+pub fn named_in(text: &str, folder: &str, home: Option<&str>) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut add = |raw: &str| {
+        let raw = raw.trim().trim_matches(['<', '>']).trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let raw = raw.split_once("#L").map_or(raw, |(path, _)| path);
+        let path = if raw.starts_with("file:///") {
+            super::path_of(raw)
+        } else if raw.contains("://") {
+            return;
+        } else if let Some(rest) = raw.strip_prefix("~/") {
+            match home {
+                Some(home) if !home.is_empty() => format!("{}/{rest}", home.trim_end_matches('/')),
+                _ => return,
+            }
+        } else if raw.starts_with('/') && !raw.starts_with("//") {
+            raw.to_owned()
+        } else if !folder.is_empty() && !raw.is_empty() && !raw.starts_with('-') && raw.contains('/') {
+            format!("{}/{}", folder.trim_end_matches('/'), raw.trim_start_matches("./"))
+        } else {
+            return;
+        };
+        let kind = path.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+        if !matches!(kind.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp") || path.split('/').any(|part| part == "..") || path.contains('\0') {
+            return;
+        }
+        let path = PathBuf::from(path);
+        if !found.contains(&path) {
+            found.push(path);
+        }
+    };
+    // Links and pictures of Markdown: what is in `](…)`.
+    let mut rest = text;
+    while let Some(at) = rest.find("](") {
+        rest = &rest[at + 2..];
+        let end = rest.find(')').unwrap_or(rest.len());
+        add(rest[..end].split_whitespace().next().unwrap_or_default());
+        rest = &rest[end..];
+    }
+    // In backticks, in quotes, or as words of their own.
+    for word in text.split(|c: char| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '“' | '”')) {
+        if word.starts_with('/') || word.starts_with("~/") || word.starts_with("file:///") {
+            add(word);
+        }
+    }
+    found
 }
 
 /// Gives a message of the person's the pictures that went with it, as its
@@ -395,6 +486,8 @@ impl Loose {
 enum Whence {
     Place(Place),
     Seen(Seen),
+    /// Files an answer or a step names, one picture each (0.31).
+    Files(Vec<Seen>),
     Loose(Vec<(u64, u64, usize)>),
 }
 
@@ -486,6 +579,16 @@ impl Shelf {
             self.places.insert(id.to_owned(), Whence::Place(place));
             return;
         }
+        // Files named: read when asked, as a Terminal's are, or put on
+        // the shelf of a chat that keeps one.
+        if let Some(seen) = from.get("files").map(|_| from.arr("files").iter().filter_map(Seen::read).collect::<Vec<_>>()) {
+            if self.folder.is_none() {
+                self.places.insert(id.to_owned(), Whence::Files(seen));
+                return;
+            }
+            let all: Vec<Option<Vec<u8>>> = seen.iter().map(Seen::picture).collect();
+            return self.shelve(id, all);
+        }
         let all: Vec<Option<Vec<u8>>> = match (Seen::read(from), from) {
             (Some(seen), _) if self.folder.is_none() && !from.flag("fresh") => {
                 self.places.insert(id.to_owned(), Whence::Seen(seen));
@@ -495,6 +598,11 @@ impl Shelf {
             (None, J::Arr(all)) => all.iter().map(|data| crate::resume::base64(data.as_str()?.as_bytes())).collect(),
             _ => return,
         };
+        self.shelve(id, all);
+    }
+
+    /// Puts the pictures of item `id` where this program keeps them.
+    fn shelve(&mut self, id: &str, all: Vec<Option<Vec<u8>>>) {
         if let Some(loose) = &mut self.loose {
             let nowhere = (u64::MAX, 0, 0);
             let there = all.iter().map(|bytes| bytes.as_ref().and_then(|bytes| loose.put(bytes).ok()).unwrap_or(nowhere)).collect();
@@ -580,6 +688,7 @@ impl Shelf {
         self.folder.as_deref().and_then(|folder| file(&named(folder, id, n))).or_else(|| match self.places.get(id)? {
             Whence::Place(place) => place.picture(n),
             Whence::Seen(seen) => seen.picture().filter(|_| n == 0),
+            Whence::Files(seen) => seen.get(n)?.picture(),
             Whence::Loose(there) => self.loose.as_ref()?.picture(*there.get(n)?),
         })
     }

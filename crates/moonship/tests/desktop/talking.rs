@@ -3303,3 +3303,109 @@ fn words_of_a_question_that_comes_and_goes_are_in_one_place_only() {
     let row = scene.lines().find(|l| l.starts_with("talk-own ")).unwrap_or_default().to_owned();
     assert_eq!(field.matches("only when idle").count() + row.matches("only when idle").count(), 1, "field {field:?}, row {row:?}");
 }
+
+/// What a press on the first words of the answer that ends with `end` did:
+/// what the window opened, what it shows large, and what the chat says.
+fn pressed_first(app: &mut App, end: &str) -> String {
+    let before = app.ask("links");
+    let scene = app.scene();
+    let Some(row) = scene.lines().find(|l| l.starts_with("talk-text ") && l.ends_with(end)).map(str::to_owned) else { return format!("no answer ending {end:?}") };
+    let [x, y, _, h] = rect_of(&scene, &row);
+    app.ask(&format!("click {} {}", x + 30, y + h.min(40) / 2));
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let after = app.ask("links");
+    // The control channel writes them on one line, each after `\n`.
+    let list = |said: &str| said.trim().trim_start_matches("ok").trim().split("\\n").filter(|l| !l.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    let opened = list(&after).into_iter().skip(list(&before).len()).collect::<Vec<_>>().join(" | ");
+    let scene = app.scene();
+    let look = scene.lines().find(|l| l.starts_with("talk-look ")).map(|l| l.splitn(7, ' ').nth(6).unwrap_or_default().to_owned());
+    let said = scene.lines().filter(|l| l.starts_with("talk-warning ")).map(|l| l.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).collect::<Vec<_>>().join(" ");
+    if look.is_some() {
+        press(app, 0x35, 0, ["\u{1b}"; 3]);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    format!("opened {opened:?}, large {look:?}, says {said:?}")
+}
+
+/// A picture Antigravity made, as the real one tells it: a sub-agent makes
+/// it in its own folder, its step's result carries it as `media` with
+/// `mime_type` and a `file://` address, and the answer names it as a quoted
+/// path, as a link, in backticks and with `~`. It is shown under the step
+/// and under the answer, once each; a press on a link or a path to it shows
+/// it large; a file that is no picture opens as a file, one that is gone
+/// says so, and nothing fails without words.
+#[test]
+fn a_picture_an_agent_made_is_shown_and_its_links_open_it() {
+    let host = Client::new();
+    let (id, say) = typed(&host, "agy", include_str!("../chat/agy.pl"));
+    say("agy", "Stand-in Antigravity in a terminal");
+    say("begun in a terminal", "You said: begun in a terminal");
+    let art = host.0.join("art.jpg");
+    std::fs::write(&art, include_bytes!("photo.jpg")).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    show_chat(&mut app, "You said: begun in a terminal");
+    app.ask(&format!("commit draw {}", art.display()));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    see(&mut app, "Dashboard red reset row");
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    // The steps of the turn, open.
+    let fold = app.scene().lines().find(|l| l.starts_with("talk-fold ")).and_then(|l| l.split(' ').nth(1)).map(str::to_owned);
+    if let Some(fold) = fold {
+        app.click(&format!("talk-fold {fold}"));
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let agent = app.scene().lines().find(|l| l.starts_with("talk-step ") && l.contains("sub-agent")).and_then(|l| l.split(' ').nth(1)).map(str::to_owned);
+        if let Some(agent) = agent {
+            app.click(&format!("talk-step {agent}"));
+            std::thread::sleep(std::time::Duration::from_millis(800));
+        }
+    }
+    let scene = app.scene();
+    eprintln!("{}", scene.lines().filter(|l| l.starts_with("talk-")).collect::<Vec<_>>().join("\n"));
+    let answer = scene.lines().find(|l| l.starts_with("talk-text ") && l.contains("Dashboard red reset row")).and_then(|l| l.split(' ').nth(1)).unwrap_or_default().to_owned();
+    let mut wrong = vec![];
+    let shown: Vec<&str> = scene.lines().filter(|l| l.starts_with("talk-picture")).collect();
+    let under_answer = shown.iter().filter(|l| l.split(' ').nth(1).is_some_and(|w| w.starts_with(&format!("{answer}/")) || w == answer)).count();
+    if under_answer != 1 {
+        wrong.push(format!("under the answer {answer}: {under_answer} pictures, not 1: {shown:?}"));
+    }
+    if !shown.iter().any(|l| !l.contains(&answer) && l.contains("dashboard_alerts_preview")) && shown.len() < 2 {
+        wrong.push(format!("under the step that made it: none: {shown:?}"));
+    }
+    // Each way it is named, on its own line, pressed where it begins.
+    let brain = std::fs::read_dir(host.0.join(".gemini/antigravity-cli/brain")).ok().and_then(|mut d| d.next()).and_then(|e| e.ok()).map(|e| e.path());
+    let folder = brain.unwrap_or_default();
+    let picture = folder.join("dashboard_alerts_preview_1797713054003.jpg");
+    let p = picture.display().to_string();
+    let home = host.0.display().to_string();
+    let tilde = p.replacen(&home, "~", 1);
+    let notes = host.0.join(".gemini/antigravity-cli/notes/notes.md").display().to_string();
+    let gone = folder.join("gone.jpg").display().to_string();
+    let fake = folder.join("fake.jpg").display().to_string();
+    for (what, words, wanted) in [
+        ("a link to the picture", format!("say [{}](file://{p}) one.", "dashboard_alerts_preview_1797713054003.jpg"), "large"),
+        ("the picture's path", format!("say {p} two."), "large"),
+        ("the path in backticks", format!("say `{p}` three."), "large"),
+        ("the path with ~", format!("say {tilde} four."), "large"),
+        ("a link to a file outside the workspace", format!("say [notes.md](file://{notes}) five."), "text"),
+        ("a link to a file that is gone", format!("say [gone.jpg](file://{gone}) six."), "gone"),
+        ("a link to a .jpg that is no picture", format!("say [fake.jpg](file://{fake}) seven."), "text"),
+    ] {
+        let end = words.rsplit(' ').next().unwrap().to_owned();
+        app.ask(&format!("commit {words}"));
+        press(&mut app, 0x24, 0, ["\r"; 3]);
+        see(&mut app, &format!(" {end}"));
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let did = pressed_first(&mut app, &end);
+        let fine = match wanted {
+            "large" => did.contains("large Some(") && did.contains("dashboard_alerts_preview"),
+            "text" => did.contains("opened \"text /") || did.contains("opened \"editor "),
+            _ => did.contains("is no longer there"),
+        };
+        if !fine {
+            wrong.push(format!("{what}: {did}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    let _ = id;
+}

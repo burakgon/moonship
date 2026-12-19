@@ -19,6 +19,7 @@ mod looking;
 mod marking;
 pub mod markdown;
 mod model;
+mod named;
 mod drafts;
 pub(crate) mod panel;
 mod question;
