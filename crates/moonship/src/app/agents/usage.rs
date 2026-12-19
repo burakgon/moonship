@@ -23,7 +23,6 @@ const HEAD: f64 = 42.;
 const FOOT: f64 = 42.;
 const WHO: f64 = 24.;
 const LIMIT: f64 = 26.;
-const RADIUS: f64 = 12.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
@@ -241,8 +240,9 @@ impl Popover {
     pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let layout = self.lay_out(size, scale);
         let c = &theme.chrome;
-        super::page::sheet_frame(layout.card, RADIUS, scale, theme, marks);
         let mut p = Paint { marks, scale };
+        // What a chip of the bar opens: the window's pop-over.
+        crate::app::look::float(&mut p, layout.card, crate::app::look::Float::Popover, theme);
         let hair = p.px(1.).max(1);
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         // The head: Usage, its computer, and when it was checked.
@@ -253,24 +253,24 @@ impl Popover {
         p.text(Rect { x: words.x + usage_w, width: (words.width - usage_w).max(0), ..words }, &visible(&self.title), Style::Quiet, Align::Start, c.secondary);
         let r = layout.refresh;
         if lit(&Spot::Refresh) {
-            p.fill(r, 8., c.hover);
+            p.fill(r, crate::app::theme::scale::CONTROL, theme.over());
         }
         let ink = if lit(&Spot::Refresh) { c.label } else { c.secondary };
         p.sized(Rect { x: r.x + p.px(11.), width: p.px(14.), ..r }, Icon::Refresh, 14., ink);
         if let Some(checked) = &layout.checked {
             p.text(Rect { x: r.x + p.px(32.), width: r.width - p.px(43.), ..r }, checked, Style::Entry, Align::Start, ink);
         }
-        p.fill(Rect { x: head.x, y: head.y + head.height, width: head.width, height: hair }, 0., c.rule);
+        p.fill(Rect { x: head.x, y: head.y + head.height, width: head.width, height: hair }, 0., theme.edge());
         // A block for each account with a reading.
         let clock = (limits::now(), new_tab::offset());
         p.marks.push(Mark::Clip(Some(layout.view)));
         let shown = self.shown();
         for (n, ((profile, usage), (id, r))) in shown.iter().zip(&layout.blocks).enumerate() {
             if n > 0 {
-                p.fill(Rect { x: r.x, y: r.y - hair, width: r.width, height: hair }, 0., c.rule);
+                p.fill(Rect { x: r.x, y: r.y - hair, width: r.width, height: hair }, 0., theme.edge());
             }
             if self.pressed.as_ref() == Some(id) || lit(&Spot::Block(id.clone())) {
-                p.fill(*r, 0., c.hover);
+                p.fill(*r, 0., theme.over());
             }
             let inner = Rect { x: r.x + p.px(16.), y: r.y + p.px(9.), width: r.width - p.px(32.), height: r.height - p.px(16.) };
             let who = Rect { height: p.px(WHO), ..inner };
@@ -296,14 +296,11 @@ impl Popover {
         p.marks.push(Mark::Clip(None));
         // Its foot: those left out, and the page.
         let foot = layout.foot;
-        p.fill(Rect { x: foot.x, y: foot.y, width: foot.width, height: hair }, 0., c.rule);
+        p.fill(Rect { x: foot.x, y: foot.y, width: foot.width, height: hair }, 0., theme.edge());
         let said = self.left_out();
         p.text(Rect { x: foot.x + p.px(16.), width: layout.agents.x - foot.x - p.px(24.), ..foot }, &said, Style::Message, Align::Start, c.tertiary);
         let a = layout.agents;
-        if lit(&Spot::Agents) {
-            p.fill(a, 8., c.hover);
-        }
-        p.text(a, "Agents…", Style::Entry, Align::Center, if lit(&Spot::Agents) { c.label } else { c.secondary });
+        crate::app::look::button(&mut p, a, "Agents…", None, crate::app::look::Kind::Quiet, crate::app::look::State::hover(lit(&Spot::Agents)), theme);
     }
 
     pub fn describe(&self, size: (usize, usize), scale: f64) -> String {

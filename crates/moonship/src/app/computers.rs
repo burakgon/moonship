@@ -1350,21 +1350,18 @@ impl Computers {
             p.text(text, &Self::status(machine), Style::Note, Align::Start, ink);
             if let (Some(b), Some((_, label))) = (layout.rect(&Spot::Button(name.clone())), machine.choice()) {
                 let spot = Spot::Button(name.clone());
-                if self.focus.as_ref() == Some(&spot) {
-                    ring(p, b, 8., theme);
-                }
-                p.fill(b, 8., tint(c.label, if self.lit(&spot) { 0x20 } else { 0x12 }));
-                p.text(b, label, Style::Tab, Align::Center, c.label);
+                let state = super::look::State::hover(self.lit(&spot)).focused(self.focus.as_ref() == Some(&spot));
+                super::look::button(p, b, label, None, super::look::Kind::Plain, state, theme);
             }
             if let Some(m) = layout.rect(&Spot::More(name.clone())) {
                 let spot = Spot::More(name.clone());
                 if self.focus.as_ref() == Some(&spot) {
-                    ring(p, m, 8., theme);
+                    super::look::ring(p, m, crate::app::theme::scale::CONTROL, theme);
                 }
                 if self.lit(&spot) {
-                    p.fill(m, 8., tint(c.label, 0x12));
+                    p.fill(m, crate::app::theme::scale::CONTROL, theme.over());
                 }
-                p.sized(m, Icon::More, 16., c.secondary);
+                p.sized(m, Icon::More, 16., if self.lit(&spot) { c.label } else { c.secondary });
             }
         }
         p.marks.push(Mark::Clip(None));
@@ -1385,18 +1382,9 @@ impl Computers {
     /// A button of the card's foot: the main one in the label's color.
     #[allow(clippy::too_many_arguments)]
     fn button(&self, p: &mut Paint<'_, '_>, r: Rect, spot: &Spot, label: &str, main: bool, off: bool, theme: &Theme) {
-        let c = &theme.chrome;
-        if self.focus.as_ref() == Some(spot) {
-            ring(p, r, 9., theme);
-        }
-        let lit = self.lit(spot) && !off;
-        if main {
-            p.fill(r, 9., tint(c.label, if off { 0x50 } else if lit { 0xdd } else { 0xff }));
-            p.text(r, label, Style::Heading, Align::Center, c.card);
-        } else {
-            p.fill(r, 9., tint(c.label, if lit { 0x20 } else { 0x12 }));
-            p.text(r, label, Style::Tab, Align::Center, c.label);
-        }
+        use super::look::{Kind, State};
+        let state = State { hover: self.lit(spot) && !off, pressed: false, off, focus: self.focus.as_ref() == Some(spot) };
+        super::look::button(p, r, label, None, if main { Kind::Primary } else { Kind::Plain }, state, theme);
     }
 
     fn draw_form(&self, form: &Form, machines: &[Machine], layout: &Layout, theme: &Theme, p: &mut Paint<'_, '_>) -> Option<Rect> {
@@ -1406,7 +1394,8 @@ impl Computers {
         for field in [Spot::Address, Spot::Name] {
             let Some(r) = layout.rect(&field) else { continue };
             let fixed = field == Spot::Name && form.editing.is_some();
-            p.fill(r, 10., tint(c.label, if fixed { 0x0a } else { 0x12 }));
+            let focused = self.focus.as_ref() == Some(&field);
+            super::look::field(p, r, super::look::State::REST.focused(focused).off(fixed), theme);
             let room = self.text_room(&field, r, scale);
             let text = if field == Spot::Address { &form.address } else { &form.name };
             // Its caption over it, which stays while it is typed in.
@@ -1417,7 +1406,6 @@ impl Computers {
                 p.text(room, &visible(&text.value), Style::Body, Align::Start, c.secondary);
                 continue;
             }
-            let focused = self.focus.as_ref() == Some(&field);
             let hint = if field == Spot::Address { ADDRESS_EXAMPLE } else { "" };
             if let Some(at) = text.paint_in(Style::Body, p, theme, room, focused, hint) {
                 caret = Some(at);

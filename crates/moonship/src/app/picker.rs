@@ -47,11 +47,10 @@ pub fn place_under(size: (usize, usize), scale: f64, height: i32, under: Rect) -
     Rect { x, y, width, height: height.min(high - y - px(8.)).max(0) }
 }
 
-/// What lies behind a card: the window, a little out of reach.
+/// What lies behind a card: the window, dimmed as under Settings and a
+/// dialog, so that every card over it stands alike.
 pub fn behind(size: (usize, usize), theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let [r, g, b, a] = theme.scrim();
-    let color = [r, g, b, a / 2];
-    marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., color));
+    super::look::scrim(&mut Paint { marks, scale: 1. }, size, theme);
 }
 
 /// What stands before a row's name.
@@ -326,8 +325,8 @@ impl Picker {
         let lead = Rect { x: layout.card.x + p.px(18.), width: p.px(18.), ..layout.field };
         p.sized(lead, Icon::Search, 16., c.secondary);
         let caret = self.text.paint_in(Style::Task, &mut p, theme, layout.text(), true, hint).unwrap_or(layout.field);
-        let rule = p.px(0.5).max(1);
-        p.fill(Rect { y: layout.field.y + layout.field.height - rule, height: rule, ..layout.field }, 0., c.rule);
+        let rule = p.px(1.).max(1);
+        p.fill(Rect { y: layout.field.y + layout.field.height - rule, height: rule, ..layout.field }, 0., theme.edge());
         let chosen = self.current(layout);
         for &(at, r) in &layout.rows {
             if layout.heads.contains(&at) {
@@ -335,10 +334,9 @@ impl Picker {
                 p.text(low, &item(at).name, Style::Section, Align::Start, c.tertiary);
                 continue;
             }
-            if at == chosen {
-                p.fill(r, 9., c.focus_on_card());
-            } else if self.hover == Some(at) {
-                p.fill(r, 9., c.hover);
+            // The chosen row as a menu's: the highlight of its rows.
+            if at == chosen || self.hover == Some(at) {
+                p.fill(r, crate::app::theme::scale::HIGHLIGHT, theme.over());
             }
             let item = item(at);
             let lead = Rect { x: r.x + p.px(8.), width: p.px(20.), ..r };
@@ -388,8 +386,7 @@ impl Picker {
             if !layout.rows.is_empty() {
                 p.text(Rect { x, width: r.x - x - p.px(10.), ..r }, note, Style::Note, Align::Start, c.secondary);
             }
-            p.fill(r, 9., tint(c.label, if self.over_button { 0xdd } else { 0xff }));
-            p.text(r, label, Style::Heading, Align::Center, c.card);
+            super::look::button(&mut p, r, label, None, super::look::Kind::Primary, super::look::State::hover(self.over_button), theme);
         }
         caret
     }
