@@ -382,7 +382,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          change one line of a profile, as
                                          claude@work; without a value it goes.
                                          Keys: name, program, home, arguments,
-                                         environment, model, effort
+                                         environment, model, effort, fallback
+                                         (the profile a start goes to while
+                                         its plan is used up), hidden (yes
+                                         leaves it out of pickers), colour
        moonship profiles remove <id>     take a profile away
        moonship theme list               list every theme, built-in and imported
        moonship theme import <source> [<name>]
