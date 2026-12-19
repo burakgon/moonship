@@ -436,8 +436,9 @@ fn open(
         super::kept::tidy(kind);
     }
     // What was typed in files and the notes on them go by age only where
-    // their file is gone.
-    super::files::tidy_kept();
+    // their file is gone: looked at off the window's thread, as a disk
+    // that hangs never keeps the window from opening.
+    let _ = std::thread::Builder::new().name("kept-tidy".into()).spawn(super::files::tidy_kept);
     let dark = app.dark()?;
     let renderer = Renderer::new()?;
     let device = renderer.device().clone();
@@ -1621,9 +1622,9 @@ impl Viewer {
                 let notes = notes.then(|| changes.origin());
                 // The notes on lines of the project's files go with the
                 // diff's, in one message.
-                let files = notes.as_ref().and_then(|_| changes.files_place()).filter(|place| crate::app::files::notes::count(place) > 0);
+                let files = notes.as_ref().and_then(|_| changes.files_place()).and_then(crate::app::files::notes::InMessage::waiting);
                 let text = match &files {
-                    Some(place) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &crate::app::files::notes::waiting(place)),
+                    Some(message) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &message.notes),
                     None => Ok(text),
                 };
                 match text {

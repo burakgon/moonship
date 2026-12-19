@@ -263,3 +263,181 @@ fn notes_on_another_computers_files_go_to_the_agent_there() {
     uncovered(&mut app, "2");
     assert_eq!(given(&pair.here, "2"), "");
 }
+
+/// Writes a note on line `line` of the file in front.
+#[track_caller]
+fn file_note(app: &mut App, line: usize, text: &str) {
+    let [x, y, _, h] = rect_of(&app.scene(), &format!("file-line {line} "));
+    app.ask(&format!("click {} {}", x + 9, y + h / 2));
+    see(app, "\nfile addnote ");
+    app.click("file addnote");
+    see(app, "\nfile-note-writing ");
+    app.ask(&format!("commit {text}"));
+    app.click("file savenote");
+    see(app, &format!("\nfile-note {line}-{line} "));
+}
+
+/// The notes on lines of the file in front, by their lines and words.
+fn file_notes(app: &mut App) -> Vec<String> {
+    let scene = app.scene();
+    let notes = scene.lines().filter_map(|line| line.strip_prefix("file-note ")).filter(|line| !line.starts_with("writing"));
+    notes.map(|line| {
+        let mut parts = line.split(' ');
+        let lines = parts.next().unwrap_or_default();
+        format!("{lines} {}", parts.skip(5).collect::<Vec<_>>().join(" "))
+    }).collect()
+}
+
+/// The words of the card that says notes were sent, while it shows.
+fn sent_card(app: &mut App) -> Option<String> {
+    let scene = app.scene();
+    scene.lines().find_map(|line| line.strip_prefix("notes-sent ")).map(|line| line.split(' ').skip(4).collect::<Vec<_>>().join(" "))
+}
+
+/// Waits until the agent was given `pastes` pastes in all.
+#[track_caller]
+fn pasted(host: &Client, id: &str, pastes: usize) -> String {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let given = given(host, id);
+        if given.matches("\x1b[201~").count() >= pastes {
+            return given;
+        }
+        assert!(std::time::Instant::now() < deadline, "{id} has {given:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn notes_on_lines_of_a_file_reach_the_agent_and_undo_brings_back_every_note_they_took_for_six_seconds() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "idle");
+    let mut app = window(&host, "quiet");
+    note(&mut app, "Why this line?");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 3 ");
+    file_note(&mut app, 2, "Why second?");
+    file_note(&mut app, 3, "And third");
+    see(&mut app, "file-notes-waiting 3\n");
+    app.click("file sendnotes");
+    // One paste with every note, and no Return.
+    takes(&mut app, &host, &codex, &["Why this line?", "notes.txt#2", "> Second", "Why second?", "notes.txt#3", "> Third", "And third"]);
+    assert!(!given(&host, &codex).contains('\r'), "{:?}", given(&host, &codex));
+    uncovered(&mut app, &codex);
+    until(|| sent_card(&mut app).is_some());
+    assert_eq!(sent_card(&mut app).as_deref(), Some("3 notes sent"));
+    // Undo, within its time: each note is back as it was, the diff's too.
+    app.click("button notes-sent-undo");
+    assert_eq!(sent_card(&mut app), None);
+    app.click("file-tab notes.txt");
+    see(&mut app, "file-note 3-3 ");
+    assert_eq!(file_notes(&mut app), ["2-2 Why second?", "3-3 And third"]);
+    app.ask("review-changes");
+    see(&mut app, "change-note 0 ");
+    // Sent again and left: once its time is up, nothing brings them back.
+    app.click("file-tab notes.txt");
+    see(&mut app, "file-notes-waiting 3\n");
+    app.click("file sendnotes");
+    assert_eq!(pasted(&host, &codex, 2).matches("Why second?").count(), 2);
+    until(|| sent_card(&mut app).is_some());
+    let shown = std::time::Instant::now();
+    let deadline = shown + std::time::Duration::from_secs(9);
+    while sent_card(&mut app).is_some() {
+        assert!(std::time::Instant::now() < deadline, "the card stays: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert!(shown.elapsed() >= std::time::Duration::from_secs(5), "{:?}", shown.elapsed());
+    app.click("file-tab notes.txt");
+    see(&mut app, "file-line 3 ");
+    assert_eq!(file_notes(&mut app), Vec::<String>::new());
+    // Nor are they on the disk for the next window.
+    drop(app);
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 3 ");
+    assert_eq!(file_notes(&mut app), Vec::<String>::new());
+    assert!(!app.scene().contains("file-notes-waiting"), "{}", app.scene());
+    app.ask("review-changes");
+    see(&mut app, "change-line 2 ");
+    assert!(!app.scene().contains("change-note "), "{}", app.scene());
+}
+
+#[test]
+fn notes_of_the_diff_alone_sent_from_a_file_say_no_notes_of_files_were_sent() {
+    let host = Client::new();
+    project(&host);
+    let codex = agent(&host, "Codex", "idle");
+    let mut app = window(&host, "quiet");
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 3 ");
+    for (line, words) in [(1, "One"), (2, "Two"), (3, "Three")] {
+        file_note(&mut app, line, words);
+    }
+    app.click("file sendnotes");
+    takes(&mut app, &host, &codex, &["One", "Two", "Three"]);
+    until(|| sent_card(&mut app).as_deref() == Some("3 notes sent"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    while sent_card(&mut app).is_some() {
+        assert!(std::time::Instant::now() < deadline, "the card stays: {}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // Later, a note on the diff alone, sent from the file.
+    note(&mut app, "Only the diff");
+    app.click("file-tab notes.txt");
+    see(&mut app, "file-notes-waiting 1\n");
+    app.click("file sendnotes");
+    assert!(pasted(&host, &codex, 2).contains("Only the diff"));
+    // No card: no note on a file went, and none is there to bring back.
+    for _ in 0..10 {
+        assert_eq!(sent_card(&mut app), None, "{}", app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    app.click("file-tab notes.txt");
+    see(&mut app, "file-line 3 ");
+    assert_eq!(file_notes(&mut app), Vec::<String>::new());
+}
+
+#[test]
+fn notes_for_a_new_agent_that_starts_as_a_chat_leave_only_once_they_are_in_its_field() {
+    let host = Client::new();
+    project(&host);
+    // Codex as a chat of its own, whose server takes its time to come.
+    install_in(&host, ".local/bin/codex", include_str!("../chat/shared.pl"));
+    std::fs::write(host.0.join("codex-slow"), "").unwrap();
+    let mut app = window(&host, "quiet");
+    until(|| {
+        app.new_tab();
+        app.scene().contains("\npicker-open-as chat ")
+    });
+    app.click("picker-open-as chat");
+    until(|| std::fs::read_to_string(host.0.join("config/settings")).is_ok_and(|t| t.contains("agents-open-as = chat")));
+    send_key(&mut app, 0x35, 0);
+    until(|| !app.scene().contains("\nagent-picker "));
+    app.show_files("file notes.txt");
+    app.click("explorer-file notes.txt");
+    see(&mut app, "file-line 2 ");
+    file_note(&mut app, 2, "Why second?");
+    app.click("file sendnotes");
+    assert_eq!(app.menu(), ["New Codex"]);
+    app.choose("New Codex");
+    // While it starts, the file is in front again.
+    see(&mut app, "\npane 2 ");
+    app.click("file-tab notes.txt");
+    see(&mut app, "file-line 2 ");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while sent_card(&mut app).is_none() && app.scene().contains("\nfile-note 2-2 ") {
+        assert!(std::time::Instant::now() < deadline, "{}\n{}", host.ok(&["layout"]), app.scene());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Off their cards only with the words in the chat's field, for the
+    // person to read and send.
+    app.click("tab 2");
+    see(&mut app, "\ntalk-composer ");
+    let scene = app.scene();
+    let field = scene.lines().find(|l| l.starts_with("talk-composer ")).map(|line| line.splitn(7, ' ').nth(6).unwrap_or_default().to_owned()).unwrap_or_default();
+    assert!(field.contains("Why second?") && field.contains("notes.txt#2"), "{field:?}\n{scene}");
+}

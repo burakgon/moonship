@@ -5,14 +5,40 @@
 //! permission question is never answered by accident.
 use super::*;
 use crate::app::changes::Origin;
+use crate::app::files::notes::InMessage;
+use pane::{Input, Subscription};
 
 #[derive(Debug, Clone)]
 pub(super) struct Words {
     pub text: String,
     /// The review whose notes these are: it keeps them until they are in.
     pub notes: Option<Origin>,
-    /// Where the notes on lines of files these hold are kept, likewise.
-    pub files: Option<std::path::PathBuf>,
+    /// The notes on lines of files these hold, as they were when Send was
+    /// pressed, likewise.
+    pub files: Option<InMessage>,
+}
+
+/// What words for an Agent take with them once they are in its prompt or
+/// its field, and not before: the notes of a diff, and notes on lines of
+/// files. Several words held for one Agent on its way take all theirs.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Given {
+    pub diff: Vec<Origin>,
+    pub files: Vec<InMessage>,
+}
+
+impl Words {
+    pub(super) fn given(&self) -> Given {
+        Given { diff: self.notes.iter().cloned().collect(), files: self.files.iter().cloned().collect() }
+    }
+}
+
+impl Given {
+    /// What other words for the same Agent on its way take, too.
+    pub(super) fn add(&mut self, more: Given) {
+        self.diff.extend(more.diff);
+        self.files.extend(more.files);
+    }
 }
 
 impl Viewer {
@@ -63,14 +89,15 @@ impl Viewer {
             self.opening_failed(view, "Answer the agent first, then send this again.");
             return;
         }
-        if self.bar.as_ref().is_some_and(|bar| self.talks.shows(&self.connection, bar, id) == Some(true)) {
-            if let Some(origin) = &words.notes {
-                self.words_given(origin);
-            }
-            self.talks.paste(&self.connection, id, words.text);
-            // In its field: the notes on files went with it.
-            if let Some(place) = words.files {
-                self.file_notes_sent(view, place);
+        // A chat has them in its field, as a paste there; what they hold
+        // leaves only once they are in. One not ready yet takes them once
+        // it is (`settle_opening`).
+        if self.bar.as_ref().is_some_and(|bar| self.talks.shows(&self.connection, bar, id) == Some(true)) && self.talks.ready(&self.connection, id) {
+            let given = words.given();
+            if self.talks.paste_now(&self.connection, id, words.text) {
+                self.handed(view, given);
+            } else {
+                self.opening_failed(view, CHAT_BUSY);
             }
             return;
         }
@@ -96,7 +123,10 @@ impl Viewer {
             Ok(diff) => diff,
             Err(reason) => return self.opening_failed(view, reason),
         };
-        let notes = files.as_deref().map(crate::app::files::notes::waiting).unwrap_or_default();
+        // Only notes that are there go, and only they leave once sent: with
+        // none on files, the message holds the diff's alone.
+        let files = files.and_then(InMessage::waiting);
+        let notes = files.as_ref().map(|m| m.notes.clone()).unwrap_or_default();
         match crate::app::files::notes::bundle(diff.clone(), &notes) {
             Ok(text) => self.ask_agent(view, id, Words { text, notes: origin.filter(|_| diff.is_some()), files }),
             Err(reason) => self.opening_failed(view, reason),
@@ -115,9 +145,53 @@ impl Viewer {
         }
     }
 
-    /// They are in the prompt: the review can let go of its notes.
+    /// They are in the prompt: the review can let go of its notes, wherever
+    /// it is: closed, behind, or in front again.
     pub(super) fn words_given(&mut self, origin: &Origin) {
-        self.notebooks.given(origin);
+        // Read from their kept file only where no review here holds them.
+        if self.changes.iter().chain(self.editors.reviews()).any(|changes| origin.is(changes)) {
+            self.notebooks.given(origin);
+        } else {
+            self.notebooks.give(origin);
+        }
         self.editors.given(origin);
+        if let Some(changes) = self.changes.as_mut().filter(|changes| origin.is(changes)) {
+            changes.give_notes();
+            changes.keep_notes();
+        }
+    }
+
+    /// The diff's notes given last come back where they were.
+    pub(super) fn words_taken_back(&mut self, origin: &Origin) {
+        self.notebooks.bring_back(origin);
+        self.editors.bring_back(origin);
+        if let Some(changes) = self.changes.as_mut().filter(|changes| origin.is(changes)) {
+            changes.bring_back_notes();
+        }
+    }
+
+    /// Every write of words for an Agent into its Terminal goes through
+    /// here, at once or once "Paste several lines?" is answered: what they
+    /// take with them leaves only once they are in. This is the one place
+    /// that is to ask first whether the agent's program still holds the
+    /// Terminal's foreground, so that words never land on the command line
+    /// of the shell it left (the pull request part's `agent_in_front`, put
+    /// in here once both are joined; FOR-NEIGHBOURS.md).
+    pub(super) fn write_words_for_agent(&mut self, view: View, index: usize, inputs: Vec<Input>, approved: Option<Subscription>, given: Given) {
+        if inputs.iter().any(Input::multiline_paste) {
+            if self.paste_batch(view, index, inputs, approved, Some(given.clone())) {
+                self.handed(view, given);
+            }
+            return;
+        }
+        let Some(pane) = self.panes.get_mut(index) else { return };
+        for input in inputs {
+            pane.queue(input);
+        }
+        self.handed(view, given);
     }
 }
+
+/// Why words for a chat did not go in: a question or a panel of it holds
+/// its field. Nothing they hold leaves.
+pub(super) const CHAT_BUSY: &str = "Close what is open in the chat first, then send this again.";

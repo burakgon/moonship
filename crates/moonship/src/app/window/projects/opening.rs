@@ -7,7 +7,7 @@ use crate::app::{
     icons::Icon,
     projects,
 };
-use super::handing::Words;
+use super::handing::{self, Words};
 use pane::Input;
 
 const INPUT_WAIT: Duration = Duration::from_secs(3);
@@ -62,8 +62,8 @@ pub(in super::super) struct Opening {
     held: Vec<Input>,
     bytes: usize,
     /// Words from a review or a file are among them: an Agent takes those,
-    /// not the shell that starts it.
-    words: Option<Words>,
+    /// not the shell that starts it. What they hold leaves once they are in.
+    words: Vec<Words>,
     /// The profile it starts, which is the one started last once its
     /// computer said yes.
     profile: Option<String>,
@@ -90,7 +90,7 @@ impl Opening {
     // or enters its alternate screen. Bound the wait for a silent shell.
     // Only the actual terminal mode can authorize a multiline paste.
     fn awaiting_prompt(&mut self, view: View, pane: &pane::Pane, bar: Option<&Bar>) -> bool {
-        if self.words.is_some() {
+        if !self.words.is_empty() {
             let facts = bar.and_then(|bar| bar.terminal_facts(pane.id));
             return facts.is_none_or(|facts| facts.status.is_empty()) || !lock(&pane.live).screen.modes().bracketed_paste;
         }
@@ -223,7 +223,7 @@ impl Viewer {
             previous_paste: view.pending_paste(),
             held: Vec::new(),
             bytes: 0,
-            words: None,
+            words: Vec::new(),
             profile: None,
             update: None,
             chat: false,
@@ -510,7 +510,8 @@ impl Viewer {
         if let Some(job) = &mut self.project_actions.opening {
             job.bytes += words.text.len();
             job.held.push(Input::Paste(words.text.clone()));
-            job.words = Some(words);
+            // Words held before for the same Agent go too, and so do theirs.
+            job.words.push(words);
             view.request_frame();
         }
     }
@@ -584,6 +585,7 @@ impl Viewer {
                         next.previous_paste = job.previous_paste;
                     }
                     next.held = job.held;
+                    next.words = job.words;
                     next.bytes = job.bytes;
                     next.deadline = job.deadline;
                 }
@@ -666,13 +668,30 @@ impl Viewer {
             let form = self.bar.as_ref().and_then(|bar| self.talks.shows(&self.connection, bar, target));
             let shows = form == Some(true);
             if shows || job.chat && form.is_none() {
-                // Its view is made at the end of the turn it shows in.
-                if !shows || !self.talks.made(&self.connection, target) {
+                // Its view is made at the end of the turn it shows in; words
+                // for its agent wait until its field takes them.
+                if !shows || !self.talks.made(&self.connection, target) || !job.words.is_empty() && !self.talks.ready(&self.connection, target) {
                     self.project_actions.opening = Some(job);
                     if shows {
                         view.waker().wake();
                     }
                     return;
+                }
+                // Words for its agent go in its field as `hand` gives them to
+                // a chat that is open, whatever is in front of it; what they
+                // hold leaves only once they are there.
+                let mut given = handing::Given::default();
+                let mut refused = false;
+                for words in std::mem::take(&mut job.words) {
+                    if let Some(at) = job.held.iter().position(|input| matches!(input, Input::Paste(text) if *text == words.text)) {
+                        job.held.remove(at);
+                    }
+                    let theirs = words.given();
+                    if self.talks.paste_now(&self.connection, target, words.text) {
+                        given.add(theirs);
+                    } else {
+                        refused = true;
+                    }
                 }
                 for input in job.held {
                     let event = match input {
@@ -682,13 +701,9 @@ impl Viewer {
                     };
                     self.chat_input(view, &event);
                 }
-                let files = job.words.as_ref().and_then(|words| words.files.clone());
-                if let Some(origin) = job.words.and_then(|words| words.notes) {
-                    self.words_given(&origin);
-                }
-                // In its field: the notes on files went with it.
-                if let Some(place) = files {
-                    self.file_notes_sent(view, place);
+                self.handed(view, given);
+                if refused {
+                    self.opening_failed(view, handing::CHAT_BUSY);
                 }
                 view.request_frame();
                 return;
@@ -697,30 +712,20 @@ impl Viewer {
                 self.project_actions.opening = Some(job);
                 return;
             }
-            let files = job.words.as_ref().and_then(|words| words.files.clone());
-            let notes = job.words.and_then(|words| words.notes);
-            if job.held.iter().any(Input::multiline_paste) {
-                let sent = self.paste_batch(view, self.focused, job.held, None);
-                if let Some(origin) = notes {
-                    self.words_given(&origin);
-                }
-                // The notes on files go once the paste is in: now, or when
-                // the person lets the paste asked about go in.
-                if let Some(place) = files {
-                    if sent {
-                        self.file_notes_sent(view, place);
-                    } else if let Some(super::super::confirm::Asked { matter: super::super::confirm::Matter::Paste { notes, .. }, .. }) = &mut self.confirmation {
-                        *notes = Some(place);
+            if job.words.is_empty() {
+                if job.held.iter().any(Input::multiline_paste) {
+                    self.paste_batch(view, self.focused, job.held, None, None);
+                } else {
+                    for input in job.held {
+                        self.panes[self.focused].queue(input);
                     }
                 }
             } else {
-                for input in job.held {
-                    self.panes[self.focused].queue(input);
+                let mut given = handing::Given::default();
+                for words in &job.words {
+                    given.add(words.given());
                 }
-                // Typed into its Terminal: the notes on files went with it.
-                if let Some(place) = files {
-                    self.file_notes_sent(view, place);
-                }
+                self.write_words_for_agent(view, self.focused, job.held, None, given);
             }
             view.request_frame();
         } else if job.expected(focus) || focus == Some(target) {

@@ -294,6 +294,32 @@ impl Notebooks {
         }
     }
 
+    /// As `given`, also where the notes waited only in their kept file,
+    /// which no window of this run read yet: they are held here from now
+    /// on, so that they can be brought back (0.29).
+    pub fn give(&mut self, target: &Origin) {
+        let held = self.0.iter().any(|(origin, _)| origin.connection.same(&target.connection) && origin.workspace == target.workspace);
+        if !held
+            && let Some(review) = target.path().and_then(|path| kept::get(&path)).and_then(|bytes| Review::decode(&bytes))
+        {
+            self.0.push((target.clone(), review));
+        }
+        self.given(target);
+    }
+
+    /// The notes an Agent was given last come back as they were, and are
+    /// kept again for the next window: the Undo of "N notes sent" (0.29).
+    pub fn bring_back(&mut self, target: &Origin) {
+        for (origin, review) in &mut self.0 {
+            if origin.connection.same(&target.connection) && origin.workspace == target.workspace && !review.removed.is_empty() {
+                review.bring_back();
+                if let Some(path) = origin.path() {
+                    let _ = kept::put(&path, &review.encode());
+                }
+            }
+        }
+    }
+
     /// Those of workspaces that are gone go too.
     pub fn prune(&mut self, connection: &Connection, there: impl Fn(&str) -> bool) {
         self.0.retain(|(origin, _)| {
@@ -418,6 +444,14 @@ impl Changes {
 
     pub fn give_notes(&mut self) {
         self.review.clear();
+    }
+
+    /// The notes given last come back, and are kept again (0.29).
+    pub fn bring_back_notes(&mut self) {
+        if !self.review.removed.is_empty() {
+            self.review.bring_back();
+            self.keep_notes();
+        }
     }
 
     /// Where the notes on lines of this project's files are kept.

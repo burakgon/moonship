@@ -716,18 +716,30 @@ impl Talks {
         }
     }
 
+    /// Whether the chat of Terminal `id` takes words in its field now.
+    pub fn ready(&self, route: &Connection, id: u32) -> bool {
+        self.talks.borrow().iter().any(|t| t.terminal == id && t.route.same(route) && t.conv.ready)
+    }
+
     /// Words handed to the agent of the chat in Terminal `terminal`, for the
     /// person to read and send: added to what its field holds, and a long
-    /// text a file of its own over it, as a paste of it would be. A chat not
-    /// made yet takes them as words when it opens.
-    pub fn paste(&mut self, route: &Connection, terminal: u32, text: String) {
-        match self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready) {
-            Some(talk) if chips::long_paste(&text) => {
-                talk.selection = None;
-                talk.paste(&text);
-            }
-            _ => self.fill(route, terminal, Fill { text, ..Fill::default() }),
+    /// text a file of its own over it, as a paste of it would be; whether
+    /// they are there. A chat not ready, or whose field a question or a
+    /// panel holds, takes nothing (0.29: what the words hold, notes, leaves
+    /// only once they are in).
+    pub fn paste_now(&mut self, route: &Connection, terminal: u32, text: String) -> bool {
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready) else { return false };
+        if talk.panel.is_some() || talk.writing_own() {
+            return false;
         }
+        let before = (talk.composer.text().len(), talk.composer.files.len());
+        if chips::long_paste(&text) {
+            talk.selection = None;
+            talk.paste(&text);
+        } else {
+            talk.fill(&Fill { text, ..Fill::default() });
+        }
+        (talk.composer.text().len(), talk.composer.files.len()) != before
     }
 
     /// A choice of a menu a chat asked for with `Want::Pick`, by its key.
