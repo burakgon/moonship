@@ -225,6 +225,20 @@ impl Driver for Player {
         Ok(())
     }
 
+    /// A played conversation goes back as any other, its agent with it.
+    fn can_go_back(&self) -> bool {
+        true
+    }
+
+    fn go_back(&mut self, _message: &J, _before: Option<&str>) -> Result<(), String> {
+        self.skipping = false;
+        Ok(())
+    }
+
+    fn undo_back(&mut self, _was: &J) -> Result<(), String> {
+        Ok(())
+    }
+
     fn control(&mut self, what: &str, request: &J) -> Result<(), String> {
         match what {
             "form" => {

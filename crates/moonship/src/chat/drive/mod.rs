@@ -6,6 +6,7 @@
 pub mod acp;
 pub mod antigravity;
 pub mod asks;
+pub mod back;
 pub mod calls;
 pub mod claude;
 pub mod codex;
@@ -337,4 +338,21 @@ pub trait Driver {
     }
     /// How many clients the program has now.
     fn clients(&mut self, _count: usize) {}
+    /// Whether it can go back in its conversation to before a message of
+    /// the person's, and begin a copy of the conversation at an answer.
+    fn can_go_back(&self) -> bool {
+        false
+    }
+    /// Goes back to before `message`, a message of the person's that
+    /// began a turn, whose turn before was `before` (an item id): what
+    /// came since is no longer the agent's, and the next message goes on
+    /// from there. What the agent had stays its own, for an undo.
+    fn go_back(&mut self, _message: &J, _before: Option<&str>) -> Result<(), String> {
+        Err("This agent cannot go back in a conversation.".into())
+    }
+    /// Undoes `go_back` before a message went: `was` holds the head's
+    /// `session`, `begun` and `fork` as they were.
+    fn undo_back(&mut self, _was: &J) -> Result<(), String> {
+        Err("This agent cannot go back in a conversation.".into())
+    }
 }

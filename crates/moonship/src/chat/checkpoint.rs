@@ -105,6 +105,38 @@ impl Repo {
         Ok(String::from_utf8_lossy(&self.git(args, env, None)?).trim().to_owned())
     }
 
+    /// Where a workspace of its own named `label` goes, beside those a new
+    /// workspace makes: `~/Moonship Workspaces/PROJECT-TAG/LABEL`, the tag
+    /// told by the repository's first work tree. Its folders are made, as
+    /// the person's alone; it is not there yet.
+    pub fn own_place(&self, label: &str) -> Result<PathBuf, String> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+        let listed = self.text(&["worktree", "list", "--porcelain", "-z"], &[])?;
+        let primary = listed.split('\0').next().and_then(|first| first.strip_prefix("worktree ")).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| self.top.clone());
+        let name = primary.file_name().and_then(|n| n.to_str()).unwrap_or("project");
+        let slug = crate::review::workspaces::slug(name);
+        let tag = crate::sys::sha256(primary.as_os_str().as_encoded_bytes());
+        let project = format!("{}-{:02x}{:02x}{:02x}{:02x}", if slug.is_empty() { "project" } else { &slug }, tag[0], tag[1], tag[2], tag[3]);
+        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|h| h.is_absolute()).ok_or("There is no home folder to make the workspace in.")?;
+        let parent = home.join("Moonship Workspaces").join(project);
+        for folder in [parent.parent().unwrap_or(&home), &parent] {
+            match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("The workspace's folder could not be made ({e}).")),
+            }
+            let meta = folder.symlink_metadata().map_err(|e| e.to_string())?;
+            if !meta.is_dir() || meta.uid() != crate::sys::uid() || meta.mode() & 0o022 != 0 {
+                return Err(format!("{} is not a folder of yours alone, so no workspace is made there.", folder.display()));
+            }
+        }
+        let place = parent.join(label);
+        if place.symlink_metadata().is_ok() {
+            return Err(format!("{} is there already.", place.display()));
+        }
+        Ok(place)
+    }
+
     /// The commit HEAD is at; none in a repository without one.
     fn head(&self) -> Option<String> {
         self.text(&["rev-parse", "--verify", "-q", "HEAD^{commit}"], &[]).ok().filter(|h| object_id(h))
@@ -182,7 +214,19 @@ impl Repo {
     fn keep(&self, conversation: &str, taken: &Taken, what: &str) -> Result<(), String> {
         let name = ref_name(conversation).ok_or("That conversation cannot have checkpoints.")?;
         let last = self.text(&["rev-parse", "--verify", "-q", &format!("{name}^{{commit}}")], &[]).ok().filter(|c| object_id(c));
-        let message = format!("Moonship checkpoint: {what}\n\nconversation {conversation}\n{}", Record::of(taken).text());
+        let record = Record::of(taken).text();
+        // The same files as the last, said the same way, are kept once: a
+        // turn mostly begins as the one before it ended.
+        if let Some(last) = &last {
+            let told = self.text(&["log", "-1", "--format=%T%n%B", last], &[]).unwrap_or_default();
+            if let Some((tree, message)) = told.split_once('\n')
+                && tree == taken.tree
+                && message.split_once(&format!("conversation {conversation}\n")).is_some_and(|(_, said)| said.trim() == record.trim())
+            {
+                return Ok(());
+            }
+        }
+        let message = format!("Moonship checkpoint: {what}\n\nconversation {conversation}\n{record}");
         let mut args = vec!["commit-tree", "--no-gpg-sign", taken.tree.as_str()];
         if let Some(last) = &last {
             args.extend(["-p", last.as_str()]);
@@ -617,4 +661,4 @@ fn run_as_moonship(folder: &Path, args: &[&str], input: Option<&[u8]>) -> Result
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

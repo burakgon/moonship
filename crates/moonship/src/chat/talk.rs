@@ -11,6 +11,9 @@ use super::pictures::{self, Shelf};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
+mod back;
+pub use back::{Back, CARRY, CHECKPOINT, Copied, Mark, up_to};
+
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
 /// After a stop is asked, how long before `can` offers a hard one.
@@ -118,6 +121,10 @@ pub struct Talk {
     /// Items as they became whole, for the transcript in the Terminal.
     shown: Vec<J>,
     pictures: Shelf,
+    /// Turns that began or ended, for their checkpoints.
+    marks: Vec<Mark>,
+    /// The key of the message the brief of a conversation went with.
+    carrying: Option<String>,
 }
 
 fn io(e: std::io::Error) -> String {
@@ -227,6 +234,8 @@ impl Talk {
             files: None,
             shown: Vec::new(),
             pictures: Shelf::keeps(journal::folder().map(|folder| folder.join(chat))),
+            marks: Vec::new(),
+            carrying: None,
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -440,6 +449,7 @@ impl Talk {
     /// (one still streaming is told only).
     pub fn put(&mut self, item: J) -> bool {
         self.flush_growth();
+        let item = self.carry(item);
         let Some(item) = self.normalize(item) else { return false };
         let id = item.str("id").unwrap_or_default().to_owned();
         self.growth.retain(|g| g.id != id);
@@ -568,6 +578,9 @@ impl Talk {
         }
         match item.str("end") {
             None if self.running.as_deref() != Some(&id) => {
+                if new {
+                    self.marks.push(Mark::Began { turn: id.clone() });
+                }
                 self.running = Some(id.clone());
                 self.stopping = None;
                 self.stuck = false;
@@ -599,6 +612,10 @@ impl Talk {
     /// next waiting message goes.
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
+        if let Some(item) = self.item(&turn) {
+            let checkpoint = item.get(CHECKPOINT).cloned().unwrap_or_default();
+            self.marks.push(Mark::Ended { turn: turn.clone(), checkpoint, began: item.num("began").unwrap_or(0.0) });
+        }
         self.stopping = None;
         self.stuck = false;
         // The turn itself last: what was open in it closes first.
@@ -730,6 +747,7 @@ impl Talk {
         let id = item.str("id").unwrap_or_default().to_owned();
         let key = item.str("key").unwrap_or_default().to_owned();
         let text = item.str("text").unwrap_or_default().to_owned();
+        let text = self.carried(&key, &text);
         let files = item.arr("files").to_vec();
         let message = Message { id: &id, key: &key, text: &text, files: &files, steer };
         match driver.send(&message) {
@@ -755,7 +773,10 @@ impl Talk {
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
             Event::Gone(ids) => self.remove(&ids),
-            Event::Sent(id) => self.user_state(&id, "sent", None),
+            Event::Sent(id) => {
+                self.went_with(&id);
+                self.user_state(&id, "sent", None);
+            }
             Event::Unsure(id) => self.user_state(&id, "unsure", Some("It may have arrived.")),
             Event::NotSent(id) => self.user_state(&id, "failed", Some("It was not sent.")),
             Event::NotStarted => {
@@ -928,7 +949,7 @@ impl Talk {
         }
         let mut can = self.told.arr("can").to_vec();
         if self.in_terminal() {
-            can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear")));
+            can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear" | "rewind")));
         }
         // A conversation followed in a Terminal is stopped with Esc alone.
         if stuck && self.running.is_some() && !self.told.flag("follows") {
@@ -1134,6 +1155,8 @@ impl Talk {
         if !matches!(when, "now" | "after") {
             return Err("Send now or after.".into());
         }
+        // A message after a going back makes it final.
+        self.settle_back();
         let id = self.new_id();
         let mut item = J::obj().with("id", id.as_str()).with("kind", "user").with("text", text).with("files", J::Arr(files)).with("key", key);
         if who.inside {

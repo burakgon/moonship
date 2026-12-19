@@ -163,6 +163,9 @@ pub struct Claude {
     said_inside: HashMap<String, String>,
     /// What the conversation was last found to be named.
     called: String,
+    /// The conversation this one begins as a copy of, up to an answer:
+    /// Claude Code makes the copy as it takes the next message.
+    fork: Option<super::back::Fork>,
 }
 
 impl Claude {
@@ -219,6 +222,7 @@ impl Claude {
             tasks: HashMap::new(),
             said_inside: HashMap::new(),
             called: String::new(),
+            fork: None,
         };
         // One taken up again has its name already.
         claude.called();
@@ -232,11 +236,21 @@ impl Claude {
     }
 
     /// The conversation has begun at Claude's: kept in the journal's head.
+    /// A copy it began as is made by now.
     fn taken(&mut self) {
         if !self.begun {
             self.begun = true;
             self.events.push(Event::Chosen("begun", "yes".into()));
         }
+        if self.fork.take().is_some() {
+            self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+        }
+    }
+
+    /// Begins as a copy of another conversation, up to an answer of it,
+    /// as the head says.
+    pub fn forked(&mut self, fork: Option<super::back::Fork>) {
+        self.fork = fork;
     }
 
     /// Starts the agent only once process `pid` is gone.
@@ -247,7 +261,7 @@ impl Claude {
 
     /// What every chat with Claude can do.
     pub fn can() -> J {
-        J::Arr(["images", "steer", "queue", "compact", "stop"].map(J::from).to_vec())
+        J::Arr(["images", "steer", "queue", "compact", "stop", "rewind", "fork", "side"].map(J::from).to_vec())
     }
 
     /// Starts `claude` without its interface, and asks it what it is.
@@ -307,7 +321,16 @@ impl Claude {
         if let Some(mode) = &self.mode {
             command.args(["--permission-mode", mode]);
         }
-        if self.resume {
+        if let Some(fork) = self.fork.clone().filter(|_| !self.begun) {
+            // A copy of another conversation up to an answer, made under
+            // this one's id as Claude takes the next message; the other
+            // stays as it is. Begun before anything was said: anew.
+            match &fork.at {
+                Some(at) => command.args(["--resume", &fork.from, "--fork-session", "--session-id", &self.session, "--resume-session-at", at]),
+                None => command.args(["--session-id", &self.session]),
+            };
+            command.env_remove("CLAUDE_CODE_RESUME_INTERRUPTED_TURN").env_remove("CLAUDE_CODE_RESUME_REASON");
+        } else if self.resume {
             // Without CLAUDE_CODE_RESUME_INTERRUPTED_TURN: with it, a turn
             // that was lost is taken up again by itself before the next
             // message (tried on 2.1.348): nothing is to run twice unasked.
@@ -1191,6 +1214,9 @@ impl Claude {
             self.tried_fresh = true;
             self.fresh = true;
             self.begun = false;
+            if self.fork.take().is_some() {
+                self.events.push(Event::Head(J::obj().with("fork", J::Null)));
+            }
             self.note("warn", "Claude Code has no record of this conversation on this computer: it goes on without what was said before.", None);
             true
         } else if last.contains("is already in use") && !self.tried_resume {
@@ -1515,6 +1541,10 @@ impl Driver for Claude {
         if self.working {
             return Err("Claude Code is working: stop it first.".into());
         }
+        // Its own program cannot begin a copy up to an answer.
+        if self.fork.is_some() && !self.begun {
+            return Err("Claude Code goes on from there with the next message: send it, then show the Terminal.".into());
+        }
         // Only once this agent is proven gone does the other start.
         if let Some(mut process) = self.process.take() {
             process.rest();
@@ -1562,6 +1592,51 @@ impl Driver for Claude {
         if let Some(card) = self.gate.ask() {
             self.events.push(Event::Set(card));
         }
+    }
+
+    fn can_go_back(&self) -> bool {
+        true
+    }
+
+    fn go_back(&mut self, message: &J, _before: Option<&str>) -> Result<(), String> {
+        let key = message.str("key").unwrap_or_default();
+        if self.working {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        // A copy not made yet is cut in the conversation it copies.
+        let source = match &self.fork {
+            Some(fork) if !self.begun => fork.from.clone(),
+            _ => self.session.clone(),
+        };
+        let at = super::back::claude_before(&source, &uuid_of(key)).ok_or("Claude Code has no record of that message on this computer, so it cannot go back to it.")?;
+        // The next message starts Claude anew, as a copy up to there under
+        // an id of its own: the conversation it had stays whole.
+        self.rest();
+        let fork = super::back::Fork { from: source, at };
+        self.session = uuid_of(&crate::chat::journal_id());
+        self.begun = false;
+        self.resume = false;
+        self.fresh = false;
+        self.tried_fresh = false;
+        self.tried_resume = false;
+        self.events.push(Event::Session(self.session.clone()));
+        self.events.push(Event::Chosen("begun", "no".into()));
+        self.events.push(Event::Head(J::obj().with("fork", fork.json())));
+        self.fork = Some(fork);
+        Ok(())
+    }
+
+    fn undo_back(&mut self, was: &J) -> Result<(), String> {
+        if self.working {
+            return Err("Claude Code is working: stop it first.".into());
+        }
+        let session = was.str("session").filter(|s| crate::resume::uuid(s)).ok_or("The conversation before is not known.")?;
+        self.rest();
+        self.session = session.to_owned();
+        self.begun = was.str("begun") == Some("yes");
+        self.fork = super::back::Fork::of(was.get("fork"));
+        self.resume = self.begun || transcript(&self.session).is_some();
+        Ok(())
     }
 
     fn rest(&mut self) -> bool {

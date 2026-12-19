@@ -1,0 +1,202 @@
+//! The checkpoints of a conversation's turns, taken on a thread of their
+//! own so that the program of the chat never waits for Git: one as a turn
+//! begins, one as it ends, and what the turn changed between them. Taking
+//! files back runs there too, one thing at a time, in order.
+
+use super::checkpoint::{Repo, Restored, Taken};
+use super::js::J;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+
+/// What the thread is asked.
+#[derive(Debug)]
+enum Job {
+    Began { turn: String },
+    Ended { turn: String, checkpoint: J, began: f64 },
+    /// Files back to tree `to`, for the request `key`.
+    Restore { key: String, to: String, what: String },
+}
+
+/// What the thread did.
+#[derive(Debug)]
+pub enum Done {
+    /// A turn's checkpoint, as its item tells it, and what the turn changed
+    /// once it ended: files, lines added and removed.
+    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)> },
+    Restored { key: String, result: Result<Restored, String> },
+    /// Nothing to tell: no Git here, or Git could not keep the files.
+    Nothing,
+}
+
+#[derive(Debug)]
+pub struct Turns {
+    jobs: Sender<Job>,
+    done: Receiver<Done>,
+    /// Asked and not done yet.
+    owed: usize,
+}
+
+impl Turns {
+    /// The checkpoints of conversation `conversation`, whose files are in
+    /// `folder`. A folder outside Git has none: nothing is ever done.
+    pub fn new(conversation: &str, folder: &str) -> Turns {
+        let (jobs, asked) = channel::<Job>();
+        let (tell, done) = channel();
+        let (conversation, folder) = (conversation.to_owned(), std::path::PathBuf::from(folder));
+        let _ = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
+            let repo = Repo::of(&folder);
+            let mut began: std::collections::HashMap<String, (Taken, u64)> = std::collections::HashMap::new();
+            for job in asked {
+                let done = (|| match job {
+                    Job::Began { turn } => {
+                        let taken = repo.as_ref()?.take(&conversation, &format!("turn {turn} began")).ok()?;
+                        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        let checkpoint = told(&taken, "before", "head");
+                        began.insert(turn.clone(), (taken, at));
+                        Some(Done::Turn { turn, checkpoint, counts: None })
+                    }
+                    Job::Ended { turn, checkpoint, began: began_ms } => {
+                        let repo = repo.as_ref()?;
+                        let after = repo.take(&conversation, &format!("turn {turn} ended")).ok()?;
+                        let mut told_now = told(&after, "after", "then");
+                        // Its beginning, as kept here or as its item says.
+                        let start = began.remove(&turn).map(|(taken, at)| (taken.tree, taken.head, at)).or_else(|| {
+                            let tree = checkpoint.str("before")?.to_owned();
+                            Some((tree, checkpoint.str("head").map(str::to_owned), (began_ms / 1000.0) as u64))
+                        });
+                        let mut counts = None;
+                        if let Some((tree, head, at)) = start
+                            && let Ok(changed) = repo.turn(&conversation, &tree, head.as_deref(), &after.tree, after.head.as_deref(), at)
+                        {
+                            if changed.from != tree {
+                                told_now.set("base", changed.from.as_str());
+                            }
+                            counts = Some((changed.files, changed.add, changed.del));
+                        }
+                        Some(Done::Turn { turn, checkpoint: told_now, counts })
+                    }
+                    Job::Restore { key, to, what } => {
+                        let result = match &repo {
+                            Some(repo) => repo.restore(&conversation, &to, &what),
+                            None => Err("This folder is not in a Git repository, so it has no checkpoints.".into()),
+                        };
+                        Some(Done::Restored { key, result })
+                    }
+                })();
+                if tell.send(done.unwrap_or(Done::Nothing)).is_err() {
+                    return;
+                }
+            }
+        });
+        Turns { jobs, done, owed: 0 }
+    }
+
+    pub fn began(&mut self, turn: &str) {
+        self.ask(Job::Began { turn: turn.to_owned() });
+    }
+
+    pub fn ended(&mut self, turn: &str, checkpoint: J, began: f64) {
+        self.ask(Job::Ended { turn: turn.to_owned(), checkpoint, began });
+    }
+
+    /// Takes the files back to tree `to`; told as `Done::Restored` with
+    /// `key`.
+    pub fn restore(&mut self, key: &str, to: &str, what: &str) {
+        self.ask(Job::Restore { key: key.to_owned(), to: to.to_owned(), what: what.to_owned() });
+    }
+
+    fn ask(&mut self, job: Job) {
+        if self.jobs.send(job).is_ok() {
+            self.owed += 1;
+        }
+    }
+
+    /// Whether something was asked that is not done yet: the program looks
+    /// again soon.
+    pub fn owed(&self) -> bool {
+        self.owed > 0
+    }
+
+    /// What was done since the last look.
+    pub fn take(&mut self) -> Vec<Done> {
+        let mut all = Vec::new();
+        loop {
+            match self.done.try_recv() {
+                Ok(done) => {
+                    self.owed = self.owed.saturating_sub(1);
+                    all.push(done);
+                }
+                Err(TryRecvError::Empty) => break,
+                // The thread is gone, or there is no Git here: nothing more
+                // comes.
+                Err(TryRecvError::Disconnected) => {
+                    self.owed = 0;
+                    break;
+                }
+            }
+        }
+        all
+    }
+}
+
+/// A checkpoint as a turn's item tells it: its tree, and the commit HEAD
+/// was at.
+fn told(taken: &Taken, tree: &str, head: &str) -> J {
+    let mut told = J::obj().with(tree, taken.tree.as_str());
+    if let Some(at) = &taken.head {
+        told.set(head, at.as_str());
+    }
+    told
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::checkpoint::tests::Lab;
+
+    /// What the thread did, once it did `count` things, within half a minute.
+    fn wait(turns: &mut Turns, count: usize) -> Vec<Done> {
+        let mut all = Vec::new();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while all.len() < count && std::time::Instant::now() < until {
+            all.extend(turns.take());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!turns.owed());
+        all
+    }
+
+    #[test]
+    fn a_turn_is_told_its_checkpoints_and_changes_in_order_and_its_files_go_back_on_the_same_thread() {
+        let lab = Lab::new("turns");
+        let mut turns = Turns::new("c9", lab.dir.to_str().unwrap());
+        turns.began("t1");
+        let [Done::Turn { checkpoint: began, counts: None, .. }] = &wait(&mut turns, 1)[..] else { panic!("no beginning") };
+        let before = began.str("before").unwrap().to_owned();
+        assert!(began.str("head").is_some());
+        lab.write("src/a.rs", "fn a() { changed }\n");
+        lab.write("src/new.rs", "fn new() {}\n");
+        // Told how it ended before the thread told how it began: the same.
+        turns.ended("t1", J::Null, 0.0);
+        let [Done::Turn { turn, checkpoint: ended, counts }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
+        assert_eq!((turn.as_str(), *counts), ("t1", Some((2, 2, 1))));
+        assert!(ended.str("after").is_some_and(|after| after != before) && ended.get("base").is_none());
+        turns.restore("k1", &before, "back");
+        let [Done::Restored { key, result: Ok(restored) }] = &wait(&mut turns, 1)[..] else { panic!("not restored") };
+        assert_eq!((key.as_str(), restored.changed), ("k1", 2));
+        assert_eq!(lab.read("src/a.rs").as_deref(), Some("fn a() {}\n"));
+        assert!(lab.read("src/new.rs").is_none());
+    }
+
+    #[test]
+    fn a_folder_without_git_is_told_nothing_and_waits_for_nothing() {
+        let dir = std::env::temp_dir().join(format!("ms-turns-plain-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut turns = Turns::new("c10", dir.to_str().unwrap());
+        turns.began("t1");
+        turns.ended("t1", J::Null, 0.0);
+        turns.restore("k", "0000000000000000000000000000000000000000", "back");
+        let done = wait(&mut turns, 3);
+        assert!(matches!(done[..], [Done::Nothing, Done::Nothing, Done::Restored { result: Err(_), .. }]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

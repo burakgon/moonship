@@ -1,0 +1,353 @@
+//! Taking a conversation back (0.29): a checkpoint of the workspace's files
+//! as each turn begins and ends, told in its `turn` item; going back to
+//! before a message the person sent, with the files or without; and undoing
+//! that until the next message goes. Nothing is lost by it: what goes from
+//! the conversation stays in the journal, at its places, until a message
+//! makes the going back final, and the files as they were are a checkpoint.
+
+use super::*;
+
+/// What a turn's checkpoints are told by in its item, and what a driver's
+/// own `set` of the item must not take away.
+pub const CHECKPOINT: &str = "checkpoint";
+/// What the head keeps for another agent to be told with the first
+/// message, until it went.
+pub const CARRY: &str = "carry";
+const CARRIED: [&str; 4] = [CHECKPOINT, "files", "add", "del"];
+
+/// A turn that began or ended, for its checkpoint.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mark {
+    Began { turn: String },
+    /// With what its item says of its checkpoints so far, and when it
+    /// began (milliseconds since 1970).
+    Ended { turn: String, checkpoint: J, began: f64 },
+}
+
+/// A going back the person asked for, before it is done.
+#[derive(Debug, Clone)]
+pub struct Back {
+    /// The message gone back to before, as it was.
+    pub message: J,
+    /// The checkpoint of the turn it opened: what the files go back to.
+    pub before: Option<String>,
+    /// The turn before it, if one was.
+    previous: Option<String>,
+    /// It and all that came after it.
+    gone: Vec<String>,
+}
+
+impl Talk {
+    /// Turns that began or ended since the last call.
+    pub fn take_marks(&mut self) -> Vec<Mark> {
+        std::mem::take(&mut self.marks)
+    }
+
+    /// The members of a `turn` item a driver's own `set` leaves out, kept.
+    pub(super) fn carry(&self, mut item: J) -> J {
+        if item.str("kind") != Some("turn") {
+            return item;
+        }
+        let Some(old) = item.str("id").and_then(|id| self.ids.get(id)).and_then(|&k| self.entries.get(k)).and_then(|e| e.item.clone().or_else(|| self.journal.read(e.place?))) else {
+            return item;
+        };
+        for key in CARRIED {
+            if item.get(key).is_none()
+                && let Some(value) = old.get(key)
+            {
+                item.set(key, value.clone());
+            }
+        }
+        item
+    }
+
+    /// A checkpoint of turn `turn` was taken: what it says goes into the
+    /// turn's item, `checkpoint` merged with what it said before.
+    pub fn checkpointed(&mut self, turn: &str, checkpoint: J, counts: Option<(u64, u64, u64)>) {
+        let Some(mut item) = self.item(turn).filter(|i| i.str("kind") == Some("turn")) else { return };
+        let mut merged = item.get(CHECKPOINT).cloned().filter(|c| matches!(c, J::Obj(_))).unwrap_or_else(J::obj);
+        for (key, value) in checkpoint.members() {
+            merged.set(key, value.clone());
+        }
+        item.set(CHECKPOINT, merged);
+        if let Some((files, add, del)) = counts {
+            item.set("files", files);
+            item.set("add", add);
+            item.set("del", del);
+        }
+        self.put(item);
+    }
+
+    /// The going back to before message `id` is, if it can be: only while
+    /// nothing runs, nothing asks and the chat has the conversation, and
+    /// only to a message that began a turn.
+    pub fn back_to(&self, id: &str, driver: &dyn Driver) -> Result<Back, String> {
+        if !driver.can_go_back() {
+            return Err("This agent cannot go back in a conversation.".into());
+        }
+        if self.running.is_some() || driver.busy() {
+            return Err("It works now: stop it first.".into());
+        }
+        if !self.asks().is_empty() {
+            return Err("Answer what it asks first.".into());
+        }
+        if self.in_terminal() {
+            return Err("It goes on in the Terminal now: bring the chat back first.".into());
+        }
+        let message = self.item(id).filter(|i| i.str("kind") == Some("user")).ok_or("There is no such message.")?;
+        if message.get("turn").is_some() {
+            return Err("Go back to the message that began that turn.".into());
+        }
+        if !matches!(message.str("state"), Some("sent" | "unsure")) || message.str("key").is_none() {
+            return Err("That message did not go to the agent.".into());
+        }
+        let at = message.num("at").unwrap_or(f64::MAX);
+        let waiting = |e: &Entry| e.kind == "user" && e.item.as_ref().and_then(|i| i.str("state")) == Some("waiting");
+        let gone: Vec<String> = self.entries.iter().filter(|e| e.at >= at && !waiting(e)).map(|e| e.id.clone()).collect();
+        // The turn it began: the first after it.
+        let before = self
+            .entries
+            .iter()
+            .find(|e| e.at > at && e.kind == "turn")
+            .and_then(|e| self.item(&e.id))
+            .and_then(|turn| turn.get(CHECKPOINT)?.str("before").map(str::to_owned));
+        let previous = self.entries.iter().rev().find(|e| e.at < at && e.kind == "turn").map(|e| e.id.clone());
+        Ok(Back { message, before, previous, gone })
+    }
+
+    /// Goes back to before the message of `back`: it and all that came
+    /// after go from the conversation, the agent goes back as well, and a
+    /// note says so with an undo. `files` is what taking the files back
+    /// did, where it was asked: the checkpoint the files were kept in just
+    /// before, and those that stayed as they are. The message's words and
+    /// files are the answer, for the field.
+    pub fn go_back(&mut self, back: Back, files: Option<(String, Vec<String>)>, driver: &mut dyn Driver) -> Result<J, String> {
+        let was = J::obj()
+            .with("session", self.head.get("session").cloned().unwrap_or(J::Null))
+            .with("begun", self.head.get("begun").cloned().unwrap_or(J::Null))
+            .with("fork", self.head.get("fork").cloned().unwrap_or(J::Null));
+        driver.go_back(&back.message, back.previous.as_deref())?;
+        // Where each is in the journal, for an undo: what is not written
+        // as it is now is written first.
+        self.flush_growth();
+        let mut places: Vec<(String, (u64, u32))> = Vec::new();
+        for id in &back.gone {
+            let Some(&index) = self.ids.get(id) else { continue };
+            let entry = &self.entries[index];
+            let place = match (&entry.item, entry.place) {
+                (Some(item), place) if entry.dirty || place.is_none() => self.journal.append(&item.text(), false).ok(),
+                (_, place) => place,
+            };
+            if let Some(place) = place {
+                places.push((id.clone(), place));
+            }
+        }
+        self.remove(&back.gone);
+        let first = super::super::show::sentence(back.message.str("text").unwrap_or_default());
+        let quoted = if first.is_empty() { "your message".to_owned() } else { format!("“{}”", first.chars().take(60).collect::<String>()) };
+        let mut text = format!("Went back to before {quoted}.");
+        match &files {
+            Some((_, stayed)) if stayed.is_empty() => text.push_str(" The files were taken back too."),
+            Some((_, stayed)) => text.push_str(&format!(" The files were taken back too, but for {} that stayed as they are: {}.", count(stayed.len(), "file"), list(stayed))),
+            None => text.push_str(" The files stay as they are."),
+        }
+        let note = format!("back-{}", self.new_id());
+        self.put(J::obj().with("id", note.as_str()).with("kind", "note").with("tone", "plain").with("text", text.as_str()).with("action", J::obj().with("id", "undo").with("name", "Undo")));
+        let mut record = J::obj()
+            .with("message", back.message.str("id").unwrap_or_default())
+            .with("note", note)
+            .with("items", J::Arr(places.iter().map(|(id, (at, len))| J::Arr(vec![J::from(id.as_str()), J::from(*at as f64), J::from(f64::from(*len))])).collect()))
+            .with("was", was);
+        if let Some((kept, _)) = &files {
+            record.set("files", kept.as_str());
+        }
+        self.set_head("rewound", record);
+        Ok(J::obj().with("text", back.message.str("text").unwrap_or_default()).with("files", J::Arr(back.message.arr("files").to_vec())))
+    }
+
+    /// The going back that waits for the next message, if one does: its
+    /// record, with the checkpoint its files were kept in (`files`).
+    pub fn rewound(&self) -> Option<&J> {
+        self.head.get("rewound").filter(|r| matches!(r, J::Obj(_)))
+    }
+
+    /// Undoes the going back that waits: what went comes back, the agent
+    /// goes on where it was, and the note goes. The files are the host's
+    /// to bring back first.
+    pub fn undo_back(&mut self, driver: &mut dyn Driver) -> Result<(), String> {
+        let record = self.rewound().cloned().ok_or("There is nothing to undo: a message went since.")?;
+        if self.running.is_some() || driver.busy() {
+            return Err("It works now: stop it first.".into());
+        }
+        let was = record.get("was").cloned().unwrap_or_default();
+        driver.undo_back(&was)?;
+        for key in ["session", "begun", "fork"] {
+            if let Some(value) = was.get(key) {
+                self.set_head(key, value.clone());
+            }
+        }
+        if let Some(note) = record.str("note") {
+            self.remove(&[note.to_owned()]);
+        }
+        let mut items: Vec<J> = record
+            .arr("items")
+            .iter()
+            .filter_map(|entry| {
+                let at = entry.as_arr().get(1)?.as_num()?;
+                let len = entry.as_arr().get(2)?.as_num()?;
+                (at >= 0.0 && (0.0..=f64::from(u32::MAX)).contains(&len)).then(|| self.journal.read((at as u64, len as u32))).flatten()
+            })
+            .collect();
+        items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
+        for item in items {
+            self.put(item);
+        }
+        self.set_head("rewound", J::Null);
+        Ok(())
+    }
+
+    /// A message goes after a going back: it is final, and its note says
+    /// so without an undo.
+    pub(super) fn settle_back(&mut self) {
+        let Some(record) = self.rewound().cloned() else { return };
+        if let Some(mut note) = record.str("note").and_then(|id| self.item(id)) {
+            note.remove("action");
+            self.put(note);
+        }
+        self.set_head("rewound", J::Null);
+    }
+
+    /// The text that goes to the agent for message `text`: the brief of a
+    /// conversation it continues before the first that goes, kept until it
+    /// went.
+    pub(super) fn carried(&mut self, key: &str, text: &str) -> String {
+        match self.head.str(CARRY).filter(|c| !c.is_empty()) {
+            Some(carry) => {
+                self.carrying = Some(key.to_owned());
+                format!("{carry}\n## The person's message now\n\n{text}")
+            }
+            None => text.to_owned(),
+        }
+    }
+
+    /// Message `id` went: the brief that went with it is not sent again.
+    pub(super) fn went_with(&mut self, id: &str) {
+        let key = self.memory(id).and_then(|item| item.str("key")).map(str::to_owned);
+        if self.carrying.is_some() && key == self.carrying {
+            self.carrying = None;
+            self.set_head(CARRY, J::Null);
+        }
+    }
+
+    /// A member of the head, changed and kept.
+    pub(super) fn set_head(&mut self, key: &str, value: J) {
+        if self.head.get(key) != Some(&value) {
+            self.head.set(key, value.clone());
+            let _ = self.journal.append(&J::obj().with(key, value).text(), true);
+        }
+    }
+
+    /// Whether `id` is the note of a going back that waits.
+    pub fn is_back_note(&self, id: &str) -> bool {
+        self.rewound().and_then(|r| r.str("note")) == Some(id)
+    }
+}
+
+fn count(n: usize, what: &str) -> String {
+    if n == 1 { format!("1 {what}") } else { format!("{n} {what}s") }
+}
+
+/// The first few of `names`, and how many more.
+fn list(names: &[String]) -> String {
+    let shown: Vec<&str> = names.iter().take(3).map(String::as_str).collect();
+    match names.len().saturating_sub(3) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+/// What a copy of a conversation begins with: its head, its items up to
+/// the end of a turn, and the key of the message that began the turn after
+/// it, if one did.
+pub struct Copied {
+    pub head: J,
+    pub items: Vec<J>,
+    /// The turn it ends with.
+    pub turn: String,
+    pub next: Option<String>,
+}
+
+/// The items of conversation `chat` of this computer up to the end of the
+/// turn item `at` belongs to (a turn, or anything in one), read as the
+/// journal is now without taking it from its program: what a fork begins
+/// with.
+pub fn up_to(chat: &str, at: &str) -> Result<Copied, String> {
+    let path = journal::path(chat).filter(|p| p.is_file()).or_else(|| theirs(chat)).ok_or("That conversation is not kept on this computer.")?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("That conversation could not be read ({e})."))?;
+    let mut head: Option<J> = None;
+    let mut items: Vec<J> = Vec::new();
+    let mut places: HashMap<String, usize> = HashMap::new();
+    let mut gone: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for line in bytes.split(|&b| b == b'\n').filter(|l| !l.is_empty()) {
+        let Some(value) = std::str::from_utf8(line).ok().and_then(J::parse) else { continue };
+        match (value.str("id").map(str::to_owned), value.str("kind")) {
+            (Some(id), Some("gone")) => {
+                gone.insert(id);
+            }
+            (Some(id), Some(_)) => {
+                gone.remove(&id);
+                match places.get(&id) {
+                    Some(&k) => items[k] = value,
+                    None => {
+                        places.insert(id, items.len());
+                        items.push(value);
+                    }
+                }
+            }
+            (None, _) => match &mut head {
+                None => head = Some(value),
+                Some(head) => {
+                    for (key, member) in value.members() {
+                        head.set(key, member.clone());
+                    }
+                }
+            },
+            _ => {}
+        }
+    }
+    let head = head.ok_or("That conversation has no head.")?;
+    items.retain(|i| !gone.contains(i.str("id").unwrap_or_default()));
+    items.sort_by(|a, b| a.num("at").unwrap_or(0.0).total_cmp(&b.num("at").unwrap_or(0.0)));
+    let item = items.iter().find(|i| i.str("id") == Some(at)).ok_or("There is no such answer in that conversation.")?;
+    let turn = if item.str("kind") == Some("turn") { at.to_owned() } else { item.str("turn").ok_or("Fork from an answer of the agent.")?.to_owned() };
+    let turn_item = items.iter().find(|i| i.str("id") == Some(turn.as_str())).ok_or("That turn is not kept.")?;
+    if turn_item.get("end").is_none() {
+        return Err("That answer is not whole yet: wait for the turn to end.".into());
+    }
+    let turn_at = turn_item.num("at").ok_or("That turn is not kept.")?;
+    // The next turn begins with a message of its own, or with the agent.
+    let after = items.iter().filter(|i| i.num("at").is_some_and(|a| a > turn_at)).find(|i| (i.str("kind") == Some("user") && i.get("turn").is_none()) || (i.str("kind") == Some("turn") && i.str("id") != Some(turn.as_str())));
+    let next_key = after.filter(|i| i.str("kind") == Some("user")).and_then(|i| i.str("key")).map(str::to_owned);
+    let next = after.and_then(|i| i.num("at")).unwrap_or(f64::MAX);
+    let earlier: std::collections::HashSet<String> = items.iter().filter(|i| i.str("kind") == Some("turn") && i.num("at").is_some_and(|a| a <= turn_at)).filter_map(|i| i.str("id").map(str::to_owned)).collect();
+    let kept = items
+        .into_iter()
+        .filter(|i| match i.str("turn") {
+            Some(turn) => earlier.contains(turn),
+            None => i.num("at").is_some_and(|a| a < next),
+        })
+        .filter(|i| !(i.str("kind") == Some("user") && matches!(i.str("state"), Some("waiting" | "failed" | "sending"))))
+        .collect();
+    Ok(Copied { head, items: kept, turn, next: next_key })
+}
+
+/// Where a program in a Terminal keeps conversation `chat`: the user's own
+/// state folder, wherever this program's is.
+fn theirs(chat: &str) -> Option<std::path::PathBuf> {
+    let state = std::env::var_os("XDG_STATE_HOME").map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    let state = state.or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/state")))?;
+    Some(state.join("moonship").join("chats").join(format!("{chat}.jsonl"))).filter(|p| p.is_file())
+}
+
+#[cfg(test)]
+mod tests;
