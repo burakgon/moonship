@@ -137,6 +137,14 @@ impl Turns {
                     false
                 }
             });
+            // A repository whose settings Moonship cannot read runs no Git
+            // at all: said, as another reason to keep none is.
+            if repo.is_none()
+                && refused.is_none()
+                && let Err(why) = crate::review::ship::programs::git(&folder)
+            {
+                let _ = found.set(why.to_owned());
+            }
             let mut began: std::collections::HashMap<String, (Taken, u64)> = std::collections::HashMap::new();
             let mut ahead: Option<(Taken, std::time::Instant)> = None;
             // Why the files could not be kept ahead of the last message.
