@@ -641,11 +641,11 @@ fn create(
         Some(base.name.as_str())
     };
     if let Some(name) = name.filter(|name| *name != "HEAD") {
-        for (field, value) in [("moonshipBase", name), ("moonshipStart", &head)] {
-            let key = format!("branch.{branch}.{field}");
-            let _ = git(dir, &["config", "--local", &key, value], None, super::FAILED);
-        }
+        let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipBase"), name], None, super::FAILED);
     }
+    // Where it began, whatever from: its cleanup tells commits of its own
+    // by it.
+    let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipStart"), &head], None, super::FAILED);
     // Which folder the branch was made with: its Delete takes the branch
     // along, whatever it is called.
     let _ = git(dir, &["config", "--local", &format!("branch.{branch}.moonshipFolder"), path], None, super::FAILED);

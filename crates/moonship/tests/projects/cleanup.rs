@@ -13,6 +13,36 @@ fn item<'a>(text: &'a str, name: &str) -> &'a str {
     &text[start..=end]
 }
 
+/// Two days ago, as Git and the clock of a file take it.
+fn days_ago() -> (std::time::SystemTime, String) {
+    let at = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    (at, format!("@{} +0000", at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()))
+}
+
+/// Makes everything in the workspace at `folder`, and what Git keeps of it,
+/// last changed two days ago.
+fn age(folder: &std::path::Path) {
+    let (at, _) = days_ago();
+    let link = std::fs::read_to_string(folder.join(".git")).unwrap();
+    let private = PathBuf::from(link.trim().strip_prefix("gitdir: ").unwrap());
+    let mut all = vec![folder.to_path_buf(), private.join("index"), private.join("HEAD"), private.join("logs/HEAD")];
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                stack.push(entry.path());
+            }
+            if !kind.is_symlink() {
+                all.push(entry.path());
+            }
+        }
+    }
+    for path in all {
+        std::fs::File::open(&path).unwrap().set_modified(at).unwrap();
+    }
+}
+
 fn terminals(row: &str) -> Vec<String> {
     let list = row.split_once(r#""terminals":["#).unwrap().1.split_once(']').unwrap().0;
     list.split(',').filter(|n| !n.is_empty()).map(str::to_owned).collect()
@@ -29,10 +59,22 @@ fn only_a_merged_workspace_that_holds_nothing_is_safe_and_only_it_goes_by_itself
     let list = host.ok(&["projects", "list"]);
     let folder = |name: &str| PathBuf::from(field(item(&list, name), "folder"));
     let (merged, dirty, ahead) = (folder("Merged"), folder("Dirty"), folder("Ahead"));
-    // Merged: its one commit is on main too.
+    // Merged: its one commit, made two days ago, is on main too.
     std::fs::write(merged.join("done.txt"), "done\n").unwrap();
     git(&merged, &["add", "done.txt"]);
-    git(&merged, &["commit", "--quiet", "-m", "Done"]);
+    let (_, date) = days_ago();
+    let made = Command::new("/usr/bin/git")
+        .env_clear()
+        .env("HOME", &merged)
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .current_dir(&merged)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "Done"])
+        .status()
+        .unwrap();
+    assert!(made.success());
     git(&repo, &["merge", "--quiet", "--ff-only", field(item(&list, "Merged"), "branch")]);
     // Dirty: a file never committed. Ahead: a commit found only there.
     std::fs::write(dirty.join("draft.txt"), "half a thought\n").unwrap();
@@ -64,6 +106,11 @@ fn only_a_merged_workspace_that_holds_nothing_is_safe_and_only_it_goes_by_itself
         }
     }
     until(|| ["Merged", "Dirty", "Ahead"].iter().all(|name| terminals(item(&host.ok(&["projects", "list"]), name)).is_empty()));
+    // Not while anything in it changed today: a file, or Git.
+    assert!(host.ok(&["projects", "cleanup-auto"]).contains(r#""deleted":[]"#));
+    assert!(merged.exists());
+    // Untouched for two days, only the merged one goes.
+    age(&merged);
     let said = host.ok(&["projects", "cleanup-auto"]);
     assert!(said.contains(r#""deleted":["Merged"]"#), "{said}");
     assert!(!merged.exists());

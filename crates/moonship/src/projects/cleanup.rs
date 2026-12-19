@@ -47,7 +47,12 @@ struct Found {
     row: Row,
     plan: Result<Plan, String>,
     merged: String,
+    /// When anything in it last changed: Git, a file Git sees, an agent's
+    /// conversation; whether every file was looked at; whether an agent's
+    /// program has a conversation of it open.
     touched: u64,
+    whole: bool,
+    talking: bool,
     bytes: u64,
     more: bool,
 }
@@ -96,6 +101,28 @@ fn touched(folder: &Path) -> u64 {
     newest
 }
 
+/// When a file Git sees in `folder` last changed, those it keeps and those
+/// it would: none where they could not all be read in time.
+fn newest_file(folder: &Path, deadline: Instant) -> Option<u64> {
+    let listed = git(folder, &["ls-files", "-z", "--cached", "--others", "--exclude-standard"], Duration::from_secs(10))?;
+    let mut newest = 0;
+    for (n, name) in listed.split('\0').filter(|name| !name.is_empty()).enumerate() {
+        if n % 256 == 0 && Instant::now() > deadline {
+            return None;
+        }
+        if let Some(at) = folder.join(name).symlink_metadata().ok().and_then(|meta| meta.modified().ok()).and_then(|at| at.duration_since(UNIX_EPOCH).ok()) {
+            newest = newest.max(at.as_secs());
+        }
+    }
+    Some(newest)
+}
+
+/// When an agent's conversation in `folder` was last used, as far as this
+/// computer's agents keep them, and whether a program has one open now.
+fn talked(folder: &Path, all: &[crate::conversations::Conversation]) -> (u64, bool) {
+    all.iter().filter(|c| Path::new(&c.folder).starts_with(folder)).fold((0, false), |(at, open), c| (at.max(c.used / 1000), open || c.running))
+}
+
 /// The default branch of the project, as its remote names it; without one,
 /// main or master as the project has it.
 fn default_branch(root: &Path) -> Option<String> {
@@ -107,13 +134,15 @@ fn default_branch(root: &Path) -> Option<String> {
 }
 
 /// Whether the work of `folder` is in the project's default branch: its
-/// last commit is there, and it made one at all.
+/// last commit is there, and it made one at all. Where Moonship did not
+/// note where its branch began, as for a workspace made before 0.29, that
+/// cannot be told, and it is not merged.
 fn merged_here(root: &Path, folder: &Path, branch: &str, default: &str) -> bool {
     if branch.is_empty() {
         return false;
     }
     let Some(head) = git(folder, &["rev-parse", "--verify", "--quiet", "HEAD"], Duration::from_secs(5)) else { return false };
-    let start = git(root, &["config", "--local", "--get", &format!("branch.{branch}.moonshipStart")], Duration::from_secs(5)).unwrap_or_default();
+    let Some(start) = git(root, &["config", "--local", "--get", &format!("branch.{branch}.moonshipStart")], Duration::from_secs(5)).filter(|start| !start.trim().is_empty()) else { return false };
     if head.trim() == start.trim() {
         return false;
     }
@@ -158,6 +187,9 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
     let roots: BTreeSet<String> = wanted.iter().map(|row| row.root.clone()).collect();
     let defaults: BTreeMap<String, String> = roots.iter().map(|root| (root.clone(), default_branch(Path::new(root)).unwrap_or_else(|| "main".into()))).collect();
     let mut github: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    // Agents' conversations, wherever their programs run: a workspace one
+    // was used in lately is not untouched.
+    let conversations = if wanted.is_empty() { Vec::new() } else { super::resuming::homes(core).map(|others| crate::conversations::list(&others)).unwrap_or_default() };
     for row in wanted {
         let folder = Path::new(&row.folder);
         let plan = core.try_clone().map_err(|_| super::UPDATE.to_owned()).and_then(|stream| deletion::delete(stream, &row.id, None)).and_then(|answer| read_plan(&answer).ok_or_else(|| super::UPDATE.to_owned()));
@@ -171,7 +203,10 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
             }
         }
         let (bytes, more) = if folder.is_dir() { super::bring::size(folder, (Instant::now() + Duration::from_secs(2)).min(deadline.max(Instant::now()))) } else { (0, false) };
-        found.push(Found { touched: touched(folder), row, plan, merged, bytes, more });
+        let files = if folder.is_dir() { newest_file(folder, (Instant::now() + Duration::from_secs(3)).min(deadline.max(Instant::now()))) } else { None };
+        let (used, talking) = talked(folder, &conversations);
+        let touched = touched(folder).max(files.unwrap_or(0)).max(used);
+        found.push(Found { touched, whole: files.is_some(), talking, row, plan, merged, bytes, more });
     }
     let now = now();
     let items: Vec<String> = found
@@ -208,8 +243,8 @@ pub(super) fn propose(core: &mut UnixStream, of: &str) -> Result<String, String>
                 Err(problem) => (String::new(), String::new(), String::new(), problem.clone(), false, (0, 0, 0)),
             };
             format!(
-                r#"{{"id":{},"name":{},"root":{},"folder":{},"branch":{},"merged":{},"touched":{},"bytes":{},"more":{},"why":{},"holds":{},"terminals":{},"safe":{safe},"key":{},"fate":{},"problem":{},"uncommitted":{},"commits":{},"lost":{}}}"#,
-                quoted(&f.row.id), quoted(&f.row.name), quoted(&f.row.root), quoted(&f.row.folder), quoted(&f.row.branch), quoted(&f.merged), f.touched, f.bytes, f.more, quoted(&why), quoted(&holds), f.row.terminals, quoted(&key), quoted(&fate), quoted(&problem), counts.0, counts.1, counts.2
+                r#"{{"id":{},"name":{},"root":{},"folder":{},"branch":{},"merged":{},"touched":{},"bytes":{},"more":{},"why":{},"holds":{},"terminals":{},"safe":{safe},"key":{},"fate":{},"problem":{},"uncommitted":{},"commits":{},"lost":{},"whole":{},"talking":{}}}"#,
+                quoted(&f.row.id), quoted(&f.row.name), quoted(&f.row.root), quoted(&f.row.folder), quoted(&f.row.branch), quoted(&f.merged), f.touched, f.bytes, f.more, quoted(&why), quoted(&holds), f.row.terminals, quoted(&key), quoted(&fate), quoted(&problem), counts.0, counts.1, counts.2, f.whole, f.talking
             )
         })
         .collect();
@@ -235,8 +270,9 @@ fn last() -> String {
     std::str::from_utf8(&bytes).ok().filter(|text| json::parse(text).is_some()).map_or_else(|| "null".to_owned(), |text| text.trim().to_owned())
 }
 
-/// Deletes, one by one, the merged workspaces that hold nothing, of the
-/// projects whose rule says they go by themselves, and notes what went.
+/// Deletes, one by one, the merged workspaces that hold nothing and in which
+/// nothing changed for a day, of the projects whose rule says they go by
+/// themselves, and notes what went.
 pub(super) fn by_itself(core: &mut UnixStream) -> Result<String, String> {
     let store = super::settings::load();
     let any = store.projects.keys().any(|root| store.rule_of(root).2) || store.all.cleanup.auto == Some(true);
@@ -249,10 +285,14 @@ pub(super) fn by_itself(core: &mut UnixStream) -> Result<String, String> {
     let mut deleted = Vec::new();
     for item in items {
         let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or_default();
-        let safe = item.get("safe").is_some_and(|v| &proposed[v.start..v.end] == "true");
+        let yes = |key: &str| item.get(key).is_some_and(|v| &proposed[v.start..v.end] == "true");
         // A Terminal a person has open is never closed by itself.
         let open = item.get("terminals").is_none_or(|v| &proposed[v.start..v.end] != "0");
-        if !safe || open || text("merged").is_empty() || !store.rule_of(text("root")).2 || !store.rule_of(text("root")).0 {
+        // Nor a workspace someone worked in today, in Moonship or not: a
+        // file, Git, or an agent's conversation; or one not looked at whole.
+        let touched = item.get("touched").and_then(|v| proposed[v.start..v.end].parse::<u64>().ok()).unwrap_or(u64::MAX);
+        let quiet = yes("whole") && !yes("talking") && now().saturating_sub(touched) >= 86_400;
+        if !yes("safe") || open || !quiet || text("merged").is_empty() || !store.rule_of(text("root")).2 || !store.rule_of(text("root")).0 {
             continue;
         }
         let stream = core.try_clone().map_err(|_| super::UPDATE)?;

@@ -580,7 +580,7 @@ impl ProjectsPage {
         let auto = told.and_then(|told| told.auto);
         let on = auto.unwrap_or(all.auto());
         let key = if told.is_some() { "cleanup-auto" } else { "all:cleanup-auto" };
-        let line = format!("Merged ones that hold no work and have no Terminal open go without asking. Off unless you turn it on.{}", if told.is_some() && auto.is_none() { follows } else { "" });
+        let line = format!("Merged ones that hold no work go without asking, once no Terminal is open in them and nothing changed there for a day. Only commits of a workspace’s own count as merged. Off unless you turn it on.{}", if told.is_some() && auto.is_none() { follows } else { "" });
         let r = form.row("Delete by themselves", 34., 20., self.says(key, line));
         self.switch(form, key, on, r);
         if told.is_some() && auto.is_some() {
