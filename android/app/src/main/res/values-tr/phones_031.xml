@@ -31,11 +31,11 @@
     </plurals>
     <!-- The plan's card in a chat (0.31). -->
     <string name="going_waits">Hiçbir şey başarısız olmadı; tur bekliyor.</string>
-    <string name="going_by_itself">%1$s olunca kendiliğinden devam et</string>
+    <string name="going_by_itself">%1$s olunca kendiliğinden sürsün</string>
     <!-- The chat's field (0.31). -->
     <string name="chat_attach">Ekle</string>
     <string name="chat_queue_word">Sıraya al</string>
-    <string name="queue_waits_end">Turun bitmesini bekliyor</string>
+    <string name="queue_waits_end">Turun sonunu bekliyor</string>
     <string name="queue_edit">Düzenle</string>
     <string name="chat_fork_word">Çatalla</string>
     <!-- A workspace's head and its tabs' sheet (0.31). -->
@@ -59,9 +59,9 @@
     <string name="panel_about">Hakkında</string>
     <!-- Changes on the phone (0.31). -->
     <string name="git_commit_push">Commit Et ve Gönder</string>
-    <string name="git_amend">Son Commit’i Düzelt</string>
+    <string name="git_amend">Son Commit’i Düzelt…</string>
     <string name="git_amend_now">Düzelt</string>
-    <string name="git_rebase_onto">%1$s Üzerine Rebase Et…</string>
+    <string name="git_rebase_onto">%1$s üzerine rebase et…</string>
     <string name="git_switch">Dal Değiştir…</string>
     <string name="git_commit_push_open">Commit Et, Gönder ve Çekme İsteği Aç…</string>
     <string name="git_switch_title">Dal Değiştir</string>
@@ -72,7 +72,7 @@
     <string name="git_staged">Hazırlanan · %1$d</string>
     <string name="git_unstaged">Değişiklikler · %1$d</string>
     <string name="git_stage_all">Tümünü hazırla</string>
-    <string name="git_unstage_all">Tümünü geri al</string>
+    <string name="git_unstage_all">Tümünü hazırdan çıkar</string>
     <string name="git_file_new">Yeni</string>
     <string name="git_file_deleted">Silindi</string>
     <string name="git_file_renamed">Yeniden adlandırıldı</string>
@@ -80,7 +80,7 @@
     <string name="git_file_changed">Değişti</string>
     <string name="git_commits_here">Bu daldaki commit’ler · %1$d</string>
     <string name="git_show_more">Daha fazla göster</string>
-    <string name="git_update_there">Bunu buradan yapmak için o bilgisayardaki Moonship’i güncelleyin.</string>
+    <string name="git_update_there">Bunu burada yapmak için o bilgisayardaki Moonship’i güncelleyin.</string>
     <!-- A pull request on the phone (0.31). -->
     <string name="pull_the_agent">ajan</string>
     <string name="pull_tab_conversation">Konuşma</string>
@@ -90,11 +90,11 @@
     <string name="pull_tab_commits">Commit’ler %1$d</string>
     <string name="pull_tab_commits_plain">Commit’ler</string>
     <string name="pull_ask_news">Yenilikleri %1$s’a sor</string>
-    <string name="pull_ask_fix">Denetimi düzeltmesini %1$s’dan iste</string>
-    <string name="pull_ask_answer">Cevaplamasını %1$s’dan iste</string>
-    <string name="pull_ask_conflicts">Çakışmaları çözmesini %1$s’dan iste</string>
+    <string name="pull_ask_fix">Denetimi %1$s düzeltsin</string>
+    <string name="pull_ask_answer">%1$s yanıtlasın</string>
+    <string name="pull_ask_conflicts">Çakışmaları %1$s çözsün</string>
     <string name="pull_merge_waits">Denetimler başarısız. Geçince birleştirilebilir.</string>
-    <string name="pull_comment_whole">Çekme isteğine yorum yaz…</string>
+    <string name="pull_comment_whole">Çekme isteğine yorum…</string>
     <string name="pull_comment_send">Yorum yap</string>
     <string name="pull_reading">Okunuyor…</string>
     <string name="pull_viewed_of">%2$d dosyadan %1$d tanesi görüldü</string>
@@ -126,7 +126,7 @@
     <string name="pull_line_add">İncelemeye ekle</string>
     <string name="pull_line_now">Şimdi yorum yap</string>
     <string name="pull_line_n">satır %1$d</string>
-    <string name="pull_reply_hint">Cevapla…</string>
+    <string name="pull_reply_hint">Yanıt…</string>
     <string name="pull_reply">Cevapla</string>
     <!-- The task form in the drawn order (0.31). -->
     <string name="task_where_who">Nerede ve kim</string>
@@ -141,8 +141,8 @@
     <string name="task_last_asks">Son: sizi bekliyor</string>
     <string name="new_workspace_title">Yeni Çalışma Alanı</string>
     <string name="pair_another_way">Başka Yolla Bağlan (SSH)…</string>
-    <string name="start_recent">Ya da yakın zamandaki bir konuşmayla sürdürün</string>
+    <string name="start_recent">Ya da yakın tarihli bir konuşmayla sürdürün</string>
     <string name="more_version_current">Moonship %1$s · güncel</string>
     <string name="more_version_update">Moonship %1$s · Orada güncelleyin</string>
-    <string name="more_version_before">0.29’dan önceki Moonship · Orada güncelleyin</string>
+    <string name="more_version_before">0.29’dan eski Moonship · Orada güncelleyin</string>
 </resources>

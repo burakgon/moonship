@@ -59,7 +59,7 @@
     <string name="panel_about">About</string>
     <!-- Changes on the phone (0.31). -->
     <string name="git_commit_push">Commit and Push</string>
-    <string name="git_amend">Amend Last Commit</string>
+    <string name="git_amend">Amend Last Commit…</string>
     <string name="git_amend_now">Amend</string>
     <string name="git_rebase_onto">Rebase onto %1$s…</string>
     <string name="git_switch">Switch Branch…</string>
