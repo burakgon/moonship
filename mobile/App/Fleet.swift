@@ -129,24 +129,12 @@ final class Fleet {
     /// cover: the ones a thumb uses most go to its foot.
     var sideBar = false
 
-    /// How a short screen with a side bar lays out its top: a measuring
-    /// session's choice (SPACE.md).
-    enum TopStyle: String {
-        /// The navigation bar without a title, its buttons in the side bar.
-        case line
-        /// No navigation bar: back and the menu at the two ends of the tabs.
-        case hidden
-        /// The tabs in the navigation bar.
-        case bar
-    }
-    #if DEBUG
-        static let topStyle = TopStyle(rawValue: UserDefaults.standard.string(forKey: "MoonshipTop") ?? "") ?? .line
-    #else
-        static let topStyle = TopStyle.line
-    #endif
-    /// The work's navigation bar goes: its buttons stand at the ends of the
-    /// line of tabs and at the foot of the side bar.
-    var barHidden: Bool { short && sideBar && Self.topStyle == .hidden }
+    /// The work's navigation bar goes where the window is short and the
+    /// bars' buttons stand at its side (a Duo's cover, an open Duo): back and
+    /// the menu stand at the two ends of the line of tabs, Changes and the
+    /// chat's switch at the foot of the side bar. Kept in the bar, they left a
+    /// band of 24 points over the tabs: one terminal row and one chat line.
+    var barHidden: Bool { short && sideBar }
     /// The list's buttons stand in its first heading, with no bar over it.
     var listBarHidden: Bool { short && sideBar }
     var roomForPanes = false {

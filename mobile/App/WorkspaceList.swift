@@ -515,7 +515,7 @@ struct WorkspaceList: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: image).font(.system(size: 17)).foregroundStyle(.primary)
-                .frame(width: 40, height: 34).contentShape(.rect)
+                .frame(width: 36, height: 34).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityLabel(Text(title)).accessibilityIdentifier(id)
     }
@@ -524,10 +524,12 @@ struct WorkspaceList: View {
     /// of what its accounts have left, a button of their own. The first
     /// carries the list's buttons where no bar stands over the list.
     private func heading(_ host: Computer, name: String) -> some View {
-        HStack(spacing: 8) {
-            title(host, name: name)
+        let buttons = fleet.listBarHidden && host.id == fleet.computers.first?.id
+        return HStack(spacing: buttons ? 4 : 8) {
+            // The name first: the rings and the buttons have their own size.
+            title(host, name: name).layoutPriority(1)
             HeadingRings(host: host, name: name)
-            if fleet.listBarHidden && host.id == fleet.computers.first?.id {
+            if buttons {
                 HStack(spacing: 0) {
                     headButton("Computers", "macbook.and.iphone", "list-computers") { fleet.panel = .connections }
                     headButton("Settings", "slider.horizontal.3", "list-settings") { fleet.panel = .settings }

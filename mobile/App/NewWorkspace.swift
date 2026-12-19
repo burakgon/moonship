@@ -292,8 +292,9 @@ struct NewWorkspaceSheet: View {
     @State private var unborn = false
     @State private var choosingBranch = false
     @State private var picking = false
-    /// What the card holds, measured: its height.
+    /// What the card holds, measured: its height, and the height it stands at.
     @State private var height: CGFloat = 0
+    @State private var detent: PresentationDetent = .large
 
     private var draft: StartDraft { fleet.startDraft }
     private var computer: Computer {
@@ -376,11 +377,18 @@ struct NewWorkspaceSheet: View {
         // As tall as what it holds, its words growing it line by line; the
         // card in the middle of a wide screen likewise.
         .fixedSize(horizontal: false, vertical: true)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = ceil($0) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            let fitted = ceil($0)
+            guard abs(fitted - height) >= 1 else { return }
+            // Kept where the person pulled it; else it follows its words.
+            let following = detent != .large || height == 0
+            height = fitted
+            if following { detent = .height(fitted + 16) }
+        }
         .frame(maxHeight: .infinity, alignment: .top)
         .frame(idealHeight: height > 0 ? height + 16 : nil)
         .tint(.primary)
-        .presentationDetents(height > 0 ? [.height(height + 16), .large] : [.medium, .large])
+        .presentationDetents(height > 0 ? [.height(height + 16), .large] : [.large], selection: $detent)
         .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .presentationDragIndicator(.visible)
         .toolbar(.hidden, for: .navigationBar)

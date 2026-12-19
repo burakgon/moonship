@@ -25,10 +25,6 @@ final class Flows: XCTestCase {
                 "-UIPreferredContentSizeCategoryName", UIContentSizeCategory.accessibilityExtraExtraLarge.rawValue,
             ]
         }
-        // A measuring session's other way of the top line.
-        if let top = ProcessInfo.processInfo.environment["MS_TEST_TOP"], !top.isEmpty {
-            app.launchArguments += ["-MoonshipTop", top]
-        }
         app.launch()
         if list {
             XCTAssertTrue(app.buttons["new-workspace"].waitForExistence(timeout: 12), app.debugDescription)
@@ -5831,6 +5827,21 @@ final class Flows: XCTestCase {
         XCTAssertTrue(tabs.waitForExistence(timeout: 10), app.debugDescription)
         sleep(2)
         capture("06 Workspace", fold: false)
+        // On a phone the edge swipe goes back to the list, also where the
+        // work has no navigation bar.
+        if app.buttons["workspace-back"].firstMatch.exists {
+            let window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
+            sleep(2)
+            let back = orbit.exists && orbit.isHittable
+            print("MEASURE swipe back: \(back ? "the list" : "stayed in the workspace")")
+            if back {
+                orbit.tap()
+                XCTAssertTrue(tabs.waitForExistence(timeout: 10), app.debugDescription)
+                sleep(2)
+            }
+        }
 
         button("workspace-new-tab").tap()
         if element("new-tab-profile-claude").waitForExistence(timeout: 8) {

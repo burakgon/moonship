@@ -14,7 +14,6 @@ struct MainArea: View {
     @Environment(\.horizontalSizeClass) private var size
 
     /// A measuring session's other way: the line in the navigation bar.
-    private var lineInBar: Bool { fleet.short && fleet.sideBar && Fleet.topStyle == .bar && !desktop }
 
     /// Changes: the panel beside the card on a wide screen, else a sheet.
     private func openChanges() {
@@ -29,7 +28,7 @@ struct MainArea: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !desktop && !immersive && host.selectedTerminal != nil && !lineInBar {
+            if !desktop && !immersive && host.selectedTerminal != nil {
                 // A short screen has no heading over the tabs: the line of
                 // tabs is the top, the work right under it.
                 TabStrip(host: host, short: fleet.short, ends: fleet.barHidden)
@@ -82,7 +81,9 @@ struct MainArea: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .tint(.primary)
         .background {
-            if size == .compact { BackTitle(waiting: fleet.waiting(besides: host)).frame(width: 0, height: 0) }
+            if size == .compact {
+                BackTitle(waiting: fleet.waiting(besides: host), barHidden: fleet.barHidden).frame(width: 0, height: 0)
+            }
         }
 
         .toolbar(immersive || fleet.barHidden ? .hidden : .automatic, for: .navigationBar)
@@ -90,9 +91,6 @@ struct MainArea: View {
         .persistentSystemOverlays(immersive ? .hidden : .automatic)
         .toolbar {
             if let terminal = host.selectedTerminal {
-                if lineInBar {
-                    ToolbarItem(placement: .principal) { TabStrip(host: host, short: true, ends: false) }
-                }
                 if fleet.short {
                     // The place is said in the list and in the menu; Changes
                     // is a button with the count of changed files.
