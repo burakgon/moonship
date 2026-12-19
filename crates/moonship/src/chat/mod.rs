@@ -32,12 +32,13 @@ const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|
        moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL";
 
-/// The agents a chat can be held with, by the names clients use: those with
-/// a driver of their own, then every one that speaks ACP (`agents::acp`).
+/// The agents a chat can be held with, by the names clients use: those of
+/// before 0.29 in their order, then Pi, then every one that speaks ACP
+/// (`agents::acp`), each once.
 fn known() -> impl Iterator<Item = &'static str> {
-    const OWN: [&str; 3] = ["claude", "codex", "pi"];
-    let spoken = crate::agents::OFFERED.into_iter().filter(|agent| crate::agents::acp::start(*agent).is_some()).map(crate::agents::Agent::chat_name);
-    OWN.into_iter().chain(spoken)
+    const FIRST: [&str; 4] = ["claude", "antigravity", "codex", "pi"];
+    let spoken = crate::agents::OFFERED.into_iter().filter(|agent| crate::agents::acp::start(*agent).is_some()).map(crate::agents::Agent::chat_name).filter(|name| !FIRST.contains(name));
+    FIRST.into_iter().chain(spoken)
 }
 
 /// The agent a chat names, as Moonship knows it.

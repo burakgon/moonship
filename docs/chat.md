@@ -52,7 +52,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, those installed
-there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23); a computer without the field has none. Wherever a
+there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23; from 0.29 `pi`, `opencode` and each agent of
+`agents/acp.rs`'s table after them: `gemini`, `qwen`, `auggie`, `kimi`, `cline`, `droid`); a computer without the field has none. Wherever a
 client names the agent to start (`projects create` and `share` with `--agent`, the program of `+` in a workspace, an
 argv of one word in `Open` or `WorkspaceProgram`, here or over a Bridge), `chat:claude` means Claude Code as a chat. It
 may be followed by the model and effort chosen (`--model M [--effort E]`, since 0.19), which the chat starts with. The
@@ -86,6 +87,29 @@ sentence: "Codex is not installed on this computer.", "This Codex is too old to 
 it as a Terminal.", "Codex’s server did not start. Start Codex as a Terminal." (after 30 seconds at most), or, not
 signed in, "Codex is not signed in on this computer." with `"signin":true`, whose Sign In shows the Terminal; the
 message is not sent, and the next tries again. Nothing of the account is read but whether it is signed in.
+
+A chat with Pi (0.29) is Pi's own program in its RPC mode (`pi --mode rpc --session-id ID`, with its profile's words
+but those the chat says itself), in the chat's folder; its conversation is the journal's `session`, the id Pi keeps it
+by. What Pi streams comes as items: its thinking, words, steps (an edit's patch as Pi made it), a message an extension
+shows, a note when it retries or compacts (`"of":"compact"` with `from` and `to` in tokens). Its models and thinking
+levels are its options, its context and what the conversation used (`usage`) its state; `can` has "compact". Stop is
+Pi's `abort`, and what waited in its queue comes back to the chat's. What an extension asks (select, confirm, input,
+editor) is a card; a confirmation allowed "for the rest of this chat" is not asked again. A message that begins with
+`!` runs as a command as in Pi's own prompt, `!!` without its output going to the model. Signed out (no provider it can
+use, or Pi's own words for a key or a sign-in that failed), the message is not sent and `"signin":true` shows the
+Terminal. `moonship chat --agent pi --resume ID` goes on with a conversation Pi keeps; `form terminal` puts `pi
+--session ID` in the Terminal once Pi rests. Pi typed into a shell tells its conversation itself (OSC 7577, `pi --session
+ID`, words of its own after it or not) and its Status (OSC 7501): its chat reads Pi's file of it as it grows, types a
+message into Pi's prompt as for Claude Code, and stops it with one Esc.
+
+OpenCode (`chat:opencode`) and every agent of `agents/acp.rs`'s table are chats over ACP (`opencode acp`, `gemini --acp`
+and so on), each read in its own dialect (its command output, sign-in, limits, questions); a profile's program, home and
+variables go along, and its words, but OpenCode's. `moonship chat --agent NAME --resume ID` goes on with one of their
+conversations (`session/load`, or `session/resume` where the agent loads none). They are chats only when started as
+one: typed into a shell, each stays a Terminal, and they have no `form terminal`; signed out, a note says to sign in
+in a Terminal. `conversations` lists Pi's (its session files) and OpenCode's (its `opencode.db`, read only) with
+`"agent":"pi"` and `"agent":"opencode"` (`projects conversations`); `projects resume pi ID [chat]` and `projects resume opencode ID [chat]` open them as a chat or in a Terminal
+(`pi --session ID`, `opencode --session ID`).
 
 Trust: before an agent's first process starts in a folder, the chat knows whether the folder is trusted: Claude Code's
 own record (`projects[FOLDER].hasTrustDialogAccepted` in its `.claude.json`, only ever read) for the folder, a folder
