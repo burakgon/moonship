@@ -1,0 +1,280 @@
+//! What an agent's own program shows for its commands, in its chat (0.29,
+//! part `parity`): panels over the field for its status, what fills its
+//! context, its MCP servers, memory files, sub-agents, rules, to-dos and a
+//! review; its keys (Shift-Tab for its modes, ⌥T for thinking, ⌃B to put a
+//! command in the background, ⌃T for the to-dos); and a line that begins
+//! with `!`, run in the workspace. Each panel opens from the `/` list, from
+//! the tab's menu and from the View menu (FOR-NEIGHBOURS.md of `parity`).
+
+mod agents;
+mod context;
+mod mcp;
+mod memory;
+mod review;
+mod rules;
+mod sheet;
+mod status;
+mod todos;
+
+use super::panel::Do;
+use super::slash::{Facts, Run, Slash};
+use super::view::{Talk, Want};
+use crate::chat::js::J;
+use desktop::window::{Key, modifiers};
+
+/// The agent's own commands that open a panel here, or that the window
+/// does: in the order the `/` list shows them, each only where the chat
+/// can.
+pub const PARITY: &[Slash] = &[
+    Slash { name: "/status", about: "Version, account, model, folder and what is left", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
+    Slash { name: "/context", about: "What fills the conversation's room, by kind", hint: "", agents: &[], offered: |f| f.can("context"), run: Run::Chat(|talk, _| open(talk, CONTEXT)) },
+    Slash { name: "/mcp", about: "MCP servers, their tools, and signing in", hint: "", agents: &[], offered: |f| f.can("mcp"), run: Run::Chat(|talk, _| open(talk, MCP)) },
+    Slash { name: "/memory", about: "The memory files it reads, and a line added to one", hint: "", agents: &[], offered: |f| f.can("memory"), run: Run::Chat(|talk, _| open(talk, MEMORY)) },
+    Slash { name: "/permissions", about: "What it may do unasked: its rules, and taking one out", hint: "", agents: &[], offered: |f| f.can("rules"), run: Run::Chat(|talk, _| open(talk, RULES)) },
+    Slash { name: "/agents", about: "The sub-agents it may hand work to", hint: "", agents: &[], offered: |f| f.can("agents"), run: Run::Chat(|talk, _| open(talk, AGENTS)) },
+    Slash { name: "/todos", about: "The to-do list of this conversation (⌃T)", hint: "", agents: &["claude", "codex"], offered: |_| true, run: Run::Chat(|talk, _| open(talk, TODOS)) },
+    Slash { name: "/review", about: "Codex reviews changes, a branch or a commit", hint: "", agents: &[], offered: |f| f.can("review"), run: Run::Chat(|talk, _| open(talk, REVIEW)) },
+    Slash { name: "/cost", about: "What this conversation used, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
+    Slash { name: "/usage", about: "How much of the plan is left, with its status", hint: "", agents: &[], offered: |f| f.can("status"), run: Run::Chat(|talk, _| open(talk, STATUS)) },
+    Slash { name: "/diff", about: "The changes in this workspace", hint: "", agents: &[], offered: |_| true, run: Run::Chat(|talk, _| talk.wants.push(Want::Changes)) },
+];
+
+/// The panels by their names, as the menus and the control channel name them.
+pub const STATUS: &str = "status";
+pub const CONTEXT: &str = "context";
+pub const MCP: &str = "mcp";
+pub const MEMORY: &str = "memory";
+pub const RULES: &str = "permissions";
+pub const AGENTS: &str = "agents";
+pub const TODOS: &str = "todos";
+pub const REVIEW: &str = "review";
+
+/// Whether the chat in front has the panel `of`: what its program says it
+/// can do now.
+pub fn offered(facts: &Facts<'_>, of: &str) -> bool {
+    match of {
+        STATUS => facts.can("status"),
+        CONTEXT => facts.can("context"),
+        MCP => facts.can("mcp"),
+        MEMORY => facts.can("memory"),
+        RULES => facts.can("rules"),
+        AGENTS => facts.can("agents"),
+        TODOS => matches!(facts.agent, "claude" | "codex"),
+        REVIEW => facts.can("review"),
+        _ => false,
+    }
+}
+
+/// The panels with the words a menu says for each, in the order the menus
+/// list them.
+pub const MENU: [(&str, &str); 8] = [
+    (STATUS, "Agent Status"),
+    (CONTEXT, "Context"),
+    (MCP, "MCP Servers"),
+    (MEMORY, "Memory Files"),
+    (RULES, "Permissions"),
+    (AGENTS, "Sub-agents"),
+    (TODOS, "To-dos"),
+    (REVIEW, "Review…"),
+];
+
+/// Opens the panel `of` over the chat's field, and asks for what it shows.
+pub fn open(talk: &mut Talk, of: &'static str) {
+    let facts = talk.facts();
+    if !offered(&facts, of) {
+        talk.composer.warning = Some("This chat can't show that.".into());
+        return;
+    }
+    let agent = talk.conv.hello.str("agent").unwrap_or_default().to_owned();
+    let name = talk.conv.agent_name().to_owned();
+    let place = Place { folder: talk.conv.hello.str("folder").unwrap_or_default().trim_end_matches('/').to_owned(), remote: talk.route.remote() };
+    let kind: Box<dyn sheet::Kind> = match of {
+        STATUS => Box::new(status::Status::new(&name, talk)),
+        CONTEXT => Box::new(context::Context::new(talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("compact")), place)),
+        MCP => Box::new(mcp::Mcp::new(&agent)),
+        MEMORY => Box::new(memory::Memory::new(&name, place)),
+        RULES => Box::new(rules::Rules::new(&agent, &talk.conv.state)),
+        AGENTS => Box::new(agents::Agents::new(place)),
+        TODOS => Box::new(todos::Todos::new(talk)),
+        REVIEW => Box::new(review::Review::new()),
+        _ => return,
+    };
+    let look = kind.look();
+    talk.open_panel(of, Box::new(sheet::Sheet::new(of, &name, kind)));
+    if let Some(look) = look {
+        let key = talk.ask(look);
+        if let Some(open) = talk.panel.as_mut() {
+            open.keys.push(key);
+        }
+    }
+}
+
+/// Where the chat works: its folder, and whether that is on another
+/// computer, where this one opens none of its files.
+#[derive(Debug, Clone, Default)]
+pub struct Place {
+    pub folder: String,
+    pub remote: bool,
+}
+
+impl Place {
+    /// Whether a file can be opened from here: in the chat's folder, in
+    /// its Files; elsewhere, on this computer only.
+    pub fn opens(&self, path: &str) -> bool {
+        self.inside(path).is_some() || !self.remote
+    }
+
+    fn inside<'p>(&self, path: &'p str) -> Option<&'p str> {
+        path.strip_prefix(&self.folder)?.strip_prefix('/').filter(|_| !self.folder.is_empty())
+    }
+
+    /// What opens `path`: Files for one of the folder's, else the program
+    /// this computer opens it with.
+    pub fn open(&self, path: &str) -> Do {
+        let want = self.inside(path).map(str::to_owned);
+        let path = path.to_owned();
+        let remote = self.remote;
+        Do::Then(Box::new(move |talk| match want {
+            Some(inside) => talk.wants.push(Want::File(talk.terminal, inside, 0)),
+            None if !remote => talk.wants.push(Want::Read(path)),
+            None => talk.composer.warning = Some("That file is on the other computer: open it there.".into()),
+        }))
+    }
+}
+
+/// A count of tokens as a person reads it: 812, 84.2k, 1.2M.
+pub fn tokens(n: f64) -> String {
+    let n = n.max(0.);
+    if n < 1000. {
+        format!("{n:.0}")
+    } else if n < 100_000. {
+        format!("{:.1}k", n / 1000.)
+    } else if n < 1_000_000. {
+        format!("{:.0}k", n / 1000.)
+    } else {
+        format!("{:.1}M", n / 1_000_000.)
+    }
+}
+
+/// A request for what a panel shows.
+pub fn look(at: &str) -> J {
+    J::obj().with("do", "look").with("at", at)
+}
+
+/// Mode keys of the chats of every agent, before the field has them:
+/// Shift-Tab steps through the agent's modes as its program does, ⌥T turns
+/// thinking on or off, ⌃B puts what runs in the background, ⌃T shows the
+/// to-dos, and Esc with nothing written stops a line run with `!`.
+pub fn key(talk: &mut Talk, key: &Key) -> bool {
+    if key.composing || key.repeat {
+        return false;
+    }
+    let held = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT);
+    let can = |talk: &Talk, what: &str| talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some(what));
+    match (key.code, held) {
+        // Shift-Tab, as `\u{19}` comes with it on a Mac.
+        (0x30, modifiers::SHIFT) if talk.composer.menu.is_none() => step_mode(talk),
+        (_, modifiers::OPTION) if key.base.eq_ignore_ascii_case("t") && thinking_key(key) => {
+            let Some(thinking) = option(talk, "thinking") else { return false };
+            let on = thinking.str("value") == Some("off");
+            talk.choose("thinking", if on { "on" } else { "off" });
+            talk.composer.warning = Some(if on { "It thinks before it answers.".into() } else { "It answers without thinking first.".into() });
+            true
+        }
+        (_, modifiers::CONTROL) if key.base.eq_ignore_ascii_case("b") && can(talk, "background") && talk.conv.running().is_some() => {
+            talk.ask(J::obj().with("do", "background"));
+            true
+        }
+        (_, modifiers::CONTROL) if key.base.eq_ignore_ascii_case("t") && offered(&talk.facts(), TODOS) => {
+            if talk.panel.as_ref().is_some_and(|o| o.of == TODOS) {
+                talk.panel = None;
+            } else {
+                open(talk, TODOS);
+            }
+            true
+        }
+        // Esc with nothing written stops the line run with `!`.
+        (0x35, 0) if talk.composer.empty() && talk.panel.is_none() && talk.conv.running().is_none() && shell_runs(talk) => {
+            talk.ask(J::obj().with("do", "shell").with("stop", true));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether ⌥T is the thinking key here: where the keyboard types a letter
+/// of its own with it, as a Turkish keyboard types ₺, that letter goes in
+/// the field.
+fn thinking_key(key: &Key) -> bool {
+    key.characters.is_empty() || key.characters == "†" || key.characters.eq_ignore_ascii_case("t")
+}
+
+fn option<'t>(talk: &'t Talk, id: &str) -> Option<&'t J> {
+    talk.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id))
+}
+
+/// Whether a line the person ran with `!` runs now.
+fn shell_runs(talk: &Talk) -> bool {
+    talk.conv.items.iter().rev().take(40).any(|i| i.kind == "step" && i.str("by") == "you" && i.str("state") == "doing")
+}
+
+/// The agent's next mode, in the order its own program steps through
+/// them: Claude Code's default, edits, plan, auto, full; Codex's default
+/// and plan; another's as it lists them.
+fn step_mode(talk: &mut Talk) -> bool {
+    let Some(mode) = option(talk, "mode") else { return false };
+    if mode.flag("locked") {
+        return false;
+    }
+    let ids: Vec<&str> = mode.arr("choices").iter().filter_map(|c| c.str("id")).filter(|id| *id != "dontAsk").collect();
+    if ids.len() < 2 {
+        return false;
+    }
+    const ORDER: [&str; 5] = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"];
+    let mut order: Vec<&str> = ORDER.iter().copied().filter(|id| ids.contains(id)).collect();
+    order.extend(ids.iter().copied().filter(|id| !ORDER.contains(id)));
+    let now = mode.str("value").unwrap_or_default();
+    let next = order.iter().position(|id| *id == now).map_or(0, |at| (at + 1) % order.len());
+    let Some(next) = order.get(next).map(|id| (*id).to_owned()) else { return false };
+    // The control below the field shows the mode it is in now.
+    talk.choose("mode", &next);
+    true
+}
+
+/// A line that begins with `!`: run in the workspace where the chat's
+/// program can, as its agent's own program runs it. Whether it was taken,
+/// and then whether it went; none where it is a message.
+pub fn bang(talk: &mut Talk, text: &str) -> Option<bool> {
+    let line = text.trim().strip_prefix('!')?;
+    if !talk.conv.state.arr("can").iter().any(|c| c.as_str() == Some("shell")) {
+        return None;
+    }
+    let line = line.trim();
+    if line.is_empty() {
+        talk.composer.warning = Some("Write the command after the !.".into());
+        return Some(false);
+    }
+    talk.ask(J::obj().with("do", "shell").with("command", line));
+    Some(true)
+}
+
+impl crate::app::talk::Talks {
+    /// Opens the panel `of` in the chat of Terminal `id`: from a menu.
+    /// Why not, where it cannot.
+    pub fn panel(&mut self, route: &crate::app::connection::Connection, id: u32, of: &'static str) -> Result<(), &'static str> {
+        let talk = self.talks.get_mut().iter_mut().find(|t| t.terminal == id && t.route.same(route)).ok_or("Show the conversation as a chat first (⌥⌘T).")?;
+        if !offered(&talk.facts(), of) {
+            return Err("This chat can't show that.");
+        }
+        open(talk, of);
+        Ok(())
+    }
+
+    /// The panels the chat of `id` has now, for its tab's menu.
+    pub fn panels(&self, route: &crate::app::connection::Connection, id: u32) -> Vec<(&'static str, &'static str)> {
+        let talks = self.talks.borrow();
+        let Some(talk) = talks.iter().find(|t| t.terminal == id && t.route.same(route)) else { return vec![] };
+        let facts = talk.facts();
+        MENU.iter().copied().filter(|(of, _)| offered(&facts, of)).collect()
+    }
+}

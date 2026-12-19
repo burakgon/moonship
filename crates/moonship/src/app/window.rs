@@ -38,6 +38,7 @@ mod setting_card;
 mod hooking;
 mod pages;
 mod slash;
+mod parity;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -1806,6 +1807,7 @@ impl Viewer {
                         Command::ToggleSidebar => self.toggle_sidebar(view),
                         Command::ToggleInspector => self.toggle_panel(view),
                         Command::AddToChat => self.add_to_chat(view),
+                        Command::AgentStatus | Command::AgentContext | Command::McpServers | Command::MemoryFiles | Command::AgentPermissions | Command::SubAgents | Command::AgentTodos | Command::AgentReview => self.agent_panel(view, command),
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),

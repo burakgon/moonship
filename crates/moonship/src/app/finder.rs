@@ -763,6 +763,14 @@ fn aliases(command: Command) -> &'static str {
         Command::NewPaneRight => "split side vertical",
         Command::SetUpAgents => "skill install codex claude",
         Command::Settings => "preferences theme font",
+        Command::AgentStatus => "/status /cost /usage chat agent version account model plan left durum",
+        Command::AgentContext => "/context chat tokens room full compact bağlam",
+        Command::McpServers => "/mcp chat tools servers sign in connect",
+        Command::MemoryFiles => "/memory chat claude.md agents.md instructions remember hafıza",
+        Command::AgentPermissions => "/permissions chat rules allow deny always allowed tools izinler",
+        Command::SubAgents => "/agents chat subagents sub agents",
+        Command::AgentTodos => "/todos chat tasks plan list yapılacaklar",
+        Command::AgentReview => "/review codex chat diff branch commit inceleme",
         _ => "",
     }
 }

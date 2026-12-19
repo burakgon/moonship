@@ -24,6 +24,7 @@ pub(crate) mod slash;
 pub(super) mod text;
 mod view;
 mod writing;
+pub(crate) mod panels;
 
 use crate::app::{
     card::Paint,

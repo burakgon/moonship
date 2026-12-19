@@ -77,7 +77,7 @@ pub const MOONSHIP: &[Slash] = &[
 
 /// Every part's commands: a part adds its own table here, in one line.
 /// The first of a name wins.
-pub const TABLES: &[&[Slash]] = &[MOONSHIP];
+pub const TABLES: &[&[Slash]] = &[MOONSHIP, super::panels::PARITY];
 
 /// Every command of Moonship's, in the order the list shows them.
 pub fn all() -> impl Iterator<Item = &'static Slash> {

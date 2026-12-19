@@ -120,10 +120,20 @@ pub enum Command {
     /// Quote what is selected in front in the field of the chat it is
     /// about (0.29).
     AddToChat = 160,
+    /// A panel of the agent's own over the field of the chat in front
+    /// (0.29, `app::talk::panels`).
+    AgentStatus = 260,
+    AgentContext = 261,
+    McpServers = 262,
+    MemoryFiles = 263,
+    AgentPermissions = 264,
+    SubAgents = 265,
+    AgentTodos = 266,
+    AgentReview = 267,
 }
 
 impl Command {
-    const ALL: [Command; 70] = [
+    const ALL: [Command; 78] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -194,6 +204,14 @@ impl Command {
         Command::ResumeConversation,
         Command::NewTabCard,
         Command::AddToChat,
+        Command::AgentStatus,
+        Command::AgentContext,
+        Command::McpServers,
+        Command::MemoryFiles,
+        Command::AgentPermissions,
+        Command::SubAgents,
+        Command::AgentTodos,
+        Command::AgentReview,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -237,6 +255,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
         }
     }
 }
@@ -349,6 +368,15 @@ const APP_VIEW: Menu = view!(
     Do("Reopen Closed Browser Page", Command::ReopenBrowser as isize, "t", COMMAND | SHIFT),
     Do("Mark Up Browser Screenshot…", Command::MarkupBrowser as isize, "m", COMMAND | SHIFT),
     Do("Open Development Server…", Command::DevelopmentServers as isize, "", 0),
+    Separator,
+    Do("Agent Status", Command::AgentStatus as isize, "", 0),
+    Do("Agent Context", Command::AgentContext as isize, "", 0),
+    Do("MCP Servers", Command::McpServers as isize, "", 0),
+    Do("Memory Files", Command::MemoryFiles as isize, "", 0),
+    Do("Agent Permissions", Command::AgentPermissions as isize, "", 0),
+    Do("Sub-agents", Command::SubAgents as isize, "", 0),
+    Do("To-dos", Command::AgentTodos as isize, "", 0),
+    Do("Review with Codex…", Command::AgentReview as isize, "", 0),
     Separator,
 );
 
