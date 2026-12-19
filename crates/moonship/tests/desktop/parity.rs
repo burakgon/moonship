@@ -102,7 +102,9 @@ fn a_double_press_on_remove_takes_out_the_one_rule_pressed() {
     for kind in ["down", "up"] {
         app.ask(&format!("mouse {kind} 0 {x} {y} 2"));
     }
-    std::thread::sleep(std::time::Duration::from_millis(800));
+    // The list asked anew after it: what a second press did is done by then.
+    app.click("parity-refresh");
+    see(&mut app, "\nparity-panel-permissions ready");
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{\n  \"permissions\": {\n    \"allow\": [\n      \"Bash(npm test)\",\n      \"Read\"\n    ]\n  }\n}\n");
     assert_eq!(removes(&app.scene()).len(), 2);
 }
