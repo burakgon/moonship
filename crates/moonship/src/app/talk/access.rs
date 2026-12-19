@@ -67,8 +67,10 @@ impl Access {
         }
         let value = mode.str("value").unwrap_or_default();
         let planning = plan.is_some_and(|p| p.str("id") == Some(value));
-        // While it plans, the one it goes back to after.
-        let held = if planning { mode.str("before").unwrap_or_default() } else { value };
+        // While it plans, the one it goes back to after: where the program
+        // does not say, the first, as the agents go back to asking.
+        let first = choices.first().map_or("", |c| c.0.as_str());
+        let held = if planning { mode.str("before").filter(|b| !b.is_empty()).unwrap_or(first) } else { value };
         let current = choices.iter().find(|(id, ..)| id == held).map(|(_, kind, ..)| *kind);
         let shown = match current.and_then(word) {
             Some((_, name)) => name.to_owned(),
@@ -162,6 +164,10 @@ mod tests {
         assert_eq!(access.choices.iter().map(|c| c.2).collect::<Vec<_>>(), ["Ask First", "Accept Edits", "Full Access"]);
         assert_eq!((access.current, access.shown.as_str()), (Some("edits"), "Accept Edits"));
         assert_eq!(access.plan, Some(("plan".into(), true, "acceptEdits".into())));
+        // Planning, with no word of what comes after: the first.
+        let state = J::parse(&state.text().replace(r#""before":"acceptEdits","#, "")).unwrap();
+        let access = Access::of(&state).unwrap();
+        assert_eq!((access.current, access.shown.as_str()), (Some("ask"), "Ask First"));
         // A mode of the agent's own that is none of them says its name.
         let state = J::parse(r#"{"options":[{"id":"mode","value":"dontAsk","shown":"Don’t Ask","choices":[{"id":"default","access":"ask"},{"id":"dontAsk","name":"Don’t Ask"}]}]}"#).unwrap();
         let access = Access::of(&state).unwrap();

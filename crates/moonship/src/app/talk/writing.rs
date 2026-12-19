@@ -324,6 +324,7 @@ impl Talk {
                 Press::MoreQueued => "more-queued".to_owned(),
                 Press::Unfile(n) => format!("unfile-{n}"),
                 Press::Filed(n) => format!("file-{n}"),
+                Press::MarkUp(n) => format!("mark-up-{n}"),
                 Press::Unquote(n) => format!("unquote-{n}"),
                 Press::Quoted(n) => format!("quote-{n}"),
                 Press::Menu(n) => format!("menu-{n}"),
@@ -508,7 +509,7 @@ impl Talk {
         }
     }
 
-    fn attach_file(&mut self, file: File) {
+    pub(super) fn attach_file(&mut self, file: File) {
         if let Err(why) = crate::app::attached::admit(&self.composer.files, &file) {
             self.composer.warning = Some(why);
             return;
@@ -1322,6 +1323,7 @@ impl Talk {
                     self.composer.keep();
                 }
             }
+            Press::MarkUp(n) => self.mark_up_file(n),
             Press::Filed(n) => {
                 let Some(file) = self.composer.files.get(n) else { return };
                 let mut lines = vec![];

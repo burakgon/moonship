@@ -14,6 +14,7 @@ mod forms;
 pub(crate) mod pictures;
 mod line;
 mod looking;
+mod marking;
 pub mod markdown;
 mod model;
 mod drafts;
@@ -293,6 +294,11 @@ impl Talks {
             talk.files = files;
         }
         let frame = Self::frame(talk, &shown, scale);
+        if talk.marking.is_some() && talk.mark_input(view, &frame, event) {
+            let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
+            self.wants.append(&mut talk.wants);
+            return Some((down && bar.selection() != Some(shown.id)).then_some(shown.id));
+        }
         if talk.looks() && talk.look_input(view, &frame, event) {
             let down = matches!(event, Event::Mouse(m) if m.kind == MouseKind::Down && m.button == 0);
             self.wants.append(&mut talk.wants);
@@ -336,6 +342,7 @@ impl Talks {
                             (_, Some(Hit::Act(feed::Act::Copy(_)))) => Some("Copy".to_owned()),
                             (_, Some(Hit::Act(feed::Act::Reply(_)))) => Some("Reply".to_owned()),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
+                            (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
                             _ => None,
                         }.as_deref());

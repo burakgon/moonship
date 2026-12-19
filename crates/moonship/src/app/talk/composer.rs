@@ -477,6 +477,8 @@ pub enum Press {
     /// A file over the field, taken off; pressed, for what it offers.
     Unfile(usize),
     Filed(usize),
+    /// A picture of the field, to mark up (0.29).
+    MarkUp(usize),
     /// A quote over the field, taken off; pressed, for what it offers.
     Unquote(usize),
     Quoted(usize),
@@ -590,8 +592,10 @@ impl Composer {
             let tiles = attached::tiles(&self.files, card.x + px(12.), inner_y, card.width - px(24.), scale);
             let boxes = attached::paint(p, t, &self.files, &shown.thumbs, card.x + px(12.), inner_y, card.width - px(24.));
             hits.extend(boxes.into_iter().map(|(n, x_box)| (Press::Unfile(n), x_box)));
-            // A long paste opens, and turns back into words.
-            hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.pasted.is_some())).map(|(n, tile)| (Press::Filed(n), tile)));
+            // A long paste opens, and turns back into words; a picture of
+            // this computer is marked up.
+            hits.extend(tiles.iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.pasted.is_some())).map(|(n, tile)| (Press::Filed(n), *tile)));
+            hits.extend(tiles.into_iter().enumerate().filter(|(n, _)| self.files.get(*n).is_some_and(|f| f.picture() && !f.there && f.pasted.is_none())).map(|(n, tile)| (Press::MarkUp(n), tile)));
             inner_y += px(attached::height(&self.files, f64::from(card.width - px(24.)) / scale) + 9.);
         }
         let rows = self.field_rows(width, scale);

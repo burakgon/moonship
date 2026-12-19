@@ -209,6 +209,8 @@ pub struct Talk {
     /// pointer is, for it to light what it is over.
     pub panel: Option<super::panel::Open>,
     pub panel_pointer: Option<(f64, f64)>,
+    /// A picture being marked up in the chat's place (0.29).
+    pub marking: Option<Box<super::marking::Marking>>,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -321,6 +323,7 @@ impl Talk {
             files_failed: 0,
             panel: None,
             panel_pointer: None,
+            marking: None,
         }
     }
 
@@ -371,7 +374,7 @@ impl Talk {
         // A picture made meanwhile is drawn; what was copied is a button
         // again.
         let again = self.copied.take_if(|(_, at)| at.elapsed() >= COPIED).is_some();
-        let made = self.pictures.poll() || again;
+        let made = self.pictures.poll() | self.marking_poll() || again;
         let Some(line) = &self.line else { return made };
         let heard = line.take();
         if heard.is_empty() {
@@ -869,6 +872,11 @@ impl Talk {
         self.spin = spin;
         self.pictures.begin();
         p.fill(frame.room, 0., tint(t.background, 0xff));
+        if self.marking.is_some() {
+            self.paint_marking(frame, p, t);
+            self.caret = None;
+            return;
+        }
         if self.looks() {
             self.paint_look(frame, p, t);
             self.caret = None;
@@ -982,6 +990,10 @@ impl Talk {
         if self.jump_shown(end) {
             let r = jump(frame);
             let _ = writeln!(out, "talk-jump {} {} {} {} {}", self.terminal, r.x, r.y, r.width, r.height);
+        }
+        if self.marking.is_some() {
+            self.describe_marking(frame, out);
+            return;
         }
         if self.looking.is_some() {
             self.describe_look(frame, out);

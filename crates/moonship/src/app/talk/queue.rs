@@ -158,6 +158,12 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
         // What goes with it besides words.
         let (files, pictures) = card.files;
         let mut marks = vec![];
+        // Quotes say where they are from, not their words: those come
+        // after them.
+        let (said, quotes) = unquoted(card.words);
+        if quotes > 0 {
+            marks.push((Icon::Reply, quotes));
+        }
         if pictures > 0 {
             marks.push((Icon::Picture, pictures));
         }
@@ -165,9 +171,14 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
             marks.push((Icon::File, files - pictures));
         }
         let marks_w: i32 = marks.iter().map(|(_, n)| px(14. + 3. + text::wide(Style::Note, &n.to_string()) + 8.)).sum();
-        let first = card.words.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-        let more = card.words.trim().lines().count() > 1;
-        let shown_words = if first.is_empty() { "Files alone".to_owned() } else if more { format!("{first} …") } else { first.to_owned() };
+        let first = said.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        let more = said.trim().lines().count() > 1;
+        let shown_words = match () {
+            () if !first.is_empty() && more => format!("{first} …"),
+            () if !first.is_empty() => first.to_owned(),
+            () if quotes > 0 => "A quote alone".to_owned(),
+            () => "Files alone".to_owned(),
+        };
         let words_w = (right - x - px(8.) - marks_w).max(px(20.));
         let wide = px(text::wide(Style::Quiet, &shown_words)).min(words_w);
         p.text(Rect { x, width: wide + 1, ..r }, &shown_words, Style::Quiet, Align::Start, if first.is_empty() { c.secondary } else { c.label });
@@ -193,6 +204,7 @@ pub fn paint(p: &mut Paint<'_, '_>, t: &Theme, composer: &Composer, column: Rect
             (_, 0) => String::new(),
             (0, 1) => "A message waits".to_owned(),
             (0, n) => format!("{n} messages wait"),
+            (_, 1) => "1 more waits".to_owned(),
             (_, n) => format!("{n} more wait"),
         };
         let line = Rect { x: column.x + px(12.), y, width: column.width - px(24.), height: px(MORE - 4.) };
@@ -231,7 +243,7 @@ pub fn landing(y: f64, cards_top: i32, row: i32, count: usize) -> usize {
 /// need, at most 340.
 fn quote_width(quote: &Quote) -> f64 {
     let lines = super::chips::pasted_lines(quote.lines());
-    (14. + Style::Entry.wide(&quote.from).max(Style::Note.wide(quote.first()) + 8. + Style::Note.wide(&lines)) + 30.).clamp(120., QUOTE_WIDEST)
+    (14. + Style::Entry.wide(&quote.from).max(Style::Note.wide(&quote.first()) + 8. + Style::Note.wide(&lines)) + 30.).clamp(120., QUOTE_WIDEST)
 }
 
 /// Which quotes share each row in `room` points.
@@ -284,7 +296,7 @@ pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[Quote], x: i32, 
             let lines = super::chips::pasted_lines(quote.lines());
             let lw = px(text::wide(Style::Note, &lines));
             let line = Rect { y: words.y + px(18.), height: px(14.), ..words };
-            p.text(Rect { width: line.width - lw - px(8.), ..line }, quote.first(), if quote.code.is_some() { Style::Mono } else { Style::Note }, Align::Start, c.tertiary);
+            p.text(Rect { width: line.width - lw - px(8.), ..line }, &quote.first(), if quote.code.is_some() { Style::Mono } else { Style::Note }, Align::Start, c.tertiary);
             p.text(Rect { x: line.x + line.width - lw, width: lw + 2, ..line }, &lines, Style::Note, Align::Start, c.tertiary);
             let x_box = crate::app::attached::unfile(r, scale);
             p.fill(x_box, 8.5, tint(c.label, 0xff));
@@ -296,6 +308,27 @@ pub fn paint_quotes(p: &mut Paint<'_, '_>, t: &Theme, quotes: &[Quote], x: i32, 
         top += px(QUOTE + 8.);
     }
     (hits, (top - y - px(8.)).max(0))
+}
+
+/// A message's words without the quotes it begins with, as the field sends
+/// them (a block of lines each begun with ">"), and how many quotes there
+/// were.
+pub fn unquoted(words: &str) -> (String, usize) {
+    let (mut quotes, mut quoting, mut rest) = (0, false, Vec::new());
+    let mut lines = words.lines().peekable();
+    while let Some(line) = lines.peek() {
+        if line.starts_with('>') {
+            quotes += usize::from(!quoting);
+            quoting = true;
+        } else if line.trim().is_empty() {
+            quoting = false;
+        } else {
+            break;
+        }
+        lines.next();
+    }
+    rest.extend(lines);
+    (rest.join("\n"), quotes)
 }
 
 #[cfg(test)]

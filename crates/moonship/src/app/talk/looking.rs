@@ -21,6 +21,8 @@ const SPACE: u16 = 0x31;
 const LEFT: u16 = 0x7b;
 const RIGHT: u16 = 0x7c;
 const BAR: f64 = 52.;
+/// What marks a copy up for the field.
+const MARK: &str = "Mark Up";
 /// A pane narrower than this has the arrows below the picture, not beside it.
 const NARROW: f64 = 560.;
 
@@ -29,6 +31,8 @@ const NARROW: f64 = 560.;
 pub enum Spot {
     Close,
     Open,
+    /// A copy of it marked up for the field (0.29).
+    Mark,
     Before,
     After,
     Picture,
@@ -39,6 +43,7 @@ pub enum Spot {
 struct Places {
     close: Rect,
     open: Rect,
+    mark: Rect,
     before: Option<Rect>,
     after: Option<Rect>,
     picture: Rect,
@@ -49,6 +54,8 @@ fn places(frame: &Frame, one: &Picture, at: usize, count: usize) -> Places {
     let close = Rect { x: room.x + room.width - px(12. + 28.), y: room.y + px((BAR - 28.) / 2.), width: px(28.), height: px(28.) };
     let open = px(text::wide(Style::Heading, "Open") + 24.);
     let open = Rect { x: close.x - px(6.) - open, width: open, ..close };
+    let mark = px(text::wide(Style::Heading, MARK) + 24.);
+    let mark = Rect { x: open.x - px(6.) - mark, width: mark, ..open };
     let narrow = room.width < px(NARROW);
     let (side, foot) = match (count > 1, narrow) {
         (true, true) => (12., 56.),
@@ -68,7 +75,7 @@ fn places(frame: &Frame, one: &Picture, at: usize, count: usize) -> Places {
         (room.x + px(8.), room.x + room.width - px(48.), canvas.y + (canvas.height - px(40.)) / 2)
     };
     let arrow = |x: i32| Rect { x, y, width: px(40.), height: px(40.) };
-    Places { close, open, before: (at > 0).then(|| arrow(before)), after: (at + 1 < count).then(|| arrow(after)), picture }
+    Places { close, open, mark, before: (at > 0).then(|| arrow(before)), after: (at + 1 < count).then(|| arrow(after)), picture }
 }
 
 impl Talk {
@@ -115,6 +122,7 @@ impl Talk {
         Some(match () {
             () if on(Some(places.close)) => Spot::Close,
             () if on(Some(places.open)) => Spot::Open,
+            () if on(Some(places.mark)) => Spot::Mark,
             () if on(places.before) => Spot::Before,
             () if on(places.after) => Spot::After,
             () if on(Some(places.picture)) => Spot::Picture,
@@ -144,6 +152,7 @@ impl Talk {
                             Some(Spot::Before) => self.leaf(false),
                             Some(Spot::After) => self.leaf(true),
                             Some(Spot::Open) => self.open_looked(),
+                            Some(Spot::Mark) => self.mark_looked(),
                             Some(Spot::Picture) | None => {}
                         }
                     }
@@ -168,6 +177,16 @@ impl Talk {
         }
         view.request_frame();
         true
+    }
+
+    /// Marks a copy of it up for the field, once it is here.
+    fn mark_looked(&mut self) {
+        if let Some((one, _, _)) = self.looked()
+            && let Some(bytes) = self.pictures.bytes(&one.id, one.n)
+        {
+            self.looking = None;
+            self.mark_up_bytes(one.name, bytes);
+        }
     }
 
     /// Has the system open it, once it is here.
@@ -217,7 +236,7 @@ impl Talk {
         let hover = self.look_hover;
         let lit = |spot: Spot, p: &mut Paint<'_, '_>, r: Rect, at: u8| p.fill(r, 8., tint(c.label, if hover == Some(spot) { 0x24 } else { at }));
         let mut x = frame.room.x + px(20.);
-        let end = places.open.x - px(12.);
+        let end = places.mark.x - px(12.);
         let sizes = format!("{} × {}", one.width, one.height);
         let of = match count {
             1 => sizes,
@@ -231,6 +250,8 @@ impl Talk {
         p.text(Rect { x, width: (end - x).max(0), ..places.close }, &of, Style::Entry, Align::Start, c.secondary);
         lit(Spot::Open, p, places.open, 0x14);
         p.text(places.open, "Open", Style::Heading, Align::Center, c.label);
+        lit(Spot::Mark, p, places.mark, 0x14);
+        p.text(places.mark, MARK, Style::Heading, Align::Center, c.label);
         lit(Spot::Close, p, places.close, 0);
         p.sized(places.close, Icon::Close, 16., c.label);
         for (place, spot, icon) in [(places.before, Spot::Before, Icon::Left), (places.after, Spot::After, Icon::Right)] {
@@ -247,7 +268,7 @@ impl Talk {
         let places = places(frame, &one, at, count);
         let r = places.picture;
         let _ = writeln!(out, "talk-look {}/{} {} {} {} {} {} {} × {} {} of {count}", one.id, one.n, r.x, r.y, r.width, r.height, one.name, one.width, one.height, at + 1);
-        for (name, r) in [("close", Some(places.close)), ("open", Some(places.open)), ("before", places.before), ("after", places.after)] {
+        for (name, r) in [("close", Some(places.close)), ("open", Some(places.open)), ("mark-up", Some(places.mark)), ("before", places.before), ("after", places.after)] {
             if let Some(r) = r {
                 let _ = writeln!(out, "talk-look-button {name} {} {} {} {}", r.x, r.y, r.width, r.height);
             }

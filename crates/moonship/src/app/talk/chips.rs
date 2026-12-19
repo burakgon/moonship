@@ -39,8 +39,15 @@ impl Quote {
     }
 
     /// Its first line that says something, for its chip.
-    pub fn first(&self) -> &str {
-        self.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default()
+    /// Its first line with words, as it reads: an answer's without the
+    /// marks of its Markdown.
+    pub fn first(&self) -> String {
+        let line = self.text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        if self.code.is_some() {
+            return line.to_owned();
+        }
+        let line = line.trim_start_matches(['#', '>']).trim_start();
+        line.replace("**", "").replace("__", "").replace('`', "")
     }
 
     /// The quote as Markdown, as the agent reads it: a quoted block whose
@@ -161,10 +168,19 @@ fn folder(kind: &str) -> Option<PathBuf> {
 /// stays until it is sent and the draft let go: its path.
 pub fn keep_pasted(text: &str) -> Option<PathBuf> {
     use std::io::Write;
+    let path = kept_path("pasted", "txt")?;
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).ok()?;
+    file.write_all(text.as_bytes()).ok()?;
+    Some(path)
+}
+
+/// A new file, empty, for what a draft keeps of its own among the drafts
+/// (a long paste, a picture marked): this user's alone, those nobody came
+/// back to for three months gone, as parked drafts go.
+pub fn kept_path(kind: &str, extension: &str) -> Option<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-    let folder = folder("pasted")?;
+    let folder = folder(kind)?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
-    // Those nobody came back to for three months go, as parked drafts do.
     for old in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
         if old.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(90 * 86_400))) {
             let _ = std::fs::remove_file(old.path());
@@ -173,9 +189,8 @@ pub fn keep_pasted(text: &str) -> Option<PathBuf> {
     let mut mark = [0u8; 8];
     crate::sys::random(&mut mark).ok()?;
     let name: String = mark.iter().map(|b| format!("{b:02x}")).collect();
-    let path = folder.join(format!("{name}.txt"));
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
-    file.write_all(text.as_bytes()).ok()?;
+    let path = folder.join(format!("{name}.{extension}"));
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).ok()?;
     Some(path)
 }
 
@@ -281,6 +296,12 @@ mod tests {
         assert_eq!(words.markdown(), "> **Claude Code's answer**\n>\n> One.\n>\n> Two\n> Three\n");
         assert_eq!(message(std::slice::from_ref(&words), "Why?"), format!("{}\nWhy?", words.markdown()));
         assert_eq!(message(std::slice::from_ref(&words), ""), words.markdown().trim_end());
+        // A waiting message's card shows what was written, and how many
+        // quotes go before it.
+        let both = message(&[code.clone(), words.clone()], "Why?\nAnd how?");
+        assert_eq!(super::super::queue::unquoted(&both), ("Why?\nAnd how?".to_owned(), 2));
+        assert_eq!(super::super::queue::unquoted(&message(std::slice::from_ref(&words), "")), (String::new(), 1));
+        assert_eq!(super::super::queue::unquoted("> not a quote of ours\nbut said"), ("but said".to_owned(), 1));
         assert_eq!(Quote::of(&code.j()), Some(code));
     }
 }
