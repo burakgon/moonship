@@ -1103,7 +1103,7 @@ impl Voice {
         };
         let Some((microphone, recognition)) = self.ear.as_ref().map(|e| e.access()) else { return };
         // A recording for elsewhere asks for the microphone alone.
-        let recognition = if hearer.hear.is_some() { Access::Allowed } else { recognition };
+        let recognition = if hearer.hear.is_some() || hearer.stream.is_some() { Access::Allowed } else { recognition };
         self.access = Some((now, (microphone, recognition)));
         match (microphone, recognition) {
             (Access::Refused | Access::Restricted, _) => {
@@ -1390,7 +1390,9 @@ impl Voice {
         match std::mem::replace(&mut self.phase, Phase::Idle) {
             Phase::Idle => {}
             Phase::Asking(target) => {
-                let access = self.ear.as_ref().map(|e| e.access());
+                // A recording for elsewhere asks for the microphone alone.
+                let records = self.hearer.as_ref().is_some_and(|h| h.hear.is_some() || h.stream.is_some());
+                let access = self.ear.as_ref().map(|e| e.access()).map(|(m, r)| (m, if records { Access::Allowed } else { r }));
                 match access {
                     Some((Access::Allowed, Access::Allowed)) => {
                         // Allowed: it listens at once, until pressed again.
@@ -1500,7 +1502,8 @@ impl Voice {
                     }
                     Some(Err(why)) => {
                         let who = s.after.as_ref().map(|h| h.name.clone()).unwrap_or_default();
-                        self.say(format!("{who} could not hear it: {why}"), true, Some(("Try Again", RETRY)), Some(s.target.clone()), now);
+                        let end = if why.ends_with(['.', '!', '?']) { "" } else { "." };
+                        self.say(format!("{who} could not hear it: {why}{end}"), true, Some(("Try Again", RETRY)), Some(s.target.clone()), now);
                     }
                 }
             }

@@ -1,5 +1,7 @@
 # Speech is heard on the Mac alone, and never presses Return in a Terminal
 
+Its first half, that speech is heard on the Mac alone, is replaced by ADR 0047 (0.30): a person chooses who hears. Its second half, the Terminal's, stands.
+
 0.29 lets a person talk instead of typing: into a chat's field, the New workspace page's field, or a Terminal. T3 Code hears speech with a model it downloads, through a cloud service with a key of the person's (OpenAI, Grok, OpenRouter, ElevenLabs), or with Apple's recognizer on macOS 26. Orca downloads models of its own, or sends the audio to OpenAI's cloud.
 
 What a person says to their agents is their work: code, names of customers, things not yet public. And a Terminal runs what it is given: a word heard wrong, followed by a Return, is a command run.
