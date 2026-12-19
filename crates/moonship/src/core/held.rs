@@ -14,6 +14,8 @@
 //!
 //! Which program is the chat's is what this Core started, never what a
 //! report says: anything in front of the chat holds the Terminal's secret.
+//! With that program's number, only how a chat opens again counts, and its
+//! mark only while the chat has the terminal back.
 //! What runs below an agent that told already (a `claude -p` its Bash tool
 //! ran, with the same secret and hook) tells nothing of the chat's: it is
 //! dropped, and of what is kept the nearest to the program the chat put in
@@ -57,15 +59,23 @@ impl Core {
     /// A report heard in Terminal `id` that its chat's own program did not
     /// send, where the Terminal holds a chat whose program still runs:
     /// kept for the chat, and nothing else is done with it. Whether it was
-    /// such. The chat's own report goes on as before, its mark kept.
+    /// such. The chat's own report goes on as before, its mark kept where
+    /// it has the terminal back; anything else told with its number goes.
     pub(super) fn held_report(&mut self, id: u32, heard: &resume::Heard, body: &[u8]) -> bool {
         let terminals = &self.terminals;
         self.held.retain(|terminal, _| terminals.contains_key(terminal));
         let Some(program) = self.chat_program(id) else { return false };
         if heard.pid == program {
-            if matches!(&heard.report, Some(resume::Report::Set { argv, .. }) if crate::chat::opened_by(argv).is_some())
-                && let Some(mark) = resume::mark_of(body)
-            {
+            // It tells only how it opens again: anything else told with its
+            // number is told by what runs in front of it.
+            if !matches!(&heard.report, Some(resume::Report::Set { argv, .. }) if crate::chat::opened_by(argv).is_some()) {
+                return true;
+            }
+            // And it marks only once it took the terminal back from that:
+            // its group is its own, or the Terminal's first program's.
+            let top = self.terminals.get(&id).map_or(0, |t| t.pid);
+            let has_terminal = sys::process(program).is_some_and(|process| process.foreground == program || process.foreground == top);
+            if let Some(mark) = resume::mark_of(body).filter(|_| has_terminal) {
                 let kept = self.held.entry(id).or_default();
                 if kept.mark != mark {
                     // What returns before the one it marks told is answered.
