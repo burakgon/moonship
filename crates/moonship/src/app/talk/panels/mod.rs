@@ -196,8 +196,9 @@ pub fn key(talk: &mut Talk, key: &Key) -> bool {
             }
             true
         }
-        // Esc with nothing written stops the line run with `!`.
-        (0x35, 0) if talk.composer.empty() && talk.panel.is_none() && talk.conv.running().is_none() && shell_runs(talk) => {
+        // Esc with nothing written stops the line run with `!`: Claude
+        // Code's runs beside it; Codex's runs in a turn, which Esc stops.
+        (0x35, 0) if talk.composer.empty() && talk.panel.is_none() && talk.conv.running().is_none() && talk.facts().agent == "claude" && shell_runs(talk) => {
             talk.ask(J::obj().with("do", "shell").with("stop", true));
             true
         }
