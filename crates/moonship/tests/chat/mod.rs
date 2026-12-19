@@ -70,6 +70,14 @@ fn field(line: &str, name: &str) -> Option<String> {
     Some(line[at..].split('"').next()?.to_owned())
 }
 
+/// What lines tell of item `id`, the last time: its members up to the
+/// next item's.
+fn item<'a>(lines: &'a str, id: &str) -> Option<&'a str> {
+    let at = lines.rfind(&format!(r#"{{"id":"{id}","#))?;
+    let rest = &lines[at + 1..];
+    Some(&lines[at..at + 1 + rest.find(r#"{"id":""#).unwrap_or(rest.len())])
+}
+
 /// The value of the number member `name` in a line.
 fn number(line: &str, name: &str) -> Option<u64> {
     let at = line.find(&format!("\"{name}\":"))? + name.len() + 3;

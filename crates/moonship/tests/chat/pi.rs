@@ -176,3 +176,48 @@ fn a_command_goes_into_pi_in_its_terminal_only_as_a_line_typed_after_a_bang_and_
     }
     assert_eq!(std::fs::read_to_string(&ran).unwrap(), "echo alone\n");
 }
+
+/// Pi's own program in a new Terminal, typed into a shell with `args`, once
+/// the Core tells of its conversation; its id.
+fn pi_terminal(ms: &Moonship, args: &[&str]) -> String {
+    write_program(&ms.dir.join("bin/pi"), include_str!("pi-tui.pl").as_bytes());
+    let id = ms.open(&[&["pi"], args].concat());
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("pi stand-in")));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !ms.ok(&["layout"]).contains(&format!("talks {id}")) {
+        assert!(Instant::now() < deadline, "{}", ms.ok(&["layout"]));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    id
+}
+
+/// Pi asks something in its Terminal, three messages wait for it, and the
+/// Terminal is closed: the Core says so, and the chat ends with them not
+/// sent. Where Pi goes on with that conversation, its chat shows them,
+/// with their words.
+#[test]
+fn messages_waiting_for_a_pi_whose_terminal_is_closed_are_not_sent_and_are_shown_with_their_words_where_its_conversation_goes_on() {
+    let ms = agents();
+    let id = pi_terminal(&ms, &[]);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "ask\r"]);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let words = ["the first of three", "the second of three", "the third of three"];
+    let ids: Vec<String> = words.iter().map(|w| send(&mut client, w)).collect();
+    std::thread::sleep(Duration::from_millis(600));
+    ms.ok(&["close", &id]);
+    let ended = client.until(|l| item(l, &ids[2]).is_some_and(|i| i.contains(r#""state":"failed""#))).join("\n");
+    for id in &ids {
+        let failed = item(&ended, id).unwrap_or_else(|| panic!("{ended}"));
+        assert!(failed.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{failed}");
+    }
+    assert!(client.ends(), "the chat of a closed Terminal went on");
+    let again = pi_terminal(&ms, &["--session", "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6"]);
+    let (_, first) = Client::reach(&ms, &again);
+    let first = first.join("\n");
+    for (id, words) in ids.iter().zip(words) {
+        let shown = item(&first, id).unwrap_or_else(|| panic!("{first}"));
+        assert!(shown.contains(&format!(r#""text":"{words}""#)) && shown.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{shown}");
+    }
+    assert!(!std::fs::read_to_string(ms.dir.join("home/pi-ran")).unwrap_or_default().contains("three"));
+}

@@ -1495,6 +1495,44 @@ impl Talk {
         Ok(J::obj())
     }
 
+    /// What a chat that followed a Terminal ends with of the person's that
+    /// did not reach the agent, kept by `session` for the next chat of that
+    /// conversation on this computer: each message it took that failed, or
+    /// still waited, as not sent with its words. One on its way (`sending`)
+    /// the driver ends first; one that may have gone (`unsure`) is in the
+    /// agent's own record if it did.
+    pub fn keep_unsent(&self, session: &str) -> Result<(), String> {
+        let items: Vec<J> = self
+            .entries
+            .iter()
+            .filter(|e| e.kind == "user" && e.id.starts_with(&self.own))
+            .filter_map(|e| self.item(&e.id))
+            .filter_map(|item| {
+                let mut item = match item.str("state") {
+                    Some("failed") => item,
+                    Some("waiting") => item.with("state", "failed").with("why", super::unsent::NOT_TYPED),
+                    _ => return None,
+                };
+                item.remove("at");
+                item.remove("turn");
+                Some(item)
+            })
+            .collect();
+        super::unsent::keep(self.head.str("agent").unwrap_or_default(), session, items)
+    }
+
+    /// Takes in what a chat that followed this conversation in a Terminal
+    /// could not type there before it ended: shown after what is here, not
+    /// sent, with its words, and kept here from now on.
+    pub fn take_unsent(&mut self) {
+        let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
+        for item in super::unsent::take(&agent, &session) {
+            if item.str("id").is_some_and(|id| !self.ids.contains_key(id)) {
+                self.put(item);
+            }
+        }
+    }
+
     /// The program ends: files uploaded for a message that never went are
     /// let go.
     pub fn forget_unsent(&mut self) {

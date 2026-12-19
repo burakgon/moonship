@@ -287,6 +287,11 @@ impl Host {
     pub fn run(mut self) -> Result<(), String> {
         let mut events = [EMPTY; 64];
         self.settle();
+        // What a chat that followed this conversation in a Terminal could
+        // not type there, after what was said: one that gave way to this
+        // one has kept it by now.
+        self.talk.take_unsent();
+        self.settle();
         loop {
             self.watch_driver();
             // Nothing rests or renews while the agent's own program runs in
@@ -838,6 +843,18 @@ impl Drop for Host {
         self.come_back();
         self.awake(false);
         self.driver.end();
+        // Its journal goes with it: what it had not typed stays, for the
+        // next chat of the conversation, before its socket goes; what it
+        // ended of what was on its way first.
+        if self.driver.follows() {
+            for event in self.driver.events() {
+                self.talk.apply(event, self.driver.as_mut());
+            }
+            let session = self.driver.conversation().or_else(|| self.talk.head.str("session").map(str::to_owned)).unwrap_or_default();
+            if let Err(why) = self.talk.keep_unsent(&session) {
+                eprintln!("moonship: what was not sent could not be kept ({why})");
+            }
+        }
         self.talk.forget_unsent();
         self.let_go();
     }

@@ -733,12 +733,22 @@ pub fn said_with(ask: &J, words: &str, state: &str) -> J {
 }
 
 impl Driver for Follow {
+    /// The program ends, also to give way: what is on its way and not
+    /// typed is not, and says so; one typed may have gone.
+    fn end(&mut self) {
+        Follow::end(self, crate::chat::unsent::NOT_TYPED, Instant::now());
+    }
+
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("It goes on in its Terminal already.".into())
     }
 
     fn follows(&self) -> bool {
         true
+    }
+
+    fn conversation(&self) -> Option<String> {
+        Some(self.told.session.clone()).filter(|s| !s.is_empty())
     }
 
     /// Every session it went on in since it was first followed. One begun a
