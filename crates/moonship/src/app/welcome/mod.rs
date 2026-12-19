@@ -934,6 +934,32 @@ fn wrap(words: &str, style: Style, room: i32, scale: f64, most: usize) -> Vec<St
     lines
 }
 
+/// A line of code in lines of `room` pixels with every character in sight,
+/// as many as it takes: a word longer than a line, as an address, is broken
+/// where the line ends.
+fn wrap_code(code: &str, room: i32, scale: f64) -> Vec<String> {
+    let fits = |line: &str| (Style::Code.wide(line) * scale).ceil() as i32 <= room;
+    let mut lines: Vec<String> = Vec::new();
+    for word in code.split(' ') {
+        if let Some(line) = lines.last_mut().filter(|line| fits(&format!("{line} {word}"))) {
+            line.push(' ');
+            line.push_str(word);
+            continue;
+        }
+        let mut piece = String::new();
+        for c in word.chars() {
+            piece.push(c);
+            if !fits(&piece) && piece.chars().count() > 1 {
+                piece.pop();
+                lines.push(std::mem::take(&mut piece));
+                piece.push(c);
+            }
+        }
+        lines.push(piece);
+    }
+    lines
+}
+
 impl Welcome {
     /// Lays the page out for a window of `size` pixels; drawn too where
     /// `paint` is given.
@@ -1194,9 +1220,10 @@ impl Welcome {
         let next_to = wrap(line, Style::Code, beside - px(COPY), scale, 2);
         let (under, room, lines) = match whole(&next_to, beside - px(COPY)) {
             true => (false, beside - px(COPY), next_to),
+            // Under the title and the button, whole however long it is.
             false => {
                 let room = at.x + at.width - px(14. + COPY) - text_x;
-                (true, room, wrap(line, Style::Code, room, scale, 3))
+                (true, room, wrap_code(line, room, scale))
             }
         };
         let top = px(if under { 44. } else { 31. });
