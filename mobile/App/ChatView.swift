@@ -337,7 +337,29 @@ struct ChatBubble: View {
                 .accessibilityIdentifier("chat-edit-from-here")
             }
             switch item.state {
-            case "sending": Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
+            case "sending":
+                if let why = item["why"]?.string.map({ String($0.prefix(400)) }), !why.isEmpty {
+                    // It waits to be written (0.29): why, not a spinner for ever;
+                    // it goes by itself once its agent is in front again.
+                    VStack(alignment: .trailing, spacing: 4) {
+                        Label {
+                            Text(verbatim: ChatWords.local(why)).multilineTextAlignment(.trailing)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } icon: {
+                            Image(systemName: "pause.circle")
+                        }
+                        .foregroundStyle(Ink.waitingText)
+                        .accessibilityIdentifier("chat-message-waits")
+                        if feed.state?["follows"]?.bool == true {
+                            Button("Show Terminal") { feed.showTerminal() }.fontWeight(.semibold)
+                                .accessibilityIdentifier("chat-message-waits-terminal")
+                        }
+                    }
+                    .font(.caption)
+                    .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
+                } else {
+                    Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
+                }
             case _ where item.state == "unsure" || item.state == "failed" || item.state == "waiting" && feed.over:
                 // "It may have arrived." or "It was not sent.", and the message once more
                 // while the conversation goes on.
