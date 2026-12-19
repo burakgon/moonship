@@ -336,6 +336,13 @@ fn render_alone(item: &J) -> Option<String> {
             };
             let files: Vec<&str> = item.arr("files").iter().filter_map(|f| f.str("name")).collect();
             let files = if files.is_empty() { String::new() } else { format!("\n  {}", dim(&files.join(", "))) };
+            // One the person did not write is named by who sent it while it
+            // waits, as its row in the window's queue is; once it goes, the
+            // note over it says so.
+            let text = match super::talk::sender(item).filter(|_| item.str("state") == Some("waiting")) {
+                Some(who) => format!("{}: {text}", clean(&who)),
+                None => text,
+            };
             format!("\n\x1b[1m› {}\x1b[0m{}{files}", text.replace('\n', "\n  "), dim(&state))
         }
         "text" if !item.flag("open") => format!("\n{text}"),

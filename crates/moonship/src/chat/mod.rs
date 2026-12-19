@@ -30,6 +30,8 @@ mod copy;
 /// What a message, and a draft's words or quotes, may say (0.29: the
 /// window holds quotes to it).
 pub use talk::TEXT_MAX;
+/// Who sent a message the person did not write (0.29).
+pub use talk::sender;
 pub mod trust;
 
 use js::J;
