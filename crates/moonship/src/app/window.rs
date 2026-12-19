@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod voice;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -520,6 +521,7 @@ fn open(
         stopping: None,
         chats: Default::default(),
         talks: Default::default(),
+        voice: Default::default(),
         notebooks: Notebooks::default(),
         review_split: !control && native::remembered(REVIEW_SPLIT),
         pull_request: None,
@@ -1163,6 +1165,8 @@ struct Viewer {
     chats: super::chat::Chats,
     /// The chats of `moonship chat`, drawn in place of their Terminals.
     talks: super::talk::Talks,
+    /// Talking instead of typing (0.29).
+    voice: super::voice::Voice,
     notebooks: Notebooks,
     /// Diffs are read in two columns.
     review_split: bool,
@@ -1617,6 +1621,9 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        if self.voice_input(view, &event) {
+            return;
+        }
         // A field out of sight, as its tab can go behind the dots, would
         // still take the keys: what is written by now is the name.
         if matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Mouse(_)) && self.renaming.is_some() && self.name_field().is_none() {
@@ -1901,6 +1908,8 @@ impl Viewer {
                                 pane.page(view, pages);
                             }
                         }
+                        // Talking took it, where it can be.
+                        Command::Talk => {}
                         Command::Bigger => self.zoom(view, 1.0),
                         Command::Smaller => self.zoom(view, -1.0),
                         Command::ActualSize => self.zoom(view, 0.0),
@@ -3230,6 +3239,7 @@ impl Viewer {
             self.chats.describe(&self.connection, bar, self.glyphs.scale, &self.theme, &mut rows);
             self.talks.describe(&self.connection, bar, self.glyphs.scale, &mut rows);
         }
+        self.describe_voice(&mut rows);
         if let Some(key) = self.behind() {
             let name = self.editors.file(key).and_then(|f| f.path()).unwrap_or("Changes");
             rows.push_str(&format!("behind {name} {}\n", self.review_area()));
@@ -3372,6 +3382,7 @@ impl Viewer {
     }
 
     fn draw(&mut self, view: View) {
+        self.voice_frame();
         self.sync_explorer(view);
         self.follow_plus();
         // The window is called after the Terminal with keys, as Terminal.app's,
@@ -3498,6 +3509,7 @@ impl Viewer {
         if fading {
             view.request_frame();
         }
+        self.draw_voice(&mut over);
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()
             && let Some(caret) = bar.draw(says, (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)

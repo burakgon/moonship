@@ -201,6 +201,12 @@ impl Talks {
     }
 
     /// Whether the chat in front has the keys for its text.
+    /// The field of the chat of Terminal `terminal`, on a computer: talking
+    /// writes in it (voice, 0.29).
+    pub fn composer(&mut self, route: &Connection, terminal: u32) -> Option<&mut composer::Composer> {
+        self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)).map(|t| &mut t.composer)
+    }
+
     pub fn typing(&self, route: &Connection, bar: &Bar) -> bool {
         bar.selection().is_some_and(|id| self.shows(route, bar, id) == Some(true))
     }

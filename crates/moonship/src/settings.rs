@@ -15,7 +15,10 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
+pub const NAMES: [&str; 18] = [
+    "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates",
+    "voice", "voice-language", "voice-key", "voice-sends", "voice-silence", "voice-words",
+];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,6 +71,8 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// Talking instead of typing, on a Mac (0.29).
+    pub voice: crate::app::voice::Choices,
 }
 
 impl Default for Settings {
@@ -85,6 +90,7 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            voice: Default::default(),
         }
     }
 }
@@ -218,6 +224,7 @@ impl Settings {
                 }
                 self.folder = value.into();
             }
+            "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" => self.voice.set(name, value)?,
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -238,6 +245,7 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "voice" | "voice-language" | "voice-key" | "voice-sends" | "voice-silence" | "voice-words" => self.voice.keep(name, &now.voice),
             _ => {}
         }
     }
@@ -266,6 +274,10 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
+        // Talking is a Mac's alone: a Linux file does not offer it.
+        if cfg!(target_os = "macos") {
+            write!(f, "{}", self.voice)?;
+        }
         writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
     }
 }

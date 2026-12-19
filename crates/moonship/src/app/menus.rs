@@ -117,10 +117,13 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// Talk instead of typing into the field or Terminal in front, or
+    /// stop (voice, 0.29: 390 to 399).
+    Talk = 390,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 70] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +193,7 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::Talk,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -223,7 +227,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew => Reach::Window,
+            | CheckForUpdates | WhatsNew | Talk => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
@@ -298,6 +302,11 @@ const EDIT: Menu = Menu {
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
+        // Shown with its key; the view takes the key itself, held or not.
+        #[cfg(target_os = "macos")]
+        Separator,
+        #[cfg(target_os = "macos")]
+        Do("Start Talking", Command::Talk as isize, " ", COMMAND | SHIFT),
     ],
 };
 

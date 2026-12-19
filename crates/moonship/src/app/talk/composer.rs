@@ -406,7 +406,7 @@ impl Composer {
         let rows = self.field_rows(width, scale);
         let field = Rect { x: card.x + px(16.), y: inner_y, width: card.width - px(26.), height: px(rows * ROW) };
         let caret = self.editor.draw_focused(p, field, t, "", focused);
-        if self.text().is_empty() && self.editor.field.composing.is_empty() {
+        if self.text().is_empty() && self.editor.field.composing.is_empty() && self.editor.heard.is_none() {
             p.text(Rect { height: px(ROW), ..field }, shown.placeholder, Style::Body, Align::Start, c.tertiary);
         }
         hits.push((Press::Field, field));
@@ -434,7 +434,7 @@ impl Composer {
         // How full the conversation is, where the agent tells it and there
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
-        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. }) - x) / scale;
+        let room = f64::from(card.x + card.width - px(10. + 32. + 8. + if full.is_some() { 30. } else { 0. } + crate::app::voice::room()) - x) / scale;
         // What cannot be chosen here says what it is, with no arrow.
         let arrow = |o: &Option<J>| if o.as_ref().is_some_and(|o| o.flag("locked")) { 0. } else { 6. + 11. };
         let (model_arrow, mode_arrow) = (arrow(&model_o), arrow(&mode_o));
@@ -507,8 +507,15 @@ impl Composer {
             mode = r;
         }
         let send = Rect { x: card.x + card.width - px(10. + 32.), y: card.y + card.height - px(10. + 32.), width: px(32.), height: px(32.) };
-        if let Some((used, of)) = full {
-            let r = Rect { x: send.x - px(6. + 28.), y: send.y + px(2.), width: px(28.), height: px(28.) };
+        // The microphone, left of Send; while it listens here, its strip
+        // over the line of controls.
+        let here = self.editor.heard.is_some();
+        let right = crate::app::voice::dock(p, t, card, top, send, here, tint(super::view::composer_face(t), 0xff));
+        if crate::app::voice::covers(here) {
+            hits.retain(|(press, _)| !matches!(press, Press::Plus | Press::Model | Press::Mode));
+        }
+        if let Some((used, of)) = full.filter(|_| !crate::app::voice::covers(here)) {
+            let r = Rect { x: right - px(6. + 28.), y: send.y + px(2.), width: px(28.), height: px(28.) };
             let step = (used / of * f64::from(crate::app::icons::TURN)).round().clamp(1., f64::from(crate::app::icons::TURN)) as u8;
             let ink = if used >= of * 0.8 { c.status[2] } else if hover == Some(&Press::Room) { c.label } else { c.secondary };
             p.sized(r, Icon::Room(step), 16., ink);

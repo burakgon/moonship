@@ -79,6 +79,8 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// Talking instead of typing: a microphone on its stand.
+    Mic,
 }
 
 impl Icon {
@@ -415,6 +417,13 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Mic => vec![
+            // Its head, round at both ends, in the cup of its stand.
+            frame((5.9, 1.9), (4.2, 8.0), 2.1),
+            stroke(arc((8.0, 7.6), 4.3, 0.0, 0.5)),
+            line([(8.0, 11.9), (8.0, 14.0)]),
+            line([(5.7, 14.0), (10.3, 14.0)]),
+        ],
     }
 }
 
@@ -422,7 +431,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 50] = [
+    const ALL: [Icon; 51] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -473,6 +482,7 @@ mod tests {
         Icon::Chat,
         Icon::Cup,
         Icon::Eye,
+        Icon::Mic,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.
