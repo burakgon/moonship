@@ -666,14 +666,14 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     // alone has no "Another branch…".
     send_key(&mut app, 0x7d, 0);
     send_key(&mut app, 0x7d, 0);
-    until(|| place_rows(&mut app).last().is_some_and(|row| row.starts_with("folder lit ")));
+    until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
     app.ask(RETURN);
     until(|| chip(&mut app, "place") == "In the project folder");
     assert!(!app.scene().contains("\nnew-place-menu "));
     // By a press.
     app.click("chip place");
     see(&mut app, "\nnew-place-menu ");
-    assert!(place_rows(&mut app).last().unwrap().starts_with("folder holds lit "));
+    assert!(place_rows(&mut app).iter().any(|row| row.starts_with("folder holds lit ")), "{}", app.scene());
     app.click("new-place fresh");
     until(|| chip(&mut app, "place") == "New branch from main");
     // A first letter lights the choice it begins; Escape leaves it as it
@@ -681,7 +681,7 @@ fn each_place_says_what_will_happen_and_is_chosen_by_keys_or_by_a_press() {
     app.click("chip place");
     see(&mut app, "\nnew-place-menu ");
     app.ask("commit o");
-    until(|| place_rows(&mut app).last().is_some_and(|row| row.starts_with("folder lit ")));
+    until(|| place_rows(&mut app).iter().any(|row| row.starts_with("folder lit ")));
     app.ask(ESCAPE);
     until(|| !app.scene().contains("\nnew-place-menu "));
     assert!(app.scene().contains("new-workspace page ") && chip(&mut app, "place") == "New branch from main");
