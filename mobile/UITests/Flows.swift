@@ -6311,8 +6311,9 @@ final class Flows: XCTestCase {
     /// keeps the direction key in sight beside its keys, which scroll where
     /// they are more than the width holds.
     private func terminalPictures() {
-        // orbit's shell, a tab of its own: a plain Terminal. (A folder's
-        // row with no agent at work starts a workspace in 0.29's list.)
+        // orbit's shell, by its tab: a plain Terminal. (On the cover a tap
+        // on the projects' pop-over beside it, at its middle, had chosen
+        // notes in New Workspace and left the sheet over the list.)
         backToList()
         openPlayed("sh", chat: false)
         let keyboard = app.buttons["keyboard"].firstMatch
