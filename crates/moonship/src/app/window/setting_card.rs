@@ -100,7 +100,11 @@ impl Viewer {
                     Some(Command::SelectAll) => card.select_all(),
                     Some(Command::Find) => card.find(),
                     Some(Command::Settings | Command::CloseTerminal) => self.close_settings(view, false),
+                    // Its own sections, in place.
                     Some(Command::Shortcuts) => card.open_section(Section::Shortcuts),
+                    Some(Command::Agents) => card.open_section(Section::Profiles),
+                    Some(Command::Projects) => card.open_section(Section::Projects),
+                    Some(Command::Computers) => card.open_section(Section::Computers),
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
                     Some(Command::Bigger | Command::Smaller | Command::ActualSize) | None => return false,

@@ -1314,6 +1314,7 @@ fn aliases(command: Command) -> &'static str {
         Command::AgentTodos => "/todos chat tasks plan list yapılacaklar",
         Command::AgentReview => "/review codex chat diff branch commit inceleme",
         Command::Shortcuts => "keys keyboard keybindings keybind hotkeys bind remap ghostty kısayol tuş",
+        Command::Agents => "agents profiles accounts usage plans limits versions sign in login models",
         Command::FindInProject => "search text files grep ripgrep find in files code project ara dosyalarda bul",
         Command::Welcome => "welcome start set up onboarding first run install agent sign in getting started hoş geldin kurulum başlangıç",
         Command::BrowserProfiles => "browser chromium cookies sign in accounts separate profil çerez oturum",
@@ -1578,7 +1579,7 @@ mod tests {
         assert_eq!(settings("font")[..2], ["Font", "Text size"]);
         assert!(settings("agents open as").contains(&"Agents open as".to_owned()));
         // Its command has its keys: the setting is not shown twice.
-        assert!(settings("keyboard shortcuts").is_empty() && names(&finder("keyboard shortcuts")).contains(&"Keyboard Shortcuts".to_owned()));
+        assert!(!settings("keyboard shortcuts").contains(&"Keyboard shortcuts".to_owned()) && names(&finder("keyboard shortcuts")).contains(&"Keyboard Shortcuts".to_owned()));
     }
 
     #[test]
@@ -1627,7 +1628,7 @@ mod tests {
         let item = found.item(1, None);
         assert_eq!(item.name, "Split Down");
         assert_eq!(item.end, if cfg!(target_os = "linux") { "Ctrl+Alt+Shift+D" } else { "⇧⌘D" });
-        for (words, name) in [("rename tab", "Rename Tab"), ("skill", "Set Up Agents"), ("preferences", "Settings"), ("add project", "Open Folder")] {
+        for (words, name) in [("rename tab", "Rename Tab"), ("skill", "Install Moonship’s Skill and Hook"), ("accounts", "Agents"), ("preferences", "Settings"), ("add project", "Open Folder")] {
             assert!(names(&finder(words)).contains(&name.to_owned()), "{words}: {:?}", names(&finder(words)));
         }
         assert!(!names(&finder("quit")).iter().any(|name| name.starts_with("Quit")));

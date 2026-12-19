@@ -169,6 +169,9 @@ impl Viewer {
             Outcome::More(under) => {
                 let mut menu = Menu::new();
                 menu.add("Open Profiles File", Offer::AgentChange(card.tab, String::new(), Change::File));
+                // What the menu's Install Moonship's Skill and Hook… does:
+                // a part of setting up agents, so here too.
+                menu.add("Install Moonship’s Skill and Hook…", Offer::Command(Command::SetUpAgents));
                 self.offer_at(view, menu, Some(under));
             }
             Outcome::Models(under) | Outcome::Efforts(under) => {

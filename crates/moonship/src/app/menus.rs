@@ -234,10 +234,13 @@ pub enum Command {
     Projects = 341,
     /// The workspaces that can go, of every project.
     CleanUpWorkspaces = 342,
+    /// Settings at Agents: each computer's agents, accounts, versions and
+    /// what their plans have left (0.30).
+    Agents = 343,
 }
 
 impl Command {
-    const ALL: [Command; 136] = [
+    const ALL: [Command; 137] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -374,6 +377,7 @@ impl Command {
         Command::AddProject,
         Command::Projects,
         Command::CleanUpWorkspaces,
+        Command::Agents,
     ];
 
     /// Every command, in the order of their numbers.
@@ -431,7 +435,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests | Shortcuts | FindInProject | BrowserProfiles | ImportCookies
-            | AddProject | Projects | CleanUpWorkspaces => Reach::Front,
+            | AddProject | Projects | CleanUpWorkspaces | Agents => Reach::Front,
             // A run comes in front in its tab; an editor opens beside the
             // window, which keeps what it shows.
             RunAction | ActionsMenu | EditActions | StopAction | HandFailure | Action1 | Action2 | Action3 | Action4
@@ -472,7 +476,8 @@ const MOONSHIP: Menu = Menu {
         Separator,
         Do("Settings…", Command::Settings as isize, ",", COMMAND),
         Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION),
-        Do("Set Up Agents…", Command::SetUpAgents as isize, "", 0),
+        Do("Agents…", Command::Agents as isize, "a", COMMAND | OPTION),
+        Do("Install Moonship’s Skill and Hook…", Command::SetUpAgents as isize, "", 0),
         Separator,
         #[cfg(target_os = "macos")]
         Do("Secure Keyboard Entry", Command::SecureKeyboardEntry as isize, "", 0),

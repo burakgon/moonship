@@ -297,7 +297,7 @@ impl Section {
 
     fn icon(self) -> Icon {
         match self {
-            Section::General => Icon::Gear,
+            Section::General => Icon::Settings,
             Section::Appearance => Icon::Palette,
             Section::Terminal => Icon::Prompt,
             Section::Chat => Icon::Chat,
@@ -2695,7 +2695,9 @@ mod tests {
         assert_eq!(skill_says(Some(&state(&[Agent::Claude, Agent::Codex], &[Agent::Pi]))).0.unwrap().0, "Set up for Claude Code and Codex");
         // Read, it stands left of the button, which says what it does then.
         let settings = Settings::default();
+        // Agents is a page: the row is Search's.
         let mut card = on(Section::Profiles);
+        card.query = TextField::new("skill".to_owned(), false);
         let form = card.form(&now(&settings), (1280, 800), 1.);
         assert!(form.rows.iter().find(|laid| laid.row == Row::Skill).unwrap().state.is_none());
         card.skill = Some(state(&[Agent::Claude], &[]));

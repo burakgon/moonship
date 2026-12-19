@@ -161,7 +161,7 @@ fn settings(p: &mut Paint<'_, '_>, page: Rect, theme: &Theme) {
     let search = Rect { x: nav.x + px(12.), y: nav.y + px(12.), width: nav.width - px(24.), height: px(30.) };
     look::search(p, search, "Search settings", false, "/", State::REST, theme);
     let sections: [Captioned<'_, (Icon, &str)>; 4] = [
-        (None, &[(Icon::Gear, "General"), (Icon::Palette, "Appearance"), (Icon::Prompt, "Terminal"), (Icon::Chat, "Chat")]),
+        (None, &[(Icon::Settings, "General"), (Icon::Palette, "Appearance"), (Icon::Prompt, "Terminal"), (Icon::Chat, "Chat")]),
         (Some("Agents"), &[(Icon::User, "Profiles"), (Icon::Keyboard, "Shortcuts"), (Icon::Bell, "Notifications"), (Icon::Mic, "Voice")]),
         (Some("Code"), &[(Icon::Folder, "Projects"), (Icon::Branch, "Git and Pull Requests"), (Icon::Browser, "Browser"), (Icon::Clock, "Scheduled Tasks")]),
         (Some("Devices"), &[(Icon::Computers, "Computers and Phones"), (Icon::Info, "About")]),

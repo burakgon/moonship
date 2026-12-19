@@ -6640,8 +6640,8 @@ fn secure_keyboard_entry_holds_the_keys_only_while_the_window_has_them() {
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     let at = app_menu.iter().position(|line| line.starts_with("item Secure Keyboard Entry\tcommand:\t\t0\t")).expect("Secure Keyboard Entry");
     assert_eq!(app_menu[at - 1], "separator", "{app_menu:#?}");
-    assert!(app_menu[at - 2].starts_with("item Set Up Agents…\t"), "{app_menu:#?}");
-    assert!(app_menu[at - 3].starts_with("item Settings…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 2].starts_with("item Install Moonship’s Skill and Hook…\t"), "{app_menu:#?}");
+    assert!(app_menu[at - 3].starts_with("item Agents…\t"), "{app_menu:#?}");
     let tag = app_menu[at].split('\t').nth(4).unwrap().to_owned();
     assert_eq!(app.ask("menu-checked secure-keyboard-entry"), "ok false");
     assert_eq!(app.ask("secure-keyboard"), "ok asked false held false");
@@ -11946,15 +11946,16 @@ fn agents_card(app: &mut AppWindow) -> Vec<String> {
     said
 }
 
-/// The number of the App's Set Up Agents… command, as its menu gives it.
+/// The number of the App's Install Moonship's Skill and Hook… command, as
+/// its menu gives it.
 fn set_up_agents(app: &mut AppWindow) -> String {
     let menus = app.ask("menus");
     let menus = menus.strip_prefix("ok ").unwrap().replace("\\n", "\n");
     let app_menu: Vec<&str> = menus.lines().skip_while(|line| *line != "menu Moonship").skip(1).take_while(|line| !line.starts_with("menu ")).collect();
     // Under Settings, with it: what the App itself is set up by, its
     // keys, and what it sets up.
-    let at = app_menu.iter().position(|line| line.starts_with("item Set Up Agents…\tcommand:\t\t0\t")).expect("Set Up Agents…");
-    assert!(app_menu[at - 2].starts_with("item Settings…\t") && app_menu[at - 1].starts_with("item Keyboard Shortcuts…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
+    let at = app_menu.iter().position(|line| line.starts_with("item Install Moonship’s Skill and Hook…\tcommand:\t\t0\t")).expect("Install Moonship’s Skill and Hook…");
+    assert!(app_menu[at - 3].starts_with("item Settings…\t") && app_menu[at - 2].starts_with("item Keyboard Shortcuts…\t") && app_menu[at - 1].starts_with("item Agents…\t") && app_menu[at + 1] == "separator", "{app_menu:#?}");
     format!("command {}", app_menu[at].split('\t').nth(4).unwrap())
 }
 

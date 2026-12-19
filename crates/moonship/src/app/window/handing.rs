@@ -89,7 +89,7 @@ impl Viewer {
                 let mut agents: Vec<u32> = agents.iter().map(|&(id, _)| id).collect();
                 agents.extend(self.agents_sharing(id));
                 if !self.offer_agents(view, &agents, &words) {
-                    self.opening_failed(view, "No coding agent on this computer. Help → Set Up Agents… says how to add one.");
+                    self.opening_failed(view, "No coding agent on this computer. Settings › Agents says how to add one.");
                 }
             }
         }
