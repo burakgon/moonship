@@ -50,9 +50,9 @@ struct ChatView: View {
                     }
                 }
             VStack(spacing: 0) {
-                ChatQueue(feed: feed)
-                if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: measure) }
-                ChatBlocked(feed: feed).frame(maxWidth: measure)
+                ChatQueue(feed: feed, host: host, terminal: terminal, typing: composing)
+                ChatWorkStrip(feed: feed).frame(maxWidth: measure)
+                ChatBlocked(host: host, terminal: terminal, feed: feed).frame(maxWidth: measure)
             }
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -85,6 +85,8 @@ struct ChatView: View {
         }
         .background(Color(rgb: theme.background))
         .modifier(ChatLinks(host: host, terminal: terminal, feed: feed))
+        .modifier(ChatSheets(host: host, terminal: terminal, feed: feed))
+        .modifier(ChatRewindQuestion(feed: feed, host: host))
         .fullScreenCover(item: Binding(get: { feed.looking }, set: { feed.looking = $0 })) {
             ChatLook(feed: feed, picture: $0)
         }
@@ -138,14 +140,14 @@ struct ChatRowView: View {
         switch row {
         case .user(let item):
             ChatBubble(item: item, terminal: terminal, feed: feed)
-        case .turn(let item, let open, let pictures):
+        case .turn(let item, let open, let pictures, let steps):
             if let ms = item["ms"]?.int, item["end"] != nil {
                 VStack(alignment: .leading, spacing: 4) {
                     Button {
                         toggle(item.id)
                     } label: {
                         HStack(spacing: 4) {
-                            Text(ChatTime.worked(ms, end: item["end"]?.string))
+                            Text(ChatTime.worked(ms, end: item["end"]?.string, steps: steps))
                             Image(systemName: "chevron.forward").chatFont(size: 11, weight: .semibold)
                                 .rotationEffect(.degrees(open ? 90 : 0))
                         }
@@ -200,6 +202,15 @@ struct ChatRowView: View {
                 item: item, said: feed.said[item.id], me: feed.session.by, host: host, terminal: terminal,
                 whole: feed.opened.contains("whole-" + item.id)
             ) { toggle("whole-" + item.id) }
+        case .compacted(let item):
+            ChatCompacted(item: item)
+        case .compacting:
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text("Compacting the conversation").chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+            }
+            .frame(minHeight: 34)
+            .accessibilityElement(children: .combine)
         case .foot(let turn, let words):
             HStack(spacing: 0) {
                 let files = turn["files"]?.int ?? 0
@@ -208,6 +219,20 @@ struct ChatRowView: View {
                     // As far in as the words it copies.
                     ChatCopyButton(words: words.copied).padding(.leading, -15).padding(.vertical, files > 0 ? -4 : -10)
                         .accessibilityIdentifier("chat-copy")
+                    if feed.forkable(words),
+                        let fork = feed.goOnWords(host: host, terminal: terminal, at: words.id, way: nil)
+                    {
+                        Button {
+                            host.openAgent(words: fork)
+                        } label: {
+                            Image(systemName: "arrow.triangle.branch").chatFont(size: 13.5, weight: .medium)
+                                .foregroundStyle(Ink.secondary).frame(width: 44, height: 44).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, files > 0 ? -4 : -10)
+                        .accessibilityLabel("Fork from Here")
+                        .accessibilityIdentifier("chat-fork-here")
+                    }
                 }
             }
         }
@@ -274,12 +299,34 @@ struct ChatBubble: View {
             }
             if !item.text.isEmpty {
                 Text(verbatim: item.text).chatFont(size: ChatType.text).lineSpacing(ChatType.leading - 2)
-                    .textSelection(.enabled)
                     .accessibilityLabel(Text("You said, \(item.text)"))
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(Color(rgb: theme.foreground).opacity(0.08), in: .rect(cornerRadius: 20))
+                    .contentShape(.contextMenuPreview, .rect(cornerRadius: 20))
+                    .contextMenu {
+                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+                        if feed.editable(item) {
+                            Button("Edit from Here", systemImage: "pencil") { feed.rewinding = item }
+                        }
+                    }
                     // At most 84 % of the feed's width.
                     .frame(maxWidth: width > 0 ? width * 0.84 : nil, alignment: .trailing)
+                    .accessibilityAction(named: Text("Edit from Here")) {
+                        if feed.editable(item) { feed.rewinding = item }
+                    }
+            }
+            // The last message that can be gone back to says so in sight.
+            if feed.editable(item), feed.lastEditable == item.id {
+                Button {
+                    feed.rewinding = item
+                } label: {
+                    Label("Edit from Here", systemImage: "pencil").labelStyle(.iconOnly)
+                        .chatFont(size: 13.5, weight: .medium).foregroundStyle(Ink.secondary)
+                        .frame(width: 44, height: 32).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -4)
+                .accessibilityIdentifier("chat-edit-from-here")
             }
             switch item.state {
             case "sending": Text("Sending…").font(.caption).foregroundStyle(Ink.secondary)
@@ -318,6 +365,13 @@ enum ChatTime {
         let minutes = seconds / 60
         if minutes < 60 { return seconds % 60 == 0 ? "\(minutes) m" : "\(minutes) m \(seconds % 60) s" }
         return "\(minutes / 60) h \(minutes % 60) m"
+    }
+
+    /// "Worked for 1 m 12 s · 5 steps".
+    static func worked(_ ms: Int, end: String?, steps: Int) -> String {
+        let head = worked(ms, end: end)
+        guard steps > 0 else { return head }
+        return head + " · " + (steps == 1 ? String(localized: "1 step") : String(localized: "\(steps) steps"))
     }
 
     static func worked(_ ms: Int, end: String?) -> String {
@@ -391,6 +445,7 @@ struct ChatStep: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
             Button(action: toggle) {
                 HStack(spacing: 10) {
                     Group {
@@ -428,6 +483,15 @@ struct ChatStep: View {
             .buttonStyle(.plain)
             .accessibilityElement(children: .combine)
             .accessibilityValue(running ? Text("Working") : item.state == "failed" ? Text("Failed") : Text(""))
+            // A step that stops alone, the conversation going on.
+            if running, item["stop"]?.bool == true { ChatStopStep(item: item, feed: feed) }
+            }
+            // A command that runs: its last lines as they come.
+            if running, !open, item["verb"]?.string == "run", let out = item["out"]?.string,
+                !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+                ChatLiveTail(out: out, since: item["began"]?.number).padding(.leading, mark + 10)
+            }
             // What it looked at, or was given: seen without opening it.
             let pictures = ChatPicture.of(item)
             if !pictures.isEmpty {
@@ -529,70 +593,6 @@ struct ChatThought: View {
                     .textSelection(.enabled).padding(.leading, 28)
             }
         }
-    }
-}
-
-/// The plan of the running turn: one line over the composer, "Write the
-/// bench · 2 of 4 ›", that opens upward on a press.
-struct ChatPlanBar: View {
-    let item: ChatItem
-    @Environment(\.theme) private var theme
-    @State private var open = false
-
-    private var steps: [ChatValue] { item["steps"]?.array ?? [] }
-
-    private func mark(_ state: String?) -> some View {
-        Group {
-            switch state {
-            case "done": Image(systemName: "checkmark.circle")
-            case "doing": ProgressView().controlSize(.mini)
-            default: Image(systemName: "circle")
-            }
-        }
-        .chatFont(size: 13).foregroundStyle(Ink.secondary).frame(width: 18)
-    }
-
-    var body: some View {
-        let current =
-            steps.firstIndex { $0["state"]?.string == "doing" }
-            ?? steps.firstIndex { $0["state"]?.string != "done" } ?? max(0, steps.count - 1)
-        VStack(alignment: .leading, spacing: 0) {
-            if open {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        HStack(spacing: 10) {
-                            mark(step["state"]?.string)
-                            Text(verbatim: step["text"]?.string ?? "").chatFont(size: 14.5)
-                                .foregroundStyle(step["state"]?.string == "done" ? Ink.secondary : .primary)
-                        }
-                        .frame(minHeight: 32)
-                    }
-                }
-                .padding(.horizontal, 14).padding(.vertical, 6)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            Button {
-                withAnimation(.snappy) { open.toggle() }
-            } label: {
-                HStack(spacing: 10) {
-                    if steps.indices.contains(current) {
-                        mark(steps[current]["state"]?.string)
-                        Text(verbatim: steps[current]["text"]?.string ?? "").chatFont(size: 14.5).lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    Text("\(current + 1) of \(steps.count)").chatFont(size: 13.5, digits: true)
-                        .foregroundStyle(Ink.secondary)
-                    Image(systemName: "chevron.up").chatFont(size: 11, weight: .semibold)
-                        .foregroundStyle(Ink.secondary).rotationEffect(.degrees(open ? 180 : 0))
-                }
-                .padding(.horizontal, 14).frame(minHeight: 40).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text("Plan, step \(current + 1) of \(steps.count)"))
-            .accessibilityValue(open ? Text("Open") : Text("Closed"))
-        }
-        .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
-        .padding(.horizontal, 12).padding(.bottom, 6)
     }
 }
 
@@ -715,29 +715,6 @@ struct ChatAskLine: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("ask-line-" + item.id)
-    }
-}
-
-/// Messages waiting in the queue, above the composer.
-struct ChatQueue: View {
-    let feed: ChatFeed
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        ForEach(feed.queued) { item in
-            HStack(spacing: 8) {
-                Text(verbatim: item.text).chatFont(size: 14.5).lineLimit(2)
-                Spacer(minLength: 6)
-                Text("Waits").chatFont(size: 13).foregroundStyle(Ink.secondary)
-                Button("Drop", systemImage: "xmark") {
-                    Task { try? await feed.session.request(["do": "drop", "id": item.id]) }
-                }
-                .labelStyle(.iconOnly).chatFont(size: 13).foregroundStyle(Ink.secondary)
-            }
-            .padding(.horizontal, 14).frame(minHeight: 40)
-            .background(Color(rgb: theme.foreground).opacity(0.06), in: .rect(cornerRadius: 12))
-            .padding(.horizontal, 12).padding(.bottom, 6)
-        }
     }
 }
 

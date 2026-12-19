@@ -1,0 +1,367 @@
+import MoonshipBridge
+import SwiftUI
+
+/// What a person can take back in a chat (0.29), as the window offers it:
+/// Edit from Here on a message, Undo after it, Fork from Here on an answer,
+/// Continue with Another Agent.
+extension ChatFeed {
+    /// It began as a copy of another chat; what came with it from there.
+    private func copied(_ item: ChatItem) -> Bool {
+        guard let from = hello?.from, ["side", "continue"].contains(from.way) else { return false }
+        return items.contains { $0.kind == "note" && $0.id.hasPrefix("from-") && $0.at > item.at }
+    }
+
+    /// A side question of another chat.
+    var isSide: Bool { hello?.from?.way == "side" }
+
+    /// A message the conversation can go back to: it began a turn, nothing
+    /// runs, nothing is asked.
+    func editable(_ item: ChatItem) -> Bool {
+        item.kind == "user" && item.turn == nil && ["sent", "unsure"].contains(item.state ?? "")
+            && state?.can.contains("rewind") == true && !busy && (state?.asks ?? []).isEmpty && !copied(item)
+    }
+
+    /// The last message that can be gone back to, whose button stands in sight.
+    var lastEditable: String? { items.last { $0.kind == "user" }.flatMap { editable($0) ? $0.id : nil } }
+
+    /// The turn a message began.
+    func turn(after item: ChatItem) -> ChatItem? {
+        items.first { $0.kind == "turn" && $0.at > item.at }
+    }
+
+    /// An answer a fork can go on from: its turn ended.
+    func forkable(_ item: ChatItem) -> Bool {
+        guard item.kind == "text", let turn = item.turn, state?.can.contains("fork") == true, !isSide, !copied(item)
+        else { return false }
+        return items.contains { $0.id == turn && $0["end"] != nil }
+    }
+
+    /// The last whole turn, which a fork or a continuation goes on from.
+    var lastWholeTurn: String? { items.last { $0.kind == "turn" && $0["end"] != nil }?.id }
+
+    /// Why the files cannot be taken back with the message, or nil where they can.
+    func filesStay(_ item: ChatItem, others: [ChatFeed]) -> String? {
+        let folder = (hello?.folder ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let busyHere = others.contains { other in
+            other !== self && other.busy && !folder.isEmpty
+                && {
+                    let there = (other.hello?.folder ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    return there == folder || there.hasPrefix(folder + "/") || folder.hasPrefix(there + "/")
+                }()
+        }
+        if busyHere {
+            return String(localized: "Another chat works in this folder now: the files can be taken back once it stops.")
+        }
+        guard turn(after: item)?["checkpoint"]?["before"]?.string != nil else {
+            return String(
+                localized:
+                    "The files cannot be taken back: no checkpoint of them was kept when it was sent. A checkpoint needs the folder to be in a Git repository."
+            )
+        }
+        return nil
+    }
+
+    /// Back to before `item`: its words return to the field, what stood
+    /// there kept after them.
+    func rewind(_ item: ChatItem, files: Bool) {
+        var line: [String: Any] = ["do": "rewind", "id": item.id]
+        if files { line["files"] = true }
+        Task {
+            do {
+                let answer = try await session.request(line)
+                let text = answer["text"]?.string ?? item.text
+                let before = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                draft = before.isEmpty || before == text ? text : text + "\n\n" + draft
+                rewound = text
+                extras.files = answer["files"]?.array ?? []
+                typed()
+            } catch ChatFailure.refused(let why) {
+                problemWithSend = why
+            } catch {}
+        }
+    }
+
+    /// The last going back undone: the message is back where it was, and
+    /// its words leave the field where they still stand as they were put.
+    func undoRewind(note: String? = nil) {
+        Task {
+            do {
+                if let note {
+                    try await session.request(["do": "act", "id": note, "action": "undo"])
+                } else {
+                    try await session.request(["do": "undo"])
+                }
+                if let words = rewound,
+                    draft.trimmingCharacters(in: .whitespacesAndNewlines) == words.trimmingCharacters(in: .whitespacesAndNewlines)
+                {
+                    draft = ""
+                    extras = ChatDraftExtras()
+                    typed()
+                }
+                rewound = nil
+            } catch ChatFailure.refused(let why) {
+                problemWithSend = why
+            } catch {}
+        }
+    }
+
+    /// The last going back, while no message was sent after it.
+    var undoable: ChatItem? {
+        guard let back = items.last(where: { $0.kind == "note" && $0.id.hasPrefix("back-") }) else { return nil }
+        let later = items.contains { $0.kind == "user" && $0.at > back.at }
+        return later || !ChatNote.actions(back).contains(where: { $0.id == "undo" }) ? nil : back
+    }
+
+    /// The words that start a chat going on from this one at `at`: the same
+    /// profile where it is this agent's, else the agent's plain chat.
+    func goOnWords(host: Computer, terminal: Terminal, at: String, way: String?, profile: AgentProfile? = nil)
+        -> [String]?
+    {
+        guard let chat = hello?.chat, !chat.isEmpty else { return nil }
+        let agent = hello?.agent ?? ""
+        var words: [String]
+        if let profile {
+            words = [AgentStarts.program(profile, chat: true)]
+        } else if let id = host.layout.profiles[terminal.id],
+            let own = host.agentProfiles?.first(where: { $0.id == id }), AgentName.chatName(own.agent) == agent
+        {
+            words = [AgentStarts.program(own, chat: true)]
+        } else {
+            words = ["chat:" + agent]
+        }
+        words += ["--from", chat, "--at", at]
+        if let way { words += ["--as", way] }
+        return words
+    }
+}
+
+/// The question before going back: what it changes, with the files or not.
+struct ChatRewindQuestion: ViewModifier {
+    let feed: ChatFeed
+    let host: Computer
+    private var asking: ChatItem? { feed.rewinding }
+
+    func body(content: Content) -> some View {
+        content.alert(
+            Text("Edit from Here?"),
+            isPresented: Binding(get: { feed.rewinding != nil }, set: { if !$0 { feed.rewinding = nil } }),
+            presenting: asking
+        ) { item in
+            Button("Keep the Files") { feed.rewind(item, files: false) }
+            if feed.filesStay(item, others: host.openFeeds) == nil {
+                Button("Take the Files Back Too", role: .destructive) { feed.rewind(item, files: true) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            let words = item.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let message =
+                words.isEmpty
+                ? String(localized: "The message")
+                : "“" + (words.count > 60 ? String(words.prefix(60)).trimmingCharacters(in: .whitespaces) + "…" : words)
+                    + "”"
+            let files =
+                feed.filesStay(item, others: host.openFeeds)
+                ?? String(
+                    localized:
+                        "Take the Files Back Too also undoes what changed in the files since then, yours included. Files Git ignores stay as they are."
+                )
+            Text(
+                verbatim: String(
+                    localized:
+                        "\(message) returns to the field to be changed and sent again, and the conversation goes back to before it. Undo brings it all back."
+                ) + "\n\n" + files)
+        }
+    }
+}
+
+extension Computer {
+    /// The chats of this computer the phone has open.
+    var openFeeds: [ChatFeed] { terminals.values.compactMap(\.openChat) }
+}
+
+/// Another agent to go on with the conversation: the phone's own picker of
+/// profiles, those with a chat on the computer.
+struct ChatContinueSheet: View {
+    let host: Computer
+    let terminal: Terminal
+    let feed: ChatFeed
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.theme) private var theme
+
+    private var profiles: [AgentProfile] {
+        (host.agentProfiles ?? []).filter { !$0.hidden && host.canChat($0.agent) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(profiles) { profile in
+                        Button {
+                            start(profile)
+                        } label: {
+                            ProfileRow(host: host, profile: profile)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("continue-" + profile.id)
+                    }
+                    if profiles.isEmpty {
+                        Text("No other agent here has a chat yet.").foregroundStyle(Ink.secondary)
+                    }
+                } footer: {
+                    Text("A new chat begins with this conversation so far; this one stays as it is.")
+                }
+            }
+            .sheetTitle("Continue with Another Agent")
+        }
+        .fittedSheet()
+        .sheetGround(theme.raisedSheet)
+    }
+
+    private func start(_ profile: AgentProfile) {
+        guard let at = feed.lastWholeTurn else {
+            feed.problemWithSend = String(localized: "Available after the first answer.")
+            dismiss()
+            return
+        }
+        guard let words = feed.goOnWords(host: host, terminal: terminal, at: at, way: "continue", profile: profile)
+        else {
+            feed.problemWithSend = String(localized: "This chat's computer runs an older Moonship: update it first.")
+            dismiss()
+            return
+        }
+        host.openAgent(words: words)
+        dismiss()
+    }
+}
+
+/// A profile as the pickers show it: its colour, the agent's mark and name,
+/// and where its plan is used up, until when and what starts instead.
+struct ProfileRow: View {
+    let host: Computer
+    let profile: AgentProfile
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ProfileTile(profile: profile, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: profile.title).font(.body.weight(.medium))
+                if let out = ProfileWords.usedUp(host, profile) {
+                    Text(verbatim: out).font(.footnote).foregroundStyle(Ink.waitingText)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(minHeight: 44).contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The eight colours a profile may have, as the window draws them.
+enum ProfileInk {
+    static func of(_ name: String) -> Color {
+        switch name {
+        case "blue": Color(red: 0.31, green: 0.49, blue: 1)
+        case "orange": .orange
+        case "purple": .purple
+        case "teal": .teal
+        case "red": .red
+        case "green": .green
+        case "pink": .pink
+        case "yellow": .yellow
+        default: .secondary
+        }
+    }
+}
+
+@MainActor enum ProfileWords {
+    /// "Used up until 14:30 → Personal", where its plan is used up now: as
+    /// the window's picker says it.
+    static func usedUp(_ host: Computer, _ profile: AgentProfile) -> String? {
+        let now = host.clockNow
+        guard let until = host.plans[profile.id]?.usedUp(now: now) else { return nil }
+        var words =
+            until.map { String(localized: "until \(when($0, now: now))") } ?? String(localized: "Used up")
+        if let to = host.fallback(for: profile.id), let other = host.agentProfiles?.first(where: { $0.id == to }) {
+            words += " → " + (other.agent == profile.agent ? other.name.nilIfEmpty ?? other.title : other.title)
+        }
+        return words
+    }
+
+    /// A time by the computer's clock in this phone's: 14:30 today, else
+    /// with its day.
+    nonisolated static func when(_ at: UInt64, now: UInt64) -> String {
+        let date = Date(timeIntervalSince1970: TimeInterval(at))
+        let today = Date(timeIntervalSince1970: TimeInterval(now))
+        return Calendar.current.isDate(date, inSameDayAs: today)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
+    }
+}
+
+extension PlanReading {
+    /// Used up now: until when, where a window that counts tells it
+    /// (`new_tab::used_up`); nil where it is not.
+    func usedUp(now: UInt64) -> UInt64?? {
+        guard problem == nil else { return nil }
+        var until: UInt64?? = nil
+        for (at, window) in windows.enumerated() {
+            let counts = window.scope.isEmpty || at == show
+            if !counts || window.used < 100 || window.resets.map({ $0 <= now }) == true { continue }
+            switch (until ?? nil, window.resets) {
+            case (let a?, let b?): until = .some(max(a, b))
+            case (let a, let b): until = .some(a ?? b)
+            }
+        }
+        return until
+    }
+}
+
+extension Computer {
+    /// The profile that goes on in the place of `id` while its plan is used
+    /// up: its fallback, or that one's own, a few steps at most and never
+    /// back; never one signed out or used up itself.
+    func fallback(for id: String) -> String? {
+        let all = agentProfiles ?? []
+        let now = clockNow
+        var seen = [id]
+        guard var at = all.first(where: { $0.id == id }) else { return nil }
+        for _ in 0..<4 {
+            guard let next = all.first(where: { $0.id == at.fallback && !seen.contains($0.id) }) else { return nil }
+            let reading = plans[next.id]
+            if reading?.usedUp(now: now) == nil && reading?.problem != .signedOut { return next.id }
+            seen.append(next.id)
+            at = next
+        }
+        return nil
+    }
+}
+
+/// An agent's tile with its profile's colour at its corner.
+struct ProfileTile: View {
+    let profile: AgentProfile
+    var size: CGFloat = 26
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        AgentTile(agent: profile.agent, size: size)
+            .overlay(alignment: .bottomTrailing) {
+                if !profile.colour.isEmpty {
+                    Circle().fill(ProfileInk.of(profile.colour)).frame(width: size * 0.36, height: size * 0.36)
+                        .overlay { Circle().stroke(Color(rgb: theme.background), lineWidth: 1.5) }
+                        .offset(x: size * 0.1, y: size * 0.1)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+extension AgentProfile {
+    /// The agent's name as the computer titles it: "Claude Code", or
+    /// "Gemini CLI" for an agent the app has no name of.
+    var agentTitle: String {
+        let known = AgentName.title(agent)
+        guard known == agent else { return known }
+        return title.components(separatedBy: " · ").first.flatMap { $0.isEmpty ? nil : $0 } ?? agent
+    }
+}
