@@ -99,6 +99,11 @@ internal class Fleet(application: Application) : AndroidViewModel(application) {
     val startWords = androidx.compose.foundation.text.input.TextFieldState()
     /** A new scheduled task left with words in it, by its computer's id: New Task brings it back (0.30). */
     var taskDraft: Pair<String, TaskFields>? = null
+    /** The tab under the list (0.31), and the page of Tasks or Issues it shows. */
+    var tab by mutableStateOf(HomeTab.Agents)
+    var tabPage by mutableStateOf<Panel?>(null)
+    /** The computer the list shows alone, by its id; all of them where none. */
+    var listOnly by mutableStateOf<String?>(null)
     /** Workspaces on their way, shown in the list from the first moment. */
     val starts = mutableStateListOf<Starting>()
     /** Counts what the user did, so a start only takes them along if nothing else happened. */

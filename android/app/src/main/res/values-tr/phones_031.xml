@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 0.31: the five tabs, the list's head and More (road-0310, drawing 10f-phones). -->
+    <string name="tab_agents">Ajanlar</string>
+    <string name="tab_inbox">Gelen</string>
+    <string name="tab_tasks">Görevler</string>
+    <string name="tab_issues">Issue’lar</string>
+    <string name="tab_more">Daha Fazla</string>
+    <string name="list_all_computers">Tüm Bilgisayarlar</string>
+    <string name="add_computer_menu">Bilgisayar Ekle…</string>
+    <string name="list_new">Yeni</string>
+    <string name="inbox_older">Bildirimler Moonship 0.29 ya da sonrası olan bir bilgisayardan gelir. Burada görmek için oradaki Moonship’i güncelleyin.</string>
+    <string name="more_places">Yerler</string>
+    <string name="more_pulls">Çekme istekleri</string>
+    <string name="more_needs_you">%1$d sizi bekliyor</string>
+    <string name="more_projects">Projeler</string>
+    <string name="more_rename">Yeniden Adlandır…</string>
+    <string name="more_address">Adres…</string>
+    <string name="more_remove">Kaldır…</string>
+    <string name="more_resets">%1$s yenilenir</string>
+    <string name="pulls_older">Çekme istekleri Moonship 0.29 ya da sonrası olan bir bilgisayardan gelir. Burada görmek için oradaki Moonship’i güncelleyin.</string>
+    <string name="pulls_none">Henüz hiçbir çalışma alanının çekme isteği yok. Dalı gönderilince çalışma alanının Changes’ı bir tane açar.</string>
+    <string name="pulls_changes_asked">Değişiklik istendi</string>
+    <string name="pulls_open">Açık</string>
+    <string name="projects_none">Bağlı bilgisayar yok. Projelerini görmek için birini bağlayın.</string>
+    <string name="projects_new">Yeni Çalışma Alanı</string>
+    <plurals name="projects_workspaces">
+        <item quantity="one">1 çalışma alanı</item>
+        <item quantity="other">%d çalışma alanı</item>
+    </plurals>
+</resources>

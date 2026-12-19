@@ -109,7 +109,7 @@ internal fun TasksScreen(fleet: Fleet, page: TasksPage) {
     Column(Modifier.fillMaxSize().testTag("tasks-page")) {
         // A new task goes to the computer in front, else the first; its form can choose another.
         val first = hosts.firstOrNull { it === fleet.selected } ?: hosts.firstOrNull()
-        Top(t(R.string.tasks_title), null, { Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } }) {
+        Top(t(R.string.tasks_title), null, if (LocalAsTab.current) null else ({ Tool(G.ArrowLeft, t(R.string.back)) { fleet.back() } })) {
             Tool(G.RefreshCw, t(R.string.tasks_refresh), Modifier.testTag("tasks-refresh")) { for (host in hosts) host.schedule.read() }
             if (first != null) Tool(G.Plus, t(R.string.task_new), Modifier.testTag("tasks-new")) { fleet.newTask(first) }
         }

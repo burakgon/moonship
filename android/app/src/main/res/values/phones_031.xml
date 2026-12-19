@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 0.31: the five tabs, the list's head and More (road-0310, drawing 10f-phones). -->
+    <string name="tab_agents">Agents</string>
+    <string name="tab_inbox">Inbox</string>
+    <string name="tab_tasks">Tasks</string>
+    <string name="tab_issues">Issues</string>
+    <string name="tab_more">More</string>
+    <string name="list_all_computers">All Computers</string>
+    <string name="add_computer_menu">Add a Computer…</string>
+    <string name="list_new">New</string>
+    <string name="inbox_older">Notifications come from a computer with Moonship 0.29 or later. Update Moonship there to see them here.</string>
+    <string name="more_places">Places</string>
+    <string name="more_pulls">Pull requests</string>
+    <string name="more_needs_you">%1$d needs you</string>
+    <string name="more_projects">Projects</string>
+    <string name="more_rename">Rename…</string>
+    <string name="more_address">Address…</string>
+    <string name="more_remove">Remove…</string>
+    <string name="more_resets">resets %1$s</string>
+    <string name="pulls_older">Pull requests come from a computer with Moonship 0.29 or later. Update Moonship there to see them here.</string>
+    <string name="pulls_none">No workspace has a pull request yet. A workspace\'s Changes opens one when its branch is pushed.</string>
+    <string name="pulls_changes_asked">Changes asked for</string>
+    <string name="pulls_open">Open</string>
+    <string name="projects_none">No computer is connected. Connect one to see its projects.</string>
+    <string name="projects_new">New Workspace</string>
+    <plurals name="projects_workspaces">
+        <item quantity="one">1 workspace</item>
+        <item quantity="other">%d workspaces</item>
+    </plurals>
+</resources>

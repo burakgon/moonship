@@ -220,58 +220,41 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
         return
     }
     val size = if (compact) columnList else phoneList
+    // 0.31: the list's head is the computer's name and Filter alone; under the list Search and New; under them the five
+    // tabs in words, on every size, a wide screen's list column too.
     Column(Modifier.fillMaxSize().testTag("home")) {
-        if (!compact) {
-            // No large title: the rows have the height. The page's name and its buttons share one line.
-            // Issues and Scheduled Tasks beside Computers and Settings, in the window's order, where a computer of 0.29 is
-            // connected; where the line is narrow then, the page's name gives way to them and stays its heading for TalkBack.
-            val pages = fleet.saved.any { it.board.able }
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val title = t(R.string.workspaces)
-                val roomy = !pages || maxWidth >= 400.dp
-                Row(Modifier.fillMaxWidth().height(52.dp).padding(start = if (roomy) 20.dp else 8.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (roomy) Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    else Spacer(Modifier.weight(1f).semantics { heading(); contentDescription = title })
-                    ListFilter(fleet)
-                    Bell(fleet)
-                    Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
-                        Round(S.Devices, t(R.string.computers), Modifier.testTag("computers")) { fleet.open(Panel.Computers) }
-                        if (pages) {
-                            Round(S.Issue, t(R.string.issues_title), Modifier.testTag("issues")) { fleet.open(IssuesPage(fleet)) }
-                            Round(S.Clock, t(R.string.tasks_title), Modifier.testTag("tasks")) { fleet.open(TasksPage(fleet)) }
-                        }
-                        Round(S.Gear, t(R.string.settings), Modifier.testTag("settings")) { fleet.open(Panel.Settings) }
+        Box(Modifier.weight(1f)) {
+            TabPage(fleet, compact) {
+                Column(Modifier.fillMaxSize()) {
+                    ListHead(fleet)
+                    WorkspaceList(fleet, size, compact, Modifier.weight(1f))
+                    ListFootLine()
+                    Row(Modifier.fillMaxWidth().padding(start = if (compact) 10.dp else 16.dp, end = if (compact) 10.dp else 16.dp, top = 6.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SearchField(fleet, compact, Modifier.weight(1f))
+                        NewButton(fleet, compact)
                     }
                 }
             }
-        } else {
-            ColumnAction(S.Plus, t(R.string.new_space), Modifier.testTag("new-workspace")) { fleet.newWorkspace() }
-            SearchField(fleet, true)
         }
-        WorkspaceList(fleet, size, compact, Modifier.weight(1f))
-        ListFootLine()
-        if (compact) Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ColumnAction(S.Devices, t(R.string.computers), Modifier.weight(1f).testTag("computers")) { fleet.open(Panel.Computers) }
-            ListFilter(fleet)
-            if (fleet.saved.any { it.board.able }) {
-                Round(S.Issue, t(R.string.issues_title), Modifier.testTag("issues"), tint = ink.muted) { fleet.open(IssuesPage(fleet)) }
-                Round(S.Clock, t(R.string.tasks_title), Modifier.testTag("tasks"), tint = ink.muted) { fleet.open(TasksPage(fleet)) }
-            }
-            Bell(fleet)
-            Round(S.Gear, t(R.string.settings), Modifier.testTag("settings"), tint = ink.muted) { fleet.open(Panel.Settings) }
-        } else Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            SearchField(fleet, false, Modifier.weight(1f))
-            val label = t(R.string.new_space)
-            Box(Modifier.size(48.dp).shadow(if (ink.dark) 0.dp else 6.dp, CircleShape).clip(CircleShape).background(ink.text)
-                .clickable(role = Role.Button, onClickLabel = label) { fleet.newWorkspace() }
-                .semantics { contentDescription = label }.testTag("new-workspace"), contentAlignment = Alignment.Center) {
-                Sign(S.Plus, tint = ink.base, size = 22.dp)
-            }
-        }
+        TabBar(fleet)
+    }
+    // Back from another tab comes to Agents first, as tabs go on Android.
+    androidx.activity.compose.BackHandler(fleet.tab != HomeTab.Agents && fleet.panel == null && (compact || fleet.selected == null)) {
+        fleet.choose(HomeTab.Agents)
     }
     SnoozeSheet()
+}
+
+/** "New" in words beside the search: a new workspace. */
+@Composable
+private fun NewButton(fleet: Fleet, compact: Boolean) {
+    Row(Modifier.heightIn(min = if (compact) 40.dp else 46.dp).clip(CircleShape).background(ink.text.copy(alpha = if (ink.dark) .12f else .07f))
+        .clickable(role = Role.Button) { fleet.newWorkspace() }.testTag("new-workspace").padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Sign(S.Plus, tint = ink.text, size = 18.dp)
+        Text(t(R.string.list_new), color = ink.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
 }
 
 @Composable
@@ -318,7 +301,7 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, compact: Boolean, modifi
         }
     }
     val say = engineSays()
-    val lists = fleet.saved.map { host ->
+    val lists = fleet.listed().map { host ->
         val all = query.isEmpty() || host.profile.name.contains(query, true)
         val tabs = host.sessions.values.filterNot { it.closing }.associate { it.id to it.tab(say) }
         val starts = fleet.starts.filter { it.host === host && !it.listed(host.projects.listing) }
@@ -336,7 +319,8 @@ private fun WorkspaceList(fleet: Fleet, size: ListSize, compact: Boolean, modifi
         for ((host, all, rows, talks) in lists) {
             if (rows.isEmpty() && !all && talks.isEmpty()) continue
             any = true
-            item("header/" + host.id) { ComputerHeading(fleet, host, size) }
+            // The head names the computer shown alone: its own heading only where several are, or where it is not connected.
+            if (lists.size > 1 || !host.interactive) item("header/" + host.id) { ComputerHeading(fleet, host, size) }
             if (host.profile.isBridge && host.interactive && host.projects.failure != null) item("problem/" + host.id) {
                 val scope = rememberCoroutineScope()
                 ErrorNote(host.projects.detail ?: host.projects.failure?.let { t(it) }) {
@@ -936,16 +920,6 @@ internal fun Round(sign: S, label: String, modifier: Modifier = Modifier, tint: 
 }
 
 @Composable
-private fun ColumnAction(sign: S, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 6.dp).heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-        .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Sign(sign, tint = ink.muted, size = 18.dp)
-        Text(label, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
 private fun SearchField(fleet: Fleet, compact: Boolean, modifier: Modifier = Modifier) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(fleet.searchFocus) {
@@ -954,7 +928,7 @@ private fun SearchField(fleet: Fleet, compact: Boolean, modifier: Modifier = Mod
     val height = if (compact) 40.dp else 48.dp
     val label = t(R.string.search)
     val textSize = if (compact) 15.sp else 17.sp
-    BasicTextField(fleet.search, { fleet.search = it }, modifier.then(if (compact) Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp) else Modifier)
+    BasicTextField(fleet.search, { fleet.search = it }, modifier
         .heightIn(min = height).testTag("workspace-search").focusRequester(focus)
         .background(ink.text.copy(alpha = if (ink.dark) .12f else .07f), CircleShape)
         .semantics { contentDescription = label }, singleLine = true,
