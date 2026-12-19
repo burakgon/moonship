@@ -260,7 +260,7 @@ fn command(profile: &crate::profiles::Profile, folder: &str, last: &Path) -> Res
     match agent {
         // Haiku writes this well and soon, in every plan.
         Agent::Claude => {
-            command.args(["-p", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands", "--tools", "", "--permission-mode", "dontAsk", "--model", "haiku"]);
+            command.args(["-p", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "user", "--disable-slash-commands", "--tools", "", "--permission-mode", "dontAsk", "--model", "haiku"]);
         }
         Agent::Codex => {
             let last = last.to_str().ok_or("This computer's folder for Moonship has a name Codex cannot take.")?;
