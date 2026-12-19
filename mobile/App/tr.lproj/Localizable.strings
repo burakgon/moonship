@@ -1132,7 +1132,7 @@
 "Pull" = "Çek";
 "Update from %@" = "%@ dalından güncelle";
 "Restore What You Kept" = "Saklananları Geri Getir";
-"Fetch from %@" = "%@ uzak deposundan getir";
+"Fetch from %@" = "%@ uzak deposundan fetch et";
 "Discard All Changes…" = "Tüm Değişiklikleri Sil…";
 "Replace %@?" = "%@ üzerine yazılsın mı?";
 "The push takes the place of 1 commit on %@ that this branch no longer has. It stays only where someone else has it." = "Gönderme, %@ üzerindeki ve bu dalda artık olmayan 1 commit’in yerini alır. O commit yalnızca başka birinde varsa kalır.";
@@ -1198,7 +1198,7 @@
 "What this conversation used, with its status" = "Bu konuşmanın harcadığı ve durumu";
 "How much of the plan is left, with its status" = "Planın ne kadarının kaldığı ve durumu";
 "Begin a new conversation in this chat" = "Bu sohbette yeni bir konuşma başlat";
-"Compact the conversation to free its room" = "Konuşmayı sıkıştırıp yer aç";
+"Compact the conversation to free its room" = "Konuşmayı özetleyip yer aç";
 "Plan first, and change nothing until you agree" = "Önce planla, onaylayana kadar hiçbir şeyi değiştirme";
 "Choose the model and effort" = "Modeli ve çaba düzeyini seç";
 "A new chat that goes on from the last answer" = "Son yanıttan süren yeni bir sohbet";
@@ -1271,12 +1271,12 @@
 "%@ of %@ used · %@ left" = "%1$@ / %2$@ kullanıldı · %3$@ kaldı";
 "Used" = "Kullanılan";
 "%@ has not said how much this conversation holds yet: send a message first." = "%@ bu konuşmanın ne kadar dolu olduğunu henüz söylemedi: önce bir mesaj gönderin.";
-"Compacts by itself at %@" = "Kendiliğinden sıkıştırma: %@";
+"Compacts by itself at %@" = "Kendiliğinden özetleme: %@";
 "Loaded when it is used" = "Kullanıldığında yüklenir";
 "Free" = "Boş";
 "Memory files in it" = "İçindeki bellek dosyaları";
-"Compact" = "Sıkıştır";
-"Compact sums the conversation up, to free its room for what comes." = "Sıkıştır, konuşmayı özetleyip sonrasına yer açar.";
+"Compact" = "Özetle";
+"Compact sums the conversation up, to free its room for what comes." = "Özetle, konuşmayı kısaltıp sonrasına yer açar.";
 "No MCP servers are set up for this conversation." = "Bu konuşmada kurulu MCP sunucusu yok.";
 "Read Again" = "Yeniden Oku";
 "Reconnect" = "Yeniden Bağlan";
@@ -1305,8 +1305,8 @@
 "%@ in" = "%@ girdi";
 "%@ cached" = "%@ önbellekte";
 "%@ out" = "%@ çıktı";
-"Conversation compacted · %@ → %@ tokens" = "Konuşma sıkıştırıldı · %1$@ → %2$@ token";
-"Conversation compacted" = "Konuşma sıkıştırıldı";
+"Conversation compacted · %@ → %@ tokens" = "Konuşma özetlendi · %1$@ → %2$@ token";
+"Conversation compacted" = "Konuşma özetlendi";
 "Running for %@" = "Çalışma süresi: %@";
 "1 agent" = "1 ajan";
 "1 shell" = "1 kabuk";
@@ -1343,7 +1343,7 @@
 "Used up" = "Doldu";
 
 /* 0.29: chat */
-"Compacting the conversation" = "Konuşma sıkıştırılıyor";
+"Compacting the conversation" = "Konuşma özetleniyor";
 "Fork from Here" = "Buradan Fork’la";
 "Edit from Here" = "Buradan Düzenle";
 "1 step" = "1 adım";
@@ -1394,7 +1394,7 @@
 
 /* 0.29: list: the filter */
 "All" = "Tümü";
-"Needs You" = "Sizi Bekleyen";
+"Needs You" = "Sizi Bekleyenler";
 "Archived" = "Arşivlenen";
 
 /* 0.29: New Workspace */
@@ -1443,7 +1443,7 @@
 "%@ (you)" = "%@ (siz)";
 "Approved" = "Onayladı";
 "Asks for Changes" = "Değişiklik İstiyor";
-"Dismissed" = "Geçersiz Kılındı";
+"Dismissed" = "Geçersiz sayıldı";
 "It conflicts with %@." = "%@ ile çakışıyor.";
 "Hand the Conflicts to the Agent" = "Çakışmaları Ajana Ver";
 "Merge" = "Birleştir";
