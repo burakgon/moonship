@@ -267,8 +267,25 @@ fn notes_on_another_computers_files_go_to_the_agent_there() {
 /// Writes a note on line `line` of the file in front.
 #[track_caller]
 fn file_note(app: &mut App, line: usize, text: &str) {
-    let [x, y, _, h] = rect_of(&app.scene(), &format!("file-line {line} "));
-    app.ask(&format!("click {} {}", x + 9, y + h / 2));
+    // The lines under a card just made move down with it: the press goes
+    // where the line stays, and again until the line is the one chosen.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let at = rect_of(&app.scene(), &format!("file-line {line} "));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let [x, y, w, h] = rect_of(&app.scene(), &format!("file-line {line} "));
+        if at == [x, y, w, h] {
+            app.ask(&format!("click {} {}", x + 9, y + h / 2));
+            let chosen = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            while std::time::Instant::now() < chosen && !app.scene().contains(&format!("\nfiles-lines {line} {line} ")) {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if app.scene().contains(&format!("\nfiles-lines {line} {line} ")) {
+                break;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline, "line {line} is never chosen: {}", app.scene());
+    }
     see(app, "\nfile addnote ");
     app.click("file addnote");
     see(app, "\nfile-note-writing ");
