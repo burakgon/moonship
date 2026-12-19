@@ -2236,11 +2236,19 @@ fn a_scheduled_task_made_with_on_is_kept_and_run_by_the_other_computer_alone() {
     let folder = folder.canonicalize().unwrap();
     let folder = folder.to_str().unwrap();
     pair.there.ok(&["projects", "add", folder]);
-    // Made by a person here, outside every Terminal: on over there.
+    // This computer's Moonship tells who asks: here a person, outside
+    // every Terminal. Without it nobody could tell, and a program would
+    // be taken to ask.
+    assert!(!pair.here.ok(&["tasks", "list"]).contains("Nightly"));
+    // Made by a person here: on over there.
     let made = pair.run(&["--on", "studio", "tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "Fix it", "--project", folder]);
     assert!(made.contains(r#""name":"Nightly""#) && made.contains(r#""on":true"#), "{made}");
     let there = pair.there.ok(&["tasks", "list"]);
     assert!(there.contains(r#""name":"Nightly""#) && there.contains(folder), "{there}");
     assert!(pair.run(&["--on", "studio", "tasks", "list"]).contains(r#""name":"Nightly""#));
     assert!(!pair.here.ok(&["tasks", "list"]).contains("Nightly"));
+    // A program in a Terminal here makes one that waits there, switched off.
+    let out = pair.here.command(&["--on", "studio", "tasks", "add", "Weekly", "--when", "daily 04:00", "--words", "Look", "--project", folder]).env("PATH", format!("{}:/usr/bin:/bin", pair.here.0.display())).env("MOONSHIP_TERMINAL", "1").output().unwrap();
+    let made = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && made.contains(r#""on":false"#) && made.contains(r#""by":"A program in a Terminal""#), "{made} {out:?}");
 }
