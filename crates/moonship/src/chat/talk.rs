@@ -49,6 +49,39 @@ pub const PAUSED: &str = "Paused since you stopped it.";
 /// Where an answer was cut short by a message sent into its turn (0.29).
 pub const CUT: &str = "Cut short by the message you sent.";
 
+/// How the chat itself is named on the message it sends at its plan's
+/// reset: the phones say so under it.
+const AT_RESET: &str = "Moonship at the reset";
+
+/// Who sent a message the person did not write, as its row in the queue
+/// names them: a scheduled task, a part of Moonship or a program in a
+/// Terminal by the name its words carry ("Pull requests", "Terminal 4"),
+/// or the chat itself at its plan's reset. None for the person's own, also
+/// for words typed into the agent's own Terminal, which a follower reads
+/// as the Terminal's.
+pub fn sender(item: &J) -> Option<String> {
+    if item.str("kind") != Some("user") {
+        return None;
+    }
+    if let Some(name) = item.get("task").and_then(|task| task.str("name")) {
+        return Some(format!("Scheduled task “{name}”"));
+    }
+    let by = item.str("by").map(str::trim).filter(|by| !by.is_empty() && *by != "Terminal")?;
+    Some(by.to_owned())
+}
+
+/// The note over such a message once it goes: "Pull requests sent this."
+fn sent_by(item: &J) -> Option<String> {
+    let who = sender(item)?;
+    Some(if who == AT_RESET { "Moonship sent this at the plan's reset.".to_owned() } else { format!("{who} sent this.") })
+}
+
+/// The id of the note over a message that says who sent it: named for the
+/// scheduled task, whose note came first, and the same for every sender.
+fn mark_of(id: &str) -> String {
+    format!("{id}-task")
+}
+
 /// A scheduled task's mark on the words of `request`, as its run tells
 /// them: never a program's in a Terminal.
 fn task_of(who: &Who, request: &J) -> Option<J> {
@@ -906,8 +939,9 @@ impl Talk {
         }
         for mut item in moved {
             item.remove("turn");
-            // A scheduled task's note that it sent this goes with it, over it.
-            if let Some(mut over) = self.item(&format!("{}-task", item.str("id").unwrap_or_default())) {
+            // The note of who sent it, where the person did not, goes with
+            // it, over it.
+            if let Some(mut over) = self.item(&mark_of(item.str("id").unwrap_or_default())) {
                 let at = self.new_at();
                 over.set("at", at);
                 self.put(over);
@@ -1038,10 +1072,12 @@ impl Talk {
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);
         }
-        // A scheduled task's says so where it goes, over it.
-        if let Some(name) = item.get("task").and_then(|task| task.str("name")).map(str::to_owned) {
-            let note = format!("{}-task", item.str("id").unwrap_or_default());
-            self.put(J::obj().with("id", note).with("kind", "note").with("tone", "plain").with("text", format!("Scheduled task “{name}” sent this.")));
+        // One the person did not write says who sent it where it goes,
+        // over it: a scheduled task, a part of Moonship, a program in a
+        // Terminal, the chat itself at its plan's reset.
+        if let Some(said) = sent_by(&item) {
+            let note = mark_of(item.str("id").unwrap_or_default());
+            self.put(J::obj().with("id", note).with("kind", "note").with("tone", "plain").with("text", said));
             let at = self.new_at();
             item.set("at", at);
         }
@@ -1620,7 +1656,7 @@ impl Talk {
             item.set("by", who.by.as_str());
         } else if who.at_reset() {
             // The phones say whose a message is: this one nobody wrote.
-            item.set("by", "Moonship at the reset");
+            item.set("by", AT_RESET);
         }
         // A scheduled task's words wait their turn behind all else, and
         // never go into one that runs.
@@ -2296,6 +2332,24 @@ mod tests {
         let item = t.item(&id).unwrap();
         assert_eq!((item.str("state"), item.str("by")), (Some("waiting"), Some("Pull requests")), "{}", item.text());
         assert!(d.sent.is_empty(), "{:?}", d.sent);
+    }
+
+    /// Every message the person did not write says who sent it, and none
+    /// of the person's does, also one typed into the agent's own Terminal.
+    #[test]
+    fn a_message_the_person_did_not_write_says_who_sent_it() {
+        let user = |rest: &str| J::parse(&format!(r#"{{"id":"u","kind":"user","text":"hi"{rest}}}"#)).unwrap();
+        for (rest, said) in [
+            (r#","by":"Pull requests""#, "Pull requests sent this."),
+            (r#","by":"Terminal 4""#, "Terminal 4 sent this."),
+            (r#","by":"Moonship at the reset""#, "Moonship sent this at the plan's reset."),
+            (r#","task":{"id":"t1","name":"Nightly"}"#, "Scheduled task “Nightly” sent this."),
+        ] {
+            assert_eq!(sent_by(&user(rest)).as_deref(), Some(said), "{rest}");
+        }
+        for person in ["", r#","by":"""#, r#","by":"Terminal""#] {
+            assert_eq!(sent_by(&user(person)), None, "{person}");
+        }
     }
 
     #[test]

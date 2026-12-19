@@ -318,6 +318,41 @@ fn command_return_in_an_empty_field_sends_the_first_waiting_message_now_and_shif
     assert!(line_of("And the old numbers").contains(r#""state":"waiting""#), "{}", line_of("And the old numbers"));
 }
 
+/// Words a part of Moonship gives are not the person's: while they wait
+/// their row in the queue names who sent them, and once they go a note
+/// over them says so, as a scheduled task's words do; `moonship chat read`
+/// says it the same.
+#[test]
+fn words_a_part_gives_say_who_sent_them_in_their_row_and_over_them_once_they_go() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    let words = "Checks failed on pull request #12.\nThe test on Linux failed.";
+    let given = host.ok(&["chat", "give", &id, "--by", "Pull requests", words]);
+    let item = given.strip_prefix("waiting ").and_then(|rest| rest.split(' ').next()).unwrap_or_else(|| panic!("{given}")).to_owned();
+    let row = format!("\ntalk-dock queued-{item} ");
+    see(&mut app, &row);
+    let scene = app.scene();
+    let line = scene.lines().find(|l| l.starts_with(&row[1..])).unwrap_or_default();
+    assert!(line.ends_with(" Pull requests: Checks failed on pull request #12."), "{line}");
+    let read = host.ok(&["chat", "read", &id]);
+    assert!(read.contains("› Pull requests: Checks failed on pull request #12."), "{read}");
+    // Sent now by the person: the note goes with them, over them.
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    see(&mut app, &format!("\ntalk-note {item}-task "));
+    see(&mut app, &format!("\ntalk-said {item} "));
+    let scene = app.scene();
+    let at = |prefix: &str| scene.lines().find(|l| l.starts_with(prefix)).map(|l| (l.split(' ').nth(3).and_then(|y| y.parse::<i32>().ok()).unwrap_or_default(), l.to_owned())).unwrap_or_default();
+    let (note, said) = (at(&format!("talk-note {item}-task ")), at(&format!("talk-said {item} ")));
+    assert!(note.1.ends_with(" Pull requests sent this.") && note.0 < said.0, "{note:?} {said:?}");
+    assert!(said.1.contains(" Checks failed on pull request #12.") && !said.1.contains("Pull requests"), "{said:?}");
+    let read = host.ok(&["chat", "read", &id]);
+    let (mark, words) = (read.find("! Pull requests sent this."), read.find("› Checks failed on pull request #12."));
+    assert!(mark.is_some() && mark < words, "{read}");
+}
+
 #[test]
 fn escape_stops_the_turn_and_up_brings_back_what_was_said() {
     let host = Client::new();

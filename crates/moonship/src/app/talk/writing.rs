@@ -166,8 +166,9 @@ impl Talk {
         height
     }
 
-    /// The messages that wait, oldest first: their ids and words, a
-    /// scheduled task's said to be its own.
+    /// The messages that wait, oldest first: their ids and words, one the
+    /// person did not write said to be of who sent it ("Pull requests: …",
+    /// "Scheduled task “Nightly”: …").
     pub fn queued(&self) -> Vec<(String, String)> {
         self.conv
             .state
@@ -175,8 +176,8 @@ impl Talk {
             .iter()
             .filter_map(|id| id.as_str())
             .filter_map(|id| self.conv.get(id))
-            .map(|item| match item.j.get("task").and_then(|task| task.str("name")) {
-                Some(name) => (item.id.clone(), format!("Scheduled task “{name}”: {}", item.str("text"))),
+            .map(|item| match crate::chat::sender(&item.j) {
+                Some(who) => (item.id.clone(), format!("{who}: {}", item.str("text"))),
                 None => (item.id.clone(), item.str("text").to_owned()),
             })
             .collect()
@@ -391,6 +392,8 @@ impl Talk {
                 Press::Field => continue,
             };
             let said = match press {
+                // A waiting row's first line, as it reads.
+                Press::Queued(id) => self.queued().into_iter().find(|(q, _)| q == id).and_then(|(_, words)| words.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_owned)).unwrap_or_default(),
                 Press::Menu(n) => self.composer.menu.as_ref().and_then(|m| m.items.get(*n)).map_or(String::new(), |i| if i.1.is_empty() { i.0.clone() } else { format!("{} | {}", i.0, i.1) }),
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };

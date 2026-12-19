@@ -74,7 +74,8 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   is a person's or a program's own message, sent as the person's Send sends it (`"when":"now"`): into a turn under way
   where the agent can be steered. A part never sends that way by itself: the pull request watcher gives its news as
   "Pull requests" (`moonship chat give TERMINAL --by "Pull requests" -`, started outside every Terminal), and counts
-  words that wait in the conversation as told. In the tree nothing else runs `chat send` but tests.
+  words that wait in the conversation as told. Its words say so: "Pull requests: …" in their row while they wait,
+  "Pull requests sent this." over them once they go. In the tree nothing else runs `chat send` but tests.
 - A Terminal running an agent that was not started as a chat goes on as one with `AsChat { id }`, tag 60, answered
   `Opened { id }` with the new Tab, which takes the old one's place. The old Terminal ends for it. An agent that works or
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
@@ -319,7 +320,11 @@ has no `turn`; a message sent into a running turn has it.
             `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
             Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
             ("Pull requests"), and "Moonship at the reset" for the "continue" of a plan's reset; a person's message
-            has none, nor has a scheduled task's, which a note over it names. On a draft and on a card's answer, `by` is the client that wrote it, as its
+            has none, nor has a scheduled task's. Each one the person did not write, a scheduled task's and every
+            `by` but "Terminal", goes with a plain note over it, `ID-task`, put as it goes: "Scheduled task
+            “Nightly review” sent this.", "Pull requests sent this.", "Terminal 2 sent this.", "Moonship sent this
+            at the plan's reset." While it waits, the window's row in the queue and `moonship chat read` name the
+            sender before its words ("Pull requests: …"). On a draft and on a card's answer, `by` is the client that wrote it, as its
             hello signs it, or "someone". On a `turn`, `by` says why it ended instead (below).
             A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
