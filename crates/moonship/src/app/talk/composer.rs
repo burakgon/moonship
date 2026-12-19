@@ -757,12 +757,20 @@ pub struct Who<'a> {
     pub left: Option<(f32, crate::app::marks::Tone)>,
 }
 
+/// Whether a plan has little left: a fifth or less, or none.
+pub fn low(left: Option<(f32, crate::app::marks::Tone)>) -> bool {
+    left.is_some_and(|(share, _)| share <= 20.)
+}
+
 /// Who holds a conversation, as the window knows it: `Who`, kept.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeldBy {
     pub agent: crate::agents::Agent,
     pub account: String,
     pub left: Option<(f32, crate::app::marks::Tone)>,
+    /// What it has left in words, as every place says it: `19% left ·
+    /// resets 18:44`; under the pointer at the chip's dot.
+    pub said: String,
 }
 
 impl HeldBy {
@@ -1078,7 +1086,7 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     let after = effort.map_or(0, |e| px(7.) + wide(Style::Quiet, e))
         + if account.is_some() { px(7.) + wide(Style::Quiet, "·") } else { 0 }
         + account.map_or(0, |a| px(7.) + wide(Style::Quiet, a))
-        + if left.is_some() { px(7. + 14.) } else { 0 }
+        + if low(left) { px(7. + 7.) } else { 0 }
         + if locked { 0 } else { px(7. + 10.) };
     let name_w = wide(Style::Quiet, name).min(r.x + r.width - px(8.) - after - x).max(px(10.));
     p.text(Rect { x, width: name_w + 1, ..r }, name, Style::Quiet, Align::Start, if locked { c.secondary } else { c.label });
@@ -1098,11 +1106,14 @@ fn paint_model_chip(p: &mut Paint<'_, '_>, t: &Theme, r: Rect, (name, effort): (
     if let Some(account) = account {
         word(p, account, c.secondary, &mut x);
     }
-    if let Some((share, tone)) = left {
+    // No ring of its own (0.30): what a plan has left is said in the
+    // picker and the bar. From a fifth left down, a dot in the waiting
+    // colour, whose words are under the pointer.
+    if low(left) {
         x += px(7.);
-        let ring = Rect { x, y: r.y + (r.height - px(14.)) / 2, width: px(14.), height: px(14.) };
-        crate::app::marks::ring(p, ring, share / 100., tone, t);
-        x += px(14.);
+        let side = px(7.);
+        p.fill(Rect { x, y: r.y + (r.height - side) / 2, width: side, height: side }, 3.5, crate::app::card::tint(t.status_label("blocked"), 0xff));
+        x += side;
     }
     if !locked {
         p.sized(Rect { x: x + px(7.), width: px(10.), ..r }, Icon::Down, 10., c.tertiary);

@@ -440,6 +440,12 @@ pub fn left_short(window: &crate::usage::Window, now: u64, offset: i64) -> Strin
     }
 }
 
+/// `words` with a capital first letter, as a line begins.
+pub fn capital_first(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
 /// The window of a plan a profile's row shows: the one its computer says
 /// to show beside a start of it.
 pub fn shown_window(told: &Told) -> Option<&crate::usage::Window> {

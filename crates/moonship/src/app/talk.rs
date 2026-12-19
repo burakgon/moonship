@@ -55,11 +55,13 @@ pub(crate) use drafts::let_go_pending;
 /// known which agent it is.
 fn held_by(route: &Connection, bar: &Bar, id: u32) -> Option<composer::HeldBy> {
     let Some(profile) = bar.profile_of(id) else {
-        return bar.agent_in(id).map(|agent| composer::HeldBy { agent, account: String::new(), left: None });
+        return bar.agent_in(id).map(|agent| composer::HeldBy { agent, account: String::new(), left: None, said: String::new() });
     };
     let told = route.reading(&profile.id);
-    let left = told.as_ref().and_then(crate::app::new_tab::shown_window).map(crate::app::new_tab::left_of);
-    Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left })
+    let window = told.as_ref().and_then(crate::app::new_tab::shown_window);
+    let left = window.map(crate::app::new_tab::left_of);
+    let said = window.map(|window| crate::app::new_tab::left_words(window, crate::app::new_tab::now(), crate::app::new_tab::offset())).unwrap_or_default();
+    Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left, said })
 }
 
 /// What the window asks of a chat from its menus.
@@ -424,6 +426,8 @@ impl Talks {
                             (Some(composer::Press::Room), _) => talk.fullness(),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
+                            // The chip's dot says it in words (0.30).
+                            (Some(composer::Press::Model), _) => talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said)),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
                             // The icon buttons say what they are, with
