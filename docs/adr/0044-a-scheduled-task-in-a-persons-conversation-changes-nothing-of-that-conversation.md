@@ -7,7 +7,7 @@ From 0.29 the state is gone:
 - **A run in a conversation adds a message, and nothing else.** Its words go into the conversation's queue as a waiting message of their own, marked as the task's, behind all else, and never steered into a turn under way. The card over the field says so, and the person takes it out there like one of theirs.
 - **The conversation's own mode, model, effort and profile decide**, as if the person had typed the words when their turn came. No mode is set, and none is set back. The task's form has none for a conversation, and says what the conversation has now: "Runs with what that conversation has when the time comes; now: Ask before edits, Haiku 5.5."
 - **The conversation says which words were the task's**: "Scheduled task “Nightly review” sent this." over them, and the run's history says what they ran with.
-- **Nothing of a run goes once it is over.** Still waiting when its time limit passes, when it is stopped or switched off, or when the run ends any other way, the run takes its words out. Only where the run itself died do they stay, waiting for the person, and its history says so. Its time limit stops its own turn as the person's Stop does, and never a turn of theirs. Where the person stops a turn of theirs, what waits is paused, the task's words with it.
+- **Nothing of a run goes once it is over.** Still waiting when its time limit passes, when it is stopped or switched off, or when the run ends any other way, the run takes its words out. Where the run itself died, its words never go by themselves: when their turn comes the chat holds them back as not sent, "Its scheduled run ended before its turn came, so it was not sent.", and the history says what came of them. The run follows only the turn its own words began, and its time limit stops that turn as the person's Stop does, and never a turn of theirs. Where the person stops a turn of theirs, what waits is paused, the task's words with it.
 - **A task that is to work unattended, in a mode of its own, runs in its own workspace each time.**
 - **A program's task never runs in a conversation**: "A program's task runs in a workspace of its own."
 
@@ -21,4 +21,4 @@ From 0.29 the state is gone:
 
 - A task in a conversation whose mode asks before each edit asks the person too, and waits for them; one whose mode asks nothing runs the task's words without asking, and the form says so in the colour of what waits for the person.
 - A run in a conversation can wait behind the person's own messages for its whole time limit, and then ends with its words taken out.
-- Sending the task's message at once from its card joins it to the turn under way, and the run follows that turn as its own.
+- Sending the task's message at once from its card, Send Now, joins it to the person's turn under way, and that turn stays theirs: the run never stops it, and at its time limit ends Stopped with "Its time limit passed in your turn, which goes on."
