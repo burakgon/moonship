@@ -94,7 +94,7 @@ fn entry(file: &Files, active: bool) -> Option<Document> {
 fn review_tab(changes: &Changes, active: bool) -> Document {
     Document {
         key: changes.tab,
-        path: "Changes".into(),
+        path: changes.title(),
         review: true,
         edited: false,
         active,

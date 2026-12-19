@@ -309,6 +309,29 @@ pub struct From {
 }
 
 impl super::Talks {
+    /// Every turn of the chat of `terminal` whose checkpoints kept both its
+    /// ends, newest first (0.31, the diff's source menu): its number, what
+    /// the message before it began with, how many files it changed, and
+    /// the two trees.
+    pub fn turns_of(&self, route: &crate::app::connection::Connection, terminal: u32) -> Vec<(usize, String, Option<usize>, String, String)> {
+        let Some(talk) = self.talk_of(route, terminal) else { return Vec::new() };
+        let conv = &talk.conv;
+        let mut turns: Vec<_> = conv
+            .items
+            .iter()
+            .filter(|item| item.kind == "turn" && item.j.get("end").is_some())
+            .filter_map(|turn| {
+                let (from, to) = trees(turn)?;
+                let asked = conv.items.iter().rfind(|item| item.kind == "user" && item.at < turn.at);
+                let words: String = asked.map(|item| item.str("text").split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default().chars().take(40).collect();
+                let files = turn.j.num("files").map(|files| files as usize);
+                Some((number(conv, turn), words, files, from, to))
+            })
+            .collect();
+        turns.reverse();
+        turns
+    }
+
     fn talk_of(&self, route: &crate::app::connection::Connection, terminal: u32) -> Option<std::cell::Ref<'_, Talk>> {
         std::cell::Ref::filter_map(self.talks.borrow(), |talks| talks.iter().find(|t| t.terminal == terminal && t.route.same(route))).ok()
     }

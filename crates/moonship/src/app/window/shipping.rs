@@ -1,7 +1,7 @@
 //! The panel's Changes in the window: which workspace it is about, who gets
 //! a press on it, and what that opens.
 use super::*;
-use crate::app::changes::Shown;
+use crate::app::changes::{MergeStep, Shown, SourceGroup, SourceItem, Staging};
 use crate::app::menus::Reach;
 use crate::app::pull_request::{Outcome as Closed, PullRequest};
 use crate::app::computers::Choice;
@@ -69,8 +69,17 @@ impl Viewer {
         // The diff goes along with what the panel reads, and so do the
         // letters in the tree.
         let told = self.shipping.told();
+        let (staging, merge) = (self.shipping.staging(), self.shipping.merge_told(self.agent_here()));
         if let Some(changes) = self.changes.as_mut().filter(|changes| Some(&changes.home.workspace) == workspace.as_ref()) {
             changes.follow(view, &told);
+            changes.set_staging(staging);
+            // The conflict view goes along with the operation, and ends
+            // with it.
+            match merge {
+                Some(merge) if changes.merging() => changes.merge_told(view, merge),
+                None if changes.merging() => changes.show(view, None, ""),
+                _ => {}
+            }
         }
         if let Some(bar) = self.bar.as_ref().filter(|bar| bar.panel == sidebar::Panel::Files && bar.panel().is_some()) {
             let folder = bar.focus().and_then(|id| bar.works_in(id)).unwrap_or_default();
@@ -243,36 +252,96 @@ impl Viewer {
         self.shipped_press(view, pressed);
     }
 
-    /// The list of what a diff can be of, under the chip that names it.
+    /// The list of what a diff can be of, under the chip that names it: in
+    /// groups, with a field on top that finds a commit, a turn or a branch.
     pub(super) fn sources_menu(&mut self, view: View, under: Rect) {
         let shown = self.shown_change();
-        let mut menu = menu::Menu::new();
-        let mut heading = None;
-        for source in self.shipping.sources() {
-            if source.heading != heading {
-                if let Some(words) = source.heading {
-                    menu.heading(words);
-                }
-                heading = source.heading;
-            }
-            let holds = match (&shown, &source.shown) {
+        let mut items = self.diff_sources(&shown);
+        // A turn of a chat (takeback's), where that is what is shown and
+        // the chat in front did not list it.
+        let turn = self.changes.as_ref().and_then(|changes| changes.turn());
+        if let Some((shown, name)) = turn
+            && !items.iter().any(|item| item.shown.as_ref() == Some(&shown))
+        {
+            let at = items.iter().position(|item| item.group > SourceGroup::Turns).unwrap_or(items.len());
+            items.insert(at, SourceItem { title: name.clone(), end: String::new(), shown: Some(shown), name, group: SourceGroup::Turns, held: true });
+        }
+        if let Some(changes) = &mut self.changes {
+            changes.open_sources(items, under);
+        }
+        view.request_frame();
+    }
+
+    /// The rows of the source menu: Uncommitted, This Branch, the commits,
+    /// the turns of the chat in front, and Compare with….
+    fn diff_sources(&self, shown: &Option<Shown>) -> Vec<SourceItem> {
+        let mut items = Vec::new();
+        let sources = self.shipping.sources();
+        let commits = sources.iter().filter(|source| matches!(source.shown, Some(Shown::Commit(_)))).count();
+        for source in sources {
+            let held = match (shown, &source.shown) {
                 (Some(Shown::File(_) | Shown::Side(..)), None) => true,
                 (Some(shown), Some(source)) => shown == source,
                 _ => false,
             };
-            menu.choose(source.title, holds, menu::Offer::Source(source.shown, source.name));
+            // "Uncommitted   2 files": the name, and what is at its end.
+            let (title, end) = match source.title.split_once("   ") {
+                Some((title, end)) => (title.to_owned(), end.to_owned()),
+                None => (source.title.clone(), String::new()),
+            };
+            let group = if source.heading.is_some() { SourceGroup::Commits } else { SourceGroup::Top };
+            items.push(SourceItem { title, end, shown: source.shown, name: source.name, group, held });
         }
-        // A turn of a chat (takeback's), where that is what is shown.
-        let turn = match self.behind() {
-            Some(key) => self.editors.review(key),
-            None => self.changes.as_ref(),
+        if commits > 5 {
+            let at = items.iter().rposition(|item| item.group == SourceGroup::Commits).map_or(items.len(), |at| at + 1);
+            items.insert(at, SourceItem { title: format!("Show all {commits} commits ›"), end: String::new(), shown: None, name: String::new(), group: SourceGroup::More, held: false });
         }
-        .and_then(|changes| changes.turn());
-        if let Some((shown, name)) = turn {
-            menu.heading("This Chat");
-            menu.choose(name.clone(), true, menu::Offer::Source(Some(shown), name));
+        for (shown_turn, name, files) in self.chat_turns() {
+            let held = shown.as_ref() == Some(&shown_turn);
+            items.push(SourceItem { title: name.clone(), end: files, shown: Some(shown_turn), name, group: SourceGroup::Turns, held });
         }
-        self.offer_at(view, menu, Some(under));
+        let compared = matches!(shown, Some(Shown::Compare(_)));
+        items.push(SourceItem { title: "Compare with…".into(), end: "branch or commit".into(), shown: None, name: String::new(), group: SourceGroup::Compare, held: compared });
+        items
+    }
+
+    /// The turns of the chat in front that a diff can be of: each with what
+    /// it is called and how many files it changed.
+    fn chat_turns(&self) -> Vec<(Shown, String, String)> {
+        let Some(id) = self.bar.as_ref().and_then(Bar::focus) else { return Vec::new() };
+        self.talks
+            .turns_of(&self.connection, id)
+            .into_iter()
+            .filter_map(|(n, words, files, from, to)| {
+                let trees = crate::review::Trees::of(&from, &to)?;
+                let name = if words.is_empty() { format!("Turn {n}") } else { format!("Turn {n} · {words}") };
+                let files = match files {
+                    Some(0) => "none".to_owned(),
+                    Some(1) => "1 file".to_owned(),
+                    Some(files) => format!("{files} files"),
+                    None => String::new(),
+                };
+                Some((Shown::Turn(trees), name, files))
+            })
+            .collect()
+    }
+
+    /// Asks the panel to stage a file, or one change of it.
+    pub(super) fn stage_change(&mut self, view: View, staging: Staging) {
+        let pressed = self.shipping.stage(view, staging);
+        self.shipped_press(view, pressed);
+    }
+
+    /// A step of the conflict view.
+    pub(super) fn merge_step(&mut self, view: View, step: MergeStep) {
+        match step {
+            MergeStep::Settle { path, how } => self.settle_conflict(view, path, how),
+            MergeStep::Resolved(path) => {
+                let pressed = self.shipping.settle_resolved(view, path);
+                self.shipped_press(view, pressed);
+            }
+            MergeStep::Continue => self.take_step(view, Some(Step::Continue)),
+        }
     }
 
     /// Whether the list of branches to switch to took an event.
@@ -340,6 +409,17 @@ impl Viewer {
 
     pub(super) fn open_change(&mut self, view: View, what: Shown, name: &str) {
         self.unveil();
+        // A file in conflict opens the conflict view.
+        if let Shown::File(path) = &what
+            && let Some(told) = self.shipping.merge_told(self.agent_here()).filter(|told| told.files.iter().any(|file| file.path == *path))
+        {
+            let path = path.clone();
+            self.open_review(view, None, "");
+            if let Some(changes) = &mut self.changes {
+                changes.open_merge(view, crate::app::changes::Merge::new(told), Some(path));
+            }
+            return;
+        }
         self.open_review(view, Some(what), name);
     }
 
