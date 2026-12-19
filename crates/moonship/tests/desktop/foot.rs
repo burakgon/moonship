@@ -182,8 +182,9 @@ fn with_the_sidebar_hidden_the_buttons_stay_at_the_bars_start_and_a_narrow_windo
     until(|| !app.scene().contains("\nedge sidebar "));
     let scene = app.scene();
     let (computers, settings) = (rect_of(&scene, "button computers "), rect_of(&scene, "button settings "));
-    // Each a square on the bar, Computers its sign alone, with its tip.
-    assert_eq!((computers, settings), ([30, 1544, 52, 52], [150, 1544, 52, 52]));
+    // Each a square on the bar, Computers its sign alone, with its tip;
+    // Issues, Scheduled Tasks and the bell between it and Settings.
+    assert_eq!((computers, settings), ([30, 1544, 52, 52], [270, 1544, 52, 52]));
     assert_eq!(tip_of(&mut app, computers), "Connect computers and phones");
     assert_eq!(chips(&mut app)[0].1[0] + 14, settings[0] + settings[2] + 24);
     // Too narrow for all: those with most left go into the last chip

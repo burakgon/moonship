@@ -825,10 +825,13 @@ mod tests {
         assert_eq!(foot.at(20., 760.), None);
         assert_eq!(foot.tip(Piece::More).unwrap().lines().count(), folded.len());
         // With the Sidebar put away, Computers is its sign alone, Settings
-        // beside it, and the chips after both.
+        // after Issues, Scheduled Tasks and the bell, each 4 points from the
+        // next, and the chips after them all.
         foot.lay_out((1280, 800), 1., None);
         let laid = foot.laid();
-        assert!(!laid.words && laid.computers.width == 26 && laid.settings.x == laid.computers.x + 60);
+        assert!(!laid.words && laid.computers.width == 26 && laid.settings.x == laid.computers.x + 4 * 30);
+        let xs: Vec<i32> = laid.row.iter().map(|(r, _)| r.x).collect();
+        assert_eq!(xs, [15, 45, 75, 105, 135]);
         assert_eq!(laid.chips[0].1.x + 7, laid.settings.x + 26 + 12);
         // A narrow window has none; one that is off has nothing.
         foot.lay_out((519, 800), 1., None);
