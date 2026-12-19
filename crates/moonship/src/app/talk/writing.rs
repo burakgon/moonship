@@ -856,8 +856,11 @@ impl Talk {
             return true;
         }
         // A panel over the field has the keys first; Esc it leaves puts it
-        // away.
-        if let Some(open) = &mut self.panel {
+        // away. The drafts put aside take the keys that let one go only
+        // while the field is empty: else they change the field, as
+        // everywhere.
+        let written = !self.composer.text().is_empty() || !self.composer.files.is_empty() || !self.composer.quotes.is_empty();
+        if let Some(open) = self.panel.as_mut().filter(|open| !(written && open.of == super::drafts::OF && super::drafts::lets_go(key))) {
             let reply = open.panel.key(key);
             if self.panel_did(reply) {
                 return true;
