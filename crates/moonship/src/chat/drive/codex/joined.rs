@@ -31,6 +31,10 @@ const GONE: &str = "Codex’s server does not answer.";
 /// end (0.178).
 const CUT: &str = "Codex’s server stopped in the middle of this turn.";
 const ASKS: &str = "Codex asks something in the Terminal.";
+/// Where Codex left the answer it was giving for a message read into its
+/// turn, and gave it anew (0.29): what it had said is not in its
+/// conversation.
+const BEGAN_AGAIN: &str = "Codex began its answer again after the message you sent.";
 /// One that was started to run without the server, where another runs.
 const ALONE: &str = "This Codex runs by itself, so its conversation is in the Terminal only.";
 const OLD: &str = "This version of Codex shows its conversation in the Terminal only. Update Codex to see it here.";
@@ -164,6 +168,9 @@ pub struct Joined {
     /// The person's message each turn began with, by the turn: it goes
     /// with the turn when that is taken back.
     opened: HashMap<String, String>,
+    /// The turn that runs, once a message was read into it: what Codex
+    /// said in it until then and did not finish, it left for the message.
+    steered: Option<String>,
     active: bool,
     compacting: bool,
     /// It said why it goes slower: shown until the next thing it does.
@@ -276,6 +283,7 @@ impl Joined {
             here: None,
             over_turns: HashSet::new(),
             opened: HashMap::new(),
+            steered: None,
             active: false,
             compacting: false,
             trouble: false,
@@ -711,6 +719,12 @@ impl Joined {
             self.call("thread/name/set", self.thread().with("name", name), For::Rest);
         }
         let opens = self.turn.as_ref().is_some_and(|now| now.id == turn && !now.told);
+        // Another than the one that opened the turn, read into it as it
+        // runs: what Codex left unfinished for it goes when it goes on.
+        let said = item.str("clientId").and_then(|uuid| self.out.id(uuid)).unwrap_or_else(|| items::id(item.str("id").unwrap_or_default()));
+        if !opens && self.turn.as_ref().is_some_and(|now| now.id == turn) && self.opened.get(turn) != Some(&said) {
+            self.steered = Some(turn.to_owned());
+        }
         if let Some(told) = item.str("clientId").and_then(|uuid| self.out.found(uuid)) {
             self.events.extend(told);
             if let Some(id) = item.str("clientId").and_then(|uuid| self.out.id(uuid)).filter(|_| opens) {
@@ -775,6 +789,7 @@ impl Joined {
         self.planned = false;
         self.compacting |= item.str("type") == Some("contextCompaction");
         self.tell_turn(turn);
+        self.again(turn);
         let mut open = Open { turn: turn.to_owned(), began: item.num("startedAtMs").unwrap_or_else(js::now_ms), told: false, item };
         // Words are told once there are some.
         if let Some(shown) = items::item(&open.item, false, &self.folder).filter(|shown| shown.str("text") != Some("")) {
@@ -782,6 +797,26 @@ impl Joined {
             self.set(shown.with("turn", named(turn)));
         }
         self.open.insert(id, open);
+    }
+
+    /// Something begins in a turn a message was read into: the words Codex
+    /// began before it and left unfinished, it left for the message, and
+    /// they go; the turn says that it began its answer again there.
+    fn again(&mut self, turn: &str) {
+        if self.steered.as_deref() != Some(turn) {
+            return;
+        }
+        self.steered = None;
+        let mut left: Vec<(f64, String)> = self.open.iter().filter(|(_, open)| open.turn == turn && open.told && matches!(open.item.str("type"), Some("agentMessage" | "reasoning" | "plan"))).map(|(id, open)| (open.began, id.clone())).collect();
+        left.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let ids: Vec<String> = left.iter().map(|(_, id)| items::id(id)).collect();
+        let Some(first) = ids.first().cloned() else { return };
+        for (_, id) in &left {
+            self.open.remove(id);
+        }
+        let note = J::obj().with("id", format!("again-{first}")).with("kind", "note").with("tone", "plain").with("of", "again").with("turn", named(turn)).with("text", BEGAN_AGAIN);
+        self.events.push(Event::Gone(ids));
+        self.set(note);
     }
 
     /// More of an item that goes on.
@@ -971,6 +1006,7 @@ impl Joined {
         let id = turn.str("id").unwrap_or_default().to_owned();
         let (how, why) = items::ended(&turn);
         self.active = false;
+        self.steered = None;
         self.compacting = false;
         if self.turn.as_ref().is_none_or(|now| now.id != id) {
             return;

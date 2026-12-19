@@ -111,6 +111,9 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     send(&mut client, "and this");
     let turned = begun + &turn(&mut client, "done");
     assert!(turned.contains("You said: and this") && turned.contains(r#""gone":[""#), "{turned}");
+    // Where the words it left went, the turn says that it began again.
+    let again = turned.find(r#""of":"again""#).unwrap_or_else(|| panic!("{turned}"));
+    assert!(turned.contains("Codex began its answer again after the message you sent.") && again < turned.find("You said: and this").unwrap_or(0), "{turned}");
     assert_eq!(turned.matches(r#""kind":"turn""#).count(), 2, "begun and ended once: {turned}");
     // Stopped, what it said stays.
     send(&mut client, "slow two");

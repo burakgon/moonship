@@ -291,6 +291,17 @@ pub fn took(ms: f64) -> String {
     }
 }
 
+/// Why a message was not sent, as the window shows it over "Not sent." and
+/// `read` after it: a why that only says so again adds nothing, and one
+/// that begins so gives what follows.
+pub fn refusal(why: &str) -> Option<String> {
+    let why = why.trim();
+    let rest = why.strip_prefix("It was not sent").map_or(why, |rest| rest.trim_start_matches([':', '.']).trim());
+    let mut chars = rest.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().chain(chars).collect())
+}
+
 /// An item as plain lines, or none while there is nothing to show of it.
 /// What a sub-agent did and said stands under its step, set in.
 pub fn render(item: &J) -> Option<String> {
@@ -307,14 +318,18 @@ fn render_alone(item: &J) -> Option<String> {
     Some(match item.str("kind")? {
         "user" => {
             let state = match item.str("state") {
-                Some("waiting") => " (waiting)",
-                Some("unsure") => " (it may have arrived)",
-                Some("failed") => " (not sent)",
-                _ => "",
+                Some("waiting") => " (waiting)".to_owned(),
+                Some("unsure") => " (it may have arrived)".to_owned(),
+                // Why, where the chat says more than that it was not sent.
+                Some("failed") => match item.str("why").and_then(refusal) {
+                    Some(why) => format!(" (not sent: {})", clean(&why)),
+                    None => " (not sent)".to_owned(),
+                },
+                _ => String::new(),
             };
             let files: Vec<&str> = item.arr("files").iter().filter_map(|f| f.str("name")).collect();
             let files = if files.is_empty() { String::new() } else { format!("\n  {}", dim(&files.join(", "))) };
-            format!("\n\x1b[1m› {}\x1b[0m{}{files}", text.replace('\n', "\n  "), dim(state))
+            format!("\n\x1b[1m› {}\x1b[0m{}{files}", text.replace('\n', "\n  "), dim(&state))
         }
         "text" if !item.flag("open") => format!("\n{text}"),
         "thought" if !item.flag("open") => dim(&format!("  Thought: {}", text.lines().next().unwrap_or_default())),
@@ -468,6 +483,22 @@ mod tests {
         assert_eq!(sentence("## Done\n\nSee [the docs](https://x.y/z) for more"), "Done See the docs for more");
         assert_eq!(sentence("Version 3.5 is out! More later."), "Version 3.5 is out!");
         assert_eq!(sentence(&"word ".repeat(60)).chars().count(), 120);
+    }
+
+    /// The real lab of 0.29 (C10): `read` says why a message was not sent,
+    /// by the window's rule.
+    #[test]
+    fn a_message_not_sent_says_why_where_the_chat_says_more() {
+        let read = |why: Option<&str>| {
+            let mut item = J::obj().with("id", "u").with("kind", "user").with("text", "!ls src").with("state", "failed");
+            if let Some(why) = why {
+                item.set("why", why);
+            }
+            render(&item).unwrap_or_default()
+        };
+        assert!(read(Some("Pi runs a command once it is quiet. Run it again then.")).contains("(not sent: Pi runs a command once it is quiet. Run it again then.)"));
+        assert!(read(Some("It was not sent: nobody had this chat open for a minute while it waited.")).contains("(not sent: Nobody had this chat open for a minute while it waited.)"));
+        assert!(read(Some("It was not sent.")).contains("(not sent)") && read(None).contains("(not sent)"));
     }
 
     #[test]

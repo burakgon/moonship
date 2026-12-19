@@ -18,8 +18,9 @@ use std::rc::Rc;
 pub enum Body {
     /// What the person said; and a word under it when it may not have
     /// arrived; and the actions beside it, shown while the pointer is over.
-    /// And why it waits where the agent is, where it does.
-    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action>, held: Option<Held> },
+    /// And why it waits where the agent is, where it does; or why it was
+    /// not sent, where the chat says (`refused`).
+    Bubble { laid: Rc<Laid>, width: f64, unsure: bool, failed: bool, actions: Vec<Action>, held: Option<Held>, refused: Option<Rc<Laid>> },
     /// The agent's words.
     Text { laid: Rc<Laid> },
     /// A finished turn folded, or a run of steps: its words, open or not;
@@ -72,16 +73,8 @@ pub struct Held {
 
 impl Held {
     fn of(why: &str, most: f64, terminal: bool) -> Held {
-        let mut lines = vec![];
         // The one quiet style of the lines the chat writes of itself.
-        let look = text::Look { style: Style::Message, line: 17., ink: Ink::Secondary };
-        let height = text::paragraph(&text::plain(why), look, most, 0., 0., &mut lines);
-        let end = |line: &Line| line.runs.last().map_or(0., |r| r.x + r.width);
-        let widest = lines.iter().map(end).fold(0., f64::max);
-        for line in &mut lines {
-            line.x = widest - end(line);
-        }
-        Held { laid: Rc::new(Laid { lines, height, widest, ..Laid::default() }), terminal }
+        Held { laid: against_right(why, most, Ink::Secondary), terminal }
     }
 
     /// How much higher the bubble's row is for it: the words, and its
@@ -89,6 +82,25 @@ impl Held {
     pub fn high(&self) -> f64 {
         self.laid.height + 32.
     }
+}
+
+/// Words under a bubble, laid out against its right.
+fn against_right(words: &str, most: f64, ink: Ink) -> Rc<Laid> {
+    let mut lines = vec![];
+    let look = text::Look { style: Style::Message, line: 17., ink };
+    let height = text::paragraph(&text::plain(words), look, most, 0., 0., &mut lines);
+    let end = |line: &Line| line.runs.last().map_or(0., |r| r.x + r.width);
+    let widest = lines.iter().map(end).fold(0., f64::max);
+    for line in &mut lines {
+        line.x = widest - end(line);
+    }
+    Rc::new(Laid { lines, height, widest, ..Laid::default() })
+}
+
+/// How much higher a bubble's row is for why it was not sent: its words
+/// and the room under them.
+pub fn refused_high(refused: &Laid) -> f64 {
+    refused.height + 4.
 }
 
 /// A file sent with a message, as a chip; or a picture, as itself.
@@ -736,7 +748,7 @@ impl<'a> Builder<'a> {
                         "user" => true,
                         "ask" => decided(item),
                         "text" => Some(k) == last,
-                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut"),
+                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut" | "again"),
                         "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
                     };
@@ -981,15 +993,17 @@ impl<'a> Builder<'a> {
                 let bubble = (laid.widest + 28.).min(width * 0.8);
                 let state = item.str("state");
                 let (unsure, failed) = (state == "unsure", state == "failed");
-                // One the agent has and holds says why, where the chat says.
-                let why = item.j.str("why").filter(|why| state == "sending" && !why.trim().is_empty());
-                let held = why.map(|why| Held::of(why, most, self.c.state.flag("follows")));
-                let extra = if unsure || failed { 24. } else { held.as_ref().map_or(0., Held::high) };
+                // One the agent has and holds says why, where the chat says;
+                // so does one that was not sent (0.29).
+                let why = item.j.str("why").filter(|why| !why.trim().is_empty());
+                let held = why.filter(|_| state == "sending").map(|why| Held::of(why, most, self.c.state.flag("follows")));
+                let refused = why.filter(|_| failed).and_then(crate::chat::refusal).map(|why| against_right(&why, most, Ink::Secondary));
+                let extra = if unsure || failed { 24. + refused.as_deref().map_or(0., refused_high) } else { held.as_ref().map_or(0., Held::high) };
                 // A long message of one's own folds, with Show All.
                 let long = laid.height > LONG_SAID;
                 let whole = self.opened.whole.contains(&item.id);
                 let high = if long && !whole { FOLDED_SAID } else { laid.height };
-                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said), held }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said), held, refused }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
                 self.laid_by(Lay::Said(most));
                 if long {
                     let label = if whole { "Show Less" } else { "Show All" }.to_owned();
@@ -1646,6 +1660,26 @@ mod tests {
         opened.toggle(&Act::Step("r".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
         assert_eq!(kinds(&built)[0], "step Ran cargo test");
+    }
+
+    /// The real lab of 0.29 (C10): a message not sent says why, whatever
+    /// the agent, over "Not sent."; one that only says it was not sent
+    /// shows nothing more.
+    #[test]
+    fn a_message_not_sent_says_why_over_its_send_again() {
+        let refused = |why: &str| {
+            let line = format!(r#"{{"n":1,"set":[{{"id":"u","kind":"user","at":1,"text":"!ls","state":"failed","why":{}}}]}}"#, J::from(why).text());
+            let built = build(&conversation(&[&line]), &mut Cache::default(), &Opened::default(), 600., 0.);
+            built.rows.iter().find_map(|row| match &row.body {
+                Body::Bubble { refused, failed: true, .. } => Some(refused.as_ref().map(|laid| laid.lines.iter().map(line_text).collect::<Vec<_>>().join(" "))),
+                _ => None,
+            })
+        };
+        let pi = "In its Terminal, Pi runs a message that begins with ! as a command. Type ! first in the empty field to run one, or begin the message with a word.";
+        assert_eq!(refused(pi), Some(Some(pi.to_owned())));
+        assert_eq!(refused("It was not sent: nobody had this chat open for a minute while it waited."), Some(Some("Nobody had this chat open for a minute while it waited.".to_owned())));
+        assert_eq!(refused("It was not sent."), Some(None));
+        assert_eq!(refused("  "), Some(None));
     }
 
     #[test]

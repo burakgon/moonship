@@ -1199,6 +1199,13 @@ impl Talk {
                     let _ = writeln!(out, "talk-held {}/{what} {} {} {} {} {name}", row.id, x + px(left), y + px(top), px(wide), px(HELD_BUTTON));
                 }
             }
+            // Why one was not sent.
+            if let Body::Bubble { refused: Some(refused), .. } = &row.body {
+                let px = |v: f64| (v * scale).round() as i32;
+                let words = refused.lines.iter().map(feed::line_text).collect::<Vec<_>>().join(" ");
+                let top = row.height - 24. - feed::refused_high(refused) + 6.;
+                let _ = writeln!(out, "talk-refused {} {} {} {} {} {words}", row.id, x + px(row.width - refused.widest), y + px(top), px(refused.widest), px(refused.height));
+            }
             // Each action on a message, where it stands.
             for (act, ax, ay, aw) in action_places(row) {
                 if let Act::Under(_, action) = &act {
@@ -1541,10 +1548,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         {
             return note_button(actions, x).map(|id| Hit::Act(Act::Note(row.id.clone(), id.to_owned())));
         }
-        if let Body::Bubble { laid, .. } = &row.body
+        // Under the bubble: Send Again, on the line that says so.
+        if let Body::Bubble { laid, unsure, failed, .. } = &row.body
             && y > laid.height + 18.
         {
-            return row.act.clone().map(Hit::Act);
+            return row.act.clone().filter(|_| !(*unsure || *failed) || y > row.height - 24.).map(Hit::Act);
         }
         return Some(Hit::Text(place(laid, k, tx, ty, pans)));
     }
@@ -1619,9 +1627,10 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
     }
     match &row.body {
-        Body::Bubble { laid, width, unsure, failed, held, .. } => {
+        Body::Bubble { laid, width, unsure, failed, held, refused, .. } => {
             // A long one folded shows its beginning, fading at the foot.
-            let high = row.height - if *unsure || *failed { 24. } else { held.as_ref().map_or(0., feed::Held::high) };
+            let why = refused.as_deref().map_or(0., feed::refused_high);
+            let high = row.height - if *unsure || *failed { 24. + why } else { held.as_ref().map_or(0., feed::Held::high) };
             let bubble = Rect { x, y, width: px(*width), height: px(high) };
             let face = tint(c.label, 0x14);
             p.fill(bubble, 16., face);
@@ -1634,12 +1643,17 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             if high < laid.height + 18. - 0.5 {
                 fade(p, Rect { x: bubble.x, y: bubble.y + bubble.height - px(40.), width: bubble.width, height: px(32.) }, blend(t.background, c.label, 0x14), 0.);
             }
+            // Why it was not sent, over the words that say so.
+            if let Some(refused) = refused {
+                let right = x + px(*width);
+                text::paint(refused, p, t, right - px(refused.widest), bubble.y + bubble.height + px(6.), clip, (None, None), &[]);
+            }
             if *unsure || *failed {
                 let words = if *unsure { "It may have arrived." } else { "Not sent." };
                 let again = "Send Again";
                 let (a, b) = (text::wide(Style::Message, words), text::wide(Style::Section, again));
                 let right = x + px(*width);
-                let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6.), width: px(a) + 2, height: px(16.) };
+                let line = Rect { x: right - px(a + 8. + b), y: bubble.y + bubble.height + px(6. + why), width: px(a) + 2, height: px(16.) };
                 // The chat's own line, quiet; red only where it was not sent.
                 p.text(line, words, Style::Message, Align::Start, if *failed { t.danger() } else { c.secondary });
                 p.text(Rect { x: right - px(b), width: px(b) + 2, ..line }, again, Style::Section, Align::Start, if lit { t.accent() } else { c.label });

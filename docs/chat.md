@@ -404,6 +404,9 @@ has no `turn`; a message sent into a running turn has it.
             `"of":"compact"` (0.29): the conversation was compacted here, `before` and `after` the tokens it
             held where the agent tells them (Claude Code). While it compacts, the state's `phase`
             is `compacting`.
+            `"of":"again"` (0.29), id `again-ITEM`: Codex left the answer it was giving for a message read into
+            its turn and gave it anew; the words it left (ITEM the first of them) are `gone`, as they are not in
+            its conversation: "Codex began its answer again after the message you sent."
             An approval's card shows everything it allows: a command, a file's change as a diff (a new file all its lines), any
             other tool's whole input as readable JSON, an MCP tool as "server › tool", what a command may do beside itself
             in `why` ("Runs outside the sandbox."), and in `partial` why less is shown where it must be. An "always" answer
