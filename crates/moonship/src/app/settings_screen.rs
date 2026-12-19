@@ -873,6 +873,9 @@ const NAV: f64 = 232.;
 const NAV_NARROW: f64 = 52.;
 /// The column the groups stand in, at most.
 const COLUMN: f64 = 720.;
+/// The narrowest column whose rows have their controls beside their
+/// words; in a narrower one a control stands under them.
+const STACK: f64 = 300.;
 
 pub struct SettingsScreen {
     /// The Shortcuts page, while it shows in place of the rows.
@@ -1414,7 +1417,12 @@ impl SettingsScreen {
             y += px(28.);
             let top = y;
             for (i, &row) in group.iter().enumerate() {
-                let room = (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.));
+                // In a column too narrow for words beside a control, the
+                // control stands under its row's words, as wide as it
+                // wants; a switch and what rings keep their place.
+                let switch = matches!(row, Row::Bar | Row::Sounds | Row::Awake | Row::PullWatch | Row::GoOn | Row::Ghostty | Row::Merged | Row::Voice | Row::Sends);
+                let stack = inner < px(STACK) && !switch && !matches!(row, Row::Ring(_));
+                let room = if stack { inner } else { (inner - wide(Style::Title, row.label()) - px(16.)).max(px(40.)) };
                 // Laid out on a middle at 0 first: the row's height follows
                 // from how many lines its words take beside its controls.
                 let at = |end: i32, width: i32, height: f64| Rect { x: end - width, y: -px(height) / 2, width, height: px(height) };
@@ -1496,23 +1504,28 @@ impl SettingsScreen {
                     first = r.x;
                     state = Some(r);
                 }
-                let words = row.line(now.settings).map(|line| wrap(vec![line], first - x - px(16.))).unwrap_or_default();
+                // Where the words end: before the controls, or the row's end.
+                let end = if stack { x + inner + px(12.) } else { first };
+                let words = row.line(now.settings).map(|line| wrap(vec![line], end - x - px(16.))).unwrap_or_default();
                 let lines_high = px(QUIET) * words.len() as i32;
-                let tall = if words.is_empty() {
-                    px(ROW)
+                let (tall, mid, dx) = if stack {
+                    // The words, then the controls from the row's start.
+                    let above = px(AIR + TITLE + 8.) + lines_high;
+                    (above + px(CONTROL + AIR), y + above + px(CONTROL) / 2, x - first)
                 } else {
-                    (px(AIR + TITLE + AIR) + lines_high).max(px(ROW))
+                    let tall = if words.is_empty() { px(ROW) } else { (px(AIR + TITLE + AIR) + lines_high).max(px(ROW)) };
+                    (tall, y + tall / 2, 0)
                 };
-                let mid = y + tall / 2;
+                let shift = |r: Rect| Rect { x: r.x + dx, y: r.y + mid, ..r };
                 for (_, r) in &mut controls {
-                    r.y += mid;
+                    *r = shift(*r);
                 }
-                value = value.map(|r| Rect { y: r.y + mid, ..r });
-                track = track.map(|r| Rect { y: r.y + mid, ..r });
-                let state = state.map(|r| Rect { y: r.y + mid, ..r });
-                let label_w = first - x - px(12.);
-                let label = if words.is_empty() { Rect { x, y, width: label_w, height: tall } } else { Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) } };
-                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: first - x - px(16.), height: px(QUIET) })).collect();
+                value = value.map(shift);
+                track = track.map(shift);
+                let state = state.map(shift);
+                let label_w = end - x - px(12.);
+                let label = if words.is_empty() && !stack { Rect { x, y, width: label_w, height: tall } } else { Rect { x, y: y + px(AIR), width: label_w, height: px(TITLE) } };
+                let lines: Vec<_> = words.into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + px(AIR + TITLE) + px(QUIET) * i as i32, width: end - x - px(16.), height: px(QUIET) })).collect();
                 let says: Vec<_> = wrap(self.says(Some(row)), inner).into_iter().enumerate().map(|(i, text)| (text, Rect { x, y: y + tall - px(6.) + px(LINE) * i as i32, width: inner, height: px(LINE) })).collect();
                 let high = tall + if says.is_empty() { 0 } else { px(LINE) * says.len() as i32 + px(4.) };
                 let rule = (i > 0).then_some(Rect { x: cx, y, width: column, height: line });
