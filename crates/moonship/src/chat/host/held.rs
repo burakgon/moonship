@@ -18,8 +18,8 @@
 //! read only, a sub-agent's and whatever its sandbox could rewrite, Pi
 //! for one without a file and as the person quits it. Only Pi, ended by
 //! the chat (which it does not take back for), holds a new one then.
-//! Where nothing tells, the chat says so once for that return; an answer
-//! that comes later still takes the conversation up.
+//! Where nothing tells, the chat says so once for that return, and goes on
+//! at no reset; an answer that comes later still takes the conversation up.
 
 use super::*;
 use crate::chat::drive::Said;
@@ -291,6 +291,8 @@ impl Host {
                 if !self.earlier_told {
                     self.earlier_told = true;
                     self.untold(EARLIER, Some("untold-earlier"));
+                } else {
+                    self.talk.going_untold();
                 }
             }
             Holds::Another(session) => match self.driver.take_up(&session) {
@@ -312,11 +314,12 @@ impl Host {
     }
 
     /// Which conversation the Terminal held cannot be told: said in one
-    /// line.
+    /// line, and the chat goes on at no reset, which must know it.
     fn untold(&mut self, words: &str, id: Option<&str>) {
         let id = id.map_or_else(|| format!("untold-{}", crate::chat::journal_id().chars().take(8).collect::<String>()), str::to_owned);
         let note = J::obj().with("id", id).with("kind", "note").with("tone", "warn").with("text", words);
         self.talk.apply(crate::chat::drive::Event::Set(note), self.driver.as_mut());
+        self.talk.going_untold();
     }
 
     /// What was said in the Terminal since the message with key `after`, or
