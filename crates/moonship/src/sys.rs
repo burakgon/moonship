@@ -177,6 +177,20 @@ pub struct Process {
     pub started: u64,
     /// Its controlling terminal's device, if it has one.
     pub tty: Option<u64>,
+    /// Its own process group.
+    pub group: Pid,
+}
+
+/// The process group in front of the terminal of `program`, a Terminal's
+/// own program, as `tcgetpgrp` on its pty tells it: the kernel's own
+/// record of that terminal, read now. None where it has no terminal.
+pub fn front_group(program: Pid) -> Option<Pid> {
+    process(program).filter(|program| program.tty.is_some() && program.foreground > 0).map(|program| program.foreground)
+}
+
+/// Whether process `pid` is in group `group`.
+pub fn in_group(pid: Pid, group: Pid) -> bool {
+    process(pid).is_some_and(|process| process.group > 0 && process.group == group)
 }
 
 /// The session process `pid` is in: the pid of the one that began it.
