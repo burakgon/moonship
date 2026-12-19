@@ -131,12 +131,13 @@ private fun BranchLine(page: ReviewPage) {
     Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("changes-branch"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
         Sign(S.Branch, tint = ink.muted, size = 17.dp)
-        Text(visibleText(branch), Modifier.weight(1f, false), fontSize = 15.sp, fontWeight = FontWeight.Medium,
-            maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-        if (base != null) Text(t(R.string.ship_from, base), Modifier.weight(1f, false), color = ink.quiet, fontSize = 15.sp, maxLines = 1)
-        Spacer(Modifier.weight(1f))
-        // 0.31: Switch Branch… on the branch's line too.
-        if (ship?.step != null && ship.paused == null) TextButton({ page.desk.readBranches() }, Modifier.testTag("changes-switch")) {
+        // The branch whole where it fits, then where it came from under it.
+        Column(Modifier.weight(1f)) {
+            Text(visibleText(branch), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            if (base != null) Text(t(R.string.ship_from, base), color = ink.quiet, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        // 0.31: Switch Branch… on the branch's line too, where the folder can change its branch: the project's own folder.
+        if (ship?.step != null && ship.paused == null && page.desk.switchable) TextButton({ page.desk.readBranches() }, Modifier.testTag("changes-switch")) {
             Text(t(R.string.git_switch), maxLines = 1)
         }
     }
@@ -262,7 +263,7 @@ internal fun ReviewPage.others(main: Step?): List<Step> {
             Step.Pull to (calm && ship.behind > 0 && !ship.rewritten),
             Step.Fetch to (calm && remote),
             Step.Rebase to (calm && ship.head.isNotEmpty() && ship.branch.isNotEmpty() && ship.baseNew > 0),
-            Step.Switch to calm,
+            Step.Switch to (calm && desk.switchable),
             Step.CommitPushOpen to (commits && remote && ship.behind == 0 && ship.pr == null && ship.checked),
             Step.Replace to (calm && ship.behind > 0 && ship.rewritten && ship.ahead > 0),
             Step.Update to (calm && ship.head.isNotEmpty() && ship.branch.isNotEmpty() && ship.baseNew > 0),

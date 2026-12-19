@@ -97,6 +97,9 @@ internal class ShipDesk(private val page: ReviewPage) {
     var then by mutableStateOf(After.Nothing)
     /** Switch Branch…: the branches as they were read. */
     var branches by mutableStateOf<com.bgnresearch.moonship.bridge.Branches?>(null)
+    /** Whether the folder can change its branch: the project's own folder; a workspace with a folder of its own keeps its
+     * branch, as the Core says. */
+    val switchable: Boolean get() = workspace?.let { it.folder == it.root } == true
     /** How many of the branch's commits the list shows; Show more adds 20. */
     var shownCommits by mutableStateOf(10)
 
