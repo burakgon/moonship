@@ -59,6 +59,11 @@ pub(crate) fn login_path() -> Option<OsString> {
     LOGIN.get_or_init(probe).as_ref().map(|login| login.path.clone())
 }
 
+/// A variable a login shell exports, as a Terminal opened now has it.
+pub(crate) fn login_variable(name: &str) -> Option<OsString> {
+    LOGIN.get_or_init(probe).as_ref()?.exports.iter().find(|(known, _)| known == name).map(|(_, value)| value.clone())
+}
+
 /// Resume trusts only a bare name. Never run a path from a report.
 pub fn resolve(agent: &str) -> Option<PathBuf> {
     LOGIN.get_or_init(probe).as_ref().and_then(|login| {

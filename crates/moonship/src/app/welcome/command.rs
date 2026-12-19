@@ -2,7 +2,7 @@
 //! folder Moonship's Linux package and its install on another computer
 //! put it in, to the program that runs now; and the line a shell needs to
 //! look in that folder, where its PATH does not.
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// What there is of the command, read beside the window.
@@ -14,9 +14,10 @@ pub struct Command {
     /// Whether a new login shell looks in the folder; None where that could
     /// not be read.
     pub on_path: Option<bool>,
-    /// The file a shell keeps its own setup in, as a person names it, and
-    /// the line that adds the folder to its PATH.
-    pub rc: PathBuf,
+    /// The file the login shell keeps its own setup in, and the line that
+    /// adds the folder to its PATH; no file for a shell whose setup Moonship
+    /// does not know, where the line is the folder alone.
+    pub rc: Option<PathBuf>,
     pub line: String,
     /// The line is in that file already.
     pub added: bool,
@@ -32,8 +33,9 @@ pub enum Link {
 }
 
 /// Reads what there is, for the program `exe`, in `home`, for `shell`; and
-/// `login_path`, the PATH a login shell has.
-pub fn look(exe: &Path, home: &Path, shell: &str, login_path: Option<&OsStr>) -> Command {
+/// `login_path`, the PATH a login shell has; `variable`, one of the login
+/// shell's environment.
+pub fn look(exe: &Path, home: &Path, shell: &str, login_path: Option<&OsStr>, variable: &dyn Fn(&str) -> Option<OsString>) -> Command {
     let folder = home.join(".local").join("bin");
     let file = folder.join("moonship");
     let link = match std::fs::symlink_metadata(&file) {
@@ -43,8 +45,8 @@ pub fn look(exe: &Path, home: &Path, shell: &str, login_path: Option<&OsStr>) ->
         Ok(_) => Link::Other(String::new()),
     };
     let on_path = login_path.map(|path| std::env::split_paths(path).any(|dir| dir == folder));
-    let (rc, line) = setup(home, shell);
-    let added = std::fs::read_to_string(&rc).is_ok_and(|text| text.lines().any(|known| known.trim() == line));
+    let (rc, line) = setup(home, shell, variable).map_or((None, "$HOME/.local/bin".to_owned()), |(rc, line)| (Some(rc), line));
+    let added = rc.as_deref().is_some_and(|rc| read_setup(rc).ok().flatten().is_some_and(|text| text.lines().any(|known| known.trim() == line)));
     Command { folder, link, on_path, rc, line, added }
 }
 
@@ -56,25 +58,77 @@ fn same(one: &Path, other: &Path) -> bool {
     }
 }
 
-/// The file a shell reads its setup from, and the line that puts
-/// `~/.local/bin` on its PATH, as T3 Code's `pathSetup` gives them
-/// (`packages/shared/src/shell.ts`).
-pub fn setup(home: &Path, shell: &str) -> (PathBuf, String) {
+/// The file a login shell reads its setup from, which every Terminal of
+/// Moonship's is, and the line that puts `~/.local/bin` last on its PATH,
+/// so that it never goes before another program of the same name, as T3
+/// Code's `pathSetup` (`packages/shared/src/shell.ts`) does. `variable` is
+/// one of the login shell's environment. Never a file whose being there
+/// would keep the shell from reading one the person has; none for a shell
+/// whose setup Moonship does not know.
+pub fn setup(home: &Path, shell: &str, variable: &dyn Fn(&str) -> Option<OsString>) -> Option<(PathBuf, String)> {
     let name = Path::new(shell).file_name().and_then(OsStr::to_str).unwrap_or_default();
-    let posix = r#"export PATH="$HOME/.local/bin:$PATH""#.to_owned();
+    let posix = r#"export PATH="$PATH:$HOME/.local/bin""#.to_owned();
+    // The folder a variable names; the usual one where it is not set; none
+    // where it is not a plain folder, as the usual one is not read then.
+    let named = |name: &str, usual: PathBuf| match variable(name).filter(|value| !value.is_empty()) {
+        None => Some(usual),
+        Some(value) => Some(PathBuf::from(value)).filter(|folder| folder.is_absolute()),
+    };
     match name {
-        "zsh" => {
-            let folder = std::env::var_os("ZDOTDIR").map(PathBuf::from).filter(|dir| dir.is_absolute()).unwrap_or_else(|| home.to_owned());
-            (folder.join(".zshrc"), posix)
+        // zsh reads each of its files there is, `.zshrc` in ZDOTDIR. One
+        // set in ~/.zshenv without `export` is not seen from outside: no
+        // file then, rather than one zsh never reads.
+        "zsh" if variable("ZDOTDIR").is_none() && sets_zdotdir(&home.join(".zshenv")) => None,
+        "zsh" => Some((named("ZDOTDIR", home.to_owned())?.join(".zshrc"), posix)),
+        // A login bash reads only the first of these there is: that one,
+        // and `.bash_profile` made only where there is none.
+        "bash" => {
+            let first = [".bash_profile", ".bash_login", ".profile"].into_iter().map(|file| home.join(file)).find(|file| file.exists());
+            Some((first.unwrap_or_else(|| home.join(".bash_profile")), posix))
         }
-        "bash" if cfg!(target_os = "macos") => (home.join(".bash_profile"), posix),
-        "bash" => (home.join(".bashrc"), posix),
-        "fish" => {
-            let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|dir| dir.is_absolute()).unwrap_or_else(|| home.join(".config"));
-            (config.join("fish").join("config.fish"), "fish_add_path --append --path $HOME/.local/bin".to_owned())
-        }
-        _ => (home.join(".profile"), posix),
+        // fish reads `config.fish` after its `conf.d`, both.
+        "fish" => Some((named("XDG_CONFIG_HOME", home.join(".config"))?.join("fish").join("config.fish"), "fish_add_path --append --path $HOME/.local/bin".to_owned())),
+        // A login sh, dash or ksh reads `~/.profile` alone.
+        "sh" | "dash" | "ksh" | "mksh" => Some((home.join(".profile"), posix)),
+        _ => None,
     }
+}
+
+/// Whether a zsh file sets ZDOTDIR.
+fn sets_zdotdir(file: &Path) -> bool {
+    read_setup(file).ok().flatten().is_some_and(|text| text.lines().any(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("export ").map_or(line, str::trim_start);
+        line.starts_with("ZDOTDIR=")
+    }))
+}
+
+/// The most of a shell's file that is read.
+const MOST: u64 = 1 << 20;
+
+/// A shell's file: its words, None where there is none. Only a file, or a
+/// link to one, of 1 MB at most.
+fn read_setup(file: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let shown = file.display();
+    let meta = match std::fs::metadata(file) {
+        Ok(meta) => meta,
+        // A link to nothing is not a file to make where it points.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && std::fs::symlink_metadata(file).is_err() => return Ok(None),
+        Err(e) => return Err(format!("Cannot read {shown}: {e}.")),
+    };
+    if !meta.is_file() {
+        return Err(format!("{shown} is not a file, which Moonship leaves as it is."));
+    }
+    if meta.len() > MOST {
+        return Err(format!("{shown} is larger than 1 MB, so Moonship leaves it to you: add the line yourself."));
+    }
+    let mut text = String::new();
+    std::fs::File::open(file).and_then(|opened| opened.take(MOST + 1).read_to_string(&mut text)).map_err(|e| format!("Cannot read {shown}: {e}."))?;
+    if text.len() as u64 > MOST {
+        return Err(format!("{shown} is larger than 1 MB, so Moonship leaves it to you: add the line yourself."));
+    }
+    Ok(Some(text))
 }
 
 /// Puts the link in the folder, making the folder; never over a file of
@@ -107,11 +161,7 @@ pub fn install(exe: &Path, folder: &Path) -> Result<PathBuf, String> {
 /// says who put it there; every line that was there stays as it was.
 pub fn add_line(rc: &Path, line: &str) -> Result<(), String> {
     use std::io::Write;
-    let text = match std::fs::read_to_string(rc) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(format!("Cannot read {}: {e}.", rc.display())),
-    };
+    let text = read_setup(rc)?.unwrap_or_default();
     if text.lines().any(|known| known.trim() == line) {
         return Ok(());
     }
@@ -143,15 +193,16 @@ mod tests {
         let exe = home.join("Moonship");
         std::fs::write(&exe, "#!/bin/sh\n").unwrap();
         let bin = home.join(".local/bin");
-        assert_eq!(look(&exe, &home, "/bin/zsh", None).link, Link::None);
+        let none = |_: &str| None;
+        assert_eq!(look(&exe, &home, "/bin/zsh", None, &none).link, Link::None);
         let file = install(&exe, &bin).unwrap();
         assert_eq!(std::fs::canonicalize(&file).unwrap(), std::fs::canonicalize(&exe).unwrap());
-        assert_eq!(look(&exe, &home, "/bin/zsh", Some(OsStr::new("/usr/bin:/nope"))), Command {
+        assert_eq!(look(&exe, &home, "/bin/zsh", Some(OsStr::new("/usr/bin:/nope")), &none), Command {
             folder: bin.clone(),
             link: Link::Ours,
             on_path: Some(false),
-            rc: setup(&home, "/bin/zsh").0,
-            line: r#"export PATH="$HOME/.local/bin:$PATH""#.into(),
+            rc: Some(home.join(".zshrc")),
+            line: r#"export PATH="$PATH:$HOME/.local/bin""#.into(),
             added: false
         });
         // Again: nothing changes.
@@ -161,7 +212,7 @@ mod tests {
         std::fs::write(&file, "theirs").unwrap();
         assert!(install(&exe, &bin).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs");
-        assert_eq!(look(&exe, &home, "/bin/zsh", None).link, Link::Other(String::new()));
+        assert_eq!(look(&exe, &home, "/bin/zsh", None, &none).link, Link::Other(String::new()));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -169,7 +220,7 @@ mod tests {
     fn the_path_line_is_added_once_at_the_end_and_what_was_there_stays() {
         let home = folder("rc");
         let rc = home.join(".zshrc");
-        let line = r#"export PATH="$HOME/.local/bin:$PATH""#;
+        let line = r#"export PATH="$PATH:$HOME/.local/bin""#;
         std::fs::write(&rc, "alias ll='ls -l'\nexport EDITOR=vim").unwrap();
         add_line(&rc, line).unwrap();
         add_line(&rc, line).unwrap();
@@ -179,6 +230,43 @@ mod tests {
         let fish = home.join(".config/fish/config.fish");
         add_line(&fish, "fish_add_path --append --path $HOME/.local/bin").unwrap();
         assert!(std::fs::read_to_string(&fish).unwrap().ends_with("\nfish_add_path --append --path $HOME/.local/bin\n"));
+        // Neither a folder nor a file too large to read is written to.
+        assert!(add_line(&home.join(".config"), line).is_err());
+        let large = home.join(".large");
+        std::fs::write(&large, vec![b'#'; MOST as usize + 1]).unwrap();
+        assert!(add_line(&large, line).is_err() && std::fs::metadata(&large).unwrap().len() == MOST + 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_login_shell_gets_its_line_in_the_file_it_reads_and_no_file_that_would_hide_one() {
+        let home = folder("shells");
+        let none = |_: &str| None;
+        let file = |shell: &str| setup(&home, shell, &none).map(|(rc, _)| rc);
+        // bash reads the first there is of three: a home with `.profile`
+        // alone gets its line there, never a new `.bash_profile` that would
+        // keep bash from reading it.
+        std::fs::write(home.join(".profile"), "export EDITOR=vim\n").unwrap();
+        assert_eq!(file("/bin/bash"), Some(home.join(".profile")));
+        let (rc, line) = setup(&home, "/bin/bash", &none).unwrap();
+        add_line(&rc, &line).unwrap();
+        assert!(!home.join(".bash_profile").exists() && std::fs::read_to_string(home.join(".profile")).unwrap().starts_with("export EDITOR=vim\n"));
+        std::fs::write(home.join(".bash_login"), "").unwrap();
+        assert_eq!(file("/usr/local/bin/bash"), Some(home.join(".bash_login")));
+        std::fs::remove_file(home.join(".bash_login")).unwrap();
+        std::fs::remove_file(home.join(".profile")).unwrap();
+        assert_eq!(file("/bin/bash"), Some(home.join(".bash_profile")));
+        assert_eq!(file("/bin/sh"), Some(home.join(".profile")));
+        // zsh and fish in the folders the login shell names.
+        let zdotdir = |name: &str| (name == "ZDOTDIR").then(|| OsString::from("/z/dot"));
+        assert_eq!(setup(&home, "/bin/zsh", &zdotdir).map(|(rc, _)| rc), Some(PathBuf::from("/z/dot/.zshrc")));
+        assert_eq!(setup(&home, "/bin/zsh", &|_: &str| Some(OsString::from("z/dot"))), None);
+        assert_eq!(file("/opt/homebrew/bin/fish"), Some(home.join(".config/fish/config.fish")));
+        // A ZDOTDIR that only zsh sees: no file rather than one never read.
+        std::fs::write(home.join(".zshenv"), "  export ZDOTDIR=\"$HOME/.config/zsh\"\n").unwrap();
+        assert_eq!(file("/bin/zsh"), None);
+        // A shell Moonship does not know the setup of.
+        assert_eq!(file("/bin/tcsh"), None);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -713,7 +713,8 @@ fn read_command() -> CommandRead {
         let exe = std::env::current_exe().ok()?;
         let shell = std::env::var("SHELL").unwrap_or_default();
         let path = crate::agents::environment::login_path();
-        Some(command::look(&exe, &home, &shell, path.as_deref()))
+        let variable = |name: &str| crate::agents::environment::login_variable(name).or_else(|| std::env::var_os(name));
+        Some(command::look(&exe, &home, &shell, path.as_deref(), &variable))
     });
     (command, crate::agents::set_up().ok())
 }
@@ -1456,22 +1457,27 @@ impl Welcome {
         }
         // The folder not on the PATH: the line that puts it there.
         if let Some(command) = command.filter(|command| command.link == command::Link::Ours && command.on_path == Some(false)) {
-            let rc = shown_path(&command.rc);
-            if command.added {
+            let rc = command.rc.as_deref().map(shown_path);
+            if let (true, Some(rc)) = (command.added, &rc) {
                 let words = format!("Added to {rc}. A new terminal finds moonship.");
                 y += pen.lines(Rect { x: at.x + px(13.), y, width: at.width - px(26.), height: 0 }, &words, Style::Note, |t| t.status_label("done"), 2) + px(8.);
             } else {
-                let words = format!("~/.local/bin is not on your PATH yet. This line in {rc} puts it there:");
+                let words = match &rc {
+                    Some(rc) => format!("~/.local/bin is not on your PATH yet. This line in {rc} puts it there:"),
+                    None => "~/.local/bin is not on your PATH yet. Add this folder to it in your shell's own setup:".to_owned(),
+                };
                 y += pen.lines(Rect { x: at.x + px(2.), y, width: at.width - px(4.), height: 0 }, &words, Style::Note, |t| t.chrome.secondary, 2) + px(6.);
-                let add_words = format!("Add to {rc}");
-                let add_w = pen.button_wide(&add_words);
-                let code = Rect { x: at.x, y, width: at.width - add_w - px(10.), height: px(32.) };
+                let add_words = rc.as_ref().map(|rc| format!("Add to {rc}"));
+                let add_w = add_words.as_deref().map_or(0, |words| pen.button_wide(words) + px(10.));
+                let code = Rect { x: at.x, y, width: at.width - add_w, height: px(32.) };
                 pen.fill(code, 8., |t| t.chrome.tile);
                 pen.text(Rect { x: code.x + px(12.), width: code.width - px(46.), ..code }, &command.line, Style::Code, Align::Start, |t| t.chrome.label);
                 pen.said(&command.line);
                 let copied = self.copied.as_ref().is_some_and(|(part, _)| *part == Part::CopyPath);
                 pen.icon_button(Rect { x: code.x + code.width - px(30.), y: code.y + px(5.), width: px(24.), height: px(22.) }, Part::CopyPath, if copied { Icon::Check } else { Icon::Copy }, if copied { "Copied" } else { "Copy" });
-                pen.button(Rect { x: code.x + code.width + px(10.), y: code.y + px(2.), width: add_w, height: px(BUTTON) }, Part::AddLine, &add_words, Face::Plain);
+                if let Some(words) = &add_words {
+                    pen.button(Rect { x: code.x + code.width + px(10.), y: code.y + px(2.), width: add_w - px(10.), height: px(BUTTON) }, Part::AddLine, words, Face::Plain);
+                }
                 y += px(32. + 10.);
             }
         }

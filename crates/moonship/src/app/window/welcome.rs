@@ -426,7 +426,8 @@ impl Viewer {
             Outcome::AddLine => {
                 let Some(card) = &mut self.welcome else { return };
                 let Some(command) = card.page.command().cloned() else { return };
-                card.page.command_said = Some(welcome::command::add_line(&command.rc, &command.line).map(|()| command.rc.display().to_string()));
+                let Some(rc) = command.rc else { return };
+                card.page.command_said = Some(welcome::command::add_line(&rc, &command.line).map(|()| rc.display().to_string()));
                 card.page.read_command_again(&view.waker());
             }
             Outcome::Skill => {
