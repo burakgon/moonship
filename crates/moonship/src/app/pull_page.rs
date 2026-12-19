@@ -1679,11 +1679,11 @@ impl PullPage {
         }
         match self.outside {
             0 => {}
-            1 => words.push("1 comment by someone outside the repository is not told by itself.".into()),
-            n => words.push(format!("{n} comments by people outside the repository are not told by themselves.")),
+            1 => words.push("1 comment is from outside the repository: read it before your agent does.".into()),
+            n => words.push(format!("{n} comments are from outside the repository: read them before your agent does.")),
         }
         let words = words.join(" ");
-        let label = if self.asking { "Asking…" } else { "Tell the Agent" };
+        let label = if self.asking { "Asking…" } else { "Hand to the Agent" };
         let w = d.wide(Style::Tab, label) + d.px(26. + 20.);
         let button = Rect { x: at.x + at.width - w, y, width: w, height: d.px(BUTTON) };
         let text = Rect { x: at.x, y: y + d.px(6.), width: (button.x - at.x - d.px(16.)).max(1), height: 0 };
