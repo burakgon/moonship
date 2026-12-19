@@ -66,7 +66,7 @@
 - A profile can name another to start in its place while its plan is used up: When its plan is used up, on its page in Agents. The picker says so before you choose, “until 09:00 → Personal”, and a start that falls back says so once.
 - A chat that its plan stopped says until when. Go On at 05:24 sends “continue” then, once, into the conversation its plan stopped, and never after Stop or once anyone wrote. Continue with Personal starts the fallback in a new tab with the conversation so far in its field, for you to read and send.
 - Chats go on at a reset, in Settings, makes going on the way of every chat. It works for Claude Code and Codex, which tell when a plan starts anew.
-- A conversation its plan stopped shows that, not a failure: in its turn, on its row, in the bell and on the phones, in amber, with when the plan starts anew where the agent told.
+- A conversation its plan stopped waits for its plan, and shows that rather than a failure: in its turn, with a clock in amber on its row, in the bell and on the phones, with when the plan starts anew where the agent told. Claude Code and Codex tell the time; Gemini CLI and OpenCode in a chat tell the limit alone.
 - A project can always start with one profile, and its work always go in one place: Always Start With… and New Work Goes In in the project’s menu, or Always Start Orbit With This at the foot of the picker.
 - Show in Pickers, on a profile’s page, leaves a profile out of every picker. It stays signed in, and its conversations still resume.
 - A profile can have a colour, a dot before its name in the pickers, on its tabs and in the list.
@@ -106,15 +106,16 @@
 ### The list tells you who needs you
 
 - Mark a row Done with the tick on it or ⌘⇧S. It folds into a Done line at its project’s foot, and comes back by itself as soon as its agent works again, asks you something or fails.
-- Snooze a row with the clock on it or ⌃⌘S: In 1 Hour, This Evening, Tomorrow, Next Week, or Until a Time… such as fri 14:00. It comes back then, or earlier if its agent asks or fails.
+- A question is never put out of sight. A row whose agent asks you something stays in the list, “It asks you. Answer it, or snooze it.”, and snoozed, it still counts on the Dock and under Needs You.
+- Snooze a row with the clock on it or ⌃⌘S: In 1 Hour, In 3 Hours, This Evening, Tomorrow, Next Week, or Until a Time… such as fri 14:00. It comes back then, or earlier if its agent asks or fails.
 - Archive (Deletes Nothing), in a workspace’s menu or ⌃⌘A, takes it out of the list and keeps it whole. Go ▸ Archived Workspaces… lists them with Restore and Delete….
 - Each of the three says at the window’s foot what it did, with Undo. ⌘-click and Shift-click choose many rows, and a bar at the list’s foot acts on all of them.
 - The funnel at the list’s head shows All, Needs You, Working or Mine Today, and hides Done rows or workspaces without agents.
 - The bell at the list’s foot, or ⌘⇧I, lists every notification of the computer, newest first: what finished, asked or failed, a pull request’s checks and scheduled tasks. A press goes there. Every window shows the same list, and it is kept through a restart.
-- Notifications, in Settings, says what rings for each kind: a sound, a banner or the Dock’s number. Choose a sound of your own and its loudness, and quiet hours such as 22:00-08:00.
-- Mute Notifications, in a workspace’s or an agent’s menu, keeps its row and rings nothing for it.
+- Notifications, in Settings, says what rings for each kind: a sound, a banner or the Dock’s number, on Linux the number in the window’s title. Choose a sound of your own and its loudness, and quiet hours such as 22:00-08:00, when nothing sounds or comes up but the Dock still counts.
+- Mute Notifications, in a workspace’s or an agent’s menu, keeps its row and stops its sounds, banners and Dock number; a struck bell beside its name says so. A workspace’s mute holds for every agent in it.
 - A workspace is marked Done by itself when its pull request is merged, and, if you choose, once it was left untouched for some days. Neither touches a row whose agent works, asks or failed, and nothing is archived or deleted by itself.
-- From a shell: moonship notifications, and moonship list done, snooze, mute and read.
+- From a shell: moonship notifications, and moonship list done, snooze, mute and read. A program in a Terminal posts only checks and tasks, shown From Terminal 3 in the list and on the banner, and puts away or brings back only its own row. Archiving, muting and marking read are yours alone.
 
 ### Actions, and your own editor
 
