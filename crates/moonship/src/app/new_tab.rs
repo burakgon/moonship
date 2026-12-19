@@ -46,6 +46,9 @@ pub struct Profile {
     /// The colour it is marked with wherever it is named: its place among
     /// `crate::profiles::COLOURS`, which the theme's hues follow.
     pub colour: Option<usize>,
+    /// Since 0.30: which of `environment` are locked, their values kept
+    /// apart on its computer.
+    pub secret: Vec<String>,
 }
 
 impl Default for Profile {
@@ -66,6 +69,7 @@ impl Default for Profile {
             fallback: String::new(),
             hidden: false,
             colour: None,
+            secret: Vec::new(),
         }
     }
 }
@@ -123,6 +127,7 @@ pub fn profiles(root: &Value) -> Option<Vec<Profile>> {
             fallback: said("fallback"),
             hidden,
             colour: hue_of(&said("colour")),
+            secret: array(v, "secret").unwrap_or_default().iter().filter_map(|name| name.as_str().filter(|name| !name.is_empty() && !name.chars().any(char::is_control))).map(str::to_owned).collect(),
         })
     };
     Some(listed.iter().filter_map(profile).take(64).collect())
@@ -410,6 +415,35 @@ pub fn left_of(window: &crate::usage::Window) -> (f32, Tone) {
         return (0.0, Tone::Error);
     }
     ((100.0 - window.used).floor(), if low(window) { Tone::Warning } else { Tone::Plain })
+}
+
+/// What a window of a plan has left, in the words every place says it in
+/// (0.30): `19% left · resets 18:44`, or `used up until 09:00`; without
+/// when it starts anew where its agent does not say. Begins in small
+/// letters: who writes it first in a line makes its first a capital.
+pub fn left_words(window: &crate::usage::Window, now: u64, offset: i64) -> String {
+    let when = window.resets.map(|at| crate::usage::when(at, now, offset));
+    match (left_of(window), when) {
+        ((_, Tone::Error), Some(when)) => format!("used up until {when}"),
+        ((_, Tone::Error), None) => "used up".to_owned(),
+        ((left, _), Some(when)) => format!("{left}% left · resets {when}"),
+        ((left, _), None) => format!("{left}% left"),
+    }
+}
+
+/// The same, short, where there is no room for when: `19% left`, or
+/// `used up until 09:00`, which says when it is used up for.
+pub fn left_short(window: &crate::usage::Window, now: u64, offset: i64) -> String {
+    match left_of(window) {
+        (_, Tone::Error) => left_words(window, now, offset),
+        (left, _) => format!("{left}% left"),
+    }
+}
+
+/// `words` with a capital first letter, as a line begins.
+pub fn capital_first(words: &str) -> String {
+    let mut chars = words.chars();
+    chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
 /// The window of a plan a profile's row shows: the one its computer says

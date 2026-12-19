@@ -82,6 +82,10 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// A value locked, kept apart from the file that names it; and one in
+    /// plain text, the lock open.
+    Lock,
+    LockOpen,
     /// For menus and the sections of Settings: what destroys, the keys, how
     /// it looks, what it is, a window divided down, and going back a step.
     Trash,
@@ -502,6 +506,16 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Lock | Icon::LockOpen => {
+            let body = round([(3.6, 7.4), (12.4, 7.4), (12.4, 13.6), (3.6, 13.6), (3.6, 7.4)], 1.2);
+            // Closed, both legs reach the body; open, the shackle is up and
+            // its right leg stops short of it.
+            let (top, right) = if icon == Icon::Lock { (5.2, 7.4) } else { (3.9, 5.1) };
+            let mut shackle = vec![(5.4, 7.4), (5.4, top)];
+            shackle.extend(arc((8.0, top), 2.6, 0.5, 1.0));
+            shackle.push((10.6, right));
+            vec![body, stroke(shackle)]
+        }
         Icon::Play => vec![round([(5.0, 3.0), (12.8, 8.0), (5.0, 13.0), (5.0, 3.0)], 1.3)],
         Icon::Flask => vec![
             round([(6.6, 2.6), (6.6, 6.4), (2.9, 12.0), (3.6, 13.3), (12.4, 13.3), (13.1, 12.0), (9.4, 6.4), (9.4, 2.6)], 0.9),
@@ -597,7 +611,9 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 78] = [
+    const ALL: [Icon; 80] = [
+        Icon::Lock,
+        Icon::LockOpen,
         Icon::Plus,
         Icon::Close,
         Icon::Check,

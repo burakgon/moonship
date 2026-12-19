@@ -89,7 +89,9 @@ fn the_bar_says_what_each_plan_has_left_in_its_tone_and_a_press_opens_what_they_
     let said: Vec<(&str, &str)> = chips.iter().map(|(id, _, words)| (id.as_str(), words.as_str())).collect();
     // In the list's order; the signed out one has none, and neither have
     // the stand-ins of the agents as installed, which tell nothing of it.
-    assert_eq!(said, [("local.claude@work", "plain Work 81% left"), ("local.claude@low", "waiting Low 12% left"), ("local.claude@out", "failed Out 0% left")]);
+    // What is left in words, the one used up until when (0.30).
+    assert_eq!(said[..2], [("local.claude@work", "plain Work 81% left"), ("local.claude@low", "waiting Low 12% left")]);
+    assert!(said[2].0 == "local.claude@out" && said[2].1.starts_with("failed Out used up"), "{said:?}");
     let scene = app.scene();
     // One line along the bottom, 30 points high, the word Usage 12 points
     // from the window's edge and the chips after it.
@@ -195,7 +197,8 @@ fn with_the_sidebar_hidden_the_bar_stays_as_it_was_and_a_narrow_window_folds_the
     app.ask("resize 640 560");
     see(&mut app, "\nfoot-more ");
     let standing: Vec<String> = chips(&mut app).into_iter().map(|(id, ..)| id).collect();
-    assert!(["out", "low"].iter().all(|id| standing.contains(&format!("local.claude@{id}"))) && !standing.contains(&"local.claude@work".to_owned()), "{standing:?}");
+    // Chips in words are wider: the one with least left stands, Work folds first.
+    assert!(standing.contains(&"local.claude@out".to_owned()) && !standing.contains(&"local.claude@work".to_owned()), "{standing:?}");
     let more = rect_of(&app.scene(), "foot-more more ");
     assert!(more[0] + more[2] - 14 <= 1280 - 24, "{}", app.scene());
     let folded = app.scene().lines().find_map(|line| line.strip_prefix("foot-more more ")).unwrap().rsplit(' ').next().unwrap().to_owned();

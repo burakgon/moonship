@@ -73,6 +73,14 @@ pub enum Spot {
     Unset(usize),
     KeyRemove(usize),
     KeyKeep(usize),
+    /// Since 0.30: a row's lock; + Add Variable, Paste .env… and what the
+    /// paste asks; Lock Them, for values in plain text that look like keys.
+    Lock(usize),
+    AddVariable,
+    PasteEnv,
+    PasteAdd,
+    PasteCancel,
+    LockKeys,
     /// Choose… beside a program's field: the system's panel.
     ChooseProgram,
     /// The form's agent, and whose sign-in it uses: `own` or a profile.
@@ -121,6 +129,12 @@ impl Spot {
             Spot::Unset(_) => "unset",
             Spot::KeyRemove(_) => "key-remove",
             Spot::KeyKeep(_) => "key-keep",
+            Spot::Lock(_) => "lock",
+            Spot::AddVariable => "add-variable",
+            Spot::PasteEnv => "paste-env",
+            Spot::PasteAdd => "paste-add",
+            Spot::PasteCancel => "paste-cancel",
+            Spot::LockKeys => "lock-keys",
             Spot::ChooseProgram => "choose-program",
             Spot::FormAgent(_) => "new-agent",
             Spot::FormSignIn(_) => "new-sign-in",
@@ -218,6 +232,8 @@ enum Part {
     /// ×; what its × asks.
     Eye(usize, bool),
     Cross(usize),
+    /// Its lock, locked or not.
+    Lock(usize, bool),
     Asks(usize),
     /// Saved, beside what its computer took.
     Saved(Kept),
@@ -247,6 +263,7 @@ impl Part {
             Part::Field(control, _) => Some(Spot::Field(*control)),
             Part::Select(control, _) => Some(Spot::Select(*control)),
             Part::Eye(at, _) => Some(Spot::Eye(*at)),
+            Part::Lock(at, _) => Some(Spot::Lock(*at)),
             Part::Cross(at) => Some(Spot::Unset(*at)),
             Part::AgentChip(agent, _) => Some(Spot::FormAgent(*agent)),
             Part::Choice(who, ..) => Some(Spot::FormSignIn(who.clone())),
@@ -353,7 +370,7 @@ impl Layout {
         if self.tiles || self.list.width < self.px(LIST) || !matches!(page.reading(id), Some(Told::Problem(Problem::SignedOut))) {
             return None;
         }
-        let (w, h) = (self.button_wide("Sign in…"), self.px(24.));
+        let (w, h) = (self.button_wide("Sign In…"), self.px(24.));
         Some(Rect { x: r.x + r.width - self.px(10.) - w, y: r.y + (r.height - h) / 2, width: w, height: h })
     }
 
@@ -730,9 +747,13 @@ impl Agents {
         parts.push((Part::Column("Name".to_owned()), Rect { x: value_x + px(10.), y: *y, width: name_w, height: px(14.) }));
         parts.push((Part::Column("Value".to_owned()), Rect { x: value_left + px(10.), y: *y, width: field_w, height: px(14.) }));
         *y += px(14. + 4.);
-        parts.push((Part::Label("Environment".to_owned()), Rect { x, y: *y - px(4.), width: label_w, height: px(CONTROL + 8.) }));
+        parts.push((Part::Label("Variables".to_owned()), Rect { x, y: *y - px(4.), width: label_w, height: px(CONTROL + 8.) }));
+        let locks = editable && self.can_lock();
+        // The row to type the next in stands where it is typed in, or where
+        // there is none yet: + Add Variable brings it.
+        let last = self.empty_row();
         let rows: Vec<(usize, &environment::Row)> = match editable {
-            true => self.env.iter().enumerate().collect(),
+            true => self.env.iter().enumerate().filter(|(at, _)| *at != last || self.empty_row_shown()).collect(),
             false => self.env.iter().enumerate().filter(|(_, row)| row.held.is_some()).collect(),
         };
         for (at, row) in rows {
@@ -745,12 +766,20 @@ impl Agents {
                 _ => parts.push((Part::Variable(held.clone()), name_at)),
             }
             if editable {
-                parts.push((Part::Field(Control::EnvValue(environment::field_at(at)), "value".into()), value_at));
+                // A locked value kept is never told: where it is kept
+                // stands in its field until a new one is typed.
+                let placeholder = if row.held.is_some() && self.is_locked(at) { self.kept_words() } else { "value".to_owned() };
+                parts.push((Part::Field(Control::EnvValue(environment::field_at(at)), placeholder), value_at));
             } else {
                 parts.push((Part::Variable(String::new()), value_at));
             }
             // At the value's end, inside it: Saved, then the eye.
             let mut end = value_at.x + value_at.width - px(4.);
+            if locks {
+                let lock = Rect { x: end - px(24.), y: line.y + (line.height - px(24.)) / 2, width: px(24.), height: px(24.) };
+                parts.push((Part::Lock(at, self.is_locked(at)), lock));
+                end = lock.x - px(4.);
+            }
             if let Some(open) = self.eye(at).filter(|_| editable) {
                 let eye = Rect { x: end - px(24.), y: line.y + (line.height - px(24.)) / 2, width: px(24.), height: px(24.) };
                 parts.push((Part::Eye(at, open), eye));
@@ -794,8 +823,62 @@ impl Agents {
             }
             *y += px(16.) * lines.len() as i32 + px(2.);
         }
+        // + Add Variable and Paste .env…, under the rows.
         if editable {
-            let lines = lines_of(environment::NOTE, Style::Note, value_w - px(10.), 2, scale);
+            let (add, paste) = ("Add Variable", "Paste .env…");
+            let add_w = wide(Style::Entry, add, scale) + px(22. + 18.);
+            let paste_w = wide(Style::Entry, paste, scale) + px(22.);
+            parts.push((Part::Button(Spot::AddVariable, format!("+ {add}"), Look::Plain), Rect { x: value_x, y: *y, width: add_w, height: px(CONTROL) }));
+            parts.push((Part::Button(Spot::PasteEnv, paste.to_owned(), Look::Plain), Rect { x: value_x + add_w + gap, y: *y, width: paste_w, height: px(CONTROL) }));
+            *y += px(CONTROL) + gap;
+        }
+        // What Paste .env… found, to add or not.
+        if let Some((found, left)) = self.env_paste.as_ref().filter(|_| editable) {
+            let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
+            let said = match found.len() {
+                0 => "The clipboard holds no NAME=value lines. Copy the lines of a .env file, then press Paste .env… again.".to_owned(),
+                n => {
+                    let shown = names.iter().take(8).copied().collect::<Vec<_>>().join(", ");
+                    let more = if n > 8 { format!(" and {} more", n - 8) } else { String::new() };
+                    let lock = if locks { ", each locked" } else { "" };
+                    let out = if *left > 0 { format!(" The other {left} lines are left out: {} at most at once.", environment::MOST_PASTED) } else { String::new() };
+                    format!("Found {n} {} on the clipboard{lock}: {shown}{more}.{out}", if n == 1 { "variable" } else { "variables" })
+                }
+            };
+            let lines = lines_of(&said, Style::Note, value_w - px(10.), 4, scale);
+            for (n, line) in lines.iter().enumerate() {
+                parts.push((Part::Words(line.clone(), Ink::Secondary, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
+            }
+            *y += px(16.) * lines.len() as i32 + px(4.);
+            let cancel = if found.is_empty() { "Close" } else { "Cancel" };
+            let cancel_w = wide(Style::Entry, cancel, scale) + px(22.);
+            let mut bx = value_x;
+            if !found.is_empty() {
+                let add = if found.len() == 1 { "Add 1 Variable".to_owned() } else { format!("Add {} Variables", found.len()) };
+                let add_w = wide(Style::Entry, &add, scale) + px(22.);
+                parts.push((Part::Button(Spot::PasteAdd, add, Look::Primary), Rect { x: bx, y: *y, width: add_w, height: px(CONTROL) }));
+                bx += add_w + gap;
+            }
+            parts.push((Part::Button(Spot::PasteCancel, cancel.to_owned(), Look::Plain), Rect { x: bx, y: *y, width: cancel_w, height: px(CONTROL) }));
+            *y += px(CONTROL) + gap;
+        }
+        // Values in plain text that look like keys, offered to be locked.
+        let plain = if editable { self.plain_keys() } else { Vec::new() };
+        if !plain.is_empty() {
+            let said = format!("{} {} plain text in the profiles file, which agents can read.", crate::versions::and(&plain), if plain.len() == 1 { "is" } else { "are" });
+            let button = if plain.len() == 1 { "Lock It" } else { "Lock Them" };
+            let button_w = wide(Style::Entry, button, scale) + px(22.);
+            let lines = lines_of(&said, Style::Note, value_w - button_w - px(20.), 2, scale);
+            for (n, line) in lines.iter().enumerate() {
+                // No failure: in the secondary ink, its button beside it.
+                parts.push((Part::Words(line.clone(), Ink::Secondary, Style::Note), Rect { x: value_x + px(10.), y: *y + px(6.) + px(16.) * n as i32, width: value_w - button_w - px(20.), height: px(16.) }));
+            }
+            parts.push((Part::Button(Spot::LockKeys, button.to_owned(), Look::Plain), Rect { x: value_x + value_w - button_w, y: *y, width: button_w, height: px(CONTROL) }));
+            *y += px(CONTROL).max(px(16.) * lines.len() as i32 + px(8.)) + gap;
+        }
+        if editable {
+            let note = if self.can_lock() { environment::NOTE } else { environment::NOTE_BEFORE };
+            let lines = lines_of(note, Style::Note, value_w - px(10.), 3, scale);
             for (n, said) in lines.iter().enumerate() {
                 parts.push((Part::Words(said.clone(), Ink::Tertiary, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
             }
@@ -1030,7 +1113,10 @@ impl Agents {
                     let name = whose.trim_end_matches("'s").to_owned();
                     entries.push((id, format!("Share {whose} sign-in"), format!("The same account and plan as {name}. Nothing to sign in.")));
                 }
-                entries.push(("own".to_owned(), "Sign in separately".to_owned(), "An account and a plan of its own. It asks you to sign in at its first start.".to_owned()));
+                // Signed in as it is added, where its computer makes it whole
+                // in one request (since 0.27): Add and Sign In… says so.
+                let line = if section.setup { "An account and a plan of its own: Add and Sign In… opens it in a Terminal to sign in." } else { "An account and a plan of its own. It asks you to sign in at its first start." };
+                entries.push(("own".to_owned(), "Sign in separately".to_owned(), line.to_owned()));
                 if setup {
                     entries.push((FOLDER.to_owned(), "Use a folder that is signed in already…".to_owned(), format!("For a setup you made yourself, such as {}.", folder_example(adding.agent))));
                 }
@@ -1212,9 +1298,9 @@ impl Agents {
         caption(&mut parts, &mut y, plan);
         let sign_in = |parts: &mut Vec<(Part, Rect)>, y: &mut i32, words: String| {
             let row = Rect { x: r.x, y: *y, width: r.width, height: px(LIMIT) };
-            let w = button_w("Sign in…");
+            let w = button_w("Sign In…");
             parts.push((Part::Words(words, Ink::Secondary, Style::Entry), Rect { width: r.width - w - px(12.), ..row }));
-            parts.push((Part::Button(Spot::SignIn(profile.id.clone()), "Sign in…".to_owned(), Look::Plain), Rect { x: r.x + r.width - w, y: row.y + (row.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
+            parts.push((Part::Button(Spot::SignIn(profile.id.clone()), "Sign In…".to_owned(), Look::Plain), Rect { x: r.x + r.width - w, y: row.y + (row.height - px(CONTROL)) / 2, width: w, height: px(CONTROL) }));
             *y += px(LIMIT);
         };
         let why = |words: &str| (Part::Words(words.to_owned(), Ink::Secondary, Style::Entry), Rect { x: r.x, y, width: r.width, height: px(LIMIT) });
@@ -1668,7 +1754,7 @@ impl Agents {
     fn controls(&self, layout: &Layout) -> Vec<Spot> {
         // A variable's eye and × are pressed, not gone through: Tab goes
         // from a name to its value and to the next row's name.
-        let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_))).collect();
+        let mut controls: Vec<Spot> = layout.parts.iter().chain(&layout.foot).filter_map(|(part, _)| part.spot()).filter(|spot| !matches!(spot, Spot::Eye(_) | Spot::Unset(_) | Spot::Lock(_))).collect();
         controls.dedup();
         controls
     }
@@ -1818,6 +1904,27 @@ impl Agents {
             Spot::KeyRemove(at) if self.env_removing == Some(at) => self.unset_now(at, waker),
             Spot::KeyRemove(_) => {}
             Spot::KeyKeep(_) => self.keep_key(),
+            Spot::Lock(at) => self.press_lock(at, waker),
+            Spot::AddVariable => self.add_variable(),
+            Spot::PasteEnv => {
+                let text = view.pasteboard_text().unwrap_or_default();
+                self.env_paste = Some(match environment::pasted(&text) {
+                    Some(mut found) => {
+                        found.retain(|(name, _)| !name.is_empty());
+                        let left = found.len().saturating_sub(environment::MOST_PASTED);
+                        found.truncate(environment::MOST_PASTED);
+                        (found, left)
+                    }
+                    None => (Vec::new(), 0),
+                });
+            }
+            Spot::PasteAdd => {
+                if let Some((found, left)) = self.env_paste.take() {
+                    self.add_pasted(found, left, waker);
+                }
+            }
+            Spot::PasteCancel => self.env_paste = None,
+            Spot::LockKeys => self.lock_plain_keys(waker),
             Spot::ChooseProgram => {
                 self.asked_program = true;
                 return Outcome::ChooseProgram;
@@ -2079,6 +2186,13 @@ impl Agents {
                             Some(spot) if spot.pressable() => Pointer::Link,
                             _ => Pointer::Arrow,
                         });
+                        if self.hover != spot {
+                            let tip = spot.as_ref().and_then(|spot| self.row_tip(spot));
+                            let had = self.hover.as_ref().and_then(|spot| self.row_tip(spot));
+                            if tip.is_some() || had.is_some() {
+                                view.tool_tip(tip.as_deref());
+                            }
+                        }
                         self.hover = spot;
                     }
                     MouseKind::Down if !layout.sheet.contains(mouse.x, mouse.y) => {
@@ -2247,10 +2361,13 @@ impl Agents {
             let mut end = r.x + r.width - p.px(10.);
             if let Some(profile) = profile {
                 if let Some(b) = layout.row_sign_in(self, &profile.id, *r) {
-                    draw_button(&mut p, b, "Sign in…", Look::Plain, lit(&Spot::RowSignIn(profile.id.clone())), false, theme);
+                    draw_button(&mut p, b, "Sign In…", Look::Plain, lit(&Spot::RowSignIn(profile.id.clone())), false, theme);
                     end = b.x - p.px(6.);
                 } else if let Some((left, tone)) = self.row_left(section, &profile.id) {
-                    let words = format!("{left}%");
+                    // As every place says it; a plan used up in the waiting
+                    // colour, which is no failure.
+                    let words = if tone == Tone::Error { "used up".to_owned() } else { format!("{left}% left") };
+                    let tone = if tone == Tone::Error { Tone::Warning } else { tone };
                     let w = wide(Style::Figure, &words, scale);
                     let ink = if tone == Tone::Plain { c.secondary } else { new_tab::ink(tone, theme) };
                     p.text(Rect { x: end - w, width: w, ..*r }, &words, Style::Figure, Align::End, ink);
@@ -2450,6 +2567,15 @@ impl Agents {
                     let ink = if *open { theme.accent() } else if lit(&spot) { c.label } else { c.secondary };
                     p.sized(Rect { x: r.x + (r.width - p.px(15.)) / 2, width: p.px(15.), ..*r }, Icon::Eye, 15., ink);
                 }
+                Part::Lock(at, locked) => {
+                    let spot = Spot::Lock(*at);
+                    if (lit(&spot) || focused(&spot)) && !self.held(&spot) {
+                        p.fill(*r, the_scale::CONTROL, theme.over());
+                    }
+                    let ink = if *locked || lit(&spot) { c.label } else { c.tertiary };
+                    let icon = if *locked { Icon::Lock } else { Icon::LockOpen };
+                    p.sized(Rect { x: r.x + (r.width - p.px(14.)) / 2, width: p.px(14.), ..*r }, icon, 14., ink);
+                }
                 Part::Cross(at) => {
                     let spot = Spot::Unset(*at);
                     if (lit(&spot) || focused(&spot)) && !self.held(&spot) {
@@ -2589,7 +2715,7 @@ impl Agents {
                     Tone::Error => "out",
                     _ => "plain",
                 };
-                return format!("{tone} {left}%");
+                return if tone == "out" { "out used up".to_owned() } else { format!("{tone} {left}% left") };
             }
             match section.connection.reading(&profile.id) {
                 Some(Told::Problem(Problem::SignedOut)) => "sign-in".to_owned(),
@@ -2693,6 +2819,11 @@ impl Agents {
                     let spot = Spot::Eye(*at);
                     let held = if self.held(&spot) { " held" } else { "" };
                     let _ = writeln!(out, "button agents-eye {name} {} {r}{}{held} | {}", self.row_word(*at), if *open { " open" } else { "" }, if *open { "Hide" } else { "Show" });
+                }
+                Part::Lock(at, locked) => {
+                    let spot = Spot::Lock(*at);
+                    let held = if self.held(&spot) { " held" } else { "" };
+                    let _ = writeln!(out, "button agents-lock {name} {} {r}{}{held} | {}", self.row_word(*at), if *locked { " locked" } else { "" }, if *locked { "Locked" } else { "Plain Text" });
                 }
                 Part::Cross(at) => {
                     let spot = Spot::Unset(*at);
@@ -2965,9 +3096,9 @@ mod tests {
         assert_eq!(said("agy"), "Not signed in · 1.6.0");
         assert_eq!(page.second_line(section, &Pick::Missing(Agent::OpenCode)), format!("Not installed on {}", section.place()));
         let described = page.describe((2720, 1700), 2.);
-        assert!(described.contains(" | Claude Code · work | Max · 2.1.352 | plain 81%\n"), "{described}");
-        assert!(described.contains(" | Claude Code | Max · 2.1.352 | low 12%\n"), "{described}");
-        assert!(described.contains("agents-account local.codex ") && described.contains(" update | Codex | Plus · 0.178.0 → 0.179.0 | plain 59%\n"), "{described}");
+        assert!(described.contains(" | Claude Code · work | Max · 2.1.352 | plain 81% left\n"), "{described}");
+        assert!(described.contains(" | Claude Code | Max · 2.1.352 | low 12% left\n"), "{described}");
+        assert!(described.contains("agents-account local.codex ") && described.contains(" update | Codex | Plus · 0.178.0 → 0.179.0 | plain 59% left\n"), "{described}");
         assert!(described.contains("\nbutton agents-row-sign-in local.agy "), "{described}");
         assert!(described.contains("\nbutton agents-update-all local ") && described.contains(" | Update 1 agent\n"), "{described}");
         assert!(described.contains("\nagents-tab studio ") && described.contains("\nagents-missing local.opencode "), "{described}");
@@ -3004,7 +3135,8 @@ mod tests {
             let (rings, tiles) = drawn(&|marks| chips.marks(None, theme, marks, 2.));
             assert_eq!((rings, tiles), (left.clone(), vec![Agent::Claude, Agent::Claude, Agent::Codex]), "the chips");
             // The popover's blocks: a tile each; their limits are bars.
-            assert_eq!(drawn(&|marks| popover.draw((2720, 1700), 2., theme, marks)).1, [Agent::Claude, Agent::Claude, Agent::Codex], "the popover");
+            // And the row of the one signed out, with its Sign In… (0.30).
+            assert_eq!(drawn(&|marks| popover.draw((2720, 1700), 2., theme, marks)).1, [Agent::Claude, Agent::Claude, Agent::Codex, Agent::Antigravity], "the popover");
             // A ring on each row of the list, a tile on each row and atop the
             // chosen account.
             let (rings, tiles) = drawn(&|marks| {

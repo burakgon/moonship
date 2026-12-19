@@ -55,11 +55,13 @@ pub(crate) use drafts::let_go_pending;
 /// known which agent it is.
 fn held_by(route: &Connection, bar: &Bar, id: u32) -> Option<composer::HeldBy> {
     let Some(profile) = bar.profile_of(id) else {
-        return bar.agent_in(id).map(|agent| composer::HeldBy { agent, account: String::new(), left: None });
+        return bar.agent_in(id).map(|agent| composer::HeldBy { agent, account: String::new(), left: None, said: String::new() });
     };
     let told = route.reading(&profile.id);
-    let left = told.as_ref().and_then(crate::app::new_tab::shown_window).map(crate::app::new_tab::left_of);
-    Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left })
+    let window = told.as_ref().and_then(crate::app::new_tab::shown_window);
+    let left = window.map(crate::app::new_tab::left_of);
+    let said = window.map(|window| crate::app::new_tab::left_words(window, crate::app::new_tab::now(), crate::app::new_tab::offset())).unwrap_or_default();
+    Some(composer::HeldBy { agent: profile.agent, account: profile.name.clone(), left, said })
 }
 
 /// What the window asks of a chat from its menus.
@@ -422,7 +424,9 @@ impl Talks {
                         // The picture of a button says little: it has words.
                         view.tool_tip(match (&dock, &lit) {
                             (Some(composer::Press::Room), _) => talk.fullness(),
-                            (Some(composer::Press::Model), _) => talk.model_tip(),
+                            // Why the model cannot change here (write); else the
+                            // chip's dot in words, where the plan runs low (profiles).
+                            (Some(composer::Press::Model), _) => talk.model_tip().or_else(|| talk.held_by.as_ref().filter(|held| composer::low(held.left) && !held.said.is_empty()).map(|held| crate::app::new_tab::capital_first(&held.said))),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
                             (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
                             (_, Some(Hit::Read(reading::Spot::More))) => Some("More: fork, ask on the side, continue elsewhere".to_owned()),

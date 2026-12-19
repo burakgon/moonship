@@ -154,8 +154,11 @@ impl Talk {
         let wide = |style: Style, words: &str| px(text::wide(style, words));
         let c = &t.chrome;
         let r = Rect { x: column.x, y: top - px(HIGH), width: column.width, height: px(HIGH - 6.) };
-        // A row of the window's: its group, the plan's ring the one red.
+        // A row of the window's, amber as the turn's line "Plan ran out" is
+        // (0.30): a plan used up is no failure, and nothing in it is red.
         crate::app::look::group(p, r, t);
+        let amber = t.status_label("blocked");
+        p.fill(r, crate::app::theme::scale::GROUP, crate::app::card::tint(amber, 0x2e));
         let (long, short, mut controls) = self.going_forms();
         // The controls from the right. Where all does not fit, the words
         // say it shorter first, then Continue says less, and last the
@@ -186,7 +189,7 @@ impl Talk {
         }
         // The plan's ring, empty, then the words, as much as fits.
         let ring = Rect { x: r.x + px(12.), y: r.y + (r.height - px(14.)) / 2, width: px(14.), height: px(14.) };
-        marks::ring(p, ring, 0., Tone::Error, t);
+        marks::ring(p, ring, 0., Tone::Warning, t);
         let at = ring.x + ring.width + px(8.);
         let room = (x - px(8.) - at).max(0);
         if room > px(24.) {

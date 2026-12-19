@@ -72,6 +72,18 @@ impl Viewer {
                 self.open_agents(view, Show::First);
                 true
             }
+            // In a Terminal on its computer, where it signs in as it does by
+            // itself, as Sign In… on the Agents page.
+            Outcome::SignIn(id) => {
+                let computer = popover.computer.clone();
+                let profile = self.bar.as_ref().and_then(|bar| bar.projects.profiles.as_ref()).and_then(|profiles| profiles.iter().find(|profile| profile.id == id)).cloned();
+                self.usage_popover = None;
+                if let Some(profile) = profile {
+                    self.sign_in_on(view, &computer, &profile);
+                }
+                view.request_frame();
+                true
+            }
         }
     }
 

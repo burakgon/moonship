@@ -1401,8 +1401,9 @@ impl Core {
                 text: crate::directory::programs().into_iter().take(1024).map(|(name, state)| format!("{name}\t{state}\n")).collect(),
             },
             // What runs a profile's agent, for who asks its own program of
-            // its plan on this computer: never over a Bridge.
-            Request::Runs { profile } => match crate::profiles::runs(&profile) {
+            // its plan on this computer: never over a Bridge. Its locked
+            // values for a person alone, never for a program in a Terminal.
+            Request::Runs { profile } => match crate::profiles::runs(&profile, self.who_asks(client).person()) {
                 Ok(text) => Reply::Text { text },
                 Err(reason) => Reply::Failed { reason },
             },

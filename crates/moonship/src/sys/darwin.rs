@@ -480,6 +480,77 @@ unsafe extern "C" {
         item: *mut *mut c_void,
     ) -> i32;
     fn SecKeychainItemFreeContent(attributes: *mut c_void, data: *mut c_void) -> i32;
+    fn SecKeychainAddGenericPassword(
+        keychain: *const c_void,
+        service_length: u32,
+        service: *const u8,
+        account_length: u32,
+        account: *const u8,
+        password_length: u32,
+        password: *const c_void,
+        item: *mut *mut c_void,
+    ) -> i32;
+    fn SecKeychainItemModifyAttributesAndData(item: *mut c_void, attributes: *const c_void, length: u32, data: *const c_void) -> i32;
+    fn SecKeychainItemDelete(item: *mut c_void) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: *const c_void);
+}
+
+/// The item of the person's keychains of `service` and `account`, which the
+/// caller gives back with `CFRelease`; or the status the keychain answered.
+fn keychain_item(service: &str, account: &str) -> Result<*mut c_void, i32> {
+    let mut item: *mut c_void = ptr::null_mut();
+    // SAFETY: the names are read for their lengths only; no password is asked for.
+    let status = unsafe {
+        SecKeychainFindGenericPassword(ptr::null(), service.len() as u32, service.as_ptr(), account.len() as u32, account.as_ptr(), ptr::null_mut(), ptr::null_mut(), &mut item)
+    };
+    if status != 0 || item.is_null() {
+        return Err(if status == 0 { -25300 } else { status });
+    }
+    Ok(item)
+}
+
+/// Keeps `password` as the generic item of `service` and `account` in the
+/// person's default keychain, in place of the one there was. Waits as
+/// `keychain_password` does: never on the window's thread.
+pub fn keychain_put(service: &str, account: &str, password: &[u8]) -> Result<(), i32> {
+    let length = u32::try_from(password.len()).map_err(|_| -50)?;
+    match keychain_item(service, account) {
+        Ok(item) => {
+            // SAFETY: an item the keychain gave, and bytes alive for the call.
+            let status = unsafe { SecKeychainItemModifyAttributesAndData(item, ptr::null(), length, password.as_ptr().cast()) };
+            // SAFETY: given back once.
+            unsafe { CFRelease(item) };
+            if status == 0 { Ok(()) } else { Err(status) }
+        }
+        Err(-25300) => {
+            // SAFETY: the names and the password are read for their lengths only.
+            let status = unsafe {
+                SecKeychainAddGenericPassword(ptr::null(), service.len() as u32, service.as_ptr(), account.len() as u32, account.as_ptr(), length, password.as_ptr().cast(), ptr::null_mut())
+            };
+            if status == 0 { Ok(()) } else { Err(status) }
+        }
+        Err(status) => Err(status),
+    }
+}
+
+/// Takes the generic item of `service` and `account` out of the person's
+/// keychains; one that is not there is no failure.
+pub fn keychain_delete(service: &str, account: &str) -> Result<(), i32> {
+    match keychain_item(service, account) {
+        Ok(item) => {
+            // SAFETY: an item the keychain gave, given back once after.
+            let status = unsafe { SecKeychainItemDelete(item) };
+            // SAFETY: as above.
+            unsafe { CFRelease(item) };
+            if status == 0 { Ok(()) } else { Err(status) }
+        }
+        Err(-25300) => Ok(()),
+        Err(status) => Err(status),
+    }
 }
 
 /// The password of a generic item of the person's keychains, by its

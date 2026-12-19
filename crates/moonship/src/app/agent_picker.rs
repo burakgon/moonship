@@ -137,6 +137,9 @@ pub struct Held {
     pub options: [Option<Offered>; 2],
     /// Where its agent told no models: what stands in for them.
     pub instead: Option<Instead>,
+    /// Since 0.30: whether it thinks, where its agent switches that on and
+    /// off; a switch under Effort, with its key.
+    pub thinking: Option<bool>,
 }
 
 /// What stands in where the chat's agent told no models (0.29): what a
@@ -160,6 +163,10 @@ pub struct Offered {
     /// Its values: a model's with what the agent says of it.
     pub choices: Vec<Choice>,
 }
+
+/// The thinking key, as the menu shows it beside its switch: the chat's
+/// own (⌥T, `talk::panels`), which this window takes.
+const THINKING_KEY: &str = if cfg!(target_os = "macos") { "⌥T" } else { "Alt+T" };
 
 /// The options of a chat, by their ids, in the order of its columns.
 const HELD: [&str; 2] = ["model", "effort"];
@@ -206,7 +213,12 @@ impl Held {
             }
         }
         let open = options.iter().flatten().any(|option| !option.locked && !option.choices.is_empty());
-        (open || instead.is_some()).then_some(Self { terminal, agent, account, profile, options, instead })
+        let thinking = state.arr("options").iter().find(|option| option.str("id") == Some("thinking") && !option.flag("locked")).filter(|option| {
+            let has = |v: &str| option.arr("choices").iter().any(|choice| choice.str("id") == Some(v));
+            has("on") && has("off")
+        });
+        let thinking = thinking.map(|option| option.str("value") != Some("off"));
+        (open || instead.is_some() || thinking.is_some()).then_some(Self { terminal, agent, account, profile, options, instead, thinking })
     }
 
     /// The line that says what stands in for the models its agent did not
@@ -381,8 +393,9 @@ pub fn short_name(window: &crate::usage::Window) -> String {
 /// What an account's row says it has left.
 #[derive(Clone, Debug, PartialEq)]
 enum Left {
-    /// A share of the window shown beside a start of it, from 0 to 100.
-    Share(f32, Tone),
+    /// A share of the window shown beside a start of it, from 0 to 100,
+    /// and when it starts anew where its agent says: `18:44`.
+    Share(f32, Tone, Option<String>),
     /// Words where there is no share: "Sign in", "Its own key".
     Words(&'static str),
     /// Asked, and not told yet: the ring's track.
@@ -408,7 +421,7 @@ fn left_by(told: Option<Told>, asking: bool, agent: Agent) -> Left {
     match told {
         Some(told @ Told::Left(..)) => new_tab::shown_window(&told).map_or(Left::Nothing, |window| {
             let (left, tone) = new_tab::left_of(window);
-            Left::Share(left, tone)
+            Left::Share(left, tone, window.resets.map(|at| crate::usage::when(at, new_tab::now(), new_tab::offset())))
         }),
         Some(Told::Problem(Problem::SignedOut)) => Left::Words("Sign in"),
         // Pi and OpenCode run on a key of their own, which tells no limits.
@@ -499,6 +512,8 @@ enum Part {
     Found(usize),
     Model(String),
     Effort(String),
+    /// The Thinking switch of a chat that runs (0.30).
+    Thinking,
     /// What the profile starts with besides, whose tip says all of it; and
     /// "Edit profile…".
     Starts,
@@ -539,6 +554,8 @@ struct Layout {
     add: Option<Rect>,
     models: Vec<(Choice, Rect)>,
     efforts: Vec<(Choice, Rect)>,
+    /// The Thinking switch's row, under the efforts.
+    thinking: Option<Rect>,
     /// The effort column holds the one "Default" that is sent, where the
     /// model chosen offers no efforts: nothing to press.
     efforts_fixed: bool,
@@ -632,6 +649,9 @@ pub struct AgentPicker {
     /// the value it told before.
     held: RefCell<Option<Held>>,
     sent: RefCell<[Option<(String, String)>; 2]>,
+    /// Thinking as it was pressed, and as the chat told it before: it holds
+    /// the same way (0.30).
+    thinking_sent: RefCell<Option<(bool, bool)>>,
     /// The main area it keeps to, as the window last told it, and how far
     /// its middle is scrolled where it is too high for its place.
     within: Cell<Rect>,
@@ -786,6 +806,7 @@ impl AgentPicker {
             asked: None,
             held: RefCell::new(None),
             sent: RefCell::new([None, None]),
+            thinking_sent: RefCell::new(None),
             within: Cell::new(Rect::default()),
             scroll: Cell::new(0),
             gone: Cell::new(false),
@@ -840,6 +861,13 @@ impl AgentPicker {
                     option.hold();
                 }
                 _ => *sent = None,
+            }
+        }
+        let mut thinking = self.thinking_sent.borrow_mut();
+        if let Some((pressed, was)) = *thinking {
+            match &mut fresh.thinking {
+                Some(on) if *on == was => *on = pressed,
+                _ => *thinking = None,
             }
         }
         *self.held.borrow_mut() = Some(fresh);
@@ -1607,7 +1635,10 @@ impl AgentPicker {
         let effort = Rect { x: effort_x, y: 0, width: px(EFFORT), height: 0 };
         let need = |rows: Vec<(Choice, Rect)>| rows.last().map_or(0, |(_, r)| r.y + r.height) + px(PAD);
         let least = px(PAD + HEADING) + px(OPTION + GAP) * OPTIONS as i32 + px(PAD);
-        let middle = need(option_rows(model, models.clone(), scale)).max(if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { 0 }).max(least).max(px(HELD_HIGH));
+        let thinks = self.held.borrow().as_ref().and_then(|held| held.thinking).is_some();
+        let under = if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { need(option_rows(model, models.clone(), scale)) };
+        let switch_room = if thinks { px(OPTION + 2. * GAP + 9.) } else { 0 };
+        let middle = need(option_rows(model, models.clone(), scale)).max(if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { 0 }).max(under + switch_room).max(least).max(px(HELD_HIGH));
         let foot = if meters_of(self.held_reading().as_ref()) { px(FOOT) } else { 0 };
         let note = if self.held_instead_words().is_some() { px(ARGUMENTS) } else { 0 };
         let natural = px(FIND) + middle + note + foot;
@@ -1621,9 +1652,13 @@ impl AgentPicker {
         let scrolled = self.scroll.get().clamp(0, most.max(0));
         let model = Rect { y: top - scrolled, height: middle, ..model };
         let effort = effort_column.then_some(Rect { y: top - scrolled, height: middle, ..effort });
+        // Under the last effort, or the last model where it has none.
+        let column = effort.unwrap_or(model);
+        let thinking = thinks.then(|| Rect { x: column.x + px(PAD), y: column.y + under - px(PAD) + px(9.), width: column.width - px(2. * PAD), height: px(OPTION) });
         Layout {
             card,
             head,
+            thinking,
             agent: Rect { width: 0, ..model },
             models: option_rows(model, models, scale),
             efforts: effort.map(|effort| option_rows(effort, efforts, scale)).unwrap_or_default(),
@@ -1700,6 +1735,9 @@ impl AgentPicker {
             }
             if let Some((choice, _)) = layout.models.iter().find(|(_, r)| r.contains(x, y)) {
                 return Some(Part::Model(choice.value.clone()));
+            }
+            if layout.thinking.is_some_and(|r| r.contains(x, y)) {
+                return Some(Part::Thinking);
             }
             return layout.efforts.iter().find(|(_, r)| r.contains(x, y)).map(|(choice, _)| Part::Effort(choice.value.clone()));
         }
@@ -2071,6 +2109,16 @@ impl AgentPicker {
                     self.column = Column::Effort;
                     self.talk(1, value, true)
                 }
+                // On or off at once; the menu stays.
+                Some(Part::Thinking) => match self.held.get_mut().as_mut().and_then(|held| held.thinking.as_mut()) {
+                    Some(on) => {
+                        let was = self.thinking_sent.get_mut().map_or(*on, |(_, was)| was);
+                        *on = !*on;
+                        *self.thinking_sent.get_mut() = Some((*on, was));
+                        Outcome::Talk("thinking".to_owned(), if *on { "on" } else { "off" }.to_owned(), false)
+                    }
+                    None => Outcome::Stay,
+                },
                 _ => Outcome::Stay,
             },
             // A right press on an account under "+" widens it, as its › does.
@@ -2109,7 +2157,7 @@ impl AgentPicker {
                         Outcome::OpenAs(chat)
                     }
                     Some(Part::Open) => self.open_at(),
-                    None => Outcome::Stay,
+                    Some(Part::Thinking) | None => Outcome::Stay,
                 }
             }
             _ => Outcome::Stay,
@@ -2362,6 +2410,20 @@ impl AgentPicker {
                 draw_option(p, theme, *r, choice, self.column == column, self.hover.as_ref() == Some(&part));
             }
         }
+        // Thinking, a switch with its key beside it, under a rule.
+        if let (Some(r), Some(on)) = (layout.thinking, self.held.borrow().as_ref().and_then(|held| held.thinking)) {
+            p.fill(Rect { y: r.y - p.px(5.), height: rule, ..r }, 0., c.rule);
+            if self.hover == Some(Part::Thinking) {
+                p.fill(r, 8., c.hover);
+            }
+            let x = r.x + p.px(10.);
+            p.text(Rect { x, width: r.width / 2, ..r }, "Thinking", Style::Cell, Align::Start, c.label);
+            let switch = crate::app::look::switch_at(r.x + r.width - p.px(10.), r.y + r.height / 2, p.scale);
+            crate::app::look::switch(p, switch, on, crate::app::look::State::hover(self.hover == Some(Part::Thinking)), theme);
+            let key = THINKING_KEY;
+            let key_w = p.px(Style::Message.wide(key)) + 1;
+            p.text(Rect { x: switch.x - p.px(8.) - key_w, width: key_w, ..r }, key, Style::Message, Align::Start, c.tertiary);
+        }
         if layout.band.is_some() {
             p.marks.push(Mark::Clip(None));
         }
@@ -2457,8 +2519,13 @@ impl AgentPicker {
         let end = r.x + r.width - p.px(8.);
         let ring = |p: &mut Paint<'_, '_>, x: i32| Rect { x, y: r.y + (r.height - p.px(14.)) / 2, width: p.px(14.), height: p.px(14.) };
         match left {
-            Left::Share(share, tone) => {
-                let words = format!("{share}%");
+            // `19% left · resets 18:44`, or without when where the row
+            // cannot hold it beside the account's name.
+            Left::Share(share, tone, resets) => {
+                let short = format!("{share}% left");
+                let long = resets.as_ref().map(|at| format!("{short} · resets {at}"));
+                let fits = |words: &str| p.px(Style::Message.wide(words) + 6. + 14.) <= r.width - keep;
+                let words = long.filter(|long| fits(long)).unwrap_or(short);
                 let wide = p.px(Style::Message.wide(&words)) + 1;
                 p.text(Rect { x: end - wide, width: wide, ..r }, &words, Style::Message, Align::End, ink(*tone, theme));
                 let at = ring(p, end - wide - p.px(6. + 14.));
@@ -2480,8 +2547,10 @@ impl AgentPicker {
             // account's name, and never in more than two thirds of it.
             Left::UsedUp { until, then } => {
                 let half = (r.width - keep).clamp(r.width / 3, r.width * 2 / 3);
-                let until_words = |long: bool| until.as_ref().map_or_else(|| "Used up".to_owned(), |at| if long { format!("until {at}") } else { at.clone() });
-                let then_words = then.as_ref().map(|then| format!("→ {then}"));
+                // In words, as a person reads it: `Used up until 09:00 ·
+                // starts Personal instead`, then shorter.
+                let until_words = |long: bool| until.as_ref().map_or_else(|| "Used up".to_owned(), |at| if long { format!("Used up until {at}") } else { format!("Until {at}") });
+                let then_words = then.as_ref().map(|then| format!("· starts {then} instead"));
                 let width = |until: &str, then: Option<&String>, ring: bool| {
                     p.px(Style::Message.wide(until) + if ring { 14. + 6. } else { 0. } + then.map_or(0., |then| 6. + Style::Message.wide(then)))
                 };
@@ -2499,12 +2568,13 @@ impl AgentPicker {
                 }
                 let wide = p.px(Style::Message.wide(&until_words)) + 1;
                 x -= wide;
-                p.text(Rect { x, width: wide, ..r }, &until_words, Style::Message, Align::Start, ink(Tone::Error, theme));
+                // A plan used up is no failure: the waiting colour.
+                p.text(Rect { x, width: wide, ..r }, &until_words, Style::Message, Align::Start, ink(Tone::Warning, theme));
                 if !ring_drawn {
                     return x;
                 }
                 let at = ring(p, x - p.px(6. + 14.));
-                marks::ring(p, at, 0., Tone::Error, theme);
+                marks::ring(p, at, 0., Tone::Warning, theme);
                 at.x
             }
             Left::Nothing => end,
@@ -2727,6 +2797,9 @@ impl AgentPicker {
             out += &format!("picker-more {edge} {r}\n");
         }
         out += &describe_options(layout);
+        if let (Some(r), Some(on)) = (layout.thinking, held.as_ref().and_then(|held| held.thinking)) {
+            out += &format!("picker-thinking {r}{} | Thinking {THINKING_KEY}\n", if on { " on" } else { "" });
+        }
         if let (Some(note), Some(words)) = (layout.note, self.held_instead_words()) {
             out += &format!("picker-instead {note} | {words}\n");
         }
@@ -2822,7 +2895,7 @@ fn set_up(profile: &Profile) -> (String, String) {
 /// `nothing`.
 fn left_state(left: &Left) -> String {
     match left {
-        Left::Share(_, tone) => format!("{tone:?}").to_lowercase(),
+        Left::Share(_, tone, _) => format!("{tone:?}").to_lowercase(),
         Left::Words("Sign in") => "sign-in".into(),
         Left::Words(_) => "own-key".into(),
         Left::Asking => "asking".into(),
@@ -2834,9 +2907,9 @@ fn left_state(left: &Left) -> String {
 /// What a row has left, after its name in the window's description.
 fn left_words(left: &Left) -> String {
     match left {
-        Left::Share(share, _) => format!(" | {share}%"),
+        Left::Share(share, ..) => format!(" | {share}% left"),
         Left::Words(words) => format!(" | {words}"),
-        Left::UsedUp { until, then } => format!(" | used up{}{}", until.as_ref().map(|until| format!(" until {until}")).unwrap_or_default(), then.as_ref().map(|then| format!(" → {then}")).unwrap_or_default()),
+        Left::UsedUp { until, then } => format!(" | Used up{}{}", until.as_ref().map(|until| format!(" until {until}")).unwrap_or_default(), then.as_ref().map(|then| format!(" · starts {then} instead")).unwrap_or_default()),
         Left::Asking | Left::Nothing => String::new(),
     }
 }
@@ -2929,7 +3002,9 @@ fn draw_meters(p: &mut Paint<'_, '_>, theme: &Theme, room: Rect, told: Option<&T
     for window in &usage.windows {
         let (left, tone) = new_tab::left_of(window);
         let name = short_name(window);
-        let words = format!("{left}%");
+        // As every place says it; used up in the waiting colour, no failure.
+        let words = if tone == Tone::Error { "used up".to_owned() } else { format!("{left}% left") };
+        let tone = if tone == Tone::Error { Tone::Warning } else { tone };
         let (name_w, words_w) = (p.px(Style::Message.wide(&name)) + 1, p.px(Style::Pill.wide(&words)) + 1);
         let wide = name_w + p.px(7. + 40. + 7.) + words_w;
         if x + wide > room.x + room.width {
@@ -3222,8 +3297,8 @@ mod tests {
         assert_eq!(left_by(None, true, Agent::Claude), Left::Asking);
         // Read: the share of the window shown, in its tone, while it is
         // asked anew too.
-        assert_eq!(left_by(Some(Told::Left(usage(76.), Some(0))), true, Agent::Claude), Left::Share(24., Tone::Warning));
-        assert_eq!(left_by(Some(Told::Left(usage(10.), Some(0))), false, Agent::Codex), Left::Share(90., Tone::Plain));
+        assert_eq!(left_by(Some(Told::Left(usage(76.), Some(0))), true, Agent::Claude), Left::Share(24., Tone::Warning, None));
+        assert_eq!(left_by(Some(Told::Left(usage(10.), Some(0))), false, Agent::Codex), Left::Share(90., Tone::Plain, None));
         // Signed out; on a key of its own.
         assert_eq!(left_by(Some(Told::Problem(Problem::SignedOut)), false, Agent::Antigravity), Left::Words("Sign in"));
         assert_eq!(left_by(Some(Told::Problem(Problem::Unsupported)), false, Agent::Pi), Left::Words("Its own key"));
@@ -3234,7 +3309,7 @@ mod tests {
             assert_eq!(left_by(told.clone(), false, Agent::Codex), Left::Nothing, "{told:?}");
         }
         assert_eq!(left_by(Some(Told::Problem(Problem::Failed("no answer".into()))), true, Agent::Codex), Left::Asking);
-        assert_eq!(["asking", "warning", "sign-in", "own-key", "nothing"], [Left::Asking, Left::Share(1., Tone::Warning), Left::Words("Sign in"), Left::Words("Its own key"), Left::Nothing].map(|left| left_state(&left)));
+        assert_eq!(["asking", "warning", "sign-in", "own-key", "nothing"], [Left::Asking, Left::Share(1., Tone::Warning, None), Left::Words("Sign in"), Left::Words("Its own key"), Left::Nothing].map(|left| left_state(&left)));
     }
 
     #[test]

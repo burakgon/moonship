@@ -71,20 +71,26 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// Its number, said as what is left: `12% left`.
+    /// What it has left, in the words every place says it in, short:
+    /// `12% left`, or `used up until 09:00`; when it starts anew is under
+    /// the pointer.
     pub fn number(&self) -> String {
-        format!("{}% left", self.left)
+        match new_tab::shown_window(&self.told) {
+            Some(window) => new_tab::left_short(window, super::agents::limits::now(), new_tab::offset()),
+            None => format!("{}% left", self.left),
+        }
     }
 
-    /// How the chip names it: the name it was given, else how a person
-    /// calls it.
-    pub fn named(&self) -> &str {
-        if self.name.is_empty() { &self.title } else { &self.name }
+    /// How the chip calls it: its own name, or its agent's where it has
+    /// none, so that every chip says whose it is.
+    pub fn called(&self) -> &str {
+        if self.name.is_empty() { self.agent.title() } else { &self.name }
     }
 
-    /// Its name and its number, as the chip has them.
+    /// Its name and what it has left, as the chip has them: `Work 12%
+    /// left`, `Claude Code 80% left`.
     pub fn words(&self) -> String {
-        format!("{} {}", self.named(), self.number())
+        format!("{} {}", self.called(), self.number())
     }
 
     /// What is told of it under the pointer: the start card's row in words,
@@ -323,7 +329,7 @@ impl Foot {
             start = usage.x + usage.width - px(PAD) + px(GAP);
         }
         if laid.usage.is_some() {
-            let chip = |plan: &Plan| px(PAD + MARK + AFTER_MARK + RING + AFTER_RING + PAD) + wide(plan.named()) + px(AFTER_NAME) + number(&plan.number());
+            let chip = |plan: &Plan| px(PAD + MARK + AFTER_MARK + RING + AFTER_RING + PAD) + wide(plan.called()) + px(AFTER_NAME) + number(&plan.number());
             let more = |folded: usize| px(2. * PAD) + wide(&format!("+{folded}"));
             let widths: Vec<i32> = self.plans.iter().map(chip).collect();
             let lefts: Vec<f32> = self.plans.iter().map(|plan| plan.left).collect();
@@ -420,13 +426,17 @@ impl Foot {
             let tile = Rect { x, y: r.y + (r.height - p.px(MARK)) / 2, width: p.px(MARK), height: p.px(MARK) };
             super::marks::tile(&mut p, tile, Some(plan.agent), theme);
             x += p.px(MARK + AFTER_MARK);
-            let wide = (Style::Note.wide(plan.named()) * scale).ceil() as i32;
-            p.text(Rect { x, width: wide + 1, ..r }, plan.named(), Style::Note, Align::Start, ink);
-            x += wide + p.px(AFTER_NAME);
+            {
+                let wide = (Style::Note.wide(plan.called()) * scale).ceil() as i32;
+                p.text(Rect { x, width: wide + 1, ..r }, plan.called(), Style::Note, Align::Start, ink);
+                x += wide + p.px(AFTER_NAME);
+            }
+            // A plan used up is no failure: in the waiting colour.
+            let tone = if plan.tone == Tone::Error { Tone::Warning } else { plan.tone };
             let ring = Rect { x, y: r.y + (r.height - p.px(RING)) / 2, width: p.px(RING), height: p.px(RING) };
-            super::marks::ring(&mut p, ring, plan.left / 100., plan.tone, theme);
+            super::marks::ring(&mut p, ring, plan.left / 100., tone, theme);
             x += p.px(RING + AFTER_RING);
-            let number = if plan.tone == Tone::Plain { ink } else { new_tab::ink(plan.tone, theme) };
+            let number = if tone == Tone::Plain { ink } else { new_tab::ink(tone, theme) };
             p.text(Rect { x, width: r.x + r.width - x, ..r }, &plan.number(), Style::Figure, Align::Start, number);
         }
         if let Some((r, folded)) = &laid.more {
@@ -719,7 +729,7 @@ mod tests {
         };
         let plans = plans(&profiles, reading);
         let said: Vec<_> = plans.iter().map(|plan| (plan.id.as_str(), plan.words(), tone_word(plan.tone))).collect();
-        assert_eq!(said, [("claude", "Claude Code 11% left".into(), "waiting"), ("claude@work", "Work 81% left".into(), "plain"), ("codex", "Codex 0% left".into(), "failed")]);
+        assert_eq!(said, [("claude", "Claude Code 11% left".into(), "waiting"), ("claude@work", "Work 81% left".into(), "plain"), ("codex", "Codex used up".into(), "failed")]);
         // As its row on the start card says it, every window after it.
         assert_eq!(plans[1].tip(0, 0), "Claude Code · Work: Week 81% left · Opus week 59% left");
         assert_eq!(plans[2].tip(0, 0), "Codex: Week used up");
@@ -839,7 +849,8 @@ mod tests {
         assert_eq!(servers.x + servers.width - 7, cup.x + 7 - 14);
         let (last, _) = laid.more.clone().unwrap();
         assert!(last.x + last.width - 7 <= servers.x + 7 - 14, "{laid:?}");
-        assert!(laid.chips.len() < before.chips.len());
+        // Chips that say what is left in words fold sooner: never more stand.
+        assert!(laid.chips.len() <= before.chips.len());
         assert_eq!(foot.at(f64::from(cup.x + 2), 785.), Some(Piece::Awake));
         assert_eq!(foot.at(f64::from(servers.x + 2), 785.), Some(Piece::Servers));
         assert_eq!(foot.tip(Piece::Servers).unwrap(), "Vite on 5173, Python on 8000");
