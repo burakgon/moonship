@@ -266,6 +266,9 @@ internal fun GoingOn(room: ChatRoom) {
     val stopped = chat.json.has("limit")
     val at = chat.goOn
     if (chat.working || room.follows || !stopped && at == null) return
+    // A computer before 0.29 says it in its own line (Blocked), with nothing here that it could not do.
+    val forks = "fork" in chat.can
+    if ("go-on" !in chat.can && !forks) return
     val host = room.host
     val profile = host.profileOf(room)
     val fallback = profile?.let { host.startsInstead(it) }?.takeIf { !it.hidden && host.canChat(it.program) }
@@ -273,17 +276,20 @@ internal fun GoingOn(room: ChatRoom) {
     LaunchedEffect(limit, at) { while (true) { delay(15_000); now = System.currentTimeMillis() } }
     val clock = planClock(now / 1000)
     fun time(ms: Long) = ResetWords.at(ms / 1000, now, clock.zone, clock.locale, clock.hours24, ending = false)
-    val name = profile?.name?.ifEmpty { null } ?: chat.limitName ?: profile?.title
+    // Whose plan it is: the profile's name, else its agent's ("Claude Code"); the limit's own name is not one.
+    val name = profile?.name?.ifEmpty { null } ?: profile?.title?.ifEmpty { null } ?: room.hello?.name?.ifEmpty { null }
     val until = limit ?: at
     val past = until != null && until <= now
     val goes = "go-on" in chat.can
     var picking by remember(room) { mutableStateOf(false) }
-    val carry: Pair<String, () -> Unit> = (fallback?.let { t(R.string.going_continue_with, it.title) } ?: t(R.string.going_continue_any)) to {
-        if (fallback != null) host.goOnFrom(room, null, GoOn.Continue, fallback, room.app(R.string.going_go_on_words)) else picking = true
-    }
+    // Going on with another agent starts from this conversation (`--from`), which a chat that cannot fork has not.
+    val carry: List<Pair<String, () -> Unit>> = if (!forks) emptyList() else listOf(
+        (fallback?.let { t(R.string.going_continue_with, it.title) } ?: t(R.string.going_continue_any)) to {
+            if (fallback != null) host.goOnFrom(room, null, GoOn.Continue, fallback, room.app(R.string.going_go_on_words)) else picking = true
+        })
     val (long, short, buttons) = when {
         at != null -> Triple(t(R.string.going_goes_on, time(at)), t(R.string.going_goes_on_short, time(at)),
-            listOf(t(R.string.going_dont) to { room.goOn("off") }, carry))
+            listOf(t(R.string.going_dont) to { room.goOn("off") }) + carry)
         until != null && past -> Triple(
             if (name != null) t(R.string.going_anew_named, name, time(until)) else t(R.string.going_anew, time(until)),
             t(R.string.going_anew_short, time(until)), listOf(t(R.string.going_now) to { room.sendWords("continue") }))
@@ -292,7 +298,7 @@ internal fun GoingOn(room: ChatRoom) {
             if (goes) t(R.string.going_used_short) else t(R.string.going_used_until_short, time(until)),
             (if (goes) listOf(t(R.string.going_at, time(until)) to { room.goOn("reset") }) else emptyList()) + carry)
         else -> Triple(if (name != null) t(R.string.going_used_named_alone, name) else t(R.string.going_used_alone),
-            t(R.string.going_used_short), listOf(carry))
+            t(R.string.going_used_short), carry)
     }
     BoxWithConstraints(Modifier.padding(horizontal = 10.dp).padding(bottom = 8.dp).fillMaxWidth()) {
         val narrow = maxWidth < 360.dp
