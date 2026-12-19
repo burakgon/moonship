@@ -715,13 +715,17 @@ impl Host {
                 } else {
                     self.talk.request(&who, &value, self.driver.as_mut())
                 };
+                // One answered later goes to whoever asked last by its key:
+                // noted before what the request changed goes out, as its
+                // answer may be among it.
+                if answer.is_empty()
+                    && let Some(key) = value.str("key")
+                {
+                    self.later.insert(key.to_owned(), fd);
+                }
                 // What the request changed goes first, then its answer.
                 self.settle();
-                // One answered later goes to whoever asked last by its key.
                 if answer.is_empty() {
-                    if let Some(key) = value.str("key") {
-                        self.later.insert(key.to_owned(), fd);
-                    }
                     continue;
                 }
                 if let Some(client) = self.clients.get_mut(&fd) {

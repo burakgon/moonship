@@ -211,6 +211,10 @@ impl Claude {
         if self.parity.shell.is_some() {
             return Err("A command of yours still runs: wait for it, or stop it.".into());
         }
+        // Its work in the background would end with the conversation.
+        if self.background {
+            return Err("Begin anew once its work in the background has ended.".into());
+        }
         if let Some(mut process) = self.process.take() {
             self.panels_lost();
             process.rest();
@@ -414,7 +418,11 @@ fn context(answer: &J, folder: &str) -> J {
         .iter()
         .filter_map(|f| {
             let path = f.str("path")?;
-            Some(J::obj().with("path", path).with("shown", crate::chat::holds::shown(std::path::Path::new(path), std::path::Path::new(folder))).with("tokens", f.num("tokens").unwrap_or(0.0)))
+            let mut row = J::obj().with("path", path).with("shown", crate::chat::holds::shown(std::path::Path::new(path), std::path::Path::new(folder))).with("tokens", f.num("tokens").unwrap_or(0.0));
+            if let Some(to) = crate::chat::holds::leads_out(std::path::Path::new(path)) {
+                row.set("link", to);
+            }
+            Some(row)
         })
         .collect();
     if !files.is_empty() {
