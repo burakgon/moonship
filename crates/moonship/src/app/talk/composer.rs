@@ -1115,7 +1115,8 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
         let px = |v: f64| (v * scale).round() as i32;
         let c = &t.chrome;
         let mut hits: Vec<(Press, Rect)> = vec![];
-        crate::app::card::small(r, 12., scale, t, p.marks);
+        // The window's one menu: its float, its rows' highlight.
+        crate::app::look::float(p, r, crate::app::look::Float::Menu, t);
         if menu.items.is_empty() {
             p.text(Rect { x: r.x + px(14.), y: r.y + px(6.), width: r.width - px(28.), height: px(MENU_ROW) }, none, Style::Entry, Align::Start, c.tertiary);
         }
@@ -1123,8 +1124,7 @@ pub fn paint_menu_in(p: &mut Paint<'_, '_>, t: &Theme, menu: &Menu, r: Rect, non
             let row = Rect { x: r.x + px(6.), y: r.y + px(6. + MENU_ROW * n as f64), width: r.width - px(12.), height: px(MENU_ROW) };
             let chosen = n == menu.chosen;
             if chosen {
-                // As in Search: the row in use stands out, quietly.
-                p.fill(row, 7., c.focus_on_card());
+                p.fill(row, crate::app::theme::scale::HIGHLIGHT, t.over());
             }
             let mut at = row.x + px(8.);
             if menu.files {
