@@ -267,3 +267,20 @@ public struct ChatWords: Sendable {
     public static func local(_ english: String) -> String { shared.local(english) }
     public static func sentences(_ english: String) -> String { shared.sentences(english) }
 }
+
+/// Why a message was not sent, as the window shows it over "Not sent." and
+/// `moonship chat read` in its "(not sent: …)": the computer's words with a
+/// leading "It was not sent" taken off, its first letter large; none where
+/// they say no more than that (`chat::refusal`).
+public enum ChatRefusal {
+    public static func why(_ why: String?) -> String? {
+        let why = (why ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        var rest = Substring(why)
+        if rest.hasPrefix("It was not sent") {
+            rest = rest.dropFirst("It was not sent".count).drop(while: { $0 == ":" || $0 == "." })
+            rest = Substring(rest.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        guard let first = rest.first else { return nil }
+        return first.uppercased() + rest.dropFirst()
+    }
+}
