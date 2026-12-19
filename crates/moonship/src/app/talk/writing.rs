@@ -1784,7 +1784,7 @@ impl Talk {
     }
 
     /// The next of what the agent may do, as Shift-Tab goes round them in
-    /// Claude Code's own field: Ask before edits, Accept Edits, Plan First, Auto,
+    /// Claude Code's own field: Ask Before Edits, Accept Edits, Plan First, Auto,
     /// and back, those the agent has. Full Access is chosen in the menu
     /// only, never by a key pressed once too often. Whether it went on.
     pub fn next_access(&mut self) -> bool {

@@ -1978,7 +1978,7 @@ fn in_turn(shown: &J, turn: &str) -> J {
 /// (`exec_policy.rs`: in a sandbox, a command runs unasked and one it stops
 /// fails, unless Codex asks to go further).
 const ACCESS: [(&str, &str, &str); 4] = [
-    ("ask", "Ask before edits", "Reads and runs commands where they can change nothing; asks you before an edit, and when Codex wants a command to go further"),
+    ("ask", "Ask Before Edits", "Reads and runs commands where they can change nothing; asks you before an edit, and when Codex wants a command to go further"),
     ("edits", "Accept Edits", "Edits and runs commands in the workspace and the temporary folders; asks you when Codex wants to go beyond them or use the network"),
     ("auto", "Auto", "Works in the workspace and the temporary folders; Codex’s reviewer allows or refuses the rest, without asking you"),
     ("full", "Full Access", "Edits any file, runs anything and uses the network without asking"),

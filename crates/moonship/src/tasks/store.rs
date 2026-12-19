@@ -107,7 +107,7 @@ impl May {
     pub fn title(self) -> &'static str {
         match self {
             May::Plan => "Plan First",
-            May::Ask => "Ask before edits",
+            May::Ask => "Ask Before Edits",
             May::Edits => "Accept Edits",
             May::Auto => "Auto",
             May::Full => "Full Access",

@@ -615,13 +615,6 @@ impl Talk {
         Some((card, rows, all))
     }
 
-    /// Whether the head offers "…": a whole turn to go on from in a chat
-    /// that is no side question, or a Terminal to go on in.
-    fn more_offered(&self) -> bool {
-        let answered = self.conv.items.iter().any(|i| i.kind == "turn" && i.j.get("end").is_some()) && super::takeback::side_of(&self.conv).is_none();
-        answered || crate::chat::goes_on_in_terminal(self.conv.hello.str("agent").unwrap_or_default())
-    }
-
     /// The head's parts: the name, how much shows, and "…" where it is
     /// offered.
     fn head_place(&self, frame: &Frame) -> Option<(Rect, Rect, Option<Rect>)> {
@@ -629,7 +622,7 @@ impl Talk {
             return None;
         }
         let y = frame.head.y + (frame.head.height - frame.px(26.)) / 2;
-        let more = self.more_offered().then(|| Rect { x: frame.column.x + frame.column.width - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) });
+        let more = Some(Rect { x: frame.column.x + frame.column.width - frame.px(26.), y, width: frame.px(26.), height: frame.px(26.) });
         let end = more.map_or(frame.column.x + frame.column.width, |m| m.x - frame.px(4.));
         let words = self.reading_shows().name();
         let shows_wide = frame.px(Style::Note.wide(words) + 50.);

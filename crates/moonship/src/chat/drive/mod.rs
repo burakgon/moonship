@@ -550,7 +550,7 @@ pub fn readable(files: &[J]) -> Result<(), String> {
 /// "edits", "auto" or "full"), with what it means for this agent.
 pub fn access_choice(id: &str, kind: &str, about: &str) -> J {
     let name = match kind {
-        "ask" => "Ask before edits",
+        "ask" => "Ask Before Edits",
         "edits" => "Accept Edits",
         "auto" => "Auto",
         "full" => "Full Access",

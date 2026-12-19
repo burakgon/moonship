@@ -55,7 +55,7 @@ pub const OLDER: &str = "Update Moonship on that computer to use Scheduled Tasks
 pub const EARLIER: &str = "This computer's Moonship is still an earlier version: restart it to use scheduled tasks.";
 
 /// Why a program's task is never one in a conversation: a program's is held
-/// to Ask before edits, and a conversation's mode is the person's.
+/// to Ask Before Edits, and a conversation's mode is the person's.
 pub const PROGRAMS_OWN: &str = "A program's task runs in a workspace of its own.";
 
 /// `moonship tasks …` on the command line.

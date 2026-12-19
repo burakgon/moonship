@@ -1,5 +1,5 @@
 //! One control for what an agent may do, in the same words for every
-//! agent: Ask before edits, Accept Edits, Auto, Full Access, those the agent has,
+//! agent: Ask Before Edits, Accept Edits, Auto, Full Access, those the agent has,
 //! each with a line of what it means for that agent; and beside it Plan
 //! First, a switch, for an agent that plans. Both are the agent's own
 //! modes, as its chat's program names them.
@@ -17,7 +17,7 @@ use crate::app::{
 use crate::chat::js::J;
 
 /// Moonship's words, in their order, by what the program calls them.
-pub const WORDS: [(&str, &str); 4] = [("ask", "Ask before edits"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")];
+pub const WORDS: [(&str, &str); 4] = [("ask", "Ask Before Edits"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")];
 
 /// What the agent may do as its chat tells it now.
 #[derive(Debug, Clone, PartialEq)]
@@ -164,15 +164,15 @@ mod tests {
 
     #[test]
     fn an_agents_modes_read_in_moonships_words_and_planning_keeps_what_it_goes_back_to() {
-        let state = J::parse(r#"{"options":[{"id":"mode","value":"plan","before":"acceptEdits","choices":[{"id":"default","name":"Ask before edits","access":"ask","about":"Asks before edits."},{"id":"bypassPermissions","access":"full"},{"id":"acceptEdits","access":"edits"},{"id":"plan","plan":true},{"id":"dontAsk","name":"Don’t Ask"}]}]}"#).unwrap();
+        let state = J::parse(r#"{"options":[{"id":"mode","value":"plan","before":"acceptEdits","choices":[{"id":"default","name":"Ask Before Edits","access":"ask","about":"Asks before edits."},{"id":"bypassPermissions","access":"full"},{"id":"acceptEdits","access":"edits"},{"id":"plan","plan":true},{"id":"dontAsk","name":"Don’t Ask"}]}]}"#).unwrap();
         let access = Access::of(&state).unwrap();
-        assert_eq!(access.choices.iter().map(|c| c.2).collect::<Vec<_>>(), ["Ask before edits", "Accept Edits", "Full Access"]);
+        assert_eq!(access.choices.iter().map(|c| c.2).collect::<Vec<_>>(), ["Ask Before Edits", "Accept Edits", "Full Access"]);
         assert_eq!((access.current, access.shown.as_str()), (Some("edits"), "Accept Edits"));
         assert_eq!(access.plan, Some(("plan".into(), true, "acceptEdits".into())));
         // Planning, with no word of what comes after: the first.
         let state = J::parse(&state.text().replace(r#""before":"acceptEdits","#, "")).unwrap();
         let access = Access::of(&state).unwrap();
-        assert_eq!((access.current, access.shown.as_str()), (Some("ask"), "Ask before edits"));
+        assert_eq!((access.current, access.shown.as_str()), (Some("ask"), "Ask Before Edits"));
         // A mode of the agent's own that is none of them says its name.
         let state = J::parse(r#"{"options":[{"id":"mode","value":"dontAsk","shown":"Don’t Ask","choices":[{"id":"default","access":"ask"},{"id":"dontAsk","name":"Don’t Ask"}]}]}"#).unwrap();
         let access = Access::of(&state).unwrap();

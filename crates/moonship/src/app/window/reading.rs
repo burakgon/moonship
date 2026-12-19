@@ -16,9 +16,8 @@ impl Viewer {
             }
             Read::More(id, under) => {
                 let mut menu = Menu::new();
-                if self.head_items(&mut menu, id) {
-                    self.offer_at(view, menu, Some(under));
-                }
+                self.head_items(&mut menu, id);
+                self.offer_at(view, menu, Some(under));
             }
             // As T3 Code's MarkdownTable offers a table: words to paste
             // into a message, a file of values, cells of a spreadsheet.
@@ -41,12 +40,15 @@ impl Viewer {
 }
 
 impl Viewer {
-    /// What the chat head's "…" offers (0.30): what goes on from the chat,
-    /// each only where its agent can.
-    fn head_items(&self, menu: &mut Menu, id: u32) -> bool {
+    /// What the chat head's "…" offers (0.30): Find, what goes on from the
+    /// chat, and what its program does to the conversation, each only
+    /// where its agent can.
+    fn head_items(&self, menu: &mut Menu, id: u32) {
         use crate::app::menus::Command;
-        let mut any = false;
+        use super::menu::TalkDo;
         let route = &self.connection;
+        // Find in the chat, with its key.
+        menu.command("Find…", Offer::TalkDo(id, TalkDo::Find), "f", super::menu::COMMAND);
         if self.talks.has_answer(route, id) && !self.talks.is_side(route, id) {
             if self.talks.can(route, id, "fork") {
                 menu.add("Fork from the Last Answer", Offer::Takeback(id, Command::ForkConversation));
@@ -55,15 +57,23 @@ impl Viewer {
                 menu.add("Ask on the Side", Offer::Takeback(id, Command::AskOnTheSide));
             }
             menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));
-            any = true;
         }
         // The same conversation in the agent's own program, where it has one.
         if let Some(bar) = &self.bar
             && self.talks.forms(route, bar, id) == Some(true)
         {
             menu.add("Continue in a Terminal", Offer::Show(id, false));
-            any = true;
         }
-        any
+        // What the agent's program does to the conversation itself.
+        let (compact, clear) = (self.talks.can(route, id, "compact"), self.talks.can(route, id, "clear"));
+        if compact || clear {
+            menu.rule();
+        }
+        if compact {
+            menu.add("Compact", Offer::TalkDo(id, TalkDo::Compact));
+        }
+        if clear {
+            menu.add("New Conversation", Offer::TalkDo(id, TalkDo::Clear));
+        }
     }
 }

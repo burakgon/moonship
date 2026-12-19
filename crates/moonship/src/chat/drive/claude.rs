@@ -2484,7 +2484,7 @@ pub fn transcript_of(pid: i32, session: &str) -> Option<PathBuf> {
 
 /// A mode as Claude Code tells it, in the names it is given by: 2.1.353
 /// names its asking mode `manual` and still takes `default`, which Moonship
-/// passes and shows as Ask before edits.
+/// passes and shows as Ask Before Edits.
 fn told_mode(mode: &str) -> String {
     if mode == "manual" { "default".to_owned() } else { mode.to_owned() }
 }
@@ -2666,7 +2666,7 @@ mod review_tests {
         claude.frame(&format!(r#"{{"type":"system","subtype":"init","session_id":"{session}","permissionMode":"manual","model":"claude-opus-5-5"}}"#));
         let J::Arr(options) = claude.options() else { panic!("no options") };
         let mode = options.iter().find(|o| o.str("id") == Some("mode")).unwrap();
-        assert_eq!((mode.str("value"), mode.str("shown")), (Some("default"), Some("Ask before edits")));
+        assert_eq!((mode.str("value"), mode.str("shown")), (Some("default"), Some("Ask Before Edits")));
         assert!(!mode.text().contains("manual"), "{}", mode.text());
         // What a Terminal of it would be started in.
         assert_eq!(claude.current_mode, "default");
