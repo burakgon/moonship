@@ -116,6 +116,8 @@ struct WorkspaceTabsSheet: View {
             .frame(minHeight: 44).contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(Text(verbatim: line))
         .accessibilityAddTraits(host.selected == id ? .isSelected : [])
         .accessibilityIdentifier("tabs-row-\(id)")
     }

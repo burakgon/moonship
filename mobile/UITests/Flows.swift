@@ -6039,8 +6039,7 @@ final class Flows: XCTestCase {
                 count.tap()
                 // A row says its icon, its name and its line: "›_, orbit sh, Idle".
                 let row = app.buttons.matching(NSPredicate(
-                    format: "identifier BEGINSWITH 'tabs-row-' AND (label CONTAINS %@ OR label CONTAINS %@ OR label BEGINSWITH %@)",
-                    " " + name + ",", ", " + name + ",", name + ",")).firstMatch
+                    format: "identifier BEGINSWITH 'tabs-row-' AND (label == %@ OR label ENDSWITH %@)", name, " " + name)).firstMatch
                 if row.waitForExistence(timeout: 5) { row.tap() } else { putAway() }
             }
         }
@@ -6209,10 +6208,10 @@ final class Flows: XCTestCase {
         if parts.contains("terminal") { terminalPictures() }
         if parts.contains("tasks") { taskPictures(turkish ? ", Turkish" : "") }
         if parts.contains("form") { formPictures(turkish ? ", Turkish" : "") }
-        if parts.contains("w2") { wave2Pictures(turkish ? ", Turkish" : "") }
         if parts.contains("keys") { keyPictures() }
         if parts.contains("pull2") { pullRequestPictures() }
         if parts.contains("git") { gitPictures() }
+        if parts.contains("w2") { wave2Pictures(turkish ? ", Turkish" : "") }
         if parts.contains("ipad") { iPadPictures() }
         if parts.contains("issues") { issuePictures() }
         if parts.contains("pull") { pullPictures(turkish ? ", Turkish" : "") }
