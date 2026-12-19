@@ -182,11 +182,17 @@ impl Driver for Player {
         }
         // One line a round: what it brings is taken in and told before the
         // next is read, so that a long script never sits in memory at once.
-        if !self.holding && self.due.is_some_and(|due| due <= now) {
+        // A line that tells nothing (what "/" offers, the panels' looks, one
+        // a stop skips) lets the next that is due play in the same round.
+        while !self.holding && self.due.is_some_and(|due| due <= now) {
             let line = self.ahead.take().unwrap_or_default();
             self.next += 1;
+            let told = self.events.len();
             self.play(line);
             self.schedule(now);
+            if self.events.len() > told {
+                break;
+            }
         }
     }
 
