@@ -1243,7 +1243,11 @@ impl TasksPage {
                 pair("", format!("{why} Its runs fail until then."), Ink::Blocked, &mut y, &mut l.parts);
             }
             let id = task.str("profile").filter(|p| !p.is_empty()).unwrap_or("claude");
-            pair("", settings_apply(section.profiles.iter().find(|p| p.id == id)), Ink::Secondary, &mut y, &mut l.parts);
+            let profile = section.profiles.iter().find(|p| p.id == id);
+            if let Some(own) = own_settings(profile) {
+                pair("", own, Ink::Blocked, &mut y, &mut l.parts);
+            }
+            pair("", SETTINGS_APPLY.into(), Ink::Secondary, &mut y, &mut l.parts);
         }
         if let Some(check) = task.str("check").filter(|c| !c.is_empty()) {
             pair("Check First", format!("Runs only where this ends with 0: {check}"), Ink::Label, &mut y, &mut l.parts);
@@ -1501,7 +1505,11 @@ impl TasksPage {
                     y += p(LINE);
                 }
             }
-            for said in lines_of(&settings_apply(profile), Style::Message, room, 3, scale) {
+            for said in own_settings(profile).iter().flat_map(|own| lines_of(own, Style::Message, room, 3, scale)) {
+                l.parts.push((Part::Words(said, Ink::Blocked, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
+                y += p(LINE);
+            }
+            for said in lines_of(SETTINGS_APPLY, Style::Message, room, 3, scale) {
                 l.parts.push((Part::Words(said, Ink::Secondary, Style::Message), Rect { x, y, width: room, height: p(LINE) }));
                 y += p(LINE);
             }
@@ -1990,20 +1998,17 @@ fn barred(profile: &Profile, may: May) -> Option<String> {
     crate::tasks::barred_by(profile.agent, &profile.arguments, &variables, may)
 }
 
-/// What a mode leaves as it is, with the profile's own program and settings
-/// folder named where it has them.
-fn settings_apply(profile: Option<&Profile>) -> String {
-    let mut own = Vec::new();
-    if let Some(program) = profile.map(|p| p.program.trim()).filter(|p| !p.is_empty()) {
-        own.push(format!("its own program, {program}"));
-    }
-    if let Some(home) = profile.map(|p| p.home.trim()).filter(|h| !h.is_empty()) {
-        own.push(format!("its own settings folder, {home}"));
-    }
-    match own.as_slice() {
-        [] => SETTINGS_APPLY.to_owned(),
-        own => format!("{SETTINGS_APPLY} This profile starts it with {}, which apply too.", own.join(" and ")),
-    }
+/// What a profile of an account of its own leaves to that account, said
+/// in the caution colour: an Ask First task may do more there.
+fn own_settings(profile: Option<&Profile>) -> Option<String> {
+    let program = profile.map(|p| p.program.trim()).filter(|p| !p.is_empty());
+    let home = profile.map(|p| p.home.trim()).filter(|h| !h.is_empty());
+    Some(match (home, program) {
+        (Some(home), None) => format!("This profile has its own home, {home}: what the agent may do there is decided by that home's own settings, which Moonship does not read."),
+        (None, Some(program)) => format!("This profile has its own program, {program}: what the agent may do there is decided by that program's own settings, which Moonship does not read."),
+        (Some(home), Some(program)) => format!("This profile has its own home, {home}, and its own program, {program}: what the agent may do there is decided by their own settings, which Moonship does not read."),
+        (None, None) => return None,
+    })
 }
 
 impl TasksPage {
