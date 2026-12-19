@@ -14,6 +14,7 @@ use super::{
     sidebar::Rect,
     theme::Theme,
 };
+use super::sidebar::foot_row::Button;
 use crate::agents::Agent;
 use std::time::{Duration, Instant};
 
@@ -157,12 +158,14 @@ pub struct Foot {
     /// While it is kept awake: whether it is this computer, whose cup has a
     /// menu; another's is a sign only.
     awake: Option<bool>,
+    /// How many notifications of the computer in front are unread.
+    unread: u32,
     laid: Laid,
 }
 
 impl Default for Foot {
     fn default() -> Self {
-        Foot { on: true, computer: String::new(), plans: Vec::new(), updates: Vec::new(), servers: Vec::new(), awake: None, laid: Laid::default() }
+        Foot { on: true, computer: String::new(), plans: Vec::new(), updates: Vec::new(), servers: Vec::new(), awake: None, unread: 0, laid: Laid::default() }
     }
 }
 
@@ -175,6 +178,8 @@ pub struct Laid {
     pub computers: Rect,
     pub words: bool,
     pub settings: Rect,
+    /// The row of buttons the list's foot has, Computers and Settings too.
+    pub row: Vec<(Rect, Button)>,
     /// The chips that stand, by their place among the plans, and the last
     /// one, with those that do not.
     pub chips: Vec<(usize, Rect)>,
@@ -190,6 +195,8 @@ pub struct Laid {
 pub enum Piece {
     Computers,
     Settings,
+    /// Another button of the list's foot: the bell, Issues, Scheduled Tasks.
+    Row(Button),
     Plan(usize),
     More,
     Updates,
@@ -221,6 +228,12 @@ impl Foot {
         }
         (self.servers, self.awake) = (servers, awake);
         true
+    }
+
+    /// How many notifications of the computer in front are unread: whether
+    /// that changes what it shows.
+    pub fn tell_unread(&mut self, unread: u32) -> bool {
+        std::mem::replace(&mut self.unread, unread) != unread
     }
 
     /// What Update All would bring on the computer in front, as the Agents
@@ -274,20 +287,21 @@ impl Foot {
         let bar = Rect { x: 0, y: (height - px(HEIGHT)).max(0), width, height: px(HEIGHT).min(height) };
         let square = px(SQUARE);
         let y = bar.y + (bar.height - square) / 2;
-        let (computers, settings, start) = match side {
-            // Where the Sidebar's foot had them, on the bar's line.
-            Some(side) => {
-                let settings = Rect { x: side - px(25.) - square / 2, y, width: square, height: square };
-                (Rect { x: px(10.), y, width: settings.x - px(14.), height: square }, settings, side + px(AIR))
-            }
-            // Its sign where it has it beside the word.
-            None => {
-                let computers = Rect { x: px(28.) - square / 2, y, width: square, height: square };
-                let settings = Rect { x: computers.x + square + px(4.), ..computers };
-                (computers, settings, settings.x + square + px(AIR))
-            }
+        // The row of buttons of the list's foot, from where Computers' sign
+        // was; Settings where the Sidebar's foot had it while that stands
+        // beside the work, else after the others.
+        let first = Rect { x: px(28.) - square / 2, y, width: square, height: square };
+        let row = match side {
+            Some(side) => super::sidebar::foot_row::lay_out(first, px(4.), Some(Rect { x: side - px(25.) - square / 2, ..first })),
+            None => super::sidebar::foot_row::lay_out(first, px(4.), None),
         };
-        let mut laid = Laid { bar, computers, words: side.is_some(), settings, chips: Vec::new(), more: None, updates: None, servers: None, awake: None };
+        let find = |button| row.iter().find(|(_, b)| *b == button).map_or(first, |(r, _)| *r);
+        let (computers, settings) = (find(Button::Computers), find(Button::Settings));
+        let start = match side {
+            Some(side) => side + px(AIR),
+            None => row.iter().map(|(r, _)| r.x + r.width).max().unwrap_or(0) + px(AIR),
+        };
+        let mut laid = Laid { bar, computers, words: side.is_some(), settings, row, chips: Vec::new(), more: None, updates: None, servers: None, awake: None };
         let wide = |text: &str| (Style::Note.wide(text) * scale).ceil() as i32;
         let number = |text: &str| (Style::Figure.wide(text) * scale).ceil() as i32;
         // From the window's edge back: the cup, the servers, then the
@@ -351,7 +365,18 @@ impl Foot {
             return None;
         }
         let chip = laid.chips.iter().find(|(_, r)| r.contains(x, y)).map(|&(at, _)| Piece::Plan(at));
-        let pieces = [(laid.computers, Piece::Computers), (laid.settings, Piece::Settings)]
+        let pieces = laid
+            .row
+            .iter()
+            .map(|&(r, button)| {
+                let piece = match button {
+                    Button::Computers => Piece::Computers,
+                    Button::Settings => Piece::Settings,
+                    other => Piece::Row(other),
+                };
+                (r, piece)
+            })
+            .collect::<Vec<_>>()
             .into_iter()
             .chain(laid.more.as_ref().map(|(r, _)| (*r, Piece::More)))
             .chain(laid.updates.map(|r| (r, Piece::Updates)))
@@ -374,7 +399,9 @@ impl Foot {
             Piece::Servers => Some(self.servers.iter().map(|(tool, port)| format!("{tool} on {port}")).collect::<Vec<_>>().join(", ")),
             Piece::Awake if self.awake_here() => Some("Kept awake while agents work".into()),
             Piece::Awake => Some(format!("{} is kept awake while its agents work", self.computer)),
-            Piece::Computers | Piece::Settings => None,
+            Piece::Computers => Some(Button::Computers.tip(self.unread)),
+            Piece::Settings => Some(Button::Settings.tip(self.unread)),
+            Piece::Row(button) => Some(button.tip(self.unread)),
         }
     }
 
@@ -388,18 +415,13 @@ impl Foot {
         let laid = &self.laid;
         let mut p = Paint { marks, scale };
         let quiet = |piece: Piece| if over == Some(piece) { c.label } else { c.secondary };
-        for (r, piece) in [(laid.computers, Piece::Computers), (laid.settings, Piece::Settings)] {
-            if over == Some(piece) {
-                p.fill(r, 8., c.hover);
-            }
-            if piece == Piece::Settings {
-                p.icon(r, Icon::Settings, quiet(piece));
-            } else if laid.words {
-                p.icon(Rect { x: r.x + p.px(10.), width: p.px(16.), ..r }, Icon::Computers, quiet(piece));
-                p.text(Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r }, "Computers", Style::Message, Align::Start, quiet(piece));
-            } else {
-                p.icon(r, Icon::Computers, quiet(piece));
-            }
+        for &(r, button) in &laid.row {
+            let piece = match button {
+                Button::Computers => Piece::Computers,
+                Button::Settings => Piece::Settings,
+                other => Piece::Row(other),
+            };
+            super::sidebar::foot_row::draw(&mut p, r, button, over == Some(piece), self.unread, theme);
         }
         for &(at, r) in &laid.chips {
             let Some(plan) = self.plans.get(at) else { continue };
@@ -446,6 +468,11 @@ impl Foot {
         }
     }
 
+    /// Where a button of its row stands.
+    pub fn button(&self, button: Button) -> Option<Rect> {
+        self.laid.row.iter().find(|(_, b)| *b == button).map(|(r, _)| *r).filter(|_| self.on)
+    }
+
     /// Where the chip of the plan at `at` stands, and `+N`.
     pub fn chip(&self, at: usize) -> Option<Rect> {
         self.laid.chips.iter().find(|(plan, _)| *plan == at).map(|(_, r)| *r)
@@ -475,8 +502,13 @@ impl Foot {
         }
         let laid = &self.laid;
         let _ = writeln!(out, "foot bar {}", laid.bar);
-        let _ = writeln!(out, "button computers {} Computers", laid.computers);
-        let _ = writeln!(out, "button settings {} Settings", laid.settings);
+        for &(r, button) in &laid.row {
+            let words = match button {
+                Button::Bell => format!("Notifications {}", self.unread),
+                other => other.tip(0).split(" (").next().unwrap_or_default().to_owned(),
+            };
+            let _ = writeln!(out, "button {} {r} {words}", button.word());
+        }
         for &(at, r) in &laid.chips {
             if let Some(plan) = self.plans.get(at) {
                 let _ = writeln!(out, "foot-plan {}.{} {r} {} {}", self.computer, plan.id, tone_word(plan.tone), plan.words());
@@ -776,7 +808,7 @@ mod tests {
         assert_eq!(laid.bar, Rect { x: 0, y: 770, width: 1000, height: 30 });
         // Centred on the bar's line, the square where the old one was.
         assert_eq!(laid.settings, Rect { x: 284 - 38, y: 772, width: 26, height: 26 });
-        assert_eq!(laid.computers, Rect { x: 10, y: 772, width: 284 - 38 - 14, height: 26 });
+        assert_eq!(laid.computers, Rect { x: 15, y: 772, width: 26, height: 26 });
         // The first words 12 points after the Sidebar's edge, the next 14
         // after the last.
         let (first, second) = (laid.chips[0].1, laid.chips[1].1);
@@ -795,7 +827,7 @@ mod tests {
         // beside it, and the chips after both.
         foot.lay_out((1280, 800), 1., None);
         let laid = foot.laid();
-        assert!(!laid.words && laid.computers.width == 26 && laid.settings.x == laid.computers.x + 30);
+        assert!(!laid.words && laid.computers.width == 26 && laid.settings.x == laid.computers.x + 60);
         assert_eq!(laid.chips[0].1.x + 7, laid.settings.x + 26 + 12);
         // A narrow window has none; one that is off has nothing.
         foot.lay_out((519, 800), 1., None);

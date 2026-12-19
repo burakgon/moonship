@@ -5,6 +5,8 @@
 pub(super) mod documents;
 pub(super) mod list;
 pub(super) mod panel;
+pub(super) mod tidy;
+pub mod foot_row;
 mod tabs;
 
 use std::borrow::Cow;
@@ -25,7 +27,8 @@ use super::starts;
 use super::browser_pane::{Dock, Place};
 use crate::layout::{Node, Side, Sidebar};
 use crate::wire::{self, Facts, Reply, Request};
-pub use list::{Action, Group, Notice, State};
+pub use list::{Action, Group, How, Notice, State};
+pub use tidy::{Filter, Seeing};
 pub use panel::Panel;
 pub use tabs::Tab;
 

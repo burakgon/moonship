@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod tidying;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -492,6 +493,7 @@ fn open(
         agent_picker: None,
         agents_card: None,
         usage_popover: None,
+        tidying: Default::default(),
         started_last: HashMap::new(),
         linked: None,
         secure_previews: false,
@@ -1124,6 +1126,8 @@ struct Viewer {
     /// The profiles of each computer, and the forms that change them.
     agents_card: Option<super::agents::Agents>,
     usage_popover: Option<super::agents::usage::Popover>,
+    /// What is done to keep the list tidy, and the bell's list.
+    tidying: tidying::Tidying,
     started_last: HashMap<String, String>,
     linked: Option<previews::Link>,
     secure_previews: bool,
@@ -1355,6 +1359,7 @@ impl Viewer {
         }
         self.tend_foot_end(view, became_key);
         self.tend_usage();
+        self.tend_tidy(view);
         let now = Instant::now();
         let section = self.updatable_section(view, now);
         let Some(bar) = &mut self.bar else { return };
@@ -1627,7 +1632,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.finding_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1804,6 +1809,9 @@ impl Viewer {
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::NewTabCard => self.open_agent_picker(view),
+                        Command::MarkDone | Command::Snooze | Command::Archive | Command::Notifications | Command::ArchivedWorkspaces | Command::MuteWorkspace => {
+                            self.tidy_command(view, command);
+                        }
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -2294,7 +2302,7 @@ impl Viewer {
     /// Shows on the Dock how many Agents wait for the user, after each
     /// event, as it changes; in control mode, only for the control channel.
     fn count_waiting(&mut self) {
-        let count = self.bar.as_ref().map_or(0, Bar::waiting) + self.fleet.waiting();
+        let count = self.dock_count();
         if count == self.badge {
             return;
         }
@@ -2519,10 +2527,17 @@ impl Viewer {
     /// authorization on the first one); otherwise, or if authorization is
     /// denied or unanswered, plays the sound itself as before.
     fn deliver_alert(&mut self, view: View, route: &Connection, alert: Alert) {
-        if !self.in_front(view) && self.notifications.available() {
+        // What rings is as the settings say of its kind and its workspace.
+        let Some((alert, ways)) = self.alert_ways(route, &alert) else { return };
+        let sound = self.settings.sounds && ways.has(crate::notifications::Ways::SOUND);
+        let own = sound && self.settings.rings.sound().is_some();
+        if ways.has(crate::notifications::Ways::SYSTEM) && !self.in_front(view) && self.notifications.available() {
             match self.notifications.auth() {
                 Some(Auth::Granted) => {
-                    self.post_notifications(route, &alert);
+                    self.post_notifications(route, &alert, sound && !own);
+                    if own {
+                        self.play_alert(alert.sound);
+                    }
                     return;
                 }
                 Some(Auth::NotAsked) => {
@@ -2531,19 +2546,15 @@ impl Viewer {
                 Some(Auth::Asking | Auth::Denied) | None => {}
             }
         }
-        if self.settings.sounds {
-            if self.control {
-                self.sounded.push((alert, SystemTime::now()));
-            } else {
-                self.player.play(alert.sound);
-            }
+        if sound {
+            self.play_alert(alert.sound);
         }
     }
 
     /// Posts one notification per waiting Terminal in `alert`, carrying
     /// Moonship's alert sound on the single most urgent Terminal when sounds
     /// are enabled.
-    fn post_notifications(&mut self, route: &Connection, alert: &Alert) {
+    fn post_notifications(&mut self, route: &Connection, alert: &Alert, sounds: bool) {
         let origin = if self.connection.same(route) { self.bar.as_ref() } else { self.fleet.bar(route) };
         let Some(bar) = origin else { return };
         let ids: Vec<u32> = alert.ids.iter().copied().filter(|&id| bar.needs(id)).collect();
@@ -2552,7 +2563,7 @@ impl Viewer {
         }
         let sound_carrier = ids.iter().copied().find(|&id| bar.alert_sound(id) == Some(alert.sound)).or_else(|| ids.first().copied());
         let sound_file = format!("{}.wav", alert.sound.name());
-        let resolved_sound = if !self.settings.sounds {
+        let resolved_sound = if !sounds {
             notify::Sound::None
         } else if notify::bundle_has_resource(&sound_file) {
             notify::Sound::Named(&sound_file)
@@ -3283,6 +3294,7 @@ impl Viewer {
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_usage());
+        rows.push_str(&self.describe_tidy());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }
         rows.push_str(&self.describe_computers());
@@ -3548,6 +3560,7 @@ impl Viewer {
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_usage(&mut over);
+        self.draw_tidy(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);

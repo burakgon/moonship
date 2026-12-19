@@ -860,6 +860,8 @@ impl Viewer {
 
     /// Does what a press in the list was for.
     pub(super) fn list_action(&mut self, view: View, action: Action) {
+        // What tidies the list is its own.
+        let Some(action) = self.tidy_action(view, action) else { return };
         self.fleet.after = None;
         let stays = matches!(action, Action::Computer(_) | Action::Fold { .. });
         // Over a narrow window, the list goes once something is chosen.
@@ -917,6 +919,7 @@ impl Viewer {
                 self.show_on(view, &computer, terminal);
             }
             Action::Starting(id) => self.open_start(view, id),
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Filter | Action::Bell | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) => {}
         }
         view.request_frame();
     }

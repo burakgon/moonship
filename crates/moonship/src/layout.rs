@@ -1629,6 +1629,7 @@ impl Sidebar {
         for (_, since) in &mut self.since {
             *since = now.saturating_sub(self.clock.saturating_sub(*since));
         }
+        self.list = std::mem::take(&mut self.list).by_clock(self.clock, now);
         self.clock = now;
         self
     }

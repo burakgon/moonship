@@ -117,10 +117,21 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// The row in front, or the rows chosen, among their project's Done
+    /// ones, or back; snoozed until a time; archived off the list.
+    MarkDone = 300,
+    Snooze = 301,
+    Archive = 302,
+    /// The bell's list of what happened.
+    Notifications = 303,
+    /// The page of archived workspaces, to bring one back.
+    ArchivedWorkspaces = 304,
+    /// The alerts of the workspace in front, muted or not.
+    MuteWorkspace = 305,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 75] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +201,12 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::MarkDone,
+        Command::Snooze,
+        Command::Archive,
+        Command::Notifications,
+        Command::ArchivedWorkspaces,
+        Command::MuteWorkspace,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -232,7 +249,8 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | MarkDone | Snooze | Archive | Notifications
+            | ArchivedWorkspaces | MuteWorkspace => Reach::Front,
         }
     }
 }
@@ -364,6 +382,11 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
+            Separator,
+            Do("Mark as Done", Command::MarkDone as isize, "s", COMMAND | SHIFT),
+            Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),
+            Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
+            Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
         ],
     },
     EDIT,
@@ -403,6 +426,9 @@ pub const APP: [Menu; 7] = [
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),
+            Separator,
+            Do("Notifications", Command::Notifications as isize, "i", COMMAND | SHIFT),
+            Do("Archived Workspaces…", Command::ArchivedWorkspaces as isize, "", 0),
         ],
     },
     Menu {

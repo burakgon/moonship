@@ -79,6 +79,15 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// The notifications: a bell; muted, struck through.
+    Bell,
+    Muted,
+    /// A row snoozed until a time: a clock.
+    Clock,
+    /// Fewer rows of a list: a funnel.
+    Filter,
+    /// A box to put away what is done with: archived.
+    Archive,
 }
 
 impl Icon {
@@ -415,6 +424,26 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Bell | Icon::Muted => {
+            let mut dome = curve((3.2, 11.2), (4.4, 9.8), (4.4, 8.6), (4.4, 7.0));
+            dome.extend(curve((4.4, 7.0), (4.4, 4.8), (6.0, 3.2), (8.0, 3.2)));
+            dome.extend(curve((8.0, 3.2), (10.0, 3.2), (11.6, 4.8), (11.6, 7.0)));
+            dome.extend(curve((11.6, 7.0), (11.6, 8.6), (11.6, 9.8), (12.8, 11.2)));
+            dome.push((3.2, 11.2));
+            let mut parts = vec![stroke(dome), line([(6.6, 13.2), (9.4, 13.2)]), line([(8.0, 1.6), (8.0, 3.2)])];
+            if icon == Icon::Muted {
+                parts.push(thick(line([(2.4, 2.4), (13.6, 13.6)]), 2.6).cut());
+                parts.push(line([(2.4, 2.4), (13.6, 13.6)]));
+            }
+            parts
+        }
+        Icon::Clock => vec![ring((8.0, 8.0), 5.6), line([(8.0, 4.8), (8.0, 8.0), (10.4, 9.4)])],
+        Icon::Filter => vec![round([(2.4, 3.6), (13.6, 3.6), (9.4, 8.6), (9.4, 12.8), (6.6, 11.4), (6.6, 8.6), (2.4, 3.6)], 0.8)],
+        Icon::Archive => vec![
+            frame((2.0, 3.0), (12.0, 3.4), 1.0),
+            round([(3.0, 6.4), (3.0, 13.0), (13.0, 13.0), (13.0, 6.4)], 1.2),
+            line([(6.4, 9.0), (9.6, 9.0)]),
+        ],
     }
 }
 
@@ -422,7 +451,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 50] = [
+    const ALL: [Icon; 55] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -473,6 +502,11 @@ mod tests {
         Icon::Chat,
         Icon::Cup,
         Icon::Eye,
+        Icon::Bell,
+        Icon::Muted,
+        Icon::Clock,
+        Icon::Filter,
+        Icon::Archive,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

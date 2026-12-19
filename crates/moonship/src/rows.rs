@@ -154,14 +154,6 @@ impl Rows {
         self.marks.iter()
     }
 
-    pub fn muted(&self, workspace: &str) -> bool {
-        self.muted.contains(workspace)
-    }
-
-    pub fn all_muted(&self) -> impl Iterator<Item = &String> {
-        self.muted.iter()
-    }
-
     fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
@@ -198,21 +190,6 @@ impl Rows {
         gone
     }
 
-    /// Puts a mark back as it was before, as Undo does: also one that was
-    /// not there.
-    pub fn set(&mut self, row: Row, mark: Option<Mark>) -> bool {
-        let before = self.marks.get(&row).copied();
-        if before == mark {
-            return false;
-        }
-        match mark {
-            Some(mark) => self.marks.insert(row, mark),
-            None => self.marks.remove(&row),
-        };
-        self.changed();
-        true
-    }
-
     pub fn mute(&mut self, workspace: &str, muted: bool) -> bool {
         let changed = if muted { self.muted.insert(workspace.to_owned()) } else { self.muted.remove(workspace) };
         if changed {
@@ -224,10 +201,11 @@ impl Rows {
     /// Notes that the person looked at a row at `now`. Whether that is
     /// news worth telling: a minute is close enough for a day.
     pub fn touch(&mut self, row: Row, now: u64) -> bool {
-        if self.touched.len() >= MOST && !self.touched.contains_key(&row) {
-            if let Some(oldest) = self.touched.iter().min_by_key(|(_, at)| **at).map(|(row, _)| row.clone()) {
-                self.touched.remove(&oldest);
-            }
+        if self.touched.len() >= MOST
+            && !self.touched.contains_key(&row)
+            && let Some(oldest) = self.touched.iter().min_by_key(|(_, at)| **at).map(|(row, _)| row.clone())
+        {
+            self.touched.remove(&oldest);
         }
         let at = self.touched.entry(row).or_insert(0);
         if now < at.saturating_add(60) {
@@ -295,12 +273,6 @@ impl Rows {
             }
         }
         self.changed();
-    }
-
-    /// The Terminal-keyed marks are of another Keeper's Terminals: none of
-    /// this one's is looked at by number until a Restore.
-    pub fn stale(&self) -> bool {
-        !self.waiting.is_empty()
     }
 
     /// Where it is kept: beside Restore's file, as `list`.
@@ -531,6 +503,8 @@ impl Told {
 /// The request that marks a row Done, from a window, the command line or
 /// another computer. `Why::Merged` applies only where the settings of the
 /// computer the row is on leave `done-when-merged` on.
+// Called by the parts that mark Done: `pr` of 0.29.
+#[allow(dead_code)]
 pub fn done(row: &Row, why: Why) -> crate::wire::Request {
     crate::wire::Request::List(vec!["done".into(), row.word(), why.word().into()])
 }
@@ -610,7 +584,7 @@ mod tests {
         let quiet = |_: &Row| vec![(Going::Works, 50), (Going::Rests, 120)];
         assert!(rows.wake(150, quiet).is_empty());
         let asks = |row: &Row| if *row == c { vec![(Going::Asks, 140)] } else { vec![] };
-        assert_eq!(rows.wake(150, asks), [c.clone()]);
+        assert_eq!(rows.wake(150, asks), std::slice::from_ref(&c));
         assert_eq!(rows.wake(200, |_| vec![]), [a]);
         assert_eq!(rows.wake(300, |_| vec![(Going::Works, 250)]), [b]);
         // A snooze already over, or a year off, is no snooze.

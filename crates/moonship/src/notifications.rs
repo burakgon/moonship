@@ -67,6 +67,7 @@ pub struct New {
 }
 
 impl New {
+    #[allow(clippy::self_named_constructors)]
     pub fn new(kind: Kind, title: impl Into<String>) -> New {
         New { kind, title: title.into(), body: String::new(), workspace: String::new(), terminal: 0, link: String::new(), key: String::new() }
     }
@@ -82,10 +83,14 @@ impl New {
         self.terminal = terminal;
         self
     }
+    // Called by the parts that post: `tasks` and `pr` of 0.29.
+    #[allow(dead_code)]
     pub fn link(mut self, link: impl Into<String>) -> New {
         self.link = link.into();
         self
     }
+    // Called by the parts that post: `tasks` and `pr` of 0.29.
+    #[allow(dead_code)]
     pub fn key(mut self, key: impl Into<String>) -> New {
         self.key = key.into();
         self
@@ -93,6 +98,8 @@ impl New {
 
     /// As `Request::List` carries it: `notify KIND TITLE BODY WORKSPACE
     /// TERMINAL LINK KEY`.
+    // Called by the parts that post: `tasks` and `pr` of 0.29.
+    #[allow(dead_code)]
     pub fn words(&self) -> Vec<String> {
         let words = ["notify", self.kind.word(), &self.title, &self.body, &self.workspace, &self.terminal.to_string(), &self.link, &self.key];
         words.map(str::to_owned).to_vec()
@@ -117,6 +124,8 @@ impl New {
 
 /// The request by which any part posts a notification on the computer it
 /// asks: from a window, the command line or another computer.
+// Called by the parts that post: `tasks` and `pr` of 0.29.
+#[allow(dead_code)]
 pub fn request(new: &New) -> crate::wire::Request {
     crate::wire::Request::List(new.words())
 }
@@ -175,6 +184,7 @@ impl Notices {
         self.list.iter().filter(|notice| !notice.read).count()
     }
 
+    #[cfg(test)]
     pub fn all(&self) -> impl DoubleEndedIterator<Item = &Notice> {
         self.list.iter()
     }
@@ -607,7 +617,8 @@ mod tests {
         notices.post(New::new(Kind::Checks, "Checks failed").key("pr-42"), String::new(), false, 900);
         notices.post(New::new(Kind::Checks, "Checks passed").key("pr-42"), String::new(), true, 901);
         assert_eq!(notices.all().filter(|n| n.key == "pr-42").count(), 1);
-        assert!(notices.mark(notices.all().next().unwrap().number, true));
+        let first = notices.all().next().unwrap().number;
+        assert!(notices.mark(first, true));
         let owner = (5, 6);
         let bytes = notices.encode(owner);
         let (back, theirs) = Notices::decode(&bytes).unwrap();

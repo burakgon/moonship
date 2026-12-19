@@ -288,6 +288,12 @@ pub(super) fn linux_accel(key: &str, flags: usize, browser: bool) -> Option<(&st
         // The card that starts an agent: Ctrl+Shift+T is a plain new tab,
         // and with Alt it changes a conversation's form.
         ("t", CONTROL_COMMAND) => ("n", CS | OPTION),
+        // A row of the list marked Done, snoozed or archived, and the
+        // notifications: with Alt, as Ctrl+Shift and a letter is a
+        // terminal's own.
+        ("s" | "i", COMMAND_SHIFT) => (key, CS | OPTION),
+        ("s", CONTROL_COMMAND) => ("z", CS | OPTION),
+        ("a", CONTROL_COMMAND) => ("a", CS | OPTION),
         // Konsole goes from pane to pane with Ctrl+Shift and an arrow.
         (_, COMMAND_OPTION) if arrow => (key, CS),
         (_, CONTROL_COMMAND) if arrow => (key, OPTION | SHIFT),

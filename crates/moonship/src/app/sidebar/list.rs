@@ -3,8 +3,10 @@
 //! for a task, each agent with the Helpers it has at work. What a press does
 //! carries names: two computers may use the same numbers.
 use super::*;
+use super::foot_row::Button;
 use crate::app::foot::Piece;
 use crate::app::projects::{self, Workspace};
+use crate::rows::{Mark as Placed, Put, Row};
 use std::fmt::Write as _;
 
 /// What goes on in a workspace or a Terminal, by how much it asks of the
@@ -69,11 +71,20 @@ pub struct Agent {
     line: String,
     /// For how long it has been as it is; empty where that is not known.
     age: String,
-    state: State,
+    pub(super) state: State,
     inferred: bool,
+    /// Where the person put it, if they did: an agent in a project's own
+    /// folder is a row of its own.
+    pub(super) put: Option<Placed>,
+    /// When the person last looked at it, by this computer's clock.
+    pub(super) touched: Option<u64>,
 }
 
 impl Agent {
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Whether there is something for the second line of its row.
     fn says(&self) -> bool {
         !self.line.is_empty() || !self.age.is_empty()
@@ -103,8 +114,8 @@ pub struct Helper {
 pub struct Entry {
     pub workspace: String,
     /// The folder of its project, and what that is called.
-    root: String,
-    project: String,
+    pub(super) root: String,
+    pub(super) project: String,
     /// The Terminal to show for it: none while it is closed.
     pub terminal: Option<u32>,
     letters: String,
@@ -125,14 +136,20 @@ pub struct Entry {
     last: Option<u32>,
     /// It is the project's own folder, which the project's heading stands
     /// for, and not made for one task.
-    own: bool,
+    pub(super) own: bool,
     /// In the order of their tabs.
-    agents: Vec<Agent>,
+    pub(super) agents: Vec<Agent>,
     pub helpers: Vec<Helper>,
     /// How many of its agents wait for the user.
     pub waiting: usize,
     /// It was asked for here and is not made yet.
     pub start: Option<u64>,
+    /// Where the person put it, if they did: a workspace made for a task.
+    pub put: Option<Placed>,
+    /// Its alerts are muted.
+    pub muted: bool,
+    /// When the person last looked at it, by this computer's clock.
+    pub(super) touched: Option<u64>,
 }
 
 impl Entry {
@@ -203,7 +220,7 @@ impl Group {
         }
     }
 
-    fn connected(&self) -> bool {
+    pub(super) fn connected(&self) -> bool {
         matches!(self.status.as_str(), "local" | "online")
     }
 
@@ -283,10 +300,52 @@ pub enum Action {
     /// awake, from the bar's end.
     Servers,
     Awake,
+    /// Marks a row Done, or brings it back.
+    Done { computer: String, row: Row },
+    /// Snoozes a row, or wakes it.
+    Snooze { computer: String, row: Row },
+    /// Shows a project's rows put away, or folds them.
+    Shelf { computer: String, project: String },
+    /// What the list shows, from the control at its head.
+    Filter,
+    /// The notifications, from the bell.
+    Bell,
+    /// The pages of the `tasks` part, from the foot.
+    Issues,
+    Tasks,
+    /// Puts rows where the person chose, from a menu or a key: each row
+    /// with its computer.
+    Put { rows: Vec<(String, Row)>, how: How },
+    /// Marks a notification of a computer read or unread, or all of them.
+    Read { computer: String, number: Option<u64>, read: bool },
+    /// Shows what the person chose of the list.
+    See(super::tidy::Seeing),
+}
+
+/// Where rows are put, or what is done to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum How {
+    Done,
+    /// Back where it would stand, from Done, snoozed or archived.
+    Back,
+    /// Snoozed for so many seconds from now.
+    Snooze(u64),
+    /// The times to snooze until, as a menu.
+    SnoozeMenu,
+    /// A time of one's own, typed.
+    Archive,
+    Mute(bool),
+}
+
+/// What a button over a row does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quick {
+    Done,
+    Snooze,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(super) enum Kind {
     Computer(usize),
     Start(usize),
     /// The heading of a project, by its first workspace.
@@ -299,6 +358,10 @@ enum Kind {
     Agent(usize, usize, usize),
     Helper(usize, usize, usize),
     Folder(usize),
+    /// The line at a project's foot that holds its rows put away.
+    Shelf(usize, usize),
+    /// A button over the row of a task, or of an agent of it.
+    Quick(usize, usize, Option<usize>, Quick),
 }
 
 /// Where a row's icon has its middle and where its words begin, in points
@@ -329,6 +392,12 @@ struct Said<'a> {
     age: &'a str,
     state: State,
     inferred: bool,
+    /// Where the person put it: drawn back, with its mark at its end.
+    put: Option<Put>,
+    /// Its alerts are muted: a sign after its name.
+    muted: bool,
+    /// The pointer is over it: its buttons stand at its end.
+    quick: bool,
 }
 
 impl Kind {
@@ -342,25 +411,34 @@ impl Kind {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct Place {
-    rect: Rect,
-    kind: Kind,
+pub(super) struct Place {
+    pub(super) rect: Rect,
+    pub(super) kind: Kind,
 }
 
 pub struct List {
-    groups: Vec<Group>,
+    pub(super) groups: Vec<Group>,
     /// The computer this window looks at: its rows are its own Bar's.
-    active: String,
+    pub(super) active: String,
     folded: HashSet<String>,
     /// The projects folded, each by its computer's name and its folder.
     away: HashSet<(String, String)>,
-    places: Vec<Place>,
+    pub(super) places: Vec<Place>,
     scroll: f64,
     most: f64,
     /// Bring the row in front into view once.
     pub(super) reveal: bool,
     /// What's New was not read since the last update.
     pub unread: bool,
+    /// The projects whose rows put away are shown, each by its computer's
+    /// name and its folder.
+    pub(super) shelves: HashSet<(String, String)>,
+    /// What the list shows, as the person chose it last.
+    pub(super) seeing: super::tidy::Seeing,
+    /// The rows chosen with ⌘ or Shift, each by its computer, and the one a
+    /// Shift-click goes from.
+    pub(super) picked: Vec<(String, Row)>,
+    pub(super) anchor: Option<(String, Row)>,
 }
 
 impl Default for List {
@@ -375,18 +453,24 @@ impl Default for List {
             most: 0.,
             reveal: true,
             unread: crate::app::releases::unread(),
+            shelves: HashSet::new(),
+            seeing: super::tidy::Seeing::load(),
+            picked: Vec::new(),
+            anchor: None,
         }
     }
 }
 
 impl List {
-    fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
+    pub(super) fn entry(&self, kind: Kind) -> Option<(&Group, &Entry)> {
         let (Kind::Project(group, row)
         | Kind::Fold(group, row)
         | Kind::Add(group, row)
         | Kind::Entry(group, row)
         | Kind::Agent(group, row, _)
-        | Kind::Helper(group, row, _)) = kind
+        | Kind::Helper(group, row, _)
+        | Kind::Shelf(group, row)
+        | Kind::Quick(group, row, ..)) = kind
         else {
             return None;
         };
@@ -395,7 +479,7 @@ impl List {
     }
 
     /// Whether what is under a project's heading is put away.
-    fn away(&self, computer: &str, project: &str) -> bool {
+    pub(super) fn away(&self, computer: &str, project: &str) -> bool {
         !self.away.is_empty() && self.away.contains(&(computer.to_owned(), project.to_owned()))
     }
 
@@ -445,7 +529,36 @@ impl List {
                 let (group, row) = self.entry(kind)?;
                 Action::Helper { computer: group.name.clone(), terminal: row.helpers.get(at)?.terminal }
             }
+            Kind::Shelf(..) => {
+                let (group, first) = self.entry(kind)?;
+                Action::Shelf { computer: group.name.clone(), project: first.root.clone() }
+            }
+            Kind::Quick(group, row, at, quick) => {
+                let row_kind = at.map_or(Kind::Entry(group, row), |at| Kind::Agent(group, row, at));
+                let (computer, row) = self.row_of(row_kind)?;
+                match quick {
+                    Quick::Done => Action::Done { computer, row },
+                    Quick::Snooze => Action::Snooze { computer, row },
+                }
+            }
         })
+    }
+
+    /// The row a place is, as the person puts it away: a task's workspace,
+    /// also from the row of an agent of it, or an agent in a project's own
+    /// folder.
+    pub(super) fn row_of(&self, kind: Kind) -> Option<(String, Row)> {
+        let (group, entry) = self.entry(kind)?;
+        if entry.start.is_some() {
+            return None;
+        }
+        let row = match kind {
+            Kind::Entry(..) if !entry.own => Row::Workspace(entry.workspace.clone()),
+            Kind::Agent(_, _, at) if entry.own => Row::Terminal(entry.agents.get(at)?.terminal),
+            Kind::Agent(..) => Row::Workspace(entry.workspace.clone()),
+            _ => return None,
+        };
+        Some((group.name.clone(), row))
     }
 }
 
@@ -614,7 +727,9 @@ impl Bar {
         if line == name || line.is_empty() {
             line = self.agent_named(id).filter(|agent| *agent != name).unwrap_or_default().to_owned();
         }
-        Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id) }
+        let row = Row::Terminal(id);
+        let (put, touched) = (self.sidebar.list.mark(&row), self.sidebar.list.touched(&row));
+        Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id), put, touched }
     }
 
     /// A Helper is listed while it works, asks something or has an answer
@@ -691,6 +806,9 @@ impl Bar {
             helpers: vec![],
             waiting: 0,
             start: Some(start.id),
+            put: None,
+            muted: false,
+            touched: None,
         }
     }
 
@@ -772,6 +890,9 @@ impl Bar {
             helpers,
             waiting,
             start: None,
+            put: (!own).then(|| Row::Workspace(ws.id.clone())).and_then(|row| self.sidebar.list.mark(&row)),
+            muted: self.sidebar.list.muted(&ws.id),
+            touched: self.sidebar.list.touched(&Row::Workspace(ws.id.clone())),
         }
     }
 
@@ -889,10 +1010,13 @@ impl Bar {
     }
 
     /// What stays in place around the list, where each is pressed.
-    fn fixed(&self) -> Vec<(Rect, Action)> {
+    pub(super) fn fixed(&self) -> Vec<(Rect, Action)> {
         let (side, bottom) = (self.side(), self.size.1 as i32);
         let line = |y, height| Rect { x: self.px(10.), y, width: side - self.px(20.), height: self.px(height) };
         let mut fixed = vec![(self.toggle(), Action::Hide)];
+        if self.listed() {
+            fixed.push((self.filter_rect(), Action::Filter));
+        }
         if self.list_top() >= self.px(120.) {
             fixed.push((line(self.px(52.), 34.), Action::New));
             fixed.push((line(self.px(86.), 34.), Action::Search));
@@ -906,8 +1030,10 @@ impl Bar {
         }
         let square = self.px(30.);
         let settings = Rect { x: side - self.px(10.) - square, y: bottom - self.px(39.), width: square, height: square };
-        fixed.push((Rect { width: settings.x - self.px(14.), ..line(settings.y, 30.) }, Action::Computers));
-        fixed.push((settings, Action::Settings));
+        let first = Rect { x: self.px(13.), ..settings };
+        for (r, button) in super::foot_row::lay_out(first, self.px(4.), Some(settings)) {
+            fixed.push((r, foot_row_action(button)));
+        }
         fixed
     }
 
@@ -941,18 +1067,34 @@ impl Bar {
             if self.list.folded.contains(&group.name) {
                 continue;
             }
+            let midnight = tidy::midnight(crate::core::seconds());
             let mut row = 0;
             while row < group.rows.len() {
                 let block = group.block(row);
+                let seen: Vec<_> = block.iter().enumerate().flat_map(|(n, entry)| self.rows_seen(entry, rows_of(entry, at, row + n), midnight)).collect();
+                // While the list shows less than all, a project with none of
+                // it shown has no heading either.
+                if self.list.seeing.filter != tidy::Filter::All && seen.is_empty() {
+                    row += block.len();
+                    continue;
+                }
                 put(&mut y, 10., 32., Kind::Project(at, row));
                 if !self.list.away(&group.name, &block[0].root) {
-                    for (n, entry) in block.iter().enumerate() {
-                        for (left, height, kind) in rows_of(entry, at, row + n) {
-                            put(&mut y, left, height, kind);
+                    let (shelved, shown): (Vec<_>, Vec<_>) = seen.into_iter().partition(|seen| seen.shelved);
+                    for one in &shown {
+                        put(&mut y, one.left, one.height, one.kind);
+                    }
+                    // What was put away waits at the project's foot.
+                    if !shelved.is_empty() {
+                        put(&mut y, 10., 26., Kind::Shelf(at, row));
+                        if self.shelf_open(&group.name, &block[0].root) {
+                            for one in &shelved {
+                                put(&mut y, one.left, one.height, one.kind);
+                            }
                         }
                     }
                     // What belongs together stands together.
-                    y += px(if block.len() > 1 || block[0].spreads() { 6. } else { 0. });
+                    y += px(if block.len() > 1 || block[0].spreads() || !shelved.is_empty() { 6. } else { 0. });
                 }
                 row += block.len();
             }
@@ -991,6 +1133,8 @@ impl Bar {
             })
             .collect();
         places.extend(adds);
+        let quick = self.quick_places(&places);
+        places.extend(quick);
         self.list.most = f64::from((y + px(8.) - bottom).max(0));
         if std::mem::take(&mut self.list.reveal)
             && let Some(row) = places.iter().find(|place| self.in_front(place.kind))
@@ -1020,9 +1164,12 @@ impl Bar {
     /// Whether a row is of what the Main area shows. That of an agent or of
     /// a Helper stands for itself; its workspace's does for everything else
     /// there, as a page or a shell, and a folded project's for all of it.
-    fn in_front(&self, kind: Kind) -> bool {
+    pub(super) fn in_front(&self, kind: Kind) -> bool {
         // The page new work is written on is in front of them all.
         if self.new_work {
+            return false;
+        }
+        if matches!(kind, Kind::Shelf(..) | Kind::Quick(..)) {
             return false;
         }
         let Some((group, entry)) = self.list.entry(kind) else { return false };
@@ -1042,7 +1189,7 @@ impl Bar {
         }
     }
 
-    fn place_at(&self, x: f64, y: f64) -> Option<&Place> {
+    pub(super) fn place_at(&self, x: f64, y: f64) -> Option<&Place> {
         if !self.owns(x) || y < f64::from(self.list_top()) || y >= f64::from(self.list_bottom()) {
             return None;
         }
@@ -1062,6 +1209,7 @@ impl Bar {
                 Piece::Servers => Some(Action::Servers),
                 // Another computer's is a sign: its setting is its own.
                 Piece::Awake => self.foot.awake_here().then_some(Action::Awake),
+                Piece::Row(button) => Some(foot_row_action(button)),
             };
         }
         if !self.owns(x) {
@@ -1111,7 +1259,11 @@ impl Bar {
                     let helper = self.list.entry(place.kind)?.1.helpers.get(at)?;
                     if helper.line.is_empty() { helper.name.clone() } else { format!("{} · {}", helper.name, helper.line) }
                 }
+                Kind::Shelf(..) | Kind::Quick(..) => self.tidy_tip(place.kind)?,
             }));
+        }
+        if self.list_action_at(x, y) == Some(Action::Bell) {
+            return Some(Button::Bell.tip(self.sidebar.notices.1).into());
         }
         Some(Cow::Borrowed(match self.list_action_at(x, y)? {
             Action::Hide => keys("Hide the sidebar (⌘B)", "Hide the sidebar (Ctrl+Alt+Shift+B)"),
@@ -1119,6 +1271,9 @@ impl Bar {
             Action::Search => keys("Find a workspace, a terminal or a command (⌘P)", "Find a workspace, a terminal or a command (Ctrl+Shift+O)"),
             Action::Computers => "Connect computers and phones",
             Action::Settings => keys("Settings (⌘,)", "Settings (Ctrl+,)"),
+            Action::Filter => "Choose what the list shows",
+            Action::Issues => "Issues",
+            Action::Tasks => "Scheduled Tasks",
             Action::Notice => match self.notice()?.2 {
                 Notice::Word => return self.word.as_deref().map(|word| format!("{word} Click to put this away.").into()),
                 Notice::Update => "See what changed, and update",
@@ -1148,7 +1303,7 @@ impl Bar {
     fn place_marks(&self, place: &Place, hovered: Option<Kind>, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
         let c = &theme.chrome;
         let r = place.rect;
-        let over = hovered == Some(place.kind);
+        let over = hovered == Some(place.kind) || hovered.and_then(Bar::quick_row) == Some(place.kind);
         let mut p = Paint { marks, scale: self.scale };
         let end = r.x + r.width - p.px(10.);
         match place.kind {
@@ -1218,13 +1373,42 @@ impl Bar {
             Kind::Entry(..) => {
                 let Some((_, entry)) = self.list.entry(place.kind) else { return };
                 self.face(place, over, theme, &mut p);
-                self.entry_marks(entry, r, theme, &mut p);
+                let quick = over && self.list.row_of(place.kind).is_some();
+                self.entry_marks(entry, quick, r, theme, &mut p);
             }
             Kind::Agent(_, _, at) => {
-                let Some(agent) = self.list.entry(place.kind).and_then(|(_, entry)| entry.agents.get(at)) else { return };
+                let Some((_, entry)) = self.list.entry(place.kind) else { return };
+                let Some(agent) = entry.agents.get(at) else { return };
                 self.face(place, over, theme, &mut p);
-                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred };
+                // An agent of a task is put away with it.
+                let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), false) } else { (None, false) };
+                let quick = over && entry.own && self.list.row_of(place.kind).is_some();
+                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, put, muted, quick };
                 self.row_marks(&said, r, theme, &mut p);
+            }
+            Kind::Shelf(group, first) => {
+                let Some((g, entry)) = self.list.entry(place.kind) else { return };
+                if over {
+                    p.fill(r, 9., c.hover);
+                }
+                let open = self.shelf_open(&g.name, &entry.root);
+                p.sized(Rect { x: r.x + p.px(MIDDLE - 6.), width: p.px(12.), ..r }, if open { Icon::Down } else { Icon::Right }, 12., c.tertiary);
+                let x = r.x + p.px(WORDS);
+                p.text(Rect { x, width: r.x + r.width - x - p.px(10.), ..r }, &self.shelf_words(group, first), Style::Note, Align::Start, if over { c.secondary } else { c.tertiary });
+            }
+            Kind::Quick(_, _, _, quick) => {
+                let row = Bar::quick_row(place.kind);
+                if hovered != Some(place.kind) && hovered.and_then(|kind| Bar::quick_row(kind).or(Some(kind))) != row {
+                    return;
+                }
+                let put = row.and_then(|row| self.list.row_of(row)).and_then(|(computer, row)| self.mark_of(&computer, &row)).map(|mark| mark.put);
+                let lit = matches!((quick, put), (Quick::Done, Some(Put::Done)) | (Quick::Snooze, Some(Put::Snoozed(_))));
+                if hovered == Some(place.kind) {
+                    p.fill(r, 6., c.hover);
+                }
+                let icon = if quick == Quick::Done { Icon::Check } else { Icon::Clock };
+                let ink = if lit { theme.accent() } else if hovered == Some(place.kind) { c.label } else { c.secondary };
+                p.sized(r, icon, 14., ink);
             }
             Kind::Helper(_, _, at) => {
                 let Some(helper) = self.list.entry(place.kind).and_then(|(_, entry)| entry.helpers.get(at)) else { return };
@@ -1263,7 +1447,9 @@ impl Bar {
     fn face(&self, place: &Place, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) {
         let (c, r) = (&theme.chrome, place.rect);
         const RADIUS: f64 = 10.;
-        if self.in_front(place.kind) {
+        if self.picked(place.kind) {
+            p.fill(r, RADIUS, tint(theme.accent(), if over { 0x40 } else { 0x2c }));
+        } else if self.in_front(place.kind) {
             if c.focus_shadow[3] > 0 {
                 let (radius, soft) = (p.px(RADIUS) as u16, p.px(3.) as u16);
                 p.marks.push(Mark::Shadow { x: r.x, y: r.y + p.px(1.), width: r.width as u16, height: r.height as u16, radius, soft, color: c.focus_shadow });
@@ -1330,7 +1516,7 @@ impl Bar {
 
     /// A workspace made for a task, by its name: with what its agent says,
     /// if it has one.
-    pub(super) fn entry_marks(&self, entry: &Entry, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
+    fn entry_marks(&self, entry: &Entry, quick: bool, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
         let (one, says) = (entry.one(), entry.says());
         let said = Said {
             icon: one.map_or(Icon::Branch, |agent| agent.icon),
@@ -1341,6 +1527,9 @@ impl Bar {
             age: if says { &entry.age } else { "" },
             state: if entry.spreads() { State::Quiet } else { entry.state },
             inferred: entry.inferred,
+            put: entry.put.map(|mark| mark.put),
+            muted: entry.muted,
+            quick,
         };
         self.row_marks(&said, r, theme, p);
     }
@@ -1349,15 +1538,22 @@ impl Bar {
     /// at rest steps back behind those with news.
     fn row_marks(&self, said: &Said, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
         let c = &theme.chrome;
-        let rests = said.state == State::Quiet;
+        // One put away steps back as one at rest does.
+        let rests = said.state == State::Quiet || said.put.is_some();
         let x = r.x + p.px(WORDS);
         let mut end = r.x + r.width - p.px(10.);
         let told = r.height > p.px(36.);
         let upper = if told { Rect { y: r.y + p.px(4.), height: p.px(18.), ..r } } else { r };
         if told {
             let lower = Rect { x, y: r.y + p.px(22.5), width: end - x, height: p.px(15.) };
-            let since = if said.age.is_empty() { 0 } else { self.wide(Style::Age, said.age) + 1 };
-            p.text(Rect { x: end - since, width: since, ..lower }, said.age, Style::Age, Align::End, c.tertiary);
+            // A snoozed one tells when it comes back, in place of its age.
+            let until = match said.put {
+                Some(Put::Snoozed(until)) => format!("until {}", tidy::until_words(until, crate::core::seconds())),
+                _ => String::new(),
+            };
+            let age = if until.is_empty() { said.age } else { until.as_str() };
+            let since = if age.is_empty() { 0 } else { self.wide(Style::Age, age) + 1 };
+            p.text(Rect { x: end - since, width: since, ..lower }, age, Style::Age, Align::End, c.tertiary);
             let ink = match said.state {
                 State::Waiting if !said.inferred => theme.status_label("blocked"),
                 State::Failed if !said.inferred => theme.status_label("error"),
@@ -1368,16 +1564,27 @@ impl Bar {
             p.text(Rect { width, ..lower }, said.line, Style::Note, Align::Start, ink);
         }
         p.sized(Rect { x: r.x + p.px(MIDDLE - 8.), width: p.px(16.), ..upper }, said.icon, 15., if rests { c.tertiary } else { c.secondary });
-        if let Some((icon, ink)) = said.state.icon(said.inferred, self.spin, theme) {
+        if said.quick {
+            // Its buttons, Snooze and Done, take its end.
+            end = r.x + r.width - p.px(56.);
+        } else if let Some(icon) = tidy::put_icon(said.put) {
+            p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, 13., c.tertiary);
+            end -= p.px(24.);
+        } else if let Some((icon, ink)) = said.state.icon(said.inferred, self.spin, theme) {
             p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, 15., ink);
             end -= p.px(24.);
         }
-        // Of a copy of its own, beside those in the project's folder.
-        let room = if said.apart { p.px(17.) } else { 0 };
+        // Of a copy of its own, beside those in the project's folder; and
+        // muted, a bell struck through.
+        let room = p.px(if said.apart { 17. } else { 0. } + if said.muted { 17. } else { 0. });
         let ink = if rests { c.secondary } else { c.label };
-        let after = self.name_marks(said.name, said.shared, Rect { x, width: end - x - room, ..upper }, Style::Tab, ink, p);
+        let mut after = self.name_marks(said.name, said.shared, Rect { x, width: end - x - room, ..upper }, Style::Tab, ink, p);
         if said.apart {
             p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Branch, 11., c.tertiary);
+            after += p.px(17.);
+        }
+        if said.muted {
+            p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Muted, 11., c.tertiary);
         }
     }
 
@@ -1418,6 +1625,22 @@ impl Bar {
             let quiet = if over { c.label } else { c.secondary };
             let lead = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
             let text = Rect { x: r.x + p.px(36.), width: r.width - p.px(46.), ..r };
+            if action == Action::Filter {
+                self.filter_marks(r, over, theme, &mut p);
+                continue;
+            }
+            let button = match action {
+                Action::Computers => Some(Button::Computers),
+                Action::Bell => Some(Button::Bell),
+                Action::Issues => Some(Button::Issues),
+                Action::Tasks => Some(Button::Tasks),
+                Action::Settings => Some(Button::Settings),
+                _ => None,
+            };
+            if let Some(button) = button {
+                super::foot_row::draw(&mut p, r, button, over, self.sidebar.notices.1, theme);
+                continue;
+            }
             if action == Action::New && self.new_work {
                 p.fill(r, 9., c.focus);
             } else if over {
@@ -1435,10 +1658,6 @@ impl Bar {
                     p.icon(lead, icon, c.secondary);
                     p.text(text, label, Style::Title, Align::Start, c.label);
                     p.text(text, if cfg!(target_os = "linux") { linux } else { mac }, Style::Message, Align::End, c.tertiary);
-                }
-                Action::Computers => {
-                    p.icon(lead, Icon::Computers, quiet);
-                    p.text(text, "Computers", Style::Message, Align::Start, quiet);
                 }
                 Action::Notice => {
                     let Some((icon, says, _)) = self.notice() else { continue };
@@ -1477,6 +1696,7 @@ impl Bar {
                 Kind::Helper(_, _, at) => entry.helpers.get(at).map(|helper| helper.state),
                 Kind::Agent(_, _, at) => entry.agents.get(at).map(|agent| agent.state),
                 Kind::Project(_, first) => self.list.away(&group.name, &entry.root).then(|| group.sum(first).state),
+                Kind::Shelf(..) | Kind::Quick(..) => None,
                 _ => (!entry.spreads()).then_some(entry.state),
             }
         });
@@ -1497,6 +1717,9 @@ impl Bar {
                 Action::Search => ("search", "Search".into()),
                 Action::Computers => ("computers", "Computers".into()),
                 Action::Settings => ("settings", "Settings".into()),
+                Action::Bell => ("bell", format!("Notifications {}", self.sidebar.notices.1).into()),
+                Action::Issues => ("issues", "Issues".into()),
+                Action::Tasks => ("tasks", "Scheduled Tasks".into()),
                 Action::Notice => ("notice", self.notice().map(|(_, text, _)| text).unwrap_or_default()),
                 _ => continue,
             };
@@ -1557,8 +1780,11 @@ impl Bar {
                     let Some(helper) = entry.helpers.get(at) else { continue };
                     let _ = writeln!(out, "helper {}.{} {rect} {} {} | {}", group.name, helper.terminal, helper.state.word(), helper.name, helper.line);
                 }
+                // Told by what tidies the list.
+                Kind::Shelf(..) | Kind::Quick(..) => {}
             }
         }
+        self.describe_tidy(out);
     }
 }
 
@@ -1568,6 +1794,17 @@ pub enum Notice {
     Word,
     Update,
     News,
+}
+
+/// What a button of the list's foot does.
+fn foot_row_action(button: Button) -> Action {
+    match button {
+        Button::Computers => Action::Computers,
+        Button::Issues => Action::Issues,
+        Button::Tasks => Action::Tasks,
+        Button::Bell => Action::Bell,
+        Button::Settings => Action::Settings,
+    }
 }
 
 #[cfg(test)]

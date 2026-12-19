@@ -110,10 +110,40 @@ fn rise(x: f64) -> f64 {
 #[derive(Debug, Default)]
 pub struct Player {
     made: [Option<desktop::sound::Sound>; 3],
+    /// The person's own sound, by its file, as last read.
+    own: Option<(std::path::PathBuf, Option<std::time::SystemTime>, desktop::sound::Sound)>,
 }
 
+/// The largest sound file of the person's own that is read.
+const OWN_MOST: u64 = 8 << 20;
+
 impl Player {
-    pub fn play(&mut self, sound: Sound) {
+    /// Plays a sound at a loudness from 0 to 100.
+    pub fn play_at(&mut self, sound: Sound, volume: u8) {
+        self.play_with(sound, f32::from(volume.min(100)) / 100.);
+    }
+
+    /// Plays the person's own sound file at a loudness from 0 to 100: false
+    /// where it cannot be read or played, for the window to play its own.
+    pub fn play_own(&mut self, path: &std::path::Path, volume: u8) -> bool {
+        let changed = std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok());
+        if !self.own.as_ref().is_some_and(|(was, when, _)| was == path && *when == changed) {
+            self.own = None;
+            let Some(bytes) = crate::notifications::read_limited(path, OWN_MOST) else { return false };
+            match desktop::sound::Sound::new(&bytes) {
+                Ok(sound) => self.own = Some((path.to_owned(), changed, sound)),
+                Err(reason) => {
+                    eprintln!("moonship: cannot play {}: {reason}", path.display());
+                    return false;
+                }
+            }
+        }
+        let Some((_, _, own)) = &mut self.own else { return false };
+        own.set_volume(f32::from(volume.min(100)) / 100.);
+        own.play()
+    }
+
+    fn play_with(&mut self, sound: Sound, volume: f32) {
         let made = &mut self.made[sound as usize];
         if made.is_none() {
             match desktop::sound::Sound::new(&wav(sound)) {
@@ -122,7 +152,10 @@ impl Player {
             }
         }
         if let Some(made) = made
-            && !made.play()
+            && !{
+                made.set_volume(volume);
+                made.play()
+            }
         {
             eprintln!("moonship: could not play the {} sound", sound.name());
         }
