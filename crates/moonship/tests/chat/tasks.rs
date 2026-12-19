@@ -337,6 +337,25 @@ fn a_run_its_agent_s_plan_stopped_is_no_failure_and_switches_nothing_off() {
 }
 
 #[test]
+fn a_run_its_agent_s_plan_stopped_rings_the_plan_s_own_entry_alone() {
+    let ms = agents();
+    let task = persons_task(&ms);
+    ms.ok(&["tasks", "edit", &task, "--words", "limit"]);
+    let run = run_now(&ms, &task);
+    assert!(run.contains(r#""end":"stopped""#) && run.contains("which is no failure"), "{run}");
+    // The plan's own entry, for its Terminal, and none of the task's.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ms.ok(&["list", "notifications", "--json"]).contains(r#""kind":"limit""#) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    // A moment more for any second entry to come.
+    std::thread::sleep(Duration::from_secs(1));
+    let told = ms.ok(&["list", "notifications", "--json"]);
+    assert_eq!(told.matches(r#""kind":"limit""#).count(), 1, "{told}");
+    assert!(!told.contains(r#""kind":"tasks""#) && !told.contains("was stopped"), "{told}");
+}
+
+#[test]
 fn twenty_workspaces_of_its_runs_still_standing_switch_a_task_off() {
     let ms = agents();
     let task = persons_task(&ms);

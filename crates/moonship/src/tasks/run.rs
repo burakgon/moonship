@@ -243,9 +243,19 @@ fn finish(task: &Task, run: &mut Run, end: End, why: &str) {
         End::Quiet => super::tell::done(run.terminal),
         End::Paused => super::tell::notify(&format!("{name} switched itself off"), why, 0, &run.id),
         End::Failed => super::tell::notify(&format!("{name} failed"), why, run.terminal, &run.id),
-        End::Stopped if !why.starts_with("Stopped by you.") && why != "Stopped in its conversation." => super::tell::notify(&format!("{name} was stopped"), why, run.terminal, &run.id),
+        // A plan's stop has the bell's entry of its own, for its Terminal.
+        End::Stopped if !why.starts_with("Stopped by you.") && why != "Stopped in its conversation." && !by_plan(why) => super::tell::notify(&format!("{name} was stopped"), why, run.terminal, &run.id),
         _ => {}
     }
+}
+
+/// How a run its agent's plan stopped begins its why.
+const PLAN_REACHED: &str = "Its agent reached its ";
+const PLAN_STOPPED: &str = "Its agent's plan stopped it, which is no failure.";
+
+/// Whether a run's why is that its agent's plan stopped it.
+fn by_plan(why: &str) -> bool {
+    why == PLAN_STOPPED || why.strip_prefix(PLAN_REACHED).is_some_and(|rest| rest.contains(", which is no failure: "))
 }
 
 /// Switches the task off, with a line in its history that says why, and
@@ -1087,8 +1097,8 @@ impl Chat {
         }
         let now = now().max(0) as u64;
         Some(match crate::plan_stop::PlanStop::of_state(&self.state) {
-            Some(stop) => format!("Its agent reached its {}, which is no failure: {}.", stop.limit, stop.line(now, &crate::plan_stop::clock(now))),
-            None => "Its agent's plan stopped it, which is no failure.".into(),
+            Some(stop) => format!("{PLAN_REACHED}{}, which is no failure: {}.", stop.limit, stop.line(now, &crate::plan_stop::clock(now))),
+            None => PLAN_STOPPED.into(),
         })
     }
 
