@@ -8,6 +8,7 @@ pub(super) mod panel;
 pub(super) mod tidy;
 pub mod foot_row;
 pub mod named;
+pub mod task_lines;
 mod tabs;
 mod actions;
 mod page_marks;
@@ -518,6 +519,8 @@ pub struct Bar {
     pub foot: super::foot::Foot,
     /// The named rows under the list (0.30).
     pub named: named::Rows,
+    /// The scheduled tasks of the computer in front, a row each (0.31).
+    pub tasks: Vec<task_lines::TaskLine>,
     /// The editor Open In opens the workspace in front with: none where
     /// none is found that reaches it.
     pub editor: Option<&'static str>,
@@ -581,6 +584,7 @@ impl Bar {
             update: None,
             foot: Default::default(),
             named: Default::default(),
+            tasks: Vec::new(),
             editor: None,
             pulls: Default::default(),
         }

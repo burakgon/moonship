@@ -1562,6 +1562,9 @@ impl Viewer {
         if found.is_some() || became_key {
             let (words, tone) = if here { super::sidebar::named::tasks_words() } else { Default::default() };
             changed |= bar.named.tell_in(super::sidebar::named::Page::Tasks, words, tone);
+            // A row a task in the list, in place of its runs' rows (0.31).
+            let tasks = if here { super::sidebar::task_lines::local(|id| bar.has_terminal(id)) } else { Vec::new() };
+            changed |= bar.tell_tasks(tasks);
         }
         if changed {
             view.request_frame();
