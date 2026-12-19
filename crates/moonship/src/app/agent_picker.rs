@@ -2528,16 +2528,13 @@ impl AgentPicker {
         if let Some([chat, terminal]) = layout.open_as {
             p.text(Rect { x, width: chat.x - x, ..foot }, "Open as", Style::Message, Align::Start, c.secondary);
             let seg = Rect { x: chat.x - p.px(2.), y: chat.y - p.px(2.), width: chat.width + terminal.width + p.px(4.), height: chat.height + p.px(4.) };
-            p.fill(seg, 8., c.tile);
-            for (r, (words, side)) in [chat, terminal].into_iter().zip([("Chat", true), ("Terminal", false)]) {
-                let on = self.chat == side;
-                if on {
-                    p.fill(r, 6., tint(c.chosen, 0xff));
-                } else if self.hover == Some(Part::OpenAs(side)) {
-                    p.fill(r, 6., c.hover);
-                }
-                p.text(r, words, Style::Message, Align::Center, if on { c.label } else { c.secondary });
-            }
+            // The window's segmented control.
+            let hover = match self.hover {
+                Some(Part::OpenAs(true)) => Some(0),
+                Some(Part::OpenAs(false)) => Some(1),
+                _ => None,
+            };
+            super::look::segmented(p, seg, &[chat, terminal], &["Chat", "Terminal"], Some(if self.chat { 0 } else { 1 }), hover, super::look::State::REST, theme);
             x = seg.x + seg.width + p.px(16.);
         }
         // What each window of the plan of the account in front has left,
@@ -2576,20 +2573,18 @@ impl AgentPicker {
             }
         }
         if let Some(r) = layout.agents {
-            let lit = self.hover == Some(Part::Agents);
-            if lit {
-                p.fill(r, 7., c.hover);
-            }
-            p.text(r, "Agents…", Style::Message, Align::Center, if lit { c.label } else { c.secondary });
+            super::look::button(p, r, "Agents…", None, super::look::Kind::Quiet, super::look::State::hover(self.hover == Some(Part::Agents)), theme);
         }
         if let Some(r) = layout.open {
-            let accent = theme.accent();
+            // The window's button the picker is for, in the label's ink,
+            // with its key after its word.
             let lit = self.hover == Some(Part::Open) && self.account(self.at).is_some();
-            p.fill(r, 7., tint(if lit { blend(accent, [0xff; 3], 0.88) } else { accent }, 0xff));
+            super::look::button(p, r, "", None, super::look::Kind::Primary, super::look::State::hover(lit), theme);
+            let ink = theme.plane(0);
             let (open, key) = (p.px(Style::Pill.wide("Open")) + 1, p.px(Style::Pill.wide("↵")) + 1);
             let x = r.x + p.px(10.);
-            p.text(Rect { x, width: open, ..r }, "Open", Style::Pill, Align::Start, [0xff; 3]);
-            p.text(Rect { x: x + open + p.px(7.), width: key, ..r }, "↵", Style::Pill, Align::Start, blend([0xff; 3], accent, 0.7));
+            p.text(Rect { x, width: open, ..r }, "Open", Style::Pill, Align::Start, ink);
+            p.text(Rect { x: x + open + p.px(7.), width: key, ..r }, "↵", Style::Pill, Align::Start, blend(ink, c.label, 0.7));
         }
     }
 
