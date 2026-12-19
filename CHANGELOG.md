@@ -126,7 +126,7 @@
 - Hand Test’s Failure to the Agent gives an agent the command, the code it ended with and the end of its output.
 - Edit Actions… opens the Actions sheet. An action kept In the Repository goes into .moonship/actions.json, for everyone who works on the project.
 - An action can run When a Workspace Is Made or Before a Workspace Is Deleted. One from the repository that runs by itself waits for your Allow, and again when its command changes. Allow takes it exactly as the sheet showed it: if the file changed in the meantime, nothing is allowed and the sheet shows it as it is now.
-- Open In, beside the Run button, or ⌥⌘O opens the workspace, or the file in front at its line, in the editor used last: Cursor, VS Code, Zed, Xcode, the JetBrains IDEs or another this computer has. A workspace of another computer opens over Remote SSH in VS Code, Cursor or VSCodium, or in Zed.
+- Open In, beside the Run button, or ⌥⌘O opens the workspace, or the file in front at its line, in the editor used last: Cursor, VS Code, Zed, Xcode, the JetBrains IDEs or another this computer has. A workspace of another computer opens over Remote-SSH in VS Code, Cursor or VSCodium, or in Zed.
 - From a shell: moonship projects actions, with run NAME --wait. Agents have moonship_actions and moonship_action_run.
 
 ### A page for every project
