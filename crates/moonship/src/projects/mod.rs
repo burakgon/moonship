@@ -83,10 +83,11 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         review threads and comments
   pull-log ID JOB                       the end of the log of a failed check's job,
                                         the step it failed at and its notes on lines
-  pull-ask ID NUMBER checks|review|conflicts|thread THREAD
+  pull-ask ID NUMBER checks|review|conflicts|news|thread THREAD
                                         what an agent is told of the failed checks,
                                         the comments that wait for an answer, one
-                                        thread of them or a conflict with the base
+                                        thread of them, a conflict with the base,
+                                        or all of it with everyone's comments
   pull-do ID NUMBER ACTION [WORDS...]   reply THREAD TEXT, resolve THREAD, unresolve
                                         THREAD, comment TEXT, merge|auto METHOD HEAD,
                                         auto-off, ready, draft, close, reopen,
@@ -94,7 +95,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         queue HEAD, unqueue, request|unrequest LOGIN,
                                         rerun failed|all, delete-branch
   pull-watch ID on|off                  tell the agent of failed checks and new
-                                        comments without a press, or stop
+                                        comments by people the repository trusts
+                                        without a press, through its chat, or stop
   pulls                                 what the watcher saw of every pull request
   write ID commit PROFILE [-- PATH...]  a commit message written by the profile's
                                         agent, from the diff of these files or of

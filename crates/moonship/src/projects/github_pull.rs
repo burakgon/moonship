@@ -39,9 +39,9 @@ const PAGE: &str = r#"query($owner:String!,$name:String!,$number:Int!){
         ... on CheckRun{ databaseId name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number) checkSuite{ workflowRun{ databaseId workflow{ name } } } }
         ... on StatusContext{ context state targetUrl createdAt isRequired(pullRequestNumber:$number) }
       } } } } } }
-      reviewThreads(first:60){ nodes{ id isResolved isOutdated path line originalLine comments(first:30){ nodes{ id author{ login } body createdAt url } } } }
-      comments(last:40){ nodes{ id author{ login } body createdAt url } }
-      reviews(last:30){ nodes{ id author{ login } state body submittedAt url } }
+      reviewThreads(first:60){ nodes{ id isResolved isOutdated path line originalLine comments(first:30){ nodes{ id author{ __typename login } authorAssociation body createdAt url } } } }
+      comments(last:40){ nodes{ id author{ __typename login } authorAssociation body createdAt url } }
+      reviews(last:30){ nodes{ id author{ __typename login } authorAssociation state body submittedAt url } }
     }
   }
 }"#;
@@ -118,6 +118,16 @@ fn check(node: &J, now: u64) -> Option<Check> {
     }
 }
 
+/// Who wrote it to the repository, as GitHub says it: its owner, a member
+/// of its organization, a collaborator, or an app installed on it (an
+/// author that is a Bot); anyone else is none.
+fn role(node: &J) -> &'static str {
+    if node.get("author").and_then(|author| author.str("__typename")) == Some("Bot") {
+        return "app";
+    }
+    word(node.str("authorAssociation"), &[("OWNER", "owner"), ("MEMBER", "member"), ("COLLABORATOR", "collaborator")]).unwrap_or("")
+}
+
 fn comment(node: &J, kind: &'static str) -> Option<Comment> {
     Some(Comment {
         id: node.str("id")?.to_owned(),
@@ -126,6 +136,7 @@ fn comment(node: &J, kind: &'static str) -> Option<Comment> {
         at: host::seconds(node.str("createdAt").or_else(|| node.str("submittedAt")).unwrap_or_default()),
         url: node.str("url").filter(|url| url.starts_with("https://")).unwrap_or_default().to_owned(),
         kind,
+        role: role(node),
     })
 }
 
@@ -523,6 +534,20 @@ mod tests {
         assert_eq!(bodies, ["A few[200~ things.\n", "Looks close."]);
         let notes = annotations(r#"[{"path":"a.rs","start_line":3,"annotation_level":"failure","message":"broke\u001b[2J\r here\u0000"}]"#);
         assert_eq!(notes[0].message, "broke[2J here");
+    }
+
+    /// Who wrote each comment is read as GitHub says it: only its owner,
+    /// members, collaborators and apps installed on it are trusted.
+    #[test]
+    fn who_wrote_each_comment_is_read_as_github_says_it() {
+        let raw = answer()
+            .replace(r#""id":"C_1","author":{"login":"sam"}"#, r#""id":"C_1","author":{"__typename":"User","login":"sam"},"authorAssociation":"COLLABORATOR""#)
+            .replace(r#""id":"R_1","author":{"login":"sam"}"#, r#""id":"R_1","author":{"__typename":"User","login":"sam\u001b]0;x"},"authorAssociation":"CONTRIBUTOR""#)
+            .replace(r#""id":"IC_1","author":null"#, r#""id":"IC_1","author":{"__typename":"Bot","login":"ci"},"authorAssociation":"NONE""#);
+        let page = parse(&raw, "team/Orbit", 0).unwrap();
+        assert_eq!(page.threads[0].comments[0].role, "collaborator");
+        let said: Vec<_> = page.comments.iter().map(|c| (c.author.as_str(), c.role, c.trusted())).collect();
+        assert_eq!(said, [("sam]0;x", "", false), ("ci", "app", true)]);
     }
 
     #[test]
