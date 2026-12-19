@@ -1145,9 +1145,13 @@ impl Talk {
             (Some(_), true) => (!self.composer.empty()).then(|| self.composer.draft()),
             (Some(_), false) => (!stale && !chips::says_nothing(&theirs)).then(|| theirs.clone()),
         };
+        let mut aside = false;
         if let Some(loser) = loser {
             match self.put_aside(loser) {
-                Ok(()) if takes => self.composer.warning = Some("A newer draft came from another device; what stood here was put aside.".into()),
+                Ok(()) if takes => {
+                    aside = true;
+                    self.composer.warning = Some("A newer draft came from another device; what stood here was put aside.".into());
+                }
                 Ok(()) => self.composer.warning = Some("An older draft from another device was put aside; what stands here is newer.".into()),
                 // Neither is ever dropped: both stand in the field.
                 Err(why) => {
@@ -1161,8 +1165,9 @@ impl Talk {
             }
         }
         if takes {
-            // Files of this computer stay with the field.
-            let local: Vec<File> = self.composer.files.iter().filter(|f| !f.there).cloned().collect();
+            // Files of this computer stay with the field, unless they went
+            // aside with what stood here.
+            let local: Vec<File> = if aside { Vec::new() } else { self.composer.files.iter().filter(|f| !f.there).cloned().collect() };
             self.composer.take(&theirs);
             self.composer.files.splice(0..0, local);
             self.composer.synced = Some(text);
