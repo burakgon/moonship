@@ -58,11 +58,16 @@ final class WorkspaceWork {
         }
     }
 
+    /// Allows a repository's action as the question showed it: one its
+    /// file changed since is refused, and shown again as it is now.
     func allow(_ host: Computer, folder: String, _ action: ProjectAction) {
         Task {
-            switch await host.projectAnswer(["actions", folder, "allow", action.id]) {
+            let shown = action.hash.isEmpty ? [] : ["--shown", action.hash]
+            switch await host.projectAnswer(["actions", folder, "allow", action.id] + shown) {
             case .success(let answer): actions = ProjectActions(answer) ?? actions
-            case .failure(let why): problem = why.words
+            case .failure(let why):
+                problem = why.words
+                await read(host, folder: folder)
             }
         }
     }

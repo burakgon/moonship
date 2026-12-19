@@ -38,6 +38,10 @@ public struct ProjectAction: Equatable, Sendable, Identifiable {
     public let on: Bool
     /// Its address opens in the browser once it is up.
     public let opens: Bool
+    /// What the question shows of a repository's action, as its computer
+    /// counts it: an allow names it, and one the file changed since is
+    /// refused. Empty from a computer of before.
+    public let hash: String
 
     init?(_ value: ChatValue) {
         guard let name = value["name"]?.string, !name.isEmpty, name.utf8.count <= 200,
@@ -51,6 +55,7 @@ public struct ProjectAction: Equatable, Sendable, Identifiable {
         when = ["made", "deleting"].contains(value["when"]?.string ?? "") ? value["when"]?.string ?? "" : ""
         on = value["on"]?.bool ?? false
         opens = value["opens"]?.bool ?? false
+        hash = value["hash"]?.string.flatMap { $0.utf8.count <= 128 && !$0.contains(where: \.isWhitespace) ? $0 : nil } ?? ""
     }
 
     /// A repository's that would run by itself and was not allowed: a person
