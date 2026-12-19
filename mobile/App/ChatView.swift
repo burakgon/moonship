@@ -547,11 +547,14 @@ struct ChatStep: View {
                     // The verb keeps its width; what it acted on takes the rest, cut in its middle.
                     Text(verbatim: ChatWords.local(item["title"]?.string ?? "")).chatFont(size: 14.5, weight: .medium)
                         .fixedSize()
-                    Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
-                        size: 13.5, design: .monospaced
-                    )
-                    // Never cut in its middle (0.31): a running one wraps to two lines.
-                    .foregroundStyle(Ink.secondary).lineLimit(item.state == "running" ? 2 : 1).truncationMode(.tail)
+                    // Running (0.31): what it runs has a line of its own under it,
+                    // whole on two lines; never cut in its middle.
+                    if !running {
+                        Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "").chatFont(
+                            size: 13.5, design: .monospaced
+                        )
+                        .foregroundStyle(Ink.secondary).lineLimit(1).truncationMode(.tail)
+                    }
                     Spacer(minLength: 6)
                     // Counts and times on one line, whole: what the step acted on gives way.
                     if let add = item["add"]?.int, add > 0 {
@@ -570,6 +573,13 @@ struct ChatStep: View {
             .accessibilityValue(running ? Text("Working") : item.state == "failed" ? Text("Failed") : Text(""))
             // A step that stops alone, the conversation going on.
             if running, item["stop"]?.bool == true { ChatStopStep(item: item, feed: feed) }
+            }
+            if running {
+                Text(verbatim: item["short"]?.string ?? item["what"]?.string ?? "")
+                    .chatFont(size: 13.5, design: .monospaced).foregroundStyle(Ink.secondary)
+                    .lineLimit(2).truncationMode(.tail).fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, mark + 10).padding(.top, -6)
+                    .accessibilityIdentifier("chat-step-running-what")
             }
             // A command that runs: its last lines as they come.
             if running, !open, item["verb"]?.string == "run", let out = item["out"]?.string,

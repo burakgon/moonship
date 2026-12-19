@@ -15,6 +15,8 @@ sub slurp { my $f = shift; open(my $h, '<', $f) or return ''; local $/; my $t = 
 exit 0 if @ARGV >= 2 && $ARGV[0] eq 'auth' && $ARGV[1] eq 'status';
 if (@ARGV >= 2 && $ARGV[0] eq 'api' && $ARGV[1] eq '--hostname') {
   if (grep { $_ eq '--method' } @ARGV) { print "{}\n"; exit 0; }
+  # 0.31's pull-diff: the pull request's changes as GitHub prints them.
+  if (grep { $_ eq 'Accept: application/vnd.github.diff' } @ARGV) { print slurp("$home/gh-diff"); exit 0; }
   my $path = $ARGV[3] // '';
   if ($path =~ m{/logs$}) { print "2026-12-19T10:00:00.0000000Z test draw::rows ... FAILED\n"; }
   elsif ($path =~ m{/annotations}) { print "[]\n"; }
@@ -64,6 +66,8 @@ if ($in =~ /search\(type:ISSUE/) {
   print '{"data":{"repository":{"id":"R_shop"}}}';
 } elsif ($in =~ /mutation/) {
   print '{"data":{}}';
+} elsif ($in =~ /timelineItems/) {
+  print slurp("$home/gh-more");
 } elsif ($in =~ /viewerDefaultMergeMethod/) {
   print slurp("$home/gh-page");
 } else {

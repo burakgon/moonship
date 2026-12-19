@@ -830,11 +830,42 @@ struct PullFileView: View {
         }
     }
 
-    /// The file's diff: the branch's own commits since its base, as Changes
-    /// reads a commit's.
+    /// The diff of one file of a whole unified diff: from its `diff --git`
+    /// line to the next.
+    static func section(_ diff: String, path: String) -> String? {
+        var found: [Substring] = []
+        var inside = false
+        for line in diff.split(separator: "\n", omittingEmptySubsequences: false) {
+            if line.hasPrefix("diff --git ") {
+                if inside { break }
+                inside = line.hasSuffix(" b/" + path) || line == "diff --git a/\(path) b/\(path)"
+            }
+            if inside { found.append(line) }
+        }
+        return found.isEmpty ? nil : found.joined(separator: "\n")
+    }
+
+    /// The file's diff: the pull request's own, as GitHub gives it (0.31's
+    /// `pull-diff`); on a computer of before, the branch here against its
+    /// base, as Changes reads a commit's.
     private func load() async {
         lines = nil
         problem = nil
+        if let id = host.projects.row(for: terminal.id)?.workspace?.id.word {
+            switch await host.projectAnswer(["pull-diff", id, String(number)]) {
+            case .success(let answer):
+                guard let diff = answer["diff"]?.string, let part = Self.section(diff, path: path) else {
+                    problem = String(localized: "This file is not among the branch's changes here.")
+                    return
+                }
+                lines = Self.lines(part)
+                return
+            case .failure(let why) where why.words != "Unknown Projects command.":
+                problem = why.words
+                return
+            case .failure: break
+            }
+        }
         do {
             guard let bridge = host.bridge, let item = host.projects.row(for: terminal.id)?.workspace,
                 let revision = host.projects.ships[item.id.key]?.commits?.revision
