@@ -99,6 +99,8 @@ pub enum Icon {
     /// A person and a pin.
     User,
     Pin,
+    /// A phone, upright, with the line of its speaker.
+    Phone,
     /// A project's actions: run, test, lint, build, configure, debug; and
     /// Open In, a box with an arrow out of it.
     Play,
@@ -500,6 +502,7 @@ fn shape(icon: Icon) -> Vec<Part> {
             shoulders.extend(curve((8.0, 10.0), (10.3, 10.0), (12.3, 11.3), (13.3, 14.0)));
             vec![ring((8.0, 5.3), 2.7), stroke(shoulders)]
         }
+        Icon::Phone => vec![frame((4.4, 1.8), (7.2, 12.4), 1.6), line([(7.0, 3.8), (9.0, 3.8)]), line([(7.4, 12.0), (8.6, 12.0)])],
         Icon::Pin => vec![round([(6.0, 2.2), (10.0, 2.2), (9.4, 6.0), (11.4, 8.0), (4.6, 8.0), (6.6, 6.0), (6.0, 2.2)], 0.5), line([(8.0, 8.0), (8.0, 13.8)])],
         Icon::Eye => {
             let mut lids = curve((1.5, 8.0), (3.4, 4.9), (5.6, 3.5), (8.0, 3.5));
@@ -613,7 +616,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 79] = [
+    const ALL: [Icon; 80] = [
         Icon::Lock,
         Icon::LockOpen,
         Icon::Plus,
@@ -693,6 +696,7 @@ mod tests {
         Icon::Undo,
         Icon::User,
         Icon::Pin,
+        Icon::Phone,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

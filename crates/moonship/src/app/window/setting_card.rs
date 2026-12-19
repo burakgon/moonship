@@ -400,6 +400,7 @@ impl Viewer {
             (Some(true), false) => self.computers = None,
             _ => {}
         }
+        self.tend_phones(view);
         // Browser Profiles, the same.
         self.tend_browser_in_settings(view, shown == Some(Section::Browser), place);
         // Projects, the same.

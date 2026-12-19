@@ -621,6 +621,7 @@ impl Viewer {
             computers::Outcome::Add { name, route, then } => self.fleet.run(view, name, Doing::Add(route, then)),
             computers::Outcome::Set { name, route, then } => self.fleet.run(view, name, Doing::Set(route, then)),
             computers::Outcome::Phone => self.pair_phone(view),
+            computers::Outcome::Revoke(phone) => self.ask_to_revoke(view, phone),
         }
         true
     }
