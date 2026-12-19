@@ -509,6 +509,13 @@ impl Agents {
                 let Some(profile) = section.profile(id) else { return lines };
                 let end = section.end(profile);
                 let version = end.words();
+                // One left out of pickers keeps saying so before its plan.
+                if profile.hidden {
+                    if !version.is_empty() {
+                        lines.push(format!("Hidden · {version}"));
+                    }
+                    lines.push("Hidden".to_owned());
+                }
                 if !version.is_empty() {
                     lines.push(version);
                 }
