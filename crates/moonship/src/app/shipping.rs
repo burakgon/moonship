@@ -443,7 +443,6 @@ pub enum Outcome {
     /// The diff of a changed file, of a commit or of all of the branch, with
     /// what that is called.
     Show(Shown, String),
-    Url(String),
     /// The card for a pull request.
     Open,
     Delete,
@@ -453,6 +452,10 @@ pub enum Outcome {
     About(String, bool),
     /// The Moonship on its computer, to this window's.
     Update,
+    /// The page of the workspace's pull request: its number and address.
+    Page(u64, String),
+    /// The agent is to write the message, or to stop.
+    Write,
 }
 
 /// What the strip says of a workspace whose panel is closed.
@@ -614,6 +617,55 @@ impl Shipping {
         Told { looks: work.map_or(0, |work| work.looks), branch: own.zip(state).map(|(own, state)| (own.key, state.since(own))) }
     }
 
+    /// The diff of all of the branch of the workspace in front, and what
+    /// it is called: the Files of its pull request.
+    pub fn branch(&self) -> Option<(Shown, String)> {
+        let state = self.work()?.state.as_ref()?;
+        let own = state.commits.as_ref()?;
+        Some((Shown::Branch(own.key), state.since(own)))
+    }
+
+    /// The workspace in front while a message is written for it: its
+    /// computer and id, and the files the message is to tell of, none for
+    /// what is staged.
+    pub fn to_write(&self) -> Option<(Connection, String, Vec<String>)> {
+        let work = self.work()?;
+        let (form, state) = (work.form.as_ref()?, work.state.as_ref()?);
+        Some((work.connection.clone(), work.id.clone(), form.named(&state.files)))
+    }
+
+    /// Why the agent has nothing to write about yet, if so.
+    pub fn why_not_write(&self) -> Option<&'static str> {
+        let work = self.work()?;
+        let (form, state) = (work.form.as_ref()?, work.state.as_ref()?);
+        if form.count(&state.files) == 0 {
+            Some("Choose the files it is to tell of.")
+        } else if !form.text.field.value.trim().is_empty() {
+            Some("Empty the message to have it written anew.")
+        } else {
+            None
+        }
+    }
+
+    /// Where the agent's button is, while a message is written.
+    pub fn write_button(&self, look: &Seeing, theme: &Theme) -> Option<Rect> {
+        self.scene(look, theme).place(Action::Write)
+    }
+
+    /// What an agent wrote for the message of a workspace, or why it did
+    /// not: the words take the field as the person's own, to correct.
+    pub fn written(&mut self, connection: &Connection, id: &str, written: Result<String, String>) {
+        let Some(work) = self.works.iter_mut().find(|work| work.connection.same(connection) && work.id == id) else { return };
+        let Some(form) = work.form.as_mut() else { return };
+        match written {
+            Ok(message) => {
+                form.text = Editor::commit(message);
+                form.edited();
+            }
+            Err(reason) => form.problem = Some(reason),
+        }
+    }
+
     /// Whether the computer of the workspace in front is from before 0.17.
     pub fn older(&self) -> bool {
         self.work().is_some_and(|work| work.older)
@@ -652,7 +704,7 @@ impl Shipping {
                 Outcome::Stay
             }
             Step::Open => Outcome::Open,
-            Step::View => work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
+            Step::View => work.pull().map_or(Outcome::Stay, |pull| Outcome::Page(u64::from(pull.number), pull.url.clone())),
             Step::Delete => Outcome::Delete,
         }
     }
@@ -691,8 +743,9 @@ impl Shipping {
                 let steps = state.others(work.leaves).into_iter().map(|step| (step, state.says(step))).collect();
                 return scene.place(Action::Next).map_or(Outcome::Stay, |rect| Outcome::Menu(steps, rect));
             }
-            Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Url(pull.url.clone())),
+            Action::Pull => return work.pull().map_or(Outcome::Stay, |pull| Outcome::Page(u64::from(pull.number), pull.url.clone())),
             Action::Message => {}
+            Action::Write => return Outcome::Write,
             Action::Cancel => self.put_away(),
             Action::Commit => self.commit(view),
             Action::Push => {

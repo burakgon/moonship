@@ -55,13 +55,25 @@ pub enum Part {
     Awake,
     Updates,
     OpenAs,
+    /// What Return does in a chat while its agent works.
+    Return,
     /// Whether a chat its plan stopped goes on when the plan starts anew.
     GoOn,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
+    /// The profile that writes commit messages and pull requests.
+    Writer,
+    /// Whether the computer looks at its workspaces' pull requests.
+    PullWatch,
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
+    /// How much of an agent's work a chat shows.
+    Steps,
+    /// The Shortcuts page, where each command's keys are changed.
+    Shortcuts,
+    /// The page of what rings.
+    Notifications,
 }
 
 /// What the window is to do after an event.
@@ -78,6 +90,10 @@ pub enum Outcome {
     Profiles,
     /// The settings file, in the editor the system has for it.
     File,
+    /// The Shortcuts page, in place of the rows.
+    Shortcuts,
+    /// The page of what rings.
+    Notifications,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -116,17 +132,23 @@ enum Row {
     Awake,
     Updates,
     OpenAs,
+    Return,
     GoOn,
     Profiles,
+    Writer,
+    PullWatch,
     /// Moonship's skill and hook in the agents.
     Skill,
+    Steps,
+    Shortcuts,
+    Notifications,
 }
 
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::GoOn]),
-    ("Agents", &[Row::Profiles, Row::Skill]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::GoOn, Row::Shortcuts, Row::Notifications]),
+    ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
 ];
 
 impl Row {
@@ -146,9 +168,15 @@ impl Row {
             Row::Awake => "Keep awake while agents work",
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
+            Row::Return => "Return while an agent works",
             Row::GoOn => "Chats go on at a reset",
             Row::Profiles => "Profiles",
+            Row::Writer => "Writes commit messages and pull requests",
+            Row::PullWatch => "Watch pull requests",
             Row::Skill => "Moonship's skill and hook",
+            Row::Steps => "Chats show",
+            Row::Shortcuts => "Keyboard shortcuts",
+            Row::Notifications => "Notifications",
         }
     }
 
@@ -170,9 +198,15 @@ impl Row {
             Row::Awake => format!("{} does not sleep while an agent works. The display still may.", if cfg!(target_os = "linux") { "This computer" } else { "This Mac" }),
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
+            Row::Return => return_line(settings.return_waits).into(),
             Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
+            Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
+            Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
+            Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty’s.".into(),
+            Row::Notifications => "What rings for each kind, your own sound, quiet hours.".into(),
         })
     }
 
@@ -190,6 +224,11 @@ impl Row {
             "awake" => Row::Awake,
             "updates" => Row::Updates,
             "agents-open-as" => Row::OpenAs,
+            "chat-steps" => Row::Steps,
+            "writer" => Row::Writer,
+            "pull-watch" => Row::PullWatch,
+            "return-while-working" => Row::Return,
+            "keybind" | "ghostty-keys" => Row::Shortcuts,
             "go-on-at-reset" => Row::GoOn,
             _ => return None,
         })
@@ -210,9 +249,15 @@ impl Row {
             Part::Awake => Row::Awake,
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
+            Part::Return => Row::Return,
             Part::GoOn => Row::GoOn,
             Part::Profiles => Row::Profiles,
+            Part::Writer => Row::Writer,
+            Part::PullWatch => Row::PullWatch,
             Part::Agents => Row::Skill,
+            Part::Steps => Row::Steps,
+            Part::Shortcuts => Row::Shortcuts,
+            Part::Notifications => Row::Notifications,
             Part::Close | Part::File => return None,
         })
     }
@@ -251,11 +296,34 @@ fn updates_line(mode: Mode) -> &'static str {
 }
 
 /// What an agent opens as, in a sentence.
+/// The writer a setting names, as the card shows it: by its agent where
+/// it is one as installed.
+fn writer_label(writer: &str) -> String {
+    match writer {
+        "" => "The Workspace's Agent".into(),
+        _ => agents::Agent::named(writer).map_or_else(|| visible(writer), |agent| agent.title().to_owned()),
+    }
+}
+
 fn open_as_line(chat: bool) -> &'static str {
     if chat {
         "A chat: the conversation as messages, where the agent can be one. Its own screen shows the same conversation; either switches to the other."
     } else {
         "The agent's own screen. A chat shows the same conversation as messages; either switches to the other."
+    }
+}
+
+/// What Return does in a chat while its agent works, as the menu says it.
+fn return_label(waits: bool) -> &'static str {
+    if waits { "Waits its turn" } else { "Adds to its turn" }
+}
+
+/// What Return does while an agent works, in a sentence.
+fn return_line(waits: bool) -> &'static str {
+    if waits {
+        "A message written while the agent works waits until it is done; ⌘↩ adds it to what it does now."
+    } else {
+        "A message written while the agent works goes into what it does now; ⌘↩ makes it wait its turn. One that cannot take it makes it wait."
     }
 }
 
@@ -313,7 +381,7 @@ fn wrapped(text: &str, room: f64) -> Vec<String> {
 }
 
 /// Why a setting was not kept, from a capital.
-fn capitalized(why: &str) -> String {
+pub(super) fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
 }
 
@@ -339,6 +407,8 @@ const CONTROL: f64 = 28.;
 const FIELD: f64 = 250.;
 
 pub struct SettingsScreen {
+    /// The Shortcuts page, while it shows in place of the rows.
+    pub keys: Option<super::shortcuts_page::ShortcutsPage>,
     /// The monospaced fonts installed, listed when first wanted.
     fonts: Option<Vec<String>>,
     focus: Option<Part>,
@@ -408,9 +478,32 @@ impl Form {
     }
 }
 
+/// Every setting, for Search to find it by name: the seam's word for its
+/// row, its title, its group, and the names its lines have in the file.
+pub fn findable() -> Vec<(String, &'static str, &'static str, String)> {
+    const KEYS: [&str; 13] = ["theme", "font", "font-size", "bar", "command", "folder", "option", "sounds", "awake", "updates", "agents-open-as", "keybind", "ghostty-keys"];
+    GROUPS
+        .iter()
+        .flat_map(|(group, rows)| rows.iter().map(move |row| (row, *group)))
+        .map(|(row, group)| {
+            let keys: Vec<String> = KEYS.iter().filter(|key| Row::named(key) == Some(*row)).map(|key| key.replace('-', " ")).collect();
+            (row.word(), row.label(), group, keys.join(" "))
+        })
+        .collect()
+}
+
 impl SettingsScreen {
+    /// Puts the keyboard on the setting the seam calls `word`, in sight, as
+    /// Search found it by name.
+    pub fn show(&mut self, word: &str, now: &Now, size: (usize, usize), scale: f64) {
+        let form = self.form(now, size, scale);
+        let Some(laid) = form.rows.iter().find(|laid| laid.row.word() == word) else { return };
+        self.focus = laid.controls.first().map(|(part, _)| *part);
+        self.reveal(now, size, scale);
+    }
+
     pub fn new() -> Self {
-        Self { fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
+        Self { keys: None, fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
     }
 
     /// Reads how far Moonship is set up in the agents, beside the window:
@@ -471,6 +564,9 @@ impl SettingsScreen {
             return;
         }
         self.read = problems.to_vec();
+        if let Some(page) = &mut self.keys {
+            page.read();
+        }
         let text = settings::path().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
         self.problems = problems
@@ -484,7 +580,7 @@ impl SettingsScreen {
 
     /// Whether a field has the keyboard.
     pub fn typing(&self) -> bool {
-        self.typing.is_some()
+        self.keys.as_ref().map_or(self.typing.is_some(), super::shortcuts_page::ShortcutsPage::typing)
     }
 
     /// What Copy copies.
@@ -538,6 +634,11 @@ impl SettingsScreen {
                 .into_iter()
                 .map(|(chat, title, value)| (title.to_owned(), chat == settings.chat, "agents-open-as", value.to_owned()))
                 .collect(),
+            Part::Steps => settings::Steps::ALL.into_iter().map(|steps| (steps.name().to_owned(), steps == settings.steps, "chat-steps", steps.word().to_owned())).collect(),
+            Part::Return => [(false, "adds"), (true, "waits")]
+                .into_iter()
+                .map(|(waits, value)| (return_label(waits).to_owned(), waits == settings.return_waits, "return-while-working", value.to_owned()))
+                .collect(),
             _ => Vec::new(),
         }
     }
@@ -573,12 +674,17 @@ impl SettingsScreen {
             Part::Option => option_label(settings.option).into(),
             Part::Updates => updates_label(settings.updates).into(),
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
+            Part::Steps => settings.steps.name().into(),
+            Part::Return => return_label(settings.return_waits).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
+            Part::Writer => writer_label(&settings.writer),
+            Part::Shortcuts => "Open Shortcuts".into(),
+            Part::Notifications => "Choose…".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::GoOn | Part::Close | Part::File => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::GoOn | Part::Close | Part::File => String::new(),
         }
     }
 
@@ -656,8 +762,11 @@ impl SettingsScreen {
                     Row::Bar => controls.push((Part::Bar, at(right, px(34.), 20.))),
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
+                    Row::PullWatch => controls.push((Part::PullWatch, at(right, px(34.), 20.))),
                     Row::GoOn => controls.push((Part::GoOn, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
+                    Row::Shortcuts => controls.push((Part::Shortcuts, at(right, wide(Style::Tab, "Open Shortcuts") + px(24.), CONTROL))),
+                    Row::Notifications => controls.push((Part::Notifications, at(right, wide(Style::Tab, "Choose…") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
@@ -665,6 +774,9 @@ impl SettingsScreen {
                     Row::Option => controls.push(pop(Part::Option)),
                     Row::Updates => controls.push(pop(Part::Updates)),
                     Row::OpenAs => controls.push(pop(Part::OpenAs)),
+                    Row::Steps => controls.push(pop(Part::Steps)),
+                    Row::Writer => controls.push(pop(Part::Writer)),
+                    Row::Return => controls.push(pop(Part::Return)),
                 }
                 let mut first = controls.iter().map(|(_, r)| r.x).min().unwrap_or(right);
                 let mut state = None;
@@ -760,8 +872,14 @@ impl SettingsScreen {
             Part::Awake,
             Part::Updates,
             Part::OpenAs,
+            Part::Steps,
+            Part::Return,
             Part::GoOn,
+            Part::Shortcuts,
+            Part::Notifications,
             Part::Profiles,
+            Part::Writer,
+            Part::PullWatch,
             Part::Agents,
             Part::File,
         ];
@@ -836,7 +954,7 @@ impl SettingsScreen {
         match part {
             Part::Close => Outcome::Close.into(),
             Part::Look(choice) => write("theme", theme_value(choice, now.chosen)),
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => match form.rect(part) {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return => match form.rect(part) {
                 Some(r) => Outcome::Menu(part, r).into(),
                 None => Answer::default(),
             },
@@ -853,9 +971,12 @@ impl SettingsScreen {
             Part::Bar => write("bar", if settings.bar { "off" } else { "on" }.into()),
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
+            Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
             Part::GoOn => write("go-on-at-reset", if settings.go_on { "off" } else { "on" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
+            Part::Shortcuts => Outcome::Shortcuts.into(),
+            Part::Notifications => Outcome::Notifications.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -932,7 +1053,7 @@ impl SettingsScreen {
                 self.focus = None;
                 match part {
                     // A menu opens on the press, as everywhere.
-                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs)) => {
+                    Some(menu @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return)) => {
                         answer.then = self.press(menu, form, now).then;
                     }
                     Some(field @ (Part::Command | Part::Folder)) => self.open(field, now),
@@ -1017,7 +1138,7 @@ impl SettingsScreen {
                 Answer::default()
             }
             (0x24 | 0x4c | 0x31, Some(part)) => self.press(part, form, now),
-            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs))) => self.press(part, form, now),
+            (0x7d, Some(part @ (Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return))) => self.press(part, form, now),
             (0x7b | 0x7c, Some(Part::Look(held))) => {
                 let looks = [Look::Auto, Look::Light, Look::Dark];
                 let at = looks.iter().position(|l| *l == held).unwrap_or(0);
@@ -1089,7 +1210,7 @@ impl SettingsScreen {
             }
             for &(part, r) in &laid.controls {
                 if self.focus == Some(part) && !matches!(part, Part::Look(_)) {
-                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake | Part::GoOn) { 10. } else { 8. }, theme);
+                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn) { 10. } else { 8. }, theme);
                 }
                 if let Some(at) = self.control(part, r, now, theme, &mut p) {
                     caret = Some(at);
@@ -1164,10 +1285,11 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() { (empty.to_owned(), c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Entry, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::GoOn => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn => {
                 let on = match part {
                     Part::Bar => now.settings.bar,
                     Part::Awake => now.settings.awake,
+                    Part::PullWatch => now.settings.pull_watch,
                     Part::GoOn => now.settings.go_on,
                     _ => now.settings.sounds,
                 };
@@ -1180,11 +1302,11 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles => {
+            Part::Agents | Part::Profiles | Part::Shortcuts | Part::Notifications => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
-            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs => {
+            Part::Light | Part::Dark | Part::Font | Part::Option | Part::Updates | Part::OpenAs | Part::Steps | Part::Writer | Part::Return => {
                 p.fill(r, 8., face);
                 let ink = if usable { c.label } else { c.tertiary };
                 let text = Rect { x: r.x + p.px(11.), width: r.width - p.px(37.) + 1, ..r };
@@ -1219,9 +1341,15 @@ impl SettingsScreen {
                 Part::Awake => "awake",
                 Part::Updates => "updates",
                 Part::OpenAs => "agents-open-as",
+                Part::Steps => "chat-steps",
+                Part::Writer => "writer",
+                Part::PullWatch => "pull-watch",
+                Part::Return => "return-while-working",
                 Part::GoOn => "go-on-at-reset",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
+                Part::Shortcuts => "shortcuts",
+                Part::Notifications => "notifications",
                 Part::File => "open-file",
                 Part::Close => "close",
             };
@@ -1230,6 +1358,7 @@ impl SettingsScreen {
                 Part::Sounds => (if now.settings.sounds { "on" } else { "off" }).into(),
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
+                Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
                 Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),
                 // The text size is said once, beside the larger.
                 Part::Smaller => String::new(),
@@ -1391,7 +1520,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..18 {
+        for _ in 0..24 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1401,8 +1530,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..17], [Part::OpenAs, Part::GoOn, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[17], Part::Look(Look::Dark));
+        assert_eq!(seen[12..23], [Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Notifications, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
+        assert_eq!(seen[23], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
@@ -1430,7 +1559,8 @@ mod tests {
         let options: Vec<String> = settings::OPTION_KEYS.iter().map(|(key, _)| option_line(*key)).collect();
         let updates: Vec<&str> = [Mode::Download, Mode::Check, Mode::Off].into_iter().map(updates_line).collect();
         let open_as: Vec<&str> = [true, false].into_iter().map(open_as_line).collect();
-        for lines in [options.iter().map(String::as_str).collect::<Vec<_>>(), updates, open_as] {
+        let returns: Vec<&str> = [true, false].into_iter().map(return_line).collect();
+        for lines in [options.iter().map(String::as_str).collect::<Vec<_>>(), updates, open_as, returns] {
             assert!(lines.iter().all(|line| line.ends_with('.') && line.len() > 20), "{lines:?}");
             let mut seen = lines.clone();
             seen.sort_unstable();
@@ -1475,7 +1605,7 @@ mod tests {
         let (state, button) = (row.state.unwrap(), row.controls[0].1);
         assert!(state.x + state.width <= button.x && state.y + state.height / 2 == button.y + button.height / 2, "{state:?} {button:?}");
         assert!(row.lines.iter().all(|(_, r)| r.x + r.width <= state.x));
-        let said = card.describe(&now(&settings), (1280, 1400), 1.);
+        let said = card.describe(&now(&settings), (1280, 1600), 1.);
         assert!(said.contains(" Set Up Again…\n") && said.contains("\nsetting-skill ") && said.contains(" ✓ Set up\n"), "{said}");
     }
 

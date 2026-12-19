@@ -83,7 +83,7 @@ struct ChatStartsWith: View {
         }
         .presentationDetents(SheetFit.detents(height))
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.raisedSheet)
+        .sheetGround(theme.raisedSheet)
         .tint(.primary)
         .task {
             if host.agentProfiles != nil, !account.isEmpty { await host.readPlan(account) }

@@ -581,6 +581,9 @@ pub struct AgentPicker {
     wanted: Option<String>,
     /// Agents open as chats, where they can be.
     chat: bool,
+    /// Opened to choose the agent that continues a chat (0.29): agents
+    /// that have a chat alone, each as one.
+    continues: bool,
     hover: Option<Part>,
     /// The profiles as the computer tells them now: asked as it opens.
     asked: Option<mpsc::Receiver<Option<Vec<Profile>>>>,
@@ -708,6 +711,17 @@ impl AgentPicker {
         this
     }
 
+    /// The same, to choose the agent that continues a chat: what has a
+    /// chat alone, as a chat.
+    pub fn continuing(mut self) -> Self {
+        self.continues = true;
+        self.chat = true;
+        if !self.accounts().contains(&self.at) {
+            self.at = self.accounts().first().copied().unwrap_or(Row::Shell);
+        }
+        self
+    }
+
     /// Wide over `offers`, as tests of other parts draw it.
     #[cfg(test)]
     pub fn lab(connection: Connection, offers: Offers) -> Self {
@@ -732,6 +746,7 @@ impl AgentPicker {
             opened_on: None,
             wanted: None,
             chat: false,
+            continues: false,
             hover: None,
             asked: None,
             held: RefCell::new(None),
@@ -948,11 +963,13 @@ impl AgentPicker {
 
     /// The accounts, in the computer's order, which never changes by use.
     fn accounts(&self) -> Vec<Row> {
+        let chats = |agent: crate::agents::Agent| !self.continues || self.offers.chats.iter().any(|name| name == agent.chat_name());
         match &self.offers.profiles {
             // Never one hidden from pickers, nor, for a fallback, the
-            // profile it is one of.
-            Some(profiles) => profiles.iter().enumerate().filter(|(_, profile)| self.offered(profile)).map(|(at, _)| Row::Account(at)).collect(),
-            None => self.offers.agents.iter().copied().map(Row::Agent).collect(),
+            // profile it is one of; one that continues a chat only where
+            // its agent can hold a chat.
+            Some(profiles) => profiles.iter().enumerate().filter(|(_, profile)| self.offered(profile) && chats(profile.agent)).map(|(at, _)| Row::Account(at)).collect(),
+            None => self.offers.agents.iter().copied().filter(|&agent| chats(agent)).map(Row::Agent).collect(),
         }
     }
 
@@ -984,6 +1001,9 @@ impl AgentPicker {
 
     /// What a new tab can be besides an agent, under "+".
     fn others(&self) -> Vec<Row> {
+        if self.continues {
+            return Vec::new();
+        }
         [(Row::Shell, true), (Row::Resume, self.offers.resume), (Row::Browser, self.offers.browser)].into_iter().filter(|(_, offered)| *offered).map(|(row, _)| row).collect()
     }
 
@@ -997,8 +1017,9 @@ impl AgentPicker {
             Use::Choose if self.carried().is_some() => accounts.into_iter().chain(missing).collect(),
             Use::Choose => accounts.into_iter().chain(missing).chain([Line::Rule, Line::Row(Row::Shell)]).collect(),
             Use::Open { .. } => {
-                let rule = (!accounts.is_empty() || missing.is_some()).then_some(Line::Rule);
-                self.others().into_iter().map(Line::Row).chain(rule).chain(accounts).chain(missing).collect()
+                let others = self.others();
+                let rule = (!others.is_empty() && (!accounts.is_empty() || missing.is_some())).then_some(Line::Rule);
+                others.into_iter().map(Line::Row).chain(rule).chain(accounts).chain(missing).collect()
             }
             Use::Fixed => vec![],
         }
@@ -1090,10 +1111,10 @@ impl AgentPicker {
         Chosen { profile: self.id_of(self.at), model: self.model.clone(), effort: self.effort.clone() }
     }
 
-    /// Whether a profile starts with its arguments: a chat of Claude Code
-    /// alone does, of the agents that open as chats under "+".
+    /// Whether a profile starts with its arguments: a chat of Codex or
+    /// Antigravity does not, of the agents that open as chats under "+".
     fn takes_arguments(&self, profile: &Profile) -> bool {
-        !(self.opens() && self.as_chat(profile) && profile.agent != Agent::Claude)
+        !(self.opens() && self.as_chat(profile) && !crate::profiles::chat_takes_arguments(profile.agent))
     }
 
     /// Whether a profile opens as a chat from "+".
@@ -1458,7 +1479,7 @@ impl AgentPicker {
         let foot = Rect { y: card.y + card.height - px(FOOT), height: px(FOOT), ..card };
         layout.foot = foot;
         let button = |x: i32, width: i32| Rect { x, y: foot.y + (foot.height - px(26.)) / 2, width, height: px(26.) };
-        if opens && !self.offers.chats.is_empty() {
+        if opens && !self.continues && !self.offers.chats.is_empty() {
             let x = foot.x + px(14.) + px(Style::Message.wide("Open as")) + px(10.);
             let side = |words: &str| px(Style::Message.wide(words) + 20.);
             let (chat, terminal) = (side("Chat"), side("Terminal"));
@@ -2094,7 +2115,7 @@ impl AgentPicker {
         // The head: what is looked for.
         p.sized(Rect { x: layout.card.x + p.px(14.), width: p.px(16.), ..layout.head }, Icon::Search, 16., c.tertiary);
         if self.find.value.is_empty() && self.find.composing.is_empty() {
-            p.text(layout.field, "Search agents and models", Style::Cell, Align::Start, c.tertiary);
+            p.text(layout.field, if self.continues { "Continue with…" } else { "Search agents and models" }, Style::Cell, Align::Start, c.tertiary);
         }
         let caret = self.find.paint_in(Style::Cell, &mut p, theme, layout.field, true, "");
         p.fill(Rect { y: layout.head.y + layout.head.height - rule, height: rule, ..layout.head }, 0., c.rule);

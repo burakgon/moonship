@@ -100,7 +100,8 @@ impl Section {
             return Vec::new();
         }
         let installed = self.installed();
-        crate::agents::OFFERED.into_iter().filter(|agent| !installed.contains(agent)).collect()
+        // Those that speak ACP alone are named only where they are installed.
+        crate::agents::OFFERED.into_iter().filter(|agent| !installed.contains(agent) && !agent.extra()).collect()
     }
 
     /// `path` as the page writes it: from `~` where it lies under the home

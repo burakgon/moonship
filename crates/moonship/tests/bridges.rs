@@ -72,6 +72,10 @@ impl Client {
             // folders it adds are this one of the test's own, empty unless
             // the test puts a stand-in there.
             .env("MOONSHIP_TEST_SYSTEM_BIN", self.lab().join("system-bin"))
+            // The editors Open In finds: the stand-ins in this folder of the
+            // test's own, none unless a test puts one there; never those of
+            // whoever runs the tests.
+            .env("MOONSHIP_EDITORS", self.lab().join("editors"))
             // The addresses that tell the newest version of each agent:
             // files here, never the network.
             .env("MOONSHIP_AGENT_RELEASES", self.0.join("releases"));
@@ -344,19 +348,7 @@ my $before28 = $before27 || $version eq "0.27";
 # Before 0.26 a Core tells not whether it keeps its computer awake: the
 # flag that ends its Sidebar while it does, 4 bytes before the end of a
 # reply 13, is told as not, in each channel's stream of replies.
-my $held = $version eq "0.24" || $version eq "0.25"; my (%head, %left, %size, %tag, %flag);
-# Since 0.29 the workspace of each Terminal follows that flag, a count and
-# then each Terminal's number and its workspace: where a whole reply ends
-# so, the flag stands before them.
-sub placed {
-    my $f = shift; my $l = length $f;
-    for (my $p = $l - 4; $p >= 5; $p--) {
-        my $n = unpack "V", substr($f, $p, 4); next if !$n || $n * 8 > $l - $p - 4;
-        my $q = $p + 4; for (1 .. $n) { last if $q + 8 > $l; $q += 8 + unpack("V", substr($f, $q + 4, 4)) }
-        return $p - 4 if $q == $l && substr($f, $p - 4, 4) =~ /^[\0\1]\0\0\0$/;
-    }
-    $l - 4
-}
+my $held = $version eq "0.24" || $version eq "0.25"; my (%head, %left, %size, %tag);
 sub unheld {
     my ($c, $data) = @_; my $i = 0;
     while ($i < length $data) {
@@ -368,11 +360,8 @@ sub unheld {
             next;
         }
         my $at = $size{$c} - $left{$c}; my $k = $left{$c}; $k = $rest if $k > $rest;
-        if ($at == 0) {
-            $tag{$c} = ord substr($data, $i, 1);
-            $flag{$c} = $tag{$c} == 13 && $k == $size{$c} ? placed(substr($data, $i, $k)) : $size{$c} - 4;
-        }
-        my $flag = $flag{$c} - $at;
+        $tag{$c} = ord substr($data, $i, 1) if $at == 0;
+        my $flag = $size{$c} - 4 - $at;
         if ($tag{$c} == 13 && $flag >= 0 && $flag < $k && substr($data, $i + $flag, 1) eq "\x01") { substr($data, $i + $flag, 1) = "\0" }
         $i += $k; $left{$c} -= $k;
     }

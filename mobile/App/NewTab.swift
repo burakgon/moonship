@@ -46,7 +46,7 @@ struct NewTabSheet: View {
             height: popover != nil ? (path.isEmpty ? min(height, 680) : min(max(asked + SheetFit.bar, 320), 680)) : nil)
         .presentationDetents(path.isEmpty ? [.height(max(height + 24, 120))] : SheetFit.detents(asked))
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.raisedSheet)
+        .sheetGround(theme.raisedSheet)
         .presentationCompactAdaptation(.sheet)
         .tint(.primary)
         .accessibilityIdentifier("new-tab-sheet")

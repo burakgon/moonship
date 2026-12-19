@@ -183,7 +183,7 @@ fn command(turn: &Turn) -> Result<Command, String> {
                 policy,
             ]);
         }
-        None => {
+        Some(Agent::Acp(_)) | None => {
             command.env("MOONSHIP_MODE", if q.task { "assign" } else { "ask" }).env("MOONSHIP_MODEL", &q.model);
             return Ok(command);
         }
@@ -373,7 +373,7 @@ fn invoke(turn: &Turn, text: String, ran: &mut bool) -> Result<String, String> {
 
 use crate::json::{self, Kind, Value};
 
-fn antigravity(raw: &str) -> Result<String, String> {
+pub(crate) fn antigravity(raw: &str) -> Result<String, String> {
     let error = "Antigravity did not return one successful result";
     let mut answer = None;
     for line in raw.lines().filter(|l| !l.trim().is_empty()) {
@@ -401,7 +401,7 @@ fn is_false(value: &Value, key: &str, raw: &str) -> bool {
     value.get(key).is_some_and(|v| &raw[v.start..v.end] == "false")
 }
 
-fn claude(raw: &str) -> Result<String, String> {
+pub(crate) fn claude(raw: &str) -> Result<String, String> {
     let reply = json::parse(raw).ok_or("invalid Claude Code result")?;
     if field(&reply, "type") != Some("result") || field(&reply, "subtype") != Some("success") || !is_false(&reply, "is_error", raw) {
         return Err("Claude Code did not finish successfully".into());
@@ -412,7 +412,7 @@ fn claude(raw: &str) -> Result<String, String> {
     field(&reply, "result").map(str::to_owned).ok_or_else(|| "missing Claude Code answer".into())
 }
 
-fn pi(raw: &str) -> Result<String, String> {
+pub(crate) fn pi(raw: &str) -> Result<String, String> {
     let mut answer = String::new();
     let mut settled = false;
     for line in raw.lines().filter(|s| !s.trim().is_empty()) {
@@ -444,7 +444,7 @@ fn pi(raw: &str) -> Result<String, String> {
     Ok(answer)
 }
 
-fn opencode(raw: &str) -> Result<String, String> {
+pub(crate) fn opencode(raw: &str) -> Result<String, String> {
     let mut answer = String::new();
     let mut stopped = false;
     for line in raw.lines().filter(|s| !s.trim().is_empty()) {

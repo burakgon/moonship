@@ -142,11 +142,19 @@ pub fn program(agent: Agent) -> Option<PathBuf> {
     told(agent).program.or_else(|| agent.program())
 }
 
-/// Of the words a profile adds, those a chat passes on. Claude Code takes
-/// every option with what follows it but those the chat sets itself, and
-/// no word before the first option, which would be a message. Codex's
-/// chats share one server and Antigravity's speak another protocol: they
-/// take none.
+/// Whether a chat with `agent` starts with its profile's arguments: Codex's
+/// chats share one server, and Antigravity's and OpenCode's take none before
+/// their ACP mode (OpenCode's own are its screen's, and neither peer gives it
+/// any in a chat).
+pub fn chat_takes_arguments(agent: Agent) -> bool {
+    !matches!(agent, Agent::Codex | Agent::Antigravity | Agent::OpenCode)
+}
+
+/// Of the words a profile adds, those a chat passes on. Claude Code and Pi
+/// take every option with what follows it but those the chat sets itself,
+/// and no word before the first option, which would be a message. An agent
+/// over ACP takes them all, before what starts its ACP mode. Codex's chats
+/// share one server, and Antigravity's and OpenCode's take none.
 pub fn chat_words(agent: Agent, words: &[String]) -> Vec<String> {
     const OWN: [&str; 27] = [
         "-p", "--print", "--input-format", "--output-format", "--json-schema", "--verbose", "--include-partial-messages",
@@ -154,11 +162,22 @@ pub fn chat_words(agent: Agent, words: &[String]) -> Vec<String> {
         "--continue", "-c", "--session-id", "--fork-session", "--no-session-persistence", "--model", "--effort", "--from-pr",
         "--teleport", "--remote", "--help", "-h", "--version", "-v",
     ];
+    // What a chat with Pi sets itself, and what would make it no chat.
+    const PI: [&str; 22] = [
+        "--mode", "--print", "-p", "--continue", "-c", "--resume", "-r", "--session", "--session-id", "--fork", "--no-session",
+        "--model", "--provider", "--thinking", "--export", "--list-models", "--help", "-h", "--version", "-v", "--name", "-n",
+    ];
+    let own: &[&str] = match agent {
+        Agent::Claude => &OWN,
+        Agent::Pi => &PI,
+        Agent::Codex | Agent::Antigravity | Agent::OpenCode => return Vec::new(),
+        Agent::Acp(_) => return words.iter().take_while(|word| *word != "--").cloned().collect(),
+    };
     let mut kept = Vec::new();
     let mut keep = false;
-    for word in words.iter().take_while(|word| *word != "--").filter(|_| agent == Agent::Claude) {
+    for word in words.iter().take_while(|word| *word != "--") {
         if word.starts_with('-') {
-            keep = !OWN.contains(&word.split_once('=').map_or(word.as_str(), |(flag, _)| flag));
+            keep = !own.contains(&word.split_once('=').map_or(word.as_str(), |(flag, _)| flag));
         }
         if keep {
             kept.push(word.clone());
@@ -305,7 +324,7 @@ pub fn home_variable(agent: Agent) -> Option<&'static str> {
     match agent {
         Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
         Agent::Codex => Some("CODEX_HOME"),
-        Agent::OpenCode | Agent::Pi | Agent::Antigravity => None,
+        Agent::OpenCode | Agent::Pi | Agent::Antigravity | Agent::Acp(_) => None,
     }
 }
 
@@ -429,6 +448,7 @@ fn picks(agent: Agent) -> &'static [&'static str] {
         Agent::Antigravity => &["--conversation"],
         Agent::Pi => &["--session", "--resume", "-r", "--continue", "-c", "--print", "-p"],
         Agent::OpenCode => &["--session", "-s", "--continue", "-c"],
+        Agent::Acp(at) => crate::agents::acp::spoken(at).map_or(&[], |spoken| spoken.picks),
     }
 }
 
@@ -632,7 +652,7 @@ impl Profiles {
         };
         if !extras.is_empty() {
             check(agent, "arguments", &extras)?;
-            if chat && agent != Agent::Claude {
+            if chat && !chat_takes_arguments(agent) {
                 return Err(format!("A chat with {} takes no arguments: open it in a Terminal to use them.", agent.title()));
             }
         }
@@ -1571,7 +1591,7 @@ mod tests {
         assert_eq!(named.start(&argv(&["codex@b"]), None, "").unwrap().unwrap().argv, ["codex"]);
         assert_eq!(named.start(&argv(&["codex"]), None, ""), Ok(None));
         // Every agent that may have one is started by the launcher, which reads it.
-        assert!(OFFERED.into_iter().all(|agent| crate::agents::interactive(agent.name())));
+        assert!(OFFERED.into_iter().all(|agent| crate::agents::launched(agent.name())));
         // Untouched: an agent without a profile, by its word or its path,
         // a shell, another program, and a chat with one.
         for words in [&["codex"][..], &["/opt/homebrew/bin/codex", "resume"], &["/bin/zsh", "-l"], &["/usr/local/bin/claude-next"], &["chat:antigravity"], &["chat:codex"], &[]] {
@@ -1788,9 +1808,12 @@ mod tests {
         let kept = chat_words(Agent::Claude, &words("fix --chrome --model opus --add-dir /a /b -p --mcp-config=x.json --resume abc --settings '{\"a\": 1}' -- later"));
         assert_eq!(kept, ["--chrome", "--add-dir", "/a", "/b", "--mcp-config=x.json", "--settings", "{\"a\": 1}"]);
         assert_eq!(chat_words(Agent::Claude, &words("--permission-mode=plan --dangerously-skip-permissions")), ["--dangerously-skip-permissions"]);
-        for agent in [Agent::Codex, Agent::Antigravity, Agent::Pi, Agent::OpenCode] {
+        for agent in [Agent::Codex, Agent::Antigravity, Agent::OpenCode] {
             assert_eq!(chat_words(agent, &words("--yolo -c a=b")), [""; 0], "{agent:?}");
         }
+        // Pi's chat is its own program in RPC mode since 0.29: it keeps what
+        // it does not set itself, as Claude Code's does.
+        assert_eq!(chat_words(Agent::Pi, &words("--yolo -c a=b --extension x.ts --session s")), ["--yolo", "--extension", "x.ts"]);
     }
 
     #[test]

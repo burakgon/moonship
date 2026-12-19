@@ -2,7 +2,7 @@
 //! receipt for every turn. Its record travels with the live layout only.
 mod command;
 mod console;
-mod provider;
+pub(crate) mod provider;
 pub use command::run;
 pub(crate) use command::{ToolClient, json};
 pub use console::helper;

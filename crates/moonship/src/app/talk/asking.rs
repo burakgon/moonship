@@ -219,6 +219,9 @@ impl Talk {
 
     /// The plan of the turn that runs, if it has one.
     fn plan(&self) -> Option<&super::model::Item> {
+        if self.reading.holds_plan() {
+            return None;
+        }
         let turn = self.conv.running()?.id.clone();
         self.conv.items.iter().rev().find(|i| i.kind == "plan" && i.turn.as_deref() == Some(turn.as_str()))
     }

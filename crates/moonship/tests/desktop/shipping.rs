@@ -558,9 +558,14 @@ fn the_button_follows_the_pull_request_on_github() {
     ship.app.choose("Refresh");
     ship.see(" View #128\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
-    ship.app.click("ship next");
-    ship.app.click("ship pull");
-    assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 2);
+    // View, and the number, open its page in the window, not in a browser.
+    for opens in ["ship next", "ship pull"] {
+        ship.app.click(opens);
+        see(&mut ship.app, "\npr page ");
+        ship.app.ask(ESCAPE);
+        until(|| !ship.app.scene().contains("\npr page "));
+    }
+    assert_eq!(ship.app.ask("links").matches("https://github.com/team/Orbit/pull/128").count(), 0);
     // A file to commit comes first. The pull request stays in the menu.
     ship.write("README.md", "two\n");
     ship.stir();

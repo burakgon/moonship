@@ -97,8 +97,8 @@ internal fun StartPicker(form: StartForm) {
     val say = appWords()
     LaunchedEffect(host) { host.readPlans() }
     LaunchedEffect(host, profile?.program) { profile?.program?.let { host.readModels(it) } }
-    ModalBottomSheet(onDismissRequest = { form.choosing = false }, sheetState = state, containerColor = ink.card, contentColor = ink.text,
-        sheetMaxWidth = 560.dp, modifier = Modifier.testTag("picker-sheet")) {
+    ModalBottomSheet(onDismissRequest = { form.choosing = false }, sheetState = state, containerColor = ink.sheet, contentColor = ink.text,
+        sheetMaxWidth = 560.dp, modifier = Modifier.sheetEdge().testTag("picker-sheet")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(t(R.string.start_with), Modifier.weight(1f).semantics { heading() }, color = ink.text, fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold, maxLines = 2)

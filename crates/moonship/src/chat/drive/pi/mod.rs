@@ -1,0 +1,1294 @@
+//! Pi as a chat: its own program in RPC mode (`pi --mode rpc`), one JSON
+//! object a line both ways (Pi's docs/rpc.md, rpc-commands.md, json.md).
+//! One process, one conversation: Pi's own session, named by Moonship
+//! (`--session-id`), so that the same one goes on in a Terminal (`pi
+//! --session-id`), after a rest, and from Resume a Conversation.
+//!
+//! A message is `prompt`, one while it works `steer`; a turn ends with
+//! `agent_settled`. Stop takes back what waits in Pi's queue and aborts,
+//! as Esc does in Pi. Its model and effort are Pi's (`set_model`,
+//! `set_thinking_level`), its questions those its extensions ask
+//! (`extension_ui_request`), its context what `get_session_stats` tells.
+//! Pi keeps no Moonship trust card: in RPC mode it reads a project's own
+//! files only where Pi itself was told to trust them.
+
+pub mod file;
+pub mod follow;
+
+use super::process::Process;
+use super::{Driver, Event, Message};
+use crate::agents::Agent;
+use crate::chat::js::J;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long Pi may take to answer its first question.
+const BOOT: Duration = Duration::from_secs(90);
+/// The most read of a file to show an edit of it as the change it makes.
+const READ_MOST: u64 = 4 << 20;
+
+/// The names of its thinking levels.
+/// A count of tokens as a person reads it: 120k, 950.
+fn thousands(n: u64) -> String {
+    if n >= 1000 { format!("{}k", (n + 500) / 1000) } else { n.to_string() }
+}
+
+/// What Pi's own prompt runs of a text it is given (interactive-mode.js,
+/// `onSubmit`): trimmed, one that begins with `!!` runs what follows without
+/// giving its output to the model, one that begins with `!` runs it with;
+/// whether its output is kept from the model, and the command.
+pub(super) fn runs(text: &str) -> Option<(bool, &str)> {
+    let text = text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let (hidden, rest) = match text.strip_prefix("!!") {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('!')?),
+    };
+    let command = rest.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    (!command.is_empty()).then_some((hidden, command))
+}
+
+/// The line a `shell` request runs in a chat with Pi, on either road: what
+/// followed the `!` the person typed into the chat's empty field, one line,
+/// read as Pi's prompt reads `!` and it (`!!` keeps its output from the
+/// model). The only way a chat with Pi runs a command: a message that
+/// begins with `!` is words, as it is for every agent, so that a paste, a
+/// draft taken up, words handed over and a message from the queue never run.
+pub(super) fn shell_line(command: &str) -> Option<(bool, String)> {
+    let command = command.trim();
+    if command.contains(['\n', '\r']) {
+        return None;
+    }
+    let line = format!("!{command}");
+    runs(&line).map(|(hidden, command)| (hidden, command.to_owned()))
+}
+
+fn level_name(level: &str) -> String {
+    match level {
+        "off" => "Off".into(),
+        "minimal" => "Minimal".into(),
+        "low" => "Low".into(),
+        "medium" => "Medium".into(),
+        "high" => "High".into(),
+        "xhigh" => "Extra high".into(),
+        "max" => "Max".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// A card Pi's extension waits on: Pi's id, the card, its question's
+/// choices, and when Pi answers it by itself.
+#[derive(Debug)]
+struct Asked {
+    id: String,
+    method: String,
+    card: J,
+    options: Vec<String>,
+    until: Option<Instant>,
+    /// A confirm's title and message: what a yes for the chat is kept by.
+    key: String,
+}
+
+#[derive(Debug)]
+pub struct Pi {
+    chat: String,
+    folder: String,
+    session: String,
+    /// What the person chose, as "provider/id" and a thinking level.
+    model: Option<String>,
+    effort: Option<String>,
+    process: Option<Process>,
+    /// The Terminal's Pi this chat came from: it goes first.
+    after: Option<i32>,
+    after_since: Option<Instant>,
+    /// Pi told its state, and what was chosen is set.
+    ready: bool,
+    booted: Option<Instant>,
+    next: u64,
+    pending: HashMap<String, &'static str>,
+    /// What waits for Pi to be ready.
+    held: Vec<J>,
+    events: Vec<Event>,
+    /// A turn runs, Pi works, and whether it was stopped.
+    turn: bool,
+    working: bool,
+    stopping: bool,
+    /// How the turn ends, as its last answer said.
+    end: Option<&'static str>,
+    /// The message that began the turn, until Pi took it.
+    first: Option<String>,
+    /// Messages given while it worked that it has not read yet, in order:
+    /// their items and words.
+    given: VecDeque<(String, String)>,
+    /// Of those, the item each request of Pi's carries.
+    steers: HashMap<String, String>,
+    /// Pi has yet to tell the turn's own message back: the next one it
+    /// tells is that, never one given while it works.
+    opening: bool,
+    /// The parts of the answer that streams: by their place in it, the
+    /// item, its kind, and what came.
+    parts: HashMap<u64, (String, &'static str, String)>,
+    answers: u64,
+    steps: HashMap<String, J>,
+    asks: HashMap<String, Asked>,
+    asked: u64,
+    /// The confirms said yes to for the rest of this chat, by their title
+    /// and message (T3's `sessionApprovals`, provider-pi adapter.ts).
+    allowed: HashSet<String>,
+    /// The runs Pi began by itself, for their turns' ids.
+    own: u64,
+    /// A command of the person's (`!` or `!!` in Pi's prompt) that runs:
+    /// the id of Pi's `bash` and its step.
+    bash: Option<(String, J)>,
+    /// What it offers: models, levels of thinking, commands.
+    models: Vec<J>,
+    levels: Vec<String>,
+    commands: Vec<J>,
+    /// Its model now, as "provider/id", and its level of thinking.
+    current: Option<String>,
+    thinking: Option<String>,
+    title: Option<String>,
+    /// Its file of the conversation, and where it stood when the Terminal
+    /// took the conversation.
+    file: Option<PathBuf>,
+    handed: Option<(Option<PathBuf>, u64)>,
+    compacting: bool,
+    /// This run's own mark in the ids it makes.
+    nonce: String,
+    notes: u64,
+}
+
+impl Pi {
+    pub fn new(chat: &str, folder: &str, session: &str, model: Option<String>, effort: Option<String>) -> Pi {
+        Pi {
+            chat: chat.to_owned(),
+            folder: folder.to_owned(),
+            session: session.to_owned(),
+            model,
+            effort,
+            process: None,
+            after: None,
+            after_since: None,
+            ready: false,
+            booted: None,
+            next: 0,
+            pending: HashMap::new(),
+            held: Vec::new(),
+            events: Vec::new(),
+            turn: false,
+            working: false,
+            stopping: false,
+            end: None,
+            first: None,
+            given: VecDeque::new(),
+            steers: HashMap::new(),
+            opening: false,
+            parts: HashMap::new(),
+            answers: 0,
+            steps: HashMap::new(),
+            asks: HashMap::new(),
+            asked: 0,
+            allowed: HashSet::new(),
+            own: 0,
+            bash: None,
+            models: Vec::new(),
+            levels: Vec::new(),
+            commands: Vec::new(),
+            current: None,
+            thinking: None,
+            title: None,
+            file: None,
+            handed: None,
+            compacting: false,
+            nonce: crate::chat::journal_id().chars().take(8).collect(),
+            notes: 0,
+        }
+    }
+
+    /// Starts Pi only once process `pid`, the Terminal's, is gone.
+    pub fn after(&mut self, pid: Option<i32>) {
+        self.after = pid;
+        self.after_since = pid.map(|_| Instant::now());
+    }
+
+    /// Starts `pi` in RPC mode, and asks it what it is and offers.
+    pub fn start(&mut self) -> Result<(), String> {
+        if self.process.is_some() {
+            return Ok(());
+        }
+        // One conversation, at most one Pi: the Terminal's goes first.
+        if let Some(pid) = self.after {
+            if crate::sys::process(pid).is_some() {
+                return Err("Pi still runs in the Terminal this chat came from.".into());
+            }
+            self.after = None;
+        }
+        let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
+        let mut command = crate::agents::command(&path);
+        // What the profile adds comes first.
+        command
+            .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
+            .args(["--mode", "rpc", "--session-id", &self.session])
+            .current_dir(&self.folder)
+            .env("PWD", &self.folder);
+        self.process = Some(Process::start(command, &self.chat).map_err(|e| format!("Pi did not start ({e}).")).inspect_err(|_| self.events.push(Event::State(J::obj().with("phase", J::Null))))?);
+        self.ready = false;
+        self.booted = Some(Instant::now());
+        self.events.push(Event::State(J::obj().with("phase", "starting")));
+        for (what, kind) in [("state", "get_state"), ("models", "get_available_models"), ("levels", "get_available_thinking_levels"), ("commands", "get_commands")] {
+            self.call(J::obj().with("type", kind), what, true);
+        }
+        Ok(())
+    }
+
+    /// Sends a command to Pi: now, or once it is ready.
+    fn call(&mut self, command: J, what: &'static str, now: bool) -> String {
+        self.next += 1;
+        let id = format!("m{}", self.next);
+        self.pending.insert(id.clone(), what);
+        let line = command.with("id", id.as_str());
+        if now || self.ready {
+            if let Some(p) = self.process.as_mut() {
+                p.say(&line.text());
+            }
+        } else {
+            self.held.push(line);
+        }
+        id
+    }
+
+    fn say(&mut self, line: J) {
+        if let Some(p) = self.process.as_mut() {
+            p.say(&line.text());
+        }
+    }
+
+    fn note(&mut self, tone: &str, text: &str) {
+        self.notes += 1;
+        let id = format!("note-{}-{}", self.nonce, self.notes);
+        self.events.push(Event::Set(J::obj().with("id", id).with("kind", "note").with("tone", tone).with("text", text)));
+    }
+
+    fn options(&self) -> J {
+        let mut options = Vec::new();
+        let value = self.current.clone().or_else(|| self.model.clone()).unwrap_or_default();
+        if !self.models.is_empty() || !value.is_empty() {
+            let named = |m: &J| format!("{}/{}", m.str("provider").unwrap_or_default(), m.str("id").unwrap_or_default());
+            let shown = self.models.iter().find(|m| named(m) == value).and_then(|m| m.str("name")).map_or_else(|| value.rsplit('/').next().unwrap_or_default().to_owned(), str::to_owned);
+            let choices: Vec<J> = self
+                .models
+                .iter()
+                .take(400)
+                .map(|m| J::obj().with("id", named(m)).with("name", m.str("name").or_else(|| m.str("id")).unwrap_or_default()).with("about", m.str("provider").unwrap_or_default()))
+                .collect();
+            options.push(J::obj().with("id", "model").with("name", "Model").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
+        }
+        // No levels where its model does not think.
+        let level = self.thinking.clone().or_else(|| self.effort.clone()).unwrap_or_default();
+        if self.levels.len() > 1 {
+            let choices: Vec<J> = self.levels.iter().map(|l| J::obj().with("id", l.as_str()).with("name", level_name(l))).collect();
+            options.push(J::obj().with("id", "effort").with("name", "Effort").with("value", level.as_str()).with("shown", level_name(&level)).with("choices", J::Arr(choices)));
+        }
+        J::Arr(options)
+    }
+
+    /// The model it works with now, as Pi describes it.
+    fn model_now(&self) -> Option<&J> {
+        let current = self.current.as_deref()?;
+        self.models.iter().find(|m| format!("{}/{}", m.str("provider").unwrap_or_default(), m.str("id").unwrap_or_default()) == current)
+    }
+
+    fn can(&self) -> J {
+        let mut can = vec![J::from("steer"), J::from("queue"), J::from("compact"), J::from("stop"), J::from("shell")];
+        // Pictures go where its model takes them.
+        if self.model_now().is_none_or(|m| m.arr("input").iter().any(|i| i.as_str() == Some("image"))) {
+            can.insert(0, J::from("images"));
+        }
+        J::Arr(can)
+    }
+
+    fn line(&mut self, line: &str) {
+        let Some(record) = J::parse_agent(line) else { return };
+        match record.str("type").unwrap_or_default() {
+            "response" => self.answered(&record),
+            "extension_ui_request" => self.asked_by_extension(&record),
+            kind => self.event(kind, &record),
+        }
+    }
+
+    fn answered(&mut self, record: &J) {
+        let id = record.str("id").unwrap_or_default().to_owned();
+        let id = id.as_str();
+        let what = self.pending.remove(id).unwrap_or("");
+        let ok = record.flag("success");
+        let error = record.str("error").unwrap_or("Pi refused it.").to_owned();
+        let data = record.get("data").cloned().unwrap_or_default();
+        match what {
+            "state" => {
+                if !ok {
+                    return self.note("bad", &format!("Pi did not start: {error}"));
+                }
+                self.booted = None;
+                if let Some(file) = data.str("sessionFile").filter(|f| f.starts_with('/')) {
+                    self.file = Some(PathBuf::from(file));
+                }
+                if let Some(session) = data.str("sessionId").filter(|s| !s.is_empty() && *s != self.session) {
+                    self.session = session.to_owned();
+                    self.events.push(Event::Session(self.session.clone()));
+                }
+                if let Some(model) = data.get("model") {
+                    self.current = Some(format!("{}/{}", model.str("provider").unwrap_or_default(), model.str("id").unwrap_or_default()));
+                    // No provider it can use: Orca's pi/rpc/rpc-session-startup.ts
+                    // reads this as signed out.
+                    // The bar says so; a message sent meanwhile tells Pi's own words.
+                    let out = model.str("provider") == Some("unknown");
+                    if out {
+                        self.current = None;
+                    }
+                    self.events.push(Event::State(J::obj().with("signin", if out { J::from(true) } else { J::Null })));
+                }
+                self.thinking = data.str("thinkingLevel").map(str::to_owned);
+                self.named(data.str("sessionName"));
+                // What the person chose, where Pi has another: set first.
+                let mut sets = false;
+                if let Some(model) = self.model.clone().filter(|m| Some(m) != self.current.as_ref())
+                    && let Some((provider, id)) = model.split_once('/')
+                {
+                    self.call(J::obj().with("type", "set_model").with("provider", provider).with("modelId", id), "model", true);
+                    sets = true;
+                }
+                if let Some(level) = self.effort.clone().filter(|e| Some(e) != self.thinking.as_ref()) {
+                    self.call(J::obj().with("type", "set_thinking_level").with("level", level), "effort", true);
+                    sets = true;
+                }
+                if !sets {
+                    self.ready_now();
+                }
+                self.events.push(Event::State(J::obj().with("options", self.options()).with("can", self.can())));
+            }
+            "model" | "effort" => {
+                if !ok {
+                    self.note("warn", &error);
+                    // It goes on with what it has.
+                    if what == "model" {
+                        self.model = None;
+                    } else {
+                        self.effort = None;
+                    }
+                } else if what == "model" {
+                    self.current = Some(format!("{}/{}", data.str("provider").unwrap_or_default(), data.str("id").unwrap_or_default()));
+                    // Its levels are the model's.
+                    self.call(J::obj().with("type", "get_available_thinking_levels"), "levels", true);
+                } else if let Some(effort) = &self.effort {
+                    self.thinking = Some(effort.clone());
+                }
+                if !self.ready && !self.pending.values().any(|w| matches!(*w, "model" | "effort")) && self.booted.is_none() {
+                    self.ready_now();
+                }
+                self.events.push(Event::State(J::obj().with("options", self.options()).with("can", self.can())));
+            }
+            "models" if ok => {
+                self.models = data.arr("models").iter().take(400).cloned().collect();
+                self.events.push(Event::State(J::obj().with("options", self.options()).with("can", self.can())));
+            }
+            "levels" if ok => {
+                self.levels = data.arr("levels").iter().filter_map(J::as_str).map(str::to_owned).take(20).collect();
+                self.events.push(Event::State(J::obj().with("options", self.options())));
+            }
+            "commands" if ok => self.commands = data.arr("commands").iter().take(200).cloned().collect(),
+            "stats" if ok => {
+                let usage = data.get("contextUsage");
+                let (used, of) = (usage.and_then(|u| u.num("tokens")), usage.and_then(|u| u.num("contextWindow")));
+                if let (Some(used), Some(of)) = (used, of)
+                    && used >= 0.0
+                    && of > 0.0
+                {
+                    self.events.push(Event::State(J::obj().with("context", J::obj().with("used", used).with("of", of))));
+                }
+                // What the whole conversation took, as the read part's card
+                // shows it: input, cached, output and cost.
+                if let Some(tokens) = data.get("tokens") {
+                    let count = |key: &str| tokens.num(key).filter(|n| *n >= 0.0 && *n < 1e13).unwrap_or(0.0);
+                    let mut usage = J::obj().with("input", count("input") + count("cacheWrite")).with("cached", count("cacheRead")).with("output", count("output"));
+                    if let Some(cost) = data.num("cost").filter(|c| *c >= 0.0 && *c < 1e9) {
+                        usage.set("cost", cost);
+                    }
+                    self.events.push(Event::State(J::obj().with("usage", usage)));
+                }
+            }
+            // A command of the person's ended: its whole output, its exit.
+            "bash" => {
+                let Some((_, mut step)) = self.bash.take() else { return };
+                if ok {
+                    let out = data.str("output").unwrap_or_default();
+                    file::output(&mut step, out);
+                    if let Some(exit) = data.num("exitCode").filter(|n| n.fract() == 0.0 && n.abs() < 1e9) {
+                        step.set("exit", exit);
+                    }
+                }
+                let stopped = data.flag("cancelled");
+                let failed = !ok || data.num("exitCode").is_some_and(|n| n != 0.0);
+                step.set("title", "Ran");
+                step.set("state", if failed || stopped { "failed" } else { "done" });
+                if !ok {
+                    step.set("out", error.as_str());
+                }
+                self.events.push(Event::Set(step));
+                self.finish(if stopped { "stopped" } else { "done" });
+                self.call(J::obj().with("type", "get_session_stats"), "stats", true);
+            }
+            "prompt" => {
+                let item = self.first.clone();
+                if !ok {
+                    // Pi began compacting just before: it goes once that is
+                    // done (T3 provider-pi adapter.ts, PI_COMPACTING_PROMPT_REJECTION).
+                    if error.starts_with("Cannot submit a prompt while compaction is in progress") {
+                        if let Some(item) = item {
+                            self.first = None;
+                            self.events.push(Event::Unread(item));
+                        }
+                        self.finish("stopped");
+                        return;
+                    }
+                    // Not taken: nothing of it was read.
+                    if let Some(item) = item {
+                        self.first = None;
+                        self.events.push(Event::NotSent(item));
+                    }
+                    self.note("bad", &file::failed(&error));
+                    if file::signed_out(&error) {
+                        self.events.push(Event::State(J::obj().with("signin", true)));
+                    }
+                    self.finish("failed");
+                    return;
+                }
+                if let Some(item) = item {
+                    self.first = None;
+                    self.events.push(Event::Sent(item));
+                }
+                // Taken by a command of its own: no run follows.
+                if data.str("disposition") == Some("handled") && !self.working {
+                    self.finish("done");
+                }
+            }
+            "steer" => {
+                let item = self.steers.remove(id);
+                if !ok && let Some(item) = item {
+                    self.given.retain(|(given, _)| *given != item);
+                    self.events.push(Event::NotSent(item));
+                }
+            }
+            // What waited in its queue comes back to the chat's.
+            "clear" if ok => {
+                let back: Vec<String> = data.arr("steering").iter().chain(data.arr("followUp").iter()).filter_map(J::as_str).map(str::to_owned).collect();
+                for words in back {
+                    if let Some(at) = self.given.iter().position(|(_, w)| w.trim() == words.trim())
+                        && let Some((item, _)) = self.given.remove(at)
+                    {
+                        self.events.push(Event::Unread(item));
+                    }
+                }
+            }
+            "compact" => {
+                self.compacting = false;
+                self.events.push(Event::State(J::obj().with("phase", J::Null)));
+                if !ok {
+                    self.note("bad", &error);
+                }
+                self.finish(if ok { "done" } else { "failed" });
+                self.call(J::obj().with("type", "get_session_stats"), "stats", true);
+            }
+            _ => {}
+        }
+    }
+
+    /// Pi has what was chosen: what waited goes.
+    fn ready_now(&mut self) {
+        self.ready = true;
+        self.events.push(Event::State(J::obj().with("phase", J::Null)));
+        for line in std::mem::take(&mut self.held) {
+            self.say(line);
+        }
+        self.call(J::obj().with("type", "get_session_stats"), "stats", true);
+    }
+
+    fn named(&mut self, name: Option<&str>) {
+        let name = name.map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned);
+        if name.is_some() && name != self.title {
+            self.title.clone_from(&name);
+            if let Some(title) = name.as_deref().and_then(crate::conversations::titled) {
+                self.events.push(Event::Head(J::obj().with("title", title)));
+            }
+        }
+    }
+
+    fn event(&mut self, kind: &str, record: &J) {
+        match kind {
+            "agent_start" => {
+                self.working = true;
+                // Pi works by itself: a background subagent of an
+                // extension ended, and woke it (T3 adapter.ts, "wake").
+                if !self.turn && self.ready {
+                    self.own += 1;
+                    self.turn = true;
+                    self.end = None;
+                    if let Some(p) = self.process.as_mut() {
+                        p.turn(true);
+                    }
+                    let turn = format!("t-{}-own-{}", self.nonce, self.own);
+                    self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", crate::chat::js::now_ms())));
+                }
+            }
+            "agent_settled" => {
+                self.working = false;
+                let how = if record.flag("aborted") || self.stopping { "stopped" } else { self.end.unwrap_or("done") };
+                self.finish(how);
+                self.call(J::obj().with("type", "get_session_stats"), "stats", true);
+            }
+            "message_start" => {
+                let message = record.get("message").cloned().unwrap_or_default();
+                match message.str("role") {
+                    // A message given while it worked is read now.
+                    Some("user") if self.opening => self.opening = false,
+                    Some("user") => {
+                        let words = file::words(message.get("content"));
+                        let at = self.given.iter().position(|(_, w)| w.trim() == words.trim()).or((!self.given.is_empty()).then_some(0));
+                        if let Some((item, _)) = at.and_then(|at| self.given.remove(at)) {
+                            self.events.push(Event::Sent(item));
+                        }
+                    }
+                    Some("assistant") => {
+                        self.answers += 1;
+                        self.parts.clear();
+                    }
+                    _ => {}
+                }
+            }
+            "message_update" => {
+                let Some(event) = record.get("assistantMessageEvent") else { return };
+                let at = event.num("contentIndex").filter(|n| *n >= 0.0 && *n < 1e6).map_or(0, |n| n as u64);
+                match event.str("type").unwrap_or_default() {
+                    "text_start" | "thinking_start" => self.part(at, kind_of(event)),
+                    "text_delta" | "thinking_delta" => {
+                        let delta = event.str("delta").unwrap_or_default().to_owned();
+                        if !self.parts.contains_key(&at) {
+                            self.part(at, kind_of(event));
+                        }
+                        if let Some((id, _, all)) = self.parts.get_mut(&at)
+                            && !delta.is_empty()
+                        {
+                            all.push_str(&delta);
+                            let id = id.clone();
+                            self.events.push(Event::Grow { id, field: "text", text: delta });
+                        }
+                    }
+                    "text_end" | "thinking_end" => {
+                        let whole = event.str("content").map(str::to_owned);
+                        if let Some((id, kind, all)) = self.parts.remove(&at) {
+                            let text = whole.unwrap_or(all);
+                            if text.trim().is_empty() {
+                                self.events.push(Event::Gone(vec![id]));
+                            } else {
+                                self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", text)));
+                            }
+                        }
+                    }
+                    "toolcall_end" => {
+                        let Some(call) = event.get("toolCall") else { return };
+                        self.step_begins(call.str("id").unwrap_or_default(), call.str("name").unwrap_or_default(), call.get("arguments").cloned().unwrap_or_default());
+                    }
+                    _ => {}
+                }
+            }
+            "message_end" => {
+                let message = record.get("message").cloned().unwrap_or_default();
+                // What an extension says in Pi's own interface.
+                if message.str("role") == Some("custom") && message.flag("display") {
+                    let text = file::words(message.get("content"));
+                    if !text.trim().is_empty() {
+                        self.note("plain", text.trim());
+                    }
+                    return;
+                }
+                if message.str("role") != Some("assistant") {
+                    return;
+                }
+                // What streamed is whole.
+                for (_, (id, kind, all)) in std::mem::take(&mut self.parts) {
+                    self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
+                }
+                if let (Some(provider), Some(model)) = (message.str("provider"), message.str("model")) {
+                    self.current = Some(format!("{provider}/{model}"));
+                }
+                match message.str("stopReason").unwrap_or_default() {
+                    "error" => {
+                        let said = message.str("errorMessage").unwrap_or("The turn failed.");
+                        let signin = file::signed_out(said);
+                        self.note("bad", &file::failed(said));
+                        if signin {
+                            self.events.push(Event::State(J::obj().with("signin", true)));
+                        }
+                        self.end = Some("failed");
+                    }
+                    "aborted" => self.end = Some("stopped"),
+                    "length" => {
+                        self.note("warn", "It ran out of room for its answer.");
+                        self.end = Some("done");
+                    }
+                    "toolUse" => {}
+                    _ => {
+                        self.end = Some("done");
+                        self.events.push(Event::State(J::obj().with("signin", J::Null)));
+                    }
+                }
+            }
+            "tool_execution_start" => {
+                let call = record.str("toolCallId").unwrap_or_default();
+                if !self.steps.contains_key(call) {
+                    self.step_begins(call, record.str("toolName").unwrap_or_default(), record.get("args").cloned().unwrap_or_default());
+                }
+            }
+            "tool_execution_update" => {
+                let call = record.str("toolCallId").unwrap_or_default();
+                let out = file::words(record.get("partialResult").and_then(|r| r.get("content")));
+                if let Some(step) = self.steps.get_mut(call)
+                    && !out.is_empty()
+                {
+                    file::output(step, &out);
+                    let step = step.clone();
+                    self.events.push(Event::Set(step));
+                }
+            }
+            "tool_execution_end" => {
+                let call = record.str("toolCallId").unwrap_or_default().to_owned();
+                let Some(step) = self.steps.remove(&call) else { return };
+                let tool = record.str("toolName").unwrap_or_default();
+                let content = record.get("result").and_then(|r| r.get("content"));
+                let details = record.get("result").and_then(|r| r.get("details"));
+                let mut step = file::ended(step, tool, content, details, record.flag("isError"), &self.folder);
+                if let Some(ms) = record.num("durationMs").filter(|ms| *ms >= 0.0) {
+                    step.set("ms", ms);
+                }
+                crate::chat::pictures::give(&mut step, content, None);
+                self.events.push(Event::Set(step));
+            }
+            "bash_execution_update" => {
+                let Some((id, step)) = self.bash.as_mut() else { return };
+                if record.str("id") != Some(id.as_str()) {
+                    return;
+                }
+                let mut all = step.str("out").unwrap_or_default().to_owned();
+                all.push_str(record.str("delta").unwrap_or_default());
+                file::output(step, &all);
+                let step = step.clone();
+                self.events.push(Event::Set(step));
+            }
+            "session_info_changed" => {
+                let name = record.str("name").map(str::to_owned);
+                self.named(name.as_deref());
+            }
+            "thinking_level_changed" => {
+                self.thinking = record.str("level").map(str::to_owned);
+                self.events.push(Event::State(J::obj().with("options", self.options())));
+            }
+            "compaction_start" => {
+                self.compacting = true;
+                self.events.push(Event::State(J::obj().with("phase", "compacting")));
+            }
+            "compaction_end" => {
+                self.compacting = false;
+                self.events.push(Event::State(J::obj().with("phase", J::Null)));
+                if let Some(result) = record.get("result").filter(|r| matches!(r, J::Obj(_))) {
+                    let tokens = |n: Option<f64>| n.filter(|n| *n >= 0.0 && *n < 1e12).map(|n| n as u64);
+                    let (before, after) = (tokens(result.num("tokensBefore")), tokens(result.num("estimatedTokensAfter")));
+                    let said = match (before, after) {
+                        (Some(before), Some(after)) => format!("The conversation was compacted, from {} to about {} tokens.", thousands(before), thousands(after)),
+                        _ => "The conversation was compacted.".to_owned(),
+                    };
+                    // Marked as the read part's notes of a compaction are.
+                    self.notes += 1;
+                    let mut note = J::obj().with("id", format!("note-{}-{}", self.nonce, self.notes)).with("kind", "note").with("tone", "plain").with("text", said).with("of", "compact");
+                    if let (Some(before), Some(after)) = (before, after) {
+                        note.set("from", before as f64);
+                        note.set("to", after as f64);
+                    }
+                    self.events.push(Event::Set(note));
+                } else if record.flag("aborted") {
+                    // Stopped by the person: nothing more to say.
+                } else if let Some(error) = record.str("errorMessage") {
+                    self.note("bad", &format!("It could not compact the conversation: {error}"));
+                }
+                self.call(J::obj().with("type", "get_session_stats"), "stats", true);
+            }
+            "auto_retry_start" => {
+                let said = record.str("errorMessage").unwrap_or_default();
+                let tries = match (record.num("attempt"), record.num("maxAttempts")) {
+                    (Some(n), Some(of)) => format!(" ({n} of {of})"),
+                    _ => String::new(),
+                };
+                self.note("plain", &format!("It tries again{tries}: {said}"));
+            }
+            "auto_retry_end" if !record.flag("success") => {
+                let said = record.str("finalError").unwrap_or("It gave up trying again.");
+                self.note("bad", &file::failed(said));
+            }
+            "extension_error" => {
+                let error = record.str("error").unwrap_or_default();
+                self.note("warn", &format!("An extension of Pi's failed: {error}"));
+            }
+            _ => {}
+        }
+    }
+
+    /// A part of the answer begins: words, or a thought.
+    fn part(&mut self, at: u64, kind: &'static str) {
+        let id = format!("{}-{}-{}-{at}", if kind == "thought" { "th" } else { "tx" }, self.nonce, self.answers);
+        self.events.push(Event::Set(J::obj().with("id", id.as_str()).with("kind", kind).with("text", "").with("open", true)));
+        self.parts.insert(at, (id, kind, String::new()));
+    }
+
+    /// A step begins: an edit shows the change it makes to the file as it
+    /// is now, before it runs.
+    fn step_begins(&mut self, call: &str, tool: &str, args: J) {
+        if call.is_empty() {
+            return;
+        }
+        let mut step = file::step(call, tool, &args, &self.folder);
+        if matches!(tool, "edit" | "write") {
+            let path = args.str("path").map(|p| if p.starts_with('/') { PathBuf::from(p) } else { PathBuf::from(&self.folder).join(p) });
+            let now = path.filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= READ_MOST)).and_then(|p| std::fs::read_to_string(p).ok());
+            if let Some(diff) = file::change(tool, &args, &self.folder, now.as_deref()) {
+                file::counted(&mut step, &diff);
+            }
+        }
+        self.steps.insert(call.to_owned(), step.clone());
+        self.events.push(Event::Set(step));
+    }
+
+    /// What an extension of Pi's asks the person, as a card; what it only
+    /// tells, as a note.
+    fn asked_by_extension(&mut self, record: &J) {
+        let Some(id) = record.str("id").filter(|id| !id.is_empty()).map(str::to_owned) else { return };
+        let method = record.str("method").unwrap_or_default().to_owned();
+        let title = record.str("title").map(str::trim).filter(|t| !t.is_empty());
+        self.asked += 1;
+        let key = format!("ask-{}-{}", self.nonce, self.asked);
+        let mut options = Vec::new();
+        let card = match method.as_str() {
+            "notify" => {
+                let tone = match record.str("notifyType") {
+                    Some("error") => "bad",
+                    Some("warning") => "warn",
+                    _ => "plain",
+                };
+                let text = record.str("message").unwrap_or_default().to_owned();
+                if !text.trim().is_empty() {
+                    self.note(tone, &text);
+                }
+                return;
+            }
+            "confirm" => {
+                let asked = format!("{}\n{}", title.unwrap_or_default(), record.str("message").unwrap_or_default());
+                if self.allowed.contains(&asked) {
+                    self.say(J::obj().with("type", "extension_ui_response").with("id", id.as_str()).with("confirmed", true));
+                    return;
+                }
+                let mut card = J::obj().with("id", key.as_str()).with("kind", "ask").with("of", "allow").with("state", "open").with("title", title.unwrap_or("Pi asks you to confirm."));
+                if let Some(message) = record.str("message").filter(|m| !m.trim().is_empty()) {
+                    card.set("why", message);
+                }
+                card.with(
+                    "choices",
+                    J::Arr(vec![
+                        J::obj().with("id", "yes").with("name", "Yes").with("main", true),
+                        J::obj().with("id", "always").with("name", "Yes, for the rest of this chat").with("standing", true),
+                        J::obj().with("id", "no").with("name", "No").with("no", true),
+                    ]),
+                )
+            }
+            "select" => {
+                options = record.arr("options").iter().filter_map(J::as_str).map(str::to_owned).take(50).collect();
+                let choices: Vec<J> = options.iter().enumerate().map(|(n, o)| J::obj().with("id", format!("c{n}")).with("name", o.as_str())).collect();
+                let question = J::obj().with("id", "q").with("title", title.unwrap_or("Pi asks you to choose.")).with("choices", J::Arr(choices));
+                J::obj().with("id", key.as_str()).with("kind", "ask").with("of", "choose").with("state", "open").with("title", title.unwrap_or("Pi asks you to choose.")).with("questions", J::Arr(vec![question]))
+            }
+            "input" | "editor" => {
+                let question = J::obj().with("id", "q").with("title", title.unwrap_or("Pi asks you to write something.")).with("own", true).with("choices", J::Arr(Vec::new()));
+                let mut card = J::obj().with("id", key.as_str()).with("kind", "ask").with("of", "choose").with("state", "open").with("title", title.unwrap_or("Pi asks you to write something.")).with("questions", J::Arr(vec![question]));
+                if let Some(prefill) = record.str("prefill").or_else(|| record.str("placeholder")).filter(|p| !p.trim().is_empty()) {
+                    card.set("code", prefill);
+                }
+                card
+            }
+            // What it shows in its own interface alone.
+            _ => return,
+        };
+        let until = record.num("timeout").filter(|ms| *ms > 0.0 && *ms < 86_400_000.0).map(|ms| Instant::now() + Duration::from_millis(ms as u64));
+        let kept = format!("{}\n{}", title.unwrap_or_default(), record.str("message").unwrap_or_default());
+        self.asks.insert(key, Asked { id, method, card: card.clone(), options, until, key: kept });
+        self.events.push(Event::Set(card));
+    }
+
+    /// Ends the turn as `how`: what was open in it ends with it.
+    fn finish(&mut self, how: &'static str) {
+        if !self.turn {
+            return;
+        }
+        self.turn = false;
+        self.stopping = false;
+        self.opening = false;
+        self.end = None;
+        if let Some(p) = self.process.as_mut() {
+            p.turn(false);
+        }
+        for (_, (id, kind, all)) in std::mem::take(&mut self.parts) {
+            self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
+        }
+        if let Some((_, step)) = self.bash.take() {
+            self.events.push(Event::Set(step.with("title", "Ran").with("state", "stopped")));
+        }
+        for (_, step) in std::mem::take(&mut self.steps) {
+            self.events.push(Event::Set(step.with("state", "stopped")));
+        }
+        for (_, asked) in std::mem::take(&mut self.asks) {
+            let line = J::obj().with("type", "extension_ui_response").with("id", asked.id.as_str()).with("cancelled", true);
+            self.say(line);
+            self.events.push(Event::Set(asked.card.with("state", "gone")));
+        }
+        // What it was given and did not read stays unsure.
+        for (item, _) in std::mem::take(&mut self.given) {
+            self.events.push(Event::Unsure(item));
+        }
+        self.events.push(Event::Ended(how));
+    }
+
+    /// The process is gone.
+    fn lost(&mut self) {
+        let Some(process) = self.process.take() else { return };
+        self.ready = false;
+        self.booted = None;
+        self.working = false;
+        self.compacting = false;
+        self.pending.clear();
+        let held = std::mem::take(&mut self.held);
+        let said = String::from_utf8_lossy(&process.said).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned();
+        if self.turn {
+            if let Some(item) = self.first.take() {
+                // Held back, it never went; else it may have.
+                if held.iter().any(|line| line.str("type") == Some("prompt")) {
+                    self.events.push(Event::NotSent(item));
+                } else {
+                    self.events.push(Event::Unsure(item));
+                }
+            }
+            if !self.stopping {
+                let words = if said.is_empty() { format!("Pi ended unexpectedly ({}).", process.exit_words()) } else { format!("Pi ended unexpectedly ({}). It said: {said}", process.exit_words()) };
+                self.note("bad", &words);
+            }
+            let how = if self.stopping { "stopped" } else { "failed" };
+            self.finish(how);
+        } else if !said.is_empty() {
+            self.note("bad", &format!("Pi ended. It said: {said}"));
+        }
+        self.events.push(Event::State(J::obj().with("phase", J::Null)));
+    }
+}
+
+fn kind_of(event: &J) -> &'static str {
+    if event.str("type").is_some_and(|t| t.starts_with("thinking")) { "thought" } else { "text" }
+}
+
+/// What Pi's file of conversation `session` in `folder` says, as items:
+/// for a conversation taken up as a chat.
+pub fn said(session: &str, folder: &str) -> Vec<J> {
+    file::file_of(session, folder).map(|path| file::said_from(&path, 0, folder)).unwrap_or_default()
+}
+
+impl Driver for Pi {
+    fn busy(&self) -> bool {
+        self.turn || self.working || self.compacting || (self.process.is_some() && !self.ready)
+    }
+
+    fn rest(&mut self) -> bool {
+        if self.turn || self.working || self.compacting {
+            return false;
+        }
+        let Some(mut process) = self.process.take() else { return false };
+        process.rest();
+        self.ready = false;
+        self.pending.clear();
+        true
+    }
+
+    fn terminal(&mut self) -> Result<std::process::Command, String> {
+        if self.turn || self.working {
+            return Err("Pi is working: stop it first.".into());
+        }
+        // Only once this Pi is proven gone does the other start.
+        if let Some(mut process) = self.process.take() {
+            process.rest();
+        }
+        self.ready = false;
+        self.pending.clear();
+        let path = crate::profiles::program(Agent::Pi).ok_or("Pi is not installed on this computer.")?;
+        // Where its file stood: what is said there from now on comes back.
+        let file = self.file.clone().filter(|f| f.is_file()).or_else(|| file::file_of(&self.session, &self.folder));
+        let length = file.as_ref().and_then(|f| std::fs::metadata(f).ok()).map_or(0, |m| m.len());
+        self.handed = Some((file, length));
+        let mut command = crate::agents::command(&path);
+        command
+            .args(crate::profiles::chat_words(Agent::Pi, &crate::profiles::told(Agent::Pi).words))
+            .args(["--session-id", &self.session])
+            .current_dir(&self.folder)
+            .env("PWD", &self.folder)
+            .env(super::process::MARK, format!("{}/terminal", self.chat))
+            .env_remove("OSC7577_TOKEN");
+        Ok(command)
+    }
+
+    fn reader(&mut self, _after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
+        let (file, from) = self.handed.take().unwrap_or((None, 0));
+        let (session, folder) = (self.session.clone(), self.folder.clone());
+        // What was chosen there is Pi's own now.
+        self.model = None;
+        self.effort = None;
+        Box::new(move || {
+            let Some(path) = file.or_else(|| file::file_of(&session, &folder)) else { return Vec::new() };
+            file::said_from(&path, from, &folder)
+        })
+    }
+
+    fn blocked(&self) -> bool {
+        // One conversation, at most one Pi: the Terminal's goes first, for
+        // ten seconds at most; then the message is told why not.
+        super::process::leaving() || self.after.is_some_and(|pid| crate::sys::process(pid).is_some() && self.after_since.is_none_or(|since| since.elapsed() < Duration::from_secs(10)))
+    }
+
+    fn fds(&self) -> Vec<std::os::fd::RawFd> {
+        self.process.as_ref().map(Process::fds).unwrap_or_default()
+    }
+
+    fn ready(&mut self, fd: std::os::fd::RawFd) {
+        let Some(process) = self.process.as_mut() else { return };
+        for line in process.read(fd) {
+            self.line(&line);
+        }
+        self.tick(Instant::now());
+    }
+
+    fn wake(&self) -> Option<Instant> {
+        let closed = self.process.as_ref().and_then(Process::closed).map(|_| Instant::now() + Duration::from_millis(20));
+        let asks = self.asks.values().filter_map(|a| a.until).min();
+        [closed, self.booted.map(|at| at + BOOT), asks].into_iter().flatten().min()
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if self.process.as_mut().is_some_and(Process::gone) {
+            self.lost();
+        } else if self.booted.is_some_and(|at| now >= at + BOOT) {
+            if let Some(process) = self.process.as_mut() {
+                process.end();
+            }
+            self.lost();
+        }
+        // Pi answers a question by itself once its time is out.
+        let over: Vec<String> = self.asks.iter().filter(|(_, a)| a.until.is_some_and(|until| now >= until)).map(|(key, _)| key.clone()).collect();
+        for key in over {
+            if let Some(asked) = self.asks.remove(&key) {
+                self.events.push(Event::Set(asked.card.with("state", "gone")));
+            }
+        }
+    }
+
+    fn events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    fn send(&mut self, message: &Message) -> Result<bool, String> {
+        // A message is words, one that begins with `!` too: a command runs
+        // only through `shell` (`asks`).
+        // Each picture is looked at before Pi is started for it.
+        let mut text = message.text.to_owned();
+        let mut images = Vec::new();
+        for file in message.files {
+            let path = file.str("path").unwrap_or_default();
+            let kind = file.str("type").unwrap_or_default();
+            match super::picture_bytes(path, kind, crate::chat::talk::FILE_MAX) {
+                Some(bytes) => images.push(J::obj().with("type", "image").with("data", crate::resume::encoded(&bytes)).with("mimeType", kind)),
+                None => text += &format!("\n\n[Attached file: {path}]"),
+            }
+        }
+        self.start()?;
+        let mut command = J::obj().with("type", "prompt").with("message", text.as_str());
+        if !images.is_empty() {
+            command.set("images", J::Arr(images));
+        }
+        // Into the turn that runs: read at its next step.
+        if self.turn {
+            command.set("streamingBehavior", "steer");
+            let id = self.call(command, "steer", false);
+            self.steers.insert(id, message.id.to_owned());
+            self.given.push_back((message.id.to_owned(), text));
+            return Ok(false);
+        }
+        self.call(command, "prompt", false);
+        self.turn = true;
+        self.opening = true;
+        self.end = None;
+        self.first = Some(message.id.to_owned());
+        if let Some(p) = self.process.as_mut() {
+            p.turn(true);
+        }
+        Ok(true)
+    }
+
+    /// A line typed after a `!` into the chat's empty field runs as Pi's own
+    /// prompt runs it (rpc-commands.md, bash), in sight as it runs and once
+    /// done, not folded into a turn: the turn it begins, as Pi's own begins
+    /// one, is there for Stop and holds what is sent meanwhile.
+    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if what != "shell" {
+            return Err(crate::chat::asked::NOT_HERE.into());
+        }
+        if request.flag("stop") {
+            if self.bash.is_none() {
+                return Err("Nothing runs.".into());
+            }
+            self.stop(false)?;
+            return Ok(Some(J::obj()));
+        }
+        let (hidden, command) = shell_line(request.str("command").unwrap_or_default()).ok_or("Write the command after the !, on one line.")?;
+        if self.turn {
+            return Err("Pi runs a command once it is quiet. Run it again then.".into());
+        }
+        self.start()?;
+        let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command.as_str()), &self.folder).with("turn", J::Null).with("by", "you");
+        let id = self.call(J::obj().with("type", "bash").with("command", command.as_str()).with("excludeFromContext", hidden), "bash", false);
+        let shown = step.str("id").unwrap_or_default().to_owned();
+        self.own += 1;
+        let turn = format!("t-{}-own-{}", self.nonce, self.own);
+        self.events.push(Event::Set(J::obj().with("id", turn).with("kind", "turn").with("began", crate::chat::js::now_ms())));
+        self.events.push(Event::Set(step.clone()));
+        self.bash = Some((id, step));
+        self.turn = true;
+        self.end = None;
+        if let Some(p) = self.process.as_mut() {
+            p.turn(true);
+        }
+        Ok(Some(J::obj().with("id", shown)))
+    }
+
+    fn answer(&mut self, ask: &J, answer: &J) -> Result<bool, String> {
+        let key = ask.str("id").unwrap_or_default();
+        let asked = self.asks.remove(key).ok_or("It no longer waits for this.")?;
+        let mut line = J::obj().with("type", "extension_ui_response").with("id", asked.id.as_str());
+        let given = |answer: &J| -> Option<String> {
+            match answer.get("answers")?.get("q")? {
+                J::Arr(all) => all.first()?.as_str().map(str::to_owned),
+                J::Str(words) => Some(words.clone()),
+                _ => None,
+            }
+        };
+        match asked.method.as_str() {
+            "confirm" => {
+                let choice = answer.str("choice").unwrap_or_default();
+                if choice == "always" {
+                    self.allowed.insert(asked.key.clone());
+                }
+                line.set("confirmed", matches!(choice, "yes" | "always"));
+            }
+            "select" => {
+                let choice = given(answer).or_else(|| answer.str("choice").map(str::to_owned)).unwrap_or_default();
+                match choice.strip_prefix('c').and_then(|n| n.parse::<usize>().ok()).and_then(|n| asked.options.get(n)) {
+                    Some(option) => line.set("value", option.as_str()),
+                    None => line.set("cancelled", true),
+                }
+            }
+            _ => match given(answer) {
+                Some(words) => line.set("value", words),
+                None => line.set("cancelled", true),
+            },
+        }
+        self.say(line);
+        Ok(false)
+    }
+
+    fn stop(&mut self, hard: bool) -> Result<(), String> {
+        if !self.turn {
+            return Ok(());
+        }
+        self.stopping = true;
+        if self.bash.is_some() && !hard {
+            self.call(J::obj().with("type", "abort_bash"), "abort", true);
+            return Ok(());
+        }
+        if hard {
+            if let Some(process) = self.process.as_mut() {
+                process.end();
+            }
+            self.lost();
+            return Ok(());
+        }
+        for (_, asked) in std::mem::take(&mut self.asks) {
+            let line = J::obj().with("type", "extension_ui_response").with("id", asked.id.as_str()).with("cancelled", true);
+            self.say(line);
+            self.events.push(Event::Set(asked.card.with("state", "gone")));
+        }
+        // As Esc in Pi: what waits in its queue first, then the run.
+        self.call(J::obj().with("type", "clear_queue"), "clear", true);
+        self.call(J::obj().with("type", "abort"), "abort", true);
+        Ok(())
+    }
+
+    fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
+        let value = value.as_str().ok_or("Choose one of the choices.")?.to_owned();
+        match id {
+            "model" => {
+                let (provider, model) = value.split_once('/').ok_or("Choose one of the choices.")?;
+                if self.ready {
+                    self.call(J::obj().with("type", "set_model").with("provider", provider).with("modelId", model), "model", true);
+                }
+                self.model = Some(value);
+            }
+            "effort" => {
+                if self.ready {
+                    self.call(J::obj().with("type", "set_thinking_level").with("level", value.as_str()), "effort", true);
+                }
+                self.effort = Some(value);
+            }
+            _ => return Err("It has no such option.".into()),
+        }
+        Ok(())
+    }
+
+    fn act(&mut self, _item: &J, _action: &str) -> Result<(), String> {
+        Err("Sign in with pi in a Terminal (/login), then send again.".into())
+    }
+
+    fn commands(&mut self) -> J {
+        J::Arr(
+            self.commands
+                .iter()
+                .map(|c| {
+                    let about: String = c.str("description").unwrap_or_default().chars().take(200).collect();
+                    J::obj().with("name", format!("/{}", c.str("name").unwrap_or_default())).with("about", about).with("hint", "")
+                })
+                .collect(),
+        )
+    }
+
+    fn control(&mut self, what: &str, _request: &J) -> Result<(), String> {
+        match what {
+            "compact" => {
+                if self.turn || self.working || self.compacting {
+                    return Err("Compact once it is quiet.".into());
+                }
+                self.start()?;
+                self.call(J::obj().with("type", "compact"), "compact", false);
+                self.compacting = true;
+                self.turn = true;
+                self.events.push(Event::Set(J::obj().with("id", format!("t-{}-compact-{}", self.nonce, self.next)).with("kind", "turn").with("began", crate::chat::js::now_ms())));
+                self.events.push(Event::State(J::obj().with("phase", "compacting")));
+                Ok(())
+            }
+            _ => Err("Pi does not do that in a chat.".into()),
+        }
+    }
+
+    fn end(&mut self) {
+        if let Some(mut process) = self.process.take() {
+            process.end();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pi() -> Pi {
+        Pi::new("0123456789abcdef0123456789abcdef", "/tmp/orbit", "0197a4c2-1111-7000-8000-000000000001", None, None)
+    }
+
+    fn sets(events: &[Event]) -> Vec<J> {
+        events.iter().filter_map(|e| if let Event::Set(item) = e { Some(item.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn whatever_pi_says_is_read_without_a_fall() {
+        let mut p = pi();
+        for line in [
+            "",
+            "{",
+            "[1]",
+            r#"{"type":"response"}"#,
+            r#"{"type":"response","id":"m9","command":"get_state","success":true,"data":{"model":{"provider":7}}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":-3,"delta":"x"}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"text_delta","contentIndex":1e300,"delta":"ş€😀"}}"#,
+            r#"{"type":"message_update","assistantMessageEvent":{"type":"toolcall_end","toolCall":{"id":"","name":"bash"}}}"#,
+            r#"{"type":"tool_execution_end","toolCallId":"nobody","result":7}"#,
+            r#"{"type":"extension_ui_request","id":"u1","method":"select","options":[1,"Two",null],"timeout":-5}"#,
+            r#"{"type":"extension_ui_request","method":"confirm"}"#,
+            r#"{"type":"extension_ui_request","id":"u2","method":"notify","message":"Saved","notifyType":"warning"}"#,
+            r#"{"type":"agent_settled","aborted":"yes"}"#,
+        ] {
+            p.line(line);
+        }
+        let events = p.events();
+        let items = sets(&events);
+        let card = items.iter().find(|i| i.str("kind") == Some("ask")).unwrap();
+        assert_eq!(card.arr("questions").first().map(|q| q.arr("choices").len()), Some(1));
+        assert!(items.iter().any(|i| i.str("tone") == Some("warn") && i.str("text") == Some("Saved")));
+    }
+
+    #[test]
+    fn a_message_is_sent_once_pi_takes_it_and_what_waits_in_its_queue_comes_back_on_a_stop() {
+        let mut p = pi();
+        p.process = None;
+        p.ready = true;
+        // Given without a process: held, as the start failed here.
+        p.turn = true;
+        p.first = Some("i1".into());
+        p.pending.insert("m1".into(), "prompt");
+        p.line(r#"{"type":"response","id":"m1","command":"prompt","success":true,"data":{"disposition":"started"}}"#);
+        p.given.push_back(("i2".into(), "also this".into()));
+        p.given.push_back(("i3".into(), "and this".into()));
+        p.line(r#"{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"also this"}]}}"#);
+        p.pending.insert("m2".into(), "clear");
+        p.stopping = true;
+        p.line(r#"{"type":"response","id":"m2","command":"clear_queue","success":true,"data":{"steering":["and this"],"followUp":[]}}"#);
+        p.line(r#"{"type":"agent_settled","aborted":true}"#);
+        let told: Vec<String> = p
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Event::Sent(id) => Some(format!("sent {id}")),
+                Event::Unread(id) => Some(format!("unread {id}")),
+                Event::Unsure(id) => Some(format!("unsure {id}")),
+                Event::Ended(how) => Some(format!("ended {how}")),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, ["sent i1", "sent i2", "unread i3", "ended stopped"]);
+        assert!(!p.turn && p.given.is_empty());
+    }
+
+    #[test]
+    fn an_extensions_question_is_answered_with_what_was_chosen() {
+        let mut p = pi();
+        p.line(r#"{"type":"extension_ui_request","id":"u1","method":"select","title":"Which?","options":["Tea","Coffee"]}"#);
+        let card = sets(&p.events()).pop().unwrap();
+        assert_eq!(card.str("of"), Some("choose"));
+        let answer = J::parse(r#"{"answers":{"q":["c1"]}}"#).unwrap();
+        assert_eq!(p.answer(&card, &answer), Ok(false));
+        assert!(p.answer(&card, &answer).is_err(), "answered once");
+        // A confirmation said yes to for the rest of the chat is not asked again.
+        let confirm = r#"{"type":"extension_ui_request","id":"u2","method":"confirm","title":"Run it?","message":"rm -rf target"}"#;
+        p.line(confirm);
+        let card = sets(&p.events()).pop().unwrap();
+        assert_eq!(card.str("of"), Some("allow"));
+        assert_eq!(p.answer(&card, &J::parse(r#"{"choice":"always"}"#).unwrap()), Ok(false));
+        p.line(&confirm.replace("u2", "u3"));
+        assert!(sets(&p.events()).is_empty() && p.asks.is_empty());
+    }
+}

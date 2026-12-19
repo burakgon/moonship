@@ -15,7 +15,11 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 13] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "go-on-at-reset"];
+pub const NAMES: [&str; 29] = [
+    "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
+    "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
+    "quiet-hours", "done-when-merged", "done-after",
+];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,9 +72,28 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// How much of an agent's work a chat shows.
+    pub steps: Steps,
+    /// Whether this computer looks at GitHub every two minutes for the
+    /// pull requests of its open workspaces.
+    pub pull_watch: bool,
+    /// The profile that writes commit messages and pull requests; none
+    /// for the workspace's own agent.
+    pub writer: String,
+    /// Whether Return in a chat whose agent works makes the message wait
+    /// its turn, rather than adding it to the turn (0.29).
+    pub return_waits: bool,
+    /// The keys a person gave commands, a line each, in the order of the
+    /// file, each one understood: `super+shift+k=new_tab`, as Ghostty's.
+    pub keybinds: Vec<String>,
+    /// Whether the keys Ghostty's own file gives the commands the two share
+    /// are taken, under the person's own lines.
+    pub ghostty_keys: bool,
     /// Whether a chat its plan stopped goes on by itself when the plan
     /// starts anew, unless somebody wrote first.
     pub go_on: bool,
+    /// What rings, and when a row is made Done by itself (0.29).
+    pub rings: crate::notifications::Rings,
 }
 
 impl Default for Settings {
@@ -88,7 +111,14 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            steps: Steps::Everything,
+            pull_watch: true,
+            writer: String::new(),
+            return_waits: false,
+            keybinds: Vec::new(),
+            ghostty_keys: false,
             go_on: false,
+            rings: crate::notifications::Rings::default(),
         }
     }
 }
@@ -215,6 +245,35 @@ impl Settings {
                     _ => return Err(format!("agent-updates is check or off, not {value:?}")),
                 };
             }
+            "chat-steps" => {
+                self.steps = Steps::ALL.into_iter().find(|steps| steps.word() == value).ok_or_else(|| format!("chat-steps is everything, hide-worked or messages-only, not {value:?}"))?;
+            }
+            "pull-watch" => {
+                self.pull_watch = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("pull-watch is on or off, not {value:?}")),
+                };
+            }
+            "writer" => {
+                let fine = value.len() <= 64 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_@".contains(&b));
+                if !fine {
+                    return Err(format!("writer is the name of a profile, such as claude or codex@work, or nothing for the workspace's own agent; not {value:?}"));
+                }
+                self.writer = value.into();
+            }
+            // Each line gives keys; one not understood is skipped.
+            "keybind" => {
+                crate::app::shortcuts::parse(value)?;
+                self.keybinds.push(value.into());
+            }
+            "ghostty-keys" => {
+                self.ghostty_keys = match value {
+                    "on" | "true" => true,
+                    "off" | "false" => false,
+                    _ => return Err(format!("ghostty-keys is on or off, not {value:?}")),
+                };
+            }
             "go-on-at-reset" => {
                 self.go_on = match value {
                     "on" => true,
@@ -229,6 +288,14 @@ impl Settings {
                 }
                 self.folder = value.into();
             }
+            "return-while-working" => {
+                self.return_waits = match value {
+                    "adds" => false,
+                    "waits" => true,
+                    _ => return Err(format!("return-while-working is adds or waits, not {value:?}")),
+                };
+            }
+            _ if crate::notifications::NAMES.contains(&name) => self.rings.set(name, value)?,
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -249,8 +316,13 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "chat-steps" => self.steps = now.steps,
+            "pull-watch" => self.pull_watch = now.pull_watch,
+            "writer" => self.writer.clone_from(&now.writer),
+            "return-while-working" => self.return_waits = now.return_waits,
+            "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
-            _ => {}
+            _ => self.rings.keep(name, &now.rings),
         }
     }
 }
@@ -279,7 +351,62 @@ impl fmt::Display for Settings {
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
         writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
-        writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })
+        writeln!(f, "chat-steps = {}", self.steps.word())?;
+        writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
+        if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
+        writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
+        writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
+        write!(f, "{}", self.rings)?;
+        // Keys are told only where they are not Moonship's own.
+        if self.ghostty_keys {
+            writeln!(f, "ghostty-keys = on")?;
+        }
+        for keybind in &self.keybinds {
+            writeln!(f, "keybind = {keybind}")?;
+        }
+        Ok(())
+    }
+}
+
+/// How much of an agent's work a chat shows: all of it, folded as it goes;
+/// only what failed and what needs the person; or only what was said.
+/// Nothing a person must allow is ever left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Steps {
+    #[default]
+    Everything,
+    HideWorked,
+    Messages,
+}
+
+impl Steps {
+    pub const ALL: [Steps; 3] = [Steps::Everything, Steps::HideWorked, Steps::Messages];
+
+    /// As the settings file says it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Steps::Everything => "everything",
+            Steps::HideWorked => "hide-worked",
+            Steps::Messages => "messages-only",
+        }
+    }
+
+    /// As the screen says it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Steps::Everything => "Everything",
+            Steps::HideWorked => "Hide What Worked",
+            Steps::Messages => "Only Messages",
+        }
+    }
+
+    /// What it shows, in one line.
+    pub fn about(self) -> &'static str {
+        match self {
+            Steps::Everything => "Every step the agent takes, folded as it goes.",
+            Steps::HideWorked => "Only steps that failed and what needs you.",
+            Steps::Messages => "Only what was asked and the answers.",
+        }
     }
 }
 
@@ -605,6 +732,31 @@ pub fn write_setting(path: &Path, name: &str, value: &str) -> Result<String, Unw
     Ok(text)
 }
 
+/// Takes out of the settings file the lines of setting `name` whose value
+/// `gone` says, and adds a line for each of `added` at its end, every other
+/// line as it was: for settings a file has many lines of, as `keybind`.
+/// Makes the file if need be. Returns the new text.
+pub fn rewrite_lines(path: &Path, name: &str, gone: impl Fn(&str) -> bool, added: &[String]) -> Result<String, Unwritten> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => HEADER.to_owned(),
+        Err(e) => return Err(Unwritten::new(format!("cannot read {}", path.display()), &e)),
+    };
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|line| {
+            let setting = line.split_once('#').map_or(*line, |(line, _)| line);
+            !setting.split_once('=').is_some_and(|(n, value)| n.trim() == name && gone(value.trim()))
+        })
+        .map(str::to_owned)
+        .collect();
+    lines.extend(added.iter().map(|value| format!("{name} = {value}")));
+    let mut text = lines.join("\n");
+    text.push('\n');
+    write_whole(path, &text)?;
+    Ok(text)
+}
+
 /// Writes a file whole, as a new file renamed over it, so that nothing
 /// ever reads it half written.
 fn write_whole(path: &Path, text: &str) -> Result<(), Unwritten> {
@@ -672,6 +824,34 @@ mod tests {
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
         assert!(Settings::default().to_string().contains("\nagent-updates = check\n"));
+        assert!(Settings::default().to_string().contains("\npull-watch = on\n"));
+        assert!(Settings::default().to_string().contains("\nwriter =\n"));
+        assert!(Settings::default().to_string().contains("\nreturn-while-working = adds\n"));
+        assert!(Settings::default().to_string().contains("\ngo-on-at-reset = off\n"));
+    }
+
+    /// The writer chosen in Settings is a profile as it is named, of the
+    /// agent's own account or of another: both come back from the file.
+    #[test]
+    fn the_writer_named_comes_back_as_written() {
+        for id in ["claude", "codex@work"] {
+            let (settings, problems) = Settings::parse(&format!("writer = {id}\n"), &Settings::default());
+            assert!(problems.is_empty() && settings.writer == id, "{problems:?}");
+            assert_eq!(Settings::parse(&settings.to_string(), &Settings::default()).0.writer, id);
+        }
+        let (settings, problems) = Settings::parse("writer = codex work\n", &Settings::default());
+        assert!(problems.len() == 1 && settings.writer.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn return_adds_to_a_working_agents_turn_until_it_is_set_to_wait() {
+        assert!(!Settings::default().return_waits);
+        let (settings, problems) = Settings::parse("return-while-working = waits\n", &Settings::default());
+        assert!(problems.is_empty() && settings.return_waits, "{problems:?}");
+        assert!(settings.to_string().contains("\nreturn-while-working = waits\n"));
+        let (settings, problems) = Settings::parse("return-while-working = later\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1 == "return-while-working is adds or waits, not \"later\"" && settings.return_waits, "{problems:?}");
+        assert!(!Settings::parse("return-while-working = adds\n", &settings).0.return_waits);
     }
 
     #[test]

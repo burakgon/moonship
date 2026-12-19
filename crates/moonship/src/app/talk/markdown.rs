@@ -14,7 +14,8 @@ pub enum Block {
     Heading(u8, Vec<Span>),
     /// Fenced code: the first word after the fence, its lines, and where
     /// each line starts in the source.
-    Code { lang: String, text: String, lines: Vec<usize> },
+    /// `name` is the file the agent said it is of, where it said one.
+    Code { lang: String, text: String, lines: Vec<usize>, name: String },
     Quote(Vec<Block>),
     List { ordered: bool, start: u32, items: Vec<Item> },
     Rule,
@@ -141,6 +142,36 @@ struct Fence {
     count: usize,
     indent: usize,
     lang: String,
+    name: String,
+}
+
+/// The file a fence's words name, as agents write it: `rust:src/a.rs`,
+/// `src/a.rs`, `rust title="src/a.rs"` (also `file=`, `filename=`,
+/// `path=`). Empty where they name none.
+fn named(info: &str) -> String {
+    let path = |word: &str| {
+        let stem = word.rsplit('/').next().unwrap_or(word);
+        !word.contains(['=', '"', '\'', '`'])
+            && (word.contains('/') || stem.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=8).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric())))
+    };
+    for key in ["title=", "file=", "filename=", "path="] {
+        if let Some(at) = info.find(key).filter(|&at| at == 0 || info[..at].ends_with(char::is_whitespace)) {
+            let rest = &info[at + key.len()..];
+            let value = match rest.chars().next() {
+                Some(quote @ ('"' | '\'')) => rest[1..].split(quote).next().unwrap_or_default(),
+                _ => rest.split_whitespace().next().unwrap_or_default(),
+            };
+            if !value.trim().is_empty() {
+                return value.trim().to_owned();
+            }
+        }
+    }
+    let first = info.split_whitespace().next().unwrap_or_default();
+    match first.split_once(':') {
+        Some((lang, name)) if !lang.is_empty() && !lang.contains(['/', '.']) && path(name) => name.to_owned(),
+        _ if path(first) => first.to_owned(),
+        _ => String::new(),
+    }
 }
 
 fn fence(line: &str) -> Option<Fence> {
@@ -154,6 +185,7 @@ fn fence(line: &str) -> Option<Fence> {
         count,
         indent,
         lang: info.split_whitespace().next().unwrap_or("").to_owned(),
+        name: named(info),
     })
 }
 
@@ -353,7 +385,7 @@ fn blocks(lines: &[Line], open: bool, depth: usize) -> Vec<Block> {
                 i += 1;
             }
             i += 1;
-            out.push(Block::Code { lang: f.lang, text: text.join("\n"), lines: starts });
+            out.push(Block::Code { lang: f.lang, text: text.join("\n"), lines: starts, name: f.name });
         } else if let Some((level, from, to)) = heading(l) {
             i += 1;
             let mut text = Mapped::default();
@@ -1163,5 +1195,12 @@ mod tests {
         assert_eq!(&md[first.src..last.end], md);
         let code = spans.iter().find(|s| s.style & CODE != 0).unwrap();
         assert_eq!(&md[code.src..code.end], "cargo test");
+    }
+
+    #[test]
+    fn a_fence_names_its_file_as_agents_write_it() {
+        for (info, name) in [("rust title=\"src/render.rs\"", "src/render.rs"), ("rust:src/a.rs", "src/a.rs"), ("src/a.rs", "src/a.rs"), ("ts file=web/app.tsx", "web/app.tsx"), ("rust", ""), ("sh", ""), ("", ""), ("diff --git", "")] {
+            assert_eq!(named(info), name, "{info}");
+        }
     }
 }
