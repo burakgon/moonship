@@ -161,7 +161,7 @@ fn a_claude_code_run_inside_the_terminal_form_is_not_taken_for_the_agents_own() 
     ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("answered")));
     recorded(&ms);
     ms.ok(&["chat", "form", &id, "chat"]);
-    let back = client.until(|l| l.contains("Terminal answer to: said in the terminal")).join("\n");
+    let back = client.until(|l| l.contains("Terminal answer to: said in the terminal") || l.contains("A new conversation began")).join("\n");
     assert!(!back.contains("A new conversation began") && !back.contains(UNTOLD), "{back}");
     send(&mut client, "on in the chat");
     assert!(quiet(&mut client).contains("You said: on in the chat"));
