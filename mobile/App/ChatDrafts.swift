@@ -222,8 +222,8 @@ struct ChatQueue: View {
                             Image(systemName: "text.append").chatFont(size: 13)
                             Text(queued.count == 1 ? "1 waiting" : "\(queued.count) waiting")
                                 .chatFont(size: 14, weight: .medium)
-                            Text(verbatim: queued.first?.text ?? "").chatFont(size: 14).foregroundStyle(Ink.secondary)
-                                .lineLimit(1)
+                            Text(verbatim: queued.first.map { Self.words($0) } ?? "").chatFont(size: 14)
+                                .foregroundStyle(Ink.secondary).lineLimit(1)
                             Spacer(minLength: 4)
                             Image(systemName: "chevron.up").chatFont(size: 11, weight: .semibold)
                         }
@@ -264,6 +264,14 @@ struct ChatQueue: View {
         }
     }
 
+    /// A waiting message's words, its sender before them where the person
+    /// did not write it, as the window's queue: "Pull requests: An update…".
+    static func words(_ item: ChatItem, words: ChatWords = .shared) -> String {
+        let text = item.text.isEmpty ? String(localized: "A file") : item.text
+        guard let sender = item.sender else { return text }
+        return words.sender(sender) + ": " + text
+    }
+
     /// Why what waits does not go by itself, with Resume and Clear All.
     private func heldLine(_ why: String, count: Int) -> some View {
         HStack(spacing: 10) {
@@ -296,7 +304,7 @@ struct ChatQueue: View {
                 feed.change(item)
             } label: {
                 HStack(spacing: 6) {
-                    Text(verbatim: item.text.isEmpty ? String(localized: "A file") : item.text).chatFont(size: 14.5)
+                    Text(verbatim: Self.words(item)).chatFont(size: 14.5)
                         .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                     if files > 0 {
                         Label("\(files)", systemImage: "paperclip").labelStyle(.titleAndIcon).chatFont(size: 12)

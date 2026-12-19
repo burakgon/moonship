@@ -935,3 +935,8 @@ It refused the request.	İsteği reddetti.
 Nobody had this chat open for a minute while it waited.	Beklerken bir dakika boyunca bu sohbeti kimse açık tutmadı.
 %s was not in front again within ten minutes.	%s on dakika içinde yeniden öne gelmedi.
 Its words stand unsent in %s's prompt.	Sözleri %s istem satırında gönderilmeden duruyor.
+%s sent this.	Bunu %s gönderdi.
+Moonship sent this at the plan's reset.	Bunu Moonship, plan sıfırlanınca gönderdi.
+Scheduled task “%s” sent this.	Bunu “%s” zamanlanmış görevi gönderdi.
+Pull requests	Çekme istekleri
+Scheduled task “%s”	“%s” zamanlanmış görevi

@@ -585,6 +585,50 @@ private func line(_ json: String) -> [String: ChatValue] {
         #expect(words.sentences(quota) == quota)
     }
 
+    /// A message the person did not write says who sent it in a note over
+    /// it, the sender in the table's words ("Bir …" small inside the
+    /// sentence, as Android); a name of its own as it came.
+    @Test func aMessageThePersonDidNotWriteSaysWhoSentIt() throws {
+        let words = try turkish
+        let notes = [
+            "Pull requests sent this.": "Bunu Çekme istekleri gönderdi.",
+            "A program in a Terminal sent this.": "Bunu bir Terminal’deki bir program gönderdi.",
+            "A program in Terminal 24 sent this.": "Bunu Terminal 24 içindeki bir program gönderdi.",
+            "Codex in Terminal 3 sent this.": "Bunu Terminal 3 içindeki Codex gönderdi.",
+            "Terminal 2 sent this.": "Bunu Terminal 2 gönderdi.",
+            "Moonship sent this.": "Bunu Moonship gönderdi.",
+            "MacBook sent this.": "Bunu MacBook gönderdi.",
+            "Moonship sent this at the plan's reset.": "Bunu Moonship, plan sıfırlanınca gönderdi.",
+            "Scheduled task “Nightly” sent this.": "Bunu “Nightly” zamanlanmış görevi gönderdi.",
+        ]
+        for (english, turkish) in notes { #expect(words.sentences(english) == turkish, "\(english)") }
+        // Before a waiting message's words, where a line begins.
+        #expect(words.sender("Pull requests") == "Çekme istekleri")
+        #expect(words.sender("Scheduled task “Nightly”") == "“Nightly” zamanlanmış görevi")
+        #expect(words.sender("A program in a Terminal") == "Bir Terminal’deki bir program")
+        #expect(words.sender("Moonship at the reset") == "Moonship (sıfırlanınca)")
+        for name in ["MacBook", "Terminal 2", "Moonship"] { #expect(words.sender(name) == name) }
+        // A maker after a colon keeps its capital.
+        #expect(words.local("Made by a program in a Terminal") == "Oluşturan: Bir Terminal’deki bir program")
+        // In English there is no table.
+        #expect(ChatWords([:]).sentences("Pull requests sent this.") == "Pull requests sent this.")
+        #expect(ChatWords([:]).sender("Pull requests") == "Pull requests")
+    }
+
+    /// Who sent a message, as the computer names it (`chat::sender`).
+    @Test func aMessagesSenderIsTheComputersName() throws {
+        func sender(_ json: [String: Any]) throws -> String? {
+            try #require(ChatItem(json: ["id": "u", "kind": "user", "text": "Go on"].merging(json) { $1 })).sender
+        }
+        #expect(try sender(["by": "Pull requests"]) == "Pull requests")
+        #expect(try sender(["by": "Moonship at the reset"]) == "Moonship at the reset")
+        #expect(try sender(["by": "Pull requests", "task": ["id": "t1", "name": "Nightly"]]) == "Scheduled task “Nightly”")
+        #expect(try sender([:]) == nil)
+        #expect(try sender(["by": "Terminal"]) == nil)
+        #expect(try sender(["by": " "]) == nil)
+        #expect(try sender(["kind": "note", "by": "Pull requests"]) == nil)
+    }
+
     /// An agent its shell holds stopped with Ctrl-Z: there, at rest, and
     /// nothing rings; its line in the phone's language.
     @Test func anAgentStoppedWithCtrlZIsThereAndAsksNothing() throws {

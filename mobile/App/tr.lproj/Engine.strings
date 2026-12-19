@@ -936,3 +936,8 @@
 "Nobody had this chat open for a minute while it waited." = "Beklerken bir dakika boyunca bu sohbeti kimse açık tutmadı.";
 "%@ was not in front again within ten minutes." = "%@ on dakika içinde yeniden öne gelmedi.";
 "Its words stand unsent in %@'s prompt." = "Sözleri %@ istem satırında gönderilmeden duruyor.";
+"%@ sent this." = "Bunu %@ gönderdi.";
+"Moonship sent this at the plan's reset." = "Bunu Moonship, plan sıfırlanınca gönderdi.";
+"Scheduled task “%@” sent this." = "Bunu “%@” zamanlanmış görevi gönderdi.";
+"Pull requests" = "Çekme istekleri";
+"Scheduled task “%@”" = "“%@” zamanlanmış görevi";
