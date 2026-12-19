@@ -1093,6 +1093,15 @@ impl Talk {
         if !self.can("draft") || !self.conv.ready {
             return;
         }
+        // Nothing is told while what 0.28 left waits to be weighed; once
+        // the change of a waiting message that held it ends, it is.
+        if self.composer.since.is_some() {
+            if self.composer.editing.is_none() && !self.conv.drafts_new {
+                self.conv.drafts_new = true;
+                self.waker.wake_after(Duration::from_millis(1));
+            }
+            return;
+        }
         let Some(since) = self.composer.unsaid else { return };
         if !now && since.elapsed() < SAY_DRAFT {
             self.waker.wake_after(SAY_DRAFT.saturating_sub(since.elapsed()) + Duration::from_millis(5));
@@ -1119,6 +1128,13 @@ impl Talk {
             return;
         }
         self.conv.drafts_new = false;
+        // What 0.28 left is weighed once no waiting message is being
+        // changed: words of another device never stand in the field with
+        // that message, which would send them along (`say_draft` weighs it
+        // when the change ends).
+        if self.composer.since.is_some() && self.composer.editing.is_some() {
+            return;
+        }
         let since = self.composer.since.take();
         let remote = self.conv.draft.clone().unwrap_or_else(J::obj);
         let mut theirs = J::obj().with("text", remote.str("text").unwrap_or_default());
@@ -1158,7 +1174,12 @@ impl Talk {
                 Err(why) => {
                     self.composer.add(&theirs);
                     self.composer.keep();
-                    self.composer.say(format!("This draft and another device's stand together in the field: neither could be put aside. {why}"));
+                    let line = if self.composer.project.is_none() {
+                        "Two versions of this draft differed, and a chat of no project puts none aside: both stand here.".to_owned()
+                    } else {
+                        format!("Two versions of this draft differed, and the other could not be put aside: both stand here. {why}")
+                    };
+                    self.composer.say(line);
                     self.composer.unsaid.get_or_insert_with(Instant::now);
                     self.say_draft(true);
                     return;
