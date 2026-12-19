@@ -38,6 +38,11 @@ struct ChangesView: View {
     @State private var issue: String?
     /// A step of 0.29 that asks first, and the stash a discard kept, for Undo.
     @State private var asking: OnwardQuestion?
+    /// The branch's commits read past the first page with Show more (0.31).
+    @State private var older: [ShipStatus.Commits.Commit] = []
+    @State private var olderMore = true
+    @State private var amending: AmendDraft?
+    @State private var switching: BranchChoice?
     @State private var discarded: String?
 
     private var item: ProjectWorkspace? { host.projects.row(for: terminal.id)?.workspace }
@@ -128,6 +133,34 @@ struct ChangesView: View {
             }
             .sheetGround(theme.background == 0 ? theme.raisedSheet : Ink.card)
         }
+        .sheet(item: $amending) { draft in
+            NavigationStack {
+                AmendSheet(draft: draft) { message in
+                    amending = nil
+                    guard let item else { return }
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        await finish(["amend", item.id.word, draft.id, message])
+                    }
+                }
+            }
+            .sheetGround(theme.background == 0 ? theme.raisedSheet : Ink.card)
+        }
+        .sheet(item: $switching) { choice in
+            NavigationStack {
+                BranchSheet(choice: choice) { branch, new in
+                    switching = nil
+                    guard let item else { return }
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        await finish(["switch", item.id.word, choice.id, branch] + (new ? ["new"] : []))
+                    }
+                }
+            }
+            .sheetGround(theme.background == 0 ? theme.raisedSheet : Ink.card)
+        }
         .sheet(item: $proposing) { preview in
             NavigationStack {
                 PullRequestSheet(preview: preview, repo: ship?.repo ?? preview.repo) { title, body, draft in
@@ -175,6 +208,10 @@ struct ChangesView: View {
                 Text("from \(Self.plain(ship.base))").foregroundStyle(Ink.tertiary).lineLimit(1).fixedSize()
             }
             Spacer(minLength: 0)
+            if item != nil {
+                Button("Switch Branch…") { switchBranch() }.font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary).disabled(busy || !host.canInteract)
+            }
         }
         .font(.subheadline).padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 10)
     }
@@ -230,13 +267,18 @@ struct ChangesView: View {
                 .accessibilityIdentifier("next-step")
                 let others = steps(ship).filter { onwardLabel != nil || $0 != ship.next }
                 let more = onwardSteps(ship)
-                if !others.isEmpty || !more.isEmpty {
+                if item != nil {
                     Rectangle().fill(Ink.buttonLabel.opacity(0.18)).frame(width: 1, height: 44)
                     Menu {
                         ForEach(others, id: \.self) { step in Button(label(step, ship)) { take(step) } }
                         ForEach(more, id: \.0) { step in
                             Button(step.0, role: step.1 == .discard ? .destructive : nil) { onward(step.1) }
                         }
+                        Divider()
+                        if ship.commits?.list.isEmpty == false || ship.ahead > 0 {
+                            Button("Amend Last Commit…") { amend() }.accessibilityIdentifier("changes-amend")
+                        }
+                        Button("Switch Branch…") { switchBranch() }.accessibilityIdentifier("changes-switch")
                     } label: {
                         Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold))
                             .frame(width: 44, height: 44).contentShape(.rect)
@@ -293,27 +335,94 @@ struct ChangesView: View {
             .accessibilityIdentifier("changes-result")
     }
 
+    /// Staged and Changes (0.31): each file once in each group it is in,
+    /// with a box that moves it, and the group's own step.
     @ViewBuilder private var fileSection: some View {
         let rows = rows
         if !rows.isEmpty {
-            let lines = ship.map { ($0.added, $0.removed) }
-            header(
-                rows.count == 1 ? String(localized: "1 file") : String(localized: "\(rows.count) files"),
-                lines: ship?.linesComplete == false ? nil : lines)
-            ForEach(rows, id: \.path) { row in
-                NavigationLink {
-                    if let repo, let entry = row.entry {
-                        PatchView(
-                            host: host, terminal: terminal, repo: repo, file: entry,
-                            staged: !entry.modified && entry.staged, folder: folder, version: nil,
-                            refresh: { refresh() })
-                    }
-                } label: {
-                    fileRow(name: row.path, code: row.code, count: row.lines)
+            let byPath = Dictionary((ship?.changes ?? []).map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+            let staged = rows.filter { row in byPath[row.path]?.staged ?? row.entry?.staged ?? false }
+            let changed = rows.filter { row in byPath[row.path]?.unstaged ?? row.entry.map { $0.modified || $0.untracked } ?? true }
+            if !staged.isEmpty {
+                group(String(localized: "Staged · \(staged.count)"), step: String(localized: "Unstage all")) {
+                    stage(nil, on: false)
                 }
-                .buttonStyle(.plain).disabled(row.entry == nil)
-                .accessibilityIdentifier("changes-file-" + row.path)
+                ForEach(staged, id: \.path) { file($0, staged: true) }
             }
+            if !changed.isEmpty {
+                group(String(localized: "Changes · \(changed.count)"), step: String(localized: "Stage all")) {
+                    stage(nil, on: true)
+                }
+                ForEach(changed, id: \.path) { file($0, staged: false) }
+            }
+        }
+    }
+
+    private func group(_ title: String, step: String, act: @escaping () -> Void) -> some View {
+        HStack {
+            Text(verbatim: title)
+            Spacer()
+            Button(step, action: act).font(.footnote.weight(.semibold)).foregroundStyle(.primary)
+                .disabled(busy || !host.canInteract)
+        }
+        .font(.footnote.weight(.semibold)).foregroundStyle(Ink.secondary)
+        .padding(.horizontal, 10).padding(.top, 18).padding(.bottom, 4)
+    }
+
+    private func file(_ row: (path: String, code: Character, lines: (Int, Int)?, entry: Change?), staged: Bool) -> some View {
+        HStack(spacing: 4) {
+            Button {
+                stage(row.path, on: !staged)
+            } label: {
+                Image(systemName: staged ? "checkmark.square.fill" : "square").font(.system(size: 17))
+                    .foregroundStyle(staged ? Color.primary : Ink.secondary)
+                    .frame(width: 36, height: 36).contentShape(.rect)
+            }
+            .buttonStyle(.plain).disabled(busy || !host.canInteract)
+            .accessibilityLabel(staged ? Text("Unstage") : Text("Stage"))
+            .accessibilityIdentifier((staged ? "changes-unstage-" : "changes-stage-") + row.path)
+            NavigationLink {
+                if let repo, let entry = row.entry {
+                    PatchView(
+                        host: host, terminal: terminal, repo: repo, file: entry,
+                        staged: staged, folder: folder, version: nil,
+                        refresh: { refresh() })
+                }
+            } label: {
+                fileRow(name: row.path, code: row.code, count: row.lines)
+            }
+            .buttonStyle(.plain).disabled(row.entry == nil)
+            .accessibilityIdentifier("changes-file-" + row.path)
+        }
+    }
+
+    /// Stages or unstages a file, or every file where none is named: by the
+    /// computer's own step (0.31), else by Git over this phone's connection.
+    private func stage(_ path: String?, on: Bool) {
+        guard let item, !busy else { return }
+        busy = true
+        result = nil
+        Task {
+            defer { busy = false }
+            let words = path.map { [on ? "stage" : "unstage", item.id.word, "--", $0] }
+                ?? [on ? "stage-all" : "unstage-all", item.id.word]
+            switch await host.projectAnswer(words) {
+            case .success(let answer):
+                if let said = answer["message"]?.string, !said.isEmpty { result = said }
+            case .failure(let refusal) where refusal.words == "Unknown Projects command.":
+                // A computer of before 0.31: Git itself, file by file, where this phone reaches it.
+                guard let session = host.ssh, let repo else {
+                    issue = String(localized: "Update Moonship on that computer to do this here.")
+                    return
+                }
+                let chosen = repo.changes.filter { path == nil || $0.path == path }
+                    .filter { on ? ($0.modified || $0.untracked) : $0.staged }
+                do {
+                    for change in chosen { try await session.setStaged(on, file: change, in: repo) }
+                } catch { issue = error.localizedDescription }
+            case .failure(let refusal): issue = refusal.words
+            }
+            refresh()
         }
     }
 
@@ -322,19 +431,14 @@ struct ChangesView: View {
         if !commits.isEmpty {
             let more = ship?.commits?.more == true
             header(
-                // On the branch they are counted from, or with none, the count alone.
-                ship?.since.map(Self.plain).map { base in
-                    commits.count == 1 && !more
-                        ? String(localized: "1 commit since \(base)")
-                        : more
-                            ? String(localized: "More than \(commits.count) commits since \(base)")
-                            : String(localized: "\(commits.count) commits since \(base)")
-                }
-                    ?? (commits.count == 1 && !more
-                        ? String(localized: "1 commit")
-                        : more ? String(localized: "More than \(commits.count) commits") : String(localized: "\(commits.count) commits")),
+                more ? String(localized: "Commits on this branch · \(commits.count + older.count)+")
+                    : String(localized: "Commits on this branch · \(commits.count + older.count)"),
                 lines: ship?.commits.map { ($0.added, $0.removed) } ?? branchTotal)
-            ForEach(commits) { commit in
+            ForEach(commits + older.compactMap { commit in
+                commit.revision.map {
+                    ReviewRevision(id: $0.id, name: commit.subject, detail: "@\(commit.time)", short: "", isBranch: false)
+                }
+            }) { commit in
                 NavigationLink {
                     CommitFiles(host: host, terminal: terminal, commit: commit, folder: folder)
                 } label: {
@@ -348,6 +452,33 @@ struct ChangesView: View {
                     .font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+            }
+            if more && olderMore {
+                Button("Show more") { showMore(after: commits.count + older.count) }
+                    .font(.subheadline.weight(.medium)).padding(.horizontal, 10).frame(minHeight: 36)
+                    .disabled(busy).accessibilityIdentifier("changes-commits-more")
+            }
+        }
+    }
+
+    /// The next 30 of the branch's commits (0.31's `log`); a computer of
+    /// before says so once.
+    private func showMore(after skip: Int) {
+        guard let item, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            var words = ["log", item.id.word, String(skip), "30"]
+            if let base = ship?.since { words.append(base) }
+            switch await host.projectAnswer(words) {
+            case .success(let answer):
+                let read = (answer["commits"]?.array ?? []).prefix(200).compactMap(ShipStatus.Commits.Commit.init)
+                older += read
+                olderMore = answer["more"]?.bool ?? false
+            case .failure(let refusal):
+                olderMore = false
+                issue = refusal.words == "Unknown Projects command."
+                    ? String(localized: "Update Moonship on that computer to do this here.") : refusal.words
             }
         }
     }
@@ -370,14 +501,14 @@ struct ChangesView: View {
 
     private func fileRow(name: String, code: Character, count: (Int, Int)?) -> some View {
         HStack(spacing: 9) {
-            Text(verbatim: String(code)).font(.system(size: 12, weight: .semibold, design: .monospaced))
-                .foregroundStyle(code == "A" ? Ink.done : code == "D" ? Ink.failed : Ink.waiting).frame(width: 12)
             Text(verbatim: (name as NSString).lastPathComponent).lineLimit(1).layoutPriority(1)
             let folder = (name as NSString).deletingLastPathComponent
             if !folder.isEmpty {
                 Text(verbatim: folder).font(.caption).foregroundStyle(Ink.tertiary).lineLimit(1).truncationMode(.head)
             }
             Spacer(minLength: 4)
+            // Changed, New, Deleted: Git's letters said in words (0.31).
+            Self.change(code).font(.caption).foregroundStyle(code == "A" || code == "?" ? Ink.done : code == "D" ? Ink.failed : Ink.secondary)
             if let count {
                 HStack(spacing: 4) {
                     if count.0 > 0 || count.1 == 0 { Text(verbatim: "+\(count.0)").foregroundStyle(Ink.added) }
@@ -387,6 +518,15 @@ struct ChangesView: View {
             }
         }
         .font(.subheadline).padding(.horizontal, 10).frame(minHeight: 36).contentShape(.rect)
+    }
+
+    static func change(_ code: Character) -> Text {
+        switch code {
+        case "A", "?": Text("New")
+        case "D": Text("Deleted")
+        case "R": Text("Renamed")
+        default: Text("Changed")
+        }
     }
 
     // MARK: Steps
@@ -508,6 +648,9 @@ struct ChangesView: View {
         }
         if ship.keptStash != nil { steps.append((String(localized: "Restore What You Kept"), .restore)) }
         if !ship.remote.isEmpty { steps.append((String(localized: "Fetch from \(ship.remote)"), .fetch)) }
+        if ship.baseNew > 0, ship.step != "update" {
+            steps.append((String(localized: "Rebase onto \(Onward.plain(ship.baseFrom.isEmpty ? ship.base : ship.baseFrom))…"), .rebase))
+        }
         if ship.files > 0 { steps.append((String(localized: "Discard All Changes…"), .discard)) }
         return steps
     }
@@ -553,8 +696,14 @@ struct ChangesView: View {
             }
             guard let key = preview["key"]?.string else { return }
             let operation = Onward.operationWord(preview["operation"]?.string ?? "merge")
-            let yes = [step.words, id, key]
+            let yes = [step.words, id, key] + (step == .rebase ? ["rebase"] : [])
             switch step {
+            case .rebase:
+                let base = Onward.plain(ship?.baseFrom.isEmpty == false ? ship?.baseFrom ?? "" : ship?.base ?? "")
+                asking = OnwardQuestion(
+                    step: step, words: yes, title: String(localized: "Rebase onto \(base)?"),
+                    message: String(localized: "This branch's commits are made again on top of \(base). Where they conflict, it pauses and says so."),
+                    button: String(localized: "Rebase"))
             case .replace:
                 // As the window asks: how many commits of the remote it
                 // takes the place of, and only where the remote stood then.
@@ -627,6 +776,42 @@ struct ChangesView: View {
         }
         refresh(github: words.first == "pull" || words.first == "push")
         return changed
+    }
+
+    /// Amend Last Commit…: the last commit's words to change, with what is
+    /// staged now.
+    private func amend() {
+        guard let item, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            switch await host.projectAnswer(["amend", item.id.word]) {
+            case .success(let preview):
+                guard let key = preview["key"]?.string else { return }
+                amending = AmendDraft(
+                    id: key, message: preview["message"]?.string ?? "", on: preview["on"]?.string ?? "",
+                    paths: preview["paths"]?.strings ?? [])
+            case .failure(let refusal): issue = refusal.words
+            }
+        }
+    }
+
+    /// Switch Branch…: the branches to go to, the files coming along.
+    private func switchBranch() {
+        guard let item, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            switch await host.projectAnswer(["branches", item.id.word]) {
+            case .success(let answer):
+                guard let key = answer["key"]?.string else { return }
+                switching = BranchChoice(
+                    id: key, current: answer["current"]?.string ?? "", changed: answer["changed"]?.bool ?? false,
+                    local: Array((answer["local"]?.strings ?? []).prefix(300)),
+                    remote: Array((answer["remote"]?.strings ?? []).prefix(300)))
+            case .failure(let refusal): issue = refusal.words
+            }
+        }
     }
 
     private func settle(_ path: String, _ how: String) {
@@ -1003,5 +1188,102 @@ private struct ChipLabel: LabelStyle {
             configuration.icon.foregroundStyle(Ink.secondary)
             configuration.title
         }
+    }
+}
+
+/// The last commit to amend: its words, and what goes into it.
+struct AmendDraft: Identifiable {
+    let id: String
+    let message, on: String
+    let paths: [String]
+}
+
+/// The branches to switch to, as the computer listed them.
+struct BranchChoice: Identifiable {
+    let id: String
+    let current: String
+    let changed: Bool
+    let local, remote: [String]
+}
+
+/// Amend Last Commit: its message, to change, and the files staged now
+/// that go into it.
+private struct AmendSheet: View {
+    let draft: AmendDraft
+    let amend: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var message = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Message", text: $message, axis: .vertical).lineLimit(3...12)
+                    .accessibilityIdentifier("amend-message")
+            } header: {
+                Text("Message")
+            } footer: {
+                Text(draft.paths.isEmpty
+                    ? "Only its message changes: nothing is staged."
+                    : "The \(draft.paths.count) staged files go into it too.")
+            }
+        }
+        .navigationTitle("Amend Last Commit").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Amend") { amend(message) }
+                    .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .onAppear { if message.isEmpty { message = draft.message } }
+    }
+}
+
+/// Switch Branch: this repository's branches, the changed files carried
+/// along, or a new branch from here.
+private struct BranchSheet: View {
+    let choice: BranchChoice
+    let pick: (String, Bool) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var new = ""
+
+    var body: some View {
+        List {
+            if choice.changed {
+                Text("The changed files come along to the branch you choose.").foregroundStyle(Ink.secondary)
+            }
+            Section("New branch") {
+                HStack {
+                    TextField("Name", text: $new).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Button("Make and Switch") { pick(new.trimmingCharacters(in: .whitespaces), true) }
+                        .disabled(new.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            Section("On this computer") {
+                ForEach(choice.local, id: \.self) { row($0) }
+            }
+            if !choice.remote.isEmpty {
+                Section("On the remote") {
+                    ForEach(choice.remote, id: \.self) { row($0) }
+                }
+            }
+        }
+        .navigationTitle("Switch Branch").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+
+    private func row(_ branch: String) -> some View {
+        Button {
+            pick(branch, false)
+        } label: {
+            HStack {
+                Text(verbatim: branch).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if branch == choice.current { Image(systemName: "checkmark").accessibilityLabel("Current") }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(branch == choice.current)
     }
 }
