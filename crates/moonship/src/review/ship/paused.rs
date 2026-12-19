@@ -921,6 +921,19 @@ fn onward(root: &str) -> Result<Command> {
     Ok(git)
 }
 
+/// How long Git is given to go on with an operation: two minutes, or what
+/// a test that stops it on purpose gives.
+fn going_on() -> u64 {
+    #[cfg(test)]
+    if let Some(&seconds) = GOING_ON.get() {
+        return seconds;
+    }
+    120
+}
+
+#[cfg(test)]
+pub(super) static GOING_ON: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
 /// Goes on: stages the files whose conflict is resolved and lets Git
 /// finish, or go on to the next commit of a rebase, which can stop again.
 pub(crate) fn proceed(preview: Resume) -> Result<String> {
@@ -956,7 +969,7 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         Operation::Merge => git.args(["-c", "user.useConfigOnly=true", "commit", "--no-edit", "--no-status", "--cleanup=strip"]),
         _ => git.args(["-c", "user.useConfigOnly=true", verb, "--continue"]),
     };
-    let (went, said) = super::told(&mut git, None, Duration::from_secs(120));
+    let (went, said) = super::told(&mut git, None, Duration::from_secs(going_on()));
     // Stopped at its time limit, Git may have taken a commit off its list
     // and not applied it: nothing is left out, nothing is called failed,
     // and where it was is said.
@@ -982,7 +995,7 @@ pub(crate) fn proceed(preview: Resume) -> Result<String> {
         if skips && !super::hidden(&root)?.is_empty() {
             return Err(super::HIDDEN);
         } else if skips {
-            update(onward(&root)?.args([verb, "--skip"]), None, 120, ON_FAILED)?;
+            update(onward(&root)?.args([verb, "--skip"]), None, going_on(), ON_FAILED)?;
         } else if let Some((_, command)) = command {
             return Ok(if uncommitted(&root) {
                 format!("The rebase stopped where its command “{}” failed. What it changed is kept: commit it (git commit, or git commit --amend to add it to the last commit) or stash it, then Continue.", shown(&command))
