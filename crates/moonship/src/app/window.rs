@@ -21,6 +21,7 @@ mod projects;
 mod shipping;
 mod starting;
 mod dropping;
+mod failure_bar;
 mod finding;
 mod agent_picker;
 mod agent_chosen;
@@ -603,6 +604,7 @@ fn open(
         asking: Default::default(),
         foot_of: None,
         looking: Default::default(),
+        task_rows: Default::default(),
         look: None,
         updates: Default::default(),
         writing: Default::default(),
@@ -1316,6 +1318,9 @@ struct Viewer {
     /// the look under way.
     looking: super::foot::Looking,
     look: Option<super::servers::Servers>,
+    /// The scheduled tasks of the computer in front, as the list's rows of
+    /// them and the Scheduled tasks row read them (0.31).
+    pub(super) task_rows: super::task_rows::TaskRows,
     /// The Terminals that update agents on the computer in front.
     updates: super::foot::Updates,
     /// What a chat's field waits for from elsewhere (0.29).
@@ -1554,16 +1559,42 @@ impl Viewer {
             view.waker().wake_after(wait);
         }
         let here = !self.connection.remote();
+        // The tasks of the computer in front, asked as often as the
+        // servers are looked for (0.31).
+        if on && (found.is_some() || became_key) {
+            self.task_rows.tend(&self.connection, &view.waker(), became_key);
+        }
+        let told = self.task_rows.poll();
         let Some(bar) = &mut self.bar else { return };
         let awake = bar.kept_awake().then_some(here);
         let mut changed = bar.tell_foot_end(found.clone(), awake);
-        // The Scheduled tasks row's words, as often as the servers are
-        // looked for: this computer's tasks alone are read here (0.30).
-        if found.is_some() || became_key {
-            let (words, tone) = if here { super::sidebar::named::tasks_words() } else { Default::default() };
-            changed |= bar.named.tell_in(super::sidebar::named::Page::Tasks, words, tone);
-            // A row a task in the list, in place of its runs' rows (0.31).
-            let tasks = if here { super::sidebar::task_lines::local(|id| bar.has_terminal(id)) } else { Vec::new() };
+        // The Scheduled tasks row's words, and a row a task in the list
+        // (0.31): from the tasks of the computer in front as its Core tells
+        // them (the tasks part's `TaskRows`), "1 failed" in trouble's
+        // colour; the rows drawn as the frame draws them.
+        if told || found.is_some() || became_key {
+            use super::sidebar::named::{Page, Tone};
+            let next = if here { super::sidebar::named::tasks_words().0 } else { String::new() };
+            let (words, failed) = super::task_rows::words(self.task_rows.rows(), next);
+            changed |= bar.named.tell_in(Page::Tasks, words, if failed { Tone::Failed } else { Tone::Plain });
+            let tasks = self
+                .task_rows
+                .rows()
+                .iter()
+                .map(|row| super::sidebar::task_lines::TaskLine {
+                    id: row.id.clone(),
+                    name: if row.name.is_empty() { "Scheduled task".to_owned() } else { row.name.clone() },
+                    folder: row.folder.clone(),
+                    count: row.count_words(),
+                    last: if row.last.is_some() { row.last_words() } else if row.on { "Not run yet".to_owned() } else { "Off".to_owned() },
+                    failed: row.last.as_ref().is_some_and(super::task_rows::LastRun::failed),
+                    workspaces: row.workspaces.clone(),
+                    terminal: row.last.as_ref().map(|last| last.terminal).filter(|&id| id != 0 && bar.has_terminal(id)),
+                    agent: row.last.as_ref().map(|last| last.agent.clone()).unwrap_or_default(),
+                    session: row.last.as_ref().map(|last| last.session.clone()).unwrap_or_default(),
+                    chat: row.last.as_ref().is_some_and(|last| !last.chat.is_empty()),
+                })
+                .collect();
             changed |= bar.tell_tasks(tasks);
         }
         if changed {
@@ -1791,7 +1822,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.floating_input(view, &event) || self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.failure_bar_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.tasks_input(view, &event) || self.issues_input(view, &event) || self.pulls_input(view, &event) || self.projects_input(view, &event) || self.welcome_input(view, &event) || self.browser_more_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.sent_notes_input(view, &event) {
@@ -3540,7 +3571,7 @@ impl Viewer {
         self.describe_floating(&mut rows);
         if let Some(n) = &self.notes { n.describe(&mut rows); }
         if let Some(asked) = &self.confirmation { rows.push_str(&asked.question.describe(self.size, self.glyphs.scale)); }
-        rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context
+        rows + &panes + &scrollers + &screen + &hooking + &finding + &renaming + &context + &self.describe_failure_bar()
     }
 
     /// Writes a new name over that of Terminal `id`, all of it selected: in
@@ -3761,6 +3792,7 @@ impl Viewer {
             view.request_frame();
         }
         self.draw_voice(&mut over);
+        self.draw_failure_bar(&mut over);
         if let (Some(bar), Some(pane)) = (self.find_bar(), self.panes.get(self.focused))
             && let Some(says) = pane.says()
             && let Some(caret) = bar.draw(says, (&self.marked.0, self.marked.1), &self.theme, &mut self.glyphs, &mut over)

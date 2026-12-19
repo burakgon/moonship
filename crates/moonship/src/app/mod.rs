@@ -62,6 +62,7 @@ pub mod sounds;
 mod sprites;
 mod talk;
 mod tasks_page;
+mod task_rows;
 mod issues_page;
 mod pulls_page;
 mod sending;

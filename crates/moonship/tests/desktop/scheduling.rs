@@ -54,18 +54,13 @@ fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
     app.click("tasks field Words");
     app.ask("commit Review the commits since yesterday.");
     see(&mut app, "Review the commits since yesterday.");
-    // Tab goes on through the form and brings each part into sight.
-    for _ in 0..80 {
-        if app.scene().contains("\ntasks button Make Task ") {
-            break;
-        }
-        app.ask("key down 30 0 09 09 09");
-    }
-    app.click("tasks button Make Task");
+    // Save stands in sight at the form's head (0.31).
+    app.click("tasks button Save");
     see(&mut app, "\ntasks row Nightly review ");
-    see(&mut app, "\ntasks fact Next ");
+    see(&mut app, "\ntasks fact When ");
     let listed = host.ok(&["tasks", "list"]);
-    for said in [r#""name":"Nightly review""#, r#""when":"weekdays 09:00""#, r#""may":"ask""#, r#""words":"Review the commits since yesterday.""#] {
+    // A new task starts off until the person switches it on.
+    for said in [r#""name":"Nightly review""#, r#""when":"weekdays 09:00""#, r#""may":"ask""#, r#""words":"Review the commits since yesterday.""#, r#""on":false"#] {
         assert!(listed.contains(said), "{said} {listed}");
     }
     assert_eq!(listed.matches(r#""id":"#).count(), 1, "{listed}");
@@ -75,7 +70,7 @@ fn a_scheduled_task_is_made_from_its_form_and_listed_with_its_next_run() {
     app.ask("commit Weekly notes");
     see(&mut app, "Weekly notes\n");
     app.click("tasks row Nightly review");
-    see(&mut app, "What you wrote for the new task is kept: New Task brings it back.");
+    see(&mut app, "What you wrote for the new task is kept: New task brings it back.");
     app.ask("command 401");
     see(&mut app, "What you wrote before is back, as you left it.");
     assert!(app.scene().contains(" Weekly notes\n"), "{}", app.scene());
@@ -89,9 +84,9 @@ fn an_issue_is_read_and_a_workspace_started_from_it_with_its_words_and_picture()
     app.ask("command 402");
     see(&mut app, "\nissues row #41 ");
     app.click("issues row #41");
-    see(&mut app, "#41 · Open · opened");
+    see(&mut app, "#41 · Orbit · opened");
     see(&mut app, "\nissues picture 0 ");
-    app.click("issues button Start a Workspace");
+    app.click("issues button Start a workspace");
     see(&mut app, "\nnew-file 0 ");
     let scene = app.scene();
     let words = scene.lines().find_map(|line| line.strip_prefix("new-words field ")).unwrap_or_else(|| panic!("{scene}"));
@@ -112,8 +107,8 @@ fn an_issues_words_keep_what_was_written_on_the_page_before_them_for_after() {
     app.ask("command 402");
     see(&mut app, "\nissues row #38 ");
     app.click("issues row #38");
-    see(&mut app, "#38 · Open · opened");
-    app.click("issues button Start a Workspace");
+    see(&mut app, "#38 · Orbit · opened");
+    app.click("issues button Start a workspace");
     see(&mut app, "Your earlier draft is kept");
     let scene = app.scene();
     assert!(scene.contains(" text Issue #38: "), "{scene}");
@@ -174,10 +169,10 @@ fn repeat_this_on_a_message_opens_a_new_task_with_its_words_its_profile_and_its_
     app.choose("Repeat This…");
     see(&mut app, "\ntasks field Words ");
     assert!(app.scene().lines().any(|line| line.starts_with("tasks field Words ") && line.ends_with(" Review the commits since yesterday.")), "{}", app.scene());
-    see(&mut app, " One Conversation, a New Message Each Run\n");
+    see(&mut app, " One conversation, a new message each run\n");
     see(&mut app, " Nightly review · Claude Code\n");
     // Its profile is the form's too, where each run is a new workspace.
     app.click("tasks select Where");
-    app.choose("A New Workspace Each Run");
+    app.choose("A new workspace each run");
     until(|| app.scene().lines().any(|line| line.starts_with("tasks select Agent ") && line.ends_with(" Claude Code")));
 }

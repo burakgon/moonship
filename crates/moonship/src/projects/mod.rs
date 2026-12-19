@@ -425,7 +425,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if let ["issues", rest @ ..] = args {
         let program = rest.contains(&"--by-program");
         let rest: Vec<&str> = rest.iter().copied().filter(|a| *a != "--by-program").collect();
-        let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label")));
+        let public = matches!(rest.first(), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "assignee" | "milestone" | "edit")));
         // An issue a program reads comes with who wrote each of its words.
         let viewed = rest.first() == Some(&"view");
         // A draft is the person's to send or throw away.

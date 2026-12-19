@@ -60,9 +60,9 @@ impl Overlap {
 
     pub fn title(self) -> &'static str {
         match self {
-            Overlap::Skip => "Skip This Run",
-            Overlap::Queue => "Run It After",
-            Overlap::Stop => "Stop the Last Run",
+            Overlap::Skip => "Skip this run",
+            Overlap::Queue => "Run it after",
+            Overlap::Stop => "Stop the last run",
         }
     }
 
@@ -538,7 +538,18 @@ pub struct Run {
     pub waits: bool,
     /// Its message in its chat, by the chat's id of it.
     pub message: String,
+    /// The agent's last answer in the run's turn, at most `ANSWER`
+    /// characters of it (0.31).
+    pub answer: String,
+    /// How many files the run changed in a workspace of its own, where
+    /// that was counted (0.31).
+    pub files: Option<u32>,
+    /// The commit its workspace began at, while it runs: never kept.
+    pub base: String,
 }
+
+/// The most of an agent's answer a run keeps.
+pub const ANSWER: usize = 4000;
 
 impl Run {
     pub fn new(slot: i64, how: &str, began: i64) -> Run {
@@ -561,11 +572,14 @@ impl Run {
             met: String::new(),
             waits: false,
             message: String::new(),
+            answer: String::new(),
+            files: None,
+            base: String::new(),
         }
     }
 
     pub fn json(&self) -> J {
-        J::obj()
+        let run = J::obj()
             .with("run", self.id.as_str())
             .with("slot", self.slot as f64)
             .with("how", self.how.as_str())
@@ -583,7 +597,13 @@ impl Run {
             .with("session", self.session.as_str())
             .with("met", self.met.as_str())
             .with("waits", self.waits)
-            .with("message", self.message.as_str())
+            .with("message", self.message.as_str());
+        // Since 0.31, at the end: an older reader passes them by.
+        let run = if self.answer.is_empty() { run } else { run.with("answer", self.answer.as_str()) };
+        match self.files {
+            Some(files) => run.with("files", u64::from(files)),
+            None => run,
+        }
     }
 
     pub fn read(j: &J) -> Option<Run> {
@@ -608,6 +628,9 @@ impl Run {
             met: j.str("met").unwrap_or_default().chars().take(200).collect(),
             waits: j.flag("waits"),
             message: j.str("message").filter(|m| m.len() <= 64 && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))).unwrap_or_default().to_owned(),
+            answer: j.str("answer").unwrap_or_default().chars().take(ANSWER).collect(),
+            files: j.num("files").filter(|n| (0.0..=f64::from(u32::MAX)).contains(n)).map(|n| n as u32),
+            base: String::new(),
         })
     }
 }
@@ -733,5 +756,20 @@ mod tests {
             .collect();
         assert_eq!(runs.len(), 2);
         assert_eq!(runs.last().map(|r| r.end), Some(End::Done));
+        // 0.30's line has no answer and no count of files; 0.31's keeps
+        // both at its end, which a line of 0.30 does not hold.
+        let old = Run::read(&J::parse(&line("done")).unwrap()).unwrap();
+        assert_eq!((old.answer.as_str(), old.files), ("", None));
+        let mut run = old.clone();
+        run.answer = "Six commits read.".into();
+        run.files = Some(2);
+        run.base = "a".repeat(40);
+        let text = run.json().text();
+        assert!(text.ends_with(r#","answer":"Six commits read.","files":2}"#) && !text.contains("base"), "{text}");
+        let back = Run::read(&J::parse(&text).unwrap()).unwrap();
+        assert_eq!((back.answer.as_str(), back.files, back.base.as_str()), ("Six commits read.", Some(2), ""));
+        // What is odd in a file is read as nothing, and a long answer cut.
+        let odd = Run::read(&J::parse(&format!(r#"{{"run":"r","end":"done","files":-3,"answer":"{}"}}"#, "x".repeat(9000))).unwrap()).unwrap();
+        assert_eq!((odd.files, odd.answer.chars().count()), (None, ANSWER));
     }
 }

@@ -88,6 +88,13 @@ impl Viewer {
         }
         // A press beside the page, on the sidebar or the bar, is theirs.
         let (mine, room) = (self.for_middle(event), self.middle_room());
+        // Its button names the agent words would go to.
+        if matches!(event, Event::Frame) {
+            let agent = self.agent_here();
+            if let Some(page) = &mut self.issues_page {
+                page.agent = agent;
+            }
+        }
         let Some(page) = &mut self.issues_page else { return false };
         match event {
             Event::Frame => return false,
@@ -146,6 +153,18 @@ impl Viewer {
                 self.close_issues_page(view);
                 self.new_workspace_with(view, &root, words, files);
             }
+            // Words about the issue for the agent of the workspace in front,
+            // in its field: Return stays the person's.
+            Outcome::Ask(words) => {
+                let front = self.bar.as_ref().and_then(|bar| bar.focus());
+                match front {
+                    Some(id) => {
+                        self.close_issues_page(view);
+                        self.ask_agent(view, id, super::handing::Words { text: words, notes: None, files: None });
+                    }
+                    None => self.opening_failed(view, "Open a workspace with an agent first: its agent is asked."),
+                }
+            }
             Outcome::Open(url) => self.open(&url),
             Outcome::Visit(terminal) => {
                 self.close_issues_page(view);
@@ -178,3 +197,4 @@ impl Viewer {
         self.issues_page.as_ref().map(|page| page.describe(self.middle_room(), self.glyphs.scale)).unwrap_or_default()
     }
 }
+

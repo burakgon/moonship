@@ -45,9 +45,9 @@ impl Bar {
     pub(super) fn action_texts(&self) -> Vec<(Style, String)> {
         let mut texts = vec![(STYLE, ADD.to_owned())];
         if let Some((_, actions)) = self.front_actions() {
-            texts.extend(actions.list.iter().map(|a| (STYLE, a.name.clone())));
+            texts.extend(actions.list.iter().flat_map(|a| [(STYLE, format!("{} running", a.name)), (STYLE, format!("{} failed", a.name))]));
         }
-        texts.extend(self.editor.map(|name| (STYLE, name.to_owned())));
+        texts.extend(self.editor.map(|name| (STYLE, format!("Open in {name}"))));
         texts
     }
 
@@ -60,8 +60,10 @@ impl Bar {
         let room = end - x;
         let caret = px(CARET);
         let rect = |x: i32, width: i32| Rect { x, y, width, height: side };
-        let action = self.front_actions().map(|_| self.button_action().map_or(ADD, |(action, _)| action.name.as_str()));
-        let shown = [action, self.editor];
+        // What the button says as the action stands (0.31): "Test failed".
+        let action = self.front_actions().map(|_| self.button_action().map_or_else(|| ADD.to_owned(), |(action, state)| run_name(action, state)));
+        let editor = self.editor.map(|name| format!("Open in {name}"));
+        let shown = [action.as_deref(), editor.as_deref()];
         if shown.iter().all(Option::is_none) {
             return end;
         }
@@ -73,7 +75,7 @@ impl Bar {
             strip.actions.push((Button::Folded, rect(end, side)));
             return end - px(6.);
         }
-        if let Some(name) = self.editor {
+        if let Some(name) = editor.as_deref() {
             let main = if named { named_wide(name) } else { side };
             end -= caret;
             strip.actions.push((Button::Editors, rect(end, caret)));
@@ -81,8 +83,9 @@ impl Bar {
             strip.actions.push((Button::OpenIn, rect(end, main)));
             end -= px(6.);
         }
-        if let Some(name) = action {
-            let main = if named { named_wide(name) } else { side };
+        if let Some(name) = action.as_deref() {
+            // Narrow, it keeps its first letters beside its icon.
+            let main = if named { named_wide(name) } else { side + self.wide(STYLE, &initials(name)) + px(2.) };
             end -= caret;
             strip.actions.push((Button::Actions, rect(end, caret)));
             end -= main;
@@ -126,21 +129,27 @@ impl Bar {
             }
             Button::Run => {
                 let (icon, name, state) = match self.button_action() {
-                    Some((action, state)) => (action.glyph(), action.name.as_str(), state),
-                    None => (Icon::Play, ADD, State::Idle),
+                    Some((action, state)) => (Some(action.glyph()), run_name(action, state), state),
+                    // "Add action…" promises no run: no play mark.
+                    None => (None, ADD.to_owned(), State::Idle),
                 };
                 let (icon, tone) = match state {
-                    State::Running(_) => (Icon::Spinner(self.spin), Some(c.status[1])),
-                    State::Failed(..) => (Icon::Problem, Some(c.status[4])),
+                    State::Running(_) => (Some(Icon::Spinner(self.spin)), Some(c.status[1])),
+                    State::Failed(..) => (Some(Icon::Problem), Some(c.status[4])),
                     State::Done(_) => (icon, Some(c.status[3])),
                     State::Idle | State::Stopped(_) => (icon, None),
                 };
-                let named = r.width > r.height;
-                let at = if named { Rect { x: r.x + p.px(PAD), width: p.px(16.), ..r } } else { r };
-                p.sized(at, icon, if matches!(icon, Icon::Spinner(_)) { 14. } else { 15. }, tone.unwrap_or(ink));
-                if named {
-                    let x = r.x + p.px(PAD + 16. + 6.);
-                    p.text(Rect { x, width: r.x + r.width - x, ..r }, name, STYLE, Align::Start, if state.running() { c.label } else { ink });
+                let full = r.width > r.height + p.px(40.);
+                let at = Rect { x: r.x + p.px(PAD), width: p.px(16.), ..r };
+                if let Some(icon) = icon {
+                    p.sized(if full || r.width > r.height { at } else { r }, icon, if matches!(icon, Icon::Spinner(_)) { 14. } else { 15. }, tone.unwrap_or(ink));
+                }
+                let x = if icon.is_some() { r.x + p.px(PAD + 16. + 6.) } else { r.x + p.px(PAD) };
+                let ink = if state.running() { c.label } else if matches!(state, State::Failed(..)) { tone.unwrap_or(ink) } else { ink };
+                if full {
+                    p.text(Rect { x, width: r.x + r.width - x, ..r }, &name, STYLE, Align::Start, ink);
+                } else if r.width > r.height {
+                    p.text(Rect { x, width: r.x + r.width - x, ..r }, &initials(&name), STYLE, Align::Start, ink);
                 }
             }
             Button::Folded => {
@@ -157,7 +166,7 @@ impl Bar {
                 p.sized(at, Icon::OpenOut, 15., ink);
                 if named && let Some(name) = self.editor {
                     let x = r.x + p.px(PAD + 16. + 6.);
-                    p.text(Rect { x, width: r.x + r.width - x, ..r }, name, STYLE, Align::Start, ink);
+                    p.text(Rect { x, width: r.x + r.width - x, ..r }, &format!("Open in {name}"), STYLE, Align::Start, ink);
                 }
             }
             _ => {}
@@ -183,8 +192,8 @@ impl Bar {
         let linux = cfg!(target_os = "linux");
         match button {
             Button::Run => Some(match self.button_action() {
-                Some((action, State::Running(_))) => format!("{} runs · Press to see it, restart or stop it", action.name),
-                Some((action, State::Failed(_, code))) => format!("{} ended with {code} · Press to run it again", action.name),
+                Some((action, State::Running(_))) => format!("{} is running: press to see it, restart or stop it", action.name),
+                Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}): press to run it again", action.name),
                 Some((action, _)) if linux => format!("Run {} (Ctrl+Shift+R)", action.name),
                 Some((action, _)) => format!("Run {} (⌘R)", action.name),
                 None => "Add the commands this project runs: dev, test, lint, build".into(),
@@ -193,8 +202,8 @@ impl Bar {
             Button::OpenIn => self.editor.map(|name| if linux { format!("Open in {name} (Ctrl+Alt+Shift+O)") } else { format!("Open in {name} (⌥⌘O)") }),
             Button::Editors => Some("Open in another editor".into()),
             Button::Folded => Some(match self.button_action() {
-                Some((action, State::Running(_))) => format!("{} runs · Actions and Open In", action.name),
-                Some((action, State::Failed(_, code))) => format!("{} ended with {code} · Actions and Open In", action.name),
+                Some((action, State::Running(_))) => format!("{} is running · Actions and Open In", action.name),
+                Some((action, State::Failed(_, code))) => format!("{} failed (exit {code}) · Actions and Open In", action.name),
                 Some((action, _)) if linux => format!("Run {} (Ctrl+Shift+R) · Actions and Open In", action.name),
                 Some((action, _)) => format!("Run {} (⌘R) · Actions and Open In", action.name),
                 None => "Actions and Open In".into(),
@@ -205,4 +214,19 @@ impl Bar {
 }
 
 /// What the button says while the project has no action.
-pub(super) const ADD: &str = "Add Action";
+pub(super) const ADD: &str = "Add action…";
+
+/// What the Run button says as its action stands: its name, and that it
+/// runs or failed (0.31).
+fn run_name(action: &Action, state: State) -> String {
+    match state {
+        State::Running(_) => format!("{} running", action.name),
+        State::Failed(..) => format!("{} failed", action.name),
+        _ => action.name.clone(),
+    }
+}
+
+/// The first letters of an action's name, as a narrow button keeps them.
+fn initials(name: &str) -> String {
+    name.split_whitespace().next().unwrap_or(name).chars().take(4).collect()
+}
