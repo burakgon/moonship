@@ -14,6 +14,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+/// What a program in a Terminal is told it cannot do (`who::TABLE`).
+pub const CANNOT: &str = "hear speech with a model or download one";
+
 pub mod listen;
 pub mod over;
 
@@ -365,13 +368,23 @@ pub(crate) fn matches(path: &Path, want: &str) -> Result<bool, String> {
 /// `moonship hear …`.
 pub fn run(args: &[&str]) -> Result<(), String> {
     match args {
+        // Started by the window, detached from every Terminal.
         ["fetch", id] => fetch(id),
-        ["try", id, wav] => try_wav(id, wav),
         [] | ["help" | "--help" | "-h"] => {
             println!("moonship hear models               the Whisper models of this computer, as JSON\nmoonship hear download ID          download one, in the background\nmoonship hear stop ID              stop a download; download again goes on\nmoonship hear delete ID            delete a model\nmoonship hear unload               let the model in use go now");
             Ok(())
         }
-        words => answer(words).map(|text| println!("{text}")),
+        words => {
+            // Here as over a bridge, a program in a Terminal is refused.
+            let who = crate::who::told(Some(std::process::id()));
+            if !who.person() {
+                return Err(who.refusal(CANNOT));
+            }
+            match words {
+                ["try", id, wav] => try_wav(id, wav),
+                words => answer(words).map(|text| println!("{text}")),
+            }
+        }
     }
 }
 
