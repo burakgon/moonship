@@ -223,4 +223,18 @@ mod tests {
         other[0] = 2;
         assert_eq!(decode(&other), None);
     }
+
+    #[test]
+    fn a_file_brought_up_to_date_from_disk_gives_back_what_the_tab_had_with_undo() {
+        use crate::{app::{connection::Connection, files::{editor::Editor, search::Recent}}, review::files::Document};
+        let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
+        let doc = |text: &str, n: u8| Document { path: "notes.md".into(), text: text.into(), revision: [n; 32], crlf: false, editable: true };
+        file.editor = Some(Editor::new(doc("the person's saved words\n", 1), 1));
+        // An agent checks out an older copy: the tab follows it quietly.
+        file.received(Job::Check, doc("an older copy\n", 2), &mut Recent::default());
+        let e = file.editor.as_mut().unwrap();
+        assert_eq!((e.field.value.as_str(), e.dirty()), ("an older copy\n", false));
+        e.history(false);
+        assert_eq!((e.field.value.as_str(), e.dirty()), ("the person's saved words\n", true));
+    }
 }

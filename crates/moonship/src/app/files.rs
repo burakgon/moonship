@@ -676,9 +676,8 @@ impl Files {
                         self.say(said);
                     }
                 } else if !e.dirty() {
-                    let line = e.line(e.field.cursor);
-                    self.preview=None;
-                    self.editor = Some(Editor::new(d, line + 1));
+                    // As one edit, so that ⌘Z gives back what the tab had.
+                    e.reload(d);
                     self.say("Updated from disk");
                 } else {
                     // What was written stays in front, with the other a

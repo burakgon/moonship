@@ -290,6 +290,32 @@ impl Editor {
         self.move_to(a, false);
         self.move_to(b, true)
     }
+    /// The file as it is on disk now in the place of its text, as one
+    /// edit: an Undo gives back what was here. The cursor and the view stay
+    /// where they were, as far as the new text goes.
+    pub fn reload(&mut self, doc: Document) {
+        self.run.end();
+        let (cursor, top) = (self.field.cursor, self.top);
+        let f = &mut self.field;
+        f.clear_composing();
+        let edit = Edit { start: 0, cursor: f.cursor, anchor: f.anchor, old: std::mem::take(&mut f.value), new: doc.text.clone() };
+        f.value.clone_from(&doc.text);
+        let mut at = cursor.min(f.value.len());
+        while !f.value.is_char_boundary(at) {
+            at -= 1;
+        }
+        f.set_cursor(at, false);
+        self.history_size += edit.weight();
+        self.undo.push(edit);
+        while self.history_size > 4 << 20 || self.undo.len() > 512 {
+            self.history_size -= self.undo.remove(0).weight()
+        }
+        self.redo.clear();
+        self.doc = doc;
+        self.edited();
+        self.top = top;
+        self.reveal = false;
+    }
     fn edited(&mut self) {
         self.field.clear_composing();
         (self.rows, self.lines) = rows(&self.field.value, self.columns);
