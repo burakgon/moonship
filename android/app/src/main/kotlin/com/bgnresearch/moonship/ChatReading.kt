@@ -121,7 +121,7 @@ private fun goingWords(room: ChatRoom, going: List<ChatItem>): Pair<String, Bool
     val words = listOfNotNull(
         agents.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_agents, it, it) },
         shells.takeIf { it > 0 }?.let { pluralStringResource(R.plurals.strip_shells, it, it) },
-    ).joinToString(" · ")
+    ).joinToString(", ")
     val ids = going.mapTo(HashSet()) { it.id }
     return words to room.items.any { it.kind == "ask" && it.state == "open" && (it.within in ids || it.json.optString("step") in ids) }
 }
@@ -169,9 +169,9 @@ private fun PlanHalf(plan: ChatItem, modifier: Modifier, short: Boolean = false,
         if (all) Glyph(G.CircleCheck, tint = ink.good, size = 15.dp) else WorkSign(size = 15.dp)
         if (short) Text(planCount(plan), color = ink.text, fontSize = 14.5.sp, maxLines = 1)
         else {
-            Text(if (all) t(R.string.strip_all_done) else said(steps[now].optString("text")), Modifier.weight(1f), color = ink.text,
-                fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!all) Text(t(R.string.chat_plan_of, now + 1, steps.size), color = ink.quiet, fontSize = 13.sp, maxLines = 1)
+            // "Step 2 of 3 · Fold the field under the keys" (0.31): where it is first, then what.
+            Text(if (all) t(R.string.strip_all_done) else t(R.string.chat_plan_step, now + 1, steps.size) + " · " + said(steps[now].optString("text")),
+                Modifier.weight(1f), color = ink.text, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Glyph(G.ChevronUp, tint = ink.quiet, size = 14.dp)
     }

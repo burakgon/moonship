@@ -51,4 +51,5 @@
         <item quantity="one">1 sekme</item>
         <item quantity="other">%d sekme</item>
     </plurals>
+    <string name="chat_plan_step">Adım %1$d / %2$d</string>
 </resources>

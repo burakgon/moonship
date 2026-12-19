@@ -407,8 +407,10 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
             .testTag("step-${item.id}"),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StepIcon(item)
-            Text(stepTitle(item), color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(json.optString("short").ifEmpty { json.optString("what") }, Modifier.weight(1f), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
+            // A step at work is never cut in its middle (0.31): what it runs stands on its own line under it, on two lines.
+            val doing = item.state == "doing"
+            Text(stepTitle(item), if (doing) Modifier.weight(1f) else Modifier, color = ink.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            if (!doing) Text(json.optString("short").ifEmpty { json.optString("what") }, Modifier.weight(1f), color = ink.muted, fontFamily = FontFamily.Monospace, fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val add = json.optInt("add", 0)
             val del = json.optInt("del", 0)
@@ -417,6 +419,10 @@ private fun StepRow(room: ChatRoom, session: Session, state: WorkspaceState, ite
                 if (del > 0) Text("−$del", color = ink.danger, fontSize = 13.sp)
             } else stepEnd(room, item)?.let { (text, color) -> Text(text, color = color, fontSize = 13.sp, maxLines = 1) }
             if (item.state == "doing" && json.optBoolean("stop")) StepStop(room, item)
+        }
+        if (item.state == "doing") (json.optString("what").ifEmpty { json.optString("short") }).takeIf { it.isNotEmpty() }?.let { what ->
+            Text(what, Modifier.padding(start = 28.dp, bottom = 4.dp).testTag("step-what-${item.id}"), color = ink.muted, fontFamily = FontFamily.Monospace,
+                fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         // A command that runs shows its last lines as they come.
         if (!open && item.state == "doing" && json.optString("verb") == "run" && item.out.isNotBlank()) LiveLines(item)
