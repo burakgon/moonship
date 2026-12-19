@@ -63,7 +63,8 @@ pub enum Press {
 #[derive(Debug, Default)]
 pub struct Line {
     pub plan: Option<Plan>,
-    hits: Vec<(Press, Rect)>,
+    /// Its buttons where they were drawn, with the words they said.
+    hits: Vec<(Press, Rect, String)>,
     hover: Option<Press>,
     pressed: Option<Press>,
     /// What it said last, for the description.
@@ -106,12 +107,6 @@ impl Talk {
         if self.going_shown() { HIGH } else { 0. }
     }
 
-    /// What it says, and its controls with their words.
-    fn going_words(&self) -> (String, Vec<(Press, String)>) {
-        let (words, _, controls) = self.going_forms();
-        (words, controls)
-    }
-
     /// What it says, the same said shorter for a narrow column, and its
     /// controls with their words.
     fn going_forms(&self) -> (String, String, Vec<(Press, String)>) {
@@ -125,7 +120,8 @@ impl Talk {
         match (self.going_at(), until) {
             (Some(at), _) => (format!("Goes on at {} unless you write first.", clock(at)), format!("Goes on at {}.", clock(at)), vec![(Press::Off, "Don't Go On".to_owned()), carry]),
             (None, Some(until)) if past => (format!("{name} plan started anew at {}.", clock(until)), format!("Started anew at {}.", clock(until)), vec![(Press::Now, "Go On Now".to_owned())]),
-            (None, Some(until)) if can => (format!("{name} plan is used up until {}.", clock(until)), format!("Used up until {}.", clock(until)), vec![(Press::At, format!("Go On at {}", clock(until))), carry]),
+            // Its button tells the time: the shortest words need not.
+            (None, Some(until)) if can => (format!("{name} plan is used up until {}.", clock(until)), "Used up.".to_owned(), vec![(Press::At, format!("Go On at {}", clock(until))), carry]),
             (None, Some(until)) => (format!("{name} plan is used up until {}.", clock(until)), format!("Used up until {}.", clock(until)), vec![carry]),
             (None, None) => (format!("{name} plan is used up."), "Used up.".to_owned(), vec![carry]),
         }
@@ -171,7 +167,7 @@ impl Talk {
             let lit = self.going.hover == Some(*press);
             p.fill(b, 8., if lit { tint(c.label, 0x1c) } else { c.tile });
             p.text(Rect { x: b.x + px(10.), width: w - px(20.) + 1, ..b }, label, Style::Quiet, Align::Start, c.label);
-            self.going.hits.push((*press, b));
+            self.going.hits.push((*press, b, label.clone()));
             x -= px(6.);
         }
         // The plan's ring, empty, then the words, as much as fits.
@@ -191,22 +187,20 @@ impl Talk {
         use std::fmt::Write as _;
         let Some((r, words)) = &self.going.said else { return };
         let _ = writeln!(out, "profiles going {} {} {} {} {} | {words}", self.terminal, r.x, r.y, r.width, r.height);
-        let (_, controls) = self.going_words();
-        for (press, b) in &self.going.hits {
+        for (press, b, label) in &self.going.hits {
             let name = match press {
                 Press::At => "at",
                 Press::Off => "off",
                 Press::Now => "now",
                 Press::Carry => "carry",
             };
-            let label = controls.iter().find(|(p, _)| p == press).map_or("", |(_, words)| words.as_str());
             let _ = writeln!(out, "button profiles-going-{name} {} {} {} {} | {label}", b.x, b.y, b.width, b.height);
         }
     }
 
     /// A pointer on the line: whether it took it.
     pub(super) fn going_input(&mut self, view: View, m: &Mouse) -> bool {
-        let hit = self.going.hits.iter().find(|(_, r)| r.contains(m.x, m.y)).map(|(press, r)| (*press, *r));
+        let hit = self.going.hits.iter().find(|(_, r, _)| r.contains(m.x, m.y)).map(|(press, r, _)| (*press, *r));
         match m.kind {
             MouseKind::Moved => {
                 let over = hit.map(|(press, _)| press);
