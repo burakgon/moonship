@@ -3,7 +3,7 @@
 //! begins, one as it ends, and what the turn changed between them. Taking
 //! files back runs there too, one thing at a time, in order.
 
-use super::checkpoint::{Repo, Restored, Taken};
+use super::checkpoint::{Repo, Restored, TOO_MANY, Taken};
 use super::js::J;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, OnceLock};
@@ -43,8 +43,10 @@ enum Job {
 #[derive(Debug)]
 pub enum Done {
     /// A turn's checkpoint, as its item tells it, and what the turn changed
-    /// once it ended: files, lines added and removed.
-    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)> },
+    /// once it ended: files, lines added and removed; `unkept`: its new
+    /// files were too many or too large to keep, and the turn before's were
+    /// not.
+    Turn { turn: String, checkpoint: J, counts: Option<(u64, u64, u64)>, unkept: bool },
     Restored { key: String, result: Result<Restored, String> },
     /// The files are kept ahead of a turn; whether that took long.
     Ahead { slow: bool },
@@ -80,7 +82,7 @@ impl Turns {
         let found = off.clone();
         let (conversation, folder) = (conversation.to_owned(), std::path::PathBuf::from(folder));
         let _ = std::thread::Builder::new().name("chat-checkpoints".into()).spawn(move || {
-            let repo = Repo::of(&folder).filter(|repo| match repo.keeps(home.as_deref()) {
+            let mut repo = Repo::of(&folder).filter(|repo| match repo.keeps(home.as_deref()) {
                 Ok(()) => true,
                 Err(why) => {
                     let _ = found.set(why);
@@ -89,11 +91,23 @@ impl Turns {
             });
             let mut began: std::collections::HashMap<String, (Taken, u64)> = std::collections::HashMap::new();
             let mut ahead: Option<(Taken, std::time::Instant)> = None;
+            // The last turn's new files were too many or too large to keep.
+            let mut unkept = false;
+            // A repository too large to list at every message: no more
+            // checkpoints are tried.
+            let too_many = std::cell::Cell::new(false);
+            let take = |repo: &Repo, what: &str| match repo.take(&conversation, what) {
+                Ok(taken) => Some(taken),
+                Err(why) => {
+                    too_many.set(why == TOO_MANY);
+                    None
+                }
+            };
             for job in asked {
                 let done = (|| match job {
                     Job::Ahead => {
                         let start = std::time::Instant::now();
-                        ahead = repo.as_ref().and_then(|repo| repo.take(&conversation, "before a message").ok()).map(|taken| (taken, start));
+                        ahead = repo.as_ref().and_then(|repo| take(repo, "before a message")).map(|taken| (taken, start));
                         Some(Done::Ahead { slow: start.elapsed() > AHEAD_MOST })
                     }
                     Job::Began { turn } => {
@@ -101,17 +115,22 @@ impl Turns {
                         let kept = ahead.take().filter(|(_, at)| at.elapsed() < AHEAD_KEPT).map(|(taken, _)| taken);
                         let taken = match kept {
                             Some(taken) => taken,
-                            None => repo.as_ref()?.take(&conversation, &format!("turn {turn} began")).ok()?,
+                            None => take(repo.as_ref()?, &format!("turn {turn} began"))?,
                         };
                         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                         let checkpoint = told(&taken, "before", "head");
                         began.insert(turn.clone(), (taken, at));
-                        Some(Done::Turn { turn, checkpoint, counts: None })
+                        Some(Done::Turn { turn, checkpoint, counts: None, unkept: false })
                     }
                     Job::Ended { turn, checkpoint, began: began_ms } => {
                         let repo = repo.as_ref()?;
-                        let after = repo.take(&conversation, &format!("turn {turn} ended")).ok()?;
+                        let after = take(repo, &format!("turn {turn} ended"))?;
                         let mut told_now = told(&after, "after", "then");
+                        if after.new_left {
+                            told_now.set("unkept", true);
+                        }
+                        let newly = after.new_left && !unkept;
+                        unkept = after.new_left;
                         // Its beginning, as kept here or as its item says.
                         let start = began.remove(&turn).map(|(taken, at)| (taken.tree, taken.head, at)).or_else(|| {
                             let tree = checkpoint.str("before")?.to_owned();
@@ -126,7 +145,7 @@ impl Turns {
                             }
                             counts = Some((changed.files, changed.add, changed.del));
                         }
-                        Some(Done::Turn { turn, checkpoint: told_now, counts })
+                        Some(Done::Turn { turn, checkpoint: told_now, counts, unkept: newly })
                     }
                     Job::Restore { key, to, what, check } => {
                         let result = match &repo {
@@ -143,6 +162,10 @@ impl Turns {
                         Some(Done::Restored { key, result })
                     }
                 })();
+                if too_many.get() {
+                    let _ = found.set(TOO_MANY.to_owned());
+                    repo = None;
+                }
                 if tell.send(done.unwrap_or(Done::Nothing)).is_err() {
                     return;
                 }
@@ -264,7 +287,7 @@ mod tests {
         lab.write("src/new.rs", "fn new() {}\n");
         // Told how it ended before the thread told how it began: the same.
         turns.ended("t1", J::Null, 0.0);
-        let [Done::Turn { turn, checkpoint: ended, counts }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
+        let [Done::Turn { turn, checkpoint: ended, counts, .. }] = &wait(&mut turns, 1)[..] else { panic!("no end") };
         assert_eq!((turn.as_str(), *counts), ("t1", Some((2, 2, 1))));
         assert!(ended.str("after").is_some_and(|after| after != before) && ended.get("base").is_none());
         turns.restore("k1", &before, "back", None);
