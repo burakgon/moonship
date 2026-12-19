@@ -424,9 +424,11 @@ impl Talks {
                             (Some(composer::Press::Room), _) => talk.fullness(),
                             (Some(composer::Press::Model), _) => talk.model_tip(),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
+                            (_, Some(Hit::Read(reading::Spot::Mark(_)))) => Some("Go to this message (View, Previous Message and Next Message)".to_owned()),
+                            (_, Some(Hit::Read(reading::Spot::More))) => Some("More: fork, ask on the side, continue elsewhere".to_owned()),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
-                            (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),
+                            (Some(composer::Press::Parked), _) => Some(if cfg!(target_os = "linux") { "Drafts put aside in this project: Ctrl+S puts the field aside" } else { "Drafts put aside in this project: ⌘S puts the field aside" }.to_owned()),
                             // The icon buttons say what they are, with
                             // their keys.
                             (Some(composer::Press::Plus), _) if talk.dock.folded => Some("Add pictures or files, choose the model and what the agent may do".to_owned()),

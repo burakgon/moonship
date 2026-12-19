@@ -309,8 +309,9 @@ fn rail(frame: &Frame, count: usize) -> Option<Rail> {
         return None;
     }
     let room = f64::from(frame.feed.height) / frame.scale - 120.;
-    let height = ((count - 1) as f64 * MARK_GAP).min(room).max(8.);
-    let shown = ((height / MARK_LEAST).floor() as usize + 1).clamp(2, count);
+    let height = ((count.min(12) - 1) as f64 * MARK_GAP).min(room).max(8.);
+    // At most twelve marks (0.30), so that it never reads as a scrollbar.
+    let shown = ((height / MARK_LEAST).floor() as usize + 1).clamp(2, count).min(12);
     let top = frame.feed.y + (frame.feed.height - frame.px(height)) / 2;
     let x = frame.column.x + frame.column.width + (gutter - frame.px(MARK_WIDE)) / 2;
     let rect = Rect { x, y: top, width: frame.px(MARK_WIDE), height: frame.px(height) };

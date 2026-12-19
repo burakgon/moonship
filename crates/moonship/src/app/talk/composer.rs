@@ -882,7 +882,9 @@ impl Composer {
         // How full the conversation is, where the agent tells it and there
         // is room for it.
         let full = shown.full.filter(|_| width >= 340.);
-        let parked_w = if parked > 0 && width >= 420. { 8. + 15. + 5. + text::wide(Style::Quiet, &parked.to_string()) + 8. } else { 0. };
+        // The drafts put aside, counted in words (0.30).
+        let parked_words = if parked == 1 { "1 draft".to_owned() } else { format!("{parked} drafts") };
+        let parked_w = if parked > 0 && width >= 420. { 8. + 15. + 5. + text::wide(Style::Quiet, &parked_words) + 8. } else { 0. };
         // The ring, whole and faint with its filled part, and its number
         // beside it (0.30): never an arc alone that reads as loading.
         let percent = full.map(|(used, of)| format!("{}%", (used / of * 100.).round().clamp(0., 100.)));
@@ -1016,7 +1018,7 @@ impl Composer {
             }
             let ink = if hover == Some(&Press::Parked) { c.label } else { c.secondary };
             p.sized(Rect { x: r.x + px(8.), width: px(15.), ..r }, Icon::File, 14., ink);
-            p.text(Rect { x: r.x + px(8. + 15. + 5.), width: r.width - px(8. + 15. + 5.), ..r }, &parked.to_string(), Style::Quiet, Align::Start, ink);
+            p.text(Rect { x: r.x + px(8. + 15. + 5.), width: r.width - px(8. + 15. + 5.), ..r }, &parked_words, Style::Quiet, Align::Start, ink);
             hits.push((Press::Parked, r));
             right = r.x - px(4.);
         }
