@@ -1,7 +1,7 @@
 //! A Claude Code conversation that goes on in a Terminal, shown as a chat
 //! without stopping it: `moonship chat follow`, started by whoever wants
 //! the chat of a Terminal that holds none.
-use super::claude::{log, STAND_IN};
+use super::claude::{STAND_IN, log, send};
 use super::*;
 
 /// A Terminal running Claude Code's own program, the stand-in, that said
@@ -1169,4 +1169,34 @@ fn a_claude_code_that_was_suspended_shows_its_own_conversation_again() {
     offered(&ms, &id, false);
     offered(&ms, &id, true);
     reads(&ms, &id, "begun in the terminal", &[]);
+}
+
+/// Nobody has looked for more than a minute when Moonship cannot be
+/// reached for a few seconds, as while it updates: a message that waits
+/// while Claude Code asks is kept, and typed once it asks no more.
+#[test]
+fn a_message_waiting_while_claude_code_asks_outlives_moonship_out_of_reach_and_goes_once_it_asks_no_more() {
+    let ms = agents();
+    let id = claude_terminal(&ms);
+    boxed(&ms, &id);
+    let (mut client, _) = Client::reach(&ms, &id);
+    say(&ms, &id, "status blocked kind=permission", "told", 1);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let waiting = send(&mut client, "kept while away");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(!log(&ms).contains("pasted"), "{}", log(&ms));
+    drop(client);
+    std::thread::sleep(Duration::from_secs(62));
+    // Every read of the screen and every ask of the Core fails meanwhile.
+    let (socket, away) = (ms.dir.join("run/core.sock"), ms.dir.join("run/core.sock.away"));
+    std::fs::rename(&socket, &away).unwrap();
+    std::thread::sleep(Duration::from_secs(3));
+    std::fs::rename(&away, &socket).unwrap();
+    // Answered in the Terminal: it goes, from the chat that kept it.
+    say(&ms, &id, "status done", "told", 2);
+    ms.wait_for_screen(&id, |rows| rows.iter().filter(|r| r.trim() == "answered").count() >= 2);
+    let (_, first) = Client::reach(&ms, &id);
+    let first = first.join("\n");
+    let sent = item(&first, &waiting).unwrap_or_else(|| panic!("{first}"));
+    assert!(sent.contains(r#""text":"kept while away""#) && sent.contains(r#""state":"sent""#), "{sent}");
 }
