@@ -6535,8 +6535,9 @@ final class Flows: XCTestCase {
             // The sheet gives its field the keyboard; a tap more would
             // open the field's own menu over the chips.
             if !app.keyboards.firstMatch.waitForExistence(timeout: 2) { task.tap() }
-            sleep(2)
+            sleep(3)
             capture("New workspace, keyboard", fold: false)
+            print("MEASURE new workspace band: \(app.buttons.matching(identifier: "new-workspace-resume").count) conversations")
             putAway()
             if task.exists { putAway() }
         }

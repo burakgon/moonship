@@ -306,6 +306,8 @@ struct NewWorkspaceSheet: View {
     /// the screen's top holds the project's last conversations.
     @State private var formHeight: CGFloat = 0
     @State private var keyboardTop: CGFloat?
+    /// Where the card's content begins on the screen.
+    @State private var contentTop: CGFloat?
     @State private var refusal: String?
 
     private var draft: StartDraft { fleet.startDraft }
@@ -350,9 +352,10 @@ struct NewWorkspaceSheet: View {
             folders.contains { talk.folder == $0 || talk.folder.hasPrefix($0.hasSuffix("/") ? $0 : $0 + "/") }
         }
         .sorted { $0.used > $1.used }
-        // What the screen leaves above the card: its safe top and a
-        // margin, a heading and rows of 50 points each.
-        let band = top - formHeight - 28 - 16 - 70 - 34
+        // What stands between the card's top and the keyboard, less the
+        // form, the card's margins, the heading and the line under the
+        // band: rows of 50 points each.
+        let band = top - (contentTop ?? 70) - 16 - formHeight - 12 - 28 - 13
         return Array(found.prefix(max(0, min(3, Int(band / 50)))))
     }
 
@@ -367,6 +370,7 @@ struct NewWorkspaceSheet: View {
             form
         }
         .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 12)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { contentTop = $0 }
         // As tall as what it holds, its words growing it line by line; the
         // card in the middle of a wide screen likewise.
         .fixedSize(horizontal: false, vertical: true)
