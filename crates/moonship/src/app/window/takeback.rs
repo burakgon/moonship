@@ -285,7 +285,8 @@ impl Viewer {
     }
 
     /// What the answers of the chats' programs asked of the window: a copy
-    /// opens, or its chat says why not.
+    /// opens, or its chat says why not; Changes is read again where files
+    /// were taken back, as at a turn's end.
     pub(super) fn takeback_answered(&mut self, view: View) {
         for (route, terminal, answered) in self.talks.take_answered() {
             match answered {
@@ -299,6 +300,13 @@ impl Viewer {
                         Err(why) => self.talks.takeback_refused(&route, terminal, &why),
                     }
                     view.request_frame();
+                }
+                Answered::Files => {
+                    let workspace = self.bar.as_ref().and_then(|bar| bar.workspace_of(terminal)).map(|ws| ws.id.clone());
+                    if let Some(workspace) = workspace.filter(|_| route.same(&self.connection)) {
+                        self.shipping.files_changed(&route, &workspace);
+                        self.tend_shipping(view);
+                    }
                 }
             }
         }

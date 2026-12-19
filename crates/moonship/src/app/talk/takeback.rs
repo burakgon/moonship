@@ -173,6 +173,9 @@ pub struct Kept {
 pub enum Answered {
     /// Whether a copy can begin after answer `at`, and why not.
     Fork { at: String, result: Result<(), String> },
+    /// The files were taken back, or put back by an Undo: Changes is read
+    /// again, as at a turn's end.
+    Files,
 }
 
 /// When the field's words were put aside just now in its project's list:
@@ -217,6 +220,9 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
             Some(false)
         }
         "rewind" => {
+            if error.is_none() && request.flag("files") {
+                talk.takeback.answered.push(Answered::Files);
+            }
             let aside = talk.takeback.aside.take();
             match error {
                 // Refused at any step (the other agents, the conversation,
@@ -251,6 +257,7 @@ pub fn answered(talk: &mut Talk, request: &J, answer: &J) -> Option<bool> {
             match error {
                 Some(why) => talk.composer.warning = Some(why),
                 None => {
+                    talk.takeback.answered.push(Answered::Files);
                     if let Some(words) = talk.takeback.words.take()
                         && talk.composer.text().trim() == words.trim()
                     {
