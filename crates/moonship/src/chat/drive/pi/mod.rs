@@ -6,8 +6,10 @@
 //!
 //! A message is `prompt`, one while it works `steer`; a turn ends with
 //! `agent_settled`. Stop takes back what waits in Pi's queue and aborts,
-//! as Esc does in Pi. Its model and effort are Pi's (`set_model`,
-//! `set_thinking_level`), its questions those its extensions ask
+//! as Esc does in Pi. Its model and effort are this conversation's
+//! (`set_model`, `set_thinking_level`: Pi's RPC keeps them for the
+//! conversation alone, where its own `/model` may make one its default
+//! too), its questions those its extensions ask
 //! (`extension_ui_request`), its context what `get_session_stats` tells.
 //! Pi keeps no Moonship trust card: in RPC mode it reads a project's own
 //! files only where Pi itself was told to trust them.
@@ -1168,6 +1170,7 @@ impl Driver for Pi {
     fn option(&mut self, id: &str, value: &J) -> Result<(), String> {
         let value = value.as_str().ok_or("Choose one of the choices.")?.to_owned();
         match id {
+            // For this conversation: a new chat begins on Pi's default.
             "model" => {
                 let (provider, model) = value.split_once('/').ok_or("Choose one of the choices.")?;
                 if self.ready {
