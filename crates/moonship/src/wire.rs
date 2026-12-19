@@ -466,6 +466,12 @@ impl Facts {
             question_revision: r.u64().unwrap_or_default(),
         })
     }
+
+    /// Whether its agent is a job its shell holds stopped, as Ctrl-Z leaves
+    /// one, until `fg` brings it back (0.29): it is there, and takes no words.
+    pub fn stopped(&self) -> bool {
+        self.exited.is_none() && self.status == "idle" && self.message == crate::core::STOPPED_JOB
+    }
 }
 
 /// What an Agent reports, as words, so that an older command reads what a

@@ -412,6 +412,8 @@ struct Said<'a> {
     age: &'a str,
     state: State,
     inferred: bool,
+    /// Its agent is a job its shell holds stopped (0.29).
+    stopped: bool,
     /// The colour of the profile it runs in, as a mark before its name.
     hue: Option<usize>,
     /// Where the person put it: drawn back, with its mark at its end.
@@ -761,6 +763,11 @@ impl Bar {
                 if name.is_empty() { folder() } else { name.into_owned() }
             }
         }
+    }
+
+    /// Whether the agent in a Terminal is a job its shell holds stopped.
+    fn stopped(&self, id: u32) -> bool {
+        self.facts.get(&id).is_some_and(Facts::stopped)
     }
 
     /// For how long the agent in a Terminal has been as it is.
@@ -1460,7 +1467,7 @@ impl Bar {
                 // An agent of a task is put away with it.
                 let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), agent.muted) } else { (None, false) };
                 let quick = over && entry.own && self.list.row_of(place.kind).is_some();
-                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, hue: self.profile_hue(agent.terminal), put, muted, quick, held: "" };
+                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, stopped: self.stopped(agent.terminal), hue: self.profile_hue(agent.terminal), put, muted, quick, held: "" };
                 self.row_marks(&said, r, theme, &mut p);
             }
             Kind::Shelf(group, first) => {
@@ -1613,6 +1620,7 @@ impl Bar {
             age: if says { &entry.age } else { "" },
             state: if entry.spreads() { State::Quiet } else { entry.state },
             inferred: entry.inferred,
+            stopped: says && one.is_some_and(|agent| self.stopped(agent.terminal)),
             hue: one.and_then(|agent| self.profile_hue(agent.terminal)),
             put: entry.put.map(|mark| mark.put),
             muted: entry.muted,
@@ -1651,7 +1659,7 @@ impl Bar {
                 State::Waiting | State::PlanNeedsYou if !said.inferred => theme.status_label("blocked"),
                 State::Failed if !said.inferred => theme.status_label("error"),
                 // Stopped with Ctrl-Z is more than at rest, and no failure.
-                State::Quiet if said.line == crate::core::STOPPED_JOB => c.secondary,
+                State::Quiet if said.stopped => c.secondary,
                 State::Quiet => c.tertiary,
                 _ => c.secondary,
             };

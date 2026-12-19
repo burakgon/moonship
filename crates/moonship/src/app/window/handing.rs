@@ -214,8 +214,9 @@ impl Viewer {
 
 /// Whether a Terminal's facts are of an Agent that runs and can be given
 /// words: one that tells its status, or one in its own program that tells
-/// none, as a Codex typed in its shell; not a consultation.
+/// none, as a Codex typed in its shell; not a consultation, nor one its
+/// shell holds stopped, whose words would go to the shell's prompt.
 fn runs(facts: &wire::Facts) -> bool {
     let agent = !facts.status.is_empty() || agents::Agent::offered(facts.agent()).is_some();
-    agent && facts.exited.is_none() && !facts.conversation
+    agent && facts.exited.is_none() && !facts.conversation && !facts.stopped()
 }
