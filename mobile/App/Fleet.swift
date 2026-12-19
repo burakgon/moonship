@@ -572,26 +572,27 @@ final class Fleet {
         }
     }
 
+    /// What an alert of a Terminal's status says. Of a plan's stop, its
+    /// computer's Sidebar named in `plan`: what the bell says, never an error.
+    nonisolated static func alerted(_ facts: Facts, plan: PlanStop?, now: UInt64) -> String {
+        switch facts.attentionStatus {
+        case "blocked": return String(localized: "An agent is waiting for you.")
+        case "error":
+            guard let plan else { return String(localized: "An agent reported an error.") }
+            let agent = AgentName.maker(facts)?.title ?? String(localized: "An agent")
+            return "\(PlanStopWords.title(plan.limit, agent: agent)). \(PlanStopWords.line(plan, now: now))."
+        default: return String(localized: "An agent finished a task.")
+        }
+    }
+
     private func alert(for facts: Facts, on host: Computer) {
         guard !finished, Preferences.shared.alerts, facts.needsAttention, !windows.isViewing(host.id, facts.id),
             suspended || !showsDetail || current !== host || host.selected != facts.id
         else { return }
         let message = UNMutableNotificationContent()
         message.title = "Moonship"
-        let plan = facts.attentionStatus == "error" ? host.layout.list?.plans[facts.id] : nil
-        message.body =
-            switch facts.attentionStatus {
-            case "blocked": String(localized: "An agent is waiting for you.")
-            // A plan's stop is no failure: what the bell says of it.
-            case "error" where plan != nil:
-                plan.map { plan in
-                    let agent = AgentName.maker(facts)?.title ?? String(localized: "An agent")
-                    let now = host.clock() ?? UInt64(Date.now.timeIntervalSince1970)
-                    return "\(PlanStopWords.title(plan.limit, agent: agent)). \(PlanStopWords.line(plan, now: now))."
-                } ?? ""
-            case "error": String(localized: "An agent reported an error.")
-            default: String(localized: "An agent finished a task.")
-            }
+        message.body = Self.alerted(
+            facts, plan: host.layout.list?.plans[facts.id], now: host.clock() ?? UInt64(Date.now.timeIntervalSince1970))
         message.sound = .default
         if let token = Destination.token(profile: host.profile, id: facts.id) {
             message.userInfo = ["target": token]

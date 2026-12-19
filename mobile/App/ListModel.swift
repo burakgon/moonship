@@ -96,7 +96,9 @@ enum WorkspaceState: Int, Comparable {
         }
         if facts.exitStatus != nil { return String(localized: "Ended") }
         // Its plan's stop says the way it waits, whatever its agent said.
-        if let plan = plan(id) { return PlanStopWords.line(plan, now: now ?? UInt64(Date.now.timeIntervalSince1970)) }
+        if let plan = plan(id) {
+            return PlanStopWords.line(plan, now: now ?? UInt64(Date.now.timeIntervalSince1970), words: words)
+        }
         let said =
             switch (facts.attentionKind, facts.questions) {
             case ("question", 1): String(localized: "There’s a question for you")

@@ -644,13 +644,13 @@ struct ChatNote: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: ChatWords.local(item.text)).chatFont(size: 15)
+            Text(verbatim: ChatWords.sentences(item.text)).chatFont(size: 15)
                 .foregroundStyle(
                     item["tone"]?.string == "bad"
                         ? Ink.failed : item["tone"]?.string == "warn" ? Ink.waitingText : .primary)
             // What more there is to say: the end of what failed, say.
             if let more = item["more"]?.string, !more.isEmpty {
-                Text(verbatim: ChatWords.local(more)).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
+                Text(verbatim: ChatWords.sentences(more)).chatFont(size: 14.5).foregroundStyle(Ink.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !Self.actions(item).isEmpty {

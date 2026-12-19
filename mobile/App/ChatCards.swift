@@ -30,12 +30,17 @@ struct ChatWords: Sendable {
     let whole: [String: String]
     let patterns: [(prefix: String, suffix: String, local: String)]
 
+    /// The keys with a place that are more than one sentence: "%@ was not
+    /// started. Its folder is not trusted."
+    let across: [(prefix: String, suffix: String, local: String)]
+
     init(_ entries: [String: String]) {
         whole = entries.filter { !$0.key.contains("%@") }
         patterns = entries.compactMap { key, local in
             let parts = key.components(separatedBy: "%@")
             return parts.count == 2 ? (parts[0], parts[1], local) : nil
         }.sorted { $0.prefix.count + $0.suffix.count > $1.prefix.count + $1.suffix.count }
+        across = patterns.filter { Self.sentences(of: $0.prefix + "%@" + $0.suffix).count > 1 }
     }
 
     /// The table for the phone's language: tr.lproj/Engine.strings; none in English.
@@ -47,6 +52,13 @@ struct ChatWords: Sendable {
 
     func local(_ english: String) -> String {
         if let local = whole[english] { return local }
+        return Self.placed(english, in: patterns) ?? english
+    }
+
+    /// `english` as a key with one place says it, the longest first.
+    private static func placed(_ english: String, in patterns: [(prefix: String, suffix: String, local: String)])
+        -> String?
+    {
         for pattern in patterns
         where english.count > pattern.prefix.count + pattern.suffix.count && english.hasPrefix(pattern.prefix)
             && english.hasSuffix(pattern.suffix)
@@ -54,7 +66,45 @@ struct ChatWords: Sendable {
             let place = String(english.dropFirst(pattern.prefix.count).dropLast(pattern.suffix.count))
             return pattern.local.replacingOccurrences(of: "%@", with: place)
         }
-        return english
+        return nil
+    }
+
+    /// A note of the engine's, made of several sentences ("Went back to
+    /// before “Fix it”. The files were taken back too."): as the table says
+    /// it whole where it can, else each sentence on its own, where a key of
+    /// one sentence never takes in the next. What the table does not know
+    /// stays as it came. As Android's `EngineWords.sentences`.
+    func sentences(_ english: String) -> String {
+        if let local = whole[english] { return local }
+        let parts = Self.sentences(of: english)
+        guard parts.count > 1 else { return local(english) }
+        if let local = Self.placed(english, in: across) { return local }
+        return parts.map { part in
+            let lead = part.prefix { $0 == " " }
+            return String(lead) + local(String(part.dropFirst(lead.count)))
+        }.joined()
+    }
+
+    /// Where one sentence ends and the next begins: after its stop, before
+    /// the spaces and a capital, a digit or a quote. Each part keeps the
+    /// spaces it begins with.
+    static func sentences(of text: String) -> [Substring] {
+        var parts = [Substring]()
+        var start = text.startIndex
+        var at = text.startIndex
+        while at < text.endIndex {
+            let next = text.index(after: at)
+            if ".!?".contains(text[at]), next < text.endIndex, text[next] == " " {
+                let word = text[next...].firstIndex { $0 != " " }
+                if let word, text[word].isUppercase || text[word].isNumber || text[word] == "“" || text[word] == "\"" {
+                    parts.append(text[start..<next])
+                    start = next
+                }
+            }
+            at = next
+        }
+        parts.append(text[start...])
+        return parts
     }
 
     /// Words of more than one line, each said on its own: one of the
@@ -64,6 +114,7 @@ struct ChatWords: Sendable {
     }
 
     static func local(_ english: String) -> String { shared.local(english) }
+    static func sentences(_ english: String) -> String { shared.sentences(english) }
 }
 
 /// A chat's mode in its short word, for where its whole words do not fit
@@ -852,8 +903,9 @@ enum PlanStopWords {
     /// A time of the computer whose clock says `now`, as this phone's clock
     /// reads it: "09:24" today, "Fri 09:24" within the week, "22 Dec" later.
     static func when(_ at: UInt64, now: UInt64, phone: Date = .now) -> String {
-        let ahead = Double(Int64(clamping: now)) - phone.timeIntervalSince1970
-        let date = Date(timeIntervalSince1970: Double(at) - ahead)
+        // How far its clock is ahead of this one, in whole seconds as both count.
+        let ahead = Int64(clamping: now) - Int64(phone.timeIntervalSince1970.rounded(.down))
+        let date = Date(timeIntervalSince1970: Double(Int64(clamping: at) - ahead))
         let calendar = Calendar.current
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: phone), to: calendar.startOfDay(for: date)).day ?? 0
         switch days {
@@ -865,25 +917,27 @@ enum PlanStopWords {
 
     /// A row's line: "Goes on at 12:54", "Plan used up", "Plan started anew
     /// at 09:34".
-    static func line(_ stop: PlanStop, now: UInt64, phone: Date = .now) -> String {
-        line(stop, now: now) { when($0, now: now, phone: phone) }
+    static func line(_ stop: PlanStop, now: UInt64, phone: Date = .now, words: ChatWords = .shared) -> String {
+        line(stop, now: now, clock: { when($0, now: now, phone: phone) }, words: words)
     }
 
-    static func line(_ stop: PlanStop, now: UInt64, clock: (UInt64) -> String) -> String {
-        switch (stop.caseAt(now), stop.until) {
-        case (.goesOn, let at?): String(localized: "Goes on at \(clock(at))")
-        case (.goesOn, nil): String(localized: "Goes on at the reset")
-        case (.usedUp, let until?): String(localized: "Plan used up until \(clock(until))")
-        case (.usedUp, nil): String(localized: "Plan used up")
-        case (.anew, let until?): String(localized: "Plan started anew at \(clock(until))")
-        case (.anew, nil): String(localized: "Plan started anew")
-        case (.passed, _): String(localized: "Its reset time passed")
-        case (.willNotTerminal, let until?), (.willNotConversation, let until?):
-            until <= now
-                ? String(localized: "Did not go on at \(clock(until))")
-                : String(localized: "Will not go on at \(clock(until))")
-        case (.willNotTerminal, nil), (.willNotConversation, nil): String(localized: "Will not go on at the reset")
-        }
+    /// The Core's words (`PlanStop::line`), which the bell's entries say
+    /// too: in the phone's language by the engine's table.
+    static func line(_ stop: PlanStop, now: UInt64, clock: (UInt64) -> String, words: ChatWords = .shared) -> String {
+        let english =
+            switch (stop.caseAt(now), stop.until) {
+            case (.goesOn, let at?): "Goes on at \(clock(at))"
+            case (.goesOn, nil): "Goes on at the reset"
+            case (.usedUp, let until?): "Plan used up until \(clock(until))"
+            case (.usedUp, nil): "Plan used up"
+            case (.anew, let until?): "Plan started anew at \(clock(until))"
+            case (.anew, nil): "Plan started anew"
+            case (.passed, _): "Its reset time passed"
+            case (.willNotTerminal, let until?), (.willNotConversation, let until?):
+                until <= now ? "Did not go on at \(clock(until))" : "Will not go on at \(clock(until))"
+            case (.willNotTerminal, nil), (.willNotConversation, nil): "Will not go on at the reset"
+            }
+        return words.local(english)
     }
 
     /// The long words, over a chat's field: `whose` plan it is, "Work's
@@ -914,15 +968,16 @@ enum PlanStopWords {
 
     /// What a notice of it is called: "Claude Code reached its 5-hour
     /// limit".
-    static func title(_ limit: String, agent: String) -> String {
-        String(localized: "\(agent) reached its \(ChatWords.local(limit))")
+    /// limit", the Core's words (`PlanStop::title`), as the bell's entry
+    /// says them.
+    static func title(_ limit: String, agent: String, words: ChatWords = .shared) -> String {
+        words.local("\(agent) reached its \(limit)")
     }
 
     /// The fold of a turn its plan stopped: for how long it worked, where
-    /// that can be told.
-    static func fold(_ ms: Int?) -> String {
-        ms.flatMap(ChatTime.duration).map { String(localized: "Plan ran out after \($0)") }
-            ?? String(localized: "Plan ran out")
+    /// that can be told (`plan_stop::fold`).
+    static func fold(_ ms: Int?, words: ChatWords = .shared) -> String {
+        words.local(ms.flatMap(ChatTime.duration).map { "Plan ran out after \($0)" } ?? "Plan ran out")
     }
 }
 

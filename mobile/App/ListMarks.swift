@@ -466,12 +466,14 @@ struct NoticesSheet: View {
                 .foregroundStyle(Self.ink(notice.kind)).frame(width: 22).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(verbatim: notice.title).font(.body.weight(notice.read ? .regular : .semibold)).lineLimit(2)
+                    // The Core's words: "Claude Code reached its 5-hour limit", "Checks failed".
+                    Text(verbatim: ChatWords.local(notice.title)).font(.body.weight(notice.read ? .regular : .semibold))
+                        .lineLimit(2)
                     Spacer(minLength: 6)
                     Text(verbatim: Self.age(notice.at, now: host.clockNow)).font(.footnote).monospacedDigit()
                         .foregroundStyle(Ink.tertiary)
                 }
-                let place = [notice.about, notice.body].filter { !$0.isEmpty }.joined(separator: " · ")
+                let place = [notice.about, ChatWords.local(notice.body)].filter { !$0.isEmpty }.joined(separator: " · ")
                 if !place.isEmpty {
                     Text(verbatim: place).font(.subheadline).foregroundStyle(Ink.secondary).lineLimit(2)
                 }

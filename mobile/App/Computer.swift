@@ -194,6 +194,9 @@ final class Computer: Identifiable {
     @ObservationIgnored var changed: (() -> Void)?
     @ObservationIgnored var onSelect: (() -> Void)?
     @ObservationIgnored var onStatus: ((Facts) -> Void)?
+    /// What would be alerted as an error waits for the next Sidebar answer,
+    /// which tells whether it is a plan's stop (0.29).
+    @ObservationIgnored let heldAlerts = HeldAlerts()
     #if DEBUG && targetEnvironment(simulator)
         @ObservationIgnored var testFrame: ((Terminal) -> Void)?
     #endif
@@ -223,6 +226,7 @@ final class Computer: Identifiable {
         self.profile = profile
         id = profile.id
         selected = profile.selected
+        heldAlerts.tell = { [weak self] facts in self?.onStatus?(facts) }
     }
 
     var selectedTerminal: Terminal? { selected.flatMap { terminals[$0] } }
@@ -1168,6 +1172,8 @@ final class Computer: Identifiable {
         if layout != update { layout = update }
         let offset = Self.offset(update.clock, at: .now, kept: clockOffset)
         if offset != clockOffset { clockOffset = offset }
+        // Its plans are known now: what waited is alerted, in their words.
+        heldAlerts.release()
         let order = update.ordered
         let ids = Set(order)
         if let earlyScreen {
@@ -1222,7 +1228,10 @@ final class Computer: Identifiable {
                 || (old.attentionStatus != update.attentionStatus && update.attentionStatus != "idle")
                 || (update.attentionStatus == "blocked" && update.attentionKind != old.attentionKind)
         {
-            onStatus?(update)
+            heldAlerts.status(update)
+        } else if heldAlerts.holds(update.id), update.attentionStatus != "error" {
+            // It went on: what waited is said no more.
+            heldAlerts.drop(update.id)
         }
     }
 
@@ -1597,3 +1606,50 @@ final class Computer: Identifiable {
 }
 
 enum InspectorTool: String { case changes, files }
+
+/// The alerts of a computer's Terminals whose status a reader of before
+/// shows as an error: each waits for the next Sidebar answer, or three
+/// seconds, whichever comes first, for the plans it tells. A plan's stop
+/// sent its status first is then alerted in its own words, never as an
+/// error. Any other alert goes at once.
+@MainActor final class HeldAlerts {
+    var tell: (Facts) -> Void = { _ in }
+    let wait: Duration
+    private var held = [TerminalID: Facts]()
+    private var timers = [TerminalID: Task<Void, Never>]()
+
+    init(wait: Duration = .seconds(3)) { self.wait = wait }
+
+    /// A status to alert: one of an error waits, any other goes now.
+    func status(_ facts: Facts) {
+        guard facts.attentionStatus == "error" else {
+            drop(facts.id)
+            return tell(facts)
+        }
+        held[facts.id] = facts
+        guard timers[facts.id] == nil else { return }
+        timers[facts.id] = Task { [weak self, wait] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            self?.release(facts.id)
+        }
+    }
+
+    func holds(_ id: TerminalID) -> Bool { held[id] != nil }
+
+    /// What waits is said no more: its Terminal went on.
+    func drop(_ id: TerminalID) {
+        timers.removeValue(forKey: id)?.cancel()
+        held[id] = nil
+    }
+
+    /// A Sidebar answer was read: everything that waited goes, in order.
+    func release() {
+        for id in held.keys.sorted() { release(id) }
+    }
+
+    private func release(_ id: TerminalID) {
+        timers.removeValue(forKey: id)?.cancel()
+        if let facts = held.removeValue(forKey: id) { tell(facts) }
+    }
+}
