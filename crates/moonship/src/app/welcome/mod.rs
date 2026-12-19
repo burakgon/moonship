@@ -443,7 +443,10 @@ impl Welcome {
             Step::Alerts => matches!(now.alerts, Alerts::Granted | Alerts::Unavailable),
             Step::Command => self.command().is_some_and(|command| command.link == command::Link::Ours),
             Step::Project => now.projects > 0,
-            Step::Devices => now.computers > 0 || self.state.chose.contains(&Step::Devices),
+            // Done once a computer is added. Nothing on this computer knows
+            // of a phone paired with it: a phone's route in is one SSH
+            // connection, while it lasts, by an address alone.
+            Step::Devices => now.computers > 0,
         }
     }
 
@@ -593,14 +596,9 @@ impl Welcome {
                 self.added = None;
                 Outcome::AddFolders(folders)
             }
-            Part::AddComputer => {
-                self.state.choose(Step::Devices);
-                Outcome::AddComputer
-            }
-            Part::ConnectPhone => {
-                self.state.choose(Step::Devices);
-                Outcome::ConnectPhone
-            }
+            // A press opens a card; what the person does there counts.
+            Part::AddComputer => Outcome::AddComputer,
+            Part::ConnectPhone => Outcome::ConnectPhone,
         }
     }
 

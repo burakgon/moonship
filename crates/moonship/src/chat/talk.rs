@@ -901,11 +901,20 @@ impl Talk {
         if !self.next_goes(driver) || self.gate {
             return;
         }
-        if let Some(id) = self.queue().first().cloned() {
+        while let Some(id) = self.queue().first().cloned() {
             let Some(mut item) = self.memory(&id).cloned() else { return };
+            // The words of a scheduled run that is gone never go by
+            // themselves: the person may send them again.
+            if item.get("task").and_then(|task| task.num("run")).is_some_and(|run| crate::sys::process(run as i32).is_none()) {
+                item.set("state", "failed");
+                item.set("why", "Its scheduled run ended before its turn came, so it was not sent.");
+                self.put(item);
+                continue;
+            }
             let at = self.new_at();
             item.set("at", at);
             self.dispatch(item, false, driver);
+            return;
         }
     }
 
@@ -933,6 +942,13 @@ impl Talk {
         item.set("state", "sending");
         if steer && let Some(turn) = self.running.clone() {
             item.set("turn", turn);
+        }
+        // A scheduled task's says so where it goes, over it.
+        if let Some(name) = item.get("task").and_then(|task| task.str("name")).map(str::to_owned) {
+            let note = format!("{}-task", item.str("id").unwrap_or_default());
+            self.put(J::obj().with("id", note).with("kind", "note").with("tone", "plain").with("text", format!("Scheduled task “{name}” sent this.")));
+            let at = self.new_at();
+            item.set("at", at);
         }
         // Written before it goes (rule 1): what is not on the disk does not
         // go to the agent at all.
@@ -987,7 +1003,14 @@ impl Talk {
     /// What a driver tells, taken in.
     pub fn apply(&mut self, event: Event, driver: &mut dyn Driver) {
         match event {
-            Event::Set(item) => {
+            Event::Set(mut item) => {
+                // A scheduled task's mark is the chat's own: a driver's
+                // copy of the message keeps it.
+                if item.get("task").is_none()
+                    && let Some(task) = item.str("id").and_then(|id| self.memory(id)).and_then(|old| old.get("task")).cloned()
+                {
+                    item.set("task", task);
+                }
                 self.put(item);
             }
             Event::Grow { id, field, text } => self.grow(&id, field, &text),
@@ -1387,7 +1410,9 @@ impl Talk {
         } else {
             match what {
                 "send" => self.send(who, &key, request, driver),
-                "stop" => self.stop(request.flag("hard"), driver),
+                // A scheduled run that stops its own turn at its time limit
+                // leaves the queue to go on, as an ended turn does.
+                "stop" => self.stop(request.flag("hard"), request.flag("goOn"), driver),
                 "answer" => self.answer(who, &key, request, driver),
                 "option" => self.option(request, driver),
                 "edit" => self.edit(who, request),
@@ -1491,12 +1516,31 @@ impl Talk {
             // The phones say whose a message is: this one nobody wrote.
             item.set("by", "Moonship at the reset");
         }
+        // A scheduled task's words, as its run tells them: never a
+        // program's in a Terminal. They wait their turn behind all else,
+        // and never go into one that runs.
+        let task = request.get("task").filter(|_| !who.inside).and_then(|task| {
+            let id = task.str("id").filter(|id| crate::projects::valid_id(id))?;
+            let name = task.str("name").filter(|n| n.len() <= 300 && !n.chars().any(char::is_control))?;
+            let mut marked = J::obj().with("id", id).with("name", name);
+            // The run's process, while its words wait.
+            if let Some(run) = task.num("run").filter(|n| *n >= 1.0 && *n <= f64::from(i32::MAX)) {
+                marked.set("run", run.floor());
+            }
+            Some(marked)
+        });
+        let when = if task.is_some() { "after" } else { when };
+        let of_task = task.is_some();
+        if let Some(task) = task {
+            item.set("task", task);
+        }
         self.sends.insert(key.to_owned(), id.clone());
         let waiting = !self.queue().is_empty();
         // A person's new message lifts the pause a stop began (0.29), as in
         // T3 Code and Orca: what waited goes first, in its order, then it.
-        // The chat's own "continue" at its plan's reset is no person's.
-        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() {
+        // The chat's own "continue" at its plan's reset is no person's, and
+        // a scheduled task's words are not the person's either.
+        if self.held.as_deref() == Some(PAUSED) && !who.inside && !who.at_reset() && !of_task {
             self.held = None;
             if self.running.is_none() && waiting && !self.holds() {
                 item.set("state", "waiting");
@@ -1526,7 +1570,7 @@ impl Talk {
         Ok(J::obj().with("id", id))
     }
 
-    fn stop(&mut self, hard: bool, driver: &mut dyn Driver) -> Result<J, String> {
+    fn stop(&mut self, hard: bool, go_on: bool, driver: &mut dyn Driver) -> Result<J, String> {
         self.going_stopped();
         if self.running.is_none() {
             // A new workspace's setup under way, or a Terminal's program at
@@ -1542,7 +1586,7 @@ impl Talk {
         }
         // What waits does not go on by itself once a person stopped the
         // turn: Resume sends it.
-        if !self.queue().is_empty() && self.held.is_none() {
+        if !self.queue().is_empty() && self.held.is_none() && !go_on {
             self.held = Some(PAUSED.into());
         }
         Ok(J::obj())
@@ -1654,6 +1698,9 @@ impl Talk {
             .iter()
             .filter(|e| e.kind == "user" && (e.id.starts_with(&self.own) || self.taken.contains(&e.id)))
             .filter_map(|e| self.item(&e.id))
+            // A scheduled task's words are its run's, never the person's to
+            // send again: they go with this chat.
+            .filter(|item| item.get("task").is_none())
             .filter_map(|item| {
                 let mut item = match item.str("state") {
                     Some("failed") => item,
@@ -1674,7 +1721,7 @@ impl Talk {
     pub fn take_unsent(&mut self) {
         let (agent, session) = (self.head.str("agent").unwrap_or_default().to_owned(), self.head.str("session").unwrap_or_default().to_owned());
         let (items, claims) = super::unsent::take(&agent, &session);
-        for item in items {
+        for item in items.into_iter().filter(|item| item.get("task").is_none()) {
             if let Some(id) = item.str("id").filter(|id| !self.ids.contains_key(*id)).map(str::to_owned) {
                 self.put(item);
                 self.taken.push(id);

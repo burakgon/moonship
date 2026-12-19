@@ -92,6 +92,8 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
                 result.choice.model = value.into();
             }
             "--effort" if result.choice.effort.is_empty() => result.choice.effort = value.into(),
+            // A chat's mode at its start, as a scheduled run gives it.
+            "--mode" if result.choice.mode.is_empty() && crate::models::mode_told(value) => result.choice.mode = value.into(),
             _ => return Err(usage.into()),
         }
     }
@@ -100,7 +102,10 @@ fn options<'a>(args: &[&'a str], create: bool) -> Result<Options<'a>, String> {
     }
     // A model of the agent's list, told at its start: never a flag, and
     // never to a shell.
-    let chose = result.choice != crate::models::Choice::default();
+    let chose = crate::models::Choice { mode: String::new(), ..result.choice.clone() } != crate::models::Choice::default();
+    if !result.choice.mode.is_empty() && !result.agent.starts_with("chat:") {
+        return Err(usage.into());
+    }
     let told = if result.choice.none { result.choice.effort.is_empty() } else { crate::models::told(&result.choice.model, &result.choice.effort) };
     if chose && (result.agent.is_empty() || !told) {
         return Err(usage.into());
@@ -197,7 +202,12 @@ impl First<'_> {
     /// A worker before 0.19 sent the words alone. No model said on purpose
     /// is an empty model after the words, which a Core before 0.25 takes
     /// for none said.
+    /// A mode, which only a run of a scheduled task gives, goes fourth: no
+    /// model there is the profile's own.
     fn told(&self) -> Vec<&str> {
+        if !self.choice.mode.is_empty() {
+            return vec![self.task.unwrap_or(""), &self.choice.model, &self.choice.effort, &self.choice.mode];
+        }
         if self.choice.model.is_empty() && !self.choice.none {
             return self.task.into_iter().collect();
         }
@@ -211,7 +221,8 @@ pub(crate) fn first_after<'a>(after: &[&'a str]) -> Option<(Option<&'a str>, cra
     match after {
         [] => Some((None, Default::default())),
         [task] => Some((Some(task), Default::default())),
-        [task, model, effort] => Some(((!task.is_empty()).then_some(*task), crate::models::Choice { model: (*model).into(), effort: (*effort).into(), none: model.is_empty() })),
+        [task, model, effort] => Some(((!task.is_empty()).then_some(*task), crate::models::Choice { model: (*model).into(), effort: (*effort).into(), none: model.is_empty(), ..Default::default() })),
+        [task, model, effort, mode] if crate::models::mode_told(mode) => Some(((!task.is_empty()).then_some(*task), crate::models::Choice { model: (*model).into(), effort: (*effort).into(), none: false, mode: (*mode).into() })),
         _ => None,
     }
 }
@@ -280,7 +291,7 @@ fn an_older_core_supporting_shared_folders_does_not_advertise_first_messages() {
 #[test]
 fn a_new_workspace_tells_its_core_the_first_words_then_the_model_and_effort_and_nothing_more() {
     use crate::models::Choice;
-    let said = Choice { model: "fable".into(), effort: "high".into(), none: false };
+    let said = Choice { model: "fable".into(), effort: "high".into(), none: false, ..Default::default() };
     let none = Choice { none: true, ..Default::default() };
     for task in [None, Some("Fix it")] {
         let told = |choice: &Choice| First { agent: "agent:claude", executable: "agent:claude", task, choice }.told().into_iter().map(str::to_owned).collect::<Vec<_>>();
@@ -288,7 +299,10 @@ fn a_new_workspace_tells_its_core_the_first_words_then_the_model_and_effort_and_
         assert_eq!(told(&Choice::default()), task.into_iter().map(str::to_owned).collect::<Vec<_>>());
         assert_eq!(told(&said), [task.unwrap_or(""), "fable", "high"]);
         assert_eq!(told(&none), [task.unwrap_or(""), "", ""]);
-        for choice in [Choice::default(), said.clone(), none.clone()] {
+        // A run's mode, fourth: a Core of 0.29 starts its chat in it.
+        let run = Choice { mode: "acceptEdits".into(), ..said.clone() };
+        assert_eq!(told(&run), [task.unwrap_or(""), "fable", "high", "acceptEdits"]);
+        for choice in [Choice::default(), said.clone(), none.clone(), run.clone()] {
             let words = told(&choice);
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
             assert_eq!(first_after(&words), Some((task, choice)), "{words:?}");

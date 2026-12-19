@@ -1,7 +1,8 @@
 //! Where a Core keeps its socket, lock and pid: one directory per user,
 //! private to them. `MOONSHIP_RUNTIME_DIR` points elsewhere, as tests do.
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone)]
 pub struct Runtime {
@@ -67,10 +68,58 @@ fn default_dir() -> PathBuf {
 
 #[cfg(target_os = "linux")]
 fn default_dir() -> PathBuf {
-    let uid = crate::sys::uid();
-    let run = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
-    if run.is_dir() { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) }
+    runtime_in(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), crate::sys::uid(), &|p| p.is_dir())
+}
+
+/// The folder of a Linux session whose XDG_RUNTIME_DIR is `xdg`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn runtime_in(xdg: Option<&OsStr>, uid: u32, is_dir: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let run = xdg.map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| PathBuf::from(format!("/run/user/{uid}")));
+    if is_dir(&run) { run.join("moonship") } else { PathBuf::from(format!("/tmp/moonship-{uid}")) }
+}
+
+/// The account's own folder on Linux: its session's, as XDG_RUNTIME_DIR
+/// says, where HOME is the account's home by its password entry, wherever
+/// its desktop keeps it; else the one the system keeps for the account.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn account_runtime(home: Option<&OsStr>, account: Option<&Path>, xdg: Option<&OsStr>, uid: u32, is_dir: &dyn Fn(&Path) -> bool) -> PathBuf {
+    let own = home.zip(account).is_some_and(|(home, account)| same_place(Path::new(home), account));
+    runtime_in(xdg.filter(|_| own), uid, is_dir)
+}
+
+/// Whether two paths name one place, each resolved through its links as
+/// far as it is there, and the rest as written: only to compare them, the
+/// paths used stay as they are written.
+pub(crate) fn same_place(a: &Path, b: &Path) -> bool {
+    fn resolved(path: &Path) -> PathBuf {
+        let mut rest = Vec::new();
+        let mut at = path;
+        loop {
+            if let Ok(real) = at.canonicalize() {
+                return rest.iter().rev().fold(real, |real, part| real.join(part));
+            }
+            match (at.parent(), at.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_owned());
+                    at = parent;
+                }
+                _ => return path.components().collect(),
+            }
+        }
+    }
+    a == b || resolved(a) == resolved(b)
+}
+
+/// Where the person's own directory is, by the account as the system keeps
+/// it, whatever TMPDIR or XDG_RUNTIME_DIR say: a program that lost its
+/// variables is not taken for the person's.
+#[cfg(target_os = "macos")]
+pub(crate) fn account_dir() -> Option<PathBuf> {
+    crate::sys::account_temp().map(|temp| temp.join("moonship"))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn account_dir() -> Option<PathBuf> {
+    let (home, xdg) = (std::env::var_os("HOME"), std::env::var_os("XDG_RUNTIME_DIR"));
+    Some(account_runtime(home.as_deref(), crate::sys::account_home().as_deref(), xdg.as_deref(), crate::sys::uid(), &|p| p.is_dir()))
 }

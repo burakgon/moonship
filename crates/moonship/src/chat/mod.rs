@@ -125,6 +125,9 @@ pub fn told(choice: &crate::models::Choice) -> Vec<String> {
             told.extend(["--effort".to_owned(), choice.effort.clone()]);
         }
     }
+    if crate::models::mode_told(&choice.mode) {
+        told.extend(["--mode".to_owned(), choice.mode.clone()]);
+    }
     told
 }
 
@@ -147,7 +150,7 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         return Some(Err(refused(agent)));
     }
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
-    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --resume and --first and the first words.", argv[0])));
+    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --mode, --resume and --first and the first words.", argv[0])));
     let mut rest = &argv[1..];
     let mut choice = crate::models::Choice::default();
     for (name, value) in [("--model", &mut choice.model), ("--effort", &mut choice.effort)] {
@@ -160,6 +163,14 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     }
     if choice != crate::models::Choice::default() && !crate::models::told(&choice.model, &choice.effort) {
         return wrong();
+    }
+    // The mode a scheduled run starts it in.
+    if let [flag, mode, more @ ..] = rest
+        && flag == "--mode"
+        && crate::models::mode_told(mode)
+    {
+        choice.mode.clone_from(mode);
+        rest = more;
     }
     program.extend(told(&choice));
     if let [flag, id, more @ ..] = rest
@@ -845,6 +856,13 @@ fn tell(listener: &std::os::unix::net::UnixListener, path: &std::path::Path, why
     let _ = std::fs::remove_file(path);
 }
 
+/// The chat of Terminal `terminal` where one runs now: none is started
+/// for it.
+pub fn reach_running(terminal: u32) -> Option<UnixStream> {
+    let path = host::socket_path(&terminal.to_string());
+    UnixStream::connect(&path).ok().filter(|_| !gave_way(&path))
+}
+
 /// A connection to the chat of Terminal `terminal` on this computer: its
 /// own program's, else one that follows the Claude Code conversation that
 /// goes on there, started for it, in 3 seconds at most.
@@ -923,10 +941,23 @@ pub fn bridge(mut channel: UnixStream, terminal: u32, inside: bool) {
     });
 }
 
-/// Whether this command runs in a Terminal, or below an agent of a chat:
-/// both say so in what every process they start inherits.
+/// What tells a process that it runs in a Terminal, or below an agent of
+/// a chat: both say so in what every process they start inherits.
+const IN_TERMINAL: [&str; 3] = ["MOONSHIP_TERMINAL", drive::process::MARK, crate::codex::THREAD];
+
+/// Whether this command runs in a Terminal, or below an agent of a chat.
 fn in_terminal() -> bool {
-    [&"MOONSHIP_TERMINAL", &drive::process::MARK, &crate::codex::THREAD].into_iter().any(|name| std::env::var_os(name).is_some())
+    IN_TERMINAL.into_iter().any(|name| std::env::var_os(name).is_some())
+}
+
+/// `command` as a part of Moonship starts it, which gives words by itself
+/// under its own name (`moonship chat give TERMINAL --by NAME`): with
+/// nothing that would tell it it runs in a Terminal.
+pub(crate) fn as_a_part(command: &mut std::process::Command) -> &mut std::process::Command {
+    for name in IN_TERMINAL {
+        command.env_remove(name);
+    }
+    command
 }
 
 /// Answers, a change of form: a person's, never a program's in a Terminal.
@@ -1242,7 +1273,11 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
         Ok(line) => line,
         Err(why) => return Given::Refused(why),
     };
-    let agent = title(line.hello.str("agent").unwrap_or_default());
+    let named = line.hello.str("agent").unwrap_or_default();
+    let agent = title(named);
+    // Words for Claude Code or Pi that go on in a Terminal are typed there;
+    // a chat's own program and a server are sent them.
+    let typed = line.state.flag("follows") && matches!(agent_of(named), Some(crate::agents::Agent::Claude | crate::agents::Agent::Pi));
     // Its item is told by the key it is sent with, also before the answer.
     let Ok(key) = journal::new_id() else { return Given::Refused("The words could not be given a key.".into()) };
     let request = giving(&key, words);
@@ -1258,7 +1293,7 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
                 "sent" | "unsure" => return Given::Sent(id.clone()),
                 "failed" => return Given::Refused(why.unwrap_or_else(|| "It was not sent.".into())),
                 "sending" if why.is_some() => return Given::Waiting(id.clone(), why.unwrap_or_default()),
-                "waiting" => return Given::Waiting(id.clone(), why.unwrap_or_else(|| "It waits in the conversation's queue.".into())),
+                "waiting" => return Given::Waiting(id.clone(), why.or_else(|| busy(agent, terminal, &state, typed)).unwrap_or_else(|| "It waits in the conversation's queue.".into())),
                 _ => {}
             }
         }
@@ -1286,12 +1321,22 @@ pub fn give(terminal: u32, words: &str, by: &str) -> Given {
     }
     let Some(id) = id else { return Given::Refused("The chat did not answer.".into()) };
     // Still on its way: why, as the chat's state tells it.
-    let why = match state.str("phase").unwrap_or_default() {
-        "asking" => format!("{agent} in Terminal {terminal} asks something. It is typed once that is answered."),
-        "working" | "compacting" => format!("{agent} in Terminal {terminal} is working. It is typed once it can take it."),
-        _ => format!("It is being typed into Terminal {terminal}."),
-    };
+    let why = busy(agent, terminal, &state, typed).unwrap_or_else(|| match typed {
+        true => format!("It is being typed into Terminal {terminal}."),
+        false => format!("It is on its way to {agent} in Terminal {terminal}."),
+    });
     Given::Waiting(id, why)
+}
+
+/// Why words wait while the agent is busy, as the chat's `state` tells it,
+/// `typed` where they are typed into its Terminal: none where it is not.
+fn busy(agent: &str, terminal: u32, state: &J, typed: bool) -> Option<String> {
+    let goes = if typed { "typed" } else { "sent" };
+    match state.str("phase").unwrap_or_default() {
+        "asking" => Some(format!("{agent} in Terminal {terminal} asks something. It is {goes} once that is answered.")),
+        "working" | "compacting" => Some(format!("{agent} in Terminal {terminal} is working. It is {goes} once it can take it.")),
+        _ => None,
+    }
 }
 
 /// The request [`give`] sends with `key`: after what goes on, never into
