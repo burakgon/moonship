@@ -16,6 +16,7 @@ mod codex;
 mod cli;
 mod consult;
 mod conversations;
+mod cookies;
 mod directory;
 mod core;
 mod crash;
