@@ -236,6 +236,8 @@
 - An action runs nothing when an agent’s turn ends, and is not typed into a Terminal without running. Open In has no command of your own.
 - The pull request page has no labels or reactions, does not edit or delete a posted comment, and does not approve or review another person’s pull request.
 - Issues are read one project at a time, the first 50 by the filters, and an issue’s title and words are not edited in the window.
+- A scheduled task is made on its page or with moonship tasks, not from a message of a chat, and an issue is filed on its page, not from a message or a note.
+- Discard and Stage take whole files: some lines of a file are not discarded or staged alone.
 - Rows of the list are not dragged into another order, and a workspace does not nest under the one it was made from.
 - A project’s actions and its profile are not on its page yet. Its variables come from no secret store such as the keychain.
 - A PDF opens page by page on a Mac alone.
