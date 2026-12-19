@@ -127,11 +127,11 @@ pub fn until_words(until: u64, now: u64) -> String {
 }
 
 pub const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+pub const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// The year, month and day of a day counted from 1970-01-01, as Howard
 /// Hinnant's `civil_from_days` (public domain) has it.
-fn civil(days: i64) -> (i64, u32, u32) {
+pub fn civil(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -199,7 +199,12 @@ impl Bar {
     /// Lets go of the rows chosen: whether any were.
     pub fn let_go(&mut self) -> bool {
         self.list.anchor = None;
-        !std::mem::take(&mut self.list.picked).is_empty()
+        let any = !std::mem::take(&mut self.list.picked).is_empty();
+        if any {
+            // The bar of the rows chosen goes, and the rows have its room.
+            self.lay_out_list();
+        }
+        any
     }
 
     /// Chooses the row at a pixel with ⌘, or the rows from the one chosen
@@ -232,6 +237,7 @@ impl Bar {
                 self.list.anchor = Some(row);
             }
         }
+        self.lay_out_list();
         true
     }
 
@@ -246,7 +252,17 @@ impl Bar {
         let ws = self.workspace_id(focus)?.to_owned();
         let group = self.list.groups.iter().find(|group| group.name == self.list.active)?;
         let entry = group.rows.iter().find(|entry| entry.workspace == ws)?;
-        let row = if entry.own { Row::Terminal(self.root(focus)) } else { Row::Workspace(ws) };
+        let row = match entry.own {
+            // A project's own folder is its heading: only an agent of it
+            // is a row.
+            true => {
+                let root = self.root(focus);
+                entry.agents.iter().find(|agent| agent.terminal == root)?;
+                Row::Terminal(root)
+            }
+            false if entry.start.is_none() => Row::Workspace(ws),
+            false => return None,
+        };
         Some((group.name.clone(), row))
     }
 
@@ -557,7 +573,12 @@ impl Bar {
     /// is muted: what the Dock may count.
     pub fn unseen_kinds(&self) -> impl Iterator<Item = (crate::notifications::Kind, bool)> + '_ {
         use crate::notifications::Kind;
-        self.sidebar.unseen.iter().filter(|&&id| self.looked != Some(id)).map(|&id| {
+        // A row the person put away is not waited for.
+        let put = |id: u32| match self.workspace_id(id) {
+            Some(ws) if self.sidebar.list.mark(&Row::Workspace(ws.to_owned())).is_some() => true,
+            _ => self.sidebar.list.mark(&Row::Terminal(self.root(id))).is_some(),
+        };
+        self.sidebar.unseen.iter().filter(move |&&id| self.looked != Some(id) && !put(id)).map(|&id| {
             let kind = match self.alert_sound(id) {
                 Some(super::super::alerts::Sound::Blocked) => Kind::Asks,
                 Some(super::super::alerts::Sound::Error) => Kind::Failed,
@@ -583,5 +604,84 @@ impl Bar {
             .collect();
         all.sort_by_key(|one| std::cmp::Reverse(one.at));
         all
+    }
+}
+
+/// The height the bar of the rows chosen takes at the list's foot, in
+/// points.
+pub(super) const CHOSEN: f64 = 48.;
+
+impl Bar {
+    /// While rows are chosen, a bar at the list's foot says how many and
+    /// does to them all what a row's buttons do: its card first, then its
+    /// buttons from the right, Let Go last.
+    pub(super) fn chosen_bar(&self) -> Vec<(Rect, Action)> {
+        let picked = &self.list.picked;
+        if picked.is_empty() || !self.listed() {
+            return Vec::new();
+        }
+        let side = self.side();
+        let card = Rect { x: self.px(10.), y: self.list_bottom() + self.px(4.), width: side - self.px(20.), height: self.px(CHOSEN - 8.) };
+        let square = self.px(30.);
+        let mut x = card.x + card.width - self.px(5.);
+        let mut next = || {
+            x -= square;
+            let r = Rect { x, y: card.y + (card.height - square) / 2, width: square, height: square };
+            x -= self.px(2.);
+            r
+        };
+        let rows = picked.clone();
+        let put = |how: How| Action::Put { rows: rows.clone(), how };
+        let mut bar = vec![(next(), Action::LetGo)];
+        if rows.iter().all(|(_, row)| matches!(row, Row::Workspace(_))) {
+            bar.push((next(), put(How::Archive)));
+        }
+        bar.push((next(), put(How::SnoozeMenu)));
+        let done = rows.iter().all(|(computer, row)| self.mark_of(computer, row).is_some_and(|mark| mark.put == Put::Done));
+        bar.push((next(), put(if done { How::Back } else { How::Done })));
+        // The card is pressed for nothing: it only keeps a press off the
+        // rows under it.
+        bar.push((card, Action::Chosen));
+        bar
+    }
+
+    /// Draws a piece of the bar of the rows chosen: whether it was one.
+    pub(super) fn chosen_marks(&self, r: Rect, action: &Action, over: bool, theme: &Theme, p: &mut Paint<'_, '_>) -> bool {
+        let c = &theme.chrome;
+        let icon = match action {
+            Action::Chosen => {
+                p.fill(r, 10., tint(theme.accent(), 0x26));
+                let count = self.list.picked.len();
+                let words = if count == 1 { "1 chosen".to_owned() } else { format!("{count} chosen") };
+                p.text(Rect { x: r.x + self.px(14.), width: r.width - self.px(150.), ..r }, &words, Style::Title, Align::Start, c.label);
+                return true;
+            }
+            Action::LetGo => Icon::Close,
+            Action::Put { how: How::Done, .. } => Icon::Check,
+            Action::Put { how: How::Back, .. } => Icon::Check,
+            Action::Put { how: How::SnoozeMenu, .. } => Icon::Clock,
+            Action::Put { how: How::Archive, .. } => Icon::Archive,
+            _ => return false,
+        };
+        if over {
+            p.fill(r, 8., c.hover);
+        }
+        let lit = matches!(action, Action::Put { how: How::Back, .. });
+        p.icon(r, icon, if lit { theme.accent() } else if over { c.label } else { c.secondary });
+        true
+    }
+
+    /// What a button of the bar of the rows chosen does, for its tooltip and
+    /// the window's tests.
+    pub(super) fn chosen_words(action: &Action) -> Option<(&'static str, &'static str)> {
+        Some(match action {
+            Action::Chosen => ("list-chosen", ""),
+            Action::LetGo => ("list-chosen-let-go", "Let go (Esc)"),
+            Action::Put { how: How::Done, .. } => ("list-chosen-done", "Mark all as Done"),
+            Action::Put { how: How::Back, .. } => ("list-chosen-back", "Mark all as Not Done"),
+            Action::Put { how: How::SnoozeMenu, .. } => ("list-chosen-snooze", "Snooze all"),
+            Action::Put { how: How::Archive, .. } => ("list-chosen-archive", "Archive all (deletes nothing)"),
+            _ => return None,
+        })
     }
 }

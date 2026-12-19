@@ -216,6 +216,16 @@ impl Core {
         });
     }
 
+    /// Reads what was posted of a row: of its workspace, or of the Terminals
+    /// of its tab.
+    fn read_row(&mut self, row: &Row) {
+        let layout = &self.layout;
+        self.list.notices.read_where(|n| match row {
+            Row::Workspace(ws) => n.workspace == *ws,
+            Row::Terminal(tab) => n.terminal != 0 && layout.tab_of(n.terminal) == *tab,
+        });
+    }
+
     /// Marks Done the rows whose agents finished and that nobody looked at
     /// for as many days as the settings say: a task's workspace, or an
     /// agent in a project's own folder.
@@ -290,7 +300,13 @@ impl Core {
                 ["notifications", most] => Reply::Text { text: self.list.notices.json(most.parse().map_err(|_| format!("not a number: {most}"))?) },
                 ["done", id, rest @ ..] => {
                     let why = rest.first().map_or(Some(Why::Person), |word| Why::named(word)).ok_or("why is person, merged, untouched or task")?;
-                    done(&self.mark_done(row(id)?, why).to_string())
+                    let row = row(id)?;
+                    let marked = self.mark_done(row.clone(), why);
+                    // What a person put away they have dealt with.
+                    if marked && why == Why::Person {
+                        self.read_row(&row);
+                    }
+                    done(&marked.to_string())
                 }
                 ["snooze", id, until] => {
                     let row = row(id)?;
@@ -315,6 +331,7 @@ impl Core {
                     if !matches!(row, Row::Workspace(_)) || !self.row_here(&row) {
                         return Err(format!("no workspace {id} on this computer"));
                     }
+                    self.read_row(&row);
                     done(&self.list.rows.put(row, Put::Archived, Why::Person, now).to_string())
                 }
                 ["restore", id] => done(&self.list.rows.restore(&row(id)?).to_string()),

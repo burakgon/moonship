@@ -1809,7 +1809,13 @@ impl Viewer {
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
                         Command::NewTabCard => self.open_agent_picker(view),
-                        Command::MarkDone | Command::Snooze | Command::Archive | Command::Notifications | Command::ArchivedWorkspaces | Command::MuteWorkspace => {
+                        Command::MarkDone
+                        | Command::Snooze
+                        | Command::Archive
+                        | Command::Notifications
+                        | Command::ArchivedWorkspaces
+                        | Command::MuteWorkspace
+                        | Command::NotificationSettings => {
                             self.tidy_command(view, command);
                         }
                         Command::Computers => self.open_computers(view, None),
@@ -3560,7 +3566,7 @@ impl Viewer {
         self.draw_agent_picker(view, &mut over);
         self.draw_agents_card(view, &mut over);
         self.draw_usage(&mut over);
-        self.draw_tidy(&mut over);
+        self.draw_tidy(view, &mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {
             asked.question.draw(self.size, self.glyphs.scale, &self.theme, &mut over);

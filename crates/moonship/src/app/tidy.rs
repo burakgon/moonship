@@ -244,6 +244,8 @@ pub fn ways(rings: &Rings, kind: Kind, muted: bool, now: u64) -> Ways {
 pub enum Spot {
     /// Mark All Read, or Try Again.
     Head,
+    /// What rings: the page of it.
+    Gear,
     Row(usize),
     /// A row's second button: Delete… of an archived workspace.
     Other(usize),
@@ -256,6 +258,7 @@ pub enum Outcome {
     /// A press it leaves to what is under it.
     Through,
     Head,
+    Gear,
     Row(usize),
     Other(usize),
     /// The menu of a row.
@@ -284,6 +287,8 @@ pub struct Floating {
     pub head: Option<&'static str>,
     /// What it says with nothing to list: a line, and one under it.
     pub empty: (&'static str, &'static str),
+    /// A button at the head's end for the page of what rings.
+    pub gear: bool,
     top: f64,
     hover: Option<Spot>,
 }
@@ -297,6 +302,7 @@ struct Laid {
     card: Rect,
     head: Rect,
     button: Option<Rect>,
+    gear: Option<Rect>,
     view: Rect,
     rows: Vec<Rect>,
     full: i32,
@@ -304,25 +310,34 @@ struct Laid {
 
 impl Floating {
     pub fn new(anchor: Option<Rect>, title: &'static str, empty: (&'static str, &'static str)) -> Floating {
-        Floating { anchor, title, head: None, empty, top: 0., hover: None }
+        Floating { anchor, title, head: None, empty, gear: false, top: 0., hover: None }
     }
 
     fn lay_out(&self, lines: &[Line], size: (usize, usize), scale: f64, above: i32) -> Laid {
         let px = |n: f64| (n * scale).round() as i32;
         let w = size.0 as i32;
-        let width = px(WIDE).min(w - px(24.)).max(0);
+        let width = px(if self.anchor.is_some() { WIDE } else { 540. }).min(w - px(24.)).max(0);
         let full = px(ROW) * lines.len().max(2) as i32;
-        let (x, bottom) = match self.anchor {
-            Some(anchor) => ((anchor.x - px(8.)).clamp(px(12.), (w - px(12.) - width).max(px(12.))), above - px(10.)),
-            None => ((w - width) / 2, above - px(60.)),
+        let card = match self.anchor {
+            // Over the button it opened from.
+            Some(anchor) => {
+                let (x, bottom) = ((anchor.x - px(8.)).clamp(px(12.), (w - px(12.) - width).max(px(12.))), above - px(10.));
+                let height = (px(HEAD) + px(1.) + full).min((bottom - px(52.)).max(px(HEAD + ROW)));
+                Rect { x, y: bottom - height, width, height }
+            }
+            // A page of its own: from the window's top, as a sheet.
+            None => {
+                let top = px(90.);
+                let height = (px(HEAD) + px(1.) + full).min((above - px(40.) - top).max(px(HEAD + ROW)));
+                Rect { x: (w - width) / 2, y: top, width, height }
+            }
         };
-        let room = (bottom - px(52.)).max(px(HEAD + ROW));
-        let height = (px(HEAD) + px(1.) + full).min(room);
-        let card = Rect { x, y: bottom - height, width, height };
         let head = Rect { height: px(HEAD), ..card };
+        let gear = self.gear.then(|| Rect { x: card.x + card.width - px(8.) - px(28.), y: head.y + (head.height - px(28.)) / 2, width: px(28.), height: px(28.) });
+        let end = gear.map_or(card.x + card.width - px(8.), |r| r.x - px(4.));
         let button = self.head.map(|words| {
             let wide = (Style::Entry.wide(words) * scale).ceil() as i32 + px(20.);
-            Rect { x: card.x + card.width - px(8.) - wide, y: head.y + (head.height - px(28.)) / 2, width: wide, height: px(28.) }
+            Rect { x: end - wide, y: head.y + (head.height - px(28.)) / 2, width: wide, height: px(28.) }
         });
         let view = Rect { x: card.x, y: head.y + head.height + px(1.), width: card.width, height: (card.height - head.height - px(1.)).max(0) };
         let mut y = view.y - (self.top * scale).round() as i32;
@@ -334,7 +349,7 @@ impl Floating {
                 r
             })
             .collect();
-        Laid { card, head, button, view, rows, full }
+        Laid { card, head, button, gear, view, rows, full }
     }
 
     fn buttons(line: &Line, r: Rect, scale: f64) -> Vec<Rect> {
@@ -355,6 +370,9 @@ impl Floating {
     fn at(&self, laid: &Laid, lines: &[Line], x: f64, y: f64, scale: f64) -> Option<Spot> {
         if laid.button.is_some_and(|r| r.contains(x, y)) {
             return Some(Spot::Head);
+        }
+        if laid.gear.is_some_and(|r| r.contains(x, y)) {
+            return Some(Spot::Gear);
         }
         if !laid.view.contains(x, y) {
             return None;
@@ -403,6 +421,7 @@ impl Floating {
                     }
                     MouseKind::Down => match spot {
                         Some(Spot::Head) => return Outcome::Head,
+                        Some(Spot::Gear) => return Outcome::Gear,
                         Some(Spot::Row(at)) => return Outcome::Row(at),
                         Some(Spot::Other(at)) => return Outcome::Other(at),
                         None => {}
@@ -424,7 +443,7 @@ impl Floating {
         let mut p = Paint { marks, scale };
         let hair = p.px(1.).max(1);
         let head = laid.head;
-        let end = laid.button.map_or(head.x + head.width - p.px(16.), |r| r.x - p.px(8.));
+        let end = laid.button.or(laid.gear).map_or(head.x + head.width - p.px(16.), |r| r.x - p.px(8.));
         let words = Rect { x: head.x + p.px(16.), width: end - head.x - p.px(16.), ..head };
         p.text(words, self.title, Style::Title, Align::Start, c.label);
         let title_w = (Style::Title.wide(self.title) * scale).ceil() as i32 + p.px(8.);
@@ -434,6 +453,13 @@ impl Floating {
                 p.fill(r, 7., c.hover);
             }
             p.text(r, said, Style::Entry, Align::Center, if self.hover == Some(Spot::Head) { c.label } else { c.secondary });
+        }
+        if let Some(r) = laid.gear {
+            let lit = self.hover == Some(Spot::Gear);
+            if lit {
+                p.fill(r, 7., c.hover);
+            }
+            p.sized(r, Icon::Settings, 15., if lit { c.label } else { c.secondary });
         }
         p.fill(Rect { x: head.x, y: head.y + head.height, width: head.width, height: hair }, 0., c.rule);
         if lines.is_empty() {
@@ -491,6 +517,9 @@ impl Floating {
         if let (Some(r), Some(words)) = (laid.button, self.head) {
             let _ = writeln!(out, "button {name}-head {r} {words}");
         }
+        if let Some(r) = laid.gear {
+            let _ = writeln!(out, "button {name}-settings {r} Notification Settings");
+        }
         if lines.is_empty() {
             let _ = writeln!(out, "{name}-empty | {} | {}", self.empty.0, self.empty.1);
         }
@@ -527,4 +556,345 @@ pub fn bell_lines(list: &[Read], theme: &Theme) -> Vec<Line> {
             Line { icon, ink, title: n.title.clone(), end: crate::notifications::age(now, n.at), under, unread: !n.read, buttons: Vec::new() }
         })
         .collect()
+}
+
+/// The card that asks until when the rows chosen are snoozed: a field, what
+/// it reads as, and Snooze.
+pub struct Until {
+    pub rows: Vec<(String, crate::rows::Row)>,
+    pub field: super::text_field::TextField,
+    hover: Option<u8>,
+}
+
+/// What a press or a key on the card did.
+pub enum UntilOutcome {
+    Stay,
+    Close,
+    Snooze(u64),
+}
+
+struct UntilLaid {
+    card: Rect,
+    title: Rect,
+    line: Rect,
+    field: Rect,
+    reading: Rect,
+    cancel: Rect,
+    snooze: Rect,
+}
+
+impl Until {
+    pub fn new(rows: Vec<(String, crate::rows::Row)>) -> Until {
+        Until { rows, field: super::text_field::TextField::default(), hover: None }
+    }
+
+    /// What the field reads as now.
+    pub fn reading(&self) -> Result<u64, &'static str> {
+        until(&self.field.value, crate::core::seconds(), super::new_tab::offset())
+    }
+
+    fn lay_out(size: (usize, usize), scale: f64) -> UntilLaid {
+        let px = |n: f64| (n * scale).round() as i32;
+        let width = px(440.).min(size.0 as i32 - px(24.)).max(0);
+        let card = Rect { x: (size.0 as i32 - width) / 2, y: px(110.), width, height: px(214.) };
+        let inner = |y: f64, height: f64| Rect { x: card.x + px(20.), y: card.y + px(y), width: card.width - px(40.), height: px(height) };
+        let button = |words: &str, end: i32| {
+            let wide = (Style::Entry.wide(words) * scale).ceil() as i32 + px(28.);
+            Rect { x: end - wide, y: card.y + card.height - px(52.), width: wide, height: px(32.) }
+        };
+        let snooze = button("Snooze", card.x + card.width - px(20.));
+        let cancel = button("Cancel", snooze.x - px(8.));
+        UntilLaid { card, title: inner(18., 24.), line: inner(44., 18.), field: inner(72., 34.), reading: inner(114., 18.), cancel, snooze }
+    }
+
+    pub fn input(&mut self, event: &Event, size: (usize, usize), scale: f64, view: View) -> UntilOutcome {
+        let laid = Until::lay_out(size, scale);
+        let snooze = |me: &Until| me.reading().map_or(UntilOutcome::Stay, UntilOutcome::Snooze);
+        match event {
+            Event::Text(words) | Event::Paste(words) => {
+                self.field.clear_composing();
+                self.field.insert(words, matches!(event, Event::Paste(_)));
+            }
+            Event::Marked { text, selected } => {
+                self.field.composing.clone_from(text);
+                self.field.composing_cursor = *selected;
+            }
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing && key.code == 0x35 => return UntilOutcome::Close,
+            Event::Key(key) if key.kind == Some(KeyKind::Down) && !key.composing && matches!(key.code, 0x24 | 0x4c) => return snooze(self),
+            Event::Key(key) if key.kind == Some(KeyKind::Down) => {
+                self.field.edit_key(view, key);
+            }
+            Event::Mouse(mouse) => {
+                let hover = if laid.cancel.contains(mouse.x, mouse.y) {
+                    Some(0)
+                } else if laid.snooze.contains(mouse.x, mouse.y) {
+                    Some(1)
+                } else {
+                    None
+                };
+                if hover != self.hover {
+                    self.hover = hover;
+                }
+                match mouse.kind {
+                    MouseKind::Moved => window::set_pointer(if laid.field.contains(mouse.x, mouse.y) { Pointer::Text } else if hover.is_some() { Pointer::Link } else { Pointer::Arrow }),
+                    MouseKind::Down if !laid.card.contains(mouse.x, mouse.y) => return UntilOutcome::Close,
+                    MouseKind::Down if hover == Some(0) => return UntilOutcome::Close,
+                    MouseKind::Down if hover == Some(1) => return snooze(self),
+                    MouseKind::Down | MouseKind::Dragged if laid.field.contains(mouse.x, mouse.y) || self.field.dragging => {
+                        let text = Rect { x: laid.field.x + (10. * scale).round() as i32, width: laid.field.width - (20. * scale).round() as i32, ..laid.field };
+                        self.field.dragging = mouse.kind == MouseKind::Down || self.field.dragging;
+                        self.field.locate_in(Style::Entry, mouse.x, text, scale, mouse.kind == MouseKind::Dragged || mouse.modifiers & desktop::window::modifiers::SHIFT != 0, mouse.clicks);
+                    }
+                    MouseKind::Up => self.field.dragging = false,
+                    _ => {}
+                }
+            }
+            _ => return UntilOutcome::Stay,
+        }
+        view.request_frame();
+        UntilOutcome::Stay
+    }
+
+    /// Draws it; where its caret is, for the input method.
+    pub fn draw(&self, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let laid = Until::lay_out(size, scale);
+        let c = &theme.chrome;
+        frame(laid.card, 12., scale, theme, marks);
+        let mut p = Paint { marks, scale };
+        let many = self.rows.len();
+        let title = if many == 1 { "Snooze until".to_owned() } else { format!("Snooze {many} rows until") };
+        p.text(laid.title, &title, Style::Title, Align::Start, c.label);
+        p.text(laid.line, "A time, or a day and a time: 16:30, tomorrow 9:00, fri 14:00, 24 dec, 3d", Style::Message, Align::Start, c.tertiary);
+        let ring = p.px(1.).max(1);
+        let f = laid.field;
+        p.fill(Rect { x: f.x - ring, y: f.y - ring, width: f.width + 2 * ring, height: f.height + 2 * ring }, 8.5, tint(theme.accent(), 0xb0));
+        p.fill(f, 8., c.tile);
+        let text = Rect { x: f.x + p.px(10.), width: f.width - p.px(20.), ..f };
+        let caret = self.field.paint_in(Style::Entry, &mut p, theme, text, true, "tomorrow 9:00");
+        let (said, ink) = match self.reading() {
+            _ if self.field.value.trim().is_empty() => ("Comes back at the time you type, or sooner if its agent asks or fails.".to_owned(), c.tertiary),
+            Ok(at) => (format!("Comes back {}", until_line(at)), c.secondary),
+            Err(why) => (why.to_owned(), theme.status_label("error")),
+        };
+        p.text(laid.reading, &said, Style::Message, Align::Start, ink);
+        if self.hover == Some(0) {
+            p.fill(laid.cancel, 8., c.hover);
+        }
+        p.text(laid.cancel, "Cancel", Style::Entry, Align::Center, c.label);
+        let ready = self.reading().is_ok();
+        p.fill(laid.snooze, 8., if ready { tint(theme.accent(), if self.hover == Some(1) { 0xe0 } else { 0xff }) } else { tint(c.secondary, 0x30) });
+        p.text(laid.snooze, "Snooze", Style::Entry, Align::Center, if ready { [0xff, 0xff, 0xff] } else { c.tertiary });
+        caret
+    }
+
+    pub fn describe(&self, size: (usize, usize), scale: f64) -> String {
+        let laid = Until::lay_out(size, scale);
+        let reading = match self.reading() {
+            Ok(at) => until_line(at),
+            Err(why) => why.to_owned(),
+        };
+        format!(
+            "until card {} | {}\nfield until {} {}\nuntil-reading | {reading}\nbutton until-cancel {} Cancel\nbutton until-snooze {} Snooze {}\n",
+            laid.card,
+            self.rows.len(),
+            laid.field,
+            self.field.value,
+            laid.cancel,
+            laid.snooze,
+            if self.reading().is_ok() { "ready" } else { "off" }
+        )
+    }
+}
+
+/// When a row comes back, said whole: `Fri 25 Dec 14:00`.
+pub fn until_line(at: u64) -> String {
+    use super::sidebar::tidy::{MONTHS, WEEKDAYS, civil};
+    let offset = super::new_tab::offset();
+    let day = (at as i64 + offset).div_euclid(86_400);
+    let (_, month, date) = civil(day);
+    let minute = ((at as i64 + offset).rem_euclid(86_400) / 60) as u16;
+    let weekday = WEEKDAYS.get((day + 4).rem_euclid(7) as usize).copied().unwrap_or_default();
+    let month = MONTHS.get(month as usize - 1).copied().unwrap_or_default();
+    format!("{weekday} {date} {month} {}", crate::notifications::clock(minute))
+}
+
+/// When a time a person typed is, by this computer's clock: `16:30`,
+/// `9pm`, `tomorrow 9:00`, `fri 14:00`, `24 dec`, `dec 24 8:00`,
+/// `2026-12-24 9:00`, `in 2h`, `45m`, `3d`, `1w`. A day without a time is
+/// at 09:00; a time of day already gone today is tomorrow's.
+pub fn until(typed: &str, now: u64, offset: i64) -> Result<u64, &'static str> {
+    const HOW: &str = "Type a time such as 16:30, tomorrow 9:00, fri 14:00, 24 dec or 3d.";
+    let typed = typed.trim().to_lowercase();
+    let words: Vec<&str> = typed.strip_prefix("in ").unwrap_or(&typed).split_whitespace().collect();
+    if words.is_empty() {
+        return Err(HOW);
+    }
+    let local = now as i64 + offset;
+    let today = local.div_euclid(86_400);
+    // A span from now: `45m`, `2h`, `3d`, `1w`, or `2 hours`.
+    let span = |number: &str, unit: &str| -> Option<i64> {
+        let n: i64 = number.parse().ok().filter(|n| (1..=10_000).contains(n))?;
+        let unit = match unit {
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+            "d" | "day" | "days" => 86_400,
+            "w" | "week" | "weeks" => 7 * 86_400,
+            _ => return None,
+        };
+        Some(n * unit)
+    };
+    let split = |word: &str| {
+        let at = word.find(|c: char| !c.is_ascii_digit()).unwrap_or(word.len());
+        (word.get(..at).unwrap_or_default().to_owned(), word.get(at..).unwrap_or_default().to_owned())
+    };
+    let spanned = match words.as_slice() {
+        [one] => {
+            let (number, unit) = split(one);
+            span(&number, &unit)
+        }
+        [number, unit] => span(number, unit),
+        _ => None,
+    };
+    if let Some(seconds) = spanned {
+        return within(now as i64 + seconds, now);
+    }
+    // A time of day: `16:30`, `9`, `9pm`, `9:15am`.
+    let clock = |word: &str| -> Option<i64> {
+        let (word, half) = match (word.strip_suffix("am"), word.strip_suffix("pm")) {
+            (Some(word), _) => (word, Some(0)),
+            (_, Some(word)) => (word, Some(12)),
+            _ => (word, None),
+        };
+        let (hour, minute) = word.split_once([':', '.']).unwrap_or((word, "0"));
+        let (hour, minute): (i64, i64) = (hour.parse().ok()?, minute.parse().ok()?);
+        if !(0..60).contains(&minute) {
+            return None;
+        }
+        let hour = match half {
+            Some(_) if !(1..=12).contains(&hour) => return None,
+            Some(add) => hour % 12 + add,
+            None if (0..24).contains(&hour) => hour,
+            None => return None,
+        };
+        Some(hour * 3600 + minute * 60)
+    };
+    let (day, time) = match words.as_slice() {
+        [time] if let Some(at) = clock(time) => (if today * 86_400 + at > local { today } else { today + 1 }, Some(at)),
+        [day, rest @ ..] => {
+            let (day, rest) = match day_of(day, rest.first().copied(), today) {
+                Some((day, used)) => (day, rest.get(used..).unwrap_or_default()),
+                None => return Err(HOW),
+            };
+            match rest {
+                [] => (day, None),
+                [time] => (day, Some(clock(time).ok_or(HOW)?)),
+                _ => return Err(HOW),
+            }
+        }
+        _ => return Err(HOW),
+    };
+    let at = day * 86_400 + time.unwrap_or(9 * 3600) - offset;
+    within(at, now)
+}
+
+/// A time a row can be snoozed until: one to come, within a year.
+fn within(at: i64, now: u64) -> Result<u64, &'static str> {
+    let now = now as i64;
+    if at <= now {
+        return Err("That time has passed. Choose another time.");
+    }
+    if at - now > crate::rows::LONGEST_SNOOZE as i64 {
+        return Err("A row is snoozed for a year at most.");
+    }
+    Ok(at as u64)
+}
+
+/// The day a word names, and how many words that took: `today`,
+/// `tomorrow`, a weekday after today, `24 dec` or `dec 24` (this year's
+/// or next), or `2026-12-24`.
+fn day_of(word: &str, next: Option<&str>, today: i64) -> Option<(i64, usize)> {
+    use crate::app::sidebar::tidy::{MONTHS, WEEKDAYS, civil};
+    match word {
+        "today" => return Some((today, 1)),
+        "tomorrow" | "tmrw" => return Some((today + 1, 1)),
+        _ => {}
+    }
+    if let Some(weekday) = WEEKDAYS.iter().position(|name| word.len() >= 3 && word.starts_with(&name.to_lowercase())) {
+        let now = (today + 4).rem_euclid(7);
+        let ahead = (weekday as i64 - now).rem_euclid(7);
+        return Some((today + if ahead == 0 { 7 } else { ahead }, 1));
+    }
+    let month_of = |word: &str| MONTHS.iter().position(|name| word.len() >= 3 && word.starts_with(&name.to_lowercase())).map(|at| at as u32 + 1);
+    let (year, ..) = civil(today);
+    let date = |month: u32, day: u32| -> Option<i64> {
+        let first = days_from_civil(year, month, day)?;
+        Some(if first < today { days_from_civil(year + 1, month, day)? } else { first })
+    };
+    if let Some(month) = month_of(word) {
+        let day: u32 = next?.parse().ok()?;
+        return Some((date(month, day)?, 2));
+    }
+    if let Ok(day) = word.parse::<u32>()
+        && let Some(month) = next.and_then(month_of)
+    {
+        return Some((date(month, day)?, 2));
+    }
+    let mut parts = word.splitn(3, '-');
+    let (year, month, day) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    Some((days_from_civil(year, month, day)?, 1))
+}
+
+/// The day counted from 1970-01-01 of a date, as Howard Hinnant's
+/// `days_from_civil` (public domain) has it; none for a date that is not.
+fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
+    let long = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        _ => return None,
+    };
+    if !(1..=long).contains(&day) || !(1970..=9999).contains(&year) {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some(era * 146_097 + doe - 719_468)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a person types reaches no panic, whatever it is, and the forms
+    /// the card offers read as it says.
+    #[test]
+    fn a_typed_time_never_panics_and_reads_as_the_card_says() {
+        // Saturday 2026-12-19 01:30 UTC, the clock three hours east.
+        let (now, offset) = (1_797_643_800, 3 * 3600);
+        for odd in ["", " ", "ı", "İstanbul", "9:", ":30", "25:00", "13pm", "0am", "99999999999999999999h", "-3d", "2026-02-30", "2026--", "feb", "31 feb", "fri fri", "in", "in in 2h", "€", "12:60", "１２:００", "9:5"] {
+            let _ = until(odd, now, offset);
+        }
+        let local = |at: u64| crate::app::sidebar::tidy::civil((at as i64 + offset).div_euclid(86_400));
+        let clock = |at: u64| ((at as i64 + offset).rem_euclid(86_400) / 60) as u16;
+        assert_eq!(until("2h", now, offset), Ok(now + 7200));
+        assert_eq!(until("in 45 minutes", now, offset), Ok(now + 2700));
+        // 04:30 there: 16:30 is today's, 03:00 tomorrow's.
+        let at = until("16:30", now, offset).unwrap();
+        assert_eq!((local(at), clock(at)), ((2026, 12, 19), 16 * 60 + 30));
+        let at = until("3am", now, offset).unwrap();
+        assert_eq!((local(at), clock(at)), ((2026, 12, 20), 3 * 60));
+        let at = until("fri 14:00", now, offset).unwrap();
+        assert_eq!((local(at), clock(at)), ((2026, 12, 25), 14 * 60));
+        let at = until("24 dec", now, offset).unwrap();
+        assert_eq!((local(at), clock(at)), ((2026, 12, 24), 9 * 60));
+        let at = until("Jan 2 8:15", now, offset).unwrap();
+        assert_eq!((local(at), clock(at)), ((2027, 1, 2), 8 * 60 + 15));
+        assert!(until("2026-12-01", now, offset).is_err());
+        assert!(until("2028-01-01", now, offset).is_err());
+    }
 }

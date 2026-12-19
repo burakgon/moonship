@@ -60,6 +60,8 @@ pub enum Part {
     /// The card that sets up Moonship's skill and hook in the agents.
     Agents,
     File,
+    /// The page of what rings.
+    Notifications,
 }
 
 /// What the window is to do after an event.
@@ -76,6 +78,8 @@ pub enum Outcome {
     Profiles,
     /// The settings file, in the editor the system has for it.
     File,
+    /// The page of what rings.
+    Notifications,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -117,12 +121,13 @@ enum Row {
     Profiles,
     /// Moonship's skill and hook in the agents.
     Skill,
+    Notifications,
 }
 
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs]),
+    ("Moonship", &[Row::Sounds, Row::Notifications, Row::Awake, Row::Updates, Row::OpenAs]),
     ("Agents", &[Row::Profiles, Row::Skill]),
 ];
 
@@ -145,6 +150,7 @@ impl Row {
             Row::OpenAs => "Agents open as",
             Row::Profiles => "Profiles",
             Row::Skill => "Moonship's skill and hook",
+            Row::Notifications => "Notifications",
         }
     }
 
@@ -168,6 +174,7 @@ impl Row {
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
+            Row::Notifications => "What rings for each kind, your own sound, quiet hours.".into(),
         })
     }
 
@@ -206,6 +213,7 @@ impl Row {
             Part::OpenAs => Row::OpenAs,
             Part::Profiles => Row::Profiles,
             Part::Agents => Row::Skill,
+            Part::Notifications => Row::Notifications,
             Part::Close | Part::File => return None,
         })
     }
@@ -568,6 +576,7 @@ impl SettingsScreen {
             Part::OpenAs => (if settings.chat { "Chat" } else { "Terminal" }).into(),
             Part::Agents => "Set Up…".into(),
             Part::Profiles => "Open Agents".into(),
+            Part::Notifications => "Choose…".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -650,6 +659,7 @@ impl SettingsScreen {
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
+                    Row::Notifications => controls.push((Part::Notifications, at(right, wide(Style::Tab, "Choose…") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
@@ -749,6 +759,7 @@ impl SettingsScreen {
             Part::Folder,
             Part::Option,
             Part::Sounds,
+            Part::Notifications,
             Part::Awake,
             Part::Updates,
             Part::OpenAs,
@@ -846,6 +857,7 @@ impl SettingsScreen {
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
+            Part::Notifications => Outcome::Notifications.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1169,7 +1181,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles => {
+            Part::Agents | Part::Profiles | Part::Notifications => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1210,6 +1222,7 @@ impl SettingsScreen {
                 Part::OpenAs => "agents-open-as",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
+                Part::Notifications => "notifications",
                 Part::File => "open-file",
                 Part::Close => "close",
             };
@@ -1378,7 +1391,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..17 {
+        for _ in 0..18 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1387,9 +1400,9 @@ mod tests {
         }
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
-        assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..16], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
-        assert_eq!(seen[16], Part::Look(Look::Dark));
+        assert_eq!(seen[9..12], [Part::Sounds, Part::Notifications, Part::Awake]);
+        assert_eq!(seen[13..17], [Part::OpenAs, Part::Profiles, Part::Agents, Part::File]);
+        assert_eq!(seen[17], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

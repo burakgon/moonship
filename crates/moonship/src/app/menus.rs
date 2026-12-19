@@ -128,10 +128,12 @@ pub enum Command {
     ArchivedWorkspaces = 304,
     /// The alerts of the workspace in front, muted or not.
     MuteWorkspace = 305,
+    /// The page of what rings.
+    NotificationSettings = 306,
 }
 
 impl Command {
-    const ALL: [Command; 75] = [
+    const ALL: [Command; 76] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -207,6 +209,7 @@ impl Command {
         Command::Notifications,
         Command::ArchivedWorkspaces,
         Command::MuteWorkspace,
+        Command::NotificationSettings,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -250,7 +253,7 @@ impl Command {
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
             | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | MarkDone | Snooze | Archive | Notifications
-            | ArchivedWorkspaces | MuteWorkspace => Reach::Front,
+            | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
         }
     }
 }
@@ -429,6 +432,7 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Notifications", Command::Notifications as isize, "i", COMMAND | SHIFT),
             Do("Archived Workspaces…", Command::ArchivedWorkspaces as isize, "", 0),
+            Do("Notification Settings…", Command::NotificationSettings as isize, "", 0),
         ],
     },
     Menu {

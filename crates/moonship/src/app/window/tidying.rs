@@ -6,7 +6,7 @@ use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::icons::Icon;
 use crate::app::sidebar::{Action, Filter, How, Seeing};
-use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Toast};
+use crate::app::tidy::{self, Floating, Line, Notices, Outcome, Toast, Until, UntilOutcome};
 use crate::notifications::{Kind, Ways};
 use crate::rows::{Put, Row};
 
@@ -18,6 +18,8 @@ pub(super) struct Tidying {
     notices: Notices,
     bell: Option<Floating>,
     archived: Option<Floating>,
+    until: Option<Until>,
+    rings: Option<crate::app::rings::Page>,
 }
 
 /// How many seconds a snooze's choice is from now, by this computer's
@@ -83,6 +85,12 @@ impl Viewer {
                 }
             }
             Action::Bell => self.toggle_bell(view),
+            Action::Chosen => {}
+            Action::LetGo => {
+                if let Some(bar) = &mut self.bar {
+                    bar.let_go();
+                }
+            }
             Action::Issues => {
                 if let Some(command) = crate::app::sidebar::foot_row::issues_command() {
                     self.handle(view, Event::Command(command as isize));
@@ -134,6 +142,7 @@ impl Viewer {
             }
             Command::Notifications => self.toggle_bell(view),
             Command::ArchivedWorkspaces => self.open_archived(view),
+            Command::NotificationSettings => self.open_rings(view),
             _ => self.toast(Toast::failed("Choose a workspace or an agent in the list first.".into())),
         }
         view.request_frame();
@@ -142,8 +151,16 @@ impl Viewer {
     /// Puts rows where the person chose, says so with Undo, and lets go of
     /// the rows chosen.
     fn put_rows(&mut self, view: View, rows: Vec<(String, Row)>, how: How) {
-        if matches!(how, How::SnoozeMenu) {
-            return self.snooze_menu(view, rows);
+        match how {
+            How::SnoozeMenu => return self.snooze_menu(view, rows),
+            How::SnoozeUntil => {
+                self.tidying.bell = None;
+                self.tidying.archived = None;
+                self.tidying.until = Some(Until::new(rows));
+                view.request_frame();
+                return;
+            }
+            _ => {}
         }
         let Some(bar) = &self.bar else { return };
         let now = crate::core::seconds();
@@ -169,7 +186,7 @@ impl Viewer {
                         How::Back => vec!["restore".into(), word.clone()],
                         How::Snooze(after) => vec!["snooze".into(), word.clone(), format!("+{after}")],
                         How::Archive => vec!["archive".into(), word.clone()],
-                        How::Mute(_) | How::SnoozeMenu => continue,
+                        How::Mute(_) | How::SnoozeMenu | How::SnoozeUntil => continue,
                     };
                     let back = match before.map(|mark| mark.put) {
                         None => vec!["restore".into(), word.clone()],
@@ -200,7 +217,7 @@ impl Viewer {
             How::Archive => format!("Archived {who}. Nothing was deleted."),
             How::Mute(true) => format!("Muted {who}"),
             How::Mute(false) => format!("Unmuted {who}"),
-            How::SnoozeMenu => String::new(),
+            How::SnoozeMenu | How::SnoozeUntil => String::new(),
         };
         self.tidying.sending.push(tidy::send(asks, view.waker()));
         if let Some(bar) = &mut self.bar {
@@ -227,8 +244,11 @@ impl Viewer {
         }
         for (words, after) in snoozes(now) {
             let until = crate::app::sidebar::tidy::until_words(now + after, now);
+            let until = until.strip_prefix("Tomorrow ").unwrap_or(&until);
             menu.add(format!("{words} · {until}"), Offer::List(Action::Put { rows: rows.clone(), how: How::Snooze(after) }));
         }
+        menu.rule();
+        menu.add("Until a Time…", Offer::List(Action::Put { rows, how: How::SnoozeUntil }));
         self.offer_at(view, menu, None);
     }
 
@@ -303,8 +323,18 @@ impl Viewer {
         let anchor = self.bar.as_ref().and_then(|bar| bar.bell_button());
         let mut bell = Floating::new(anchor, "Notifications", ("No notifications yet", "What an agent finishes, asks or fails at is listed here, newest first."));
         bell.head = (self.tidying.notices.unread > 0).then_some("Mark All Read");
+        bell.gear = true;
         self.tidying.bell = Some(bell);
         self.tidying.notices.again();
+        view.request_frame();
+    }
+
+    /// The page of what rings.
+    pub(super) fn open_rings(&mut self, view: View) {
+        self.tidying.bell = None;
+        self.tidying.archived = None;
+        self.tidying.until = None;
+        self.tidying.rings = Some(crate::app::rings::Page::new(&self.settings.rings));
         view.request_frame();
     }
 
@@ -349,6 +379,47 @@ impl Viewer {
     pub(super) fn tidy_input(&mut self, view: View, event: &Event) -> bool {
         let (size, scale) = (self.size, self.glyphs.scale);
         let above = self.bar.as_ref().map_or(size.1 as i32, |bar| bar.above_foot());
+        // The page of what rings holds every key and press.
+        if let Some(page) = &mut self.tidying.rings {
+            if !matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_)) {
+                return false;
+            }
+            use crate::app::rings::Outcome as Rang;
+            match page.input(event, &self.settings.rings, size, scale, view) {
+                Rang::Stay => {}
+                Rang::Close => self.tidying.rings = None,
+                Rang::Play => self.play_alert(alerts::Sound::Done),
+                Rang::Write(name, value) => {
+                    let written = self.write_setting(view, name, &value).is_ok();
+                    if let Some(page) = &mut self.tidying.rings {
+                        page.read(&self.settings.rings);
+                        if written && page.closing {
+                            self.tidying.rings = None;
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+        // The card that asks until when holds every key and press.
+        if let Some(card) = &mut self.tidying.until {
+            if !matches!(event, Event::Key(_) | Event::Text(_) | Event::Paste(_) | Event::Marked { .. } | Event::Mouse(_) | Event::Scroll(_)) {
+                return false;
+            }
+            match card.input(event, size, scale, view) {
+                UntilOutcome::Stay => {}
+                UntilOutcome::Close => {
+                    self.tidying.until = None;
+                    view.request_frame();
+                }
+                UntilOutcome::Snooze(at) => {
+                    let Some(card) = self.tidying.until.take() else { return true };
+                    let after = at.saturating_sub(crate::core::seconds()).max(60);
+                    self.put_rows(view, card.rows, How::Snooze(after));
+                }
+            }
+            return true;
+        }
         if let Some(bell) = &mut self.tidying.bell {
             let lines = tidy::bell_lines(&self.tidying.notices.list, &self.theme);
             match bell.input(event, &lines, size, scale, above, view) {
@@ -362,6 +433,10 @@ impl Viewer {
                 Outcome::Head => {
                     let computer = self.connection.name().to_owned();
                     self.tidy_action(view, Action::Read { computer, number: None, read: true });
+                    return true;
+                }
+                Outcome::Gear => {
+                    self.open_rings(view);
                     return true;
                 }
                 Outcome::Row(at) | Outcome::Other(at) => {
@@ -404,7 +479,7 @@ impl Viewer {
                         view.request_frame();
                     }
                 }
-                Outcome::Close | Outcome::Head => {
+                Outcome::Close | Outcome::Head | Outcome::Gear => {
                     self.tidying.archived = None;
                     view.request_frame();
                     return true;
@@ -568,7 +643,7 @@ impl Viewer {
         here + self.fleet.waiting()
     }
 
-    pub(super) fn draw_tidy(&self, over: &mut Vec<Mark<'_>>) {
+    pub(super) fn draw_tidy(&self, view: View, over: &mut Vec<Mark<'_>>) {
         let (size, scale) = (self.size, self.glyphs.scale);
         let above = self.bar.as_ref().map_or(size.1 as i32, |bar| bar.above_foot());
         if let Some(toast) = &self.tidying.toast {
@@ -589,7 +664,17 @@ impl Viewer {
         }
         if let Some(page) = &self.tidying.archived {
             let (_, lines) = self.archived_lines();
-            page.draw(&lines, &self.computer_title(), None, size, scale, above, &self.theme, over);
+            page.draw(&lines, &format!("{} · kept whole until you delete one", self.computer_title()), None, size, scale, above, &self.theme, over);
+        }
+        if let Some(card) = &self.tidying.until
+            && let Some(at) = card.draw(size, scale, &self.theme, over)
+        {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
+        }
+        if let Some(page) = &self.tidying.rings
+            && let Some(at) = page.draw(&self.settings.rings, self.settings.sounds, size, scale, &self.theme, over)
+        {
+            view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }
     }
 
@@ -611,6 +696,12 @@ impl Viewer {
         if let Some(page) = &self.tidying.archived {
             let (_, lines) = self.archived_lines();
             out.push_str(&page.describe("archived", &lines, size, scale, above));
+        }
+        if let Some(card) = &self.tidying.until {
+            out.push_str(&card.describe(size, scale));
+        }
+        if let Some(page) = &self.tidying.rings {
+            out.push_str(&page.describe(&self.settings.rings, size, scale));
         }
         out
     }

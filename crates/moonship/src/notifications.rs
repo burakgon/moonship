@@ -297,11 +297,14 @@ impl Notices {
     /// gives them theirs.
     pub fn load(path: Option<&Path>, owner: crate::restore::Owner) -> Notices {
         let bytes = path.and_then(|path| read_limited(path, LARGEST));
-        match bytes.and_then(|bytes| Notices::decode(&bytes)) {
+        let notices = match bytes.and_then(|bytes| Notices::decode(&bytes)) {
             Some((notices, theirs)) if theirs == owner => notices,
             Some((notices, _)) => Notices { stale: true, ..notices },
             None => Notices::default(),
-        }
+        };
+        // A Core started anew tells a revision no window saw before, so
+        // that each asks for the list again.
+        Notices { revision: crate::core::seconds(), ..notices }
     }
 
     /// The Terminal a press on one goes to: none while the numbers are of
@@ -429,7 +432,7 @@ impl Ways {
         if on { Ways(self.0 | way.0) } else { Ways(self.0 & !way.0) }
     }
 
-    fn words(self) -> String {
+    pub fn words(self) -> String {
         let words: Vec<&str> = Ways::NAMED.iter().filter(|(way, _)| self.has(*way)).map(|(_, word)| *word).collect();
         if words.is_empty() { "off".into() } else { words.join(" ") }
     }

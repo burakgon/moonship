@@ -320,6 +320,10 @@ pub enum Action {
     Read { computer: String, number: Option<u64>, read: bool },
     /// Shows what the person chose of the list.
     See(super::tidy::Seeing),
+    /// Lets go of the rows chosen.
+    LetGo,
+    /// The bar of the rows chosen, pressed where it has no button.
+    Chosen,
 }
 
 /// Where rows are put, or what is done to them.
@@ -332,6 +336,8 @@ pub enum How {
     Snooze(u64),
     /// The times to snooze until, as a menu.
     SnoozeMenu,
+    /// The card that asks until when.
+    SnoozeUntil,
     /// A time of one's own, typed.
     Archive,
     Mute(bool),
@@ -986,10 +992,11 @@ impl Bar {
 
     /// With the bar at the window's bottom, Computers and Settings are in
     /// it, and the list gains the height their row took.
-    fn list_bottom(&self) -> i32 {
+    pub(super) fn list_bottom(&self) -> i32 {
         let notice = if self.notice().is_some() { 38. } else { 0. };
         let foot = if self.foot.on { 0. } else { 44. };
-        (self.above() - self.px(foot + notice)).max(self.list_top())
+        let chosen = if self.list.picked.is_empty() { 0. } else { super::tidy::CHOSEN };
+        (self.above() - self.px(foot + notice + chosen)).max(self.list_top())
     }
 
     /// What a line above the foot says: an update, or that there is
@@ -1025,6 +1032,7 @@ impl Bar {
             let y = if self.foot.on { self.above() - self.px(38.) } else { bottom - self.px(82.) };
             fixed.push((line(y, 34.), Action::Notice));
         }
+        fixed.extend(self.chosen_bar());
         if self.foot.on {
             return fixed;
         }
@@ -1264,6 +1272,9 @@ impl Bar {
         }
         if self.list_action_at(x, y) == Some(Action::Bell) {
             return Some(Button::Bell.tip(self.sidebar.notices.1).into());
+        }
+        if let Some((_, tip)) = self.list_action_at(x, y).as_ref().and_then(Bar::chosen_words).filter(|(_, tip)| !tip.is_empty()) {
+            return Some(tip.into());
         }
         Some(Cow::Borrowed(match self.list_action_at(x, y)? {
             Action::Hide => keys("Hide the sidebar (⌘B)", "Hide the sidebar (Ctrl+Alt+Shift+B)"),
@@ -1641,6 +1652,9 @@ impl Bar {
                 super::foot_row::draw(&mut p, r, button, over, self.sidebar.notices.1, theme);
                 continue;
             }
+            if self.chosen_marks(r, &action, over, theme, &mut p) {
+                continue;
+            }
             if action == Action::New && self.new_work {
                 p.fill(r, 9., c.focus);
             } else if over {
@@ -1720,6 +1734,11 @@ impl Bar {
                 Action::Bell => ("bell", format!("Notifications {}", self.sidebar.notices.1).into()),
                 Action::Issues => ("issues", "Issues".into()),
                 Action::Tasks => ("tasks", "Scheduled Tasks".into()),
+                ref chosen if Bar::chosen_words(chosen).is_some() => {
+                    let (name, _) = Bar::chosen_words(chosen).unwrap_or_default();
+                    let count = if action == Action::Chosen { self.list.picked.len().to_string() } else { String::new() };
+                    (name, count.into())
+                }
                 Action::Notice => ("notice", self.notice().map(|(_, text, _)| text).unwrap_or_default()),
                 _ => continue,
             };

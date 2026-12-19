@@ -919,7 +919,7 @@ impl Viewer {
                 self.show_on(view, &computer, terminal);
             }
             Action::Starting(id) => self.open_start(view, id),
-            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Filter | Action::Bell | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) => {}
+            Action::Done { .. } | Action::Snooze { .. } | Action::Shelf { .. } | Action::Filter | Action::Bell | Action::Issues | Action::Tasks | Action::Put { .. } | Action::Read { .. } | Action::See(_) | Action::LetGo | Action::Chosen => {}
         }
         view.request_frame();
     }
