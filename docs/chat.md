@@ -121,7 +121,9 @@ begins its conversation there (`thread/start`, in the chat's folder) with the fi
 `session` from then on. What was chosen before it (model, effort, mode) is the conversation's from its start; nothing
 else is chosen for Codex: its own settings say how it may work. A turn of Plan First begins with `approvalPolicy`
 `never` and a `readOnly` sandbox whatever was chosen, since Codex's own Plan mode sets no sandbox, and once it ends the
-thread is told the access choice again (0.29). `moonship chat --agent codex --resume THREAD` goes on
+thread is told the access choice again unless a message waits to begin the next turn. A mode holds from the moment
+it is chosen: until Codex tells it back (`thread/settings/updated`), the next turn carries it as its
+`collaborationMode` (0.29). `moonship chat --agent codex --resume THREAD` goes on
 with a conversation of Codex's found again: what was said is read from the server, said by nobody in particular. One
 Codex no longer has (a thread without a turn is not kept) is a note, "Codex no longer has this conversation. What was
 said stays here; the next message begins a new one.", and the next message does. `can` has "terminal": `form

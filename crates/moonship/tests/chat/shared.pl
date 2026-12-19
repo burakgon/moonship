@@ -5,7 +5,7 @@
 # what it does; lines that begin with a slash drive the stand-in itself. `app-server daemon start` starts the
 # server alone in the background, as a chat of its own does; files in HOME make it a Codex nobody signed in
 # to (codex-signed-out), one older than the daemon (codex-old), one whose server does not come (codex-down), or
-# one whose server comes late (codex-slow).
+# one whose server comes late (codex-slow), or one that answers a change of settings late (codex-settings-late).
 use strict;
 use warnings;
 use Cwd;
@@ -308,7 +308,12 @@ sub hear {
     }
     if ($method eq 'thread/backgroundTerminals/clean') { logged("$method $t->{id} open=" . join ',', sort keys %{ $t->{open} }); $t->{open} = {}; return $ok->({}) }
     if ($method eq 'thread/backgroundTerminals/list') { return $ok->({ data => [map { { itemId => $_->{item}{id}, command => $_->{item}{command} } } grep { $_->{item}{type} eq 'commandExecution' } values %{ $t->{open} }], nextCursor => undef }) }
-    if ($method eq 'thread/settings/update') { $ok->({}); return chosen($t, $params) }
+    if ($method eq 'thread/settings/update') {
+        # One that answers late (codex-settings-late): a message sent at once goes before it tells what it took.
+        return after(1.5, sub { $ok->({}); chosen($t, $params) }) if -e "$ENV{HOME}/codex-settings-late";
+        $ok->({});
+        return chosen($t, $params);
+    }
     if ($method eq 'turn/start') {
         chosen($t, $params) if $params->{collaborationMode};
         # One it takes as the connection goes: nobody hears that it did.
