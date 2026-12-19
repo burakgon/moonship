@@ -188,7 +188,8 @@ fn hooks_and_signing_are_reported_but_never_run_until_confirmation() {
         assert_ne!(before.fingerprint(), preview.fingerprint());
         assert_eq!(commit(before, "obsolete"), Err(STALE));
         assert!(!repo.0.join("marker").exists());
-        assert_eq!(commit(preview, "confirmed"), Err(COMMIT_FAILED));
+        // What the hook printed is kept for the person and the agent.
+        assert_eq!(commit(preview, "confirmed"), Err(REFUSED));
         assert!(repo.0.join("marker").is_file());
         assert_eq!(repo.git(&["for-each-ref"]), "");
     });

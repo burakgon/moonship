@@ -1132,7 +1132,9 @@ impl Shipping {
             let chosen: Vec<String> = state.files.iter().filter(|row| form.chosen(row)).flat_map(state::Row::paths).map(str::to_owned).collect();
             return Some((format!("Discard Changes to {} Chosen Files…", form.count(&state.files)), chosen));
         }
-        Some(("Discard Changes…".into(), row.paths().map(str::to_owned).collect()))
+        // A deleted file comes back, as VS Code and Orca say it.
+        let title = if row.status == 'D' { "Restore File…" } else { "Discard Changes…" };
+        Some((title.into(), row.paths().map(str::to_owned).collect()))
     }
 
     /// What the menu of a file in conflict offers: the ways its row offers

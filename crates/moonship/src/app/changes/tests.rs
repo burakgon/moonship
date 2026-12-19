@@ -207,7 +207,7 @@ fn closed_reviews_keep_their_notes_for_their_workspace() {
     books.restore(&mut ui);
     assert!(ui.review.notes.is_empty());
     let offers = |ui: &Changes| ui.offers().into_iter().map(|(title, _)| title).collect::<Vec<_>>();
-    assert_eq!(offers(&ui), ["Copy Patch", "Copy Path", "Open File", "Bring Back the Note"]);
+    assert_eq!(offers(&ui), ["Copy Patch", "Copy Path", "Open File", "Next Change", "Previous Change", "Bring Back the Note"]);
     ui.review.bring_back();
     ui.select(1, false);
     assert_eq!(offers(&ui), ["Copy Lines", "Copy Path", "Open File", "İş.rs#3   Why?", "Delete Note"]);

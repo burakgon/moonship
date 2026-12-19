@@ -183,7 +183,8 @@ fn reply(host: &Client, folder: &Path, row: &str) -> String {
 #[test]
 fn the_panel_follows_the_branch_the_files_and_the_commits() {
     let mut ship = Ship::new();
-    assert_eq!(ship.panel(), ["branch topic from main", "empty No changes"]);
+    // Nothing to do: the step that would come is dim, with why.
+    assert_eq!(ship.panel(), ["branch topic from main", "next Commit off", "more Other steps", "reason Nothing to commit.", "empty No changes"]);
     ship.write("src/draw.rs", "one\nTWO\nthree\n");
     ship.write("notes.txt", "new\n");
     ship.stir();
@@ -236,14 +237,14 @@ fn a_right_click_on_a_file_offers_its_diff_itself_and_its_path() {
         std::fs::remove_file(folder.join("src/pane.rs")).unwrap();
     });
     ship.see("\nship-file 1 ");
-    assert_eq!(ship.app.menu_of("ship-file 0"), ["Open Diff", "Open File", "Copy Path"]);
+    assert_eq!(ship.app.menu_of("ship-file 0"), ["Open Diff", "Open File", "Copy Path", "Discard Changes…"]);
     ship.app.choose("Copy Path");
     assert!(ship.app.ask("pasteboard").contains("/Orbit/README.md"));
     ship.app.right_click("ship-file 0");
     ship.app.choose("Open File");
     ship.see("\nfile-tab README.md ");
     // One that is gone can only be compared.
-    assert_eq!(ship.app.menu_of("ship-file 1"), ["Open Diff", "Copy Path"]);
+    assert_eq!(ship.app.menu_of("ship-file 1"), ["Open Diff", "Copy Path", "Restore File…"]);
     ship.app.choose("Open Diff");
     ship.see(" D src/pane.rs −1 front\n");
 }
@@ -516,7 +517,8 @@ fn a_push_is_made_with_one_press_and_one_refused_says_why() {
     let head = ship.git(&["rev-parse", "HEAD"]);
     until(|| std::fs::read_to_string(ship.host.0.join("server.git/refs/heads/topic")).is_ok_and(|tip| tip.trim() == head));
     ship.see(" Open the pull request on your Git server in a browser.\n");
-    assert!(!ship.app.scene().contains("\nship next "), "{}", ship.app.scene());
+    // What would come is dim: this computer opens none there.
+    assert!(ship.panel().contains(&"next Open pull request off".to_owned()), "{:?}", ship.panel());
     // The server does not take the next one.
     install_in(&ship.host, "server.git/hooks/pre-receive", "#!/bin/sh\nsleep 0.3\nexit 1\n");
     ship.write("README.md", "three\n");
@@ -554,7 +556,9 @@ fn the_button_follows_the_pull_request_on_github() {
     std::thread::sleep(std::time::Duration::from_millis(600));
     assert_eq!(ship.asked(), 1);
     ship.app.click("ship more");
-    assert_eq!(ship.app.menu(), ["Refresh"]);
+    // The other steps of the branch are there, Refresh last; no pull request.
+    let menu = ship.app.menu();
+    assert!(menu.last().is_some_and(|last| last == "Refresh") && !menu.iter().any(|item| item.starts_with("View")), "{menu:?}");
     ship.app.choose("Refresh");
     ship.see(" View #128\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
@@ -567,7 +571,8 @@ fn the_button_follows_the_pull_request_on_github() {
     ship.see(" Commit 1 file…\n");
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
     ship.app.click("ship more");
-    assert_eq!(ship.app.menu(), ["View #128", "Refresh"]);
+    let menu = ship.app.menu();
+    assert!(menu.first().is_some_and(|first| first == "View #128") && menu.last().is_some_and(|last| last == "Refresh"), "{menu:?}");
     ship.git(&["checkout", "-q", "README.md"]);
     ship.stir();
     ship.see(" View #128\n");
@@ -584,7 +589,7 @@ fn a_merged_workspace_is_deleted_from_the_button() {
     let mut ship = Ship::at_github("MERGED SUCCESS");
     // The project's own folder is nothing to delete.
     see(&mut ship.app, "\nship pull ");
-    assert!(!ship.panel().iter().any(|line| line.starts_with("next ")), "{:?}", ship.panel());
+    assert!(!ship.panel().iter().any(|line| line.starts_with("next Delete")), "{:?}", ship.panel());
     let home = ship.host.0.clone();
     ship.git(&["switch", "-q", "main"]);
     let id = first_workspace(&ship.host.ok(&["projects", "list"])).to_owned();
@@ -733,7 +738,7 @@ fn notes_on_several_files_wait_for_each_other_and_find_their_lines_again() {
     ship.stir();
     see(&mut ship.app, " +more\n");
     ship.app.click("change more");
-    assert_eq!(ship.app.menu(), ["Copy Patch", "Copy Path", "Open File", "README.md#3   Three of what?", "Delete Note"]);
+    assert_eq!(ship.app.menu(), ["Copy Patch", "Copy Path", "Open File", "Next Change", "Previous Change", "Hide Whitespace", "Show Whole File", "README.md#3   Three of what?", "Delete Note"]);
     ship.app.choose("Delete Note");
     assert!(!ship.app.scene().contains("change-note"), "{}", ship.app.scene());
     ship.app.click("change more");

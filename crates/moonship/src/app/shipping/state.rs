@@ -595,9 +595,9 @@ impl State {
             Some(paused) => format!("Continue {}", paused.operation.word()),
             None if !self.files.is_empty() => self.says(Step::Commit),
             None if self.ahead > 0 => self.says(Step::Push),
-            // Pushed, with commits of its own: a pull request is what would
-            // come, where this computer can open one.
-            None if self.published && self.has_commits() => "Open pull request".into(),
+            // Pushed, with commits of its own and no pull request yet: one
+            // is what would come, where this computer can open one.
+            None if self.published && self.has_commits() && self.pull.is_none() => "Open pull request".into(),
             None => "Commit".into(),
         }
     }
