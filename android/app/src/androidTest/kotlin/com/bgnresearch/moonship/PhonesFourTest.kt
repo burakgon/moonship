@@ -200,9 +200,11 @@ internal class PhonesFourTest : ProjectClient() {
         Thread.sleep(500)
         shot("pull-conversation-foot")
         if (exists("pull-review")) { tap("pull-review"); Thread.sleep(600); shot("pull-review-menu"); back() }
+        node("pull-list").performScrollToNode(hasTestTag("pull-tab-files"))
         tap("pull-tab-files")
         Thread.sleep(1_500)
         shot("pull-files")
+        node("pull-list").performScrollToNode(hasTestTag("pull-tab-checks"))
         tap("pull-tab-checks")
         Thread.sleep(800)
         shot("pull-checks")
