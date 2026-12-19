@@ -1109,7 +1109,14 @@ impl Welcome {
     fn row(pen: &mut Pen<'_, '_, '_>, at: Rect, lead: Lead, title_words: &str, line: Line<'_>, button: Button<'_>, end_words: End<'_>) -> i32 {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
-        let r = Rect { height: px(ROW), ..at };
+        let button_w = button.as_ref().map_or(0, |(_, words, _)| pen.button_wide(words));
+        let end_w = end_words.map_or(0, |(words, _)| (Style::Note.wide(words) * pen.scale).ceil() as i32 + px(8.));
+        let text_x = at.x + px(13. + 34. + 12.);
+        let room = at.x + at.width - px(14.) - button_w.max(end_w) - px(if button_w + end_w > 0 { 12. } else { 0. }) - text_x;
+        // Words too long for a narrow window take a second line, and the
+        // row grows for it; a line of code stays one, beside its Copy.
+        let lines = if line.1 == Style::Code { Vec::new() } else { wrap(line.0, line.1, room, scale, 2) };
+        let r = Rect { height: px(ROW) + if lines.len() > 1 { px(17.) } else { 0 }, ..at };
         Self::group(pen, r);
         let tile = Rect { x: r.x + px(13.), y: r.y + (r.height - px(34.)) / 2, width: px(34.), height: px(34.) };
         match lead {
@@ -1119,14 +1126,15 @@ impl Welcome {
                 pen.icon(tile, icon, 18., |t| t.chrome.label);
             }
         }
-        let button_w = button.as_ref().map_or(0, |(_, words, _)| pen.button_wide(words));
-        let end_w = end_words.map_or(0, |(words, _)| (Style::Note.wide(words) * pen.scale).ceil() as i32 + px(8.));
-        let text_x = tile.x + tile.width + px(12.);
-        let room = r.x + r.width - px(14.) - button_w.max(end_w) - px(if button_w + end_w > 0 { 12. } else { 0. }) - text_x;
         pen.text(Rect { x: text_x, y: r.y + px(11.), width: room, height: px(18.) }, title_words, Style::Name, Align::Start, |t| t.chrome.label);
-        // A line of code keeps room after it for its Copy.
-        let line_room = if line.1 == Style::Code { room - px(COPY) } else { room };
-        pen.text(Rect { x: text_x, y: r.y + px(31.), width: line_room, height: px(17.) }, line.0, line.1, Align::Start, line.2);
+        if lines.len() > 1 {
+            for (n, words) in lines.iter().enumerate() {
+                pen.text(Rect { x: text_x, y: r.y + px(31.) + n as i32 * px(17.), width: room, height: px(17.) }, words, line.1, Align::Start, line.2);
+            }
+        } else {
+            let line_room = if line.1 == Style::Code { room - px(COPY) } else { room };
+            pen.text(Rect { x: text_x, y: r.y + px(31.), width: line_room, height: px(17.) }, line.0, line.1, Align::Start, line.2);
+        }
         pen.said(&format!("{title_words}: {}", line.0));
         if let Some((part, words, face)) = button {
             let b = Rect { x: r.x + r.width - px(14.) - button_w, y: r.y + (r.height - px(BUTTON)) / 2, width: button_w, height: px(BUTTON) };
