@@ -23,23 +23,26 @@ fn says(scene: &str, prefix: &str) -> Option<String> {
 fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
     let host = Client::new();
     let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("settings");
+    app.ask("settings terminal");
     see(&mut app, "\nsetting-line new-terminals-run ");
     let scene = app.scene();
     assert_eq!(says(&scene, "setting-line new-terminals-run ").as_deref(), Some("A program with its arguments, such as /bin/zsh -l. Empty runs your login shell."));
     assert_eq!(says(&scene, "setting-line new-terminals-open-in ").as_deref(), Some("The folder of a Terminal that belongs to no workspace."));
-    // The rows whose titles say it all stand bare.
-    for bare in ["theme", "when-light", "when-dark", "font", "text-size"] {
-        assert!(!scene.contains(&format!("\nsetting-line {bare} ")), "{scene}");
-    }
     // The line is under its title, left of its control.
     let (line, field) = (rect_of(&scene, "setting-line new-terminals-run "), rect_of(&scene, "setting command "));
     assert!(line[0] + line[2] < field[0] && line[1] + line[3] / 2 > field[1] + field[3] / 2, "{scene}");
+    // The rows whose titles say it all stand bare.
+    app.ask("settings appearance");
+    see(&mut app, "\nsetting-line theme ");
+    let scene = app.scene();
+    for bare in ["when-light", "font", "text-size"] {
+        assert!(scene.contains(&format!("\nsetting-row {bare} ")) && !scene.contains(&format!("\nsetting-line {bare} ")), "{scene}");
+    }
     // It changes with the choice.
+    app.ask("settings general");
     app.click("setting updates");
     app.choose("Never");
     until(|| says(&app.scene(), "setting-line updates ").as_deref() == Some("Moonship looks for a new version only when you choose Check for Updates."));
-    app.settings_to_end();
     see(&mut app, "\nsetting agents-open-as ");
     app.click("setting agents-open-as");
     app.choose("Chat");
@@ -47,7 +50,7 @@ fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
     #[cfg(target_os = "macos")]
     {
         app.ask("command 1");
-        app.ask("settings");
+        app.ask("settings terminal");
         see(&mut app, "\nsetting option ");
         app.click("setting option");
         app.choose("Works as Alt");
@@ -59,24 +62,24 @@ fn a_setting_whose_title_cannot_say_it_all_says_it_under_it_by_the_choice() {
 fn in_a_short_window_the_settings_scroll_and_the_row_with_the_keyboard_comes_into_sight() {
     let host = Client::new();
     let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("resize 1280 560");
-    app.ask("settings");
+    app.ask("resize 1280 420");
+    app.ask("settings appearance");
     see(&mut app, "\nsetting card ");
     let scene = app.scene();
     assert!(scene.lines().any(|line| line.starts_with("setting card ") && line.ends_with(" scrolls")), "{scene}");
-    assert!(!scene.contains("\nsetting agents "), "{scene}");
+    assert!(!scene.contains("\nsetting bar "), "{scene}");
     // Tab goes down to the last row, which comes into sight whole, its
     // line with it.
     for _ in 0..40 {
-        if app.scene().lines().any(|line| line.starts_with("setting agents ") && line.contains(" focus ")) {
+        if app.scene().lines().any(|line| line.starts_with("setting bar ") && line.contains(" focus ")) {
             break;
         }
         send_key(&mut app, 0x30, 0);
     }
     let scene = app.scene();
-    let (card, button) = (rect_of(&scene, "setting card "), rect_of(&scene, "setting agents "));
+    let (card, button) = (rect_of(&scene, "setting card "), rect_of(&scene, "setting bar "));
     assert!(button[1] >= card[1] && button[1] + button[3] <= card[1] + card[3], "{scene}");
-    assert!(scene.contains("\nsetting-line moonships-skill-and-hook "), "{scene}");
+    assert!(scene.contains("\nsetting-line bar-at-the-bottom "), "{scene}");
     // The wheel takes it back to its top.
     app.ask(&format!("wheel {} {} 60", card[0] + card[2] / 2, card[1] + card[3] / 2));
     see(&mut app, "\nsetting theme-auto ");
@@ -92,7 +95,7 @@ fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
     let mut app = App::start(&host, &["app", "--control"]);
     let open = |app: &mut App| {
         app.ask("settings");
-        app.settings_to_end();
+        app.settings_to_agents();
         see(app, "\nsetting-skill state ");
         app.scene()
     };
@@ -127,7 +130,7 @@ fn the_row_of_moonships_skill_says_for_which_agents_it_is_set_up() {
 fn a_typed_setting_says_saved_a_moment_once_it_is_kept() {
     let host = Client::new();
     let mut app = App::start(&host, &["app", "--control"]);
-    app.ask("settings");
+    app.ask("settings terminal");
     see(&mut app, "\nsetting folder ");
     app.click("setting folder");
     see(&mut app, "\nfield folder ");

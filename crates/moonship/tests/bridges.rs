@@ -1781,14 +1781,11 @@ impl App {
     fn scene(&mut self) -> String {
         self.ask("describe").replace("\\n", "\n")
     }
-    /// Scrolls the settings card to its end, where the rows of the agents
-    /// are: once it shows, with the wheel over its middle.
+    /// Shows the section of Settings where the rows of the agents are.
     #[track_caller]
-    fn settings_to_end(&mut self) {
+    fn settings_to_agents(&mut self) {
         see(self, "\nsetting card ");
-        let scene = self.scene();
-        let card: Vec<i32> = scene.lines().find_map(|line| line.strip_prefix("setting card ")).unwrap().split(' ').take(4).map(|n| n.parse().unwrap()).collect();
-        self.ask(&format!("wheel {} {} -60", card[0] + card[2] / 2, card[1] + card[3] / 2));
+        self.ask("settings profiles");
     }
     fn click(&mut self, what: &str) {
         self.ask(&format!("click-on {what}"));
@@ -1977,7 +1974,7 @@ fn settings_still_take_clicks_while_a_remote_computer_is_offline() {
     let id = pair.there.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["--on", "studio", "app", "--control"]);
     until(|| app.scene().contains("bridge studio 0 0 0 0 online"));
-    app.ask("settings");
+    app.ask("settings appearance");
     let [x, y, w, h] = rect_of(&app.scene(), "setting theme-light ");
     let point = format!("0 {} {}", x + w / 2, y + h / 2);
     app.ask(&format!("mouse down {point}"));
@@ -1986,6 +1983,7 @@ fn settings_still_take_clicks_while_a_remote_computer_is_offline() {
     app.ask(&format!("mouse up {point}"));
     assert!(app.scene().contains("setting theme-light ") && app.scene().contains("setting dark ") && app.scene().contains(" off Dark"));
     assert!(std::fs::read_to_string(&path).unwrap().contains("theme = light"));
+    app.ask("settings notifications");
     let [x, y, w, h] = rect_of(&app.scene(), "setting sounds ");
     let point = format!("0 {} {}", x + w / 2, y + h / 2);
     app.ask(&format!("mouse down {point}"));
@@ -1994,6 +1992,7 @@ fn settings_still_take_clicks_while_a_remote_computer_is_offline() {
     app.ask(&format!("mouse up {point}"));
     assert!(app.scene().contains("setting card "));
     assert!(std::fs::read_to_string(&path).unwrap().contains("sounds = off"));
+    app.ask("settings terminal");
     app.click("setting command");
     app.ask("commit private-draft");
     assert!(app.scene().contains("private-draft"));
@@ -2007,24 +2006,27 @@ fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() 
     let pair = Pair::new();
     let path = pair.here.0.join("config/settings");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(&path, "theme = oled\nsounds = on\n").unwrap();
+    std::fs::write(&path, "theme = oled\nbar = on\n").unwrap();
     let id = pair.here.ok(&["open", "--", "cat"]);
     let mut app = App::start(&pair.here, &["app", "--control"]);
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    app.ask("settings");
+    app.ask("settings appearance");
     let point = |app: &mut App, name: &str| {
         let [x, y, w, h] = rect_of(&app.scene(), &format!("setting {name} "));
         format!("{} {}", x + w / 2, y + h / 2)
     };
-    let sounds = point(&mut app, "sounds");
+    let bar = point(&mut app, "bar");
     let light = point(&mut app, "theme-light");
-    for step in [format!("down 0 {sounds}"), format!("drag 0 {light}"), format!("up 0 {light}"),
-                 format!("down 1 {sounds}"), format!("up 1 {sounds}")] {
+    for step in [format!("down 0 {bar}"), format!("drag 0 {light}"), format!("up 0 {light}"),
+                 format!("down 1 {bar}"), format!("up 1 {bar}")] {
         app.ask(&format!("mouse {step}"));
     }
     assert!(app.scene().contains("setting card "));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = oled\nsounds = on\n");
-    for name in ["sounds", "theme-light", "larger", "command", "close"] {
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = oled\nbar = on\n");
+    for name in ["bar", "theme-light", "larger", "command", "close"] {
+        if name == "command" {
+            app.ask("settings terminal");
+        }
         let pos = point(&mut app, name);
         app.ask(&format!("mouse down 0 {pos}"));
         pair.here.ok(&["write", id.trim(), "output\r"]);
@@ -2036,7 +2038,7 @@ fn settings_keep_a_press_through_tracking_events_and_ignore_a_cancelled_click() 
         }
     }
     assert!(!app.scene().contains("setting card "));
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\nsounds = off\nfont-size = 14\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme = light\nbar = off\nfont-size = 14\n");
 }
 
 /// Presses on a control of the settings card, as a menu opens on a press.
@@ -2058,26 +2060,29 @@ fn settings_are_chosen_from_menus_and_written_where_the_file_has_them() {
     let mut app = App::start(&c, &["app", "--control"]);
     app.ask("resize 1280 800");
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    app.ask("settings");
+    app.ask("settings appearance");
     see(&mut app, "setting card ");
     let file = || std::fs::read_to_string(&path).unwrap();
     // Always dark: the light theme is not for choosing.
     let scene = app.scene();
     assert!(scene.contains(" off Light") && scene.lines().any(|line| line.starts_with("setting theme-dark ") && line.ends_with(" on")), "{scene}");
     assert!(press_setting(&mut app, "light").is_empty());
+    app.ask("settings general");
     // A menu opens on the press, what holds ticked; a choice is written on
     // the line that has the setting, with its comment.
     assert_eq!(press_setting(&mut app, "updates"), ["Install by themselves", "Ask first", "Never"]);
     assert!(app.scene().contains("context-holds 0 0 0 0 0 Install by themselves\n"));
     app.choose("Ask first");
     until(|| file().contains("updates = check"));
+    app.ask("settings terminal");
     let words = press_setting(&mut app, "option");
     assert!(words.contains(&"Types characters".to_owned()) && words.contains(&"Left is Alt, right types".to_owned()), "{words:?}");
     app.choose("Types characters");
     until(|| file().contains("option = characters"));
+    app.ask("settings appearance");
     app.click("setting theme-auto");
     until(|| file().contains("theme = light/dark # always"));
-    assert_eq!(press_setting(&mut app, "dark"), ["Dark", "OLED"]);
+    assert_eq!(press_setting(&mut app, "dark"), ["Dark", "Slate", "OLED"]);
     app.choose("OLED");
     until(|| file().starts_with("# mine\ntheme = light/oled # always\nsounds = on\n"));
     see(&mut app, " OLED\n");
@@ -2093,13 +2098,14 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
     let id = c.ok(&["open", "--", "cat"]);
     let mut app = App::start(&c, &["app", "--control"]);
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
-    app.ask("settings");
+    app.ask("settings appearance");
     // What is wrong in the file, under the row it is about, or at the end.
     see(&mut app, "setting-says text-size ");
     assert!(app.scene().contains("Line 1: font-size is a size in points from 6 to 72"));
     assert!(app.scene().lines().any(|line| line.starts_with("setting-says end ") && line.contains("Line 2: no setting called")));
     let file = || std::fs::read_to_string(&path).unwrap();
     // Tab leaves a field with what it says kept.
+    app.ask("settings terminal");
     app.click("setting folder");
     app.ask("commit /usr/bin");
     send_key(&mut app, 0x30, 0);
@@ -2108,7 +2114,7 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
     // So does a click elsewhere on the card.
     app.click("setting command");
     app.ask("commit /bin/sh -l");
-    app.click("setting font");
+    app.click("setting search");
     until(|| file().contains("command = /bin/sh -l"));
     assert!(!app.scene().contains("field command "));
     // What the settings do not take stays in its field, said under it,
@@ -2130,7 +2136,7 @@ fn a_setting_typed_is_kept_on_leaving_its_field_and_what_cannot_be_is_said_under
     until(|| !app.scene().contains("setting card "));
     assert!(file().contains("folder = /\n"));
     // A click beside the card closes it the same way.
-    app.ask("settings");
+    app.ask("settings terminal");
     app.click("setting folder");
     app.ask("commit /tmp");
     app.ask("click 4 600");
@@ -2146,7 +2152,7 @@ fn set_up_on_the_settings_card_asks_over_it_and_escape_goes_back_to_it() {
     let mut app = App::start(&c, &["app", "--control"]);
     until(|| app.scene().contains(&format!("pane {} ", id.trim())));
     app.ask("settings");
-    app.settings_to_end();
+    app.settings_to_agents();
     see(&mut app, "\nsetting agents ");
     app.click("setting agents");
     see(&mut app, "agents card ");
@@ -2175,9 +2181,14 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
     let [x, y, w, h] = rect_of(&app.scene(), "setting card ");
     let (width, height) = (x + w, y + h);
     assert!(app.scene().contains(" scrolls\n") && width <= 640 && height <= 480);
-    assert!(!app.scene().contains("setting folder "), "{}", app.scene());
-    // The switch of the bar at the bottom is one stop more on the way.
-    for _ in 0..9 {
+    // Every section in the list, its icon in the card.
+    for word in ["general", "appearance", "terminal", "profiles", "notifications", "computers-and-phones", "about"] {
+        let [sx, sy, sw, sh] = rect_of(&app.scene(), &format!("setting section-{word} "));
+        assert!(sx >= x && sy >= y && sx + sw <= width && sy + sh <= height, "{word}: {}", app.scene());
+    }
+    // From the section's own controls, Tab goes to the first field and on.
+    app.ask("settings terminal");
+    for _ in 0..2 {
         send_key(&mut app, 0x30, 0);
     }
     let [fx, fy, fw, fh] = rect_of(&app.scene(), "field folder ");
@@ -2185,12 +2196,10 @@ fn the_settings_card_fits_a_small_window_and_scrolls_to_what_has_the_keyboard() 
     app.ask("commit /usr");
     send_key(&mut app, 0x24, 0);
     until(|| std::fs::read_to_string(c.0.join("config/settings")).unwrap_or_default().contains("folder = /usr"));
-    // Shift-Tab goes back, a page at a time if need be.
-    for _ in 0..8 {
-        send_key(&mut app, 0x30, 1 << 17);
-    }
-    see(&mut app, "setting theme-auto ");
-    assert!(app.scene().lines().any(|line| line.starts_with("setting theme-") && line.contains(" focus")), "{}", app.scene());
+    // Shift-Tab goes back, the rows scrolled to it.
+    send_key(&mut app, 0x30, 1 << 17);
+    let [fx, fy, fw, fh] = rect_of(&app.scene(), "field command ");
+    assert!(fx >= x && fy >= y && fx + fw <= width && fy + fh <= height, "{}", app.scene());
 }
 
 #[path = "agents/desktop.rs"]

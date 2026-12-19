@@ -275,6 +275,7 @@ fn a_setting_answers_the_keys_text_has_everywhere() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 1");
+    app.ask("settings terminal");
     until(|| app.scene().contains("setting command "));
     app.click("setting command");
     until(|| app.scene().contains("field command "));
@@ -611,6 +612,7 @@ fn a_setting_is_clicked_in_and_return_keeps_what_was_changed_inside_it() {
     let host = Client::new();
     let mut app = start_bare(&host);
     app.ask("command 1");
+    app.ask("settings terminal");
     until(|| app.scene().contains("setting folder "));
     // The first click opens the field with all of it selected.
     app.click("setting folder");
@@ -815,6 +817,9 @@ fn cut_takes_what_is_selected_out_of_every_card() {
         ("a setting", 1, "setting command "),
     ] {
         app.ask(&format!("command {command}"));
+        if place == "a setting" {
+            app.ask("settings terminal");
+        }
         until(|| app.scene().contains(shows));
         if place == "a setting" {
             app.click("setting command");

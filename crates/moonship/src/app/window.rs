@@ -4068,6 +4068,7 @@ impl Viewer {
                 self.handle(view, Event::Command(Command::Settings as isize));
                 reply(Ok(()));
             }
+            ["settings", section] => self.settings_at(view, section),
             ["check-updates"] => {
                 self.handle(view, Event::Command(Command::CheckForUpdates as isize));
                 reply(Ok(()));

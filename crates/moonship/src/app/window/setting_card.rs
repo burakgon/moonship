@@ -23,6 +23,17 @@ impl Viewer {
         view.request_frame();
     }
 
+    /// The control seam's `settings SECTION`: Settings open at a section,
+    /// as a click on it in the list shows it.
+    pub(super) fn settings_at(&mut self, view: View, word: &str) {
+        if self.screen.is_none() {
+            self.toggle_settings(view);
+        }
+        let shown = self.screen.as_mut().is_some_and(|card| card.show_word(word));
+        view.request_frame();
+        reply(if shown { Ok(()) } else { Err(format!("no section called {word}")) });
+    }
+
     /// Puts the card away, keeping what a field says. What cannot be kept
     /// keeps the card, the first time, to say why; unless something else
     /// takes the window.
@@ -68,6 +79,7 @@ impl Viewer {
             Event::Command(number) => {
                 match Command::numbered(*number) {
                     Some(Command::SelectAll) => card.select_all(),
+                    Some(Command::Find) => card.find(),
                     Some(Command::Settings | Command::CloseTerminal) => self.close_settings(view, false),
                     // A history is never emptied out of sight.
                     Some(Command::ClearScrollback) => {}
@@ -106,6 +118,9 @@ impl Viewer {
             Outcome::Agents => self.ask_about_agents(view),
             Outcome::Profiles => self.open_agents_card(view),
             Outcome::File => self.open_settings_file(view),
+            Outcome::Computers => self.handle(view, Event::Command(Command::Computers as isize)),
+            Outcome::CheckUpdates => self.handle(view, Event::Command(Command::CheckForUpdates as isize)),
+            Outcome::Licences => self.open_licences(view),
         }
         true
     }
@@ -164,6 +179,21 @@ impl Viewer {
                     card.refuse("", format!("the settings file could not be opened ({e})"));
                 }
             }
+        }
+        view.request_frame();
+    }
+
+    /// The licences Moonship and what it is made with are under, in the
+    /// browser the system has.
+    fn open_licences(&mut self, view: View) {
+        const LICENCES: &str = "https://github.com/burakgon/moonship/blob/main/LICENSE";
+        if self.control {
+            self.opened = Some(PathBuf::from(LICENCES));
+            return;
+        }
+        let opener = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+        if let Ok(mut open) = std::process::Command::new(opener).arg(LICENCES).spawn() {
+            drop(std::thread::spawn(move || open.wait()));
         }
         view.request_frame();
     }
