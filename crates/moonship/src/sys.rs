@@ -182,6 +182,22 @@ pub struct Process {
     pub tty: Option<u64>,
     /// Its own process group.
     pub group: Pid,
+    /// Whether the kernel holds it stopped, as Ctrl-Z stops a job.
+    pub stopped: bool,
+}
+
+/// The job shell `shell` holds stopped, as Ctrl-Z leaves one, by the pid of
+/// the process that leads it: one the shell started, in a group of its own
+/// named by that pid, as the terminal's front was while it ran there. The
+/// latest started where the shell holds more than one.
+pub fn stopped_job(shell: Pid) -> Option<Pid> {
+    let jobs = children(shell).into_iter().filter_map(|pid| Some((pid, process(pid)?)));
+    jobs.filter(|(pid, job)| job.stopped && job.group == *pid && job.parent == shell).max_by_key(|(_, job)| job.started).map(|(pid, _)| pid)
+}
+
+/// Whether shell `shell` holds job `job` stopped, as `stopped_job` tells one.
+pub fn holds_stopped(shell: Pid, job: Pid) -> bool {
+    process(job).is_some_and(|process| process.stopped && process.group == job && process.parent == shell)
 }
 
 /// The process group in front of the terminal of `program`, a Terminal's
@@ -1098,5 +1114,24 @@ mod tests {
         assert_eq!(variable(own, "PATH"), std::env::var_os("PATH"));
         assert_eq!(variable(own, "MOONSHIP_NOBODY_SET_THIS"), None);
         assert_eq!(variable(Pid::MAX, "PATH"), None);
+    }
+
+    /// As a shell holds what Ctrl-Z stopped: a child leading a group of its
+    /// own, which the kernel holds until it is let go on.
+    #[test]
+    fn a_job_stopped_as_ctrl_z_stops_one_is_told_by_the_one_that_started_it() {
+        use std::os::unix::process::CommandExt;
+        let signal = |word: &str, pid: Pid| assert!(std::process::Command::new("kill").args([word, &pid.to_string()]).status().unwrap().success());
+        let own = std::process::id() as Pid;
+        let mut job = std::process::Command::new("sleep").arg("30").process_group(0).spawn().unwrap();
+        let pid = job.id() as Pid;
+        let told = |stopped: bool| (0..200).any(|_| holds_stopped(own, pid) == stopped || { std::thread::sleep(std::time::Duration::from_millis(10)); false });
+        assert!(told(false) && !process(pid).unwrap().stopped);
+        signal("-STOP", pid);
+        assert!(told(true) && process(pid).unwrap().stopped && stopped_job(own) == Some(pid));
+        signal("-CONT", pid);
+        assert!(told(false) && stopped_job(own).is_none());
+        let _ = job.kill();
+        let _ = job.wait();
     }
 }
