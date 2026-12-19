@@ -931,17 +931,38 @@ impl Keeper {
     /// that has exited is not hung up: what of its group outlived it is
     /// left alone, as Rex leaves it, and with none left, its number may
     /// be another group's by now.
+    ///
+    /// Since 0.31, everything of its session goes with it: each process
+    /// group whose processes have its terminal as theirs, background jobs
+    /// in groups of their own and those of a program that ended among
+    /// them, read while its terminal is still open. What left the session
+    /// (`setsid`: a daemon, an app opened from the shell) has another
+    /// terminal or none, and is left alone, as is anything `spared` names.
     fn close(&mut self, id: u32) {
         let Some(t) = self.terminals.remove(&id) else { return };
         self.sources.remove(&t.master.as_raw_fd());
-        if t.exit_status.is_none() {
-            self.hang_up(t.pid);
+        let mut groups = sys::pty_device(t.master.as_raw_fd()).map(|tty| sys::session_groups(tty, |pid| self.spared(pid))).unwrap_or_default();
+        if t.exit_status.is_none() && !groups.contains(&t.pid) {
+            groups.push(t.pid);
         }
+        for group in groups {
+            self.hang_up(group);
+        }
+    }
+
+    /// A process a Terminal's close leaves alone though it is of its
+    /// session: none yet. The seam for a chat's program that took the
+    /// Terminal's conversation over and still holds it (the agents part).
+    fn spared(&self, _pid: Pid) -> bool {
+        false
     }
 
     /// Hangs up process group `group`, and lets a stopped one go on to
     /// leave; what is left of it a [`GRACE`] later is killed.
     fn hang_up(&mut self, group: Pid) {
+        if self.hung_up.iter().any(|&(held, _)| held == group) {
+            return;
+        }
         let _ = sys::signal_group(group, sys::SIGHUP);
         let _ = sys::signal_group(group, sys::SIGCONT);
         self.hung_up.push((group, Instant::now() + GRACE));
@@ -965,6 +986,10 @@ impl Keeper {
             if due > now {
                 return true;
             }
+            // Still there past the grace: said, and killed.
+            if sys::signal_group(group, 0).is_ok() {
+                eprintln!("moonship keeper: process group {group} stayed past the hangup and is killed");
+            }
             let _ = sys::signal_group(group, sys::SIGKILL);
             false
         });
@@ -974,9 +999,9 @@ impl Keeper {
     /// Hangs up every Terminal, as closing it would, and leaves once every
     /// group hung up is gone or killed.
     fn stop(&mut self) {
-        let live: Vec<Pid> = self.terminals.values().filter(|t| t.exit_status.is_none()).map(|t| t.pid).collect();
-        for group in live {
-            self.hang_up(group);
+        let ids: Vec<u32> = self.terminals.keys().copied().collect();
+        for id in ids {
+            self.close(id);
         }
         while !self.hung_up.is_empty() {
             // None of it left to signal, but a program to collect, is gone:
