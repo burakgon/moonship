@@ -329,6 +329,8 @@ struct Said<'a> {
     age: &'a str,
     state: State,
     inferred: bool,
+    /// The colour of the profile it runs in, as a mark before its name.
+    hue: Option<usize>,
 }
 
 impl Kind {
@@ -1223,7 +1225,7 @@ impl Bar {
             Kind::Agent(_, _, at) => {
                 let Some(agent) = self.list.entry(place.kind).and_then(|(_, entry)| entry.agents.get(at)) else { return };
                 self.face(place, over, theme, &mut p);
-                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred };
+                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, hue: self.profile_hue(agent.terminal) };
                 self.row_marks(&said, r, theme, &mut p);
             }
             Kind::Helper(_, _, at) => {
@@ -1341,6 +1343,7 @@ impl Bar {
             age: if says { &entry.age } else { "" },
             state: if entry.spreads() { State::Quiet } else { entry.state },
             inferred: entry.inferred,
+            hue: one.and_then(|agent| self.profile_hue(agent.terminal)),
         };
         self.row_marks(&said, r, theme, p);
     }
@@ -1375,6 +1378,10 @@ impl Bar {
         // Of a copy of its own, beside those in the project's folder.
         let room = if said.apart { p.px(17.) } else { 0 };
         let ink = if rests { c.secondary } else { c.label };
+        let x = match said.hue {
+            Some(hue) if end - x - room > p.px(60.) => crate::app::new_tab::mark(p, x, upper, hue, theme),
+            _ => x,
+        };
         let after = self.name_marks(said.name, said.shared, Rect { x, width: end - x - room, ..upper }, Style::Tab, ink, p);
         if said.apart {
             p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Branch, 11., c.tertiary);

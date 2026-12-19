@@ -2017,6 +2017,12 @@ impl Bar {
         }
     }
 
+    /// The colour of the profile a Terminal's agent runs in, where it has
+    /// one.
+    pub fn profile_hue(&self, id: u32) -> Option<usize> {
+        self.profile_of(id)?.colour
+    }
+
     /// The agent a Terminal runs, where it says which.
     pub fn agent_in(&self, id: u32) -> Option<crate::agents::Agent> {
         crate::agents::Agent::offered(self.facts.get(&id)?.agent())
