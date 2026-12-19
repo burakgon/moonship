@@ -252,10 +252,29 @@ impl Client {
     }
 }
 
+/// Where a Sidebar's clock ends: before what 0.29 tells after it where
+/// its Terminals are in workspaces (no profiles, the awake mark, then each
+/// Terminal with its workspace's id), where a reader of 0.28 stops; else
+/// at the frame's end.
+fn clock_end(frame: &[u8]) -> usize {
+    let u32_at = |bytes: &[u8], at: usize| bytes.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let placed = |tail: &[u8]| {
+        let (Some(0), Some(0 | 1), Some(n)) = (u32_at(tail, 0), u32_at(tail, 4), u32_at(tail, 8)) else { return false };
+        let mut at = 12;
+        for _ in 0..n {
+            let Some(len) = u32_at(tail, at + 4) else { return false };
+            at += 8 + len;
+        }
+        n > 0 && at == tail.len()
+    };
+    (0..frame.len()).rev().find(|&end| placed(&frame[end..])).unwrap_or(frame.len())
+}
+
 /// The revision of the projects in a Sidebar of no chats and no agents:
 /// before the counts of its chats, of its followed conversations and of
-/// since when its agents are as they are, and the clock at its end.
+/// since when its agents are as they are, and the clock.
 fn revision_of(frame: &[u8]) -> u64 {
+    let frame = &frame[..clock_end(frame)];
     assert!(frame.len() > 5 * 4 + 2 * 8 + 3 * 4 + 8, "missing Sidebar revisions");
     let (told, clock) = frame.split_at(frame.len() - 8);
     assert!(told.ends_with(&[0; 12]) && clock != [0; 8], "more in the Sidebar than expected");

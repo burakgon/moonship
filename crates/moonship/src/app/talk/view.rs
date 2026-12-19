@@ -252,6 +252,8 @@ pub struct Talk {
     pub marking: Option<Box<super::marking::Marking>>,
     /// What taking back keeps of this chat (0.29).
     pub(super) takeback: super::takeback::Kept,
+    /// The line over the field while its plan is used up.
+    pub(super) going: super::going_on::Line,
 }
 
 /// The action of a card or a note that the window does itself: it shows the
@@ -289,6 +291,9 @@ pub enum Want {
     Read(String),
     /// What taking back asks of the window (0.29).
     Takeback(super::takeback::Ask),
+    /// A chat its plan stopped goes on now with another profile, chosen
+    /// under a place where it names none, handed these words.
+    Carry(u32, Rect, String),
 }
 
 impl Talk {
@@ -363,6 +368,7 @@ impl Talk {
             reading: Default::default(),
             takeback: Default::default(),
             waker: view.waker(),
+            going: Default::default(),
             files: None,
             files_coming: None,
             files_at: None,

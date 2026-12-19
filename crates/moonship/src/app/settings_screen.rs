@@ -57,6 +57,8 @@ pub enum Part {
     OpenAs,
     /// What Return does in a chat while its agent works.
     Return,
+    /// Whether a chat its plan stopped goes on when the plan starts anew.
+    GoOn,
     /// The Agents page, where each computer's profiles are set up.
     Profiles,
     /// The profile that writes commit messages and pull requests.
@@ -127,6 +129,7 @@ enum Row {
     Updates,
     OpenAs,
     Return,
+    GoOn,
     Profiles,
     Writer,
     PullWatch,
@@ -139,7 +142,7 @@ enum Row {
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::Shortcuts]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::GoOn, Row::Shortcuts]),
     ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
 ];
 
@@ -161,6 +164,7 @@ impl Row {
             Row::Updates => "Updates",
             Row::OpenAs => "Agents open as",
             Row::Return => "Return while an agent works",
+            Row::GoOn => "Chats go on at a reset",
             Row::Profiles => "Profiles",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
@@ -189,6 +193,7 @@ impl Row {
             Row::Updates => updates_line(settings.updates).into(),
             Row::OpenAs => open_as_line(settings.chat).into(),
             Row::Return => return_line(settings.return_waits).into(),
+            Row::GoOn => "A chat its plan stopped sends “continue” once the plan starts anew, unless you write first.".into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
             Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
@@ -217,6 +222,7 @@ impl Row {
             "pull-watch" => Row::PullWatch,
             "return-while-working" => Row::Return,
             "keybind" | "ghostty-keys" => Row::Shortcuts,
+            "go-on-at-reset" => Row::GoOn,
             _ => return None,
         })
     }
@@ -237,6 +243,7 @@ impl Row {
             Part::Updates => Row::Updates,
             Part::OpenAs => Row::OpenAs,
             Part::Return => Row::Return,
+            Part::GoOn => Row::GoOn,
             Part::Profiles => Row::Profiles,
             Part::Writer => Row::Writer,
             Part::PullWatch => Row::PullWatch,
@@ -668,7 +675,7 @@ impl SettingsScreen {
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
-            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::Close | Part::File => String::new(),
+            Part::Look(_) | Part::Bar | Part::Sounds | Part::Awake | Part::PullWatch | Part::GoOn | Part::Close | Part::File => String::new(),
         }
     }
 
@@ -747,6 +754,7 @@ impl SettingsScreen {
                     Row::Sounds => controls.push((Part::Sounds, at(right, px(34.), 20.))),
                     Row::Awake => controls.push((Part::Awake, at(right, px(34.), 20.))),
                     Row::PullWatch => controls.push((Part::PullWatch, at(right, px(34.), 20.))),
+                    Row::GoOn => controls.push((Part::GoOn, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
                     Row::Shortcuts => controls.push((Part::Shortcuts, at(right, wide(Style::Tab, "Open Shortcuts") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
@@ -856,6 +864,7 @@ impl SettingsScreen {
             Part::OpenAs,
             Part::Steps,
             Part::Return,
+            Part::GoOn,
             Part::Shortcuts,
             Part::Profiles,
             Part::Writer,
@@ -952,6 +961,7 @@ impl SettingsScreen {
             Part::Sounds => write("sounds", if settings.sounds { "off" } else { "on" }.into()),
             Part::Awake => write("awake", if settings.awake { "off" } else { "agents" }.into()),
             Part::PullWatch => write("pull-watch", if settings.pull_watch { "off" } else { "on" }.into()),
+            Part::GoOn => write("go-on-at-reset", if settings.go_on { "off" } else { "on" }.into()),
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
             Part::Shortcuts => Outcome::Shortcuts.into(),
@@ -1188,7 +1198,7 @@ impl SettingsScreen {
             }
             for &(part, r) in &laid.controls {
                 if self.focus == Some(part) && !matches!(part, Part::Look(_)) {
-                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch) { 10. } else { 8. }, theme);
+                    ring(&mut p, r, if matches!(part, Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn) { 10. } else { 8. }, theme);
                 }
                 if let Some(at) = self.control(part, r, now, theme, &mut p) {
                     caret = Some(at);
@@ -1263,11 +1273,12 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() { (empty.to_owned(), c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Entry, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::PullWatch | Part::GoOn => {
                 let on = match part {
                     Part::Bar => now.settings.bar,
                     Part::Awake => now.settings.awake,
                     Part::PullWatch => now.settings.pull_watch,
+                    Part::GoOn => now.settings.go_on,
                     _ => now.settings.sounds,
                 };
                 p.fill(r, 10., if on { tint(theme.accent(), 0xff) } else { tint(c.label, 0x26) });
@@ -1322,6 +1333,7 @@ impl SettingsScreen {
                 Part::Writer => "writer",
                 Part::PullWatch => "pull-watch",
                 Part::Return => "return-while-working",
+                Part::GoOn => "go-on-at-reset",
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
                 Part::Shortcuts => "shortcuts",
@@ -1334,6 +1346,7 @@ impl SettingsScreen {
                 Part::Bar => (if now.settings.bar { "on" } else { "off" }).into(),
                 Part::Awake => (if now.settings.awake { "on" } else { "off" }).into(),
                 Part::PullWatch => (if now.settings.pull_watch { "on" } else { "off" }).into(),
+                Part::GoOn => (if now.settings.go_on { "on" } else { "off" }).into(),
                 // The text size is said once, beside the larger.
                 Part::Smaller => String::new(),
                 _ if !Self::usable(part, now) => format!("off {}", Self::shows(part, now)),
@@ -1494,7 +1507,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..22 {
+        for _ in 0..23 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1504,8 +1517,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..21], [Part::OpenAs, Part::Steps, Part::Return, Part::Shortcuts, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
-        assert_eq!(seen[21], Part::Look(Look::Dark));
+        assert_eq!(seen[12..22], [Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
+        assert_eq!(seen[22], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));

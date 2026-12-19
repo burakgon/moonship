@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "moonship chat --agent claude|codex|pi|opencode|antigravity|gemini|… [--model M] [--effort E] [--mode M] [--resume SESSION] [--from CHAT --at ITEM [--as side|own|continue] [--draft TEXT]] [--first TEXT]
        moonship chat --open CHAT
        moonship chat --play FILE
-       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | resume ID | answer ID ASK CHOICE
+       moonship chat list | read ID [--json] | send ID TEXT|- | stop ID | resume ID | go-on ID [off] | answer ID ASK CHOICE
        moonship chat form ID terminal|chat | continue TERMINAL | connect ID | follow TERMINAL
        moonship chat rewind ID MESSAGE [--files] | undo ID | turns ID | brief ID";
 
@@ -342,6 +342,9 @@ pub fn run(args: &[&str]) -> Result<u8, String> {
         ["stop", id] => simple(id, J::obj().with("do", "stop")),
         // What waits after a stop, or a failed turn, goes on (0.29).
         ["resume", id] => simple(id, J::obj().with("do", "go")),
+        // Going on once its plan starts anew, or not.
+        ["go-on", id] => simple(id, J::obj().with("do", "go-on").with("at", "reset")),
+        ["go-on", id, "off"] => simple(id, J::obj().with("do", "go-on").with("at", "off")),
         ["form", id, form @ ("terminal" | "chat")] => {
             person()?;
             simple(id, J::obj().with("do", "form").with("form", *form))

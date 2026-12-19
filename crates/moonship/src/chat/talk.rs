@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 mod back;
 pub use back::{Back, CARRY, CHECKPOINT, Copied, Mark, up_to};
+mod going_on;
 
 /// How long growth is gathered before it goes out.
 pub const GATHER: Duration = Duration::from_millis(50);
@@ -137,6 +138,8 @@ pub struct Talk {
     /// begin one is written as sending, and goes to the agent once they are.
     pub gate: bool,
     gated: Option<J>,
+    /// Whether it goes on when its plan starts anew.
+    going: going_on::GoingOn,
 }
 
 /// Where a conversation's draft is kept: in its own folder, beside the
@@ -258,6 +261,7 @@ impl Talk {
             carrying: None,
             gate: false,
             gated: None,
+            going: going_on::GoingOn::default(),
         };
         let mut seen = seen;
         seen.sort_by(|a, b| a.at.total_cmp(&b.at));
@@ -285,6 +289,7 @@ impl Talk {
                 }
             }
         }
+        talk.going_kept();
         talk
     }
 
@@ -741,6 +746,7 @@ impl Talk {
     /// The next waiting message goes, unless the queue is held or a turn
     /// runs.
     pub fn next(&mut self, driver: &mut dyn Driver) {
+        self.go_on_if_due(driver);
         // A message waits while the last agent process is not proven gone.
         if !self.next_goes(driver) || self.gate {
             return;
@@ -850,6 +856,7 @@ impl Talk {
                         value => self.told.set(key, value.clone()),
                     }
                 }
+                self.limit_told();
             }
             Event::Session(session) => {
                 if self.head.str("session") != Some(&session) {
@@ -949,7 +956,7 @@ impl Talk {
     pub fn wake(&self) -> Option<Instant> {
         let grow = self.gathering.map(|at| at + GATHER);
         let stop = self.stopping.filter(|_| !self.stuck).map(|at| at + STOP_GRACE);
-        grow.into_iter().chain(stop).chain(self.later.wake()).min()
+        grow.into_iter().chain(stop).chain(self.later.wake()).chain(self.going_wake()).min()
     }
 
     /// The answers to the panels' requests that came since (0.29): each
@@ -1047,6 +1054,7 @@ impl Talk {
             _ => {}
         }
         can.dedup_by(|a, b| a == b);
+        self.tell_going(&mut state, &mut can);
         state.set("can", J::Arr(can));
         for key in ["context", "limit", "signin", "setup", "background", "follows", "usage"] {
             if let Some(value) = self.told.get(key) {
@@ -1241,6 +1249,8 @@ impl Talk {
                 }
                 "file" => self.file(request),
                 "part" => self.part(request),
+                "go-on" => self.go_on(request),
+                "act" if request.str("action") == Some("continue-at-reset") => self.go_on(&J::obj()),
                 "act" => match request.str("id").and_then(|id| self.item(id)) {
                     Some(item) => driver.act(&item, request.str("action").unwrap_or_default()).map(|()| J::obj()),
                     None => Err("There is no such item.".into()),

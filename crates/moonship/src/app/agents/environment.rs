@@ -602,7 +602,7 @@ impl Agents {
             // value came, it stays. By its new name where a rename of it is
             // on its way.
             (Some(held), Half::Value) => {
-                if value == row.filled {
+                if value == row.filled || value.trim_end() == row.filled {
                     self.refill_env();
                     return true;
                 }
@@ -637,6 +637,16 @@ impl Agents {
     /// The same without filling the rows anew, for a paste to fill them
     /// once.
     fn set_one(&mut self, at: usize, name: String, value: String, control: Control, waker: &Waker) -> bool {
+        // Its computer keeps a value without the spaces after it: the row
+        // says what it keeps, and the field does not go on saying that
+        // Return saves it.
+        let value = value.trim_end().to_owned();
+        if let Some(row) = self.env.get_mut(at)
+            && row.value.value.trim_end() == value
+            && row.value.value != value
+        {
+            row.value = TextField::new(value.clone(), false);
+        }
         if let Some(adding) = &mut self.adding {
             if let Err(why) = crate::profiles::variable_name(&name) {
                 if let Some(row) = self.env.get_mut(at) {
@@ -902,7 +912,12 @@ impl Agents {
 
     /// The form's refusal of a variable, under its row: the one it names.
     pub(super) fn form_env_refusal(&mut self, why: &str) {
-        let first = why.split(' ').next().unwrap_or_default().trim_matches('"');
+        // The name it is about: between quotes where it has a space, else
+        // its first word.
+        let first = match why.strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+            Some((quoted, _)) => quoted,
+            None => why.split(' ').next().unwrap_or_default().trim_matches('"'),
+        };
         let at = self.env.iter().position(|row| row.held.as_deref() == Some(first) || row.name.value.trim() == first).unwrap_or_else(|| self.empty_row());
         if let Some(row) = self.env.get_mut(at) {
             row.refused = Some(why.to_owned());

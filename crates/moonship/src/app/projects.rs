@@ -753,7 +753,7 @@ mod tests {
     #[test]
     fn a_profile_the_window_started_is_its_projects_last_until_a_listing_asked_for_after_it_tells_what_the_computer_knows() {
         use super::super::new_tab::LastStart;
-        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], places: Vec::new() });
+        let told = |profile: &str| Some(LastStart { computer: Some(profile.into()), projects: vec![("/code/orbit".into(), profile.into()), ("/code/orbit".into(), profile.into())], ..LastStart::default() });
         let last = |projects: &Projects| {
             let last = projects.last_start.as_ref().unwrap();
             (last.of_project("/code/orbit").unwrap().to_owned(), last.computer.clone().unwrap())

@@ -1104,6 +1104,9 @@ impl<'a> Builder<'a> {
                 if actions.is_empty() {
                     actions.extend(item.j.get("action").and_then(button));
                 }
+                // Going on at the reset is the line over the field's: the
+                // note stays a record of when the plan ran out.
+                actions.retain(|(id, _)| id != "continue-at-reset");
                 let height = laid.height.max(20.) + 8. + if actions.is_empty() { 0. } else { 40. };
                 let act = actions.first().map(|(id, _)| Act::Note(item.id.clone(), id.clone()));
                 self.push(item, 0, Kind::Note, height, indent, width - indent, Body::Note { laid, tone: item.str("tone").to_owned(), actions }, act);

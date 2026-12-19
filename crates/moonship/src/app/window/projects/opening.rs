@@ -515,6 +515,16 @@ impl Viewer {
         }
     }
 
+    /// Words for the chat on its way, in its field as if pasted there:
+    /// the person reads them and sends them.
+    pub(in super::super) fn hold_pasted(&mut self, view: View, text: String) {
+        if let Some(job) = &mut self.project_actions.opening {
+            job.bytes += text.len();
+            job.held.push(Input::Paste(text));
+            view.request_frame();
+        }
+    }
+
     pub(in super::super) fn waiting_for_prompt(&self) -> bool {
         self.project_actions.opening.as_ref().is_some_and(|job| job.blank_until.is_some())
     }
@@ -605,6 +615,7 @@ impl Viewer {
                         bar.projects.started(&root, &profile);
                     }
                     job.launch = Launch::Opened(id);
+                    self.fall_opened(id);
                     self.leave_document();
                     // With no previous terminal the sidebar already displays
                     // the first row, but the Core still needs an explicit focus.

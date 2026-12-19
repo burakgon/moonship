@@ -92,7 +92,7 @@ impl Talk {
                 // A question takes the composer's place.
                 cards - cut - 8. + header.get()
             } else {
-                self.composer.height(width, queue, rows, scale) + header.get() + cards - cut
+                self.composer.height(width, queue, rows, scale) + header.get() + self.going_height() + cards - cut
             }
         };
         self.card_full.set(card);
@@ -294,6 +294,11 @@ impl Talk {
         }
         self.cards_place = Some((frame.column, over + frame.px(6.)));
         let (mut cards, top) = self.paint_cards(p, t, frame.column, over + frame.px(6.), false);
+        // The line of a plan used up stands over the cards, under the
+        // words over a new chat; with no card, as far over the field as a
+        // card would be.
+        let going = self.paint_going(p, t, frame.column, top.min(over));
+        let top = if self.going_height() > 0. { going } else { top };
         head(p, heading, top);
         if let Some((place, rows)) = self.composer.paint_menu(p, t, frame.column, over) {
             // What lies under the menu is not pressed through it.
@@ -387,6 +392,7 @@ impl Talk {
             let _ = writeln!(out, "write-panel {} {} {} {} {}", open.of, r.x, r.y, r.width, r.height);
             open.panel.describe(r, out);
         }
+        self.describe_going(out);
     }
 
     /// The tokens the conversation holds, and how many it may, where the
@@ -450,7 +456,7 @@ impl Talk {
                 }
                 true
             }
-            "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" => {
+            "send" | "edit" | "go" | "option" | "stop" | "act" | "form" | "compact" | "clear" | "move" | "now" | "go-on" => {
                 if let Some(error) = error {
                     self.composer.warning = Some(error);
                     // What did not go is where it was written, with what

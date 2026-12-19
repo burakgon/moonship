@@ -1122,6 +1122,11 @@ impl Bar {
                 .is_some_and(|id| self.sidebar.contains(id));
         let projects_changed=self.sidebar.projects_revision!=told.sidebar.projects_revision;
         self.sidebar.clone_from(&told.sidebar);
+        // A Terminal stands in its workspace as the Core told it with the
+        // Terminal, until a listing asked since tells it again.
+        for (id, workspace) in &self.sidebar.workspaces {
+            self.projects.opened(*id, workspace, true);
+        }
         let sidebar = &self.sidebar;
         self.projects.showing(|id| sidebar.contains(id));
         self.reading.retain(|id, _| self.sidebar.contains(*id));
@@ -2045,6 +2050,17 @@ impl Bar {
                 listed.iter().find(|listed| listed.id == agent.name())
             }
         }
+    }
+
+    /// The colour of the profile a Terminal's agent runs in, where it has
+    /// one.
+    pub fn profile_hue(&self, id: u32) -> Option<usize> {
+        self.profile_of(id)?.colour
+    }
+
+    /// Where the name of a workspace's row of the computer in front stands.
+    pub fn workspace_row(&self, id: &str) -> Option<Rect> {
+        self.row_or_heading(id)
     }
 
     /// The agent a Terminal runs, where it says which.

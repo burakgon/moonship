@@ -47,6 +47,7 @@ mod parity;
 mod takeback;
 mod shortcut_card;
 mod project_finding;
+mod carry_on;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -507,6 +508,7 @@ fn open(
         usage_popover: None,
         desk: Default::default(),
         started_last: HashMap::new(),
+        carry: Default::default(),
         linked: None,
         secure_previews: false,
         renaming: None,
@@ -1145,6 +1147,8 @@ struct Viewer {
     /// A project's actions and Open In: what they found and asked.
     desk: actions::Desk,
     started_last: HashMap<String, String>,
+    /// What the window says of starts that went to a fallback.
+    carry: carry_on::Carry,
     linked: Option<previews::Link>,
     secure_previews: bool,
     /// The Terminal being named, while the card that names it shows.
@@ -1643,6 +1647,7 @@ impl Viewer {
                     super::talk::Want::Pick(id, lines, under) => self.pick_menu(view, id, lines, under),
                     super::talk::Want::Read(path) => self.read_kept(&path),
                     super::talk::Want::Takeback(ask) => self.takeback(view, ask),
+                    super::talk::Want::Carry(id, under, words) => self.carry_on_now(view, id, under, words),
                 }
             }
             if matches!(event, Event::Copy) && std::mem::take(&mut self.copy_wanted) {
@@ -1665,7 +1670,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -3342,6 +3347,7 @@ impl Viewer {
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_project_find());
         rows.push_str(&self.describe_agent_picker());
+        rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
@@ -3602,6 +3608,7 @@ impl Viewer {
         }
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
+        self.draw_fall(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         self.draw_request(view, &mut over);
@@ -3614,6 +3621,7 @@ impl Viewer {
         self.draw_agents_card(view, &mut over);
         self.draw_actions_page(view, &mut over);
         self.draw_pull_page(view, &mut over);
+        self.draw_agent_picker_over_page(view, &mut over);
         self.draw_usage(&mut over);
         if let Some(n) = &self.notes { n.draw(&self.theme, &mut over); }
         if let Some(asked) = &self.confirmation {

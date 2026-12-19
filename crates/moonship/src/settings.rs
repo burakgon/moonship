@@ -15,9 +15,9 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 18] = [
+pub const NAMES: [&str; 19] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
-    "keybind", "ghostty-keys",
+    "keybind", "ghostty-keys", "go-on-at-reset",
 ];
 
 /// What Option does, by the names the settings give it, as Rex names
@@ -88,6 +88,9 @@ pub struct Settings {
     /// Whether the keys Ghostty's own file gives the commands the two share
     /// are taken, under the person's own lines.
     pub ghostty_keys: bool,
+    /// Whether a chat its plan stopped goes on by itself when the plan
+    /// starts anew, unless somebody wrote first.
+    pub go_on: bool,
 }
 
 impl Default for Settings {
@@ -111,6 +114,7 @@ impl Default for Settings {
             return_waits: false,
             keybinds: Vec::new(),
             ghostty_keys: false,
+            go_on: false,
         }
     }
 }
@@ -266,6 +270,13 @@ impl Settings {
                     _ => return Err(format!("ghostty-keys is on or off, not {value:?}")),
                 };
             }
+            "go-on-at-reset" => {
+                self.go_on = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return Err(format!("go-on-at-reset is on or off, not {value:?}")),
+                };
+            }
             "folder" => {
                 let found = folder_path(value).ok_or_else(|| format!("folder is ~, a path from it such as ~/code, or a full path, not {value:?}"))?;
                 if !found.is_dir() {
@@ -305,6 +316,7 @@ impl Settings {
             "writer" => self.writer.clone_from(&now.writer),
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
+            "go-on-at-reset" => self.go_on = now.go_on,
             _ => {}
         }
     }
@@ -338,6 +350,7 @@ impl fmt::Display for Settings {
         writeln!(f, "pull-watch = {}", if self.pull_watch { "on" } else { "off" })?;
         if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
+        writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
         // Keys are told only where they are not Moonship's own.
         if self.ghostty_keys {
             writeln!(f, "ghostty-keys = on")?;
@@ -808,6 +821,7 @@ mod tests {
         assert!(Settings::default().to_string().contains("\npull-watch = on\n"));
         assert!(Settings::default().to_string().contains("\nwriter =\n"));
         assert!(Settings::default().to_string().contains("\nreturn-while-working = adds\n"));
+        assert!(Settings::default().to_string().contains("\ngo-on-at-reset = off\n"));
     }
 
     /// The writer chosen in Settings is a profile as it is named, of the
@@ -828,7 +842,7 @@ mod tests {
         assert!(!Settings::default().return_waits);
         let (settings, problems) = Settings::parse("return-while-working = waits\n", &Settings::default());
         assert!(problems.is_empty() && settings.return_waits, "{problems:?}");
-        assert!(settings.to_string().ends_with("return-while-working = waits\n"));
+        assert!(settings.to_string().contains("\nreturn-while-working = waits\n"));
         let (settings, problems) = Settings::parse("return-while-working = later\n", &settings);
         assert!(problems.len() == 1 && problems[0].1 == "return-while-working is adds or waits, not \"later\"" && settings.return_waits, "{problems:?}");
         assert!(!Settings::parse("return-while-working = adds\n", &settings).0.return_waits);

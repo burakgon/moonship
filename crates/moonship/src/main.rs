@@ -335,6 +335,8 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
        moonship chat read <id> [--json]  a chat's whole conversation, by Terminal or chat id
        moonship chat send <id> <text|->  send it a message; prints the message's id
        moonship chat stop <id>           stop the turn that runs
+       moonship chat go-on <id> [off]    say “continue” once its plan starts anew,
+                                         unless you write first; off takes that off
        moonship chat answer <id> <ask> <choice>
                                          answer a card, from outside Moonship's Terminals
        moonship chat --play <file>       play a script of a chat, for windows and phones
@@ -386,7 +388,10 @@ usage: moonship open [--] <command>...   open a Terminal running a command; prin
                                          change one line of a profile, as
                                          claude@work; without a value it goes.
                                          Keys: name, program, home, arguments,
-                                         environment, model, effort
+                                         environment, model, effort, fallback
+                                         (the profile a start goes to while
+                                         its plan is used up), hidden (yes
+                                         leaves it out of pickers), colour
        moonship profiles remove <id>     take a profile away
        moonship theme list               list every theme, built-in and imported
        moonship theme import <source> [<name>]

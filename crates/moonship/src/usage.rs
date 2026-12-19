@@ -6,7 +6,7 @@
 
 mod antigravity;
 mod claude;
-mod codex;
+pub mod codex;
 
 use crate::agents::Agent;
 use crate::chat::js::J;

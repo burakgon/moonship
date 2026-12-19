@@ -208,6 +208,8 @@ STATE:
                                           both. Claude Code's transcript has no size, so a conversation followed in a
                                           Terminal has it from its first automatic compaction on
      "limit":{"until":1797…,"name":"5-hour limit"}?, "signin":true?,
+     "goOn":{"at":1797…}?,                it goes on at that time unless someone writes first (0.29); `can` has
+                                          "go-on" while a `limit` is told
      "background":3?,                     sub-agents still at work in the background; absent when none
      "usage":{"input":1200000,"cached":980000,"output":45000,"cost":4.12?}?,   the tokens the whole conversation
                                           used (0.29): read fresh, read from the cache, written; `cost` in US dollars
@@ -395,6 +397,11 @@ other conversation there refuses the request (0.19.1). Versions before take it f
     {"key","do":"act","id":"i50","action":"continue-at-reset"}       the action of a note
     {"key","do":"act","id":"i61","action":"stop"}                    stops a step that says `"stop":true`, and nothing
                                                                      else (0.29); an older program answers with an error
+    {"key","do":"go-on","at":"reset|off"}                            → {"re","at":1797…}: reset sends “continue” once the
+                                                                     plan of `limit` starts anew, if nobody wrote first;
+                                                                     off takes that off. Refused where no `limit` told a
+                                                                     time, or a day after it (0.29). The note action
+                                                                     continue-at-reset does the same
     {"key","do":"compact"|"clear"|"form","form":"terminal|chat"}     compact and clear are refused while the form is
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has

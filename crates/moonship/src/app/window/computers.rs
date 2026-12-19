@@ -319,7 +319,9 @@ impl Fleet {
                     (Some(Doing::Disconnect), _) => Link::Busy("Disconnecting…"),
                     (Some(Doing::Remove), _) => Link::Busy("Removing…"),
                     (Some(_), _) => job.map_or(Link::Connecting, Job::link),
-                    (None, "online") if h.name == active.name() && active.stale() => Link::Reconnecting,
+                    // A Sidebar lost for a moment while its Bridge is online
+                    // is heard again before it is worth a word.
+                    (None, "online") if h.name == active.name() && active.stale_for(Duration::from_secs(2)) => Link::Reconnecting,
                     (None, "online") => Link::Online,
                     (None, "connecting") => Link::Connecting,
                     (None, "retrying") => Link::Reconnecting,
