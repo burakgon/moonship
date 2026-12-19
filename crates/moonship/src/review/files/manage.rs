@@ -678,9 +678,12 @@ fn sweep_copies(folder: &Path) {
             Err(e) => e.raw_os_error() != Some(sys::ESRCH),
         })
     };
+    // Untouched for a minute too: a folder two computers share may hold
+    // one the other is still copying into, whose number means nothing here.
+    let still = |entry: &fs::DirEntry| entry.metadata().ok().and_then(|meta| meta.modified().ok()).and_then(|at| at.elapsed().ok()).is_some_and(|age| age > std::time::Duration::from_secs(60));
     let Ok(entries) = fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
-        if entry.file_name().to_str().is_some_and(|name| left_by_the_dead(name, std::process::id(), alive)) {
+        if entry.file_name().to_str().is_some_and(|name| left_by_the_dead(name, std::process::id(), alive)) && still(&entry) {
             let _ = remove_partial(&entry.path());
         }
     }
