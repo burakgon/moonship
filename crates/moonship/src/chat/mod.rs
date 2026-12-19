@@ -18,6 +18,9 @@ pub mod pictures;
 mod play;
 mod show;
 mod talk;
+/// What a message, and a draft's words or quotes, may say (0.29: the
+/// window holds quotes to it).
+pub use talk::TEXT_MAX;
 pub mod trust;
 
 use js::J;

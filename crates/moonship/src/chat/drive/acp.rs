@@ -612,9 +612,9 @@ impl Driver for Acp {
         for file in message.files {
             let path = file.str("path").unwrap_or_default();
             let kind = file.str("type").unwrap_or_default();
-            match std::fs::read(path) {
-                Ok(bytes) if kind.starts_with("image/") => prompt.push(J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))),
-                _ => text += &format!("\n\n[Attached file: {path}]"),
+            match super::picture_bytes(path, kind, crate::chat::talk::FILE_MAX) {
+                Some(bytes) => prompt.push(J::obj().with("type", "image").with("mimeType", kind).with("data", crate::resume::encoded(&bytes))),
+                None => text += &format!("\n\n[Attached file: {path}]"),
             }
         }
         prompt.push(J::obj().with("type", "text").with("text", text));

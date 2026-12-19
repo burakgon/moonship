@@ -47,6 +47,8 @@ pub struct Drafts {
     project: String,
     /// The newest first.
     drafts: Vec<J>,
+    /// Why the list could not be read, where it could not.
+    unreadable: Option<String>,
     seen: u64,
     chosen: usize,
     /// How far its rows are scrolled, in points.
@@ -59,7 +61,7 @@ pub struct Drafts {
 
 impl Drafts {
     pub fn new(computer: &str, project: &str) -> Drafts {
-        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None };
+        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None };
         drafts.read();
         drafts
     }
@@ -71,7 +73,9 @@ impl Drafts {
             return;
         }
         self.seen = changes;
-        let mut drafts = Parked::of(&self.computer, &self.project).drafts;
+        let parked = Parked::of(&self.computer, &self.project);
+        self.unreadable = parked.unreadable.as_deref().map(Parked::unreadable_words);
+        let mut drafts = parked.drafts;
         drafts.reverse();
         self.drafts = drafts;
         self.chosen = self.chosen.min(self.drafts.len().saturating_sub(1));
@@ -155,7 +159,8 @@ impl Panel for Drafts {
         p.fill(Rect { x: r.x + px(1.), y: head.y + head.height, width: r.width - px(2.), height: px(1.).max(1) }, 0., tint(c.label, 0x14));
         if self.drafts.is_empty() {
             let line = Rect { x: r.x + px(14.), y: head.y + head.height + px(8.), width: r.width - px(28.), height: px(EMPTY - 16.) };
-            p.text(line, "Nothing is put aside. ⌘S puts what the field holds here, for any chat of the project to take up.", Style::Message, Align::Start, c.secondary);
+            let words = self.unreadable.as_deref().unwrap_or("Nothing is put aside. ⌘S puts what the field holds here, for any chat of the project to take up.");
+            p.text(line, words, Style::Message, Align::Start, if self.unreadable.is_some() { c.status[2] } else { c.secondary });
             self.rows_shown = 0;
             return;
         }
@@ -270,7 +275,7 @@ impl Panel for Drafts {
     }
 
     fn describe(&self, _r: Rect, out: &mut String) {
-        let _ = writeln!(out, "write-drafts {} 0 0 0 0 chosen {}", self.drafts.len(), self.chosen);
+        let _ = writeln!(out, "write-drafts {} 0 0 0 0 chosen {}{}", self.drafts.len(), self.chosen, self.unreadable.as_deref().map_or(String::new(), |w| format!(" says \"{w}\"")));
         for (spot, b) in &self.hits {
             let (name, n) = match spot {
                 Spot::Row(n) => ("write-draft", Some(*n)),

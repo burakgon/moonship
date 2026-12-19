@@ -504,7 +504,7 @@ pub fn input(text: &str, files: &[J], data: bool) -> J {
         let picture = file.str("type").filter(|t| t.starts_with("image/"));
         match (picture, data) {
             (Some(_), false) => input.push(J::obj().with("type", "localImage").with("path", path)),
-            (Some(kind), true) if let Ok(bytes) = std::fs::read(path) => {
+            (Some(kind), true) if let Some(bytes) = super::super::picture_bytes(path, kind, crate::chat::talk::FILE_MAX) => {
                 input.push(J::obj().with("type", "image").with("url", format!("data:{kind};base64,{}", crate::resume::encoded(&bytes))));
             }
             _ => text += &format!("\n\n[Attached file: {path}]"),

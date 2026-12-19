@@ -84,7 +84,8 @@ impl File {
 
     /// What its tile calls it.
     pub fn shown(&self) -> &str {
-        if self.pasted.is_some() { crate::app::talk::chips::PASTED } else { &self.name }
+        // A long paste, or a quote too long for a draft, by its name.
+        if self.pasted.is_some() { self.name.strip_suffix(".txt").unwrap_or(crate::app::talk::chips::PASTED) } else { &self.name }
     }
 
     pub fn picture(&self) -> bool {
