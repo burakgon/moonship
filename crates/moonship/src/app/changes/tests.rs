@@ -244,3 +244,36 @@ fn what_has_no_lines_is_said_in_words() {
     assert!(said.contains(" R src/new.rs was src/old.rs\n"), "{said}");
     assert!(said.contains(" This file has no lines to show.\n"), "{said}");
 }
+
+/// A press acts on what was drawn under it: where the list of files was
+/// made anew between the frame and the press, nothing is pressed, as it
+/// could stage or tick another file than the one the person saw.
+#[test]
+fn a_press_reaches_only_the_file_that_was_drawn_under_it() {
+    let mut ui = sample();
+    ui.staging = vec![("README.md".into(), true), ("src/İş.rs".into(), true), ("src/pane.rs".into(), true)];
+    ui.dirty = true;
+    let g = lay_out(&mut ui, 1200, 800, 1.);
+    let scene = ui.scene(&g, &OLED, true, false);
+    ui.remember(&scene.hits);
+    let (action, rect) = *scene.hits.iter().find(|(action, _)| matches!(action, Action::StageFile(0) | Action::Open(0))).unwrap();
+    let (x, y) = (f64::from(rect.x + rect.width / 2), f64::from(rect.y + rect.height / 2));
+    assert!(ui.reaches(Some(action), x, y));
+    // The list comes again in another order, with no frame since.
+    let files = ["src/pane.rs", "README.md", "src/İş.rs"].map(file).into();
+    ui.listed(Arc::new(List { root: "/orbit".into(), branch: "work".into(), files }));
+    let g = lay_out(&mut ui, 1200, 800, 1.);
+    let now = ui.scene(&g, &OLED, true, false).at(x, y);
+    assert!(!ui.reaches(now, x, y), "{now:?} is another file's now");
+    // A line read anew is another line too.
+    let mut ui = sample();
+    let g = lay_out(&mut ui, 1200, 800, 1.);
+    let scene = ui.scene(&g, &OLED, true, false);
+    ui.remember(&scene.hits);
+    let (action, rect) = *scene.hits.iter().find(|(action, _)| matches!(action, Action::Line(spot) if spot.file == 1 && spot.line == 2)).unwrap();
+    let (x, y) = (f64::from(rect.x + 2), f64::from(rect.y + rect.height / 2));
+    ui.arrived(1, Ok(diff("src/İş.rs", 9, OTHER)), true);
+    let g = lay_out(&mut ui, 1200, 800, 1.);
+    let now = ui.scene(&g, &OLED, true, false).at(x, y);
+    assert!(now != Some(action) || !ui.reaches(now, x, y));
+}

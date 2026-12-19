@@ -305,12 +305,18 @@ pub struct Merge {
     heights: std::cell::RefCell<Vec<(usize, Option<usize>, f64)>>,
     /// Steps for the window, in order.
     pending: Vec<Step>,
+    /// What each press reached in what was last drawn or told, with the
+    /// identity of the file or block it was about: a press acts only on what
+    /// is still that one.
+    shown: std::cell::RefCell<Vec<(Action, Rect, u64)>>,
+    /// The identity of the block whose lines are typed in.
+    typed: u64,
 }
 
 impl Merge {
     pub fn new(told: Told) -> Self {
         let files = told.files.iter().cloned().map(|told| Conflicted { told, read: Read::Waiting, writing: false, problem: None }).collect();
-        Merge { told, files, at: (0, 0), editing: None, rx: None, tx: None, clean: None, top: 0., hovering: None, pressed: None, heights: Default::default(), pending: Vec::new() }
+        Merge { told, files, at: (0, 0), editing: None, rx: None, tx: None, clean: None, top: 0., hovering: None, pressed: None, heights: Default::default(), pending: Vec::new(), shown: Default::default(), typed: 0 }
     }
 
     pub fn title(&self) -> String {
@@ -405,8 +411,23 @@ impl Merge {
                 None => files.push(Conflicted { told: one.clone(), read: Read::Waiting, writing: false, problem: None }),
             }
         }
+        // Where the keys were, and the block typed in, by what they are.
+        let at_path = self.files.get(self.at.0).map(|file| file.told.path.clone());
+        let typed_path = self.editing.as_ref().and_then(|(f, _, _)| self.files.get(*f)).map(|file| file.told.path.clone());
         self.files = files;
         self.told = told;
+        if let Some(at) = at_path.and_then(|path| self.files.iter().position(|file| file.told.path == path)) {
+            self.at.0 = at;
+        }
+        if let Some((f, b, _)) = &mut self.editing {
+            match typed_path.and_then(|path| self.files.iter().position(|file| file.told.path == path)) {
+                Some(at) => *f = at,
+                None => *b = usize::MAX,
+            }
+        }
+        if self.editing.as_ref().is_some_and(|&(f, b, _)| self.identity(Action::Mark(f, b)) != self.typed) {
+            self.editing = None;
+        }
         for at in 0..self.files.len() {
             if matches!(self.files[at].read, Read::Waiting) {
                 self.read(view, connection, home, at);
@@ -649,11 +670,66 @@ impl Merge {
         if let Some(caret) = scene.caret.filter(|_| keys) {
             view.set_text_cursor(caret.x.max(0) as usize, caret.y.max(0) as usize, caret.width.max(1) as usize, caret.height.max(1) as usize);
         }
+        self.remember(&scene.hits);
         marks.extend(scene.marks);
     }
 
     pub(super) fn describe(&self, area: Rect, scale: f64, theme: &Theme) -> String {
-        self.scene(area, scale, theme, true, true).words.unwrap_or_default()
+        let scene = self.scene(area, scale, theme, true, true);
+        self.remember(&scene.hits);
+        scene.words.unwrap_or_default()
+    }
+
+    /// Keeps what was shown, each press with what it is about.
+    fn remember(&self, hits: &[(Action, Rect)]) {
+        *self.shown.borrow_mut() = hits.iter().map(|&(action, rect)| (action, rect, self.identity(action))).collect();
+    }
+
+    /// What a press is about, by its file's path and its block's own text,
+    /// not by where they stand in a list that can be made anew.
+    fn identity(&self, action: Action) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::new();
+        let file = |at: usize, hasher: &mut std::hash::DefaultHasher| self.files.get(at).map(|file| file.told.path.hash(hasher));
+        let block = |at: usize, which: usize, hasher: &mut std::hash::DefaultHasher| {
+            let Some(file) = self.files.get(at) else { return };
+            file.told.path.hash(hasher);
+            let Some(chosen) = file.blocks().nth(which) else { return };
+            // The same text twice in a file is told apart by which of them it is.
+            let nth = file.blocks().take(which).filter(|other| other.original == chosen.original).count();
+            (&chosen.original, &chosen.ours, &chosen.theirs, nth).hash(hasher);
+        };
+        match action {
+            Action::File(at) | Action::Open(at) | Action::Keep(at) | Action::Delete(at) | Action::WholeOurs(at) | Action::WholeTheirs(at) | Action::UndoFile(at) => {
+                file(at, &mut hasher);
+                if let Some(file) = self.files.get(at) {
+                    (file.told.kind as u8, &file.told.settled).hash(&mut hasher);
+                }
+            }
+            Action::Ours(at, which) | Action::Theirs(at, which) | Action::Both(at, which) | Action::Edit(at, which, _) | Action::Mark(at, which) | Action::Undo(at, which) => {
+                block(at, which, &mut hasher);
+                // Undo is of a block resolved, the others of one that is not.
+                self.files.get(at).and_then(|file| file.blocks().nth(which)).map(|block| block.resolved.is_some()).hash(&mut hasher);
+            }
+            Action::Previous | Action::Next | Action::AskAgent | Action::Continue | Action::Body => {}
+        }
+        hasher.finish()
+    }
+
+    /// Whether a press at `x`, `y` reaches what was shown there: the same
+    /// press, about the same file or block. Nothing is pressed where what
+    /// was shown has gone or changed since.
+    fn reaches(&self, hit: Option<Action>, x: f64, y: f64) -> bool {
+        let shown = self.shown.borrow();
+        if shown.is_empty() {
+            return true;
+        }
+        let seen = shown.iter().rev().find(|(_, rect, _)| rect.contains(x, y));
+        match (hit, seen) {
+            (Some(hit), Some(&(action, _, identity))) => action == hit && identity == self.identity(hit),
+            (None, _) => true,
+            (Some(_), None) => false,
+        }
     }
 
     pub(super) fn scene(&self, area: Rect, scale: f64, theme: &Theme, keys: bool, words: bool) -> MergeScene {
@@ -1061,6 +1137,13 @@ impl Merge {
                     MouseKind::Up if mouse.button == 0 => {
                         let same = self.pressed.take() == hit;
                         view.request_frame();
+                        // What was shown under the press has gone or changed
+                        // since it was drawn: nothing is done, and the view
+                        // shows the files as they are now.
+                        let acts = !matches!(hit, Some(Action::Previous | Action::Next | Action::AskAgent | Action::File(_) | Action::Open(_) | Action::Body));
+                        if acts && !self.reaches(hit, mouse.x, mouse.y) {
+                            return Done::Stay;
+                        }
                         match hit.filter(|_| same) {
                             Some(action) => self.act(view, action, connection, home),
                             None => Done::Stay,
@@ -1117,9 +1200,14 @@ impl Merge {
             Action::Edit(at, which, theirs) => {
                 let text = self.files.get(at).and_then(|file| file.blocks().nth(which)).map(|block| if theirs { block.theirs.clone() } else { block.ours.clone() }).unwrap_or_default();
                 self.editing = Some((at, which, multiline::Editor::new(text.strip_suffix('\n').unwrap_or(&text).to_owned())));
+                self.typed = self.identity(Action::Mark(at, which));
                 self.at = (at, which);
             }
             Action::Mark(at, which) => {
+                // The lines typed are for the block they were typed in.
+                if self.editing.as_ref().is_none_or(|(f, b, _)| (*f, *b) != (at, which)) || self.identity(Action::Mark(at, which)) != self.typed {
+                    return Done::Stay;
+                }
                 let Some((_, _, editor)) = self.editing.take() else { return Done::Stay };
                 let mut text = editor.field.value;
                 if !text.is_empty() && !text.ends_with('\n') {
@@ -1216,6 +1304,51 @@ impl Merge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A press lands on what was drawn: where the list of files was made
+    /// anew between the frame and the press (the Core told the operation
+    /// again in another order), the same-numbered block of another file is
+    /// not resolved: nothing is pressed, and the view is drawn as it is.
+    #[test]
+    fn a_press_resolves_only_the_block_that_was_drawn_under_it() {
+        let told = |paths: &[&str]| Told {
+            doing: "Merging main".into(),
+            title: "Merge of main".into(),
+            continues: "Continue merge".into(),
+            ours: "topic".into(),
+            theirs: "main".into(),
+            files: paths.iter().map(|path| ToldFile { path: (*path).into(), kind: Kind::BothChanged, settled: None }).collect(),
+            agent: None,
+        };
+        let text = |side: &str| format!("one\n<<<<<<< HEAD\n{side} ours\n=======\n{side} theirs\n>>>>>>> main\n");
+        let mut merge = Merge::new(told(&["a.rs", "b.rs"]));
+        for file in &mut merge.files {
+            let side = file.told.path.clone();
+            file.read = Read::Text { segments: parse(&text(&side)), revision: [0; 32] };
+        }
+        let area = Rect { x: 0, y: 0, width: 1600, height: 1000 };
+        let theme = crate::app::theme::OLED;
+        let drawn = merge.describe(area, 1., &theme);
+        let take = |merge: &Merge| merge.scene(area, 1., &theme, true, false).hits.iter().find(|(action, _)| *action == Action::Ours(0, 0)).map(|&(_, rect)| rect).unwrap();
+        let rect = take(&merge);
+        let (x, y) = (f64::from(rect.x + rect.width / 2), f64::from(rect.y + rect.height / 2));
+        assert!(drawn.contains("merge ours 0 0 "), "{drawn}");
+        assert!(merge.reaches(Some(Action::Ours(0, 0)), x, y), "as drawn, it is pressed");
+        // The Core tells the operation again, b.rs first; no frame since.
+        merge.files.reverse();
+        merge.told = told(&["b.rs", "a.rs"]);
+        let now = merge.scene(area, 1., &theme, true, false).hits.iter().rev().find(|(_, r)| r.contains(x, y)).map(|&(action, _)| action);
+        assert_eq!(now, Some(Action::Ours(0, 0)), "the same place is b.rs's block now");
+        assert!(!merge.reaches(now, x, y), "b.rs was not drawn there: nothing is pressed");
+        // Drawn again, the press reaches b.rs as shown.
+        merge.describe(area, 1., &theme);
+        assert!(merge.reaches(now, x, y));
+        // A block written anew in its place is another block.
+        if let Read::Text { segments, .. } = &mut merge.files[0].read {
+            *segments = parse(&text("b changed"));
+        }
+        assert!(!merge.reaches(now, x, y));
+    }
 
     #[test]
     fn blocks_are_read_and_written_back_byte_for_byte() {

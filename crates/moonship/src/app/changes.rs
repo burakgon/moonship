@@ -400,6 +400,9 @@ pub struct Changes {
     /// The view of a paused merge, rebase or cherry-pick, in place of the
     /// diff while it is open.
     merge: Option<conflicts::Merge>,
+    /// What each press reached in what was last drawn or told, with the
+    /// identity of what it was about (`input::identity`).
+    shown: std::cell::RefCell<Vec<(Action, Rect, u64)>>,
 }
 
 impl Changes {
@@ -455,6 +458,7 @@ impl Changes {
             picker: None,
             staging: Vec::new(),
             merge: None,
+            shown: Default::default(),
         }
     }
 
