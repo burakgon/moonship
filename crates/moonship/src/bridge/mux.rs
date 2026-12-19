@@ -665,11 +665,16 @@ impl Link<'_> {
                         match looked {
                             Ok(bytes) => out.extend(bytes),
                             Err(reason) => {
+                                // What came before it goes, counted as any.
                                 for chunk in out.chunks(CHUNK) {
                                     self.packet(DATA, id, chunk);
                                 }
+                                let counted = !out.is_empty();
+                                if counted && let Some(mark) = self.flight.sent(out.len()) {
+                                    self.packet(MARK, mark, &[]);
+                                }
                                 self.refuse(id, reason);
-                                return Ok(());
+                                return if counted { self.refresh() } else { Ok(()) };
                             }
                         }
                     }
