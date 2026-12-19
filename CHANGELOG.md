@@ -149,8 +149,12 @@
 - Pictures open to fit, with their size, and zoom. ← and → go through the pictures of their folder. A PDF opens page by page on a Mac.
 - A CSV or TSV file opens as a Table whose head stays as you scroll. A press on a column sorts it, and the file stays as it is.
 - What you typed and did not save comes back after the window was closed or stopped: “Your edits are back.”
-- A file the agent changed is read again by itself, or, if you edited it here, asked about: Compare, Keep Mine, Use the New One.
+- A file the agent changed is read again by itself, “Updated from disk”, as one change ⌘Z takes back. If you edited it here, you are asked: Compare, Keep Mine, Use the New One.
 - Go to Line (⌃G), Go to Heading or Definition… (⇧⌘O), and Find and Replace… (⌥⌘F).
+- Word Wrap, in the View menu, is kept for each kind of file: unticked, long lines run on and the view moves sideways.
+- A text file too large to edit, up to 2 GB, opens read only, a part at a time, with Go to Line and Find through all of it. A log that grows is read only where it grew.
+- On a Mac an SVG opens as its picture, beside its source or alone.
+- Add Note on any lines of a file keeps a note for the agent there, through restarts. Send 3 notes… sends them with the diff’s notes in one message, each with the lines as they were when you wrote it.
 - Bars beside the lines show what changed since the last commit; a press shows what was there, with Revert. Next Change (⌥F5) goes from one to the next, and Who Changed This Line names the commit.
 - A file that is not text says what it is and its size, with Show in Finder, in place of an error.
 
