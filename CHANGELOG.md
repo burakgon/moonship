@@ -212,8 +212,9 @@
 
 ### The first minutes
 
-- A Welcome page at the first start, and from Help ▸ Welcome…: the agents this computer has, with their version and whether they are signed in; chat or terminal; the theme, your Ghostty or iTerm2 settings and the font; alerts; the moonship command; a first project from the folders your agents worked in lately; and other computers and phones. Each step can be skipped.
-- A missing agent shows its makers’ own line for installing it. Install in a Terminal runs that line in a Terminal you watch and can stop.
+- A Welcome page at the first start, and from Help ▸ Welcome…: the agents this computer has, with their version and whether they are signed in, and under More agents those that are chats through ACP; chat or terminal; the theme, your Ghostty or iTerm2 settings and the font; alerts; the moonship command; a first project from the folders your agents worked in lately; and other computers and phones. Each step can be skipped.
+- A missing agent shows its makers’ own line for installing it. Install in a Terminal runs that line in a Terminal you watch and can stop. While it runs, the agent’s row offers no second install.
+- Install the Command puts moonship in ~/.local/bin. Where that folder is not on your PATH, the page shows the line and the file it goes in, the one your login shell reads, and adds it once at your press.
 - Where no agent is found, the list under + offers Set Up an Agent….
 
 ### Your phone
