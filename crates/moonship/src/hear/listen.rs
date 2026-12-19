@@ -36,10 +36,18 @@ struct Held {
 }
 
 static HELD: Mutex<Option<Held>> = Mutex::new(None);
+/// The model being loaded now, outside `HELD`: a load takes up to minutes,
+/// and nothing that asks of the helper waits for it. A delete of that
+/// model clears it, and the load is let go as it ends. Taken after `HELD`.
+static LOADING: Mutex<Option<PathBuf>> = Mutex::new(None);
 const REST: Duration = Duration::from_secs(5 * 60);
 
 fn held() -> MutexGuard<'static, Option<Held>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn loading() -> MutexGuard<'static, Option<PathBuf>> {
+    LOADING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The model loaded now, and what it runs on.
@@ -53,17 +61,21 @@ fn alive(h: &mut Held) -> bool {
     matches!(h.child.try_wait(), Ok(None))
 }
 
+/// Tells the helper to go, and waits for it on a thread of its own: no
+/// one who lets it go waits, the window least of all.
 fn end(mut h: Held) {
     let _ = h.input.write_all(b"quit\n");
     let _ = h.input.flush();
-    for _ in 0..100 {
-        if !alive(&mut h) {
-            return;
+    let _ = std::thread::Builder::new().name("hear-end".into()).spawn(move || {
+        for _ in 0..100 {
+            if !alive(&mut h) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let _ = h.child.kill();
-    let _ = h.child.wait();
+        let _ = h.child.kill();
+        let _ = h.child.wait();
+    });
 }
 
 /// Lets the helper go now, unless someone is being heard.
@@ -76,14 +88,20 @@ pub fn unload() {
     }
 }
 
-/// Lets the helper go if it holds the file at `done`, also mid-hearing:
-/// the model is being deleted.
+/// Lets the helper go if it holds the file at `done`, also mid-hearing
+/// (the hearing then ends with "The program that hears stopped."), and
+/// lets a load of it go as it ends: the model is being deleted. Answers at
+/// once.
 pub(super) fn unload_if(done: &Path) {
     let mut slot = held();
     if slot.as_ref().is_some_and(|h| h.file == done)
         && let Some(h) = slot.take()
     {
         end(h);
+    }
+    let mut load = loading();
+    if load.as_deref() == Some(done) {
+        *load = None;
     }
 }
 
@@ -205,20 +223,41 @@ pub fn listen(id: &str, language: &str, translate: bool) -> Result<Listening, St
     if language.is_empty() || language.len() > 8 || !language.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
         return Err("Whisper does not know that language.".into());
     }
-    let mut slot = held();
-    if slot.as_ref().is_some_and(|h| h.busy) {
-        return Err("Moonship is already hearing someone on this computer.".into());
-    }
-    let fresh = match slot.as_mut() {
-        Some(h) => h.id != model.id || !alive(h),
-        None => true,
-    };
-    if fresh {
-        if let Some(old) = slot.take() {
-            end(old);
+    let busy = "Moonship is already hearing someone on this computer.";
+    let fresh = {
+        let mut slot = held();
+        if slot.as_ref().is_some_and(|h| h.busy) || loading().is_some() {
+            return Err(busy.into());
         }
-        *slot = Some(start(model.id, &file, &silence)?);
-    }
+        let fresh = match slot.as_mut() {
+            Some(h) => h.id != model.id || !alive(h),
+            None => true,
+        };
+        if fresh {
+            if let Some(old) = slot.take() {
+                end(old);
+            }
+            *loading() = Some(file.clone());
+        }
+        fresh
+    };
+    let mut slot = if fresh {
+        // The load, with nothing held: a delete meanwhile answers at once.
+        let made = start(model.id, &file, &silence);
+        let mut slot = held();
+        let wanted = loading().take().as_deref() == Some(file.as_path());
+        match made {
+            Err(why) => return Err(why),
+            Ok(h) if !wanted => {
+                end(h);
+                return Err(format!("{} was deleted while it loaded.", model.name));
+            }
+            Ok(h) => *slot = Some(h),
+        }
+        slot
+    } else {
+        held()
+    };
     let Some(h) = slot.as_mut() else { return Err("The program that hears stopped.".into()) };
     let lines = h.lines.clone();
     let started = {
