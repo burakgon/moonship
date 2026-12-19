@@ -287,10 +287,14 @@ has no `turn`; a message sent into a running turn has it.
             then) and ended (`after`, `then`). `base` is `before` with what commits older than the turn brought in
             (a pull, a merge) and, in a folder of a larger repository, what changed outside the folder, laid over:
             the turn's own changes are those between `base` (else `before`) and `after`, `files`, `add` and `del`
-            their counts. Files Git ignores are not kept, nor files over 10 MB, nor more than 20 000 new files at
-            once; a chain keeps at most 200 checkpoints and none older than 30 days, and goes with the conversation
-            or its workspace. No Git repository: no `checkpoint`. A message waits at most 5 seconds for the files to
-            be kept before it goes (after two such waits, none for five minutes).
+            their counts. Files Git ignores are not kept, nor a new or changed file over 10 MB (its commit's
+            record names it, `left PATH`), nor any new file where there are more than 20 000 of them or more than
+            200 MB in all; files are kept and written back byte for byte, no filter, line end change, hook or
+            signature check of the repository's running. A chain keeps at most 200 checkpoints and none older than
+            30 days, and goes with the conversation or its workspace. No Git repository: no `checkpoint`; nor where
+            the repository's work tree is the home folder or `/`, where a note `checkpoints-off` says so once. A
+            message waits at most 5 seconds for the files to be kept before it goes (after two such waits, none for
+            five minutes).
 
 ### What a client asks
 
@@ -346,12 +350,24 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      words and files, for the field. With `files`, the
                                                                      folder's files first go back to the turn's
                                                                      `before`, what stood there kept as a checkpoint
-                                                                     first; a file changed outside Git's view stays and
-                                                                     is named. A note `back-…` says what happened, with
-                                                                     the action `undo`; refused while it works, asks, or
-                                                                     goes on in its Terminal
-    {"key","do":"undo"}                                              the last going back, files and all, while no
-                                                                     message was sent since (also the note's `undo`)
+                                                                     first; Git is asked all it must be before the
+                                                                     first file changes (an error then: nothing
+                                                                     changed). A file not kept then or now, one the
+                                                                     ignore rules of then or of now ignore, one below a
+                                                                     link or a file where a folder was, and one that
+                                                                     changed meanwhile stays and is named; one that
+                                                                     cannot be written stays as it was, is named too,
+                                                                     and the undo still brings all back. Refused while
+                                                                     another agent works in the folder, in any Terminal
+                                                                     of this computer's Moonship, as its Core tells
+                                                                     (the error names it). A note `back-…` says what
+                                                                     happened, with the action `undo`; refused while it
+                                                                     works, asks, or goes on in its Terminal
+    {"key","do":"undo"}                                              the last going back, while no message was sent
+                                                                     since (also the note's `undo`); its files only
+                                                                     where each is still as the going back left it: a
+                                                                     file changed or made since stays, and a note
+                                                                     `undone-…` names those it left as they are
     {"key","do":"continued","chat":CHAT}                             (0.29) chat CHAT of this computer, begun with `--as
                                                                      continue` from this one, says so: a note
                                                                      `continued-CHAT` names its agent, once. Checked
