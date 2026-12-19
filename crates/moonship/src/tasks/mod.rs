@@ -410,6 +410,8 @@ fn shape(task: &mut Task, options: &[&str], now: i64, core: &mut UnixStream) -> 
             "--no-check" => task.check.clear(),
             "--limit" => task.limit = value()?.parse().ok().filter(|m| *m <= store::LIMIT_MOST).ok_or("--limit is minutes, from 0 (none) to 1440.")?,
             "--overlap" => task.overlap = Overlap::named(value()?).ok_or("--overlap is skip, queue or stop.")?,
+            // A new task the person made waits for their switch (0.31).
+            "--off" => task.on = false,
             "--catch-up" => task.catch_up = true,
             "--no-catch-up" => task.catch_up = false,
             "--file" => files.push(std::path::PathBuf::from(value()?)),

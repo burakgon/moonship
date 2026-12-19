@@ -60,9 +60,9 @@ impl Overlap {
 
     pub fn title(self) -> &'static str {
         match self {
-            Overlap::Skip => "Skip This Run",
-            Overlap::Queue => "Run It After",
-            Overlap::Stop => "Stop the Last Run",
+            Overlap::Skip => "Skip this run",
+            Overlap::Queue => "Run it after",
+            Overlap::Stop => "Stop the last run",
         }
     }
 

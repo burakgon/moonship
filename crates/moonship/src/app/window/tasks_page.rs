@@ -122,7 +122,8 @@ impl Viewer {
             }
             _ => return false,
         }
-        match page.input(view, event, self.size, self.glyphs.scale) {
+        let room = tasks_room(self.size, self.glyphs.scale);
+        match page.input(view, event, room, self.glyphs.scale) {
             Outcome::Stay => {}
             Outcome::Close => self.close_tasks_page(view),
             Outcome::Menu(which, under) => {
@@ -192,7 +193,7 @@ impl Viewer {
 
     pub(super) fn draw_tasks_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if let Some(page) = &self.tasks_page {
-            if let Some(at) = page.draw(self.size, self.glyphs.scale, &self.theme, over) {
+            if let Some(at) = page.draw(tasks_room(self.size, self.glyphs.scale), self.glyphs.scale, &self.theme, over) {
                 view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
             }
             if page.turns() {
@@ -202,8 +203,18 @@ impl Viewer {
     }
 
     pub(super) fn describe_tasks_page(&self) -> String {
-        self.tasks_page.as_ref().map(|page| page.describe(self.size, self.glyphs.scale)).unwrap_or_default()
+        self.tasks_page.as_ref().map(|page| page.describe(tasks_room(self.size, self.glyphs.scale), self.glyphs.scale)).unwrap_or_default()
     }
+}
+
+/// Where the page stands until the window's middle holds it: a card in the
+/// middle of the window, as 0.30 had it. The frame's room replaces it.
+fn tasks_room(size: (usize, usize), scale: f64) -> Rect {
+    let p = |n: f64| (n * scale).round() as i32;
+    let (w, h) = (size.0 as i32, size.1 as i32);
+    let sheet_w = (w - 2 * p(24.)).min(p(1000.)).max(p(320.));
+    let sheet_h = (h - 2 * p(24.)).min(p(720.)).max(p(300.));
+    Rect { x: (w - sheet_w) / 2, y: (h - sheet_h) / 2, width: sheet_w, height: sheet_h }
 }
 
 /// The page's section of the computer of `connection`, whose list is
