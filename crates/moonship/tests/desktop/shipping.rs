@@ -200,7 +200,7 @@ fn the_panel_follows_the_branch_the_files_and_the_commits() {
     // Another branch is another answer, told by the computer itself.
     ship.git(&["switch", "-q", "main"]);
     ship.see("\nship empty ");
-    assert_eq!(ship.panel(), ["branch main", "empty No changes"]);
+    assert_eq!(ship.panel(), ["branch main", "next Commit off", "more Other steps", "reason Nothing to commit. Everything is pushed.", "empty No changes"]);
 }
 
 #[test]
@@ -572,7 +572,7 @@ fn the_button_follows_the_pull_request_on_github() {
     assert!(ship.panel().contains(&"pull #128 Open | Checks failing".to_owned()), "{:?}", ship.panel());
     ship.app.click("ship more");
     let menu = ship.app.menu();
-    assert!(menu.first().is_some_and(|first| first == "View #128") && menu.last().is_some_and(|last| last == "Refresh"), "{menu:?}");
+    assert!(menu.iter().any(|item| item == "View #128") && menu.last().is_some_and(|last| last == "Refresh"), "{menu:?}");
     ship.git(&["checkout", "-q", "README.md"]);
     ship.stir();
     ship.see(" View #128\n");

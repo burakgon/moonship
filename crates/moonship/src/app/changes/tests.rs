@@ -210,7 +210,7 @@ fn closed_reviews_keep_their_notes_for_their_workspace() {
     assert_eq!(offers(&ui), ["Copy Patch", "Copy Path", "Open File", "Next Change", "Previous Change", "Bring Back the Note"]);
     ui.review.bring_back();
     ui.select(1, false);
-    assert_eq!(offers(&ui), ["Copy Lines", "Copy Path", "Open File", "İş.rs#3   Why?", "Delete Note"]);
+    assert_eq!(offers(&ui), ["Copy Lines", "Copy Path", "Open File", "Next Change", "Previous Change", "İş.rs#3   Why?", "Delete Note"]);
     books.store(ui);
     books.prune(&connection, |workspace| workspace != "orbit");
     let mut ui = again("orbit", &connection);
