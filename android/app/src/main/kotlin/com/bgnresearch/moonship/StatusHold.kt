@@ -60,9 +60,10 @@ internal class StatusHold {
         const val WAIT = 3_000L
 
         /** Whether the attention tone rings for [facts], whose computer names [plan] for it, at [now] in seconds: a plan's
-         * stop that goes on by itself at the reset is silent; one used up, passed or that will not go on rings as any stop
-         * that waits for the person, and so does every other Status that needs attention. */
+         * stop rings exactly where the list counts its row as needing the person ([PlanStop.needsYou], the one rule both
+         * read), so that one which goes on by itself, or waits for its plan until a time told, is silent; every other Status
+         * that needs attention rings. */
         fun rings(facts: Facts, plan: PlanStop?, now: Long): Boolean =
-            plan == null || facts.status != "error" || facts.exitStatus != null || plan.caseAt(now) != PlanStop.Case.GoesOn
+            plan == null || facts.status != "error" || facts.exitStatus != null || plan.needsYou(now)
     }
 }

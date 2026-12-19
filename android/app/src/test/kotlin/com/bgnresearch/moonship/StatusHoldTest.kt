@@ -65,17 +65,26 @@ class StatusHoldTest {
         assertEquals(false, again.told(working, working.copy(status = "done"), told, now = 300))
     }
 
-    @Test fun theToneWaitsWithTheStatusAndIsSilentOnlyForAStopThatGoesOnByItself() {
+    @Test fun theToneWaitsWithTheStatusAndRingsWhereTheListSaysThePersonIsNeeded() {
         val hold = StatusHold()
         // The status first: its tone waits for the answer, which decides.
         assertEquals(true, hold.told(working, failed, told, now = 0, due = true))
         assertEquals(listOf(2), hold.answered())
-        assertEquals(false, StatusHold.rings(failed, stop, now = 1_000))
-        // Every other plan's stop waits for the person, and rings.
-        for (case in listOf(PlanStop.Case.UsedUp, PlanStop.Case.Passed, PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation))
-            assertEquals(case.word, true, StatusHold.rings(failed, PlanStop(case, 9_000, "5-hour limit"), now = 1_000))
-        // One that was to go on at a reset that passed already starts anew: it waits for the person too.
-        assertEquals(true, StatusHold.rings(failed, PlanStop(PlanStop.Case.UsedUp, 900, "5-hour limit"), now = 1_000))
+        // As the list reads each, the tone: silent where it goes on by itself, or waits for its plan until a time told.
+        val cases = listOf(
+            stop to false,
+            PlanStop(PlanStop.Case.UsedUp, 9_000, "5-hour limit") to false,
+            PlanStop(PlanStop.Case.UsedUp, 0, "5-hour limit") to true,
+            PlanStop(PlanStop.Case.UsedUp, 900, "5-hour limit") to true,
+            PlanStop(PlanStop.Case.Anew, 900, "5-hour limit") to true,
+            PlanStop(PlanStop.Case.Passed, 900, "5-hour limit") to true,
+            PlanStop(PlanStop.Case.WillNotTerminal, 9_000, "5-hour limit") to true,
+            PlanStop(PlanStop.Case.WillNotConversation, 9_000, "5-hour limit") to true,
+        )
+        for ((plan, rings) in cases) {
+            assertEquals("${plan.case.word} ${plan.until}", rings, StatusHold.rings(failed, plan, now = 1_000))
+            assertEquals(if (rings) Signal.PlanNeedsYou else Signal.Plan, signal(failed, null, false, plan = plan, now = 1_000))
+        }
         // The answer named none: a failure, which rings.
         assertEquals(true, StatusHold.rings(failed, null, now = 1_000))
         // Nothing came in three seconds: it rings as a failure, once.
