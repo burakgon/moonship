@@ -732,14 +732,17 @@ impl Joined {
             if user.str("text").is_none_or(str::is_empty) && user.arr("files").is_empty() {
                 return;
             }
-            user.set("id", items::id(item.str("id").unwrap_or_default()));
+            let id = items::id(item.str("id").unwrap_or_default());
+            user.set("id", id.as_str());
             if self.answered_there() {
                 user.set("by", "Terminal");
             }
-            if !opens {
+            // The message that opened the turn stays before it as it is
+            // told again, once done: only one said in it is in it.
+            if opens {
+                self.opened.insert(turn.to_owned(), id);
+            } else if self.opened.get(turn) != Some(&id) {
                 user.set("turn", named(turn));
-            } else if let Some(id) = user.str("id") {
-                self.opened.insert(turn.to_owned(), id.to_owned());
             }
             self.set(user);
         }

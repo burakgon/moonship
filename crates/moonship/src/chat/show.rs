@@ -66,9 +66,7 @@ impl Show {
         for item in items {
             let Some(lines) = render(&item) else { continue };
             let lines = shorten(lines);
-            let id = item.str("id").unwrap_or_default().to_owned();
-            let hash = u64::from_le_bytes(*crate::sys::sha256(lines.as_bytes()).first_chunk().unwrap());
-            if self.printed.insert(id, hash) == Some(hash) {
+            if !self.says_new(&item, &lines) {
                 continue;
             }
             text.push_str(&lines);
@@ -81,6 +79,24 @@ impl Show {
         let _ = write!(out, "\r\x1b[K{text}");
         drop(out);
         self.prompt();
+    }
+
+    /// Whether `item`, printed as `lines`, says something new since it was
+    /// printed last (parity). A turn's fold says so by how the turn ended,
+    /// never by the files counted once it was over, which come later: each
+    /// fold is printed once.
+    fn says_new(&mut self, item: &J, lines: &str) -> bool {
+        let said = if item.str("kind") == Some("turn") {
+            let mut ended = item.clone();
+            for counted in ["files", "add", "del"] {
+                ended.remove(counted);
+            }
+            render(&ended).unwrap_or_default()
+        } else {
+            lines.to_owned()
+        };
+        let hash = u64::from_le_bytes(*crate::sys::sha256(said.as_bytes()).first_chunk().unwrap());
+        self.printed.insert(item.str("id").unwrap_or_default().to_owned(), hash) != Some(hash)
     }
 
     /// Tells the Terminal's Status, when it changed: a chat that waits
@@ -452,6 +468,18 @@ mod tests {
         assert_eq!(sentence("## Done\n\nSee [the docs](https://x.y/z) for more"), "Done See the docs for more");
         assert_eq!(sentence("Version 3.5 is out! More later."), "Version 3.5 is out!");
         assert_eq!(sentence(&"word ".repeat(60)).chars().count(), 120);
+    }
+
+    #[test]
+    fn a_turns_fold_is_printed_once_whatever_is_counted_after_it() {
+        let mut show = Show::new("t", false);
+        let ended = J::obj().with("id", "t1").with("kind", "turn").with("end", "done").with("ms", 2000.0);
+        let counted = ended.clone().with("files", 0.0).with("add", 0.0).with("del", 0.0);
+        let mut says = |item: &J| show.says_new(item, &render(item).unwrap());
+        assert!(says(&ended));
+        assert!(!says(&counted) && !says(&ended));
+        // How it ended is news.
+        assert!(says(&counted.with("end", "stopped")));
     }
 
     #[test]
