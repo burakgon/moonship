@@ -90,7 +90,7 @@ fn always_holds_only_while_something_follows_the_core_or_an_agent_works_and_ends
     let (ms, held) = holding(2000);
     std::fs::create_dir_all(ms.dir.join("config")).unwrap();
     std::fs::write(ms.dir.join("config/settings"), "awake = always\n").unwrap();
-    ms.ok(&["list"]);
+    ms.ok(&["list", "rows"]);
     // Nothing follows and nothing works: no hold, also a while on.
     std::thread::sleep(Duration::from_millis(2500));
     assert!(held().is_empty(), "{:?}", held());
