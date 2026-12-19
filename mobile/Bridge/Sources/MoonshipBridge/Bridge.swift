@@ -198,6 +198,9 @@ public final class Bridge {
                 let seconds =
                     switch payload {
                     case .terminal: 20
+                    // GitHub's own answers through the computer (0.31): as long as
+                    // a window waits for a remote one (`projects/mod.rs`).
+                    case .projects where request?.waitsForGitHub == true: 75
                     case .review, .projects: 35
                     case .workspace: 125
                     case .document: 42

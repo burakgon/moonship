@@ -54,6 +54,8 @@ struct PullRequestPage: View {
     @State private var more: PullMore?
     /// The computer is older than 0.31: no files, commits or reviews here.
     @State private var older = false
+    /// The page has been asked for some seconds.
+    @State private var slow = false
     @State private var problem: String?
     @State private var none = false
     @State private var busy = false
@@ -123,7 +125,12 @@ struct PullRequestPage: View {
             } else if problem == nil {
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text("Asking \(host.profile.name)…").foregroundStyle(Ink.secondary)
+                    slow ? Text("Still reading from GitHub…").foregroundStyle(Ink.secondary)
+                        : Text("Asking \(host.profile.name)…").foregroundStyle(Ink.secondary)
+                }
+                .task {
+                    try? await Task.sleep(for: .seconds(4))
+                    if !Task.isCancelled { slow = true }
                 }
             }
         }
@@ -541,7 +548,11 @@ struct PullRequestPage: View {
             }
         } else {
             Section {
-                Text(older ? "Update Moonship on that computer to see the files here." : "Reading…")
+                Text(older ? "Update Moonship on that computer to see the files here." : slow ? "Still reading from GitHub…" : "Reading…")
+                    .task {
+                        try? await Task.sleep(for: .seconds(4))
+                        if !Task.isCancelled { slow = true }
+                    }
                     .foregroundStyle(Ink.secondary)
             }
         }
@@ -658,6 +669,8 @@ struct PullFileView: View {
     @State private var busy = false
     @State private var said: String?
     @State private var viewed: [String: Bool] = [:]
+    /// Its diff has been asked for some seconds: GitHub answers through the computer.
+    @State private var slow = false
 
     struct Line: Identifiable, Equatable {
         let id: Int
@@ -731,7 +744,16 @@ struct PullFileView: View {
                         if open == line.id { commentField(line) }
                     }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        if slow { Text("Still reading from GitHub…").font(.subheadline).foregroundStyle(Ink.secondary) }
+                    }
+                    .frame(maxWidth: .infinity).padding(.top, 40)
+                    .task(id: path) {
+                        slow = false
+                        try? await Task.sleep(for: .seconds(4))
+                        if !Task.isCancelled { slow = true }
+                    }
                 }
                 if let said { Text(verbatim: said).font(.footnote).foregroundStyle(Ink.secondary).padding() }
             }

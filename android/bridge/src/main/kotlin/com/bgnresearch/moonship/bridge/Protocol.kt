@@ -320,6 +320,9 @@ class Request private constructor(
             // Another computer reads its agents' files first, or opens the one that goes on; a task in a conversation is
             // made once its computer found that conversation among them.
             "ship", "pr", "bases", "conversations", "resume", "tasks" -> 80_000L
+            // GitHub's own answers through the computer, as long as a window waits for them (0.31).
+            "pull-page", "pull-more", "pull-diff", "pull-log", "pull-ask", "pull-do", "pull-watch", "pull-shown", "pulls",
+            "write-stop", "replace", "replace-undo", "pr-choices", "commits", "upload-part", "find", "issues" -> 80_000L
             "create", "delete", "push", "commit" -> 155_000L
             else -> 20_000L
         }
