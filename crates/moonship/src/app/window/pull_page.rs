@@ -113,16 +113,6 @@ impl Viewer {
         let Some(first) = self.first_terminal(workspace) else {
             return self.opening_failed(view, "Start an agent in this workspace first.");
         };
-        let agents = self.agents_beside(first);
-        if let &[(agent, _)] = agents.as_slice()
-            && let Some(bar) = &self.bar
-            && self.talks.shows(&self.connection, bar, agent) == Some(true)
-        {
-            self.talks.fill(&self.connection, agent, crate::app::talk::Fill { text, ..Default::default() });
-            self.set_aside();
-            self.look_at(view, agent);
-            return;
-        }
         self.ask_agent(view, first, Words { text, notes: None });
     }
 

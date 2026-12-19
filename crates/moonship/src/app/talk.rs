@@ -701,6 +701,20 @@ impl Talks {
         }
     }
 
+    /// Words handed to the agent of the chat in Terminal `terminal`, for the
+    /// person to read and send: added to what its field holds, and a long
+    /// text a file of its own over it, as a paste of it would be. A chat not
+    /// made yet takes them as words when it opens.
+    pub fn paste(&mut self, route: &Connection, terminal: u32, text: String) {
+        match self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready) {
+            Some(talk) if chips::long_paste(&text) => {
+                talk.selection = None;
+                talk.paste(&text);
+            }
+            _ => self.fill(route, terminal, Fill { text, ..Fill::default() }),
+        }
+    }
+
     /// A choice of a menu a chat asked for with `Want::Pick`, by its key.
     pub fn picked(&mut self, route: &Connection, terminal: u32, key: &str) {
         if let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route)) {
