@@ -222,6 +222,9 @@ impl Viewer {
 
     /// What was chosen in a menu of the page.
     pub(super) fn pull_pick(&mut self, view: View, word: &str) {
+        if let Some(word) = word.strip_prefix("list:") {
+            return self.pulls_pick(view, word);
+        }
         if let Some(page) = &mut self.pull_page {
             let outcome = page.pick(view, word);
             self.pulled(view, outcome);

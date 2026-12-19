@@ -533,6 +533,7 @@ fn open(
         pulls: Default::default(),
         pulls_page: None,
         pulls_behind: None,
+        pulls_begun: None,
         projects_page: None,
         usage_popover: None,
         desk: Default::default(),
@@ -1197,6 +1198,9 @@ struct Viewer {
     pulls_page: Option<super::pulls_page::PullsPage>,
     /// The page of them, set aside while the page of one it opened is up.
     pulls_behind: Option<super::pulls_page::PullsPage>,
+    /// A workspace being started on a pull request's branch: what comes of
+    /// it, and what was asked (0.31).
+    pulls_begun: Option<(std::sync::mpsc::Receiver<Result<u32, String>>, super::pulls_page::Begin)>,
     /// Each computer's projects, what each is set to, and what can go.
     projects_page: Option<super::projects_page::ProjectsPage>,
     usage_popover: Option<super::agents::usage::Popover>,

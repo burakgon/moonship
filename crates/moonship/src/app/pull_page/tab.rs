@@ -455,13 +455,13 @@ impl PullPage {
         }
         let pending = self.more.as_ref().and_then(|m| m.pending.as_ref()).map_or(0, |(_, n)| *n);
         let words = if pending > 0 { format!("Review {pending}") } else { "Review".to_owned() };
-        let w = super::super::look::button_wide(&words, false, d.scale) + d.px(16.);
+        let more = d.px(28.);
+        let w = super::super::look::button_wide(&words, false, d.scale) + more;
         let r = Rect { x: right - w, y: tabs.y + (tabs.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
         let state = super::super::look::State::hover(d.lit(Spot::Review));
-        let face = Rect { width: w - d.px(16.), ..r };
         let kind = if self.review.is_some() { super::super::look::Kind::Primary } else { super::super::look::Kind::Plain };
-        super::super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, face, &words, None, kind, state, d.theme);
-        d.icon(Rect { x: r.x + r.width - d.px(16.), width: d.px(14.), ..r }, Icon::Down, 10., d.theme.chrome.secondary);
+        // The button and its arrow as one control: its card opens under it.
+        super::super::look::split(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, more, &words, kind, state, d.theme);
         d.hit(Spot::Review, r);
         let _ = writeln!(d.words, "pr review {r} {words}");
     }

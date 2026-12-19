@@ -665,7 +665,6 @@ impl PullPage {
                         Ok(_) if asked < self.shown => {}
                         Ok(Seen { page, watch, untold, outside, tell, own }) => {
                             (self.watch, self.untold, self.outside, self.tell, self.tell_own) = (watch, untold, outside, tell, own);
-                            self.read_more(view);
                             // What a press did is said until the page is read anew.
                             if self.says.as_ref().is_some_and(|(_, wrong)| !wrong) {
                                 self.says = None;
@@ -674,6 +673,7 @@ impl PullPage {
                             self.unread = page.is_none().then(|| none.into());
                             if let Some(page) = page {
                                 self.take(page, asked);
+                                self.read_more(view);
                             }
                         }
                         Err(reason) => self.unread = Some(reason),
@@ -1419,6 +1419,14 @@ impl PullPage {
 
     /// The last item of the menu under the strip's first button where a
     /// merge is held back: "Merge Anyway…".
+    /// Opens the card of a review, as Review on the list's row asks.
+    pub fn open_review(&mut self) {
+        if self.review.is_none() {
+            self.review = Some(tab::Review { editor: Editor::commit(String::new()), verdict: 0, sending: false });
+            self.focus = Some(Spot::ReviewField);
+        }
+    }
+
     /// The first item of the arrow's menu where the strip asks the agent to
     /// fix the checks and a review waits too (0.31).
     pub fn answer_item(&self) -> Option<String> {
@@ -2003,7 +2011,8 @@ impl PullPage {
             _ => None,
         };
         // Where the strip offers it first, it is not offered twice.
-        let in_strip = ask.as_ref().is_some_and(|(spot, _)| self.standing(page, d.theme).4.iter().any(|(placed, ..)| placed == spot));
+        // Nor where the strip's arrow offers it (0.31).
+        let in_strip = ask.as_ref().is_some_and(|(spot, _)| self.standing(page, d.theme).4.iter().any(|(placed, ..)| placed == spot) || *spot == Spot::Answer && self.answer_item().is_some());
         if let Some((spot, words)) = ask.filter(|_| !in_strip) {
             let shown = if self.asking { "Asking…" } else { words.as_str() };
             let icon = if self.asking { Some(Icon::Spinner(step)) } else { self.agent_icon() };
