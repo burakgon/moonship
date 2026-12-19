@@ -184,6 +184,8 @@ pub struct Joined {
     /// What Codex's reviewer said of each step it judged, by the step,
     /// until the step's end.
     reviews: HashMap<String, J>,
+    /// The patches the model asked to write, by its call, until answered.
+    patches: HashMap<String, String>,
     /// A turn of Plan First was begun where nothing can be written, which
     /// the thread keeps until it is told what the person chose again.
     planning: bool,
@@ -309,6 +311,7 @@ impl Joined {
             open: HashMap::new(),
             planned: false,
             reviews: HashMap::new(),
+            patches: HashMap::new(),
             planning: false,
             wanted: None,
             changing: 0,
@@ -523,6 +526,11 @@ impl Joined {
         }
         if self.side {
             params.set("ephemeral", true);
+        }
+        // The model's own calls, for a write Codex refuses before it begins:
+        // its server tells no item of that. Only a start can ask for them.
+        if fork.is_none() {
+            params.set("experimentalRawEvents", true);
         }
         let started = match self.exchange(if fork.is_some() { "thread/fork" } else { "thread/start" }, params, until) {
             Ok(started) => started,
@@ -940,6 +948,33 @@ impl Joined {
             "thread/reverted" => self.over = true,
             "item/started" => self.began(params.get("item").cloned().unwrap_or_default(), turn),
             "item/completed" => self.done(&params.get("item").cloned().unwrap_or_default(), turn),
+            // A write the model asked for, and what it was answered: one Codex
+            // refused before it began is a step of its own.
+            "rawResponseItem/completed" => {
+                let item = params.get("item").cloned().unwrap_or_default();
+                let call = item.str("call_id").unwrap_or_default().to_owned();
+                match item.str("type") {
+                    Some("custom_tool_call" | "function_call") if item.str("name") == Some("apply_patch") && !call.is_empty() => {
+                        let patch = item.str("input").map(str::to_owned).or_else(|| item.str("arguments").and_then(J::parse).and_then(|a| a.str("input").map(str::to_owned)));
+                        self.patches.insert(call, patch.unwrap_or_default());
+                    }
+                    Some("custom_tool_call_output" | "function_call_output") => {
+                        let Some(patch) = self.patches.remove(&call) else { return };
+                        let output = item.get("output");
+                        // Its words bare, or as parts of text.
+                        let parts = |o: &J| o.as_arr().iter().filter_map(|p| p.str("text")).collect::<Vec<_>>().join("\n");
+                        let words = output.and_then(J::as_str).map(str::to_owned).or_else(|| output.and_then(|o| o.str("content")).map(str::to_owned)).or_else(|| output.map(parts)).unwrap_or_default();
+                        if words.trim_start().starts_with("patch rejected:") {
+                            let mut step = items::refused_patch(&call, &patch, &words, &self.folder);
+                            step.set("id", items::id(&format!("patch-{call}")));
+                            self.tell_turn(turn);
+                            step.set("turn", in_turn(&step, turn));
+                            self.set(step);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // Codex's reviewer judged a step: told before the step's end.
             "item/autoApprovalReview/completed" => {
                 if let (Some(target), Some(review)) = (params.str("targetItemId"), params.get("review")) {
