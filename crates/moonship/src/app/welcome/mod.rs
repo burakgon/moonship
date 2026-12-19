@@ -34,6 +34,8 @@ const HEAD: f64 = 76.;
 const FOOT: f64 = 64.;
 const RAIL: f64 = 212.;
 const RAIL_SLIM: f64 = 56.;
+/// What a line of code leaves after it for its Copy.
+const COPY: f64 = 30.;
 const STEP_ROW: f64 = 40.;
 const PAD: f64 = 32.;
 const BUTTON: f64 = 28.;
@@ -783,6 +785,20 @@ impl<'a> Pen<'_, '_, 'a> {
             p.fill(r, radius, color(theme));
         }
     }
+    /// A box to tick, as Ship's files have it: filled with the accent and
+    /// a white tick in it, or an empty square.
+    fn tick(&mut self, r: Rect, ticked: bool) {
+        if let Some((theme, p)) = &mut self.paint {
+            let side = p.px(15.);
+            let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
+            if ticked {
+                p.fill(square, 4.5, tint(theme.accent(), 0xff));
+                p.sized(square, Icon::Check, 11., [0xff; 3]);
+            } else {
+                p.sized(square, Icon::Unchecked, 17., theme.chrome.secondary);
+            }
+        }
+    }
     fn icon(&mut self, r: Rect, icon: Icon, points: f64, ink: fn(&Theme) -> Rgb) {
         if let Some((theme, p)) = &mut self.paint {
             p.sized(r, icon, points, ink(theme));
@@ -918,8 +934,9 @@ impl Welcome {
         pen.layout.parts.push((Part::Close, close));
         pen.fill(Rect { x: sheet.x, y: head.y + head.height - px(0.5).max(1), width: sheet.width, height: px(0.5).max(1) }, 0., |t| t.chrome.rule);
         // The rail of steps.
-        let slim = f64::from(sheet.width) / scale < 620.;
-        let rail_w = px(if slim { RAIL_SLIM } else { RAIL });
+        let slim = f64::from(sheet.width) / scale < 560.;
+        // Narrower with a narrower sheet, so that the step keeps its room.
+        let rail_w = px(if slim { RAIL_SLIM } else { (f64::from(sheet.width) / scale * 0.27).clamp(176., RAIL) });
         let body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: sheet.height - head.height };
         let rail = Rect { width: rail_w, ..body };
         pen.fill(Rect { x: rail.x + rail.width, y: rail.y, width: px(0.5).max(1), height: rail.height }, 0., |t| t.chrome.rule);
@@ -1107,7 +1124,9 @@ impl Welcome {
         let text_x = tile.x + tile.width + px(12.);
         let room = r.x + r.width - px(14.) - button_w.max(end_w) - px(if button_w + end_w > 0 { 12. } else { 0. }) - text_x;
         pen.text(Rect { x: text_x, y: r.y + px(11.), width: room, height: px(18.) }, title_words, Style::Name, Align::Start, |t| t.chrome.label);
-        pen.text(Rect { x: text_x, y: r.y + px(31.), width: room, height: px(17.) }, line.0, line.1, Align::Start, line.2);
+        // A line of code keeps room after it for its Copy.
+        let line_room = if line.1 == Style::Code { room - px(COPY) } else { room };
+        pen.text(Rect { x: text_x, y: r.y + px(31.), width: line_room, height: px(17.) }, line.0, line.1, Align::Start, line.2);
         pen.said(&format!("{title_words}: {}", line.0));
         if let Some((part, words, face)) = button {
             let b = Rect { x: r.x + r.width - px(14.) - button_w, y: r.y + (r.height - px(BUTTON)) / 2, width: button_w, height: px(BUTTON) };
@@ -1141,7 +1160,8 @@ impl Welcome {
                     let install = now.here.then_some((Part::Install(found.agent), "Install in a Terminal", Face::Plain));
                     let end = Self::row(pen, r, Lead::Agent(found.agent, true), title_words, (entry.line, Style::Code, |t| t.chrome.secondary), install, None);
                     // Copy, beside the line's end.
-                    let line_w = ((Style::Code.wide(entry.line) * pen.scale).ceil() as i32).min(at.width - px(13. + 34. + 12. + 14.) - pen.button_wide("Install in a Terminal") - px(12. + 26.));
+                    let button_w = if now.here { pen.button_wide("Install in a Terminal") + px(12.) } else { 0 };
+                    let line_w = ((Style::Code.wide(entry.line) * pen.scale).ceil() as i32).min(at.width - px(13. + 34. + 12. + 14. + COPY) - button_w);
                     let copied = self.copied.as_ref().is_some_and(|(part, _)| *part == Part::CopyLine(found.agent));
                     let copy = Rect { x: r.x + px(13. + 34. + 12.) + line_w.max(0) + px(4.), y: r.y + px(29.), width: px(22.), height: px(20.) };
                     pen.icon_button(copy, Part::CopyLine(found.agent), if copied { Icon::Check } else { Icon::Copy }, if copied { "Copied" } else { "Copy" });
@@ -1165,7 +1185,7 @@ impl Welcome {
             .agents
             .iter()
             .filter(|found| found.is == Is::Missing)
-            .filter_map(|found| catalogue::entry(found.agent)?.needs.map(|needs| format!(" {}'s needs {needs}, which comes with Node.js.", found.agent.title())))
+            .filter_map(|found| catalogue::entry(found.agent)?.needs.map(|needs| format!(" {}'s line needs {needs}, which comes with Node.js.", found.agent.title())))
             .collect();
         let note = if now.here {
             format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{}", needs.concat())
@@ -1249,6 +1269,9 @@ impl Welcome {
                 let edge = p.px(if chosen { 2. } else { 1. });
                 let ring = if chosen { tint(theme.accent(), 0xff) } else if lit { tint(theme.chrome.secondary, 0x80) } else { theme.chrome.edge };
                 p.fill(Rect { x: r.x - edge, y: r.y - edge, width: r.width + 2 * edge, height: r.height + 2 * edge }, 11., ring);
+                // Inside the ring, under what a small window leaves bare.
+                p.fill(r, 10., tint(theme.chrome.card, 0xff));
+                p.fill(r, 10., theme.chrome.tile);
                 mini(p, r, look, now.remembered);
             }
             let label = Rect { x: r.x, y: r.y + r.height + px(6.), width: r.width, height: px(17.) };
@@ -1276,19 +1299,29 @@ impl Welcome {
                 (None, ..) => Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, ("Looking for them…", Style::Note, |t| t.chrome.tertiary), None, None),
                 (Some(None), ..) => Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, (&format!("No {} settings on {}.", from.title(), now.place), Style::Note, |t| t.chrome.tertiary), None, None),
                 (_, _, true) => Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, ("Taking them over…", Style::Note, |t| t.chrome.secondary), None, None),
-                (_, Some(Ok(said)), _) => {
-                    let line = format!("Taken over: {}", said.join(" · "));
-                    Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, (&line, Style::Note, |t| t.status_label("done")), None, None)
+                (_, Some(Ok(_)), _) => {
+                    let line = found.flatten().map_or(String::new(), |(file, _)| shown_path(file));
+                    Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, (&line, Style::Note, |t| t.chrome.secondary), None, Some(("✓ Taken over", |t: &Theme| t.status_label("done"))))
                 }
                 (_, Some(Err(why)), _) => Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, (why, Style::Note, |t| t.status_label("blocked")), Some((Part::Bring(from), "Try Again", Face::Plain)), None),
                 (Some(Some((_, Err(why)))), None, false) => Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, (why, Style::Note, |t| t.status_label("blocked")), None, None),
                 (Some(Some((_, Ok(plan)))), None, false) if plan.is_empty() => Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, ("Nothing in them that Moonship has a setting for.", Style::Note, |t| t.chrome.tertiary), None, None),
-                (Some(Some((_, Ok(plan)))), None, false) => {
-                    let line = plan.said().join(" · ");
+                (Some(Some((file, Ok(_)))), None, false) => {
+                    let line = shown_path(file);
                     Self::row(pen, r, Lead::Icon(Icon::Prompt), &title_words, (&line, Style::Note, |t| t.chrome.secondary), Some((Part::Bring(from), &button_words, Face::Plain)), None)
                 }
             } + px(6.);
-            // What is not taken, said once under the row.
+            // What it takes over, or took; then what it cannot, said once
+            // under the row, in as many lines as it needs.
+            let said = match (taken, found.flatten()) {
+                (Some(Ok(said)), _) => Some(format!("Took over: {}.", said.join(" · "))),
+                (None, Some((_, Ok(plan)))) if !plan.is_empty() && !taking => Some(format!("Takes over: {}.", plan.said().join(" · "))),
+                _ => None,
+            };
+            if let Some(said) = said {
+                let ink = if taken.is_some() { |t: &Theme| t.status_label("done") } else { |t: &Theme| t.chrome.label };
+                y += pen.lines(Rect { x: at.x + px(13.), y, width: at.width - px(26.), height: 0 }, &said, Style::Note, ink, 3) + px(2.);
+            }
             if let Some(Some((_, Ok(plan)))) = found {
                 let mut notes: Vec<String> = plan.problems.clone();
                 if !plan.left.is_empty() {
@@ -1354,7 +1387,7 @@ impl Welcome {
         let tick = Rect { x: at.x + px(2.), y, width: px(18.), height: px(18.) };
         let part = Part::Sounds;
         let lit = pen.hover.as_ref() == Some(&part) || pen.focus.as_ref() == Some(&part);
-        pen.icon(tick, if now.settings.sounds { Icon::Check } else { Icon::Unchecked }, 16., if now.settings.sounds { |t: &Theme| t.accent() } else { |t: &Theme| t.chrome.secondary });
+        pen.tick(tick, now.settings.sounds);
         let words = "Play a sound with each alert";
         let words_r = Rect { x: tick.x + px(26.), y: tick.y - px(1.), width: at.width - px(28.), height: px(20.) };
         pen.text(words_r, words, if lit { Style::Title } else { Style::Message }, Align::Start, |t| t.chrome.label);
@@ -1442,7 +1475,7 @@ impl Welcome {
                     let lit = pen.hover.as_ref() == Some(&part) || pen.focus.as_ref() == Some(&part);
                     pen.fill(r, 10., if lit { |t: &Theme| t.chrome.hover } else { |t: &Theme| t.chrome.group });
                     let tick = Rect { x: r.x + px(14.), y: r.y + (r.height - px(18.)) / 2, width: px(18.), height: px(18.) };
-                    pen.icon(tick, if ticked { Icon::Check } else { Icon::Unchecked }, 16., if ticked { |t: &Theme| t.accent() } else { |t: &Theme| t.chrome.secondary });
+                    pen.tick(tick, ticked);
                     let name = std::path::Path::new(&folder.folder).file_name().and_then(|n| n.to_str()).unwrap_or(&folder.folder).to_owned();
                     let text_x = tick.x + tick.width + px(12.);
                     let tiles_w = px(20. * folder.agents.len().min(4) as f64 + 4.);
