@@ -110,6 +110,8 @@ enum Part {
     Issue,
     /// "3 commits, 4 files", folded or not.
     Fold,
+    /// A file of the unfolded list, by its place in it: it opens its diff.
+    Going(usize),
 }
 
 pub enum Outcome {
@@ -118,6 +120,8 @@ pub enum Outcome {
     /// A menu under a chip: each item its title, whether it is ticked, and
     /// the word `pick` takes; a word of "none" is a heading, None a rule.
     Menu(Rect, Vec<Option<(String, bool, String)>>),
+    /// The diff of the branch, at this file.
+    File(String),
 }
 
 struct Job {
@@ -813,6 +817,15 @@ impl PullRequest {
         if let Some(fold) = form.fold {
             parts.push((Part::Fold, fold));
         }
+        // A file of the open list: its line, but the one that says how many
+        // more there are.
+        let lines = self.going_lines();
+        let more = lines.len() > form.going.len();
+        for (n, (rect, (_, _, file))) in form.going.iter().zip(&lines).enumerate() {
+            if *file && !(more && n + 1 == form.going.len()) {
+                parts.push((Part::Going(n), *rect));
+            }
+        }
         parts.into_iter().find(|(_, rect)| rect.contains(x, y)).map(|(part, _)| part)
     }
 
@@ -918,6 +931,11 @@ impl PullRequest {
             Part::Labels if !frozen => return Outcome::Menu(form.labels, self.menu(Part::Labels)),
             Part::Issue if !frozen => return Outcome::Menu(form.issue, self.menu(Part::Issue)),
             Part::Fold => self.unfolded = !self.unfolded,
+            Part::Going(n) => {
+                if let Some((path, _, true)) = self.going_lines().into_iter().nth(n) {
+                    return Outcome::File(path);
+                }
+            }
             _ => {}
         }
         Outcome::Stay
@@ -1099,6 +1117,11 @@ impl PullRequest {
             p.text(Rect { x: r.x + p.px(22.), width: r.width - p.px(22.), ..r }, &self.going_words(), Style::Message, Align::Start, c.secondary);
             let lines = self.going_lines();
             let more = lines.len().saturating_sub(form.going.len());
+            for (n, rect) in form.going.iter().enumerate() {
+                if self.hover == Some(Part::Going(n)) {
+                    p.fill(*rect, 5., theme.over());
+                }
+            }
             for (n, (rect, (first, second, file))) in form.going.iter().zip(&lines).enumerate() {
                 if more > 0 && n + 1 == form.going.len() {
                     p.text(*rect, &format!("and {} more", more + 1), Style::Note, Align::Start, c.tertiary);
@@ -1170,8 +1193,8 @@ impl PullRequest {
         if let Some(r) = form.fold {
             let _ = writeln!(out, "request going {r} {}{}", self.going_words(), if self.unfolded { " open" } else { "" });
         }
-        for (rect, (first, second, _)) in form.going.iter().zip(self.going_lines()) {
-            let _ = writeln!(out, "request line {rect} {first} {second}");
+        for (n, (rect, (first, second, _))) in form.going.iter().zip(self.going_lines()).enumerate() {
+            let _ = writeln!(out, "request line-{n} {rect} {first} {second}");
         }
         let _ = writeln!(out, "request open {}{} {}{}", form.open, focus(Part::Open), self.label(), if self.ready() { "" } else { " off" });
         if let (Some(rect), Some((says, _))) = (form.note, self.note()) {

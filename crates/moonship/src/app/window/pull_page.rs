@@ -278,8 +278,19 @@ impl Viewer {
         self.pull_page.as_ref().is_some_and(PullPage::turns)
     }
 
-    pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>) {
+    /// The Files tab's diff, drawn before the page's head and cards.
+    pub(super) fn draw_pull_files(&mut self, view: View) -> Vec<Mark<'static>> {
+        let room = self.pull_room();
+        let mut marks = Vec::new();
+        if let Some(page) = &mut self.pull_page {
+            page.draw_files(view, room, self.glyphs.scale, &self.theme, &mut marks);
+        }
+        marks
+    }
+
+    pub(super) fn draw_pull_page(&self, view: View, marks: &mut Vec<Mark<'_>>, files: Vec<Mark<'static>>) {
         let (Some(page), Some(bar)) = (&self.pull_page, &self.bar) else { return };
+        marks.extend(files);
         if let Some(at) = page.draw(bar.step(), self.pull_room(), self.glyphs.scale, &self.theme, marks) {
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
         }

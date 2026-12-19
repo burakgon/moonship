@@ -466,6 +466,21 @@ impl PullPage {
         super::super::look::split(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, more, &words, kind, state, d.theme);
         d.hit(Spot::Review, r);
         let _ = writeln!(d.words, "pr review {r} {words}");
+        self.all_commits(d, Rect { x: r.x, ..tabs });
+    }
+
+    /// "All commits", left of Review, while Files shows one commit.
+    fn all_commits(&self, d: &mut Draw<'_>, before: Rect) {
+        if self.tab != Tab::Files || self.files_want.is_none() {
+            return;
+        }
+        let words = "All commits";
+        let w = super::super::look::button_wide(words, false, d.scale);
+        let r = Rect { x: before.x - d.px(8.) - w, y: before.y + (before.height - d.px(BUTTON)) / 2, width: w, height: d.px(BUTTON) };
+        let state = super::super::look::State::hover(d.lit(Spot::AllCommits));
+        super::super::look::button(&mut Paint { marks: &mut d.marks, scale: d.scale }, r, words, None, super::super::look::Kind::Plain, state, d.theme);
+        d.hit(Spot::AllCommits, r);
+        let _ = writeln!(d.words, "pr all-commits {r} {words}");
     }
 
     /// The card of a review, under Review: its words, the three verdicts,
@@ -639,7 +654,12 @@ impl PullPage {
     /// The menu of a commit: Copy Hash, Open on GitHub.
     pub(super) fn commit_menu(&self, n: usize) -> Vec<Option<(String, bool, String)>> {
         let Some(commit) = self.more.as_ref().and_then(|m| m.commits.get(n)) else { return Vec::new() };
-        vec![Some(("Copy Hash".into(), false, format!("copy-hash:{}", commit.oid))), Some(("Open on GitHub".into(), false, format!("commit-site:{}", commit.oid)))]
+        vec![
+            Some(("Show its changes".into(), false, format!("commit-show:{}", commit.oid))),
+            None,
+            Some(("Copy Hash".into(), false, format!("copy-hash:{}", commit.oid))),
+            Some(("Open on GitHub".into(), false, format!("commit-site:{}", commit.oid))),
+        ]
     }
 
     /// The menu of one's own comment: Edit, Delete.
@@ -691,6 +711,10 @@ impl PullPage {
             }
         } else if let Some(n) = word.strip_prefix("comment-delete:").and_then(|n| n.parse::<usize>().ok()) {
             self.deleting = self.whole().get(n).map(|c| c.id.clone());
+        } else if let Some(oid) = word.strip_prefix("commit-show:") {
+            if oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+                self.show_commit(view, Some(oid.to_owned()));
+            }
         } else if let Some(oid) = word.strip_prefix("copy-hash:") {
             let _ = view.set_pasteboard_text(oid);
             self.says = Some(("Copied its hash.".into(), false));
@@ -790,6 +814,10 @@ impl PullPage {
                 Outcome::Stay
             }
             Spot::CommitRow(n) => Outcome::Menu(under(spot), self.commit_menu(n)),
+            Spot::AllCommits => {
+                self.show_commit(view, None);
+                Outcome::Stay
+            }
             Spot::EditField => Outcome::Stay,
             _ => {
                 let _ = page;

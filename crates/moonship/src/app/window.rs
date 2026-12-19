@@ -3661,6 +3661,8 @@ impl Viewer {
     fn draw(&mut self, view: View) {
         // The page Settings shows in its place, opened or put away.
         self.tend_settings_pages(view);
+        // A pull request's diff, laid out while the window may still change.
+        let pull_files = self.draw_pull_files(view);
         // The card under a chat's name goes once another surface takes the
         // front: a page, a card, Settings, a file or a review (0.31).
         if self.has_dialog() {
@@ -3857,7 +3859,7 @@ impl Viewer {
         self.draw_issues_page(view, &mut over);
         self.draw_pulls_page(view, &mut over);
         self.draw_actions_page(view, &mut over);
-        self.draw_pull_page(view, &mut over);
+        self.draw_pull_page(view, &mut over, pull_files);
         self.draw_agent_picker_over_page(view, &mut over);
         self.draw_browser_more(view, &mut over);
         self.draw_projects_page(view, &mut over);

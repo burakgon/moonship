@@ -132,6 +132,10 @@ enum Spot {
     /// A file's Viewed tick, and a commit's row.
     Viewed(usize),
     CommitRow(usize),
+    /// A comment on a line on its way, and the Files tab back to every
+    /// commit (0.31).
+    LineComment,
+    AllCommits,
 }
 
 impl Spot {
@@ -173,6 +177,8 @@ enum Sent {
     Reply { thread: String, text: String },
     Comment(String),
     Edit(String, String),
+    /// A comment on a line of the Files tab.
+    Line(String),
     Other,
 }
 
@@ -209,6 +215,8 @@ enum Done {
     More(Result<tab::More, String>),
     /// What the computer said of the comments shown: nothing to show.
     Shown,
+    /// The diff of the Files tab, of a commit or of all, at a head.
+    Diff(Option<String>, String, Result<String, String>),
 }
 
 pub struct PullPage {
@@ -281,8 +289,16 @@ pub struct PullPage {
     /// One's own comment being changed, by id; one about to be deleted.
     changing: Option<(String, Editor)>,
     deleting: Option<String>,
+    /// The Files tab's diff page, the commit it is asked of, whether it is
+    /// read, why it could not be, and what its gaps share (0.31).
+    files: Option<files::FilesView>,
+    files_want: Option<String>,
+    files_reading: bool,
+    files_failed: Option<(Option<String>, String, String)>,
+    shared: std::rc::Rc<RefCell<files::Shared>>,
 }
 
+mod files;
 mod tab;
 
 /// Where a pull request stands: its icon and ink, a sentence and a second,
@@ -489,6 +505,11 @@ impl PullPage {
             review: None,
             changing: None,
             deleting: None,
+            files: None,
+            files_want: None,
+            files_reading: false,
+            files_failed: None,
+            shared: std::rc::Rc::default(),
         };
         page.refresh(view);
         page
@@ -715,6 +736,7 @@ impl PullPage {
                                         }
                                     }
                                 }
+                                Sent::Line(text) => self.line_sent(Some(&text), None),
                                 Sent::Other => {}
                             }
                             self.says = match spot {
@@ -732,9 +754,11 @@ impl PullPage {
                                 self.refresh(view);
                             }
                         }
+                        Err(reason) if spot == Spot::LineComment => self.line_sent(None, Some(reason)),
                         Err(reason) => self.says = Some((reason, true)),
                     }
                 }
+                Done::Diff(of, head, answer) => self.take_diff(of, head, answer),
                 Done::Asked(answer) => {
                     self.asking = false;
                     match answer {
@@ -772,6 +796,10 @@ impl PullPage {
                 }
             }
         }
+        if let Some(files) = &mut self.files {
+            files.page.wake(view);
+        }
+        self.tend_files(view);
         if self.armed.as_ref().is_some_and(|armed| armed.at.elapsed() >= ARMED) {
             self.armed = None;
             view.request_frame();
@@ -870,7 +898,12 @@ impl PullPage {
     }
 
     pub fn input(&mut self, view: View, event: &Event, room: Rect, scale: f64, theme: &Theme) -> Outcome {
+        // The diff of the Files tab takes what is its own.
+        if self.files_input(view, event, room, scale, theme) {
+            return Outcome::Stay;
+        }
         let outcome = self.input_here(view, event, room, scale, theme);
+        self.tend_files(view);
         // Read Them: the first comment from outside, at the top of the body.
         if std::mem::take(&mut self.seek_outside) {
             let scene = self.scene(room, scale, theme, 0);
@@ -1627,7 +1660,13 @@ impl PullPage {
         let mut d = Draw { marks: Vec::new(), hits: Vec::new(), words: String::new(), scale, theme, hover: self.hover, held: self.held, outside_at: None };
         let c = theme.chrome;
         // The tab's own ground, over what the Terminal under it shows.
-        Paint { marks: &mut d.marks, scale }.fill(sheet, 0., super::card::tint(theme.background, 0xff));
+        // With the diff in the Files tab, the ground is the head's alone:
+        // the diff is drawn under it, with its own.
+        let ground = match self.files_room(room, scale) {
+            Some(body) => Rect { height: body.y - sheet.y, ..sheet },
+            None => sheet,
+        };
+        Paint { marks: &mut d.marks, scale }.fill(ground, 0., super::card::tint(theme.background, 0xff));
         let _ = writeln!(d.words, "pr page {sheet} #{} {}", self.number, self.page.as_ref().map_or("unread", |page| page.state));
         let (left, right) = (sheet.x + px(PAD), sheet.x + sheet.width - px(PAD));
         // The comments the agent is not told of by itself, with Hand to
@@ -1646,6 +1685,7 @@ impl PullPage {
             let top = body.y + px(14.) - self.scroll.round() as i32;
             let end = match self.tab {
                 Tab::Checks => self.checks_body(&mut d, page, Rect { x: left, y: top, width: right - left, height: 0 }, body, step),
+                Tab::Files if self.files_room(room, scale).is_some() => top,
                 Tab::Files => self.files_body(&mut d, Rect { x: left, y: top, width: right - left, height: 0 }, body),
                 Tab::Commits => self.commits_body(&mut d, Rect { x: left, y: top, width: right - left, height: 0 }, body),
                 Tab::Conversation => {
@@ -2615,7 +2655,15 @@ impl PullPage {
     }
 
     pub fn describe(&self, room: Rect, scale: f64, theme: &Theme) -> String {
-        self.scene(room, scale, theme, 0).words
+        self.scene(room, scale, theme, 0).words + &self.describe_files(room, scale, theme)
+    }
+
+    /// Where the body under the tabs stands, as `scene` lays it out.
+    fn body_of(&self, room: Rect, scale: f64) -> Rect {
+        let px = |n: f64| (n * scale).round() as i32;
+        let high = if self.page.is_none() { px(HEAD - 24.) } else { px(HEAD + 38.) + px(42.) * self.untold_lines().len() as i32 };
+        let body_top = room.y + high + px(STRIP) + px(TABS);
+        Rect { x: room.x, y: body_top, width: room.width, height: (room.y + room.height - px(10.) - body_top).max(0) }
     }
 }
 

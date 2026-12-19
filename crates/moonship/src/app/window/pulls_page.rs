@@ -81,7 +81,11 @@ impl Viewer {
         if PullsPage::stale(&self.pulls) {
             self.pulls.ask(&view.waker());
         }
-        self.pulls_page = Some(PullsPage::new(computer));
+        let mut page = PullsPage::new(computer);
+        if let Some(bar) = &self.bar {
+            page.workspaces = Self::on_branches(bar);
+        }
+        self.pulls_page = Some(page);
         self.pressed = None;
         self.forget_pointer(view);
     }
@@ -104,6 +108,11 @@ impl Viewer {
         // its workspace (0.31).
         self.close_middle(view);
         self.open_pull_page_of(view, id, row.number, row.url);
+    }
+
+    /// The workspaces on branches: (project folder, branch, name).
+    fn on_branches(bar: &crate::app::sidebar::Bar) -> Vec<(String, String, String)> {
+        bar.projects.workspaces.iter().filter(|ws| !ws.branch.is_empty()).map(|ws| (ws.root.clone(), ws.branch.clone(), ws.name.clone())).collect()
     }
 
     pub(super) fn pulls_input(&mut self, view: View, event: &Event) -> bool {
@@ -132,12 +141,12 @@ impl Viewer {
             Event::Drop { .. } => return true,
             _ => return false,
         }
-        if !mine {
-            return false;
-        }
         // The workspaces on its rows' branches, as the window knows them.
         if let Some(bar) = &self.bar {
-            page.workspaces = bar.projects.workspaces.iter().filter(|ws| !ws.branch.is_empty()).map(|ws| (ws.root.clone(), ws.branch.clone(), ws.name.clone())).collect();
+            page.workspaces = Self::on_branches(bar);
+        }
+        if !mine {
+            return false;
         }
         match page.input(view, &mut self.pulls, event, room, self.glyphs.scale) {
             Outcome::Stay => {}

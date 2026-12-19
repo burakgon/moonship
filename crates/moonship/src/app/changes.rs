@@ -22,7 +22,9 @@ use crate::review::{self, Call, File, List};
 pub use conflicts::{Kind as ConflictKind, Merge, Step as MergeStep, Told as MergeTold, ToldFile};
 pub use sources::{Group as SourceGroup, SourceItem};
 use desktop::window::View;
-use diff::{Diff, Kind, visible};
+use diff::{Kind, visible};
+/// A file's diff, as the pulls part's Files tab lays its gaps under lines.
+pub use diff::Diff;
 pub use gaps::{Chosen, Filler, Gap, Given, Who};
 #[allow(unused_imports, reason = "the pulls part's Files tab gives these")]
 pub use gaps::Viewed;

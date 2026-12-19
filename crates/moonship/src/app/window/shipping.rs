@@ -676,6 +676,23 @@ impl Viewer {
                 }
                 self.offer_at(view, menu, Some(under));
             }
+            // A file of what the pull request takes in: the branch's diff
+            // at it, the form kept as it was written.
+            Closed::File(path) => {
+                self.close_request(view);
+                let branch = self.shipping.sources().into_iter().find(|source| matches!(source.shown, Some(Shown::Branch(_))));
+                match branch {
+                    Some(source) => {
+                        if let Some(shown) = source.shown {
+                            self.open_change(view, shown, &source.name);
+                        }
+                        if let Some(changes) = &mut self.changes {
+                            changes.go_to(view, &path, None);
+                        }
+                    }
+                    None => self.open_change(view, Shown::File(path), ""),
+                }
+            }
             Closed::Stay => {}
         }
         true
