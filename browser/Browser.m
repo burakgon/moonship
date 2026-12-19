@@ -1519,7 +1519,7 @@ static void agentRequest(unsigned caller, NSArray<NSString *> *args, Response re
       continue;
     if (useCurrent && caller != p.opener &&
         ![@[ @"feedback", @"attachment", @"snapshot", @"text", @"wait", @"wait-text", @"picked",
-             @"console", @"network", @"screenshot", @"fullpage" ] containsObject:cmd]) {
+             @"elements", @"console", @"network", @"screenshot", @"fullpage" ] containsObject:cmd]) {
       reply(nil, @"Use the numeric page id from browser list to act on a page another terminal opened.");
       return;
     }

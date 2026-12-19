@@ -340,6 +340,12 @@ impl Viewer {
         if self.has_browser() {
             self.sync_browser_profiles(view);
         }
+        let scale = self.glyphs.scale;
+        if let Some(card) = &mut self.browser_more.elements
+            && card.tend(&view.waker(), scale)
+        {
+            view.request_frame();
+        }
         let mut done = Vec::new();
         if let Some(jobs) = &self.browser_more.jobs {
             while let Ok(job) = jobs.try_recv() {
@@ -405,6 +411,10 @@ impl Viewer {
             Outcome::Find => self.find_browsers(view),
             Outcome::Read(at) => self.read_sites(view, at),
             Outcome::Start(at, sites) => self.read_cookies(view, at, sites),
+            Outcome::NewPrivate => {
+                self.close_browser_page(view);
+                self.browser_more_command(view, Command::PrivateBrowser);
+            }
             Outcome::Privacy => {
                 if !self.control {
                     let _ = native::open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles");
@@ -447,7 +457,7 @@ impl Viewer {
         let open = self.page_lists().1.iter().find(|(of, _)| *of == id).map_or(0, |(_, n)| *n);
         let mut lines = vec![(Tone::Lost, format!("Its cookies, storage and cache go: every site signs {name} out."))];
         if open > 0 {
-            lines.push((Tone::Plain, format!("Its {} open again where {} as {}, signed out.", if open == 1 { "page" } else { "pages" }, if open == 1 { "it is" } else { "they are" }, if open == 1 { "it was" } else { "they were" })));
+            lines.push((Tone::Plain, if open == 1 { "Its page stays open, signed out.".to_owned() } else { format!("Its {open} pages stay open, signed out.") }));
         }
         let question = Question::new(Words { card: "browser-clear", cancel: "cancel", accept: "clear" }, format!("Clear the data of {name}?"), lines, "Clear Data");
         self.ask(view, Matter::Browser(Asked::Clear(id)), question);

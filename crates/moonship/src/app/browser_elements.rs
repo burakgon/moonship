@@ -162,6 +162,27 @@ pub struct ElementsCard {
     hover: Option<Spot>,
     held: Option<Spot>,
     top: i32,
+    /// The pictures cut from the page, made small off the window's thread,
+    /// and the key of each element's once it can be drawn.
+    pictures: crate::app::talk::pictures::Pictures,
+    thumbs: Vec<Option<u64>>,
+}
+
+/// The side of an element's picture on its row, and its margin there, in
+/// points.
+const THUMB: f64 = 72.;
+const INSET: f64 = 6.;
+
+/// Where an element's picture stands in its square: its own shape, the
+/// longer side the square's.
+fn fitted(square: Rect, rect: (f64, f64, f64, f64)) -> Rect {
+    let (w, h) = (rect.2.max(1.), rect.3.max(1.));
+    let (width, height) = if w >= h {
+        (square.width, ((f64::from(square.width) * h / w).round() as i32).max(square.height / 6).max(1))
+    } else {
+        (((f64::from(square.height) * w / h).round() as i32).max(square.width / 6).max(1), square.height)
+    };
+    Rect { x: square.x + (square.width - width) / 2, y: square.y + (square.height - height) / 2, width, height }
 }
 
 struct Layout {
@@ -178,7 +199,29 @@ const ROW: f64 = 92.;
 impl ElementsCard {
     pub fn new(page: u32, elements: Vec<Element>, to: Option<Destination>) -> Self {
         let notes = elements.iter().map(|_| TextField::default()).collect();
-        ElementsCard { page, elements, notes, to, focus: Some(Spot::Note(0)), hover: None, held: None, top: 0 }
+        ElementsCard { page, elements, notes, to, focus: Some(Spot::Note(0)), hover: None, held: None, top: 0, pictures: Default::default(), thumbs: Vec::new() }
+    }
+
+    /// Asks for the pictures of the elements, made small on a thread of
+    /// their own; whether one came since, to draw again.
+    pub fn tend(&mut self, waker: &desktop::window::Waker, scale: f64) -> bool {
+        let came = self.pictures.poll();
+        self.pictures.begin();
+        let side = ((THUMB - 2. * INSET) * scale).round() as i32;
+        let square = Rect { x: 0, y: 0, width: side, height: side };
+        self.thumbs = self
+            .elements
+            .iter()
+            .map(|element| {
+                if element.picture.is_empty() {
+                    return None;
+                }
+                let r = fitted(square, element.rect);
+                let source = crate::app::talk::pictures::Source::File(element.picture.clone());
+                self.pictures.want(waker, &source, r.width as usize, r.height as usize, 5. * scale)
+            })
+            .collect();
+        came
     }
 
     /// The browser's list anew: notes stay with their elements.
@@ -407,9 +450,16 @@ impl ElementsCard {
             if at > 0 {
                 p.fill(Rect { x: r.x + p.px(8.), y: r.y, width: r.width - p.px(16.), height: p.px(1.).max(1) }, 0., c.rule);
             }
-            let picture = Rect { x: r.x + p.px(8.), y: r.y + p.px(10.), width: p.px(72.), height: p.px(72.) };
+            let picture = Rect { x: r.x + p.px(8.), y: r.y + p.px(10.), width: p.px(THUMB), height: p.px(THUMB) };
             p.fill(picture, 8., c.tile);
-            p.sized(picture, if element.picture.is_empty() { Icon::Browser } else { Icon::Picture }, 20., c.tertiary);
+            match self.thumbs.get(at).copied().flatten() {
+                Some(key) => {
+                    let inset = p.px(INSET);
+                    let shown = fitted(Rect { x: picture.x + inset, y: picture.y + inset, width: picture.width - 2 * inset, height: picture.height - 2 * inset }, element.rect);
+                    p.marks.push(Mark::Picture { key, x: shown.x, y: shown.y, width: shown.width as u16, height: shown.height as u16 });
+                }
+                None => p.sized(picture, if element.picture.is_empty() { Icon::Browser } else { Icon::Picture }, 20., c.tertiary),
+            }
             let x = picture.x + picture.width + p.px(14.);
             let width = r.x + r.width - x - p.px(40.);
             p.text(Rect { x, y: r.y + p.px(10.), width, height: p.px(18.) }, &format!("{}. {}", at + 1, visible(&element.called())), Style::Quiet, Align::Start, c.label);

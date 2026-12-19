@@ -333,6 +333,13 @@ struct Fake {
     agents: Vec<u32>,
     recording: bool,
     words: Vec<&'static str>,
+    /// Its browser profile, sound, errors and elements, as `state` tells.
+    profile: String,
+    muted: bool,
+    sound: bool,
+    errors: usize,
+    elements: Vec<String>,
+    pointing: bool,
 }
 
 /// Pages kept as words, for tests without Chromium.
@@ -347,17 +354,96 @@ pub(super) struct StandIn {
     /// What it was told to do, and the pages it showed last.
     done: Vec<String>,
     shown: String,
+    /// What the window told of the profiles: where new pages open, and
+    /// each Terminal's project's.
+    new_pages: String,
+    terminals: Vec<(u32, String)>,
+    /// The cookies given last, by their count.
+    imported: usize,
 }
 
 impl StandIn {
     fn add(&mut self, address: &str, origin: String) -> u32 {
+        let opener = origin.rsplit(' ').next().and_then(|n| n.parse::<u32>().ok());
+        let profile = opener.and_then(|id| self.terminals.iter().find(|(t, _)| *t == id)).map(|(_, p)| p.clone());
+        self.add_in(address, origin, profile)
+    }
+
+    fn add_in(&mut self, address: &str, origin: String, profile: Option<String>) -> u32 {
         self.next += 1;
         let number = 500_000 + self.next;
         let host = address.split("://").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or_default();
         let title = if host.is_empty() { "New Page".into() } else { host.to_owned() };
-        self.pages.push(Fake { number, address: address.into(), title, origin, words: vec!["fit"], ..Fake::default() });
+        let profile = profile.unwrap_or_else(|| if self.new_pages.is_empty() { "default".into() } else { self.new_pages.clone() });
+        self.pages.push(Fake { number, address: address.into(), title, origin, words: vec!["fit"], profile, ..Fake::default() });
         self.told.push_back((number, told::OPENED));
         number
+    }
+
+    /// What `state N` answers of a page.
+    fn state(page: &Fake) -> String {
+        format!(
+            "{{\"profile\":{},\"muted\":{},\"sound\":{},\"errors\":{},\"elements\":{},\"pointing\":{}}}",
+            crate::json::quoted(&page.profile),
+            page.muted,
+            page.sound,
+            page.errors,
+            page.elements.len(),
+            page.pointing
+        )
+    }
+
+    /// The words of the browser's profiles and pages' marks.
+    fn ask_more(&mut self, parts: &[&str], words: &str) -> Option<String> {
+        let tell = |s: &mut Self, number: u32, what: u32| s.told.push_back((number, what));
+        Some(match parts {
+            ["features"] => "profiles import elements sound errors downloads find".into(),
+            ["profiles", ..] => {
+                let json = words.get("profiles ".len()..).unwrap_or_default();
+                if let Some(value) = crate::json::parse(json) {
+                    self.new_pages = value.get("default").and_then(crate::json::Value::as_str).unwrap_or("default").to_owned();
+                    self.terminals = match value.get("terminals").map(|v| &v.kind) {
+                        Some(crate::json::Kind::Object(members)) => members.iter().filter_map(|m| Some((m.name.parse().ok()?, m.value.as_str()?.to_owned()))).collect(),
+                        _ => Vec::new(),
+                    };
+                }
+                String::new()
+            }
+            ["state", n] => self.page(n).map(|page| Self::state(page)).unwrap_or_default(),
+            ["errors", n] => self.page(n).map(|page| {
+                let rows: Vec<String> = (0..page.errors.min(50)).map(|i| format!("{{\"kind\":\"error\",\"text\":\"Uncaught TypeError: x{i} is undefined\",\"where\":\"app.js:{}\"}}", 10 + i)).collect();
+                format!("[{}]", rows.join(","))
+            }).unwrap_or_default(),
+            ["elements", n] => self.page(n).map(|page| format!("[{}]", page.elements.join(","))).unwrap_or_default(),
+            ["move", n, profile] => {
+                let Some(at) = n.parse::<u32>().ok().and_then(|n| self.pages.iter().position(|page| page.number == n)) else { return Some(String::new()) };
+                let old = self.pages.remove(at);
+                self.told.push_back((old.number, told::CLOSED));
+                let number = self.add_in(&old.address, String::new(), Some((*profile).to_owned()));
+                if let Some(page) = self.pages.iter_mut().find(|page| page.number == number) {
+                    page.title = old.title;
+                }
+                number.to_string()
+            }
+            ["new-in", profile, _] => self.add_in("about:blank", String::new(), Some((*profile).to_owned())).to_string(),
+            ["cookies", ..] => {
+                self.imported = words.matches("\"url\":").count();
+                tell(self, 0, super::browser_more::news::IMPORTED);
+                "ok".into()
+            }
+            ["cookies-result"] => format!("{{\"imported\":{},\"failed\":0,\"replaced\":0}}", self.imported),
+            ["forget-element", n, number] => {
+                if let Some(page) = self.page(n) {
+                    let key = format!("\"number\":{number},");
+                    page.elements.retain(|e| !e.contains(&key));
+                    let number = page.number;
+                    tell(self, number, super::browser_more::news::ELEMENTS);
+                }
+                "ok".into()
+            }
+            ["note", ..] => "ok".into(),
+            _ => return None,
+        })
     }
 
     fn page(&mut self, number: &str) -> Option<&mut Fake> {
@@ -367,6 +453,9 @@ impl StandIn {
 
     fn ask(&mut self, words: &str) -> String {
         let parts: Vec<_> = words.split(' ').collect();
+        if let Some(answer) = self.ask_more(&parts, words) {
+            return answer;
+        }
         let answer = match parts[..] {
             ["open", _, url] => self.add(url, String::new()).to_string(),
             ["new", _] => self.add("about:blank", String::new()).to_string(),
@@ -411,6 +500,21 @@ impl StandIn {
                             page.words.push(if what == "fit" { "fit" } else if what == "phone" { "phone" } else { "tablet" });
                         }
                         "annotate" if !page.words.contains(&"draft") => page.words.push("draft"),
+                        "mute" | "unmute" => {
+                            page.muted = what == "mute";
+                            let number = page.number;
+                            self.told.push_back((number, crate::app::window::browser_more::news::STATE));
+                        }
+                        "pick-many" => {
+                            page.pointing = !page.pointing;
+                            let number = page.number;
+                            self.told.push_back((number, crate::app::window::browser_more::news::STATE));
+                        }
+                        "elements-clear" => {
+                            page.elements.clear();
+                            let number = page.number;
+                            self.told.push_back((number, crate::app::window::browser_more::news::ELEMENTS));
+                        }
                         _ => {}
                     }
                 }
@@ -429,7 +533,7 @@ impl StandIn {
         answer
     }
 
-    /// `page on`, `page agent TERMINAL URL`, `page background TERMINAL URL`, `page
+    /// `page sound|errors|point …` below; `page on`, `page agent TERMINAL URL`, `page background TERMINAL URL`, `page
     /// popup PAGE URL`, `page title PAGE WORDS`, `page agents PAGE IDS`,
     /// `page closes PAGE`, `page done`, `page shown`.
     fn obey(&mut self, words: &[&str]) -> Result<String, String> {
@@ -468,6 +572,39 @@ impl StandIn {
             ["new", n] => {
                 let number = self.page(n).map(|page| page.number).ok_or("no such page")?;
                 self.told.push_back((number, told::NEW));
+                Ok(String::new())
+            }
+            // A page's marks: `page sound N on|off`, `page errors N COUNT`,
+            // `page point N COUNT` (that many elements pointed at, and
+            // pointing done).
+            ["sound", n, on] => {
+                let page = self.page(n).ok_or("no such page")?;
+                page.sound = *on == "on";
+                let number = page.number;
+                self.told.push_back((number, super::browser_more::news::STATE));
+                Ok(String::new())
+            }
+            ["errors", n, count] => {
+                let page = self.page(n).ok_or("no such page")?;
+                page.errors = count.parse().map_err(|_| "a count")?;
+                let number = page.number;
+                self.told.push_back((number, super::browser_more::news::STATE));
+                Ok(String::new())
+            }
+            ["point", n, count, pictures @ ..] => {
+                // With a folder, each element's picture is NUMBER.png in it.
+                let folder = pictures.first().map(|folder| (*folder).to_owned());
+                let page = self.page(n).ok_or("no such page")?;
+                let count: usize = count.parse().map_err(|_| "a count")?;
+                let (address, title) = (page.address.clone(), page.title.clone());
+                let picked = [("button", "Sign in", "main > form > button.primary", 150, 46), ("h1", "Welcome back", "main > h1", 328, 56), ("a", "Forgot your password?", "form > a.quiet", 190, 24), ("input", "", "form > input[name=email]", 400, 48)];
+                page.elements = (0..count).map(|i| {
+                    let (tag, text, selector, w, h) = picked[i % picked.len()];
+                    format!("{{\"number\":{},\"tag\":\"{tag}\",\"selector\":\"{selector}\",\"text\":\"{text}\",\"html\":\"<{tag}>{text}</{tag}>\",\"role\":\"\",\"name\":\"{text}\",\"styles\":{{\"color\":\"rgb(17, 24, 39)\"}},\"rect\":{{\"x\":40,\"y\":{},\"width\":{w},\"height\":{h}}},\"url\":{},\"title\":{},\"picture\":{},\"note\":\"\"}}", i + 1, 80 + 60 * i, crate::json::quoted(&address), crate::json::quoted(&title), crate::json::quoted(&folder.as_ref().map(|folder| format!("{folder}/{}.png", i + 1)).unwrap_or_default()))
+                }).collect();
+                page.pointing = false;
+                let number = page.number;
+                self.told.push_back((number, super::browser_more::news::ELEMENTS));
                 Ok(String::new())
             }
             ["done"] => Ok(self.done.join("\n")),

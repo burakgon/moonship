@@ -956,6 +956,11 @@ static NSString *elementFolder(void) {
       [self result:self.console];
       return;
     }
+    // The elements the person pointed at, with their notes and pictures.
+    if ([op isEqual:@"elements"]) {
+      [self result:self.elements.copy ?: @[]];
+      return;
+    }
     if ([op isEqual:@"network"]) {
       [self result:self.network];
       return;

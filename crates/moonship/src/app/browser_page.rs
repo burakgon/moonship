@@ -21,7 +21,7 @@ use std::time::Instant;
 
 /// Sizes, in points.
 const WIDE: f64 = 840.;
-const HIGH: f64 = 600.;
+const HIGH: f64 = 660.;
 const HEAD: f64 = 56.;
 const LIST: f64 = 250.;
 const ROW: f64 = 46.;
@@ -55,6 +55,8 @@ pub enum Spot {
     Retry,
     Again,
     Done,
+    /// A page of the Private profile, opened from its detail.
+    NewPrivate,
 }
 
 impl Spot {
@@ -80,6 +82,7 @@ impl Spot {
             Spot::Retry => "retry".into(),
             Spot::Again => "again".into(),
             Spot::Done => "done".into(),
+            Spot::NewPrivate => "new-private".into(),
         }
     }
 
@@ -155,6 +158,8 @@ pub enum Outcome {
     Start(usize, Vec<String>),
     /// System Settings at Full Disk Access.
     Privacy,
+    /// A private page, the sheet closed.
+    NewPrivate,
 }
 
 /// What the page shows beside the profiles: the projects of this computer
@@ -342,7 +347,14 @@ impl BrowserPage {
         let x = detail.x;
         let control_x = x + px(LABEL).min(detail.width / 3);
         let room = (detail.x + detail.width - control_x).max(0);
-        let line = |y: i32| Rect { x: control_x, y, width: room, height: px(18.) };
+        // A note under a control, wrapped to its room, never cut short.
+        let note = |layout: &mut Layout, y: &mut i32, text: String, tone: u8, after: f64| {
+            for line in wrap(&text, room, scale) {
+                layout.words.push((Rect { x: control_x, y: *y, width: room, height: px(18.) }, line, tone));
+                *y += px(19.);
+            }
+            *y += px(after);
+        };
         let caption = |layout: &mut Layout, y: &mut i32, text: &str| {
             layout.words.push((Rect { x, y: *y, width: detail.width, height: px(16.) }, text.to_uppercase(), 3));
             *y += px(24.);
@@ -357,24 +369,34 @@ impl BrowserPage {
             layout.field = Some((Spot::Name, field));
             y += px(CONTROL + 4.);
             match &self.refused {
-                Some(why) => layout.words.push((line(y), why.clone(), 2)),
-                None => layout.words.push((line(y), format!("At most {LONGEST} characters. Leaving the field keeps it."), 1)),
+                Some(why) => note(layout, &mut y, why.clone(), 2, 7.),
+                None => note(layout, &mut y, format!("At most {LONGEST} characters. Leaving the field keeps it."), 1, 7.),
             }
-            y += px(26.);
             label(layout, y, "Colour");
             for at in 0..COLOURS.len() {
                 let side = px(22.);
                 layout.spots.push((Spot::Colour(at), Rect { x: control_x + at as i32 * (side + px(8.)), y: y + (px(CONTROL) - side) / 2, width: side, height: side }));
             }
             y += px(CONTROL + 4.);
-            layout.words.push((line(y), "Marks its pages' tabs, beside their globe.".into(), 1));
-            y += px(30.);
+            note(layout, &mut y, "Marks its pages' tabs, beside their globe.".into(), 1, 11.);
         } else {
             layout.words.push((Rect { x: control_x, y, width: room, height: px(CONTROL) }, profiles.name(id), 0));
             y += px(CONTROL + 4.);
             let said = if id == PRIVATE { "Built in. Its pages keep nothing: their cookies, storage and cache go as the last of them closes." } else { "Built in. Pages opened before there were profiles are in it." };
-            layout.words.push((Rect { height: px(36.), ..line(y) }, said.into(), 1));
-            y += px(48.);
+            note(layout, &mut y, said.into(), 1, 11.);
+            if id == PRIVATE {
+                caption(layout, &mut y, "Pages");
+                label(layout, y, "Open");
+                layout.spots.push((Spot::NewPrivate, Rect { x: control_x, y, width: button("New Private Page"), height: px(CONTROL) }));
+                y += px(CONTROL + 4.);
+                let open = facts.pages(id);
+                let said = match open {
+                    0 => "Or ⇧⌘N, wherever you are. No private page is open now.".to_owned(),
+                    1 => "Or ⇧⌘N, wherever you are. 1 private page is open now.".to_owned(),
+                    n => format!("Or ⇧⌘N, wherever you are. {n} private pages are open now; they share their sign-ins until the last closes."),
+                };
+                note(layout, &mut y, said, 1, 11.);
+            }
         }
         if id != PRIVATE {
             caption(layout, &mut y, "Pages");
@@ -382,8 +404,7 @@ impl BrowserPage {
             layout.spots.push((Spot::NewPages, Rect { x: control_x, y: y + px(4.), width: px(34.), height: px(20.) }));
             layout.words.push((Rect { x: control_x + px(44.), y, width: room - px(44.), height: px(CONTROL) }, "Open new pages in this profile".into(), 0));
             y += px(CONTROL + 4.);
-            layout.words.push((line(y), "Unless their project names another profile.".into(), 1));
-            y += px(30.);
+            note(layout, &mut y, "Unless their project names another profile.".into(), 1, 11.);
             label(layout, y, "Projects");
             let names = facts.project_names(id);
             let says = if names.is_empty() { "None".to_owned() } else { names.join(", ") };
@@ -392,19 +413,17 @@ impl BrowserPage {
             layout.spots.push((Spot::Projects, r));
             layout.words.push((Rect { x: r.x + r.width + px(12.), y, width: (room - choose - px(12.)).max(0), height: px(CONTROL) }, says, 0));
             y += px(CONTROL + 4.);
-            layout.words.push((line(y), "Their pages open in it, an agent's too.".into(), 1));
-            y += px(30.);
+            note(layout, &mut y, "Their pages open in it, an agent's too.".into(), 1, 11.);
             if facts.imports {
                 caption(layout, &mut y, "Cookies");
                 label(layout, y, "Sign-ins");
                 layout.spots.push((Spot::Import, Rect { x: control_x, y, width: button("Import Cookies…"), height: px(CONTROL) }));
                 y += px(CONTROL + 4.);
-                layout.words.push((line(y), "From Chrome, Safari or Firefox, for the sites you choose.".into(), 1));
-                y += px(30.);
+                note(layout, &mut y, "From Chrome, Safari or Firefox, for the sites you choose.".into(), 1, 11.);
             }
             caption(layout, &mut y, "Data");
             let clear = Rect { x: control_x, y, width: button("Clear Data…"), height: px(CONTROL) };
-            label(layout, y, "Cookies and cache");
+            label(layout, y, "Cookies, cache");
             layout.spots.push((Spot::Clear, clear));
             if own {
                 layout.spots.push((Spot::Delete, Rect { x: clear.x + clear.width + px(10.), y, width: button("Delete Profile…"), height: px(CONTROL) }));
@@ -416,9 +435,13 @@ impl BrowserPage {
                 1 => "1 page is open in it now.".to_owned(),
                 n => format!("{n} pages are open in it now."),
             };
-            layout.words.push((line(y), said, 1));
+            note(layout, &mut y, said, 1, 0.);
         }
-        layout.words.push((Rect { x: detail.x, y: layout.body.y + layout.body.height - px(FOOT) + px(18.), width: detail.width, height: px(18.) }, "Kept on this Mac. Pages of two profiles share no cookie, storage or cache.".into(), 1));
+        // The foot line, where the profile leaves room for it.
+        let foot = layout.body.y + layout.body.height - px(FOOT) + px(18.);
+        if y + px(12.) <= foot {
+            layout.words.push((Rect { x: detail.x, y: foot, width: detail.width, height: px(18.) }, "Kept on this Mac. Pages of two profiles share no cookie, storage or cache.".into(), 1));
+        }
     }
 
     fn lay_out_import(&self, import: &Import, facts: &Facts, detail: Rect, scale: f64, layout: &mut Layout) {
@@ -431,7 +454,7 @@ impl BrowserPage {
         let foot_y = bottom - px(FOOT) + px(12.);
         let button = |text: &str| wide(Style::Tab, text, scale) + px(24.);
         let para = |layout: &mut Layout, y: &mut i32, text: String, tone: u8| {
-            let lines = wrap(&text, width, scale);
+            let lines = wrap_in(if tone == 0 { Style::Entry } else { Style::Message }, &text, width, scale);
             for line in lines {
                 layout.words.push((Rect { x, y: *y, width, height: px(18.) }, line, tone));
                 *y += px(19.);
@@ -442,6 +465,16 @@ impl BrowserPage {
         let busy = matches!(import.step, Step::Importing { .. });
         if !busy {
             layout.spots.push((Spot::Back, back));
+        }
+        // Which browser the cookies come from, beside Back.
+        let from = match &import.step {
+            Step::Reading(at) | Step::Sites { source: at, .. } | Step::Importing { source: at, .. } | Step::Done { source: at, .. } => Some(*at),
+            Step::Failed { source, .. } => *source,
+            Step::Finding | Step::Sources => None,
+        };
+        if let Some(at) = from.filter(|at| import.source(*at).is_some()) {
+            let x = if busy { x } else { back.x + back.width + px(14.) };
+            layout.words.push((Rect { x, y: back.y, width: (detail.x + detail.width - x).max(0), height: back.height }, format!("From {}", import.title(at)), 0));
         }
         match &import.step {
             Step::Finding => para(layout, &mut y, "Looking for your browsers…".into(), 1),
@@ -508,7 +541,7 @@ impl BrowserPage {
                     n => format!("Import {n} Sites"),
                 };
                 layout.spots.push((Spot::Start, Rect { x: x + width - button(&start), y: foot_y, width: button(&start), height: px(32.) }));
-                let said = if count == 0 { "Tick the sites to bring along.".to_owned() } else { format!("Cookies {into} has of them are replaced.") };
+                let said = if count == 0 { "Tick the sites to bring along.".to_owned() } else { format!("The cookies {into} has of these sites are replaced.") };
                 layout.words.push((Rect { x, y: foot_y, width: width - button(&start) - px(12.), height: px(32.) }, said, 1));
             }
             Step::Importing { source, sites } => {
@@ -868,6 +901,7 @@ impl BrowserPage {
                 Outcome::Start(source, sites)
             }
             Spot::Privacy => Outcome::Privacy,
+            Spot::NewPrivate => Outcome::NewPrivate,
             Spot::Retry => {
                 let Some(import) = &mut self.import else { return Outcome::Stay };
                 match import.step {
@@ -974,10 +1008,7 @@ impl BrowserPage {
             };
             p.text(*r, text, style, Align::Start, ink);
         }
-        // The controls.
-        if layout.sites.height > 0 {
-            p.marks.push(Mark::Clip(Some(layout.sites)));
-        }
+        // The controls; the sites' rows inside their list alone.
         for (spot, r) in &layout.spots {
             let r = *r;
             match spot {
@@ -1054,6 +1085,7 @@ impl BrowserPage {
                 Spot::Site(name) => {
                     let Some(import) = &self.import else { continue };
                     let Step::Sites { sites, .. } = &import.step else { continue };
+                    p.marks.push(Mark::Clip(Some(layout.sites)));
                     if lit(spot) {
                         p.fill(r, 7., c.hover);
                     }
@@ -1070,6 +1102,7 @@ impl BrowserPage {
                     p.text(Rect { x: r.x + r.width - p.px(8.) - w, width: w, ..r }, &said, Style::Message, Align::End, c.tertiary);
                     let x = square.x + side + p.px(12.);
                     p.text(Rect { x, width: (r.x + r.width - p.px(20.) - w - x).max(0), ..r }, name, Style::Entry, Align::Start, c.label);
+                    p.marks.push(Mark::Clip(None));
                 }
                 _ => {
                     let (text, look) = match spot {
@@ -1098,23 +1131,15 @@ impl BrowserPage {
                             (text, if count == 0 { Look::Off } else { Look::Accent })
                         }
                         Spot::Privacy => ("Open Privacy Settings".to_owned(), Look::Plain),
+                        Spot::NewPrivate => ("New Private Page".to_owned(), Look::Plain),
                         Spot::Retry => ("Try Again".to_owned(), Look::Accent),
                         Spot::Again => ("Import More…".to_owned(), Look::Plain),
                         Spot::Done => ("Done".to_owned(), Look::Accent),
                         _ => continue,
                     };
-                    if layout.sites.height > 0 {
-                        p.marks.push(Mark::Clip(None));
-                    }
                     draw_button(&mut p, r, &text, look, lit(spot), focused(spot), theme);
-                    if layout.sites.height > 0 {
-                        p.marks.push(Mark::Clip(Some(layout.sites)));
-                    }
                 }
             }
-        }
-        if layout.sites.height > 0 {
-            p.marks.push(Mark::Clip(None));
         }
         caret
     }
@@ -1175,12 +1200,17 @@ fn text_rect(r: Rect, scale: f64) -> Rect {
 
 /// A paragraph in lines no wider than `width` pixels.
 fn wrap(text: &str, width: i32, scale: f64) -> Vec<String> {
+    wrap_in(Style::Message, text, width, scale)
+}
+
+/// Lines of `text` as wide as `width` holds in `style`.
+fn wrap_in(style: Style, text: &str, width: i32, scale: f64) -> Vec<String> {
     let room = f64::from(width) / scale;
     let mut lines = Vec::new();
     let mut line = String::new();
     for word in text.split(' ') {
         let tried = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-        if !line.is_empty() && Style::Message.wide(&tried) > room {
+        if !line.is_empty() && style.wide(&tried) > room {
             lines.push(std::mem::take(&mut line));
             line = word.to_owned();
         } else {
