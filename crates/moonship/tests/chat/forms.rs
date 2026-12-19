@@ -196,6 +196,9 @@ fn a_program_that_stops_itself_in_the_chats_own_terminal_goes_on_at_once() {
     ms.ok(&["chat", "form", &id, "chat"]);
     let back = client.until(|l| l.contains("Terminal answer to: said after two stops")).join("\n");
     assert!(back.contains("Terminal answer to: said after one stop"), "{back}");
+    // The chat's own record in the Terminal goes on with what was typed
+    // there, once it is back.
+    ms.wait_for_screen(&id, |rows| rows.iter().any(|r| r.contains("› said after two stops")));
 }
 
 /// While Claude Code's own program has the conversation in the Terminal,

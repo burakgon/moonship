@@ -97,6 +97,15 @@ pub fn effort_label(level: &str) -> String {
     }
 }
 
+/// A level as its agent's own words name it, where they are other than
+/// Moonship's: Codex says "Extra high" (0.29), in a menu's title case.
+pub fn effort_label_of(agent: &str, level: &str) -> String {
+    match (agent, level) {
+        ("codex", "xhigh") => "Extra High".into(),
+        _ => effort_label(level),
+    }
+}
+
 impl Model {
     fn valid(&self) -> bool {
         !self.id.is_empty()

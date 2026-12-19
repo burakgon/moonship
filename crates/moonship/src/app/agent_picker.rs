@@ -65,7 +65,7 @@ use super::{
     theme::{Rgb, Theme},
 };
 use crate::agents::Agent;
-use crate::models::{Model, effort_label};
+use crate::models::{Model, effort_label_of};
 use crate::usage::Problem;
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
 use std::cell::{Cell, RefCell};
@@ -135,6 +135,20 @@ pub struct Held {
     pub profile: Option<String>,
     /// Its model and its effort, where it has them.
     pub options: [Option<Offered>; 2],
+    /// Where its agent told no models: what stands in for them.
+    pub instead: Option<Instead>,
+}
+
+/// What stands in where the chat's agent told no models (0.29): what a
+/// start of it offers, as the picker of new work has them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instead {
+    /// Those are still asked of its computer.
+    Asking,
+    /// Those models.
+    Start,
+    /// A start of it knows none either.
+    Nothing,
 }
 
 /// An option of a chat: the value that holds, whether it may be changed,
@@ -153,9 +167,11 @@ const HELD: [&str; 2] = ["model", "effort"];
 impl Held {
     /// What the chat of `terminal` offers, from its state as the window
     /// reads it: none where it lets neither its model nor its effort be
-    /// changed.
-    pub fn of(terminal: u32, state: &crate::chat::js::J, agent: Option<Agent>, account: String, profile: Option<String>) -> Option<Self> {
-        let options = HELD.map(|id| {
+    /// changed. Where Codex told no models (offline, or a fresh install),
+    /// `start` stands in: the models a start of it offers on its computer,
+    /// none while they are asked.
+    pub fn of(terminal: u32, state: &crate::chat::js::J, agent: Option<Agent>, account: String, profile: Option<String>, start: Option<&[Model]>) -> Option<Self> {
+        let mut options = HELD.map(|id| {
             let option = state.arr("options").iter().find(|option| option.str("id") == Some(id))?;
             let value = option.str("value").unwrap_or_default().to_owned();
             let choices = option
@@ -171,8 +187,37 @@ impl Held {
             offered.hold();
             Some(offered)
         });
+        let told_none = agent == Some(Agent::Codex) && options[0].as_ref().is_some_and(|model| !model.locked && model.choices.is_empty());
+        let instead = told_none.then_some(match start {
+            None => Instead::Asking,
+            Some([]) => Instead::Nothing,
+            Some(_) => Instead::Start,
+        });
+        if let (Some(Instead::Start), Some(start), Some(model)) = (instead, start, options[0].as_mut()) {
+            model.choices = start.iter().map(|m| Choice { name: m.label.clone(), about: String::new(), value: m.id.clone(), holds: false }).collect();
+            model.hold();
+            let efforts = start.iter().find(|m| m.id == model.value).map(|m| m.efforts.clone()).unwrap_or_default();
+            if options[1].as_ref().is_none_or(|effort| !effort.locked && effort.choices.is_empty()) && !efforts.is_empty() {
+                let value = options[1].as_ref().map(|effort| effort.value.clone()).unwrap_or_default();
+                let choices = efforts.iter().map(|level| Choice { name: effort_label_of(Agent::Codex.name(), level), about: String::new(), value: level.clone(), holds: false }).collect();
+                let mut effort = Offered { value, locked: false, choices };
+                effort.hold();
+                options[1] = Some(effort);
+            }
+        }
         let open = options.iter().flatten().any(|option| !option.locked && !option.choices.is_empty());
-        open.then_some(Self { terminal, agent, account, profile, options })
+        (open || instead.is_some()).then_some(Self { terminal, agent, account, profile, options, instead })
+    }
+
+    /// The line that says what stands in for the models its agent did not
+    /// tell.
+    fn instead_words(&self) -> Option<String> {
+        let name = self.agent.map_or("Its agent", Agent::title);
+        Some(match self.instead? {
+            Instead::Asking => format!("{name} told no models: asking what a start offers…"),
+            Instead::Start => format!("{name} told no models: these are what a start offers."),
+            Instead::Nothing => format!("{name} told no models, and a start knows none either."),
+        })
     }
 
     /// The values a column shows: of a locked option the one that holds
@@ -316,7 +361,7 @@ pub fn model_choices(models: &[Model], model: &str) -> Vec<Choice> {
 pub fn effort_choices(models: &[Model], agent: Agent, model: &str, effort: &str) -> Vec<Choice> {
     let Some(model) = models.iter().find(|m| !model.is_empty() && m.id == model) else { return vec![] };
     let none = (agent != Agent::Antigravity || model.efforts.is_empty()).then(|| Choice { name: "Default".into(), about: String::new(), value: String::new(), holds: effort.is_empty() });
-    none.into_iter().chain(model.efforts.iter().map(|level| Choice { name: effort_label(level), about: String::new(), value: level.clone(), holds: level == effort })).collect()
+    none.into_iter().chain(model.efforts.iter().map(|level| Choice { name: effort_label_of(agent.name(), level), about: String::new(), value: level.clone(), holds: level == effort })).collect()
 }
 
 /// The effort that holds once another model is chosen: the one before
@@ -794,7 +839,8 @@ impl AgentPicker {
     /// the chat offers; asks what its account's plan has left.
     pub fn hold(view: View, connection: Connection, under: Rect, held: Held) -> Self {
         let mut this = Self::new(connection, Offers::default(), Use::Fixed, under);
-        let model = held.options[0].as_ref().is_some_and(|option| !option.locked && !option.choices.is_empty());
+        // Where its models are still asked, on them as they come.
+        let model = held.options[0].as_ref().is_some_and(|option| !option.locked && (!option.choices.is_empty() || held.instead.is_some()));
         this.column = if model { Column::Model } else { Column::Effort };
         if let Some(profile) = &held.profile {
             this.connection.ask_usage(std::slice::from_ref(profile), &view.waker(), false);
@@ -817,6 +863,12 @@ impl AgentPicker {
             }
         }
         *self.held.borrow_mut() = Some(fresh);
+    }
+
+    /// What it says of the models that stand in for those the chat's
+    /// agent did not tell, in *fixed*.
+    fn held_instead_words(&self) -> Option<String> {
+        self.held.borrow().as_ref()?.instead_words()
     }
 
     /// The chat it shows, in *fixed*.
@@ -1552,13 +1604,14 @@ impl AgentPicker {
         let least = px(PAD + HEADING) + px(OPTION + GAP) * OPTIONS as i32 + px(PAD);
         let middle = need(option_rows(model, models.clone(), scale)).max(if effort_column { need(option_rows(effort, efforts.clone(), scale)) } else { 0 }).max(least).max(px(HELD_HIGH));
         let foot = if meters_of(self.held_reading().as_ref()) { px(FOOT) } else { 0 };
-        let natural = px(FIND) + middle + foot;
-        let least = (px(FIND) + px(PAD + HEADING) + px(OPTION + GAP) * 4 + foot).min(natural);
+        let note = if self.held_instead_words().is_some() { px(ARGUMENTS) } else { 0 };
+        let natural = px(FIND) + middle + note + foot;
+        let least = (px(FIND) + px(PAD + HEADING) + px(OPTION + GAP) * 4 + note + foot).min(natural);
         let (y, height) = self.place(natural, least, size, scale);
         let card = Rect { x, y, width, height };
         let head = Rect { height: px(FIND), ..card };
         let top = head.y + head.height;
-        let band = Rect { x, y: top, width, height: height - px(FIND) - foot };
+        let band = Rect { x, y: top, width, height: height - px(FIND) - note - foot };
         let most = natural - height;
         let scrolled = self.scroll.get().clamp(0, most.max(0));
         let model = Rect { y: top - scrolled, height: middle, ..model };
@@ -1572,6 +1625,7 @@ impl AgentPicker {
             model: Some(model),
             effort,
             foot: Rect { y: card.y + card.height - foot, height: foot, ..card },
+            note: (note > 0).then_some(Rect { y: card.y + card.height - foot - note, height: note, ..card }),
             band: (most > 0).then_some(band),
             scrolled,
             most: most.max(0),
@@ -2336,6 +2390,11 @@ impl AgentPicker {
             p.marks.push(Mark::Clip(None));
         }
         draw_more(p, theme, &self.more(layout, p.scale));
+        if let (Some(note), Some(words)) = (layout.note, self.held_instead_words()) {
+            p.fill(Rect { height: rule, ..note }, 0., c.rule);
+            let x = note.x + p.px(14.);
+            p.text(Rect { x, width: note.x + note.width - p.px(14.) - x, ..note }, &words, Style::Message, Align::Start, c.secondary);
+        }
         if layout.foot.height > 0 {
             p.fill(Rect { height: rule, ..layout.foot }, 0., c.rule);
             let x = layout.foot.x + p.px(14.);
@@ -2722,6 +2781,9 @@ impl AgentPicker {
             out += &format!("picker-more {edge} {r}\n");
         }
         out += &describe_options(layout);
+        if let (Some(note), Some(words)) = (layout.note, self.held_instead_words()) {
+            out += &format!("picker-instead {note} | {words}\n");
+        }
         if let Some(Told::Left(usage, _)) = self.held_reading().filter(|_| layout.foot.height > 0) {
             for window in &usage.windows {
                 let (left, tone) = new_tab::left_of(window);
@@ -3114,18 +3176,38 @@ mod tests {
             ))
             .unwrap()
         };
-        let held = Held::of(3, &state("false"), Some(Agent::Claude), "Work".into(), Some("claude@work".into())).unwrap();
+        let held = Held::of(3, &state("false"), Some(Agent::Claude), "Work".into(), Some("claude@work".into()), None).unwrap();
         let said = |choices: Vec<Choice>| choices.into_iter().map(|choice| format!("{}{}{}", if choice.holds { "*" } else { "" }, choice.name, if choice.about.is_empty() { String::new() } else { format!(" | {}", choice.about) })).collect::<Vec<_>>();
         // What the agent says of a model follows it; of an effort, nothing.
         assert_eq!(said(held.choices(0)), ["*Opus 5.5 | Most capable", "Haiku 5.5"]);
         assert_eq!(said(held.choices(1)), ["Low", "*High"]);
         // A model it may not change shows the one it has alone.
-        let locked = Held::of(3, &state("true"), None, String::new(), None).unwrap();
+        let locked = Held::of(3, &state("true"), None, String::new(), None, None).unwrap();
         assert_eq!(said(locked.choices(0)), ["*Opus 5.5 | Most capable"]);
         // Neither to change, or no options at all: nothing to open.
         let none = crate::chat::js::J::parse(r#"{"options":[{"id":"model","value":"opus","locked":true,"choices":[{"id":"opus","name":"Opus 5.5"}]},{"id":"mode","value":"plan","choices":[{"id":"plan","name":"Plan"}]}]}"#).unwrap();
-        assert!(Held::of(3, &none, None, String::new(), None).is_none());
-        assert!(Held::of(3, &crate::chat::js::J::parse("{}").unwrap(), None, String::new(), None).is_none());
+        assert!(Held::of(3, &none, None, String::new(), None, None).is_none());
+        assert!(Held::of(3, &crate::chat::js::J::parse("{}").unwrap(), None, String::new(), None, None).is_none());
+    }
+
+    // Codex offline or newly installed tells its chat no models: the chip
+    // and /model open on what a start of Codex offers, in Codex's words,
+    // and say so; never on nothing.
+    #[test]
+    fn a_codex_chat_that_told_no_models_offers_what_a_start_offers_and_says_so() {
+        let state = crate::chat::js::J::parse(r#"{"options":[{"id":"model","value":"gpt-6.3-astra","shown":"gpt-6.3-astra","choices":[]},{"id":"mode","value":"edits","choices":[]}]}"#).unwrap();
+        let start = [model("gpt-6.3-astra", "GPT-6.3-Astra", &["low", "high", "xhigh"], "low"), model("gpt-6.2-sol", "GPT-6.2-Sol", &["medium"], "")];
+        let held = Held::of(4, &state, Some(Agent::Codex), String::new(), None, Some(&start)).unwrap();
+        let said = |choices: Vec<Choice>| choices.into_iter().map(|choice| format!("{}{}", if choice.holds { "*" } else { "" }, choice.name)).collect::<Vec<_>>();
+        assert_eq!(said(held.choices(0)), ["*GPT-6.3-Astra", "GPT-6.2-Sol"]);
+        assert_eq!(said(held.choices(1)), ["Low", "High", "Extra High"]);
+        assert_eq!(held.instead_words().as_deref(), Some("Codex told no models: these are what a start offers."));
+        // While they are asked, and where a start knows none, it says so.
+        let asking = Held::of(4, &state, Some(Agent::Codex), String::new(), None, None).unwrap();
+        assert_eq!((asking.choices(0).len(), asking.instead), (0, Some(Instead::Asking)));
+        assert_eq!(Held::of(4, &state, Some(Agent::Codex), String::new(), None, Some(&[])).unwrap().instead, Some(Instead::Nothing));
+        // The start picker names the levels the same way.
+        assert_eq!(said(effort_choices(&start, Agent::Codex, "gpt-6.3-astra", "")), ["*Default", "Low", "High", "Extra High"]);
     }
 
     #[test]

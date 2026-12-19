@@ -91,6 +91,13 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     ms.ok(&["write", &id, "and more\r"]);
     let more = turn(&mut client, "done");
     assert!(more.contains(r#""text":"and more","files":[],"state":"sent","by":"Terminal""#) && more.contains(r#""grow":{"#), "{more}");
+    // It opened its turn: it stands before it, in none, also once Codex
+    // told it done.
+    for line in more.lines().filter(|l| l.contains(r#""text":"and more","files""#)) {
+        let at = line.find(r#""text":"and more","files""#).unwrap();
+        let item = &line[line[..at].rfind(r#"{"id":"#).unwrap()..at];
+        assert!(!item.contains(r#""turn":"#), "{line}");
+    }
     assert!(more.contains(r#""text":"You said: and more"}"#), "{more}");
     // What is said here is there, too, and is this chat's own.
     let sent = send(&mut client, "from the chat");
@@ -104,6 +111,9 @@ fn a_codex_in_a_terminal_is_a_chat_from_its_first_message_and_takes_what_is_said
     send(&mut client, "and this");
     let turned = begun + &turn(&mut client, "done");
     assert!(turned.contains("You said: and this") && turned.contains(r#""gone":[""#), "{turned}");
+    // Where the words it left went, the turn says that it began again.
+    let again = turned.find(r#""of":"again""#).unwrap_or_else(|| panic!("{turned}"));
+    assert!(turned.contains("Codex began its answer again after the message you sent.") && again < turned.find("You said: and this").unwrap_or(0), "{turned}");
     assert_eq!(turned.matches(r#""kind":"turn""#).count(), 2, "begun and ended once: {turned}");
     // Stopped, what it said stays.
     send(&mut client, "slow two");

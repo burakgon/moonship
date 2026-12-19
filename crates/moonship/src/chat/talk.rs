@@ -1314,8 +1314,9 @@ impl Talk {
             can.retain(|c| !matches!(c.as_str(), Some("compact" | "clear" | "rewind")));
         }
         // A fork goes on from the agent's own conversation: none before it
-        // has one (0.29).
-        if self.head.str("session").is_none_or(str::is_empty) {
+        // has one (0.29); after a going back, the one its copy not made yet
+        // comes from.
+        if self.head.str("session").is_none_or(str::is_empty) && super::drive::back::Fork::of(self.head.get("fork")).is_none() {
             can.retain(|c| !matches!(c.as_str(), Some("fork" | "side")));
         }
         // A conversation followed in a Terminal is stopped with Esc alone.
