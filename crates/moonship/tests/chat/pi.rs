@@ -259,6 +259,39 @@ fn messages_waiting_for_a_pi_whose_terminal_is_closed_are_not_sent_and_are_shown
     assert!(!std::fs::read_to_string(ms.dir.join("home/pi-ran")).unwrap_or_default().contains("three"));
 }
 
+/// A message not sent that a chat took in is kept again when that chat
+/// ends: a person who looked at it once and looked away finds it in the
+/// next chat of the conversation still.
+#[test]
+fn a_message_not_sent_that_a_chat_took_in_is_kept_again_when_that_chat_ends_and_the_next_one_shows_it() {
+    let ms = agents();
+    let id = pi_terminal(&ms, &[]);
+    let (mut client, _) = Client::reach(&ms, &id);
+    ms.ok(&["write", &id, "ask\r"]);
+    client.until(|l| l.contains(r#""phase":"asking""#));
+    let waiting = send(&mut client, "kept through two chats");
+    std::thread::sleep(Duration::from_millis(600));
+    ms.ok(&["close", &id]);
+    client.until(|l| item(l, &waiting).is_some_and(|i| i.contains(r#""state":"failed""#)));
+    assert!(client.ends(), "the chat of a closed Terminal went on");
+    let shown = |lines: &[String]| {
+        let lines = lines.join("\n");
+        let shown = item(&lines, &waiting).unwrap_or_else(|| panic!("{lines}"));
+        assert!(shown.contains(r#""text":"kept through two chats""#) && shown.contains(r#""state":"failed","why":"The Terminal was closed.""#), "{shown}");
+    };
+    // Pi goes on with the conversation: its chat, whose minute is a second,
+    // shows the message; nobody looks for a while, and it ends.
+    let again = pi_terminal(&ms, &["--session", "0197a4c2-5b1e-7c3d-8e4f-a0b1c2d3e4f6"]);
+    let mut second = Follower::start(&ms, &again, 1000);
+    let (looked, first) = Client::hello(&ms, &again, r#"{"hello":1,"app":"test","last":40}"#);
+    shown(&first);
+    drop(looked);
+    second.ended(Duration::from_secs(90));
+    // The next chat of it shows the message still.
+    let (_, first) = Client::reach(&ms, &again);
+    shown(&first);
+}
+
 /// Waits until Pi's log has `line`.
 fn logged(ms: &Moonship, line: &str) {
     let deadline = Instant::now() + Duration::from_secs(10);
