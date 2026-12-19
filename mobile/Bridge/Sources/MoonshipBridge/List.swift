@@ -170,7 +170,9 @@ public struct PlanStop: Equatable, Sendable {
 
 /// One entry of the bell's list, as the computer keeps it.
 public struct ListNotice: Identifiable, Equatable, Sendable, Decodable {
-    public enum Kind: String, Sendable { case done, asks, failed, checks, tasks, limit }
+    /// `renewed` and `resets` since 0.31: a limit that ran out renewed, and
+    /// a banked reset in its last day.
+    public enum Kind: String, Sendable { case done, asks, failed, checks, tasks, limit, renewed, resets }
     public let number: UInt64
     public let kind: Kind?
     public let title, body, workspace, link, about: String
@@ -234,5 +236,34 @@ public enum ListAnswer {
     public static func done(_ text: String) -> Bool? {
         struct Answer: Decodable { let done: Bool }
         return (try? JSONDecoder().decode(Answer.self, from: Data(text.utf8)))?.done
+    }
+}
+
+/// The bell's requests with the kinds this phone knows (0.31): a Core of
+/// 0.31 tells a client that names none only the six kinds of before, and
+/// counts only those; one before 0.31 refuses the longer words, and is
+/// asked again without them.
+public enum ListKinds {
+    /// Every kind this phone shows, as the wire words them.
+    public static let known = "done,asks,failed,checks,tasks,limit,renewed,resets"
+
+    /// The list's words: `notifications [MOST] kinds …`, or without the
+    /// kinds for a Core that does not know them.
+    public static func notifications(most: Int? = nil, named: Bool = true) -> [String] {
+        var words = ["notifications"]
+        if let most { words.append(String(max(1, min(most, 500)))) }
+        if named { words += ["kinds", known] }
+        return words
+    }
+
+    /// Mark All Read, of every kind this phone shows.
+    public static func readAll(named: Bool = true) -> [String] {
+        ["read", "all"] + (named ? ["kinds", known] : [])
+    }
+
+    /// The refusal of a Core before 0.31 of words it does not know: its
+    /// usage line, "moonship list rows | …".
+    public static func refusesKinds(_ words: String) -> Bool {
+        words.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("moonship list rows")
     }
 }
