@@ -92,6 +92,28 @@ pub fn scrim(p: &mut Paint<'_, '_>, size: (usize, usize), theme: &Theme) {
     p.fill(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., theme.scrim());
 }
 
+/// A page over the window, as Settings is: the window dimmed, the page's
+/// ground with its shadow and its edge.
+pub fn page(p: &mut Paint<'_, '_>, size: (usize, usize), r: Rect, theme: &Theme) {
+    scrim(p, size, theme);
+    surface(p, r, scale::GROUP, theme.plane(0), true, theme);
+}
+
+/// How wide the close of a page is: its Esc key in a cap.
+pub fn close_wide(scale_: f64) -> i32 {
+    caps_wide(&["Esc"], Cap::Small, scale_) + (8. * scale_).round() as i32
+}
+
+/// A page's close, as Settings has it: Esc in a cap, at the right of `r`,
+/// lit under the pointer.
+pub fn close(p: &mut Paint<'_, '_>, r: Rect, hover: bool, theme: &Theme) {
+    if hover {
+        p.fill(r, scale::CONTROL, theme.over());
+    }
+    let end = r.x + r.width - p.px(4.);
+    caps(p, end, r.y + r.height / 2, &["Esc"], theme);
+}
+
 /// A group of rows on a page: the first plane, its edge, no shadow.
 pub fn group(p: &mut Paint<'_, '_>, r: Rect, theme: &Theme) {
     surface(p, r, scale::GROUP, theme.plane(1), false, theme);

@@ -4,13 +4,14 @@
 //! and says Saved; a choice is kept as it is made. Nothing runs from here:
 //! what the project's files propose waits for a person's tick and Keep.
 use super::super::{
-    card::{self, Paint, tint},
+    card::{self, Paint},
     glyphs::Style,
     icons::Icon,
     renderer::{Align, Mark},
     sidebar::Rect,
+    look::{self as the, Kind, State},
     text_field::{TextField, visible},
-    theme::{Rgb, Theme},
+    theme::{Rgb, Theme, scale},
 };
 use super::{Action, Told, icon_name};
 use desktop::window::{Event, KeyKind, MouseKind, View, modifiers};
@@ -24,7 +25,6 @@ const HEAD: f64 = 60.;
 const ROW: f64 = 46.;
 const FIELD: f64 = 30.;
 const MARGIN: f64 = 24.;
-const RADIUS: f64 = 14.;
 
 const RETURN: u16 = 0x24;
 const ENTER: u16 = 0x4c;
@@ -660,7 +660,9 @@ impl Page {
         l.words.push(("Actions".into(), head, Style::Dialog, Ink::Label));
         let wide_title = (Style::Dialog.wide("Actions") * scale).ceil() as i32 + p(10.);
         l.words.push((self.project.clone(), Rect { x: head.x + wide_title, width: head.width - wide_title, ..head }, Style::Task, Ink::Secondary));
-        l.spots.push((Spot::Close, Rect { x: sheet.x + sheet.width - p(MARGIN + 22.), y: sheet.y + p(14.), width: p(24.), height: p(24.) }));
+        // Its close, as Settings has it: Esc in a cap.
+        let close_w = super::super::look::close_wide(scale);
+        l.spots.push((Spot::Close, Rect { x: sheet.x + sheet.width - p(MARGIN - 4.) - close_w, y: sheet.y + p(13.), width: close_w, height: p(24.) }));
         let mut top = sheet.y + p(HEAD);
         // The repository's file that cannot be read, said across the sheet.
         if let Some(told) = self.told.as_ref().filter(|t| t.broken) {
@@ -739,9 +741,22 @@ impl Page {
             l.words.push((words.to_uppercase(), Rect { x, y: *y, width, height: p(14.) }, Style::Caption, Ink::Tertiary));
             *y += p(18.);
         };
+        // A note under its control: on a second line where one is too
+        // narrow for it, never cut.
         let note = |l: &mut Layout, y: &mut i32, x: i32, width: i32, words: &str| {
-            l.words.push((words.to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
-            *y += p(26.);
+            let fits = |w: &str| (Style::Note.wide(w) * scale).ceil() as i32 <= width;
+            let split = (!fits(words)).then(|| words.match_indices(' ').map(|(at, _)| at).filter(|&at| fits(&words[..at])).last()).flatten();
+            match split {
+                Some(at) => {
+                    l.words.push((words[..at].to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
+                    l.words.push((words[at + 1..].to_owned(), Rect { x, y: *y + p(19.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
+                    *y += p(42.);
+                }
+                None => {
+                    l.words.push((words.to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
+                    *y += p(26.);
+                }
+            }
         };
         if self.told.is_none() {
             let words = if self.waiting { "Reading the project’s actions…" } else { "" };
@@ -845,10 +860,10 @@ impl Page {
             l.spots.push((Spot::RemoveNo, Rect { x: yes.x - p(8.) - no_w, width: no_w, ..yes }));
             l.spots.push((Spot::RemoveYes, yes));
         } else {
-            // A quiet button whose words stand in line with the form's.
+            // The red button of what removes, in line with the form.
             let words = if action.shared() { "Remove from Repository" } else { "Remove Action" };
-            let wide = (Style::Entry.wide(words) * scale).ceil() as i32 + p(24.);
-            l.spots.push((Spot::Remove, Rect { x: r.x - p(12.), y: at, width: wide, height: p(28.) }));
+            let wide = the::button_wide(words, false, scale);
+            l.spots.push((Spot::Remove, Rect { x: r.x, y: at, width: wide, height: p(28.) }));
         }
     }
 
@@ -886,9 +901,7 @@ impl Page {
         let l = self.lay_out(size, scale);
         let c = &theme.chrome;
         let mut p = Paint { marks, scale };
-        let window = Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 };
-        p.fill(window, 0., scrim(theme));
-        sheet_frame(l.sheet, RADIUS, scale, theme, p.marks);
+        the::page(&mut p, size, l.sheet, theme);
         let over = |r: &Rect| self.pointer.is_some_and(|(x, y)| r.contains(x, y));
         // Rows chosen and under the pointer, under their words.
         for (spot, r) in &l.spots {
@@ -898,28 +911,17 @@ impl Page {
                 Spot::New => self.chosen == Some(Chosen::New),
                 _ => continue,
             };
-            if chosen {
-                p.fill(*r, 8., c.focus_on_card());
-            } else if over(r) {
-                p.fill(*r, 8., c.hover);
+            if chosen || over(r) {
+                p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
         }
         let mut caret = None;
         for (spot, r) in &l.spots {
             match spot {
-                Spot::Close => {
-                    if over(r) {
-                        p.fill(*r, 6., c.hover);
-                    }
-                    p.sized(*r, Icon::Close, 13., if over(r) { c.label } else { c.secondary });
-                }
+                Spot::Close => the::close(&mut p, *r, over(r), theme),
                 Spot::Field(field) => {
                     let focused = self.focus == Some(*field);
-                    if focused {
-                        card::ring(&mut p, *r, 8., theme);
-                    }
-                    p.fill(*r, 8., c.tile);
-                    let inner = Rect { x: r.x + p.px(10.), width: r.width - p.px(20.), ..*r };
+                    let inner = the::field(&mut p, *r, State::REST.focused(focused), theme);
                     let text = if *field == Field::Name { &self.name } else { &self.command };
                     let hint = if *field == Field::Name { "Test" } else { "pnpm test" };
                     if let Some(at) = text.paint_in(face(*field), &mut p, theme, inner, focused, hint) {
@@ -927,37 +929,40 @@ impl Page {
                     }
                 }
                 Spot::Select(choice) => {
-                    p.fill(*r, 8., if over(r) { c.tab } else { c.tile });
                     let (icon, words) = self.select_words(*choice);
-                    let mut x = r.x + p.px(10.);
-                    if let Some(icon) = icon {
-                        p.sized(Rect { x, width: p.px(16.), ..*r }, icon, 15., c.label);
-                        x += p.px(22.);
+                    match icon {
+                        // The window's select, with the mark it chooses
+                        // before its words.
+                        Some(icon) => {
+                            the::select(&mut p, *r, "", State::hover(over(r)), theme);
+                            let x = r.x + p.px(11.);
+                            p.sized(Rect { x, width: p.px(15.), ..*r }, icon, 14., c.label);
+                            p.text(Rect { x: x + p.px(21.), width: r.x + r.width - p.px(28.) - x - p.px(21.), ..*r }, &words, Style::Quiet, Align::Start, c.label);
+                        }
+                        None => the::select(&mut p, *r, &words, State::hover(over(r)), theme),
                     }
-                    p.text(Rect { x, width: r.x + r.width - p.px(26.) - x, ..*r }, &words, Style::Entry, Align::Start, c.label);
-                    p.sized(Rect { x: r.x + r.width - p.px(24.), width: p.px(16.), ..*r }, Icon::Down, 11., c.secondary);
                 }
                 Spot::Keep | Spot::Add | Spot::Allow | Spot::Deny | Spot::Remove | Spot::RemoveYes | Spot::RemoveNo | Spot::Setup | Spot::Retry => {
                     let words = self.button_words(spot);
-                    let lit = over(r) || self.held.as_ref() == Some(spot);
-                    let (ground, ink) = match spot {
-                        Spot::Keep | Spot::Add => (tint(theme.accent(), if lit { 0xe0 } else { 0xff }), [0xff; 3]),
-                        Spot::RemoveYes => (tint(c.status[4], if lit { 0xe0 } else { 0xff }), [0xff; 3]),
-                        Spot::Remove => (if lit { c.hover } else { [0; 4] }, c.status[4]),
-                        _ => (if lit { c.tab } else { c.tile }, c.label),
+                    let state = State { hover: over(r), pressed: self.held.as_ref() == Some(spot), ..State::REST };
+                    // The one the sheet is for in the label's ink, what
+                    // removes in red.
+                    let kind = match spot {
+                        Spot::Keep | Spot::Add => Kind::Primary,
+                        Spot::RemoveYes | Spot::Remove => Kind::Danger,
+                        _ => Kind::Plain,
                     };
-                    p.fill(*r, 8., ground);
-                    p.text(*r, &words, Style::Entry, Align::Center, ink);
+                    the::button(&mut p, *r, &words, None, kind, state, theme);
                 }
                 _ => {}
             }
         }
         for (icon, r, ink) in &l.icons {
-            if *ink == Ink::Ticked {
-                let side = (15. * scale).round() as i32;
+            // A tick is the window's check box.
+            if matches!(icon, Icon::Check | Icon::Unchecked) {
+                let side = p.px(scale::CHECK);
                 let square = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
-                p.fill(square, 4.5, tint(c.status[1], 255));
-                p.sized(square, *icon, 11., [0xff; 3]);
+                the::check(&mut p, square, *ink == Ink::Ticked, State::REST, theme);
             } else {
                 p.sized(*r, *icon, 15., ink_of(*ink, theme));
             }
@@ -1093,25 +1098,6 @@ fn ink_of(ink: Ink, theme: &Theme) -> Rgb {
         Ink::Tertiary => c.tertiary,
         Ink::Blocked => theme.status_label("blocked"),
     }
-}
-
-/// What dims the window under the sheet, as under the Agents page.
-fn scrim(theme: &Theme) -> [u8; 4] {
-    match (theme.is_dark(), theme.background == [0, 0, 0]) {
-        (true, true) => [0, 0, 0, 0x9e],
-        (true, false) => [10, 11, 14, 0x8c],
-        (false, _) => [40, 46, 60, 0x47],
-    }
-}
-
-/// The sheet: its shadow, a hairline edge, and its face.
-fn sheet_frame(sheet: Rect, radius: f64, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) {
-    let p = |points: f64| px(points, scale);
-    let far = if theme.is_dark() { [0, 0, 0, 0xb3] } else { [0x14, 0x1e, 0x3c, 0x38] };
-    marks.push(Mark::Shadow { x: sheet.x, y: sheet.y + p(18.), width: sheet.width.max(0) as u16, height: sheet.height.max(0) as u16, radius: p(radius) as u16, soft: p(60.) as u16, color: far });
-    let ring = p(0.5).max(1);
-    marks.push(card::filled(Rect { x: sheet.x - ring, y: sheet.y - ring, width: sheet.width + 2 * ring, height: sheet.height + 2 * ring }, radius + 0.5, scale, theme.chrome.edge));
-    marks.push(card::filled(sheet, radius, scale, tint(theme.chrome.card, 0xff)));
 }
 
 #[cfg(test)]
