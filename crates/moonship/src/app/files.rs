@@ -685,10 +685,14 @@ impl Files {
                 self.editor = Some(next);
                 self.on_disk = false;
                 self.outside = None;
-                // A table is seen as one first.
+                // A table is seen as one first, an SVG as its picture
+                // unless a line of it was asked for.
                 self.table = None;
                 if came {
                     self.show_table();
+                    if line <= 1 && self.svg() {
+                        self.show_preview(false);
+                    }
                 }
                 if rejected {
                     self.say("Input too large while opening. Paste again.");
@@ -943,7 +947,7 @@ impl Files {
         if self.tabular() {
             items.push(if self.table.is_some() { ("Source", Item::Source) } else { ("Table", Item::Table) });
         }
-        if self.markdown() {
+        if self.markdown() || self.svg() {
             let alone = self.preview.as_ref().is_some_and(|p| !p.both);
             if self.preview.is_some() {
                 items.push(("Source", Item::Source));
@@ -952,7 +956,7 @@ impl Files {
                 items.push(("Side by Side", Item::Both));
             }
             if !alone {
-                items.push(("Preview", Item::Preview));
+                items.push((if self.svg() { "Picture" } else { "Preview" }, Item::Preview));
             }
         }
         items

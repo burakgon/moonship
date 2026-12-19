@@ -63,6 +63,121 @@ pub(super) struct Picture {
     clear: bool,
 }
 
+/// An SVG's picture, drawn from its text off the window's thread, by
+/// AppKit on a Mac; drawn again once the text changed since. Never more
+/// than 4096 pixels on a side, 64 MB.
+#[derive(Default)]
+pub(super) struct Drawing {
+    /// The hash of the text drawn, or being drawn.
+    from: Option<u64>,
+    picture: Option<Picture>,
+    /// Why it could not be drawn: the call that failed.
+    problem: Option<String>,
+    waiting: Option<mpsc::Receiver<Result<Picture, String>>>,
+}
+
+impl Drawing {
+    /// Takes the picture drawn, and draws `text` when it is not what was
+    /// drawn, unless a drawing is on its way.
+    pub(super) fn keep_up(&mut self, view: desktop::window::View, text: &str) {
+        use std::hash::{Hash, Hasher};
+        if let Some(waiting) = &self.waiting {
+            let drawn = match waiting.try_recv() {
+                Ok(drawn) => drawn,
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => Err("the drawing stopped".to_owned()),
+            };
+            self.waiting = None;
+            (self.picture, self.problem) = match drawn {
+                Ok(picture) => (Some(picture), None),
+                Err(why) => (None, Some(why)),
+            };
+        }
+        let mut hasher = std::hash::DefaultHasher::new();
+        text.hash(&mut hasher);
+        let key = hasher.finish();
+        if self.from == Some(key) {
+            return;
+        }
+        self.from = Some(key);
+        let (tx, rx) = mpsc::channel();
+        let (bytes, waker) = (text.as_bytes().to_vec(), view.waker());
+        let started = std::thread::Builder::new().name("svg-drawn".into()).spawn(move || {
+            let drawn = desktop::svg::render(&bytes, PAGE_SCALE, PAGE_SIDE).map(|(width, height, pixels)| {
+                let clear = pixels.as_chunks::<4>().0.iter().any(|px| px[3] < 255);
+                given(width, height, pixels, clear)
+            });
+            // Gone unwanted: what it gave the screen goes too.
+            if let Err(mpsc::SendError(drawn)) = tx.send(drawn) {
+                drop(drawn);
+            } else {
+                waker.wake();
+            }
+        });
+        match started {
+            Ok(_) => self.waiting = Some(rx),
+            Err(_) => self.problem = Some("no thread to draw it on".to_owned()),
+        }
+    }
+
+    /// The picture fitted in the view, no larger than it is; or why it is
+    /// not there.
+    pub(super) fn draw(&self, c: &mut Canvas, b: Bounds) {
+        let body = b.body;
+        let p = |x| px(b.scale, x);
+        if let Some(picture) = &self.picture {
+            let room = (f64::from(body.width - p(48.)).max(1.), f64::from(body.height - p(48.)).max(1.));
+            let s = (room.0 / picture.width as f64).min(room.1 / picture.height as f64).min(1.);
+            let (w, h) = ((picture.width as f64 * s).round() as i32, (picture.height as f64 * s).round() as i32);
+            let at = rect(body.x + (body.width - w) / 2, body.y + (body.height - h) / 2, w, h);
+            paint(c, b, body, at, picture);
+        } else if let Some(why) = &self.problem {
+            let ch = &c.theme.chrome;
+            let mid = body.y + body.height / 2;
+            c.p.text(rect(body.x + p(20.), mid - p(24.), body.width - p(40.), p(24.)), "This SVG can’t be drawn here", Style::Title, Align::Center, ch.label);
+            c.p.text(rect(body.x + p(20.), mid + p(2.), body.width - p(40.), p(22.)), why, Style::Message, Align::Center, ch.secondary);
+        }
+    }
+
+    pub(super) fn describe(&self, out: &mut String) {
+        use std::fmt::Write;
+        let _ = match (&self.picture, &self.problem) {
+            (Some(p), _) => writeln!(out, "files svg picture {} {} {}", p.width, p.height, p.clear),
+            (None, Some(why)) => writeln!(out, "files svg problem {why}"),
+            (None, None) => writeln!(out, "files svg drawing"),
+        };
+    }
+}
+
+/// A picture at `at`, on a checkered ground where it is see-through, as
+/// picture editors show it; what is outside `body` not drawn.
+fn paint(c: &mut Canvas, b: Bounds, body: Rect, at: Rect, picture: &Picture) {
+    let p = |x| px(b.scale, x);
+    c.p.marks.push(Mark::Clip(Some(body)));
+    if picture.clear {
+        let side = p(10.).max(4);
+        let dark = c.theme.is_dark();
+        let (one, two) = if dark { ([58, 58, 62], [44, 44, 48]) } else { ([255, 255, 255], [222, 222, 226]) };
+        let shown = rect(at.x.max(body.x), at.y.max(body.y), right(at).min(right(body)) - at.x.max(body.x), bottom(at).min(bottom(body)) - at.y.max(body.y));
+        c.p.fill(shown, 0., tint(one, 255));
+        let (x0, y0) = (shown.x - (shown.x - at.x).rem_euclid(side), shown.y - (shown.y - at.y).rem_euclid(side));
+        let mut y = y0;
+        while y < bottom(shown) {
+            let mut x = x0 + if ((y - at.y) / side) % 2 == 0 { side } else { 0 };
+            while x < right(shown) {
+                let square = rect(x.max(shown.x), y.max(shown.y), (x + side).min(right(shown)) - x.max(shown.x), (y + side).min(bottom(shown)) - y.max(shown.y));
+                c.p.fill(square, 0., tint(two, 255));
+                x += 2 * side;
+            }
+            y += side;
+        }
+    }
+    if at.width > 0 && at.height > 0 && at.width <= i32::from(u16::MAX) && at.height <= i32::from(u16::MAX) {
+        c.p.marks.push(Mark::Picture { key: picture.key, x: at.x, y: at.y, width: at.width as u16, height: at.height as u16 });
+    }
+    c.p.marks.push(Mark::Clip(None));
+}
+
 impl Drop for Picture {
     fn drop(&mut self) {
         renderer::forget_pictures(&[self.key]);
@@ -519,31 +634,7 @@ impl Files {
         match &seen.shown {
             Shown::Picture(picture) => {
                 let Some(at) = seen.place(body) else { return };
-                c.p.marks.push(Mark::Clip(Some(body)));
-                if picture.clear {
-                    // A checkered ground, as picture editors show what is
-                    // see-through.
-                    let side = p(10.).max(4);
-                    let dark = c.theme.is_dark();
-                    let (one, two) = if dark { ([58, 58, 62], [44, 44, 48]) } else { ([255, 255, 255], [222, 222, 226]) };
-                    let shown = rect(at.x.max(body.x), at.y.max(body.y), right(at).min(right(body)) - at.x.max(body.x), bottom(at).min(bottom(body)) - at.y.max(body.y));
-                    c.p.fill(shown, 0., tint(one, 255));
-                    let (x0, y0) = (shown.x - (shown.x - at.x).rem_euclid(side), shown.y - (shown.y - at.y).rem_euclid(side));
-                    let mut y = y0;
-                    while y < bottom(shown) {
-                        let mut x = x0 + if ((y - at.y) / side) % 2 == 0 { side } else { 0 };
-                        while x < right(shown) {
-                            let square = rect(x.max(shown.x), y.max(shown.y), (x + side).min(right(shown)) - x.max(shown.x), (y + side).min(bottom(shown)) - y.max(shown.y));
-                            c.p.fill(square, 0., tint(two, 255));
-                            x += 2 * side;
-                        }
-                        y += side;
-                    }
-                }
-                if at.width > 0 && at.height > 0 && at.width <= i32::from(u16::MAX) && at.height <= i32::from(u16::MAX) {
-                    c.p.marks.push(Mark::Picture { key: picture.key, x: at.x, y: at.y, width: at.width as u16, height: at.height as u16 });
-                }
-                c.p.marks.push(Mark::Clip(None));
+                paint(c, b, body, at, picture);
             }
             Shown::Other(what) => {
                 let mid = body.y + body.height / 2;

@@ -13,6 +13,12 @@ impl Files {
     ) {
         let b = Bounds::new(self, area, scale);
         self.fit(b);
+        // An SVG's picture keeps up with its text.
+        if let (Some(preview), Some(e)) = (&mut self.preview, &self.editor)
+            && let Some(drawing) = &mut preview.drawing
+        {
+            drawing.keep_up(view, &e.field.value);
+        }
         // The View menu's Word Wrap is ticked as files of the kind in front
         // are shown.
         if let Some(e) = self.current().filter(|_| !self.previewing() && self.table.is_none()) {

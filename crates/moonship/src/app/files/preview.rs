@@ -37,6 +37,8 @@ pub(super) struct Preview {
     pub both: bool,
     /// The source line its top was last brought to, beside the source.
     synced: Option<usize>,
+    /// Of an SVG, its picture in place of its words.
+    pub drawing: Option<super::seen::Drawing>,
 }
 
 fn content(b: Bounds) -> Rect {
@@ -129,6 +131,9 @@ impl Preview {
     }
 
     pub fn fit(&mut self, body: &str, b: Bounds) {
+        if self.drawing.is_some() {
+            return;
+        }
         let r = content(b);
         let mut hasher = std::hash::DefaultHasher::new();
         body.hash(&mut hasher);
@@ -234,6 +239,9 @@ impl Preview {
     }
 
     pub fn draw(&self, c: &mut Canvas, b: Bounds, selection: Option<(usize, usize)>) {
+        if let Some(drawing) = &self.drawing {
+            return drawing.draw(c, b);
+        }
         c.p.marks.push(Mark::Clip(Some(b.body)));
         if let Some((a, z)) = selection {
             for (i, &source) in self.sources.iter().enumerate() {
@@ -259,6 +267,9 @@ impl Preview {
     }
 
     pub fn describe(&self, b: Bounds, out: &mut String, selection: Option<(usize, usize)>) {
+        if let Some(drawing) = &self.drawing {
+            return drawing.describe(out);
+        }
         let mut said = None;
         for (i, &source) in self.sources.iter().enumerate() {
             let Some(r) = self.line_rect(b, i).filter(|r| r.y + r.height > b.body.y && r.y < b.body.y + b.body.height) else { continue };
@@ -289,8 +300,16 @@ impl Files {
                 })
             })
     }
+    /// An SVG, whose picture is drawn on a Mac.
+    pub(super) fn svg_name(&self) -> bool {
+        self.outside.is_none() && self.path().is_some_and(|s| s.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("svg")))
+    }
+    pub(super) fn svg(&self) -> bool {
+        cfg!(target_os = "macos") && self.svg_name()
+    }
     pub(super) fn show_preview(&mut self, both: bool) {
-        if self.markdown()
+        let svg = self.svg();
+        if (self.markdown() || svg)
             && let Some(e) = &mut self.editor
         {
             if !both {
@@ -299,6 +318,7 @@ impl Files {
             e.field.clear_composing();
             let mut preview = Preview::at(e.line(e.field.cursor) + 1);
             preview.both = both;
+            preview.drawing = svg.then(super::seen::Drawing::default);
             self.preview = Some(preview);
         }
     }

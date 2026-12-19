@@ -85,6 +85,7 @@ pub mod font;
 pub mod graphics;
 pub mod notify;
 pub mod pdf;
+pub mod svg;
 pub mod plist;
 pub mod png;
 pub mod sound;

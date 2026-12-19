@@ -348,11 +348,19 @@ impl Files {
             c.icon(Find, find, Icon::Search, 15.);
             end = find.x - p(8.);
         }
-        // Markdown as its source, as it is meant, or both side by side.
-        if self.markdown() && self.outside.is_none() && head.width >= p(640.) {
+        // Markdown as its source, as it is meant, or both side by side; an
+        // SVG as its source or its picture.
+        if (self.markdown() || self.svg()) && self.outside.is_none() && head.width >= p(640.) {
             let alone = self.preview.as_ref().is_some_and(|p| !p.both);
-            let modes = [(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, "Preview", alone)];
+            let meant = if self.svg() { "Picture" } else { "Preview" };
+            let modes = [(Source, "Source", self.preview.is_none()), (Both, "Side by Side", self.both()), (Preview, meant, alone)];
             end = c.segments(end, middle(p(24.)), p(24.), &modes) - p(10.);
+        } else if self.svg_name() && !self.svg() && head.width >= p(480.) {
+            // Elsewhere than on a Mac, nothing here draws an SVG.
+            let said = "Source only";
+            let width = (Style::Message.wide(said) * b.scale).ceil() as i32;
+            c.p.text(rect(end - width, head.y, width, head.height), said, Style::Message, Align::End, ch.tertiary);
+            end -= width + p(10.);
         }
         // A CSV or TSV file as its source or as its table.
         if self.tabular() && head.width >= p(480.) {
