@@ -403,7 +403,7 @@ impl Talk {
         if now < armed.at + AFTER {
             return;
         }
-        if driver.blocked() || self.holds(driver) {
+        if driver.blocked() || self.holds() {
             if !std::mem::replace(&mut self.going.asked, true) {
                 driver.waiting();
             }
