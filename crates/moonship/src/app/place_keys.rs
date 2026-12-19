@@ -221,7 +221,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "chat-field",
         name: "The chat's field",
-        source: Source::Copied("app/talk/writing.rs:846 (Talk::key), app/talk/panels/mod.rs:178 (key)"),
+        source: Source::Copied("app/talk/writing.rs:878 (Talk::key), app/talk/panels/mod.rs:178 (key)"),
         rows: &[
             row(&[RET], "Sends; while the agent works, waits its turn or goes at once, as Settings say"),
             row(&[k(RETURN, SHIFT)], "Begins a new line"),
@@ -240,7 +240,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "chat-menus",
         name: "The field's menus and panels",
-        source: Source::Copied("app/talk/writing.rs:923, app/talk/panels/sheet.rs:572"),
+        source: Source::Copied("app/talk/writing.rs:955, app/talk/panels/sheet.rs:572"),
         rows: &[
             row(&ARROWS, "Goes through the menu's choices").when("with a menu of / or @ open"),
             row(&[k(TAB, 0), RET], "Takes the choice; a command that needs nothing more runs").when("with a menu of / or @ open"),
@@ -254,7 +254,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "drafts",
         name: "Drafts put aside",
-        source: Source::Copied("app/talk/drafts.rs:330 (key), app/talk/writing.rs:863"),
+        source: Source::Copied("app/talk/drafts.rs:330 (key), app/talk/writing.rs:895"),
         rows: &[
             row(&ARROWS, "Goes through the drafts"),
             row(&[RET], "Takes the chosen draft up into the field"),
@@ -266,7 +266,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "waiting",
         name: "Waiting messages",
-        source: Source::Copied("app/talk/writing.rs:895, app/talk/writing.rs:931"),
+        source: Source::Copied("app/talk/writing.rs:927, app/talk/writing.rs:963"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Sends the first waiting message now").when("with nothing written, while the agent works").ctrl(),
             row(&[k(UP, OPTION)], "The last waiting message comes up to be changed").when("with the field empty"),
@@ -324,7 +324,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "conversation",
         name: "The conversation",
-        source: Source::Copied("app/talk.rs:512, app/talk/looking.rs:162, app/talk/reading.rs:782"),
+        source: Source::Copied("app/talk.rs:535, app/talk/looking.rs:162, app/talk/reading.rs:782"),
         rows: &[
             row(&[k(UP, OPTION), k(DOWN, OPTION)], "Goes to your message before, or after").when("unless the field holds lines"),
             row(&[ESC], "Closes the conversation's details").when("with the details open"),
@@ -337,7 +337,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "find-bar",
         name: "Find in a Terminal or a chat",
-        source: Source::Copied("app/window.rs:3917 (find_key)"),
+        source: Source::Copied("app/window.rs:3918 (find_key)"),
         rows: &[
             row(&[RET], "The match before"),
             row(&[k(RETURN, SHIFT)], "The match after"),
@@ -347,7 +347,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "list",
         name: "The list",
-        source: Source::Copied("app/window/tidying.rs:572, app/window.rs:2054, app/tidy.rs:414, app/tidy.rs:645"),
+        source: Source::Copied("app/window/tidying.rs:572, app/window.rs:2055, app/tidy.rs:414, app/tidy.rs:647"),
         rows: &[
             row(&[ESC], "Lets go of the rows chosen").when("with rows chosen"),
             row(&[ESC], "Stops a drag").when("while dragging"),
@@ -359,7 +359,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "tabs",
         name: "The tabs",
-        source: Source::Copied("app/window.rs:3514 (rename_key)"),
+        source: Source::Copied("app/window.rs:3515 (rename_key)"),
         rows: &[
             row(&[RET], "Keeps a Terminal's new name").when("while renaming it"),
             row(&[ESC], "Leaves the name as it was").when("while renaming it"),
@@ -430,7 +430,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "pull-request",
         name: "The pull request page",
-        source: Source::Copied("app/pull_page.rs:744"),
+        source: Source::Copied("app/pull_page.rs:749"),
         rows: &[
             row(&[k(RETURN, COMMAND)], "Sends the reply or the comment, or saves the title and description").when("in a field").ctrl(),
             row(&[RET], "Goes on to the description").when("in the title"),
@@ -481,7 +481,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "file",
         name: "A file",
-        source: Source::Copied("app/files/input.rs:147 (key), app/files/big.rs:1400 (big_key), app/files/table.rs:262 (key), app/files/seen.rs:775"),
+        source: Source::Copied("app/files/input.rs:147 (key), app/files/big.rs:1468 (big_key), app/files/table.rs:262 (key), app/files/seen.rs:846"),
         rows: &[
             row(&[k("g", CONTROL)], "Go to Line").mac_only(),
             row(&[], "Go to Line").linux(&[k("g", CONTROL)]).when("while nothing is found"),
@@ -502,7 +502,7 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "notes",
         name: "Notes on lines",
-        source: Source::Copied("app/files/notes.rs:615"),
+        source: Source::Copied("app/files/notes.rs:667"),
         rows: &[
             row(&[RET], "Keeps the note"),
             row(&[k(RETURN, SHIFT)], "Begins a new line"),
@@ -609,12 +609,13 @@ pub static PLACES: [Place; 34] = [
     Place {
         word: "browser",
         name: "The browser",
-        source: Source::Copied("app/browser_elements.rs:484, app/browser_page.rs:724"),
+        source: Source::Copied("app/browser_elements.rs:522, app/browser_page.rs:724"),
         rows: &[
-            row(&[RET], "Sends the element to the chat").when("on an element pointed at"),
-            row(&TABS, "Round the card's controls").when("on an element pointed at"),
-            row(&[k(SPACE, 0)], "Presses the control in focus").when("on an element pointed at"),
-            row(&[ESC], "Closes the card").when("on an element pointed at"),
+            row(&[RET], "Sends to the chat, or presses To, More or Clear in focus").when("on elements pointed at"),
+            row(&[k(UP, 0), k(DOWN, 0), k(PAGE_UP, 0), k(PAGE_DOWN, 0)], "The note above or below, or a page of them").when("in an element's note"),
+            row(&TABS, "Round the card's controls").when("on elements pointed at"),
+            row(&[k(SPACE, 0)], "Presses the control in focus").when("on elements pointed at"),
+            row(&[ESC], "Closes the card").when("on elements pointed at"),
             row(&ARROWS, "Goes from profile to profile").when("in Browser Profiles"),
             row(&[RET], "Keeps the profile's name").when("in a profile's name"),
             row(&[ESC], "Leaves the name as it was, then closes").when("in Browser Profiles"),
