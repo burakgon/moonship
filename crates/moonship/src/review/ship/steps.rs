@@ -14,6 +14,8 @@ const MERGE: &str = "A merge commit is reverted in Terminal, where its side is c
 const PAUSED: &str = "Finish what Git is in the middle of first.";
 const FAILED: &str = "Git did not do it. Look at the folder in Terminal.";
 const NO_BRANCH: &str = "That branch is not here any more.";
+/// The stash's list changed as it was dropped: nothing was dropped.
+pub(crate) const MOVED: &str = "Another stash was made just then, so nothing was dropped and nothing was lost. Look at the list again.";
 const STASH_GONE: &str = "That stash is not in the list any more. Look at it again.";
 const PICK_CONFLICT: &str = "It does not apply cleanly there, so that branch was left as it was. Cherry-pick it in Terminal, or from a workspace that has that branch open.";
 const INSIDE: &str = "This folder is already in a Git repository.";
@@ -223,8 +225,10 @@ fn named(root: &str, hash: &str) -> Result<Stash> {
 /// where they would write over a change in the folder.
 pub(crate) fn stash_apply(root: &str, hash: &str) -> Result<String> {
     let stash = named(root, hash)?;
+    // By its commit, never by its place: another stash made meanwhile
+    // moves the places.
     let mut git = command(root)?;
-    git.args(["-c", "core.hooksPath=/dev/null", "stash", "apply", "--quiet", &stash.name]);
+    git.args(["-c", "core.hooksPath=/dev/null", "stash", "apply", "--quiet", &stash.hash]);
     let went = update(&mut git, None, 120, "Its changes would write over changes in the folder: commit or stash those first.");
     if !super::super::changed::staging(root)?.iter().any(|change| change.file.status == 'U') {
         went?;
@@ -236,10 +240,30 @@ pub(crate) fn stash_apply(root: &str, hash: &str) -> Result<String> {
 /// Drops a stash from the list. Git keeps its commit until it cleans up.
 pub(crate) fn stash_drop(root: &str, hash: &str) -> Result<String> {
     let stash = named(root, hash)?;
-    let mut git = command(root)?;
-    git.args(["stash", "drop", "--quiet", &stash.name]);
-    update(&mut git, None, 30, FAILED)?;
-    Ok(format!("Dropped “{}”.", stash.message))
+    stash_drop_at(root, hash, &stash.name)
+}
+
+/// The drop of `hash`, found at the place `at`.
+pub(crate) fn stash_drop_at(root: &str, hash: &str, at: &str) -> Result<String> {
+    let list = stashes(root)?;
+    let stash = list.iter().find(|stash| stash.hash == hash).ok_or(STASH_GONE)?;
+    let stash = Stash { hash: stash.hash.clone(), name: at.to_owned(), message: stash.message.clone(), time: stash.time };
+    // Git drops by place. Where another stash came between the look and the
+    // drop, the one it says it dropped is not this one: that one is put
+    // back, whole, and nothing is dropped.
+    let said = read(root, &["stash", "drop", &stash.name])?;
+    let dropped = said.split(['(', ')']).nth(1).map(str::trim).unwrap_or_default().to_owned();
+    if dropped.len() >= 7 && stash.hash.starts_with(&dropped) {
+        return Ok(format!("Dropped “{}”.", stash.message));
+    }
+    let full = read(root, &["rev-parse", "--verify", "--quiet", &format!("{dropped}^{{commit}}")]).map(|full| full.trim().to_owned()).unwrap_or_default();
+    if oid(&full) {
+        let message = list.iter().find(|other| other.hash == full).map_or_else(|| "Put back by Moonship".to_owned(), |other| other.message.clone());
+        let mut back = command(root)?;
+        back.args(["stash", "store", "-m", &message, &full]);
+        update(&mut back, None, 30, FAILED)?;
+    }
+    Err(MOVED)
 }
 
 /// Makes `folder` a repository on `main`, with a first commit of what is in
@@ -263,19 +287,29 @@ pub(crate) fn init(folder: &str) -> Result<String> {
     let mut add = command(folder)?;
     add.args(["-c", "core.hooksPath=/dev/null", "add", "-A"]);
     update(&mut add, None, 300, FAILED)?;
+    // What looks like a key stays out of the first commit; where it cannot
+    // be taken out, there is no first commit.
+    let specs = secret_specs();
     let mut leave = command(folder)?;
-    leave.args(["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", ":(glob)**/.env", ":(glob)**/.env.*"]);
-    let _ = update(&mut leave, None, 60, FAILED);
-    let left = read(folder, &["ls-files", "--others", "--exclude-standard", "--", ":(glob)**/.env", ":(glob)**/.env.*"]).unwrap_or_default();
+    leave.args(["rm", "--cached", "-r", "-q", "--ignore-unmatch", "--"]).args(&specs);
+    if update(&mut leave, None, 60, FAILED).is_err() {
+        return Ok("Made a Git repository here. Nothing was committed yet: look at what it holds, stage what belongs in it, then commit.".into());
+    }
+    let left: Vec<String> = read(folder, &[&["ls-files", "--others", "--exclude-standard", "-z", "--"][..], &specs.iter().map(String::as_str).collect::<Vec<_>>()].concat())
+        .unwrap_or_default()
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect();
     let mut commit = command(folder)?;
     commit.args(["-c", "user.useConfigOnly=true", "commit", "--quiet", "--allow-empty", "-m", "First commit"]);
     if update(&mut commit, None, 120, FAILED).is_err() {
         return Ok("Made a Git repository here. Set your Git name and email, then commit what is in it.".into());
     }
-    Ok(if left.trim().is_empty() {
+    Ok(if left.is_empty() {
         "Made a Git repository here, with a first commit of its files.".into()
     } else {
-        "Made a Git repository here, with a first commit of its files. Its .env files were left out: commit them yourself if you mean to.".into()
+        format!("Made a Git repository here, with a first commit of its files. {}", left_out(&left))
     })
 }
 
@@ -329,4 +363,58 @@ pub(crate) fn branch_here(root: &str, name: &str) -> Result<()> {
     let mut git = command(root)?;
     git.args(["-c", "core.hooksPath=/dev/null", "switch", "--quiet", "-c", name]);
     update(&mut git, None, 30, FAILED)
+}
+
+/// The names of files that likely hold a key, a password or a token: kept
+/// out of a first commit, and named before a first publish. One list.
+pub(crate) const SECRETS: &[&str] = &[
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.ppk",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_rsa.*", "id_ecdsa.*", "id_ed25519.*",
+    ".npmrc", ".pypirc", ".netrc", ".git-credentials", ".htpasswd", ".pgpass",
+    "credentials", "credentials.json", "client_secret*.json", "service-account*.json", "*-service-account.json",
+    "secrets.json", "secrets.yml", "secrets.yaml", "*.tfvars", "terraform.tfstate",
+];
+
+/// Git's pathspecs of `SECRETS`, at any depth.
+fn secret_specs() -> Vec<String> {
+    SECRETS.iter().map(|name| format!(":(glob)**/{name}")).collect()
+}
+
+/// Whether a path's name is one of `SECRETS`.
+pub(crate) fn secret_like(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    SECRETS.iter().any(|pattern| matches(pattern.as_bytes(), name.as_bytes()))
+}
+
+/// `*` of a glob, at any place, over one name.
+fn matches(pattern: &[u8], name: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => name.is_empty(),
+        Some((b'*', rest)) => (0..=name.len()).any(|at| matches(rest, &name[at..])),
+        Some((c, rest)) => name.first() == Some(c) && matches(rest, &name[1..]),
+    }
+}
+
+/// The line that names what was left out of a first commit.
+fn left_out(paths: &[String]) -> String {
+    let shown: Vec<&str> = paths.iter().take(4).map(String::as_str).collect();
+    let more = if paths.len() > 4 { format!(" and {} more", paths.len() - 4) } else { String::new() };
+    let count = if paths.len() == 1 { "1 file that looks like a key was".to_owned() } else { format!("{} files that look like keys were", paths.len()) };
+    format!("{count} left out: {}{more}. Stage one on purpose in Changes if it belongs in the repository.", shown.join(", "))
+}
+
+/// The files that look like keys in what a first push of the branch would
+/// send: every file of every commit of it, newest first, at most 20.
+pub(crate) fn secrets_to_push(root: &str) -> Result<Vec<String>> {
+    let names = read(root, &["-c", "core.quotePath=false", "log", "--format=", "--name-only", "--no-renames", "--max-count=5000", "HEAD"]).unwrap_or_default();
+    let mut found: Vec<String> = Vec::new();
+    for path in names.lines().filter(|path| secret_like(path)) {
+        if !found.iter().any(|known| known == path) {
+            found.push(path.to_owned());
+        }
+        if found.len() == 20 {
+            break;
+        }
+    }
+    Ok(found)
 }

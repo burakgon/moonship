@@ -309,6 +309,12 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
         ("stash-apply", [hash]) => Ok(message(ship::steps::stash_apply(folder, hash)?)),
         ("stash-drop", [hash]) => Ok(message(ship::steps::stash_drop(folder, hash)?)),
         ("init", []) => Ok(message(ship::steps::init(folder)?)),
+        // Its question names the files that look like keys in what the
+        // first push would send.
+        ("publish", []) => {
+            let found: Vec<String> = ship::steps::secrets_to_push(folder)?.iter().map(|path| quoted(path)).collect();
+            Ok(format!(r#"{{"version":1,"secrets":[{}]}}"#, found.join(",")))
+        }
         ("publish", [name, how @ ("private" | "public")]) => Ok(message(ship::steps::publish(folder, name, *how == "private")?)),
         ("restore", [stash]) => {
             let (count, lost) = ship::restore(folder, stash)?;
