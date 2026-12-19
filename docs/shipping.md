@@ -170,7 +170,8 @@ The discard preview lists in `files` each changed file with what a
 discard does to it (`kind` is `new`, `deleted` or `changed`). A discard
 first keeps the changes in Git's stash as "Discarded from" the
 workspace's name; its answer gives the stash, and `restore` brings it
-back. `amend` with `--` alone changes only the message; its preview says
+back. Both find and drop a stash entry by its commit, never by its place,
+so that an entry another program makes meanwhile is never taken. `amend` with `--` alone changes only the message; its preview says
 in `on` which remote branch has the commit already. `branches` lists the
 branches of the project's own folder, local and on its remotes, and in
 `held` those checked out in other folders, which a switch refuses.

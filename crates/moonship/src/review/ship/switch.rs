@@ -130,14 +130,11 @@ pub(crate) fn switch(preview: Branches, to: &str, new: bool, keep: bool) -> Resu
     let mut entry = None;
     if keep && preview.changed > 0 {
         kept = format!("Kept on {}{}{label}", preview.current, super::discard::KEPT);
-        let before = super::discard::entries(&root).first().map(|(id, _)| id.clone());
+        let before = super::discard::ids(&root);
         let mut git = command(&root);
         git.args(["-c", "core.hooksPath=/dev/null", "stash", "push", "--include-untracked", "--quiet", "-m", &kept]);
         update(&mut git, None, 60, KEEP_FAILED)?;
-        entry = super::discard::entries(&root).into_iter().find(|(id, said)| Some(id) != before.as_ref() && said.ends_with(&kept)).map(|(id, _)| id);
-        if entry.is_none() {
-            return Err(KEEP_FAILED);
-        }
+        entry = Some(super::discard::pushed(&root, &before, &kept).ok_or(KEEP_FAILED)?);
     }
     let mut git = command(&root);
     git.args(&args);

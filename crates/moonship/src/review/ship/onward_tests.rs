@@ -376,6 +376,39 @@ fn a_branch_that_was_never_rewritten_replaces_nothing_while_the_lease_holds() {
     });
 }
 
+#[test]
+fn a_switch_that_fails_before_the_branch_moves_brings_back_its_own_entry_only() {
+    isolated(|repo, root| {
+        quiet(repo);
+        repo.save("a", "base\n");
+        repo.git(&["add", "a"]);
+        repo.git(&["commit", "-qm", "base"]);
+        repo.save("a", "changed\n");
+        // While the new branch is made, something keeps its own changes in
+        // the stash, as an agent may, and the new branch is refused: HEAD
+        // never moves.
+        let hook = repo.0.join(".git/hooks/reference-transaction");
+        fs::write(
+            &hook,
+            "#!/bin/sh\n[ \"$1\" = prepared ] || exit 0\ngrep -q ' refs/heads/fresh$' || exit 0\necho theirs > theirs.txt\n\
+             git -c core.hooksPath=/dev/null stash push --include-untracked --quiet -m theirs\nexit 1\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let switched = switch(branches(root).unwrap(), "fresh", true, true);
+        assert!(switched.is_err(), "{switched:?}");
+        assert_eq!(repo.git(&["symbolic-ref", "--short", "HEAD"]).trim(), "topic");
+        // Its own entry came back by its commit and left the stash; the
+        // other stays whole, and nothing of it was laid on the files.
+        assert_eq!(fs::read_to_string(repo.0.join("a")).unwrap(), "changed\n");
+        assert!(!repo.0.join("theirs.txt").exists());
+        let list = repo.git(&["stash", "list"]);
+        assert!(list.contains(": theirs") && !list.contains("Kept on"), "{list}");
+    });
+}
+
 /// A merge driver of the repository's own, as a folder copied with its
 /// `.git` can bring: Update and Restore refuse it before Git could run it.
 #[test]
