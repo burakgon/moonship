@@ -2697,15 +2697,15 @@ impl Viewer {
             return;
         }
         let sound_carrier = ids.iter().copied().find(|&id| bar.alert_sound(id) == Some(alert.sound)).or_else(|| ids.first().copied());
-        let sound_file = format!("{}.wav", alert.sound.name());
+        let sound_file = alert.sound.file();
         let resolved_sound = if !sounds {
             notify::Sound::None
-        } else if notify::bundle_has_resource(&sound_file) {
-            notify::Sound::Named(&sound_file)
+        } else if notify::bundle_has_resource(sound_file) {
+            notify::Sound::Named(sound_file)
         } else {
             notify::Sound::Default
         };
-        let items: Vec<(u32, String, String)> = ids.into_iter().map(|id| (id, bar.name(id).into_owned(), bar.message(id).to_owned())).collect();
+        let items: Vec<(u32, String, String)> = ids.into_iter().map(|id| (id, bar.name(id).into_owned(), bar.banner_words(id))).collect();
         for (id, title, body) in items {
             self.next_notification += 1;
             let identifier = format!("moonship-{id}-{}", self.next_notification);
