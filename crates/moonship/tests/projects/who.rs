@@ -58,7 +58,7 @@ fn a_program_gone_from_its_terminal_does_nothing_only_a_person_may_and_the_perso
     let said = gone_from_its_terminal(&host, &script.join("\n"));
     for (part, _) in &asks {
         let told = answer(&said, part);
-        assert!(told.contains("A program in a Terminal cannot") && told.contains("Use the App, or a shell outside Moonship.") && told.ends_with("exit 1"), "{part}: {said}");
+        assert!(told.contains("Moonship cannot tell a person from a program inside a Terminal, so nothing there can") && told.contains("Use the App, or a shell outside Moonship.") && told.ends_with("exit 1"), "{part}: {said}");
     }
     // Nothing changed.
     let settings = || host.ok(&["projects", "settings", root]);
@@ -132,9 +132,9 @@ fn a_frame_a_program_writes_to_this_computers_bridge_does_nothing_only_a_person_
     );
     let said = gone_from_its_terminal(&here, &script);
     let told = std::fs::read_to_string(&out).unwrap();
-    assert!(told.starts_with("4 A program in a Terminal cannot archive a workspace. Use the App, or a shell outside Moonship."), "{told}");
+    assert!(told.starts_with("4 Moonship cannot tell a person from a program inside a Terminal, so nothing there can archive a workspace. Use the App, or a shell outside Moonship."), "{told}");
     let profiles = answer(&said, "profiles");
-    assert!(profiles.contains("A program in a Terminal cannot change a profile") && profiles.ends_with("exit 1"), "{said}");
+    assert!(profiles.contains("Moonship cannot tell a person from a program inside a Terminal, so nothing there can change a profile") && profiles.ends_with("exit 1"), "{said}");
     // Nothing changed there.
     assert!(!there.ok(&["list", "rows"]).contains("archived"));
     assert!(!std::fs::read_to_string(there.0.join("config/profiles")).unwrap_or_default().contains("Taken"));

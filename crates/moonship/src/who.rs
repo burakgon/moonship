@@ -25,7 +25,17 @@ pub enum Who {
     Multiplexed,
     /// One Moonship could not see, taken for a program.
     Unseen,
+    /// This computer's Core did not answer: taken for a program, and asked
+    /// again the next time.
+    Silent,
+    /// This computer's Core is of before 0.29, as between an update and
+    /// its restart: taken for a program, and asked again the next time.
+    Older,
 }
+
+/// What is said where this computer's Core is older than the program that
+/// asks it who asked.
+pub const OLDER: &str = "This computer's Moonship has not restarted since it was updated. Quit and reopen Moonship, then try again.";
 
 /// What the person is told where a request came from inside tmux or screen.
 pub const INSIDE: &str = "A shell inside tmux or screen counts as a program here. Use the App, or a shell outside it.";
@@ -48,13 +58,21 @@ impl Who {
         if self.person() { Ok(()) } else { Err(self.refusal(cannot)) }
     }
 
+    /// Whether the answer stands for the process from now on: one where
+    /// this computer's Core said nothing, or is older, is asked again.
+    pub fn lasting(self) -> bool {
+        !matches!(self, Who::Silent | Who::Older)
+    }
+
     /// The words that refuse what `cannot` names: one family, which says
-    /// what to do.
+    /// what to do. Inside a Terminal they are true to a person who typed
+    /// the command too, as Moonship cannot tell the two apart there.
     pub fn refusal(self, cannot: &str) -> String {
         match self {
             Who::Multiplexed => format!("A program cannot {cannot}. {INSIDE}"),
-            Who::Unseen => format!("Moonship could not see who asked to {cannot}, so it took this for a program. Use the App."),
-            Who::Person | Who::Program(_) => format!("A program in a Terminal cannot {cannot}. Use the App, or a shell outside Moonship."),
+            Who::Unseen | Who::Silent => format!("Moonship could not see who asked to {cannot}, so it took this for a program. Use the App."),
+            Who::Older => OLDER.to_owned(),
+            Who::Person | Who::Program(_) => format!("Moonship cannot tell a person from a program inside a Terminal, so nothing there can {cannot}. Use the App, or a shell outside Moonship."),
         }
     }
 
@@ -66,6 +84,8 @@ impl Who {
             Who::Program(None) => "program".into(),
             Who::Multiplexed => "multiplexed".into(),
             Who::Unseen => "unseen".into(),
+            Who::Silent => "silent".into(),
+            Who::Older => "older".into(),
         }
     }
 
@@ -77,6 +97,8 @@ impl Who {
                 "person" => Who::Person,
                 "program" => Who::Program(None),
                 "multiplexed" => Who::Multiplexed,
+                "silent" => Who::Silent,
+                "older" => Who::Older,
                 _ => Who::Unseen,
             },
         }
@@ -87,7 +109,9 @@ impl Who {
 /// this computer that is not the Core: a Bridge for the peer of its own
 /// socket, a chat's program for one of its clients. Where no Keeper runs
 /// here, no Terminal is open, so none asks from one: a person. Where the
-/// Core does not answer, or its answer does not read, a program.
+/// Core does not answer, is older or answers what does not read, a
+/// program. It may wait seconds for the Core: never on a loop that serves
+/// others.
 pub fn told(pid: Option<u32>) -> Who {
     use std::time::Duration;
     let runtime = crate::runtime::Runtime::locate();
@@ -96,12 +120,21 @@ pub fn told(pid: Option<u32>) -> Who {
         return Who::Person;
     }
     let Some(pid) = pid else { return Who::Unseen };
-    let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return Who::Unseen };
+    let Ok(Some(mut core)) = crate::cli::local_connection(false) else { return Who::Silent };
     let _ = core.set_read_timeout(Some(Duration::from_secs(3)));
     let _ = core.set_write_timeout(Some(Duration::from_secs(3)));
-    match crate::cli::exchange(&mut core, &Request::Who { pid }) {
-        Ok(crate::wire::Reply::Text { text }) => Who::parse(&text),
-        _ => Who::Unseen,
+    answered(crate::cli::exchange(&mut core, &Request::Who { pid }).ok())
+}
+
+/// What the Core's answer to `Request::Who` tells; none where it did not
+/// answer.
+fn answered(reply: Option<crate::wire::Reply>) -> Who {
+    match reply {
+        Some(crate::wire::Reply::Text { text }) => Who::parse(&text),
+        // A Core of before 0.29 knows no such request.
+        Some(crate::wire::Reply::Failed { reason }) if reason == "malformed request" => Who::Older,
+        Some(_) => Who::Unseen,
+        None => Who::Silent,
     }
 }
 
@@ -147,10 +180,10 @@ pub const TABLE: &[Line] = &[
     line(Request::LIST_TAG, &["mute"], 3, Need::Person("mute a row")),
     line(Request::LIST_TAG, &["read"], 2, Need::Person("mark notifications read")),
     line(Request::LIST_TAG, &["unread"], 2, Need::Person("mark a notification unread")),
-    line(Request::LIST_TAG, &["done"], 2, Need::Own("put away a row not its own")),
-    line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze a row not its own")),
-    line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back a row not its own")),
-    line(Request::LIST_TAG, &["notify"], 2, Need::Own("post a notification in another's name")),
+    line(Request::LIST_TAG, &["done"], 2, Need::Own("put away another Terminal's row")),
+    line(Request::LIST_TAG, &["snooze"], 3, Need::Own("snooze another Terminal's row")),
+    line(Request::LIST_TAG, &["restore"], 2, Need::Own("bring back another Terminal's row")),
+    line(Request::LIST_TAG, &["notify"], 2, Need::Own("post a notification in another Terminal's name")),
     // projects. A project's settings, variables, place, setup and files, asked of
     // this computer's Core by the command that does them, or of another
     // computer itself.
@@ -192,7 +225,16 @@ const fn line(tag: u8, words: &'static [&'static str], least: usize, need: Need)
 /// The tags of a Helper's requests and of an agent tab, by which the table
 /// knows them.
 const CONSULT: u8 = 40;
+/// A Helper's request as a Moonship of before 0.18 sends it: read as 40.
+const LEGACY_CONSULT: u8 = 38;
 const AGENT_TAB: u8 = 54;
+
+/// Whether a request with `tag` may be one the table names: a Bridge holds
+/// such a request whole on the way to another computer, to read it first.
+/// Made of the table itself, so that a part's new line is never missed.
+pub fn gated(tag: u8) -> bool {
+    tag == LEGACY_CONSULT || TABLE.iter().any(|line| line.tag == tag)
+}
 
 fn actions_by_a_person(words: &[&str]) -> bool {
     crate::projects::actions::needs_person(&words[2..])
@@ -478,7 +520,7 @@ mod tests {
         let projects = |w: &[&str]| Request::Projects(crate::projects::Call(words(w)));
         assert_eq!(need(&Request::List(words(&["archive", "ws"]))), Need::Person("archive a workspace"));
         assert_eq!(need(&Request::List(words(&["rows"]))), Need::Anyone);
-        assert_eq!(need(&Request::List(words(&["done", "3"]))), Need::Own("put away a row not its own"));
+        assert_eq!(need(&Request::List(words(&["done", "3"]))), Need::Own("put away another Terminal's row"));
         assert_eq!(need(&Request::Profiles { words: Vec::new() }), Need::Anyone);
         assert_eq!(need(&Request::Profiles { words: words(&["set", "claude", "name", "Work"]) }), Need::Person("change a profile"));
         assert_eq!(need(&Request::Profiles { words: words(&["always", "/p"]) }), Need::Anyone);
@@ -495,12 +537,39 @@ mod tests {
         // A person's word, refused to a program in the family's words.
         assert_eq!(
             for_program(&Request::List(words(&["archive", "ws"])), Who::Program(Some(3))),
-            Err("A program in a Terminal cannot archive a workspace. Use the App, or a shell outside Moonship.".into())
+            Err("Moonship cannot tell a person from a program inside a Terminal, so nothing there can archive a workspace. Use the App, or a shell outside Moonship.".into())
         );
         assert_eq!(Who::Unseen.refusal("archive a workspace"), "Moonship could not see who asked to archive a workspace, so it took this for a program. Use the App.");
-        for who in [Who::Person, Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen] {
+        assert_eq!(Who::Older.refusal("archive a workspace"), OLDER);
+        for who in [Who::Person, Who::Program(Some(3)), Who::Program(None), Who::Multiplexed, Who::Unseen, Who::Silent, Who::Older] {
             assert_eq!(Who::parse(&who.word()), who);
+            // An older Core, or one that said nothing, is asked again.
+            assert_eq!(who.lasting(), !matches!(who, Who::Silent | Who::Older));
         }
         assert_eq!(Who::parse("something new"), Who::Unseen);
+        // A Core of 0.28 knows no such request; one that said nothing is
+        // asked again; neither is a person.
+        use crate::wire::Reply;
+        assert_eq!(answered(Some(Reply::Failed { reason: "malformed request".into() })), Who::Older);
+        assert_eq!(answered(Some(Reply::Failed { reason: "anything else".into() })), Who::Unseen);
+        assert_eq!(answered(Some(Reply::Text { text: "terminal 4".into() })), Who::Program(Some(4)));
+        assert_eq!(answered(None), Who::Silent);
+        // Every request the table can name is held by the Bridge to be read:
+        // each kind `read` takes, as it goes on the wire.
+        let kinds = [
+            Request::List(words(&["archive", "ws"])),
+            Request::Profiles { words: words(&["set", "claude"]) },
+            projects(&["settings", "/p", "name", "x"]),
+            Request::Consult(crate::consult::Call::Start { question: Default::default(), env: Vec::new() }),
+            Request::LegacyConsult(crate::consult::Call::Start { question: Default::default(), env: Vec::new() }),
+            Request::AgentTab(crate::launch::Tab { parent: 5, folder: "/p".into(), agent: crate::agents::Agent::Claude, options: crate::launch::Options { browser: false, questions: false, review: false }, key: "ab".repeat(16) }),
+        ];
+        for request in kinds {
+            let tag = request.encode()[4];
+            assert!(gated(tag) && read(&request).is_some(), "{tag}");
+        }
+        for line in TABLE {
+            assert!(gated(line.tag));
+        }
     }
 }

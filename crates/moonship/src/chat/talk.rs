@@ -1365,7 +1365,7 @@ impl Talk {
         let what = request.str("do").unwrap_or_default();
         let reads = matches!(what, "page" | "item" | "commands" | "picture" | "look");
         let result = if who.inside && !matches!(what, "send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part") {
-            Err("A program in a Terminal may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
+            Err("Moonship cannot tell a person from a program inside a Terminal, so a client there may read, send and stop. The rest is the person's, from a window or a phone.".to_owned())
         } else if request.str("for").is_some_and(|session| !driver.serves(session)) {
             Err(ELSEWHERE.to_owned())
         } else {
@@ -1716,7 +1716,7 @@ impl Talk {
         for id in ids {
             if let Some(path) = id.str("path") {
                 if who.inside {
-                    return Err("A program in a Terminal sends files it uploads.".into());
+                    return Err("Moonship cannot tell a person from a program inside a Terminal, so one there sends only files it uploads.".into());
                 }
                 let meta = std::fs::metadata(path).ok().filter(std::fs::Metadata::is_file).ok_or_else(|| format!("{} is no longer there.", id.str("name").unwrap_or(path)))?;
                 if meta.len() > FILE_MAX {

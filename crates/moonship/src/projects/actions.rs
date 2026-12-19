@@ -578,7 +578,7 @@ pub const CANNOT: &str = "set what runs by itself";
 
 /// What a program in a Terminal is told when it would set what runs by
 /// itself, as another computer marked its request.
-pub const PERSON: &str = "A program in a Terminal cannot set what runs by itself. Use the App, or a shell outside Moonship.";
+pub const PERSON: &str = "Moonship cannot tell a person from a program inside a Terminal, so nothing there can set what runs by itself. Use the App, or a shell outside Moonship.";
 
 /// The word after the folder that says a change of actions comes from a
 /// program, as a Bridge marks it on the way to another computer.

@@ -276,10 +276,11 @@ enum Piece {
     Whole(Vec<u8>),
     /// A held request larger than any of its kind.
     Large,
+    /// A chat's first read, before it is told whether its caller is
+    /// inside: not yet through the gate.
+    Chat(Vec<u8>),
 }
 
-/// The requests the table can name, held whole on the way.
-const GATED: [u8; 6] = [Request::LIST_TAG, Request::PROFILES_TAG, Request::PROJECTS_TAG, 40, 38, 54];
 /// Whether a first request of `length` bytes with `tag` turns the stream
 /// into a chat's lines or a preview's bytes, as the other computer's side
 /// of the Bridge takes it.
@@ -341,7 +342,7 @@ impl Gate {
             let first = !std::mem::replace(&mut self.seen, true);
             self.after = first && switches(tag, length);
             let head = std::mem::take(&mut self.head);
-            if GATED.contains(&tag) {
+            if crate::who::gated(tag) {
                 if length > HELD_MOST {
                     pieces.push(Piece::Large);
                     return pieces;
@@ -376,10 +377,22 @@ struct Channel {
     /// other computer is told so. Asked once it opens one.
     inside: Option<bool>,
     /// The process at the other end of a client here, and who it is, as
-    /// this computer's Core tells: asked once it asks what only a person may.
+    /// this computer's Core tells: asked once it asks what only a person
+    /// may, on a thread of its own, and kept where the answer lasts.
     peer: Option<u32>,
     who: Option<crate::who::Who>,
+    /// The answer for the request that waits for it, kept or not.
+    told: Option<crate::who::Who>,
+    asking: bool,
     gate: Gate,
+    /// What came through the gate and waits for who asked, in its order:
+    /// this channel is not read meanwhile.
+    stalled: std::collections::VecDeque<Piece>,
+    /// What may go to the other computer: at most a quantum a round, as
+    /// any bytes go, so that a held request never holds up typing.
+    out: Queue,
+    /// A preview's zero credit, owed once its request went.
+    credit: bool,
     bulk: bool,
     socket: UnixStream,
     read: bool,
@@ -489,6 +502,9 @@ struct Link<'a> {
     pending: usize,
     local: Option<&'a Local<'a>>,
     heartbeat: Heartbeat,
+    /// Where each question to this computer's Core of who asked comes back,
+    /// for which channel.
+    asks: HashMap<RawFd, (u32, UnixStream)>,
 }
 
 fn listen(q: &sys::Kqueue, fd: RawFd, read: bool) -> io::Result<()> {
@@ -541,6 +557,7 @@ pub(super) fn run(reader: File, writer: File, side: Side<'_>) -> io::Result<bool
         pending: 0,
         local,
         heartbeat: Heartbeat::new(Instant::now()),
+        asks: HashMap::new(),
     }
     .serve()
 }
@@ -574,7 +591,12 @@ impl Link<'_> {
                 inside: None,
                 peer: None,
                 who: None,
+                told: None,
+                asking: false,
                 gate: Gate::default(),
+                stalled: Default::default(),
+                out: Queue::default(),
+                credit: false,
                 socket,
                 read,
                 bulk: false,
@@ -606,7 +628,7 @@ impl Link<'_> {
         let Some(ch) = self.channels.get_mut(&id) else {
             return Ok(());
         };
-        let read = !self.slow && !self.flight.blocked(ch.bulk) && !ch.closing && ch.available > 0;
+        let read = !self.slow && !self.flight.blocked(ch.bulk) && !ch.closing && ch.available > 0 && ch.stalled.is_empty() && ch.out.is_empty();
         if ch.read != read {
             listen(&self.events, ch.socket.as_raw_fd(), read)?;
             ch.read = read;
@@ -633,14 +655,10 @@ impl Link<'_> {
                 // A chat opened from here says whether its caller is inside,
                 // whatever the caller wrote there.
                 let chat = |b: &[u8]| b.len() >= 5 && b[..4] == 9u32.to_le_bytes() && b[4] == Request::CHAT_TAG;
-                if self.local.is_some() && !ch.outgoing.seen && chat(&buffer[..n]) {
-                    if n < 13 {
-                        self.remove(id, true);
-                        return Ok(());
-                    }
-                    let fd = ch.socket.as_raw_fd();
-                    let inside = buffer[9..13] != [0; 4] || *ch.inside.get_or_insert_with(|| crate::chat::inside_peer(fd));
-                    buffer[9..13].copy_from_slice(&u32::from(inside).to_le_bytes());
+                let opens_chat = self.local.is_some() && !ch.outgoing.seen && chat(&buffer[..n]);
+                if opens_chat && n < 13 {
+                    self.remove(id, true);
+                    return Ok(());
                 }
                 if self.local.is_none() || ch.duplex {
                     ch.available -= n;
@@ -652,48 +670,30 @@ impl Link<'_> {
                 if negotiate {
                     ch.duplex = true;
                 }
-                // From this computer to another: what only a person asks
-                // is read whole first, by the table beside `who`.
-                let n = if self.local.is_some() {
-                    let mut out = Vec::with_capacity(n);
-                    for piece in ch.gate.feed(&buffer[..n]) {
-                        let looked = match piece {
-                            Piece::Pass(bytes) => Ok(bytes),
-                            Piece::Whole(frame) => self.looked_at(id, frame),
-                            Piece::Large => Err("This request is too large to send to another computer.".to_owned()),
-                        };
-                        match looked {
-                            Ok(bytes) => out.extend(bytes),
-                            Err(reason) => {
-                                // What came before it goes, counted as any.
-                                for chunk in out.chunks(CHUNK) {
-                                    self.packet(DATA, id, chunk);
-                                }
-                                let counted = !out.is_empty();
-                                if counted && let Some(mark) = self.flight.sent(out.len()) {
-                                    self.packet(MARK, mark, &[]);
-                                }
-                                self.refuse(id, reason);
-                                return if counted { self.refresh() } else { Ok(()) };
-                            }
-                        }
+                let blocked = (self.flight.full(), self.flight.blocked(false));
+                if self.local.is_some() {
+                    // From this computer to another: what only a person
+                    // asks is read whole first, by the table beside `who`,
+                    // and all goes as the window lets it.
+                    ch.credit |= negotiate;
+                    if opens_chat {
+                        ch.stalled.push_back(Piece::Chat(buffer[..n].to_vec()));
+                    } else {
+                        let pieces = ch.gate.feed(&buffer[..n]);
+                        ch.stalled.extend(pieces);
                     }
-                    for chunk in out.chunks(CHUNK) {
-                        self.packet(DATA, id, chunk);
-                    }
-                    out.len()
+                    self.go_on(id);
+                    self.release(id);
                 } else {
                     self.packet(DATA, id, &buffer[..n]);
-                    n
-                };
-                if negotiate {
-                    // The zero-byte credit costs no window and is harmless
-                    // to an older peer. Send only after the whole request.
-                    self.packet(CREDIT, id, &0u32.to_le_bytes());
-                }
-                let blocked = (self.flight.full(), self.flight.blocked(false));
-                if n > 0 && let Some(mark) = self.flight.sent(n) {
-                    self.packet(MARK, mark, &[]);
+                    if negotiate {
+                        // The zero-byte credit costs no window and is harmless
+                        // to an older peer. Send only after the whole request.
+                        self.packet(CREDIT, id, &0u32.to_le_bytes());
+                    }
+                    if let Some(mark) = self.flight.sent(n) {
+                        self.packet(MARK, mark, &[]);
+                    }
                 }
                 if blocked != (self.flight.full(), self.flight.blocked(false)) {
                     self.refresh()?;
@@ -729,37 +729,188 @@ impl Link<'_> {
         Ok(())
     }
 
-    /// A whole request of a client here, as it goes on: as it came, or with
-    /// the mark of a program's; or the words that refuse it, where only a
-    /// person asks it and this computer's Core does not say a person asks.
-    fn looked_at(&mut self, id: u32, frame: Vec<u8>) -> Result<Vec<u8>, String> {
-        use crate::who::Need;
-        let request = Request::decode(&frame[4..]);
-        if request.as_ref().is_some_and(|request| crate::who::need(request) == Need::Anyone) {
-            return Ok(frame);
+    /// Who a client here is, for the request that waits: as this
+    /// computer's Core told it, or none yet, asked on a thread of its own
+    /// so that no other channel waits for the Core meanwhile.
+    fn who_now(&mut self, id: u32) -> Option<crate::who::Who> {
+        let ch = self.channels.get_mut(&id)?;
+        if let Some(who) = ch.who.or_else(|| ch.told.take()) {
+            return Some(who);
         }
-        let Some(ch) = self.channels.get_mut(&id) else { return Err(String::new()) };
+        if ch.asking {
+            return None;
+        }
         let peer = ch.peer;
-        let who = *ch.who.get_or_insert_with(|| crate::who::told(peer));
-        if who.person() {
-            return Ok(frame);
+        let asked = UnixStream::pair().and_then(|(mine, theirs)| {
+            mine.set_nonblocking(true)?;
+            listen(&self.events, mine.as_raw_fd(), true)?;
+            std::thread::Builder::new().name("who-asked".into()).spawn(move || {
+                let _ = (&theirs).write_all(crate::who::told(peer).word().as_bytes());
+            })?;
+            Ok(mine)
+        });
+        match asked {
+            Ok(mine) => {
+                ch.asking = true;
+                self.asks.insert(mine.as_raw_fd(), (id, mine));
+                None
+            }
+            // Not asked at all: as from a Core that did not answer.
+            Err(_) => Some(crate::who::Who::Silent),
         }
-        // One this computer cannot read is not sent for a program.
-        let request = request.ok_or_else(|| who.refusal("send this request to another computer"))?;
-        Ok(crate::who::for_program(&request, who)?.map_or(frame, |marked| marked.encode()))
+    }
+
+    /// The Core's answer for the channel that waits for it: kept where it
+    /// lasts, used once where it does not, and the channel goes on.
+    fn answered(&mut self, fd: RawFd) -> io::Result<()> {
+        let Some((id, mut mine)) = self.asks.remove(&fd) else { return Ok(()) };
+        let _ = listen(&self.events, fd, false);
+        let mut word = [0; 64];
+        let n = mine.read(&mut word).unwrap_or(0);
+        let who = match n {
+            0 => crate::who::Who::Silent,
+            n => crate::who::Who::parse(std::str::from_utf8(&word[..n]).unwrap_or_default()),
+        };
+        let Some(ch) = self.channels.get_mut(&id) else { return Ok(()) };
+        ch.asking = false;
+        ch.told = Some(who);
+        if who.lasting() {
+            ch.who = Some(who);
+        }
+        let blocked = (self.flight.full(), self.flight.blocked(false));
+        self.go_on(id);
+        self.release(id);
+        if blocked != (self.flight.full(), self.flight.blocked(false)) { self.refresh() } else { self.watch(id) }
+    }
+
+    /// Takes what waits in a channel here as far as it can go: into what
+    /// may leave, as it came or marked as a program's, or refused, where
+    /// only a person asks it and this computer's Core does not say a person
+    /// asks. Stops where the answer is not in yet.
+    fn go_on(&mut self, id: u32) {
+        use crate::who::Need;
+        loop {
+            let Some(ch) = self.channels.get_mut(&id) else { return };
+            match ch.stalled.front() {
+                None => return,
+                Some(Piece::Pass(_)) => {
+                    let Some(Piece::Pass(bytes)) = ch.stalled.pop_front() else { return };
+                    ch.out.push(&bytes);
+                }
+                Some(Piece::Large) => {
+                    return self.refuse(id, "This request is too large to send to another computer.".into());
+                }
+                // A chat opened from here says whether its caller is
+                // inside, whatever the caller wrote there.
+                Some(Piece::Chat(bytes)) => {
+                    let inside = match (bytes[9..13] != [0; 4], ch.inside) {
+                        (true, _) => true,
+                        (false, Some(inside)) => inside,
+                        (false, None) => {
+                            let peer = ch.peer;
+                            let Some(who) = self.who_now(id) else { return };
+                            let inside = crate::chat::inside_as(peer, who);
+                            let Some(ch) = self.channels.get_mut(&id) else { return };
+                            if who.lasting() {
+                                ch.inside = Some(inside);
+                            }
+                            inside
+                        }
+                    };
+                    let Some(ch) = self.channels.get_mut(&id) else { return };
+                    let Some(Piece::Chat(mut bytes)) = ch.stalled.pop_front() else { return };
+                    bytes[9..13].copy_from_slice(&u32::from(inside).to_le_bytes());
+                    for piece in ch.gate.feed(&bytes).into_iter().rev() {
+                        ch.stalled.push_front(piece);
+                    }
+                }
+                Some(Piece::Whole(frame)) => {
+                    let request = Request::decode(&frame[4..]);
+                    let anyone = request.as_ref().is_some_and(|request| crate::who::need(request) == Need::Anyone);
+                    let goes = if anyone {
+                        Ok(None)
+                    } else {
+                        let Some(who) = self.who_now(id) else { return };
+                        if who.person() {
+                            Ok(None)
+                        } else {
+                            // One this computer cannot read is not sent for a program.
+                            request.ok_or_else(|| who.refusal("send this request to another computer")).and_then(|request| crate::who::for_program(&request, who))
+                        }
+                    };
+                    let Some(ch) = self.channels.get_mut(&id) else { return };
+                    let Some(Piece::Whole(frame)) = ch.stalled.pop_front() else { return };
+                    match goes {
+                        Ok(None) => ch.out.push(&frame),
+                        Ok(Some(marked)) => ch.out.push(&marked.encode()),
+                        Err(reason) => return self.refuse(id, reason),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Sends at most a quantum of what a channel here has to go, counted
+    /// in the window as any bytes are; then a preview's credit, once its
+    /// request went whole.
+    fn release(&mut self, id: u32) {
+        let quantum = self.flight.quantum();
+        let Some(ch) = self.channels.get_mut(&id) else { return };
+        let n = ch.out.len().min(quantum);
+        let bytes = ch.out.as_slice()[..n].to_vec();
+        ch.out.take(n);
+        let credit = ch.credit && ch.out.is_empty() && ch.stalled.is_empty();
+        if credit {
+            ch.credit = false;
+        }
+        for chunk in bytes.chunks(CHUNK) {
+            self.packet(DATA, id, chunk);
+        }
+        if credit {
+            // The zero-byte credit costs no window and is harmless to an
+            // older peer. Send only after the whole request.
+            self.packet(CREDIT, id, &0u32.to_le_bytes());
+        }
+        if n > 0 && let Some(mark) = self.flight.sent(n) {
+            self.packet(MARK, mark, &[]);
+        }
+    }
+
+    /// Each round, a quantum more of what waits to go, from each channel
+    /// that has some, while the window lets bulk go: whether more could go
+    /// at once.
+    fn pump(&mut self) -> io::Result<bool> {
+        let waiting: Vec<u32> = self.channels.iter().filter(|(_, ch)| !ch.out.is_empty()).map(|(&id, _)| id).collect();
+        if waiting.is_empty() || self.slow || self.flight.blocked(true) {
+            return Ok(false);
+        }
+        let blocked = (self.flight.full(), self.flight.blocked(false));
+        for &id in &waiting {
+            self.release(id);
+            self.watch(id)?;
+        }
+        if blocked != (self.flight.full(), self.flight.blocked(false)) {
+            self.refresh()?;
+        }
+        Ok(self.channels.values().any(|ch| !ch.out.is_empty()) && !self.flight.blocked(true))
     }
 
     /// Tells a client here why its request does not go, after what the
-    /// other computer answered it before, and closes its channel.
+    /// other computer answered it before, and closes its channel: the
+    /// words go as any answer does, and nothing of it reaches the other
+    /// computer.
     fn refuse(&mut self, id: u32, reason: String) {
-        if let Some(ch) = self.channels.get_mut(&id) {
-            let mut told = ch.ready.as_slice().to_vec();
-            told.extend(crate::wire::Reply::Failed { reason }.encode());
-            let _ = ch.socket.set_nonblocking(false);
-            let _ = ch.socket.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = ch.socket.write_all(&told);
-        }
-        self.remove(id, true);
+        let Some(ch) = self.channels.get_mut(&id) else { return };
+        let words = crate::wire::Reply::Failed { reason }.encode();
+        ch.ready.push(&words);
+        ch.closing = true;
+        ch.stalled.clear();
+        ch.out = Queue::default();
+        ch.credit = false;
+        self.pending += words.len();
+        self.packet(CLOSE, id, &[]);
+        let _ = self.watch(id);
+        let _ = self.deliver(id);
     }
 
     fn deliver(&mut self, id: u32) -> io::Result<()> {
@@ -1079,6 +1230,9 @@ impl Link<'_> {
                 self.slow = slow;
                 self.refresh()?;
             }
+            // More of a held request goes in the next round: not now, if
+            // the window or the link are full.
+            let timeout = if self.pump()? { Some(Duration::ZERO) } else { timeout };
             let n = self.events.wait(&mut batch, timeout)?;
             if batch[..n].iter().any(|e| e.filter == sys::EVFILT_PROC) {
                 return Ok(false);
@@ -1096,6 +1250,8 @@ impl Link<'_> {
                     return self.leave();
                 } else if self.local.is_some_and(|l| l.clients.as_raw_fd() == fd) {
                     self.accept()?;
+                } else if self.asks.contains_key(&fd) {
+                    self.answered(fd)?;
                 } else if let Some(id) = self.ids.get(&fd).copied() {
                     if event.filter == sys::EVFILT_READ {
                         self.send(id, &mut buf)?;

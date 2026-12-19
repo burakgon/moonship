@@ -252,14 +252,11 @@ pub fn sweep_daily(restore: Option<std::path::PathBuf>) {
     });
 }
 
-/// Whether the peer of socket `fd` speaks for a program (`host::inside`),
-/// as this computer's Core places it. A peer that cannot be told counts as
-/// inside.
-pub fn inside_peer(fd: std::os::fd::RawFd) -> bool {
-    match crate::sys::peer_pid(fd) {
-        Some(pid) => host::inside(pid as crate::sys::Pid),
-        None => !crate::who::told(None).person(),
-    }
+/// Whether the process `peer` of a socket speaks for a program, as this
+/// computer's Core told `who` it is (`host::inside_as`). A peer that cannot
+/// be told counts as inside.
+pub fn inside_as(peer: Option<u32>, who: crate::who::Who) -> bool {
+    host::inside_as(peer.map(|pid| pid as crate::sys::Pid), who)
 }
 
 /// The Terminal whose program holds chat `chat`, asked of every chat's
@@ -1310,8 +1307,11 @@ fn give_from_cli(terminal: &str, by: Option<&str>, text: &str) -> Result<u8, Str
     // Who asked, as this computer's Core places this very process: the
     // chat names a program's words by its Terminal again, whatever it says.
     let who = crate::who::told(Some(std::process::id()));
+    if who == crate::who::Who::Older {
+        return Err(crate::who::OLDER.into());
+    }
     let by = match (who.person(), by) {
-        (false, Some(_)) => return Err("A program in a Terminal gives words as its Terminal: --by is not its to choose.".into()),
+        (false, Some(_)) => return Err("Moonship cannot tell a person from a program inside a Terminal, so words given there are that Terminal's: --by is not for them.".into()),
         (false, None) => who.terminal().map_or_else(|| "A program in a Terminal".to_owned(), |terminal| format!("Terminal {terminal}")),
         (true, Some(by)) => by.to_owned(),
         (true, None) => crate::sys::host_name().unwrap_or_else(|| "this computer".into()),

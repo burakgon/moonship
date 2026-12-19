@@ -173,7 +173,10 @@ once more. People answer it, as any approval.
 Who may do what: a client speaks for a program in one of the person's Terminals ("inside") when the Core does not say a
 person asks, by the one road every person check of Moonship takes (its parents, its session and its terminal, see
 [the command line of projects](projects.md#from-the-command-line)): a program put in the background with `&` or `nohup`, or left behind by a
-parent that ended, is inside, and so is one the Core cannot place; when it runs any program but Moonship's own
+parent that ended, is inside, and so is a command typed at a Terminal's prompt, as Moonship cannot tell a person from a
+program there, and one the Core cannot place (one the Core could not answer for, as between an update and its restart,
+is asked of it again at each request inside may not make, and told "This computer's Moonship has not restarted since
+it was updated. Quit and reopen Moonship, then try again."); when it runs any program but Moonship's own
 (`moonship`, through which windows, phones over the Bridge and a person's commands speak); or when it says
 `{"inside":true}`, at any time, which nothing takes back. Every `moonship chat` command run where `MOONSHIP_TERMINAL`, `MOONSHIP_CHAT` or
 `CODEX_THREAD_ID` is set says it first, and `answer` and `form` refuse to run there at all. Inside, a client may read (`page`, `item`,

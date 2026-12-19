@@ -102,6 +102,16 @@ struct Client {
     /// The name of a program in a Terminal, as this computer's Core told
     /// who is at the other end: its words go by it, whatever its hello says.
     named: Option<String>,
+    /// The name its hello gave.
+    said: String,
+    /// The process at the other end, and whether the Core's answer of it
+    /// is to be asked again (an older Core, or none that answered): and
+    /// whether that answer was an older Core's.
+    peer: Option<sys::Pid>,
+    unsure: bool,
+    older: bool,
+    /// It said itself that it speaks for a program: nothing takes it back.
+    declared: bool,
     writing: bool,
 }
 
@@ -179,23 +189,24 @@ fn moonship(pid: sys::Pid) -> bool {
 }
 
 /// Whether process `pid` speaks for a program, and so may read, send and
-/// stop only: as this computer's Core places it (`who::told`), the one
-/// answer every part reads; or where it runs any program but Moonship's
-/// own, through which a person's windows, phones and commands speak.
-pub fn inside(pid: sys::Pid) -> bool {
-    !moonship(pid) || !crate::who::told(u32::try_from(pid).ok()).person()
+/// stop only: as this computer's Core told `who` it is, the one answer
+/// every part reads; or where it runs any program but Moonship's own,
+/// through which a person's windows, phones and commands speak.
+pub fn inside_as(pid: Option<sys::Pid>, who: crate::who::Who) -> bool {
+    pid.is_none_or(|pid| !moonship(pid)) || !who.person()
 }
 
-/// What a client of `pid` is: whether it speaks for a program, and the
-/// name its words go by where the Core says it is a program in a Terminal.
-fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>) {
+/// What a client of `pid` is, as this computer's Core tells it: whether it
+/// speaks for a program, the name its words go by where it is a program,
+/// and the answer itself.
+fn peer(pid: Option<sys::Pid>) -> (bool, Option<String>, crate::who::Who) {
     let told = crate::who::told(pid.and_then(|pid| u32::try_from(pid).ok()));
     let named = match told {
         crate::who::Who::Person => None,
         crate::who::Who::Program(Some(terminal)) => Some(format!("Terminal {terminal}")),
         _ => Some("A program in a Terminal".to_owned()),
     };
-    (pid.is_none_or(|pid| !moonship(pid)) || !told.person(), named)
+    (inside_as(pid, told), named, told)
 }
 
 /// Whether process `pid` is `ancestor` or below it.
@@ -753,16 +764,38 @@ impl Host {
             }
             let fd = stream.as_raw_fd();
             // A peer that cannot be told is no person's window.
-            let (inside, named) = match self.keeper {
-                Some(_) => peer(sys::peer_pid(fd).map(|pid| pid as sys::Pid)),
-                None => (false, None),
+            let pid = sys::peer_pid(fd).map(|pid| pid as sys::Pid);
+            let (inside, named, told) = match self.keeper {
+                Some(_) => peer(pid),
+                None => (false, None, crate::who::Who::Person),
             };
             if self.kq.change(fd as usize, sys::EVFILT_READ, sys::EV_ADD, 0).is_err() {
                 continue;
             }
             let who = Who { inside, by: named.clone().unwrap_or_default() };
-            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, writing: false });
+            let (unsure, older) = (!told.lasting(), told == crate::who::Who::Older);
+            self.clients.insert(fd, Client { stream, inbox: Vec::new(), outbox: Vec::new(), ready: false, who, named, said: String::new(), peer: pid, unsure, older, declared: false, writing: false });
         }
+    }
+
+    /// Asks this computer's Core again who a client is, where its answer
+    /// was not to be kept: what the client is now, and whether it is still
+    /// taken for a program only as the Core is older. None where nothing
+    /// was to be asked.
+    fn ask_again(&mut self, fd: RawFd) -> Option<(Who, bool)> {
+        let client = self.clients.get_mut(&fd)?;
+        if !client.unsure {
+            return None;
+        }
+        let (inside, named, told) = peer(client.peer);
+        client.unsure = !told.lasting();
+        client.older = told == crate::who::Who::Older;
+        if !client.declared {
+            client.who.inside = inside;
+        }
+        client.who.by = named.clone().unwrap_or_else(|| client.said.clone());
+        client.named = named;
+        Some((client.who.clone(), client.older && client.who.inside && !client.declared))
     }
 
     fn drop_client(&mut self, fd: RawFd) {
@@ -824,9 +857,25 @@ impl Host {
             if value.flag("inside") {
                 if let Some(client) = self.clients.get_mut(&fd) {
                     client.who.inside = true;
+                    client.declared = true;
                 }
                 who.inside = true;
                 if value.get("hello").is_none() && value.get("do").is_none() {
+                    continue;
+                }
+            }
+            // Taken for a program only as this computer's Core could not
+            // tell yet: asked again for what a program may not do.
+            let reads_or_sends = matches!(value.str("do"), Some("send" | "stop" | "page" | "item" | "commands" | "picture" | "file" | "part"));
+            if ready && !reads_or_sends && let Some(older) = self.ask_again(fd) {
+                who = older.0;
+                if older.1 {
+                    let key = value.str("key").unwrap_or_default();
+                    if let Some(client) = self.clients.get_mut(&fd) {
+                        client.outbox.extend_from_slice(J::obj().with("re", key).with("error", crate::who::OLDER).text().as_bytes());
+                        client.outbox.push(b'\n');
+                    }
+                    self.flush(fd);
                     continue;
                 }
             }
@@ -880,7 +929,8 @@ impl Host {
         self.settle();
         let Some(client) = self.clients.get_mut(&fd) else { return };
         // A program in a Terminal is named by its Terminal, never as it says.
-        client.who.by = client.named.clone().unwrap_or(by);
+        client.who.by = client.named.clone().unwrap_or_else(|| by.clone());
+        client.said = by;
         for line in lines {
             client.outbox.extend_from_slice(line.as_bytes());
             client.outbox.push(b'\n');

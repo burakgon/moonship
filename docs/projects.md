@@ -368,31 +368,41 @@ moonship projects remove FOLDER
   leaves a setting to the one above. A value whose name says it is a
   secret, such as `STRIPE_SECRET_KEY`, comes back as `"hidden":true`;
   `value` says it. Only a person changes settings, reads a value with
-  `value`, moves or removes a project: a program in a Terminal, an agent
-  too, reads the rest, and is told "A program in a Terminal cannot …
-  Use the App, or a shell outside Moonship." What only a person asks is
-  one list for every part (the sidebar, projects, actions, profiles,
-  Helpers), and the Core answers who asked by one road. It tells a
-  program in a Terminal by its parents, by the session and the terminal
-  it began in (one sent to the background, or left behind by a parent
-  that ended, too), and takes a process it cannot place for a program:
-  "Moonship could not see who asked, so it took this for a program. Use
-  the App." Where a parent cannot be read, as root's `sshd` is where
-  `/proc` hides others' processes, it goes by the session and the
-  terminal alone. A process with tmux, tmate, screen, zellij, dtach,
-  abduco or WezTerm's `wezterm-mux-server` among its parents is a
+  `value`, moves or removes a project; anything in a Terminal, an agent
+  too, reads the rest. What only a person asks is one list for every part
+  (the sidebar, projects, actions, profiles, Helpers), and the Core
+  answers who asked by one road. Everything below a Moonship Terminal's
+  shell counts as a program, a command you type at its prompt yourself
+  as well: a program can type at a Terminal's prompt too (agents hand work
+  to each other that way), so Moonship cannot tell the two apart there,
+  and says so: "Moonship cannot tell a person from a program inside a
+  Terminal, so nothing there can … Use the App, or a shell outside
+  Moonship." It tells a Terminal's process by its parents, by the session
+  and the terminal it began in (one sent to the background, or left
+  behind by a parent that ended, too), and takes a process it cannot
+  place for a program: "Moonship could not see who asked, so it took this
+  for a program. Use the App." Where a parent cannot be read, as root's
+  `sshd` is where `/proc` hides others' processes, it goes by the session
+  and the terminal alone. A process with tmux, tmate, screen, zellij,
+  dtach, abduco or WezTerm's `wezterm-mux-server` among its parents is a
   program wherever that server began, as its panes have sessions and
   terminals of their own: a shell inside tmux or screen counts as a
-  program here, so use the App, or a shell outside it. The App's
-  windows, a phone and another computer's Bridge are a person. What is
-  asked of another computer is checked on this one, by its Bridge, for
-  the process that wrote to it: one that this computer's Moonship does
-  not say is a person is refused before anything goes. A program that
-  leaves its session on purpose still passes: one started with `setsid`
-  and its own terminal taken away, a job of launchd or systemd, or a
-  second ssh login is a person here. Shipping and `publish` ask for no person, as before:
-  agents ship their own work, and `publish` makes the repository with
-  your own `gh`, which a program in a Terminal can run itself. This keeps an agent's own
+  program here, so use the App, or a shell outside it. The App's windows,
+  a phone and another computer's Bridge are a person. What is asked of
+  another computer is checked on this one, by its Bridge, for the process
+  that wrote to it: one that this computer's Moonship does not say is a
+  person is refused before anything goes. Between an update and the
+  restart that follows it, this computer's Moonship cannot tell yet, and
+  says "This computer's Moonship has not restarted since it was updated.
+  Quit and reopen Moonship, then try again."; it is asked again each
+  time. Two kinds of program still pass: one that leaves its session on
+  purpose (started with `setsid` and its own terminal taken away, a job
+  of launchd or systemd, or a second ssh login is a person here), and one
+  that points Moonship at another runtime folder, where no Moonship runs
+  to tell. A ship (`ship`, `push`, `commit`, `pr`) is not asked of a
+  person, here or on another computer, nor is `publish`: agents ship
+  their own work, and `publish` makes the repository with your own `gh`,
+  which a program in a Terminal can run itself. This keeps an agent's own
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.

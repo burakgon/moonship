@@ -492,7 +492,7 @@ impl Core {
                 ["done", id, rest @ ..] => {
                     let why = rest.first().map_or(Some(Why::Person), |word| Why::named(word)).ok_or("why is person, merged, untouched or task")?;
                     let row = self.row_named(id)?;
-                    own(self, &row, "put away a row not its own")?;
+                    own(self, &row, "put away another Terminal's row")?;
                     let marked = self.mark_done(row.clone(), why)?;
                     // What a person put away they have dealt with.
                     if marked && why == Why::Person {
@@ -502,7 +502,7 @@ impl Core {
                 }
                 ["snooze", id, until] => {
                     let row = self.row_named(id)?;
-                    own(self, &row, "snooze a row not its own")?;
+                    own(self, &row, "snooze another Terminal's row")?;
                     if !self.row_here(&row) {
                         return Err(format!("no row {id} on this computer"));
                     }
@@ -537,7 +537,7 @@ impl Core {
                 }
                 ["restore", id] => {
                     let row = self.row_named(id)?;
-                    own(self, &row, "bring back a row not its own")?;
+                    own(self, &row, "bring back another Terminal's row")?;
                     done(&self.list.rows.restore(&row).to_string())
                 }
                 ["mute", id, how @ ("on" | "off")] => {
@@ -560,9 +560,9 @@ impl Core {
                         // of another's, and a press goes to it alone.
                         // One whose Terminal is not known speaks for none.
                         who => {
-                            let Some(id) = who.terminal() else { return Err(who.refusal("post a notification in another's name")) };
+                            let Some(id) = who.terminal() else { return Err(who.refusal("post a notification in another Terminal's name")) };
                             if !matches!(new.kind, Kind::Checks | Kind::Tasks) {
-                                return Err("A program in a Terminal posts only checks and tasks.".into());
+                                return Err("Moonship cannot tell a person from a program inside a Terminal, so one there posts only checks and tasks.".into());
                             }
                             let posts = self.list.posts.entry(id).or_default();
                             while posts.front().is_some_and(|at| at.elapsed() >= Duration::from_secs(60)) {

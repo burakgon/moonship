@@ -507,7 +507,7 @@ fn words_given_for_claude_code_while_it_asks_wait_in_its_conversation_with_nothi
             other => panic!("{other:?}"),
         }
     };
-    assert!(inside.contains("--by is not its to choose") && !inside.contains("exit 0"), "{inside}");
+    assert!(inside.contains("--by is not for them") && !inside.contains("exit 0"), "{inside}");
     let given = ms.ok(&["chat", "give", &id, "--by", "Pull requests", "after your question"]);
     let given = given.trim();
     let item = given.strip_prefix("waiting ").and_then(|rest| rest.split(' ').next()).unwrap_or_else(|| panic!("{given}"));
