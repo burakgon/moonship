@@ -249,7 +249,8 @@ impl Said {
                 } else {
                     "done"
                 };
-                let mut item = J::obj().with("id", format!("b-{id}")).with("kind", "step").with("verb", "run").with("title", "Ran").with("what", command).with("state", state);
+                let title = if message.flag("excludeFromContext") { UNREAD.1 } else { "Ran" };
+                let mut item = J::obj().with("id", format!("b-{id}")).with("kind", "step").with("verb", "run").with("title", title).with("what", command).with("state", state);
                 if let Some(short) = super::super::short(command, &self.folder) {
                     item.set("short", short);
                 }
@@ -275,6 +276,10 @@ impl Said {
         }
     }
 }
+
+/// What a command run with `!!` says while it runs and once it ran: Pi
+/// reads none of its output.
+pub const UNREAD: (&str, &str) = ("Running, kept from Pi", "Ran, kept from Pi");
 
 /// The words of a message: its text, or its text parts one after another.
 pub fn words(content: Option<&J>) -> String {

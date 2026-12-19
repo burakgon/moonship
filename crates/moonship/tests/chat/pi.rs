@@ -75,6 +75,7 @@ fn pi_streams_its_turn_offers_its_own_models_and_a_stop_gives_back_what_waited_i
     // prompt; `!!` keeps its output from the model.
     let ran = client.ask_lines(r#"{"do":"shell","command":"!ls -a"}"#).join("\n") + &quiet(&mut client);
     assert!(ran.contains(r#""what":"ls -a""#) && ran.contains(r#""by":"you""#) && ran.contains(r#""out":"ran ls -a\n""#) && ran.contains(r#""exit":0"#), "{ran}");
+    assert!(ran.contains(r#""title":"Ran, kept from Pi""#), "{ran}");
     assert!(log(&ms).contains("bash ls -a hidden"), "{}", log(&ms));
     // A message is words, one that begins with `!` too: a paste, a draft
     // or a message from the queue runs nothing.

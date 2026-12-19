@@ -434,7 +434,7 @@ impl Pi {
                 }
                 let stopped = data.flag("cancelled");
                 let failed = !ok || data.num("exitCode").is_some_and(|n| n != 0.0);
-                step.set("title", "Ran");
+                step.set("title", if step.flag("unread") { file::UNREAD.1 } else { "Ran" });
                 step.set("state", if failed || stopped { "failed" } else { "done" });
                 if !ok {
                     step.set("out", error.as_str());
@@ -1111,7 +1111,12 @@ impl Driver for Pi {
             return Err("Pi runs a command once it is quiet. Run it again then.".into());
         }
         self.start()?;
-        let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command.as_str()), &self.folder).with("turn", J::Null).with("by", "you");
+        let mut step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command.as_str()), &self.folder).with("turn", J::Null).with("by", "you");
+        // `!!`: its output is kept from Pi, and its line says so.
+        if hidden {
+            step.set("title", file::UNREAD.0);
+            step.set("unread", true);
+        }
         let id = self.call(J::obj().with("type", "bash").with("command", command.as_str()).with("excludeFromContext", hidden), "bash", false);
         let shown = step.str("id").unwrap_or_default().to_owned();
         self.own += 1;
