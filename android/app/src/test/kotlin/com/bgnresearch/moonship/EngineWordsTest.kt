@@ -110,7 +110,7 @@ class EngineWordsTest {
         assertEquals("Çalıştırdı", words.step("Ran", "run", "failed"))
         assertEquals("Çalıştırıyor, Pi’den gizli", words.step("Running, kept from Pi", "run", "doing"))
         // A message not sent says why, each sentence said.
-        assertEquals("Codex on dakika içinde yeniden önde olmadı. Sözleri Codex istem satırında gönderilmeden duruyor.",
+        assertEquals("Codex on dakika içinde yeniden öne gelmedi. Sözleri Codex istem satırında gönderilmeden duruyor.",
             words.sentences("Codex was not in front again within ten minutes. Its words stand unsent in Codex's prompt."))
         // The list's line of an agent stopped with Ctrl-Z, and a note of Codex's.
         assertEquals("Ctrl-Z ile durduruldu · fg yazın", words.say(com.bgnresearch.moonship.bridge.Facts.STOPPED_JOB))
