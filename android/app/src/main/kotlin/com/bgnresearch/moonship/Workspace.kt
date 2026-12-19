@@ -77,6 +77,8 @@ internal class WorkspaceState(val fleet: Fleet, val host: Computer) {
     var composing by mutableStateOf<Target?>(null)
     var finding by mutableStateOf<Target?>(null)
     var attaching by mutableStateOf<Attaching?>(null)
+    /** The workspace whose actions are shown (0.29). */
+    var actions by mutableStateOf<com.bgnresearch.moonship.bridge.WorkspaceInfo?>(null)
 
     val keyBarAvailable get() = fleet.selected === host && !fleet.locked && fleet.panel == null &&
         rename == null && closing == null && clear == null && attaching == null &&

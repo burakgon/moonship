@@ -60,8 +60,10 @@ internal class ShipBook(private val host: Computer) {
                 // What GitHub said stays while Git tells the same: same tip, files and commits.
                 val same = before != null && before.checked && before.head == local.head && before.branch == local.branch &&
                     before.files == local.files && before.ahead == local.ahead && before.published == local.published
+                // What only Git tells (0.29: the step, a merge that waits, the remote's commits) is always the newest.
                 answers[workspace] = if (same) before!!.copy(added = local.added, removed = local.removed,
-                    changes = local.changes, commits = local.commits) else local
+                    changes = local.changes, commits = local.commits, step = local.step, why = local.why, behind = local.behind,
+                    baseNew = local.baseNew, baseFrom = local.baseFrom, rewritten = local.rewritten, paused = local.paused) else local
                 val now = android.os.SystemClock.elapsedRealtime()
                 val stale = now - (checkedAt[workspace] ?: Long.MIN_VALUE / 2) > 60_000
                 if (local.refresh && (force || github && stale || before?.checked == true && !same)) {

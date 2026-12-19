@@ -1,0 +1,79 @@
+package com.bgnresearch.moonship
+
+import androidx.annotation.StringRes
+import com.bgnresearch.moonship.bridge.ChatState
+import org.json.JSONObject
+
+/** Moonship's own commands in a chat's field (0.29, talk/slash.rs and talk/panels): typed after "/", listed before the
+ * agent's own, each only where the chat can do it. A panel's opens the phone's sheet; the rest are asked of the chat. What
+ * the window has and the phone not (/drafts, /resume, /memory, /permissions, /agents, /review, /stop) is not listed: typed,
+ * it goes to the agent as words, as any command it does not know. */
+internal class Slash(
+    val name: String,
+    @param:StringRes val about: Int,
+    /** What may follow it; none: chosen in the list it runs at once. */
+    @param:StringRes val hint: Int? = null,
+    /** The agents that have it, as the chat's hello names them; none for every agent. */
+    val agents: Set<String> = emptySet(),
+    val offered: (ChatState) -> Boolean,
+    val run: Run,
+) {
+    enum class Run { Clear, Compact, Plan, Model, Fork, Side, Status, Context, Mcp, Todos, Changes }
+
+    fun here(agent: String, state: ChatState) = (agents.isEmpty() || agent in agents) && offered(state)
+
+    companion object {
+        /** The choice of the mode option that plans first, where the agent has one. */
+        fun planChoice(state: ChatState) = state.option("mode")?.choices?.firstOrNull { it.plan || it.id == "plan" }
+
+        val ALL = listOf(
+            Slash("/clear", R.string.slash_clear, offered = { "clear" in it.can }, run = Run.Clear),
+            Slash("/compact", R.string.slash_compact, offered = { "compact" in it.can }, run = Run.Compact),
+            Slash("/plan", R.string.slash_plan, R.string.slash_plan_hint, offered = { planChoice(it) != null }, run = Run.Plan),
+            Slash("/model", R.string.slash_model, offered = { it.option("model")?.locked == false }, run = Run.Model),
+            Slash("/fork", R.string.slash_fork, offered = { "fork" in it.can }, run = Run.Fork),
+            Slash("/btw", R.string.slash_side, R.string.slash_side_hint, offered = { "side" in it.can }, run = Run.Side),
+            Slash("/side", R.string.slash_side, R.string.slash_side_hint, offered = { "side" in it.can }, run = Run.Side),
+            Slash("/status", R.string.slash_status, offered = { "status" in it.can }, run = Run.Status),
+            Slash("/context", R.string.slash_context, offered = { "context" in it.can }, run = Run.Context),
+            Slash("/mcp", R.string.slash_mcp, offered = { "mcp" in it.can }, run = Run.Mcp),
+            Slash("/todos", R.string.slash_todos, agents = setOf("claude", "codex"), offered = { true }, run = Run.Todos),
+            Slash("/cost", R.string.slash_status, offered = { "status" in it.can }, run = Run.Status),
+            Slash("/usage", R.string.slash_status, offered = { "status" in it.can }, run = Run.Status),
+            Slash("/diff", R.string.slash_diff, offered = { true }, run = Run.Changes),
+        )
+
+        /** The agent's own the phone leaves out this round: the window has them as panels of its own. */
+        val ELSEWHERE = setOf("/memory", "/permissions", "/agents", "/review")
+
+        /** The command of Moonship's that [text] runs, with the words after it. */
+        fun typed(text: String, agent: String, state: ChatState?): Pair<Slash, String>? {
+            state ?: return null
+            val trimmed = text.trim()
+            if (!trimmed.startsWith("/")) return null
+            val name = trimmed.substringBefore(' ').substringBefore('\n')
+            val slash = ALL.firstOrNull { it.name == name && it.here(agent, state) } ?: return null
+            return slash to trimmed.substring(name.length).trim()
+        }
+
+        /** What the list offers for what was written after "/": Moonship's that the chat has, then the agent's own, those that
+         * begin so first, then those that have it inside (their line too, for three letters or more); one name once. Each:
+         * its name, its line, and the Moonship command where it is one. */
+        fun offered(agentCommands: List<JSONObject>, agent: String, state: ChatState?, typed: String, words: (Int) -> String): List<Triple<String, String, Slash?>> {
+            val lower = typed.trimStart('/').lowercase()
+            val ours = ALL.filter { state != null && it.here(agent, state) }.distinctBy { it.name }.map { Triple(it.name, words(it.about), it) }
+            val theirs = agentCommands.mapNotNull { command ->
+                val name = command.optString("name").let { if (it.startsWith("/")) it else "/$it" }
+                if (name.length < 2 || name in ELSEWHERE || ours.any { it.first == name }) null
+                else Triple(name, command.optString("about"), null as Slash?)
+            }.distinctBy { it.first }
+            val all = ours + theirs
+            fun bare(name: String) = name.trimStart('/').lowercase()
+            val first = all.filter { bare(it.first).startsWith(lower) }
+            val inside = if (lower.isEmpty()) emptyList() else all.filter { (name, about, _) ->
+                !bare(name).startsWith(lower) && (bare(name).contains(lower) || lower.length >= 3 && about.lowercase().contains(lower))
+            }
+            return first + inside
+        }
+    }
+}
