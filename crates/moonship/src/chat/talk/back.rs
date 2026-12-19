@@ -283,7 +283,7 @@ impl Talk {
             return;
         }
         let text = format!("New files of this turn were not kept: {NEW_LEFT}. Taking its files back leaves new files as they are.");
-        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text));
     }
 
     /// Says once, after turn `turn`, that a checkpoint of its beginning, or
@@ -300,7 +300,8 @@ impl Talk {
         } else {
             format!("This turn could not be recorded, so it cannot be taken back: {why}{stop}")
         };
-        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("text", text));
+        // In its own turn, also where the next one runs by now.
+        self.put(J::obj().with("id", id).with("kind", "note").with("tone", "plain").with("turn", turn).with("text", text));
     }
 
     /// Says once that this conversation's turns cannot be taken back with
