@@ -313,6 +313,13 @@ fn walk(root: &Path, query: &Query, stop: &Stop, found: &mut Found) -> Result<Op
         let mut entries: Vec<_> = entries.flatten().collect();
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
         for entry in entries {
+            // A big folder is stopped in as well as between folders.
+            if stop.newer() {
+                return Err(STOPPED.into());
+            }
+            if stop.late() {
+                return Ok(Some(LATE));
+            }
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
             if name.starts_with('.') || name == "node_modules" {
@@ -368,20 +375,67 @@ fn matches(pattern: &str, path: &str) -> bool {
     [format!("{anywhere}{pattern}"), format!("{anywhere}{pattern}/**")].iter().any(|p| glob(&p.chars().collect::<Vec<_>>(), &path))
 }
 
-/// `*` for anything in a name, `**` for anything at all, `?` for one
-/// character of a name.
+/// A piece of a pattern of files.
+#[derive(Clone, Copy)]
+enum Piece {
+    /// This character.
+    Char(char),
+    /// `?`: one character of a name.
+    One,
+    /// `*`: anything in a name.
+    Name,
+    /// `**`: anything at all.
+    Any,
+    /// `**/`: no folder, or any folders.
+    Folders,
+}
+
+/// `*` for anything in a name, `**` for anything at all, `**/` for any
+/// folders, `?` for one character of a name. In time as long as the
+/// pattern times the path, however many stars: whether each piece on
+/// matches the path from each place on, from the last piece back, never
+/// going back and forth.
 fn glob(p: &[char], s: &[char]) -> bool {
-    match p {
-        [] => s.is_empty(),
-        ['*', '*', '/', rest @ ..] => glob(rest, s) || (0..s.len()).any(|i| s.get(i) == Some(&'/') && s.get(i + 1..).is_some_and(|tail| glob(rest, tail))),
-        ['*', '*', rest @ ..] => (0..=s.len()).any(|i| s.get(i..).is_some_and(|tail| glob(rest, tail))),
-        ['*', rest @ ..] => {
-            let name = s.iter().position(|c| *c == '/').unwrap_or(s.len());
-            (0..=name).any(|i| s.get(i..).is_some_and(|tail| glob(rest, tail)))
-        }
-        ['?', rest @ ..] => matches!(s.first(), Some(c) if *c != '/') && s.get(1..).is_some_and(|tail| glob(rest, tail)),
-        [c, rest @ ..] => s.first() == Some(c) && s.get(1..).is_some_and(|tail| glob(rest, tail)),
+    let mut pieces = Vec::new();
+    let mut at = 0;
+    while let Some(&c) = p.get(at) {
+        let (piece, long) = match (c, p.get(at + 1), p.get(at + 2)) {
+            ('*', Some('*'), Some('/')) => (Piece::Folders, 3),
+            ('*', Some('*'), _) => (Piece::Any, 2),
+            ('*', ..) => (Piece::Name, 1),
+            ('?', ..) => (Piece::One, 1),
+            (c, ..) => (Piece::Char(c), 1),
+        };
+        pieces.push(piece);
+        at += long;
     }
+    // `after[j]`: whether the pieces after this one match the path from
+    // its `j`th character on; at first, after the last, only its end.
+    let mut after: Vec<bool> = (0..=s.len()).map(|j| j == s.len()).collect();
+    let mut here = vec![false; s.len() + 1];
+    for piece in pieces.iter().rev() {
+        let mut folder_on = false;
+        for j in (0..=s.len()).rev() {
+            let c = s.get(j).copied();
+            let next = |v: &[bool]| v.get(j + 1).copied().unwrap_or(false);
+            let fits = match piece {
+                Piece::Char(want) => c == Some(*want) && next(&after),
+                Piece::One => c.is_some_and(|c| c != '/') && next(&after),
+                Piece::Name => after.get(j).copied().unwrap_or(false) || c.is_some_and(|c| c != '/') && next(&here),
+                Piece::Any => after.get(j).copied().unwrap_or(false) || c.is_some() && next(&here),
+                Piece::Folders => {
+                    // A slash at `j` or later, with the rest matching after it.
+                    folder_on |= c == Some('/') && next(&after);
+                    after.get(j).copied().unwrap_or(false) || folder_on
+                }
+            };
+            if let Some(cell) = here.get_mut(j) {
+                *cell = fits;
+            }
+        }
+        std::mem::swap(&mut after, &mut here);
+    }
+    after.first().copied().unwrap_or(false)
 }
 
 /// Where the words are in a line, as ranges of its bytes.
@@ -620,6 +674,20 @@ mod tests {
         assert!(wanted("main.rs", &p("ma?n.rs")));
         assert!(patterns("../secret").is_err());
         assert!(patterns(&"*".repeat(20)).is_err());
+        assert!(wanted("a/x/y/c.rs", &p("a/**/c.rs")) && !wanted("a/xc.rs", &p("a/**/c.rs")));
+        assert!(wanted("a/b.rs", &p("**")) && wanted("b.rs", &p("**/b.rs")) && !wanted("ab.rs", &p("**/b.rs")));
+    }
+
+    #[test]
+    fn a_pattern_of_many_stars_ends_at_once_on_a_long_name() {
+        let begun = Instant::now();
+        let long = "a".repeat(4000);
+        for pattern in ["*a*a*a*a*a*a*a*b", "**a**a**a**a**a**a**a**b", "**/*a*a*a*a*a*a*a*b"] {
+            assert!(!wanted(&long, &[pattern.to_owned()]), "{pattern}");
+            assert!(!wanted(&format!("{long}/{long}"), &[pattern.to_owned()]), "{pattern}");
+        }
+        assert!(wanted(&format!("{long}b"), &["*a*a*a*a*a*a*a*b".to_owned()]));
+        assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
     }
 
     #[test]
