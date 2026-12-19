@@ -391,6 +391,9 @@ mod made_up;
 
 #[path = "projects/last_start.rs"]
 mod last_start;
+
+#[path = "projects/actions.rs"]
+mod actions;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

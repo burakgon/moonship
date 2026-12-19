@@ -218,11 +218,9 @@ impl Core {
             return;
         }
         let Ok((_, env)) = startup("", "", None, &Default::default()) else { return };
-        for action in actions {
-            let word = format!("{}{action}", crate::projects::actions::WORD);
-            if self.open_in(&[word], folder, &env, None, Some(id), None).is_err() {
-                break;
-            }
+        // One that no longer runs by itself leaves the others to.
+        for argv in actions {
+            let _ = self.open_in(&argv, folder, &env, None, Some(id), None);
         }
         self.keep_layout_now();
     }
