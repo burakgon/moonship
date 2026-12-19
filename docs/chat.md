@@ -309,6 +309,11 @@ has no `turn`; a message sent into a running turn has it.
             the Terminal, whose mark (`[Image #1]`) is not among the words then. One without them may still be a
             picture at `path`, from before 0.20.0.
             waiting = in the queue. unsure = it may have arrived: never sent again by itself.
+            `by` on a message says who wrote it where no person did here: "Terminal" for what was typed in the
+            Terminal's own program, "Terminal 2" for what a program there gave, a part's name as it gave it
+            ("Pull requests", "Scheduled task"), and "Moonship at the reset" for the "continue" of a plan's reset; a
+            person's message has none. On a draft and on a card's answer, `by` is the client that wrote it, as its
+            hello signs it, or "someone". On a `turn`, `by` says why it ended instead (below).
             A Codex or Antigravity that goes on in its Terminal (`follows`) is given a message by its own server,
             pictures as pictures; it is `sent` once the agent has read it. A Claude Code there
             gets it pasted into its prompt, what
@@ -406,6 +411,8 @@ has no `turn`; a message sent into a running turn has it.
             comes first in its turn. `unknown`: the agent was lost unseen; no time is shown then.
             A turn with no message before it is one the agent began by itself (Claude Code once work in the background
             is back): stopped, joined and waited for like any other.
+            `"by":"plan"` (0.29) on one `failed`: its agent's plan ran out, which the chat shows as "Plan ran out" in the
+            warning colour and never as a failure; a reader of before passes the field by and sees it failed.
             `"by":"message"` (0.29) on one `stopped`: a message sent into it cut it short, which Claude Code takes up
             as a turn of its own. That message then has no `turn` any more and stands before the turn it begins, as
             one sent while nothing ran, its files kept before it went; a note `"of":"cut"` in the turn it cut says
