@@ -53,7 +53,9 @@ each with `path`, `took` (`ours`, `theirs`, `deleted` or `edited`),
 `kind`, and `undo`: whether it can be put back without losing what
 someone wrote. `kept` is the stash a switch of branch left on this branch, with
 `stash` and `to`, or `null`. `recent` lists the newest commits of a branch
-with none of its own. A computer before 0.29 leaves all of these out.
+with none of its own. `programs`, last, is there only while the
+repository's own Git settings run programs nobody allowed yet: the answer
+of `programs` below. A computer before 0.29 leaves all of these out.
 
 ## Commit and push
 
@@ -140,7 +142,10 @@ moonship projects refused WORKSPACE
 The previews of `continue`, `abort` and `resolve` name the operation and
 its files, and that of `continue` says in `hooks` whether going on runs the
 repository's hooks and lists in `commands` what a rebase still runs between
-its commits (`git rebase --exec`). Their key holds each file of the
+its commits (`git rebase --exec`): each distinct `command` whole, with how
+many `times`, and in `runs` how many there are in all; `whole` is `false`
+where the list is longer than the preview holds, and the window then
+sends the rebase to Terminal. Their key holds each file of the
 conflict as it is in the folder, by size, times and file number, and what
 a rebase still has to do: a file resolved or written to after the preview,
 or a changed list of the rebase, refuses the key. `resolve` takes `ours` or `theirs` (that side's whole file, as
@@ -180,12 +185,30 @@ the answer of `ship` offers them back in `kept` on return; with `carry`
 they go along as Git takes them. A switch that fails brings back the
 entry it made, only that one and only on the branch it was made on;
 otherwise the files stay in the stash and the answer says so. A workspace
-with a folder of its own keeps its branch. `discard`, `restore`,
-`resolve`, `continue` and `abort` refuse a repository whose own settings
-name a program of their own, as commit, push, pull, update and switch do:
-a filter, a merge driver, a hook in its settings, a credential helper, an
-SSH, proxy or password program, a signing program, an HTTP setting, or
-a program for a remote's other end. No step goes into a submodule.
+with a folder of its own keeps its branch. No step goes into a submodule.
+
+## A repository's own programs
+
+```sh
+moonship projects programs WORKSPACE
+moonship projects allow-programs WORKSPACE HASH
+```
+
+Every step refuses a repository whose own Git settings run programs that
+nobody allowed for it: a filter, a merge driver, a credential helper, a
+hooks folder or a hook in its settings, an SSH, proxy or password program,
+an fsmonitor hook, a signing program, a program for a remote's other end,
+a file of settings it includes, or git-lfs's transfer agents and
+extensions. Exactly what `git lfs install` writes is not asked for. The
+refusal names the settings. `programs` answers `hash`, `allowed`, `file`
+(the settings file), `list`, each with `key`, `value` whole, `file` where
+it is written, `moves` (written in or naming a file of the work tree, so
+that a pull changes it) and `was` (`null`, `""` where it is new since the
+last Allow, or the value it had then), and `gone`, the keys allowed then
+that are no longer set. `allow-programs` allows exactly the set of that
+`hash`, by a person in the Moonship window: a program in one of its
+Terminals is refused. Reads of the panel run meanwhile with each such
+setting turned off.
 
 ## Open or view a pull request
 
