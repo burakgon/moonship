@@ -400,7 +400,7 @@ _Avoid_: do not disturb, focus
 ### Around the work
 
 **Scheduled task**:
-Words said to an Agent on a clock by the **Core** of a computer, each **Run** a **Chat**, with a history of every run (ADR-0041). Not a **Task**, which is a workspace's first message.
+Words said to an Agent on a clock by the **Core** of a computer, each **Run** a **Chat** in a new **Workspace** or a **Waiting message** in one conversation, with a history of every run (ADR-0041, ADR-0044). Not a **Task**, which is a workspace's first message.
 _Avoid_: bot, routine, automation, cron job
 
 **Run** (of a scheduled task):
