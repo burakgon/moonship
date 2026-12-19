@@ -487,6 +487,12 @@ impl Data {
     }
 }
 
+/// Where a workspace's branch is read: a temp project's folder may be
+/// inside its repository, and the branch is told at the root.
+fn watched(w: &Workspace) -> &str {
+    if w.temp { super::checkout::folder(Path::new(&w.folder)).to_str().unwrap_or(&w.folder) } else { &w.folder }
+}
+
 /// The temp projects as the runtime folder holds them between two Cores.
 fn encode_temps(temps: &[Workspace]) -> Vec<u8> {
     let mut w = Writer::default();
@@ -610,8 +616,8 @@ impl Catalog {
         // Prefer open workspaces, then the most recently saved cards.
         let active = opened.values().collect::<BTreeSet<_>>();
         let folders = self.data.workspaces.iter().chain(&self.temps).rev();
-        let priority = folders.clone().filter(|w| active.contains(&w.id)).map(|w| (w.folder.as_str(), true));
-        let saved = folders.filter(|w| !active.contains(&w.id)).map(|w| (w.folder.as_str(), false));
+        let priority = folders.clone().filter(|w| active.contains(&w.id)).map(|w| (watched(w), true));
+        let saved = folders.filter(|w| !active.contains(&w.id)).map(|w| (watched(w), false));
         let mut seen = BTreeSet::new();
         self.heads.refresh(kq, following, priority.chain(saved).filter(|(path, _)| seen.insert(*path)));
     }
