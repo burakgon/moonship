@@ -242,7 +242,13 @@ internal class PullPage(val host: Computer, val ws: WorkspaceInfo, private val n
     fun load() = act { refresh() }
 
     private suspend fun refresh() {
-        val answer = api.answer(*listOfNotNull("pull-page", id, (shown ?: number)?.toString()).toTypedArray())
+        take(api.answer(*listOfNotNull("pull-page", id, (shown ?: number)?.toString()).toTypedArray()))
+    }
+
+    /** What a `pull-page` answer says, shown; also for the pictures, which give it a page as a computer tells one. */
+    @androidx.annotation.VisibleForTesting
+    internal fun take(answer: JSONObject) {
+        words = null
         pull = answer.optJSONObject("pull")
         untold = answer.text("untold", 1000)
         outside = answer.whole("outside")
@@ -295,7 +301,7 @@ internal fun PullScreen(fleet: Fleet, page: PullPage) {
             if (pull != null) Tool(G.ExternalLink, t(R.string.pull_github)) { try { uri.openUri(pull.text("url")) } catch (_: Exception) {} }
         }
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("pull-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 28.dp)) {
             page.words?.let { words -> item("words") { Text(said(words), Modifier.padding(vertical = 8.dp), color = ink.warning, fontSize = 15.sp, lineHeight = 20.sp) } }
             if (pull == null) {
                 if (page.read && page.words == null) item("none") { Text(t(R.string.pull_none), Modifier.padding(vertical = 24.dp), color = ink.muted, fontSize = 15.sp) }
