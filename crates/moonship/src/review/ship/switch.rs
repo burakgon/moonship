@@ -38,6 +38,9 @@ impl Branches {
         for (dev, ino) in self.state.checkout {
             w.u64(dev).u64(ino);
         }
+        // A hook or a setting changed while the list was open makes
+        // another key, as with every other step.
+        self.state.settings.seal(&mut w);
         crate::sys::sha256(&w.finish())
     }
 }

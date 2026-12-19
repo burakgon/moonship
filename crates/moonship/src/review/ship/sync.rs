@@ -53,7 +53,7 @@ impl Bring {
         for (dev, ino) in self.state.checkout {
             w.u64(dev).u64(ino);
         }
-        w.bytes(&self.state.settings.config);
+        self.state.settings.seal(&mut w);
         for path in &self.touching {
             w.str(path);
         }

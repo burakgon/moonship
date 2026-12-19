@@ -139,9 +139,11 @@ moonship projects refused WORKSPACE
 
 The previews of `continue`, `abort` and `resolve` name the operation and
 its files, and that of `continue` says in `hooks` whether going on runs the
-repository's hooks. Their key holds each file of the conflict as it is in
-the folder: a file resolved or written to after the preview refuses the
-key. `resolve` takes `ours` or `theirs` (that side's whole file, as
+repository's hooks and lists in `commands` what a rebase still runs between
+its commits (`git rebase --exec`). Their key holds each file of the
+conflict as it is in the folder, by size, times and file number, and what
+a rebase still has to do: a file resolved or written to after the preview,
+or a changed list of the rebase, refuses the key. `resolve` takes `ours` or `theirs` (that side's whole file, as
 Git's `checkout --ours` and `--theirs` name the sides), `keep` (the file as
 it is in the folder) or `delete`. `undo` puts a settled file back in
 conflict with the text it had just before, hand edits included, at any
@@ -164,7 +166,9 @@ moonship projects switch WORKSPACE KEY sound-effects keep
 moonship projects switch WORKSPACE KEY sound new carry
 ```
 
-A discard first keeps the changes in Git's stash as "Discarded from" the
+The discard preview lists in `files` each changed file with what a
+discard does to it (`kind` is `new`, `deleted` or `changed`). A discard
+first keeps the changes in Git's stash as "Discarded from" the
 workspace's name; its answer gives the stash, and `restore` brings it
 back. `amend` with `--` alone changes only the message; its preview says
 in `on` which remote branch has the commit already. `branches` lists the

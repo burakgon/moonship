@@ -546,9 +546,14 @@ pub(crate) struct Resume {
     pub undoable: Vec<bool>,
     /// Going on runs the repository's hooks, as a commit does.
     pub hooks: bool,
+    /// The commands a rebase still runs between its commits, as `git
+    /// rebase --exec` or an edited list put them there.
+    pub commands: Vec<String>,
     root: String,
     head: String,
     status: [u8; 32],
+    /// What a rebase still has to do, as a whole.
+    todo: [u8; 32],
     settings: Settings,
 }
 
@@ -562,13 +567,14 @@ impl Resume {
 
     pub(crate) fn fingerprint(&self) -> [u8; 32] {
         let mut w = crate::wire::Writer::default();
-        w.tag(1).str("resume").str(&self.root).str(self.operation.word()).str(&self.head).bytes(&self.status);
+        w.tag(1).str("resume").str(&self.root).str(self.operation.word()).str(&self.head).bytes(&self.status).bytes(&self.todo);
         self.settings.seal(&mut w);
         crate::sys::sha256(&w.finish())
     }
 }
 
-/// The hooks that going on can run: a commit's, and a rebase's after it.
+/// The hooks that going on can run: a commit's, a rebase's after it, and
+/// those of `git am`, which a rebase of Git's older kind goes on with.
 const HOOKS: &[&str] = &[
     "pre-commit",
     "prepare-commit-msg",
@@ -578,7 +584,30 @@ const HOOKS: &[&str] = &[
     "post-checkout",
     "reference-transaction",
     "post-index-change",
+    "applypatch-msg",
+    "pre-applypatch",
+    "post-applypatch",
 ];
+
+/// The most commands of a rebase's list that are told, each cut short.
+const COMMANDS: usize = 100;
+
+/// The commands a paused rebase still runs between its commits, and its
+/// list as a whole, so that a list changed after the question was shown
+/// makes another key.
+fn todo(root: &str) -> (Vec<String>, [u8; 32]) {
+    let Some(list) = dir(root).and_then(|git| fs::read(git.join("rebase-merge/git-rebase-todo")).ok()) else { return (Vec::new(), [0; 32]) };
+    let commands = String::from_utf8_lossy(&list)
+        .lines()
+        .filter_map(|line| {
+            let (word, command) = line.trim_start().split_once([' ', '\t'])?;
+            matches!(word, "exec" | "x").then(|| command.trim().chars().filter(|c| !c.is_control()).take(200).collect::<String>())
+        })
+        .filter(|command| !command.is_empty())
+        .take(COMMANDS)
+        .collect();
+    (commands, crate::sys::sha256(&list))
+}
 
 pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
     // Settling, going on and going back run the repository's filters, and
@@ -592,17 +621,16 @@ pub(crate) fn resume_preview(root: &str) -> Result<Resume> {
     // another key, so that no answer acts on what it did not show.
     let mut seen = status.into_bytes();
     for path in paused.conflicts.iter().chain(paused.settled.iter().map(|(path, _, _)| path)) {
-        let meta = fs::symlink_metadata(Path::new(root).join(path)).ok();
-        let size = meta.as_ref().map_or(u64::MAX, std::fs::Metadata::len);
-        let time = meta.and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |time| time.as_nanos());
         seen.extend(path.as_bytes());
         seen.push(paused.unresolved.contains(path) as u8);
-        seen.extend(size.to_le_bytes());
-        seen.extend(time.to_le_bytes());
+        seen.extend(super::discard::stamp(&Path::new(root).join(path)));
     }
     let resolved = paused.conflicts.iter().filter(|path| !paused.unresolved.contains(path)).cloned().collect();
+    let (commands, todo) = if operation == Operation::Rebase { todo(root) } else { (Vec::new(), [0; 32]) };
     Ok(Resume {
         hooks: settings.hooks,
+        commands,
+        todo,
         settings,
         kinds: paused.conflicts.iter().cloned().zip(paused.kinds.iter().copied()).collect(),
         settled: paused.settled,

@@ -1192,41 +1192,23 @@ impl Shipping {
     pub fn discard(&mut self, view: View, files: Vec<String>) -> Outcome {
         let Some(work) = self.work_mut().filter(|work| !work.offline() && work.doing().is_none()) else { return Outcome::Stay };
         let Some(state) = work.state.as_ref().filter(|state| state.onward && state.paused.is_none()) else { return Outcome::Stay };
-        let rows: Vec<&state::Row> = state.files.iter().filter(|row| row.paths().any(|path| files.iter().any(|file| file == path))).collect();
-        if rows.is_empty() {
+        let files: Vec<String> = state.files.iter().filter(|row| row.paths().any(|path| files.iter().any(|file| file == path))).flat_map(state::Row::paths).map(str::to_owned).collect();
+        if files.is_empty() {
             return Outcome::Stay;
         }
-        let name = |row: &state::Row| format!("“{}”", visible(row.path.rsplit('/').next().unwrap_or(&row.path)));
-        // A deletion that is discarded brings the file back, as Orca and
-        // VS Code call it.
-        let restores = rows.iter().all(|row| row.status == 'D');
-        let (title, accept) = match rows.as_slice() {
-            [row] if restores => (format!("Restore {}?", name(row)), "Restore"),
-            [row] => (format!("Discard the changes to {}?", name(row)), "Discard"),
-            _ if rows.len() == state.files.len() => (format!("Discard all changes to {}?", state::files(rows.len())), "Discard"),
-            _ => (format!("Discard the changes to {}?", state::files(rows.len())), "Discard"),
+        let asking = Asking {
+            connection: work.connection.clone(),
+            id: work.id.clone(),
+            what: Asked::Discard(files),
+            title: String::new(),
+            lines: Vec::new(),
+            accept: String::new(),
+            check: None,
+            key: String::new(),
         };
-        let mut lines = Vec::new();
-        // The files by name, as GitHub Desktop lists them, up to a few.
-        if rows.len() > 1 {
-            const NAMED: usize = 8;
-            let mut named: Vec<String> = rows.iter().take(NAMED).map(|row| name(row)).collect();
-            if rows.len() > NAMED {
-                named.push(format!("and {} more", rows.len() - NAMED));
-            }
-            lines.push((false, format!("{}.", named.join(", "))));
-        }
-        let mut back = if restores { "It comes back as the last commit has it.".to_owned() } else { "The files go back to how the last commit has them.".to_owned() };
-        if rows.iter().any(|row| row.status == 'A' && !row.staged) {
-            back += " New files leave the folder.";
-        }
-        lines.push((false, back));
-        lines.push((false, "Moonship keeps the changes in Git’s stash first: Undo brings them back.".into()));
-        let files = rows.iter().flat_map(|row| row.paths()).map(str::to_owned).collect();
-        let asking = Asking { connection: work.connection.clone(), id: work.id.clone(), what: Asked::Discard(files), title, lines, accept: accept.into(), check: None, key: String::new() };
-        // The files as they are now are what the yes discards: one written
-        // to after the question opened stops it.
-        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "discard", asking, |asking, _| Ok(asking)));
+        // The files as they are now are what the yes discards, and what the
+        // question says: one written to after the question opened stops it.
+        work.run(view, Some(Doing::Reading), move |connection, id| onward::asked(connection, id, "discard", asking, onward::discarding));
         Outcome::Stay
     }
 

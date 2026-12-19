@@ -18,6 +18,10 @@ pub(crate) struct Discard {
     pub branch: String,
     /// Every changed path, and the old name of a renamed one.
     pub paths: Vec<String>,
+    /// Each changed file: its path, its old name or nothing, and what
+    /// discarding does to it: `new` leaves the folder, `deleted` comes
+    /// back, `changed` goes back to the last commit.
+    pub files: Vec<(String, String, &'static str)>,
     root: String,
     head: String,
     status: [u8; 32],
@@ -53,12 +57,19 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
         return Err(CONFLICTS);
     }
     let mut paths: Vec<String> = Vec::new();
+    let mut files = Vec::new();
     for row in &rows {
         for path in row.from.iter().chain([&row.path]) {
             if !paths.contains(path) {
                 paths.push(path.clone());
             }
         }
+        let kind = match (row.index, row.disk) {
+            (b'?' | b'A', _) => "new",
+            (b'D', _) | (_, b'D') => "deleted",
+            _ => "changed",
+        };
+        files.push((row.path.clone(), row.from.clone().unwrap_or_default(), kind));
     }
     if paths.is_empty() {
         return Err(NOTHING);
@@ -66,13 +77,9 @@ pub(crate) fn discard_preview(root: &str) -> Result<Discard> {
     // A file written again since it was shown is not what was chosen.
     let mut seen = listed.into_bytes();
     for path in &paths {
-        let meta = fs::symlink_metadata(Path::new(root).join(path)).ok();
-        let size = meta.as_ref().map_or(u64::MAX, std::fs::Metadata::len);
-        let time = meta.and_then(|meta| meta.modified().ok()).and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |time| time.as_nanos());
-        seen.extend(size.to_le_bytes());
-        seen.extend(time.to_le_bytes());
+        seen.extend(stamp(&Path::new(root).join(path)));
     }
-    Ok(Discard { branch, paths, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings })
+    Ok(Discard { branch, paths, files, root: root.into(), head: head.trim().into(), status: crate::sys::sha256(&seen), settings })
 }
 
 /// The stash entries, newest first: each one's commit and its message.
@@ -118,6 +125,22 @@ pub(crate) fn discard(preview: Discard, files: Option<&[&str]>, name: &str) -> R
     update(&mut git, Some(&names), 60, KEEP_FAILED)?;
     let kept = entries(&root).into_iter().next().filter(|(id, said)| Some(id) != before.as_ref() && said.ends_with(&message)).ok_or(KEEP_FAILED)?;
     Ok((kept.0, chosen.len()))
+}
+
+/// The size, times and file number of a file as it is, or that it is not
+/// there: a file written again, even to the same size and time, as `cp -p`
+/// or `touch -r` leave it, has another stamp.
+pub(super) fn stamp(path: &Path) -> Vec<u8> {
+    let mut stamp = Vec::with_capacity(48);
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            for value in [meta.len(), meta.ino(), meta.mtime() as u64, meta.mtime_nsec() as u64, meta.ctime() as u64, meta.ctime_nsec() as u64] {
+                stamp.extend(value.to_le_bytes());
+            }
+        }
+        Err(_) => stamp.extend(u64::MAX.to_le_bytes()),
+    }
+    stamp
 }
 
 /// The paths a stash entry holds: its changes to tracked files and the new
