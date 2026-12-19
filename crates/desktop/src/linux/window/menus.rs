@@ -1,4 +1,5 @@
-//! The primary menu, the header bar's actions and the keys they show.
+//! The primary menu, opened from the button Moonship draws for it at the
+//! strip's start, and the keys the menus show.
 //! The App describes its commands once, in the shape of a macOS menu bar.
 //! Here they take the places and the keys a GNOME or KDE terminal gives
 //! them. Every item is one of the App's own commands.
@@ -525,11 +526,7 @@ fn has_command_tag(s: &State, tag: isize) -> bool {
 
 fn menu_visible(s: &State) -> bool {
     let main = s.main_popover.get();
-    let fallback = s.fallback_popover.get();
-    unsafe {
-        (!main.is_null() && gtk_widget_get_visible(main) != 0)
-            || (!fallback.is_null() && gtk_widget_get_visible(fallback) != 0)
-    }
+    unsafe { !main.is_null() && gtk_widget_get_visible(main) != 0 }
 }
 
 /// Adds an item to a section of a menu, and its action to the group once.
@@ -631,16 +628,16 @@ fn rebuild_gtk_menu(s: &State) {
 
         let main = s.main_popover.get();
         if main.is_null() {
+            // It opens under the button Moonship draws for it, as its own
+            // menus open under theirs: no arrow, its start at the button's.
             let pop = gtk_popover_menu_new_from_model_full(root, GTK_POPOVER_MENU_SLIDING);
+            gtk_popover_set_has_arrow(pop, 0);
+            gtk_widget_set_halign(pop, GTK_ALIGN_START);
             connect(pop, c"closed", main_popover_closed as *const ());
-            gtk_menu_button_set_popover(s.menu_button, pop);
+            gtk_widget_set_parent(pop, s.overlay);
             s.main_popover.set(pop);
         } else {
             gtk_popover_menu_set_menu_model(main, root);
-        }
-        let fallback = s.fallback_popover.get();
-        if !fallback.is_null() {
-            gtk_popover_menu_set_menu_model(fallback, root);
         }
         let old_model = s.menu_model.replace(root);
         if !old_model.is_null() {
@@ -657,34 +654,16 @@ pub(super) fn sync_fullscreen() {
 
 pub(super) fn open_main_menu() {
     let Some(s) = current() else { return };
-    if s.menu_model.get().is_null() {
+    let pop = s.main_popover.get();
+    if s.menu_model.get().is_null() || pop.is_null() {
         return;
     }
     unsafe {
-        if gtk_widget_get_mapped(s.menu_button) != 0 {
-            let pop = s.main_popover.get();
-            if !pop.is_null() && gtk_widget_get_visible(pop) != 0 {
-                gtk_menu_button_popdown(s.menu_button);
-            } else {
-                gtk_menu_button_popup(s.menu_button);
-            }
-            return;
-        }
-        // In full screen the header bar is away: the menu opens at the corner.
-        let mut fallback = s.fallback_popover.get();
-        if fallback.is_null() {
-            fallback = gtk_popover_menu_new_from_model_full(s.menu_model.get(), GTK_POPOVER_MENU_SLIDING);
-            gtk_popover_set_has_arrow(fallback, 0);
-            gtk_widget_set_halign(fallback, GTK_ALIGN_START);
-            connect(fallback, c"closed", main_popover_closed as *const ());
-            gtk_widget_set_parent(fallback, s.overlay);
-            s.fallback_popover.set(fallback);
-        }
-        if gtk_widget_get_visible(fallback) != 0 {
-            gtk_popover_popdown(fallback);
+        if gtk_widget_get_visible(pop) != 0 {
+            gtk_popover_popdown(pop);
         } else {
-            gtk_popover_set_pointing_to(fallback, &[8, 8, 1, 1]);
-            gtk_popover_popup(fallback);
+            gtk_popover_set_pointing_to(pop, &s.menu_at.get());
+            gtk_popover_popup(pop);
         }
     }
 }
@@ -695,9 +674,9 @@ pub(super) unsafe fn uninstall(s: &State) {
         if !popup.is_null() {
             gtk_widget_unparent(popup);
         }
-        let fallback = s.fallback_popover.replace(ptr::null_mut());
-        if !fallback.is_null() {
-            gtk_widget_unparent(fallback);
+        let main = s.main_popover.replace(ptr::null_mut());
+        if !main.is_null() {
+            gtk_widget_unparent(main);
         }
         let model = s.menu_model.replace(ptr::null_mut());
         if !model.is_null() {

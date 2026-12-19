@@ -130,7 +130,7 @@ impl Bar {
             strip.actions.push((Button::Sidebar, self.toggle()));
             x = if self.listed() { x } else { self.toggle().x + side + px(6.) };
         }
-        let mut end = bounds.x + bounds.width - px(8.);
+        let mut end = bounds.x + bounds.width - px(8.) - self.frame_end_room();
         end -= side;
         strip.actions.push((Button::Panel, square(end)));
         end -= px(GAP);
@@ -191,7 +191,7 @@ impl Bar {
             strip.actions.push((Button::Sidebar, self.toggle()));
             x = if self.listed() { x } else { self.toggle().x + side + px(6.) };
         }
-        let mut end = bounds.x + bounds.width - px(8.);
+        let mut end = bounds.x + bounds.width - px(8.) - self.frame_end_room();
         let (tabs, done) = self.workspace_tabs();
         let panes = !tabs.is_empty();
         if self.panel_fits() || panes {

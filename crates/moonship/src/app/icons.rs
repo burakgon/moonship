@@ -138,6 +138,14 @@ pub enum Icon {
     /// A temp project's tile: a rounded frame in dashes, for what is not
     /// saved. In a box of 22 points it is 20 across and its line one wide.
     Dashed,
+    /// Where the strip is the window's top (Linux): the primary menu, three
+    /// lines; and the window's own buttons, drawn in an 11-point box with
+    /// one pen: minimize, maximize, restore while maximized, and close.
+    Menu,
+    Minimize,
+    Maximize,
+    Restore,
+    Shut,
 }
 
 impl Icon {
@@ -366,12 +374,31 @@ fn gear() -> Vec<Part> {
     vec![round(rim, 0.6), ring((8.0, 8.0), 2.2)]
 }
 
+/// The window's own icons are drawn in an 11-point box with a pen of 1.15
+/// there: in the 16-point box, as much larger.
+const ELEVEN: f64 = BOX / 11.0;
+fn eleven(points: Vec<Point>) -> Part {
+    thick(stroke(points.into_iter().map(|(x, y)| (x * ELEVEN, y * ELEVEN)).collect()), 1.15 * ELEVEN)
+}
+fn eleven_frame((x, y): Point, (width, height): Point, corner: f64) -> Part {
+    thick(frame((x * ELEVEN, y * ELEVEN), (width * ELEVEN, height * ELEVEN), corner * ELEVEN), 1.15 * ELEVEN)
+}
+
 /// An icon's parts, in points of its box.
 fn shape(icon: Icon) -> Vec<Part> {
     let window = || frame((2.2, 3.0), (11.6, 10.0), 2.4);
     match icon {
         Icon::Plus => vec![line([(8.0, 3.2), (8.0, 12.8)]), line([(3.2, 8.0), (12.8, 8.0)])],
         Icon::Close => vec![line([(4.8, 4.8), (11.2, 11.2)]), line([(11.2, 4.8), (4.8, 11.2)])],
+        Icon::Menu => [3.0, 5.5, 8.0].into_iter().map(|y| eleven(vec![(1.5, y), (9.5, y)])).collect(),
+        Icon::Minimize => vec![eleven(vec![(2.0, 5.5), (9.0, 5.5)])],
+        Icon::Maximize => vec![eleven_frame((2.0, 2.0), (7.0, 7.0), 1.4)],
+        // The square in front, and behind it the upper right of a second.
+        Icon::Restore => vec![
+            eleven_frame((1.6, 3.4), (6.0, 6.0), 1.3),
+            thick(round([(3.9 * ELEVEN, 3.4 * ELEVEN), (3.9 * ELEVEN, 1.6 * ELEVEN), (9.4 * ELEVEN, 1.6 * ELEVEN), (9.4 * ELEVEN, 7.1 * ELEVEN), (7.6 * ELEVEN, 7.1 * ELEVEN)], 1.3 * ELEVEN), 1.15 * ELEVEN),
+        ],
+        Icon::Shut => vec![eleven(vec![(2.3, 2.3), (8.7, 8.7)]), eleven(vec![(8.7, 2.3), (2.3, 8.7)])],
         Icon::Check => vec![thick(line([(3.6, 8.4), (6.5, 11.3), (12.5, 4.9)]), 2.2)],
         Icon::Unchecked => vec![thick(frame((1.6, 1.6), (12.8, 12.8), 3.6), 1.32)],
         Icon::Search => vec![ring((7.1, 7.1), 4.1), line([(10.2, 10.2), (13.2, 13.2)])],
@@ -669,7 +696,12 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 82] = [
+    const ALL: [Icon; 87] = [
+        Icon::Menu,
+        Icon::Minimize,
+        Icon::Maximize,
+        Icon::Restore,
+        Icon::Shut,
         Icon::Lock,
         Icon::LockOpen,
         Icon::Plus,

@@ -950,8 +950,9 @@ fn the_open_file_is_revealed_once_and_its_sibling_and_review_fit_the_narrow_stri
             ready(&mut app, "change open-file 1 ");
         }
     }
-    // Leave room for the extra browser button in an installed build.
-    app.ask("resize 790 620");
+    // Leave room for the extra browser button in an installed build, and
+    // on Linux for the window's own buttons at the strip's end.
+    app.ask(if cfg!(target_os = "linux") { "resize 890 620" } else { "resize 790 620" });
     let s = app.scene();
     for tab in ["file-tab Mac/Guide.md ", "file-tab Linux/Guide.md ", "review-tab changes "] {
         assert!(s.contains(tab), "{tab} missing in {s}");

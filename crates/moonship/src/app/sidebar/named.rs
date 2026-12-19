@@ -229,6 +229,12 @@ impl Bar {
         [settings, Rect { x: foot.x + foot.width - width, y, width, height }]
     }
 
+    /// The computer's name and its cuts, to be measured: whole, then a
+    /// letter shorter at a time with an ellipsis.
+    pub(super) fn computer_texts(&self) -> Vec<(Style, String)> {
+        name_cuts(&self.computer_words()).into_iter().map(|cut| (Style::Message, cut)).collect()
+    }
+
     /// The name of the computer in front, as its heading says it.
     pub(super) fn computer_words(&self) -> String {
         self.list.groups.iter().find(|group| group.name == self.list.active).map_or_else(|| Group::local().title().to_owned(), |group| group.title().to_owned())
@@ -295,15 +301,25 @@ impl Bar {
                     p.fill(r, 8., c.hover);
                 }
                 let ink = if over { c.label } else { c.secondary };
-                let chevron = Rect { x: r.x + r.width - p.px(8. + 12.), width: p.px(12.), ..r };
-                p.icon(chevron, Icon::Down, ink);
-                let mark = Rect { x: r.x + p.px(10.), width: p.px(16.), ..r };
-                let words = Rect { x: mark.x + p.px(24.), width: chevron.x - p.px(6.) - (mark.x + p.px(24.)), ..r };
-                // Narrow, the name goes whole before the mark does: never
-                // cut in a word.
+                // The name has all the row's room: first the room round
+                // the mark and the chevron is tightened, then the name is
+                // cut at its end with an ellipsis. It never goes while a
+                // few letters fit: a mark alone tells nobody which
+                // computer it is.
                 let name = self.computer_words();
-                if self.wide(Style::Message, &name) <= words.width {
-                    p.text(words, &name, Style::Message, Align::Start, ink);
+                let room = |lead: f64, gap: f64, tail: f64| r.width - p.px(lead + 16. + gap + tail + 12. + 8.);
+                let tight = self.wide(Style::Message, &name) > room(10., 8., 6.);
+                let (lead, gap, tail, end) = if tight { (6., 6., 4., 4.) } else { (10., 8., 6., 8.) };
+                let chevron = Rect { x: r.x + r.width - p.px(end + 12.), width: p.px(12.), ..r };
+                p.icon(chevron, Icon::Down, ink);
+                let mark = Rect { x: r.x + p.px(lead), width: p.px(16.), ..r };
+                let x = mark.x + mark.width + p.px(gap);
+                let words = Rect { x, width: chevron.x - p.px(tail) - x, ..r };
+                // The longest of its cuts that fits whole: each is drawn
+                // once, however the list's edge is dragged.
+                let shown = name_cuts(&name).into_iter().find(|cut| self.wide(Style::Message, cut) <= words.width);
+                if let Some(shown) = shown {
+                    p.text(words, &shown, Style::Message, Align::Start, ink);
                 }
                 p.icon(mark, Icon::Monitor, ink);
                 true
@@ -351,4 +367,19 @@ impl Bar {
     pub fn bell_button(&self) -> Option<Rect> {
         self.listed().then(|| self.bell_rect())
     }
+}
+
+/// A name whole, then cut a letter at a time from its end, each cut with an
+/// ellipsis, down to its first letter.
+fn name_cuts(name: &str) -> Vec<String> {
+    let chars: Vec<char> = name.chars().collect();
+    let mut cuts = vec![name.to_owned()];
+    for n in (1..chars.len()).rev() {
+        let kept: String = chars.iter().take(n).collect();
+        let cut = format!("{}…", kept.trim_end());
+        if !kept.trim_end().is_empty() && !cuts.contains(&cut) {
+            cuts.push(cut);
+        }
+    }
+    cuts
 }

@@ -51,6 +51,7 @@ library!(c"libgtk-4.so.1",
     gtk_gesture_single_set_button(gesture:Ptr,button:u32);
     gtk_gesture_single_get_current_button(gesture:Ptr) -> u32;
     gtk_gesture_set_state(gesture:Ptr,state:i32) -> i32;
+    gtk_event_controller_reset(controller:Ptr);
     gtk_im_multicontext_new() -> Ptr;
     gtk_im_context_set_client_widget(im:Ptr,area:Ptr);
     gtk_im_context_set_use_preedit(im:Ptr,use_preedit:i32);
@@ -76,6 +77,9 @@ library!(c"libgtk-4.so.1",
     gdk_toplevel_lower(surface:Ptr) -> i32;
     gdk_toplevel_show_window_menu(surface:Ptr,event:Ptr) -> i32;
     g_value_unset(v:*mut Value);
+    g_value_set_int(v:*mut Value,n:i32);
+    g_type_name(kind:usize) -> *const c_char;
+    gdk_display_get_default() -> Ptr;
     g_object_set_property(o:Ptr,prop:*const c_char,v:*const Value);
     g_object_get_property(o:Ptr,prop:*const c_char,v:*mut Value);
     gdk_event_get_surface(event:Ptr) -> Ptr;
@@ -182,6 +186,38 @@ pub(super) fn cursor(rect: [usize; 4]) {
 
 const G_TYPE_BOOLEAN: usize = 20;
 const G_TYPE_STRING: usize = 64;
+const G_TYPE_INT: usize = 24;
+/// GTK's font DPI that scales nothing: 96, in its units of 1/1024.
+const UNSCALED_DPI: i32 = 96 * 1024;
+
+/// GTK's own parts (the menus, the dialogs) draw their type at the size
+/// Moonship draws its own. On Wayland the surface already carries the
+/// display's scale; a font DPI is meant for X11, where it is the only scale
+/// there is (Plasma writes 96 x its scale into GTK's settings for its X11
+/// programs), and GTK applies it on top of the surface's: its type came out
+/// twice scaled, 1.45 x 1.45 at 1.45. Moonship's own type takes no font DPI,
+/// so GTK's takes none either, in this process only. Under X11 nothing
+/// changes: there the DPI stays, as it is the scale.
+pub(super) unsafe fn unscale_type() {
+    // SAFETY: GTK is initialized; an instance starts with the pointer to
+    // its class, and a class with its type.
+    unsafe {
+        let display = gdk_display_get_default();
+        let settings = gtk_settings_get_default();
+        if display.is_null() || settings.is_null() || !has_setting(settings, c"gtk-xft-dpi") {
+            return;
+        }
+        let kind = **display.cast::<*const usize>();
+        if text(g_type_name(kind)) != "GdkWaylandDisplay" {
+            return;
+        }
+        let mut v = Value { kind: 0, data: [0; 2] };
+        g_value_init(&mut v, G_TYPE_INT);
+        g_value_set_int(&mut v, UNSCALED_DPI);
+        g_object_set_property(settings, c"gtk-xft-dpi".as_ptr(), &v);
+        g_value_unset(&mut v);
+    }
+}
 const PREFER_DARK: &CStr = c"gtk-application-prefer-dark-theme";
 /// GTK 4.20 and later read the desktop's light or dark preference here.
 const COLOR_SCHEME: &CStr = c"gtk-interface-color-scheme";
@@ -1208,6 +1244,15 @@ fn mouse(controller: Ptr, kind: MouseKind, count: i32, x: f64, y: f64) {
     let _ = VIEW.mouse(kind, button, x, y, held, count.max(0) as usize);
     s.dragging.set(ptr::null_mut());
     s.drag_clicks.set(0);
+    // The compositor took the press to move the window and ends the move
+    // itself: GTK never hears that button let go. Its press is let go of
+    // here, and the App's with it, as GTK's own title bar does; else the
+    // next press was lost and nothing lit under the pointer until then.
+    if s.moving.replace(false) {
+        s.pressed.set(None);
+        unsafe { gtk_event_controller_reset(controller) };
+        let _ = VIEW.mouse(MouseKind::Up, button, x, y, held, 1);
+    }
     if kind == MouseKind::Down {
         let popup = s.popover.get();
         if !popup.is_null() && unsafe { gtk_widget_get_visible(popup) != 0 } {
@@ -1217,6 +1262,53 @@ fn mouse(controller: Ptr, kind: MouseKind, count: i32, x: f64, y: f64) {
             }
         }
     }
+}
+
+pub(super) fn decoration_layout() -> String {
+    let settings = unsafe { gtk_settings_get_default() };
+    if settings.is_null() || !unsafe { has_setting(settings, c"gtk-decoration-layout") } {
+        return "menu:minimize,maximize,close".into();
+    }
+    unsafe { string_setting(settings, c"gtk-decoration-layout") }
+}
+
+/// A right press (1) or a middle press (2) on the strip's empty room, as
+/// the desktop says for a title bar: GTK's `gtk-titlebar-right-click` and
+/// `gtk-titlebar-middle-click`.
+pub(super) fn title_bar_press(button: usize) -> bool {
+    let s = state();
+    let event = s.dragging.get();
+    let key = match button {
+        1 => c"gtk-titlebar-right-click",
+        2 => c"gtk-titlebar-middle-click",
+        _ => return false,
+    };
+    if event.is_null() || unsafe { gtk_window_is_fullscreen(s.native) != 0 } {
+        return false;
+    }
+    unsafe {
+        let settings = gtk_settings_get_default();
+        let action = if settings.is_null() || !has_setting(settings, key) { String::new() } else { string_setting(settings, key) };
+        let surface = gdk_event_get_surface(event);
+        match action.as_str() {
+            "menu" => {
+                gdk_toplevel_show_window_menu(surface, event);
+            }
+            "minimize" => gtk_window_minimize(s.native),
+            "lower" => {
+                gdk_toplevel_lower(surface);
+            }
+            "toggle-maximize" | "toggle-maximize-horizontally" | "toggle-maximize-vertically" => {
+                if gtk_window_is_maximized(s.native) != 0 {
+                    gtk_window_unmaximize(s.native);
+                } else {
+                    gtk_window_maximize(s.native);
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
 }
 
 pub(super) fn begin_move() -> bool {
@@ -1251,6 +1343,7 @@ pub(super) fn begin_move() -> bool {
             let scale = VIEW.size().2;
             (sx, sy) = (x / scale, y / scale);
         }
+        s.moving.set(true);
         gdk_toplevel_begin_move(
             gdk_event_get_surface(event),
             gdk_event_get_device(event),

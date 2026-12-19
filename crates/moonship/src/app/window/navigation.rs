@@ -194,6 +194,12 @@ impl Viewer {
                     view.request_frame();
                     return true;
                 }
+                // A right or a middle press on the strip's empty room does
+                // what the desktop says for a title bar (Linux).
+                #[cfg(target_os = "linux")]
+                if !left && bar.frame.is_some() && hit.is_none() && bar.moves_window(m.x, m.y) && view.title_bar_press(m.button) {
+                    return true;
+                }
                 if !left {
                     let on_chrome = hit.is_some() || bar.owns(m.x) || bar.tab_at(m.x, m.y).is_some() || bar.document_at(m.x, m.y).is_some();
                     return on_chrome && (self.context_menu(view, m.x, m.y, m.modifiers) || hit.is_some());
@@ -255,8 +261,59 @@ impl Viewer {
             Button::Run => return self.run_button(view),
             Button::OpenIn => return self.open_in_button(view),
             Button::Actions | Button::Editors | Button::Folded => return,
+            // `frame_input` answers for them, before anything else.
+            Button::MainMenu | Button::Window(_) => return,
         };
         self.handle(view, Event::Command(command as isize));
+    }
+
+    /// The primary menu's button and the window's own, where Moonship's
+    /// strip is the window's top (Linux): before anything else, as a title
+    /// bar's are, also while a card or a dialog stands open. The menu opens
+    /// as its button is pressed; a window button acts where it is let go of.
+    #[cfg(target_os = "linux")]
+    pub(super) fn frame_input(&mut self, view: View, event: &Event) -> bool {
+        let Event::Mouse(m) = event else { return false };
+        let Some(bar) = &mut self.bar else { return false };
+        let held = bar.pressed.get().filter(|button| matches!(button, Button::MainMenu | Button::Window(_)));
+        let at = bar.button_at(m.x, m.y).filter(|button| matches!(button, Button::MainMenu | Button::Window(_)));
+        match m.kind {
+            MouseKind::Moved => {
+                if (at.is_some() || bar.pointing_at_frame()) && bar.point_at(Some((m.x, m.y))) {
+                    view.tool_tip(bar.tip().as_deref());
+                    view.request_frame();
+                }
+                false
+            }
+            MouseKind::Down => {
+                let Some(button) = at.filter(|_| m.button == 0) else { return false };
+                // The menu opens, and the press goes on: a card or a
+                // popover open puts itself away as at any press outside it.
+                if button == Button::MainMenu {
+                    view.open_main_menu();
+                    return false;
+                }
+                bar.pressed.set(Some(button));
+                view.tool_tip(None);
+                view.request_frame();
+                true
+            }
+            MouseKind::Dragged => held.is_some(),
+            MouseKind::Up => {
+                let Some(button) = held else { return false };
+                bar.pressed.set(None);
+                view.request_frame();
+                if at == Some(button) {
+                    match button {
+                        Button::Window(sidebar::Control::Minimize) => view.minimize(),
+                        Button::Window(sidebar::Control::Maximize) => view.toggle_maximize(),
+                        Button::Window(sidebar::Control::Close) => view.close_window(),
+                        _ => {}
+                    }
+                }
+                true
+            }
+        }
     }
 
     /// Shows one side of the panel.

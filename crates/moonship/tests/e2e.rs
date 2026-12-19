@@ -6242,22 +6242,27 @@ fn rows_the_sidebar_holds_whole_are_drawn_once_as_its_edge_is_dragged_across_the
     let off = edge as isize - 284 * scale as isize;
     let at = |points: usize| (points * scale) as isize + off;
     assert_eq!(app.ask(&format!("mouse down 0 {edge} {y}")), "ok");
-    // Once across and back, for what shows only where there is room for
-    // it whole, as the computer's name at the list's foot (0.30).
-    assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(400))), "ok");
+    let across = |app: &mut AppWindow| {
+        for points in 241..=400 {
+            let drawn = app.frames();
+            assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(points))), "ok");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while app.frames() == drawn {
+                assert!(Instant::now() < deadline, "no frame drawn at {points} points");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    };
+    // Once across and back first, for what is cut to its room: the
+    // computer's name at the list's foot has a cut for each few points
+    // (0.31), each drawn once.
+    assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(240))), "ok");
     app.frame(&ms);
+    across(&mut app);
     assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(240))), "ok");
     app.frame(&ms);
     let before = uploaded(&mut app);
-    for points in 241..=400 {
-        let drawn = app.frames();
-        assert_eq!(app.ask(&format!("mouse drag 0 {} {y}", at(points))), "ok");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while app.frames() == drawn {
-            assert!(Instant::now() < deadline, "no frame drawn at {points} points");
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
+    across(&mut app);
     assert_eq!(app.ask(&format!("mouse up 0 {} {y}", at(400))), "ok");
     app.describe_until(|d| d.find("card", "window").is_some_and(|card| card[0] == 400 * scale));
     assert_eq!(uploaded(&mut app), before, "labels were drawn anew for each width");
