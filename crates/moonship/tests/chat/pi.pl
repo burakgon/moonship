@@ -95,6 +95,10 @@ while (defined(my $in = take())) {
         respond($in, { steering => [@steering], followUp => [] });
         logged('cleared', @steering);
         @steering = ();
+    } elsif ($type eq 'bash') {
+        logged('bash', $in->{command}, $in->{excludeFromContext} ? 'hidden' : 'shown');
+        out({ type => 'bash_execution_update', id => $in->{id}, delta => "ran $in->{command}\n" });
+        respond($in, { output => "ran $in->{command}\n", exitCode => 0, cancelled => JSON::PP::false, truncated => JSON::PP::false });
     } elsif ($type eq 'abort') {
         respond($in);
     } elsif ($type eq 'prompt') {

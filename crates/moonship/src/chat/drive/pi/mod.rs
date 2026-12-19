@@ -108,6 +108,9 @@ pub struct Pi {
     allowed: HashSet<String>,
     /// The runs Pi began by itself, for their turns' ids.
     own: u64,
+    /// A command of the person's (`!` or `!!` in Pi's prompt) that runs:
+    /// the id of Pi's `bash` and its step.
+    bash: Option<(String, J)>,
     /// What it offers: models, levels of thinking, commands.
     models: Vec<J>,
     levels: Vec<String>,
@@ -158,6 +161,7 @@ impl Pi {
             asked: 0,
             allowed: HashSet::new(),
             own: 0,
+            bash: None,
             models: Vec::new(),
             levels: Vec::new(),
             commands: Vec::new(),
@@ -371,6 +375,37 @@ impl Pi {
                 {
                     self.events.push(Event::State(J::obj().with("context", J::obj().with("used", used).with("of", of))));
                 }
+                // What the whole conversation took, as the read part's card
+                // shows it: input, cached, output and cost.
+                if let Some(tokens) = data.get("tokens") {
+                    let count = |key: &str| tokens.num(key).filter(|n| *n >= 0.0 && *n < 1e13).unwrap_or(0.0);
+                    let mut usage = J::obj().with("input", count("input") + count("cacheWrite")).with("cached", count("cacheRead")).with("output", count("output"));
+                    if let Some(cost) = data.num("cost").filter(|c| *c >= 0.0 && *c < 1e9) {
+                        usage.set("cost", cost);
+                    }
+                    self.events.push(Event::State(J::obj().with("usage", usage)));
+                }
+            }
+            // A command of the person's ended: its whole output, its exit.
+            "bash" => {
+                let Some((_, mut step)) = self.bash.take() else { return };
+                if ok {
+                    let out = data.str("output").unwrap_or_default();
+                    file::output(&mut step, out);
+                    if let Some(exit) = data.num("exitCode").filter(|n| n.fract() == 0.0 && n.abs() < 1e9) {
+                        step.set("exit", exit);
+                    }
+                }
+                let stopped = data.flag("cancelled");
+                let failed = !ok || data.num("exitCode").is_some_and(|n| n != 0.0);
+                step.set("title", "Ran");
+                step.set("state", if failed || stopped { "failed" } else { "done" });
+                if !ok {
+                    step.set("out", error.as_str());
+                }
+                self.events.push(Event::Set(step));
+                self.finish(if stopped { "stopped" } else { "done" });
+                self.call(J::obj().with("type", "get_session_stats"), "stats", true);
             }
             "prompt" => {
                 let item = self.first.clone();
@@ -607,6 +642,17 @@ impl Pi {
                 crate::chat::pictures::give(&mut step, content, None);
                 self.events.push(Event::Set(step));
             }
+            "bash_execution_update" => {
+                let Some((id, step)) = self.bash.as_mut() else { return };
+                if record.str("id") != Some(id.as_str()) {
+                    return;
+                }
+                let mut all = step.str("out").unwrap_or_default().to_owned();
+                all.push_str(record.str("delta").unwrap_or_default());
+                file::output(step, &all);
+                let step = step.clone();
+                self.events.push(Event::Set(step));
+            }
             "session_info_changed" => {
                 let name = record.str("name").map(str::to_owned);
                 self.named(name.as_deref());
@@ -624,11 +670,19 @@ impl Pi {
                 self.events.push(Event::State(J::obj().with("phase", J::Null)));
                 if let Some(result) = record.get("result").filter(|r| matches!(r, J::Obj(_))) {
                     let tokens = |n: Option<f64>| n.filter(|n| *n >= 0.0 && *n < 1e12).map(|n| n as u64);
-                    let said = match (tokens(result.num("tokensBefore")), tokens(result.num("estimatedTokensAfter"))) {
+                    let (before, after) = (tokens(result.num("tokensBefore")), tokens(result.num("estimatedTokensAfter")));
+                    let said = match (before, after) {
                         (Some(before), Some(after)) => format!("The conversation was compacted, from {} to about {} tokens.", thousands(before), thousands(after)),
                         _ => "The conversation was compacted.".to_owned(),
                     };
-                    self.note("plain", &said);
+                    // Marked as the read part's notes of a compaction are.
+                    self.notes += 1;
+                    let mut note = J::obj().with("id", format!("note-{}-{}", self.nonce, self.notes)).with("kind", "note").with("tone", "plain").with("text", said).with("of", "compact");
+                    if let (Some(before), Some(after)) = (before, after) {
+                        note.set("from", before as f64);
+                        note.set("to", after as f64);
+                    }
+                    self.events.push(Event::Set(note));
                 } else if record.flag("aborted") {
                     // Stopped by the person: nothing more to say.
                 } else if let Some(error) = record.str("errorMessage") {
@@ -759,6 +813,9 @@ impl Pi {
         }
         for (_, (id, kind, all)) in std::mem::take(&mut self.parts) {
             self.events.push(Event::Set(J::obj().with("id", id).with("kind", kind).with("text", all)));
+        }
+        if let Some((_, step)) = self.bash.take() {
+            self.events.push(Event::Set(step.with("title", "Ran").with("state", "stopped")));
         }
         for (_, step) in std::mem::take(&mut self.steps) {
             self.events.push(Event::Set(step.with("state", "stopped")));
@@ -918,6 +975,31 @@ impl Driver for Pi {
     }
 
     fn send(&mut self, message: &Message) -> Result<bool, String> {
+        // A line that begins with `!` runs as a command, as in Pi's own
+        // prompt; `!!` keeps its output from the model (rpc-commands.md, bash).
+        if let Some(line) = message.text.strip_prefix('!').filter(|_| message.files.is_empty()) {
+            let (hidden, command) = match line.strip_prefix('!') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, line.trim()),
+            };
+            if !command.is_empty() {
+                if self.turn {
+                    return Err("Pi runs a command once it is quiet. Send it again then.".into());
+                }
+                self.start()?;
+                let step = file::step(&format!("bash-{}-{}", self.nonce, self.next + 1), "bash", &J::obj().with("command", command), &self.folder);
+                let id = self.call(J::obj().with("type", "bash").with("command", command).with("excludeFromContext", hidden), "bash", false);
+                self.events.push(Event::Set(step.clone()));
+                self.events.push(Event::Sent(message.id.to_owned()));
+                self.bash = Some((id, step));
+                self.turn = true;
+                self.end = None;
+                if let Some(p) = self.process.as_mut() {
+                    p.turn(true);
+                }
+                return Ok(true);
+            }
+        }
         self.start()?;
         let mut text = message.text.to_owned();
         let mut images = Vec::new();
@@ -992,6 +1074,10 @@ impl Driver for Pi {
             return Ok(());
         }
         self.stopping = true;
+        if self.bash.is_some() && !hard {
+            self.call(J::obj().with("type", "abort_bash"), "abort", true);
+            return Ok(());
+        }
         if hard {
             if let Some(process) = self.process.as_mut() {
                 process.end();

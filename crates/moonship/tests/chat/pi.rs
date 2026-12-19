@@ -34,6 +34,11 @@ fn pi_streams_its_turn_offers_its_own_models_and_a_stop_gives_back_what_waited_i
     send(&mut client, "run the bench");
     let ran = quiet(&mut client);
     assert!(ran.contains(r#""title":"Ran""#) && ran.contains(r#""what":"cargo bench""#) && ran.contains(r#""out":"bench ok""#), "{ran}");
+    // A line that begins with `!` runs as a command, as in Pi's prompt.
+    send(&mut client, "!!ls -a");
+    let ran = quiet(&mut client);
+    assert!(ran.contains(r#""what":"ls -a""#) && ran.contains(r#""out":"ran ls -a\n""#) && ran.contains(r#""exit":0"#), "{ran}");
+    assert!(log(&ms).contains("bash ls -a hidden"), "{}", log(&ms));
     // Its own models and levels, chosen as Pi takes them.
     let chosen = client.ask_lines(r#"{"do":"option","id":"model","value":"stand/argon"}"#).join("\n");
     let chosen = chosen + &client.until(|l| l.contains(r#""value":"stand/argon""#)).join("\n");
