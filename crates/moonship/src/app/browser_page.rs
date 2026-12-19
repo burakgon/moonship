@@ -11,7 +11,7 @@ use super::{
     renderer::{Align, Mark},
     sidebar::Rect,
     text_field::{TextField, visible},
-    theme::{Rgb, Theme},
+    theme::{Theme, scale},
 };
 use crate::cookies::{Engine, Failure, Site, Source};
 use desktop::window::{self, Event, KeyKind, MouseKind, Pointer, View, modifiers};
@@ -315,8 +315,9 @@ impl BrowserPage {
         let mut spots = Vec::new();
         let mut words = Vec::new();
         let head = Rect { height: px(HEAD), ..sheet };
-        let esc = wide(Style::Age, "esc", scale) + px(10.);
-        let close = Rect { x: sheet.x + sheet.width - px(18.) - esc, y: head.y + (head.height - px(18.)) / 2, width: esc, height: px(18.) };
+        // Its close, as Settings has it: Esc in a cap.
+        let esc = super::look::close_wide(scale);
+        let close = Rect { x: sheet.x + sheet.width - px(14.) - esc, y: head.y + (head.height - px(24.)) / 2, width: esc, height: px(24.) };
         spots.push((Spot::Close, close));
         let title = Rect { x: sheet.x + px(24.), y: head.y, width: close.x - sheet.x - px(36.), height: head.height };
         let body = Rect { x: sheet.x, y: head.y + head.height, width: sheet.width, height: sheet.height - head.height };
@@ -965,10 +966,9 @@ impl BrowserPage {
     pub fn draw(&self, facts: &Facts, size: (usize, usize), scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
         let layout = self.lay_out(facts, size, scale);
         let c = &theme.chrome;
-        let scrim = if theme.is_dark() { [0, 0, 0, 0x66] } else { [0x14, 0x1e, 0x3c, 0x2e] };
-        marks.push(card::filled(Rect { x: 0, y: 0, width: size.0 as i32, height: size.1 as i32 }, 0., 1., scrim));
-        card::frame(layout.sheet, scale, theme, marks);
         let mut p = Paint { marks, scale };
+        // A page as Settings is.
+        super::look::page(&mut p, size, layout.sheet, theme);
         let lit = |spot: &Spot| self.hover.as_ref() == Some(spot);
         let focused = |spot: &Spot| self.focus.as_ref() == Some(spot);
         let profiles = facts.profiles;
@@ -978,8 +978,8 @@ impl BrowserPage {
         };
         p.text(layout.title, &title, Style::Dialog, Align::Start, c.label);
         let hair = p.px(1.).max(1);
-        p.fill(Rect { x: layout.sheet.x, y: layout.body.y, width: layout.sheet.width, height: hair }, 0., c.rule);
-        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., c.rule);
+        p.fill(Rect { x: layout.sheet.x, y: layout.body.y, width: layout.sheet.width, height: hair }, 0., theme.edge());
+        p.fill(Rect { x: layout.list.x + layout.list.width, y: layout.body.y, width: hair, height: layout.body.height }, 0., theme.edge());
         let mut caret = None;
         // The list.
         let edge = p.px(2.);
@@ -987,10 +987,8 @@ impl BrowserPage {
         for (spot, r) in &layout.spots {
             let Spot::Row(id) = spot else { continue };
             let chosen = *id == self.chosen;
-            if chosen {
-                p.fill(*r, 10., c.tab);
-            } else if lit(spot) {
-                p.fill(*r, 10., c.hover);
+            if chosen || lit(spot) {
+                p.fill(*r, scale::HIGHLIGHT, theme.over());
             }
             let tile = Rect { x: r.x + p.px(9.), y: r.y + (r.height - p.px(30.)) / 2, width: p.px(30.), height: p.px(30.) };
             draw_tile(&mut p, tile, profiles, id, theme);
@@ -1014,7 +1012,7 @@ impl BrowserPage {
         p.marks.push(Mark::Clip(None));
         if let Some(r) = layout.rect(&Spot::Add) {
             if lit(&Spot::Add) || focused(&Spot::Add) {
-                p.fill(r, 8., c.hover);
+                p.fill(r, scale::HIGHLIGHT, theme.over());
             }
             p.sized(Rect { x: r.x + p.px(4.), width: p.px(16.), ..r }, Icon::Plus, 14., c.secondary);
             p.text(Rect { x: r.x + p.px(28.), width: r.width - p.px(28.), ..r }, "New Profile", Style::Entry, Align::Start, c.label);
@@ -1059,16 +1057,9 @@ impl BrowserPage {
             let seen = !clip_detail || !of_detail || (r.y >= layout.detail.y && r.y + r.height <= layout.detail.y + layout.detail.height);
             match spot {
                 Spot::Row(_) | Spot::Add => {}
-                Spot::Close => {
-                    p.fill(r, 5., c.rule);
-                    p.fill(Rect { x: r.x + 1, y: r.y + 1, width: r.width - 2, height: r.height - 2 }, 4., tint(c.card, 0xff));
-                    p.text(r, "esc", Style::Age, Align::Center, c.tertiary);
-                }
+                Spot::Close => super::look::close(&mut p, r, lit(spot), theme),
                 Spot::Name | Spot::Search => {
-                    if focused(spot) {
-                        card::ring(&mut p, r, 7., theme);
-                    }
-                    p.fill(r, 7., c.tile);
+                    super::look::field(&mut p, r, super::look::State::REST.focused(focused(spot)), theme);
                     let (field, placeholder) = match spot {
                         Spot::Name => (&self.name, "A name"),
                         _ => match &self.import {
@@ -1084,10 +1075,9 @@ impl BrowserPage {
                     if *spot == Spot::Name
                         && self.saved.is_some_and(|at| at.elapsed() < card::SAVED_FOR)
                     {
+                        // The window's one Saved.
                         let w = card::saved_wide(scale);
-                        let at = Rect { x: r.x + r.width + p.px(10.), width: w, ..r };
-                        p.sized(Rect { width: p.px(14.), ..at }, Icon::Check, 12., theme.status_label("done"));
-                        p.text(Rect { x: at.x + p.px(16.), width: w, ..at }, card::SAVED, Style::Note, Align::Start, theme.status_label("done"));
+                        p.saved(Rect { x: r.x + r.width + p.px(10.), width: w, ..r }, theme);
                     }
                 }
                 Spot::Colour(at) => {
@@ -1102,19 +1092,13 @@ impl BrowserPage {
                 }
                 Spot::NewPages => {
                     let on = profiles.new_pages == self.chosen;
-                    if focused(spot) {
-                        card::ring(&mut p, r, 10., theme);
-                    }
-                    p.fill(r, 10., if on { tint(theme.accent(), 0xff) } else { tint(c.label, 0x30) });
-                    let side = r.height - p.px(4.);
-                    let x = if on { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
-                    p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
+                    super::look::switch(&mut p, r, on, super::look::State::hover(lit(spot)).focused(focused(spot)), theme);
                 }
                 Spot::Source(at) => {
                     let Some(import) = &self.import else { continue };
                     let Some(source) = import.source(*at) else { continue };
                     if lit(spot) || focused(spot) {
-                        p.fill(r, 10., if focused(spot) { c.tab } else { c.hover });
+                        p.fill(r, scale::HIGHLIGHT, theme.over());
                     }
                     let tile = Rect { x: r.x + p.px(8.), y: r.y + (r.height - p.px(30.)) / 2, width: p.px(30.), height: p.px(30.) };
                     p.fill(tile, 8., c.tile);
@@ -1135,15 +1119,12 @@ impl BrowserPage {
                     let Step::Sites { sites, .. } = &import.step else { continue };
                     p.marks.push(Mark::Clip(Some(layout.sites)));
                     if lit(spot) {
-                        p.fill(r, 7., c.hover);
+                        p.fill(r, scale::HIGHLIGHT, theme.over());
                     }
                     let ticked = import.ticked.contains(name);
                     let side = p.px(16.);
                     let square = Rect { x: r.x + p.px(8.), y: r.y + (r.height - side) / 2, width: side, height: side };
-                    p.fill(square, 4.5, if ticked { tint(theme.accent(), 255) } else { tint(c.label, 0x30) });
-                    if ticked {
-                        p.sized(square, Icon::Check, 14., [0xff; 3]);
-                    }
+                    super::look::check(&mut p, square, ticked, super::look::State::REST, theme);
                     let count = sites.iter().find(|site| site.name == *name).map_or(0, |site| site.count);
                     let said = if count == 1 { "1 cookie".to_owned() } else { format!("{count} cookies") };
                     let w = wide(Style::Message, &said, scale);
@@ -1281,18 +1262,16 @@ enum Look {
 }
 
 fn draw_button(p: &mut Paint<'_, '_>, r: Rect, text: &str, look: Look, over: bool, focused: bool, theme: &Theme) {
-    let c = &theme.chrome;
-    if focused {
-        card::ring(p, r, 8., theme);
-    }
-    let (under, ink): (_, Rgb) = match look {
-        Look::Accent => (tint(theme.accent(), if over { 0xe0 } else { 0xff }), [0xff; 3]),
-        Look::Off => (tint(c.label, 0x14), c.tertiary),
-        Look::Danger => (if over { c.hover } else { c.tile }, theme.status_label("error")),
-        Look::Plain => (if over { c.hover } else { c.tile }, c.label),
+    use super::look::{Kind, State};
+    // The window's buttons: the one the page is for in the label's ink,
+    // what destroys in red.
+    let (kind, off) = match look {
+        Look::Accent => (Kind::Primary, false),
+        Look::Off => (Kind::Plain, true),
+        Look::Danger => (Kind::Danger, false),
+        Look::Plain => (Kind::Plain, false),
     };
-    p.fill(r, 8., under);
-    p.text(r, text, Style::Tab, Align::Center, ink);
+    super::look::button(p, r, text, None, kind, State { hover: over, pressed: false, off, focus: focused }, theme);
 }
 
 /// A profile's tile: its colour and first letter, the globe of Default,
