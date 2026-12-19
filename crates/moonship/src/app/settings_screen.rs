@@ -646,7 +646,7 @@ impl Row {
             Row::Voice | Row::Language | Row::TalkKey | Row::Sends | Row::Silence | Row::Words | Row::Hears(_) | Row::Microphone | Row::Tidy => voice_line(self, settings),
             Row::Browser => "Pages of each profile keep their own sign-ins. Cookies come along from Chrome, Safari or Firefox.".into(),
             Row::Projects => "Where projects and their workspaces go, branch names, and cleanup.".into(),
-            Row::Writer => "The agent that writes them when you press the sparkle beside the field. By default the workspace's own.".into(),
+            Row::Writer => "When the message is left empty, or you press Write message. By default the workspace's own agent.".into(),
             Row::PullWatch => "Looks at GitHub every two minutes for the workspaces that are open: marks in the list, and alerts when checks fail, a review comes or it merges.".into(),
             Row::Profiles => "Accounts, programs and what each agent starts with.".into(),
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
@@ -2877,7 +2877,7 @@ impl SettingsScreen {
                 let (shown, ink) = if value.is_empty() || state.off { (if value.is_empty() { empty.to_owned() } else { value }, c.tertiary) } else { (value, c.label) };
                 p.text(text, &shown, Style::Quiet, Align::Start, ink);
             }
-            Part::Sounds | Part::Bar | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(_) => {
+            Part::Sounds | Part::Bar | Part::Awake | Part::Sidebar(_) | Part::AgentUpdates | Part::PullWatch | Part::GoOn | Part::Ghostty | Part::Merged | Part::Voice | Part::Sends | Part::Git(GitRow::Wrap | GitRow::Whitespace | GitRow::Drafts) => {
                 let settings = now.settings;
                 let on = match part {
                     Part::Git(row) => row.on(&settings.git),
@@ -2900,7 +2900,7 @@ impl SettingsScreen {
                 let check = Rect { x: r.x + (r.width - side) / 2, y: r.y + (r.height - side) / 2, width: side, height: side };
                 the::check(p, check, self.ticked(part, now), state, theme);
             }
-            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace | Part::AddKey(_) | Part::Test | Part::Forget(_) => {
+            Part::Agents | Part::Profiles | Part::Computers | Part::CheckUpdates | Part::File | Part::Licences | Part::Shortcuts | Part::Browser | Part::Projects | Part::Play | Part::ResetAgent | Part::ResetPlace | Part::AddKey(_) | Part::Test | Part::Forget(_) | Part::Git(GitRow::Hooks) => {
                 the::button(p, r, &self.button(part, now), None, Kind::Plain, state, theme);
             }
             Part::Pick(i) => {
