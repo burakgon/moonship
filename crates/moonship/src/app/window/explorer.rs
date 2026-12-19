@@ -736,9 +736,10 @@ impl Layout {
         let bottom = panel.y + panel.height - px(4.);
         let told = tree.manage.told().map(|undo| {
             let bar = Rect { x: panel.x + px(6.), y: bottom - px(34.), width: panel.width - px(12.), height: px(34.) };
+            // As the window's toast has its Undo: the words at its end.
             let button = undo.then(|| {
-                let w = px(56.);
-                Rect { x: bar.x + bar.width - w - px(6.), y: bar.y + px(5.), width: w, height: px(24.) }
+                let w = (crate::app::glyphs::Style::Heading.wide("Undo") * scale).ceil() as i32;
+                Rect { x: bar.x + bar.width - px(12.) - w - px(6.), y: bar.y, width: w + px(12.), height: bar.height }
             });
             (bar, button)
         });

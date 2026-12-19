@@ -153,14 +153,9 @@ impl Manage {
 
     pub(super) fn draw_told(&self, p: &mut Paint<'_, '_>, bar: Rect, undo: Option<Rect>, over: bool, theme: &Theme) {
         let Some(told) = &self.told else { return };
-        let c = &theme.chrome;
-        p.fill(bar, 7., c.tile);
-        let words = Rect { x: bar.x + p.px(10.), width: undo.map_or(bar.width - p.px(20.), |u| u.x - bar.x - p.px(16.)), ..bar };
-        p.text(words, &told.words, Style::Message, Align::Start, c.label);
-        if let Some(u) = undo {
-            p.fill(u, 5., if over { c.tile } else { c.group });
-            p.text(u, "Undo", Style::Strong, Align::Center, c.label);
-        }
+        // The window's toast, its Undo at its end.
+        let toast = crate::app::look::Toast { icon: None, words: &told.words, action: undo.map(|_| "Undo") };
+        crate::app::look::toast(p, bar, &toast, over, theme);
     }
 }
 

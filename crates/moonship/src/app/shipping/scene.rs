@@ -808,16 +808,15 @@ fn restorable(d: &mut Draft<'_>, area: Rect, y: i32, branch: &str, to: &str) -> 
 /// kept meanwhile.
 fn offer(d: &mut Draft<'_>, area: Rect, y: i32, (said, name): (&str, &str), (action, link_words, link_name): (Action, &str, &str), kept: &str) -> i32 {
     let c = d.theme.chrome;
-    let row = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width: area.width - d.px(24.), height: d.px(LINE) };
-    let link_width = d.wide(Style::Note, link_words) + d.px(4.);
-    let said_shown = cut(Style::Note, said, f64::from(row.width - link_width - d.px(6.)).max(20.) / d.p.scale).into_owned();
-    let width = d.wide(Style::Note, &said_shown);
-    d.p.text(Rect { width, ..row }, &said_shown, Style::Note, Align::Start, c.label);
-    let link = Rect { x: row.x + width + d.px(6.), width: link_width, y: row.y - d.px(4.), height: row.height + d.px(8.) };
-    if d.over(action) {
-        d.p.fill(link, 5., c.hover);
-    }
-    d.p.text(Rect { x: link.x + d.px(2.), y: row.y, height: row.height, ..link }, link_words, Style::Note, Align::Start, c.status[1]);
+    // The window's toast: what was done, and its way back at its end.
+    let room = area.width - d.px(24.);
+    let link_width = (Style::Heading.wide(link_words) * d.p.scale).ceil() as i32 + d.px(12.);
+    let said_shown = cut(Style::Quiet, said, f64::from(room - link_width - d.px(25.)).max(20.) / d.p.scale).into_owned();
+    let toast = crate::app::look::Toast { icon: None, words: &said_shown, action: Some(link_words) };
+    let width = crate::app::look::toast_wide(&toast, d.p.scale).min(room);
+    let row = Rect { x: area.x + d.px(12.), y: y + d.px(8.), width, height: d.px(34.) };
+    let over = d.over(action);
+    let link = crate::app::look::toast(&mut d.p, row, &toast, over, d.theme).unwrap_or(row);
     d.say(format_args!("ship {name}"), row, said);
     d.say(format_args!("ship {link_name}"), link, link_words);
     d.hit(action, link);
