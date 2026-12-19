@@ -1016,7 +1016,7 @@ impl Core {
             (sys::EVFILT_TIMER, _) if ev.ident == SETTLE => self.settle(),
             (sys::EVFILT_TIMER, _) if ev.ident >= LOOK => self.find_shown((ev.ident - LOOK) as u32),
             // The list is tended as the turn ends.
-            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => {}
+            (sys::EVFILT_TIMER, _) if ev.ident == list::TIMER => self.list_timer(),
             (sys::EVFILT_TIMER, _) => self.resume_owner_gone(ev.ident as Pid),
             _ => {}
         }
@@ -1503,7 +1503,7 @@ impl Core {
             Request::Models { .. } => Reply::Failed { reason: "model lists are served by the host".into() },
             Request::DevelopmentServers | Request::Preview { .. } | Request::Chat { .. } =>
                 Reply::Failed { reason: "previews require an active Bridge".into() },
-            Request::List(words) => self.list_request(&words),
+            Request::List(words) => self.list_request(client, &words),
             Request::Handoff | Request::Wait { .. } | Request::Attach { .. } | Request::Sidebar | Request::ToolCall { .. } | Request::Consult(_) | Request::LegacyConsult(_) => {
                 unreachable!("answered by serve_inbox")
             }

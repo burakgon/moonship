@@ -879,7 +879,9 @@ impl Talk {
                                 marking.keep();
                             }
                         }
-                        _ if primary && base == "z" && shift || primary && base == "y" => marking.redo(),
+                        // ⇧⌘Z: ⌘Y is Resume a Conversation's, in the File
+                        // menu.
+                        _ if primary && base == "z" && shift => marking.redo(),
                         _ if primary && base == "z" => marking.undo(),
                         _ if primary || k.modifiers & (modifiers::CONTROL | modifiers::OPTION) != 0 => return true,
                         _ => {

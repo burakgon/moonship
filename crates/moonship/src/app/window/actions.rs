@@ -45,8 +45,9 @@ enum Done {
     Output { terminal: u32, words: String },
     /// The address a server said, once.
     Address { terminal: u32, url: String },
-    /// What a computer answered for the Edit Actions page.
-    Page { root: String, answer: Result<String, String> },
+    /// What a computer answered for the Edit Actions page; after a
+    /// refusal, what it says now.
+    Page { root: String, answer: Result<String, String>, now: Option<String> },
     /// What went wrong, in words for the person.
     Said(String),
 }
@@ -129,15 +130,16 @@ impl Viewer {
                 self.desk.addresses.insert(terminal, url.clone());
                 self.open_address(view, terminal, &url);
             }
-            Done::Page { root, answer } => {
+            Done::Page { root, answer, now } => {
                 if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
                     match answer {
                         Ok(body) => {
                             page.told(&body);
                             view.waker().wake_after(crate::app::card::SAVED_FOR + Duration::from_millis(5));
                         }
-                        Err(message) => page.failed(message),
+                        Err(message) => page.refused(message, now.as_deref()),
                     }
+                    self.page_asks(view, Outcome::Stay);
                     // What the list of projects says changed with it.
                     if let Some(bar) = &mut self.bar {
                         bar.projects.refresh();
@@ -732,7 +734,7 @@ impl Viewer {
         view.request_frame();
         if let Some(page) = self.desk.page.as_mut().filter(|page| page.root == root) {
             page.choose(id);
-            return;
+            return self.page_asks(view, Outcome::Stay);
         }
         self.agents_card = None;
         self.usage_popover = None;
@@ -754,7 +756,13 @@ impl Viewer {
     /// a thread of their own, the last answer the list it shows.
     pub(super) fn page_asks(&mut self, view: View, outcome: Outcome) {
         match outcome {
-            Outcome::Stay => {}
+            // A repository's key the form shows is seen.
+            Outcome::Stay => {
+                let seeing = self.desk.page.as_mut().map_or(Outcome::Stay, Page::seeing);
+                if matches!(seeing, Outcome::Ask(_)) {
+                    self.page_asks(view, seeing);
+                }
+            }
             Outcome::Close => self.close_actions_page(view),
             Outcome::Ask(asks) => {
                 let Some(page) = &self.desk.page else { return };
@@ -772,7 +780,9 @@ impl Viewer {
                             break;
                         }
                     }
-                    if tx.send(Done::Page { root, answer }).is_ok() {
+                    // A refusal shows what the project says now.
+                    let now = answer.is_err().then(|| crate::app::projects::request(&route, &["actions", root.as_str()]).ok()).flatten();
+                    if tx.send(Done::Page { root, answer, now }).is_ok() {
                         waker.wake();
                     }
                 });

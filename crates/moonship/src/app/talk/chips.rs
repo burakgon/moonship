@@ -152,6 +152,14 @@ pub fn long_paste(text: &str) -> bool {
 /// What a pasted text's chip is called, and what it says under that.
 pub const PASTED: &str = "Pasted text";
 
+/// The name of the file a quote too long for a draft goes as: where it
+/// is from, the last part of a path or an address.
+pub fn quote_file_name(from: &str) -> String {
+    let short = from.rsplit('/').map(str::trim).find(|s| !s.is_empty()).unwrap_or("a selection");
+    let short: String = short.chars().filter(|c| !c.is_control()).take(60).collect();
+    format!("Quote of {short}.txt")
+}
+
 pub fn pasted_lines(lines: usize) -> String {
     if lines == 1 { "1 line".to_owned() } else { format!("{lines} lines") }
 }
@@ -175,17 +183,13 @@ pub fn keep_pasted(text: &str) -> Option<PathBuf> {
 }
 
 /// A new file, empty, for what a draft keeps of its own among the drafts
-/// (a long paste, a picture marked): this user's alone, those nobody came
-/// back to for three months gone, as parked drafts go.
+/// (a long paste, a picture marked): this user's alone. Those nobody came
+/// back to for three months go, where no draft names them.
 pub fn kept_path(kind: &str, extension: &str) -> Option<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let folder = folder(kind)?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).ok()?;
-    for old in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-        if old.metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(90 * 86_400))) {
-            let _ = std::fs::remove_file(old.path());
-        }
-    }
+    sweep(&folder);
     let mut mark = [0u8; 8];
     crate::sys::random(&mut mark).ok()?;
     let name: String = mark.iter().map(|b| format!("{b:02x}")).collect();
@@ -194,12 +198,67 @@ pub fn kept_path(kind: &str, extension: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Takes away the files of `folder` nobody came back to for three months
+/// that no field kept and no draft put aside names. Where one of those
+/// cannot be read, nothing goes.
+fn sweep(folder: &std::path::Path) {
+    let old = |meta: &std::fs::Metadata| meta.is_file() && meta.modified().is_ok_and(|at| at.elapsed().is_ok_and(|age| age > std::time::Duration::from_secs(90 * 86_400)));
+    let gone: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().filter(|e| e.metadata().is_ok_and(|m| old(&m))).map(|e| e.path()).collect();
+    if gone.is_empty() {
+        return;
+    }
+    let Some(named) = drafts_kept() else { return };
+    for path in gone {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str())
+            && !named.iter().any(|draft| draft.contains(name))
+        {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Every draft kept on this computer, as written: each chat's field and
+/// every list put aside. None where one of them cannot be read.
+fn drafts_kept() -> Option<Vec<String>> {
+    let mut drafts = Vec::new();
+    let fields = crate::restore::path()?.parent()?.join("drafts");
+    let entries = match std::fs::read_dir(&fields) {
+        Ok(entries) => entries.collect::<Result<Vec<_>, _>>().ok()?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return None,
+    };
+    for entry in entries {
+        let path = entry.path();
+        if path.extension().is_some_and(|e| e == "json") && entry.metadata().ok()?.is_file() {
+            drafts.push(String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned());
+        }
+    }
+    for path in crate::app::kept::all("parked").ok()? {
+        if let Some(bytes) = crate::app::kept::read(&path).ok()? {
+            drafts.push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Some(drafts)
+}
+
+/// A file a draft kept of its own, taken up again: it counts as come back
+/// to. Files of the person's own, dropped in, are never touched.
+pub fn come_back_to(path: &std::path::Path) {
+    let ours = ["pasted", "marked"].iter().filter_map(|kind| folder(kind)).any(|folder| path.starts_with(folder));
+    if ours && let Ok(file) = std::fs::File::options().write(true).open(path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+}
+
 /// Drafts put aside, of a project of a computer, the newest last: each
 /// the whole of a field as `Composer::draft` gives it, with when it was
 /// parked and the conversation it was written in.
 pub struct Parked {
     path: Option<PathBuf>,
     pub drafts: Vec<J>,
+    /// Why the list on the disk could not be read: it is never written
+    /// over, and nothing is put aside or let go until it can be.
+    pub unreadable: Option<String>,
 }
 
 /// No more are kept of a project: the oldest goes.
@@ -215,21 +274,40 @@ pub fn parked_changes() -> u64 {
 
 impl Parked {
     pub fn of(computer: &str, project: &str) -> Parked {
-        let path = crate::app::kept::path("parked", &[computer, project]);
-        let drafts = path
-            .as_deref()
-            .and_then(crate::app::kept::get)
-            .and_then(|bytes| J::parse(&String::from_utf8_lossy(&bytes)))
-            .map(|j| j.as_arr().iter().filter(|d| matches!(d, J::Obj(_))).cloned().collect())
-            .unwrap_or_default();
-        Parked { path, drafts }
+        Parked::at(crate::app::kept::path("parked", &[computer, project]))
+    }
+
+    /// The list kept at `path`. A file that is there and cannot be read,
+    /// or is no list, is not taken for an empty list.
+    pub fn at(path: Option<PathBuf>) -> Parked {
+        let read = path.as_deref().map_or(Ok(None), crate::app::kept::read);
+        let (drafts, unreadable) = match read {
+            Ok(None) => (Vec::new(), None),
+            Ok(Some(bytes)) => match String::from_utf8(bytes).ok().and_then(|text| J::parse(&text)) {
+                Some(J::Arr(list)) => (list.into_iter().filter(|d| matches!(d, J::Obj(_))).collect(), None),
+                _ => (Vec::new(), Some("it is not a list this Moonship reads".to_owned())),
+            },
+            Err(why) => (Vec::new(), Some(why)),
+        };
+        Parked { path, drafts, unreadable }
+    }
+
+    /// What the field says where the list could not be read.
+    pub fn unreadable_words(why: &str) -> String {
+        format!("The drafts put aside here could not be read ({why}): none is put aside or let go until they can be.")
     }
 
     fn keep(&self) -> Result<(), String> {
+        if let Some(why) = &self.unreadable {
+            return Err(Self::unreadable_words(why));
+        }
         let Some(path) = &self.path else { return Err("There is nowhere to keep it.".into()) };
         let bytes = if self.drafts.is_empty() { Vec::new() } else { J::Arr(self.drafts.clone()).text().into_bytes() };
         PARKED_CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        crate::app::kept::put(path, &bytes).map_err(|e| format!("It could not be kept ({e})."))
+        crate::app::kept::put(path, &bytes).map_err(|e| match e.kind() {
+            std::io::ErrorKind::FileTooLarge => format!("The drafts put aside in this project would pass {} MB with this one: let one go first (/drafts).", crate::app::kept::MOST >> 20),
+            _ => format!("It could not be kept ({e})."),
+        })
     }
 
     /// Puts a draft aside; whether it was kept. A full list takes no more
@@ -246,7 +324,27 @@ impl Parked {
         Ok(())
     }
 
-    /// Takes a draft up again, by its place in the list: it leaves the list.
+    /// Takes a draft up again, by its place in the list, and puts `field`
+    /// (what stood in the field) aside, with the draft still in the list:
+    /// where that write fails, both are where they were. The draft is let
+    /// go (`take`) once the field kept it, so that a window that ends
+    /// between leaves it put aside as well, never lost.
+    pub fn take_up(&mut self, at: usize, field: Option<J>, chat: &str) -> Result<J, String> {
+        if let Some(why) = &self.unreadable {
+            return Err(Self::unreadable_words(why));
+        }
+        let draft = self.drafts.get(at).cloned().ok_or("That draft is put aside no more.")?;
+        if let Some(field) = field {
+            self.drafts.push(field.with("parked", crate::chat::js::now_ms()).with("chat", chat));
+            if let Err(why) = self.keep() {
+                self.drafts.pop();
+                return Err(why);
+            }
+        }
+        Ok(draft)
+    }
+
+    /// Lets a draft go, by its place in the list.
     pub fn take(&mut self, at: usize) -> Option<J> {
         if at >= self.drafts.len() {
             return None;
@@ -303,5 +401,70 @@ mod tests {
         assert_eq!(super::super::queue::unquoted(&message(std::slice::from_ref(&words), "")), (String::new(), 1));
         assert_eq!(super::super::queue::unquoted("> not a quote of ours\nbut said"), ("but said".to_owned(), 1));
         assert_eq!(Quote::of(&code.j()), Some(code));
+    }
+
+    /// A folder of the test's own under the temporary folder.
+    fn folder_of(test: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("ms-write-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn texts(parked: &Parked) -> Vec<String> {
+        parked.drafts.iter().map(|d| d.str("text").unwrap_or_default().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_list_put_aside_that_cannot_be_read_back_is_never_written_over() {
+        let folder = folder_of("unread");
+        let path = folder.join("list");
+        // A list of 5 MB on the disk: more than is ever read back.
+        let big = J::Arr(vec![J::obj().with("text", "x".repeat(5 << 20)), J::obj().with("text", "the second")]).text();
+        std::fs::write(&path, &big).unwrap();
+        let mut parked = Parked::at(Some(path.clone()));
+        let refused = parked.park(J::obj().with("text", "a new thought"), "c1");
+        assert!(std::fs::read(&path).unwrap() == big.as_bytes(), "the list was written over");
+        assert!(refused.as_ref().is_err_and(|why| why.contains("could not be read")), "{refused:?}");
+        assert!(parked.unreadable.is_some() && parked.drafts.is_empty());
+        // Nor is one taken up or let go.
+        assert!(parked.take_up(0, Some(J::obj().with("text", "field")), "c1").is_err() && parked.take(0).is_none());
+        assert!(std::fs::read(&path).unwrap() == big.as_bytes(), "the list was written over");
+        // A park that would take a list past what is read back is refused,
+        // the list as it was.
+        let small = folder.join("small");
+        let mut parked = Parked::at(Some(small.clone()));
+        parked.park(J::obj().with("text", "first"), "c1").unwrap();
+        let before = std::fs::read(&small).unwrap();
+        let refused = parked.park(J::obj().with("text", "y".repeat(4 << 20)), "c1");
+        assert!(refused.as_ref().is_err_and(|why| why.contains("would pass 4 MB")), "{refused:?}");
+        assert_eq!(std::fs::read(&small).unwrap(), before);
+        assert_eq!(texts(&parked), ["first"]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_draft_taken_up_and_the_field_put_aside_in_its_place_go_together_or_not_at_all() {
+        let folder = folder_of("swap");
+        let path = folder.join("list");
+        let mut parked = Parked::at(Some(path.clone()));
+        parked.park(J::obj().with("text", "a"), "c1").unwrap();
+        parked.park(J::obj().with("text", "b"), "c1").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        // What stands in the field cannot be put aside: the draft stays
+        // put aside, and the field keeps what it holds.
+        let field = J::obj().with("text", "z".repeat(4 << 20));
+        assert!(parked.take_up(0, Some(field), "c2").is_err());
+        assert!(std::fs::read(&path).unwrap() == before, "the list changed");
+        assert_eq!(texts(&parked), ["a", "b"]);
+        assert_eq!(texts(&Parked::at(Some(path.clone()))), ["a", "b"]);
+        // Within the room: the field is put aside while the draft taken
+        // up is still there, and it goes once the field kept it.
+        let taken = parked.take_up(0, Some(J::obj().with("text", "c")), "c2").unwrap();
+        assert_eq!(taken.str("text"), Some("a"));
+        assert_eq!(texts(&Parked::at(Some(path.clone()))), ["a", "b", "c"]);
+        assert!(parked.take(0).is_some());
+        assert_eq!(texts(&Parked::at(Some(path.clone()))), ["b", "c"]);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

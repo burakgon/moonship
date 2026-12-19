@@ -161,13 +161,16 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
           [--when made|deleting] [--shared]
                                         keep an action: --shared in the repository's
                                         .moonship/actions.json, else on this computer
-  actions FOLDER edit NAME [--name NAME] [--command COMMAND] [--icon ICON]
+  actions FOLDER edit ID [--name NAME] [--command COMMAND] [--icon ICON]
           [--key N] [--opens|--no-opens] [--when made|deleting|never]
           [--shared|--own]              change one, or move it
-  actions FOLDER remove NAME            take one away
-  actions FOLDER allow NAME | deny NAME let the repository's action run at its moment
-  actions FOLDER run NAME [--wait]      run one in a tab of the workspace in FOLDER;
-                                        --wait answers how it ended and its last lines
+  actions FOLDER remove ID              take one away
+  actions FOLDER allow ID [--shown HASH] | deny ID
+                                        let the repository's action run at its moment;
+                                        --shown HASH only if it is still that one
+  actions FOLDER run ID [--wait]        run one in a tab of the workspace in FOLDER;
+                                        --wait answers how it ended and its last lines;
+                                        a name serves for ID where one action alone has it
   delete ID [KEY]                       show what deleting a workspace takes and
                                         keeps, then delete it with the key shown
   files ID [KEY]                        the project's files, one to a line: in its
@@ -426,7 +429,7 @@ fn actions_request(mut stream: UnixStream, route: Route, folder: &str, change: &
 /// the workspace there, named after it; and with `wait`, answers how it
 /// ended and the end of what it said once it did.
 fn run_action(mut stream: UnixStream, folder: &str, name: &str, wait: bool) -> Result<String, String> {
-    let (listed, _) = actions::find(folder, name).ok_or_else(|| format!("This project has no action called {name}."))?;
+    let (listed, _) = actions::find(folder, name)?;
     let (_, _, env) = crate::cli::local_shell(&crate::settings::current());
     let open = Request::Open { argv: vec![format!("{}{}", actions::WORD, listed.id)], cwd: folder.trim_end_matches('/').to_owned(), env };
     stream.set_read_timeout(Some(Duration::from_secs(15))).map_err(|_| UPDATE)?;

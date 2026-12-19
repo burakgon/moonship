@@ -211,6 +211,10 @@ impl Claude {
         if self.parity.shell.is_some() {
             return Err("A command of yours still runs: wait for it, or stop it.".into());
         }
+        // Its work in the background would end with the conversation.
+        if let Some(what) = self.behind_now() {
+            return Err(format!("Claude Code still runs {what} in the background. Ask it to stop that, or close the chat."));
+        }
         if let Some(mut process) = self.process.take() {
             self.panels_lost();
             process.rest();
@@ -231,6 +235,27 @@ impl Claude {
         self.events.push(Event::State(J::obj().with("context", J::Null)));
         self.note("plain", "A new conversation begins here: Claude Code no longer has what was said above in mind.", None);
         Ok(())
+    }
+
+    /// What Claude Code runs in the background, as a person knows it: a
+    /// command, a sub-agent, or how many there are.
+    fn behind_now(&self) -> Option<String> {
+        // Begun in the background, its result not yet come.
+        let begun = self.tasks.values().filter(|t| t.behind && self.tools.contains_key(&t.tool) && !self.behind.contains_key(&t.tool)).count();
+        let count = self.behind.len() + begun;
+        if count == 0 {
+            return self.background.then(|| "something".to_owned());
+        }
+        if count > 1 {
+            return Some(format!("{count} things"));
+        }
+        let Some(step) = self.behind.values().next() else { return Some("something".into()) };
+        let said = |name: &str| step.input.str(name).map(|s| s.lines().next().unwrap_or_default().chars().take(60).collect::<String>()).filter(|s| !s.trim().is_empty());
+        Some(match step.name.as_str() {
+            "Bash" => said("command").map_or_else(|| "a command".into(), |c| format!("`{c}`")),
+            "Agent" | "Task" => said("description").map_or_else(|| "a sub-agent".into(), |d| format!("the sub-agent “{d}”")),
+            _ => "something".into(),
+        })
     }
 
     /// What `/status` shows of Claude Code: what it said of itself and
@@ -414,7 +439,11 @@ fn context(answer: &J, folder: &str) -> J {
         .iter()
         .filter_map(|f| {
             let path = f.str("path")?;
-            Some(J::obj().with("path", path).with("shown", crate::chat::holds::shown(std::path::Path::new(path), std::path::Path::new(folder))).with("tokens", f.num("tokens").unwrap_or(0.0)))
+            let mut row = J::obj().with("path", path).with("shown", crate::chat::holds::shown(std::path::Path::new(path), std::path::Path::new(folder))).with("tokens", f.num("tokens").unwrap_or(0.0));
+            if let Some(to) = crate::chat::holds::leads_out(std::path::Path::new(path)) {
+                row.set("link", to);
+            }
+            Some(row)
         })
         .collect();
     if !files.is_empty() {

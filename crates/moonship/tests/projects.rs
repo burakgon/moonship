@@ -518,6 +518,12 @@ mod last_start;
 
 #[path = "projects/watching.rs"]
 mod watching;
+
+#[path = "projects/actions.rs"]
+mod actions;
+
+#[path = "projects/list.rs"]
+mod list;
 // For the programs the tests write, which they run at once.
 #[path = "versions/stand_ins.rs"]
 #[allow(dead_code)]

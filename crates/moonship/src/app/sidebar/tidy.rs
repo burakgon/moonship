@@ -64,8 +64,12 @@ impl Seeing {
         crate::restore::path().map(|path| path.with_file_name("list-view"))
     }
 
-    /// What the window before chose; all, where nothing was.
+    /// What the window before chose; all, where nothing was. The tests
+    /// never read the person's own.
     pub fn load() -> Seeing {
+        if cfg!(test) {
+            return Seeing::default();
+        }
         let text = Seeing::path().and_then(|path| crate::notifications::read_limited(&path, 4096)).unwrap_or_default();
         Seeing::read(&String::from_utf8_lossy(&text))
     }
@@ -89,6 +93,9 @@ impl Seeing {
     }
 
     pub fn keep(&self) {
+        if cfg!(test) {
+            return;
+        }
         if let Some(path) = Seeing::path()
             && let Err(reason) = crate::restore::write(&path, self.text().as_bytes())
         {
@@ -171,7 +178,10 @@ impl Bar {
             if let Some((put, state, touched, empty)) = of {
                 let archived = put.is_some_and(|mark| mark.put == Put::Archived);
                 let shown = !archived && seeing.filter.passes(state, touched, midnight) && !(seeing.hide_empty && empty);
-                let shelved = put.is_some();
+                // A question snoozed still needs the person: Needs You
+                // shows it where it stands.
+                let asks = state == State::Waiting && put.is_some_and(|mark| matches!(mark.put, Put::Snoozed(_)));
+                let shelved = put.is_some() && !(asks && seeing.filter == Filter::NeedsYou);
                 owner = Some(shown && !(shelved && (seeing.hide_done || seeing.filter != Filter::All)));
                 if owner == Some(true) {
                     seen.push(Seen { left, height, kind, shelved });
@@ -284,14 +294,32 @@ impl Bar {
         })
     }
 
-    /// Whether a row's workspace is muted, and that workspace.
-    pub fn muted_of(&self, computer: &str, row: &Row) -> Option<(String, bool)> {
+    /// What a row's Mute mutes, and whether it is: a task's workspace,
+    /// with all its agents; an agent of a project's own folder alone.
+    pub fn muted_of(&self, computer: &str, row: &Row) -> Option<(Row, bool)> {
         let group = self.list.groups.iter().find(|group| group.name == computer)?;
-        let entry = group.rows.iter().find(|entry| match row {
-            Row::Workspace(id) => entry.workspace == *id,
-            Row::Terminal(id) => entry.agents.iter().any(|agent| agent.terminal == *id),
-        })?;
-        Some((entry.workspace.clone(), entry.muted))
+        group.rows.iter().find_map(|entry| match row {
+            Row::Workspace(id) if entry.workspace == *id && !entry.own => Some((row.clone(), entry.muted)),
+            Row::Terminal(id) => {
+                let agent = entry.agents.iter().find(|agent| agent.terminal == *id)?;
+                Some(if entry.own { (row.clone(), agent.muted) } else { (Row::Workspace(entry.workspace.clone()), entry.muted) })
+            }
+            _ => None,
+        })
+    }
+
+    /// Whether an agent of a row asks the person now: of a task's
+    /// workspace, any of its agents and Helpers; of an agent, it or a Helper
+    /// it opened.
+    pub fn asks(&self, computer: &str, row: &Row) -> bool {
+        let Some(group) = self.list.groups.iter().find(|group| group.name == computer) else { return false };
+        group.rows.iter().any(|entry| match row {
+            Row::Workspace(id) if entry.workspace == *id => {
+                entry.state == State::Waiting || entry.agents.iter().any(|agent| agent.state == State::Waiting) || entry.helpers.iter().any(|helper| helper.state == State::Waiting)
+            }
+            Row::Terminal(id) => entry.agents.iter().any(|agent| agent.terminal == *id && agent.state == State::Waiting) || entry.helpers.iter().any(|helper| helper.under == Some(*id) && helper.state == State::Waiting),
+            _ => false,
+        })
     }
 
     /// What a row is called, for what is said of it.
@@ -526,6 +554,8 @@ pub struct Archived {
     pub project: String,
     pub at: u64,
     pub deletable: bool,
+    /// An agent in it asks now.
+    pub asks: bool,
 }
 
 impl Bar {
@@ -569,32 +599,64 @@ impl Bar {
 
     /// Whether a workspace of the computer in front is muted.
     pub fn workspace_muted(&self, workspace: &str) -> bool {
-        !workspace.is_empty() && self.sidebar.list.muted(workspace)
+        !workspace.is_empty() && self.sidebar.list.muted(&Row::Workspace(workspace.to_owned()))
     }
 
-    /// Whether the workspace of a Terminal of the computer in front is
-    /// muted.
+    /// Whether a Terminal of the computer in front is muted: its
+    /// workspace, or its tab as an agent of a project's own folder.
     pub fn terminal_muted(&self, id: u32) -> bool {
-        self.workspace_id(id).is_some_and(|ws| self.sidebar.list.muted(ws))
+        self.workspace_id(id).is_some_and(|ws| self.sidebar.list.muted(&Row::Workspace(ws.to_owned()))) || self.sidebar.list.muted(&Row::Terminal(self.root(id)))
     }
 
-    /// The kind of each agent that waits unseen, and whether its workspace
-    /// is muted: what the Dock may count.
+    /// The kind of each agent that waits unseen, and whether it is muted:
+    /// what the Dock may count.
     pub fn unseen_kinds(&self) -> impl Iterator<Item = (crate::notifications::Kind, bool)> + '_ {
         use crate::notifications::Kind;
-        // A row the person put away is not waited for.
+        // A row the person put away is not waited for, unless it asks: a
+        // question snoozed still counts.
         let put = |id: u32| match self.workspace_id(id) {
             Some(ws) if self.sidebar.list.mark(&Row::Workspace(ws.to_owned())).is_some() => true,
             _ => self.sidebar.list.mark(&Row::Terminal(self.root(id))).is_some(),
         };
-        self.sidebar.unseen.iter().filter(move |&&id| self.looked != Some(id) && !put(id)).map(|&id| {
+        self.sidebar.unseen.iter().filter(move |&&id| self.looked != Some(id)).filter_map(move |&id| {
             let kind = match self.alert_sound(id) {
                 Some(super::super::alerts::Sound::Blocked) => Kind::Asks,
                 Some(super::super::alerts::Sound::Error) => Kind::Failed,
                 _ => Kind::Done,
             };
-            (kind, self.terminal_muted(id))
+            (kind == Kind::Asks || !put(id)).then(|| (kind, self.terminal_muted(id)))
         })
+    }
+
+    /// The rows of the computer in front that are snoozed, each until when
+    /// by this computer's clock.
+    pub fn snoozed(&self) -> Vec<(Row, u64)> {
+        self.sidebar
+            .list
+            .marks
+            .iter()
+            .filter_map(|(row, mark)| match mark.put {
+                Put::Snoozed(until) => Some((row.clone(), until)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The Terminals of a row of the computer in front whose agent asks:
+    /// of a workspace, those in it; of an agent, those of its tab.
+    pub fn asking(&self, row: &Row) -> Vec<u32> {
+        let mut ids: Vec<u32> = self
+            .facts
+            .keys()
+            .copied()
+            .filter(|&id| match row {
+                Row::Workspace(ws) => self.workspace_id(id) == Some(ws.as_str()),
+                Row::Terminal(tab) => self.root(id) == *tab,
+            })
+            .filter(|&id| self.alert_sound(id) == Some(super::super::alerts::Sound::Blocked))
+            .collect();
+        ids.sort_unstable();
+        ids
     }
 
     /// The archived workspaces of the computer in front, the last archived
@@ -608,7 +670,8 @@ impl Bar {
             .filter_map(|entry| {
                 let mark = entry.put.filter(|mark| mark.put == Put::Archived)?;
                 let deletable = self.projects.workspaces.iter().find(|ws| ws.id == entry.workspace).is_none_or(|ws| ws.deletable);
-                Some(Archived { computer: group.name.clone(), workspace: entry.workspace.clone(), name: entry.name.clone(), project: entry.project.clone(), at: mark.at, deletable })
+                let asks = entry.state == State::Waiting || entry.agents.iter().any(|agent| agent.state == State::Waiting) || entry.helpers.iter().any(|helper| helper.state == State::Waiting);
+                Some(Archived { computer: group.name.clone(), workspace: entry.workspace.clone(), name: entry.name.clone(), project: entry.project.clone(), at: mark.at, deletable, asks })
             })
             .collect();
         all.sort_by_key(|one| std::cmp::Reverse(one.at));

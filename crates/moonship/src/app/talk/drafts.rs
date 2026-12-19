@@ -1,6 +1,7 @@
 //! The drafts put aside in a project (⌘S), as a panel over the field: the
 //! newest first, each with when it was put aside and what goes with it;
-//! a press or Return takes one up in the field, × or ⌘⌫ lets it go.
+//! a press or Return takes one up in the field, × or ⌘⌫ lets it go (Ctrl+
+//! Backspace on Linux).
 
 use super::chips::{Parked, parked_changes};
 use super::panel::{Do, Panel, Reply};
@@ -47,6 +48,8 @@ pub struct Drafts {
     project: String,
     /// The newest first.
     drafts: Vec<J>,
+    /// Why the list could not be read, where it could not.
+    unreadable: Option<String>,
     seen: u64,
     chosen: usize,
     /// How far its rows are scrolled, in points.
@@ -59,7 +62,7 @@ pub struct Drafts {
 
 impl Drafts {
     pub fn new(computer: &str, project: &str) -> Drafts {
-        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None };
+        let mut drafts = Drafts { computer: computer.to_owned(), project: project.to_owned(), drafts: vec![], unreadable: None, seen: u64::MAX, chosen: 0, top: 0., rows_shown: 0, hits: vec![], pressed: None };
         drafts.read();
         drafts
     }
@@ -71,7 +74,9 @@ impl Drafts {
             return;
         }
         self.seen = changes;
-        let mut drafts = Parked::of(&self.computer, &self.project).drafts;
+        let parked = Parked::of(&self.computer, &self.project);
+        self.unreadable = parked.unreadable.as_deref().map(Parked::unreadable_words);
+        let mut drafts = parked.drafts;
         drafts.reverse();
         self.drafts = drafts;
         self.chosen = self.chosen.min(self.drafts.len().saturating_sub(1));
@@ -147,7 +152,11 @@ impl Panel for Drafts {
         let title = "Drafts put aside in this project";
         let tw = px(text::wide(Style::Section, title));
         p.text(Rect { x: r.x + px(14.), width: tw + 2, ..head }, title, Style::Section, Align::Start, c.label);
-        let keys = if self.drafts.is_empty() { "" } else { "↩ takes it up · ⌘⌫ lets it go" };
+        let keys = match (self.drafts.is_empty(), cfg!(target_os = "linux")) {
+            (true, _) => "",
+            (false, false) => "↩ takes it up · ⌘⌫ lets it go",
+            (false, true) => "Return takes it up · Ctrl+Backspace lets it go",
+        };
         let kw = px(text::wide(Style::Note, keys));
         if r.x + px(14.) + tw + px(16.) + kw < close.x - px(8.) {
             p.text(Rect { x: close.x - px(8.) - kw, width: kw + 2, ..head }, keys, Style::Note, Align::Start, c.tertiary);
@@ -155,7 +164,8 @@ impl Panel for Drafts {
         p.fill(Rect { x: r.x + px(1.), y: head.y + head.height, width: r.width - px(2.), height: px(1.).max(1) }, 0., tint(c.label, 0x14));
         if self.drafts.is_empty() {
             let line = Rect { x: r.x + px(14.), y: head.y + head.height + px(8.), width: r.width - px(28.), height: px(EMPTY - 16.) };
-            p.text(line, "Nothing is put aside. ⌘S puts what the field holds here, for any chat of the project to take up.", Style::Message, Align::Start, c.secondary);
+            let words = self.unreadable.as_deref().unwrap_or("Nothing is put aside. ⌘S puts what the field holds here, for any chat of the project to take up.");
+            p.text(line, words, Style::Message, Align::Start, if self.unreadable.is_some() { c.status[2] } else { c.secondary });
             self.rows_shown = 0;
             return;
         }
@@ -240,7 +250,8 @@ impl Panel for Drafts {
         if key.composing {
             return Reply::passed();
         }
-        let command = key.modifiers & modifiers::COMMAND != 0;
+        // ⌘ is Ctrl on Linux, as in the field.
+        let primary = key.modifiers & modifiers::COMMAND != 0 || cfg!(target_os = "linux") && key.modifiers & modifiers::CONTROL != 0;
         let plain = key.modifiers & (modifiers::COMMAND | modifiers::CONTROL | modifiers::OPTION | modifiers::SHIFT) == 0;
         match key.code {
             UP if plain && !self.drafts.is_empty() => {
@@ -254,7 +265,10 @@ impl Panel for Drafts {
                 Reply::taken()
             }
             RETURN | ENTER if plain && !self.drafts.is_empty() => self.take(self.chosen),
-            BACKSPACE | FORWARD_DELETE if command && !self.drafts.is_empty() => {
+            // ⌘⌫ or ⌘⌦ lets the chosen one go, Ctrl+Backspace or Ctrl+Delete
+            // on Linux: never a key alone, which a person who meant the
+            // field would press, as nothing brings a draft back.
+            BACKSPACE | FORWARD_DELETE if primary && !self.drafts.is_empty() => {
                 let n = self.chosen;
                 self.remove(n)
             }
@@ -270,7 +284,7 @@ impl Panel for Drafts {
     }
 
     fn describe(&self, _r: Rect, out: &mut String) {
-        let _ = writeln!(out, "write-drafts {} 0 0 0 0 chosen {}", self.drafts.len(), self.chosen);
+        let _ = writeln!(out, "write-drafts {} 0 0 0 0 chosen {}{}", self.drafts.len(), self.chosen, self.unreadable.as_deref().map_or(String::new(), |w| format!(" says \"{w}\"")));
         for (spot, b) in &self.hits {
             let (name, n) = match spot {
                 Spot::Row(n) => ("write-draft", Some(*n)),

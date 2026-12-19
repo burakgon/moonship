@@ -78,6 +78,8 @@ pub struct Agent {
     pub(super) put: Option<Placed>,
     /// When the person last looked at it, by this computer's clock.
     pub(super) touched: Option<u64>,
+    /// Whether the person muted it, as an agent of a project's own folder.
+    pub(super) muted: bool,
 }
 
 impl Agent {
@@ -102,10 +104,10 @@ pub struct Helper {
     pub terminal: u32,
     icon: Icon,
     /// The agent whose row it stands under, if that has one.
-    under: Option<u32>,
+    pub(super) under: Option<u32>,
     name: String,
     line: String,
-    state: State,
+    pub(super) state: State,
     inferred: bool,
 }
 
@@ -737,9 +739,11 @@ impl Bar {
         if line == name || line.is_empty() {
             line = self.agent_named(id).filter(|agent| *agent != name).unwrap_or_default().to_owned();
         }
-        let row = Row::Terminal(id);
-        let (put, touched) = (self.sidebar.list.mark(&row), self.sidebar.list.touched(&row));
-        Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id), put, touched }
+        // Marked by its tab, as the Core marks it: a Terminal opened from
+        // another workspace goes with its opener's.
+        let row = Row::Terminal(self.root(id));
+        let (put, touched, muted) = (self.sidebar.list.mark(&row), self.sidebar.list.touched(&row), self.sidebar.list.muted(&row));
+        Agent { terminal: id, icon: self.kind(id), name, shared: 0, line, age: self.age(id), state, inferred: self.guessed(id), put, touched, muted }
     }
 
     /// A Helper is listed while it works, asks something or has an answer
@@ -909,7 +913,7 @@ impl Bar {
             waiting,
             start: None,
             put: (!own).then(|| Row::Workspace(ws.id.clone())).and_then(|row| self.sidebar.list.mark(&row)),
-            muted: self.sidebar.list.muted(&ws.id),
+            muted: self.sidebar.list.muted(&Row::Workspace(ws.id.clone())),
             touched: self.sidebar.list.touched(&Row::Workspace(ws.id.clone())),
         }
     }
@@ -1405,7 +1409,7 @@ impl Bar {
                 let Some(agent) = entry.agents.get(at) else { return };
                 self.face(place, over, theme, &mut p);
                 // An agent of a task is put away with it.
-                let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), false) } else { (None, false) };
+                let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), agent.muted) } else { (None, false) };
                 let quick = over && entry.own && self.list.row_of(place.kind).is_some();
                 let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, hue: self.profile_hue(agent.terminal), put, muted, quick, held: "" };
                 self.row_marks(&said, r, theme, &mut p);
@@ -1576,8 +1580,10 @@ impl Bar {
     /// at rest steps back behind those with news.
     fn row_marks(&self, said: &Said, r: Rect, theme: &Theme, p: &mut Paint<'_, '_>) {
         let c = &theme.chrome;
-        // One put away steps back as one at rest does.
-        let rests = said.state == State::Quiet || said.put.is_some();
+        // One put away steps back as one at rest does, unless it asks: a
+        // question stays in sight with its mark.
+        let asks = said.state == State::Waiting;
+        let rests = said.state == State::Quiet || said.put.is_some() && !asks;
         let x = r.x + p.px(WORDS);
         let mut end = r.x + r.width - p.px(10.);
         let told = r.height > p.px(36.);
@@ -1605,7 +1611,7 @@ impl Bar {
         if said.quick {
             // Its buttons, Snooze and Done, take its end.
             end = r.x + r.width - p.px(56.);
-        } else if let Some(icon) = tidy::put_icon(said.put) {
+        } else if let Some(icon) = tidy::put_icon(said.put).filter(|_| !asks) {
             p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, 13., c.tertiary);
             end -= p.px(24.);
         } else if let Some((icon, ink)) = said.state.icon(said.inferred, self.spin, theme) {
@@ -1905,6 +1911,29 @@ mod tests {
         bar.projects.index();
         bar.projects.ready = true;
         bar
+    }
+
+    #[test]
+    fn a_question_snoozed_counts_on_the_dock_and_stands_under_needs_you_and_an_answer_put_away_does_not() {
+        use crate::notifications::Kind as Rings;
+        use crate::rows::{Mark as Placed, Put, Row, Told, Why};
+        let mut bar = listing(&[("orbit", "", "orbit", "main", &[1, 3])]);
+        agent(&mut bar, 1, "done", "Finished");
+        agent(&mut bar, 3, "blocked", "Allow edit?");
+        bar.sidebar.unseen = vec![1, 3];
+        let snoozed = Placed { put: Put::Snoozed(crate::core::seconds() + 3600), at: 100, why: Why::Person };
+        let done = Placed { put: Put::Done, at: 100, why: Why::Person };
+        bar.sidebar.list = Told { marks: vec![(Row::Terminal(1), done), (Row::Terminal(3), snoozed)], ..Told::default() };
+        // Under All, both stand among those put away.
+        assert!(!names(&mut bar).iter().any(|name| name == "agent 1" || name == "agent 3"));
+        // The Dock counts the question, not the answer put away; the
+        // person's Done would leave the question in sight.
+        assert_eq!(bar.unseen_kinds().collect::<Vec<_>>(), [(Rings::Asks, false)]);
+        assert!(bar.asks("local", &Row::Terminal(3)) && !bar.asks("local", &Row::Terminal(1)));
+        // Under Needs You the question stands where it stands.
+        bar.list.seeing.filter = Filter::NeedsYou;
+        let names = names(&mut bar);
+        assert!(names.contains(&"agent 3".to_owned()) && !names.contains(&"agent 1".to_owned()), "{names:?}");
     }
 
     #[test]

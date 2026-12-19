@@ -110,8 +110,11 @@ fn rise(x: f64) -> f64 {
 #[derive(Debug, Default)]
 pub struct Player {
     made: [Option<desktop::sound::Sound>; 3],
-    /// The person's own sound, by its file, as last read.
-    own: Option<(std::path::PathBuf, Option<std::time::SystemTime>, desktop::sound::Sound)>,
+    /// The person's own sound, by the file the settings named when it was
+    /// read: none where it did not read or play.
+    own: Option<(std::path::PathBuf, Option<desktop::sound::Sound>)>,
+    /// A file being read off the window's thread.
+    reading: Option<(std::path::PathBuf, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
 }
 
 /// The largest sound file of the person's own that is read.
@@ -123,22 +126,56 @@ impl Player {
         self.play_with(sound, f32::from(volume.min(100)) / 100.);
     }
 
-    /// Plays the person's own sound file at a loudness from 0 to 100: false
-    /// where it cannot be read or played, for the window to play its own.
-    pub fn play_own(&mut self, path: &std::path::Path, volume: u8) -> bool {
-        let changed = std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok());
-        if !self.own.as_ref().is_some_and(|(was, when, _)| was == path && *when == changed) {
-            self.own = None;
-            let Some(bytes) = crate::notifications::read_limited(path, OWN_MOST) else { return false };
-            match desktop::sound::Sound::new(&bytes) {
-                Ok(sound) => self.own = Some((path.to_owned(), changed, sound)),
-                Err(reason) => {
-                    eprintln!("moonship: cannot play {}: {reason}", path.display());
-                    return false;
-                }
-            }
+    /// Reads the person's own sound file off the window's thread where the
+    /// settings name another than the one read: a file in a folder the
+    /// system keeps elsewhere may take long to come. Until it is read the
+    /// window plays its own sounds.
+    pub fn want_own(&mut self, path: Option<&std::path::Path>, waker: &desktop::window::Waker) {
+        let Some(path) = path else {
+            (self.own, self.reading) = (None, None);
+            return;
+        };
+        if self.own.as_ref().is_some_and(|(was, _)| was == path) || self.reading.as_ref().is_some_and(|(was, _)| was == path) {
+            return;
         }
-        let Some((_, _, own)) = &mut self.own else { return false };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (file, waker) = (path.to_owned(), waker.clone());
+        let spawned = std::thread::Builder::new().name("sound file".into()).spawn(move || {
+            let _ = tx.send(crate::notifications::read_limited(&file, OWN_MOST));
+            waker.wake();
+        });
+        if spawned.is_ok() {
+            self.reading = Some((path.to_owned(), rx));
+        }
+    }
+
+    /// Takes in a file that was read: its sound, kept in memory.
+    pub fn take_own(&mut self) {
+        let Some((path, rx)) = &self.reading else { return };
+        let bytes = match rx.try_recv() {
+            Ok(bytes) => bytes,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        let sound = bytes.and_then(|bytes| match desktop::sound::Sound::new(&bytes) {
+            Ok(sound) => Some(sound),
+            Err(reason) => {
+                eprintln!("moonship: cannot play {}: {reason}", path.display());
+                None
+            }
+        });
+        self.own = Some((path.clone(), sound));
+        self.reading = None;
+    }
+
+    /// Plays the person's own sound at a loudness from 0 to 100, from
+    /// memory: false where the file `path` names is not read yet or did not
+    /// play, for the window to play its own.
+    pub fn play_own(&mut self, path: &std::path::Path, volume: u8) -> bool {
+        let Some((was, Some(own))) = &mut self.own else { return false };
+        if was != path {
+            return false;
+        }
         own.set_volume(f32::from(volume.min(100)) / 100.);
         own.play()
     }

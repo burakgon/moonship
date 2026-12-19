@@ -180,16 +180,26 @@ fn usage(limits: &J) -> Usage {
 }
 
 /// Of an `account/rateLimits/updated`, whether Codex's own plan is used
-/// up: `{"until": ms}` with the latest reset of its windows at 100%, `{}`
-/// where none tells one; none while something is left.
+/// up: `{"until": ms, "span": ms}` with the latest reset of its windows at
+/// 100% and how long that window lasts, `{}` where none tells one; none
+/// while something is left.
 pub fn used_up(params: &J) -> Option<J> {
     let usage = usage(params);
     let full: Vec<&Window> = usage.windows.iter().filter(|window| window.scope.is_empty() && window.used >= 100.0).collect();
     if full.is_empty() {
         return None;
     }
-    let until = full.iter().filter_map(|window| window.resets).max();
-    Some(until.map_or_else(J::obj, |until| J::obj().with("until", until as f64 * 1000.0)))
+    // The one that starts anew last, and how long it lasts.
+    let Some(last) = full.iter().filter(|window| window.resets.is_some()).max_by_key(|window| window.resets) else { return Some(J::obj()) };
+    let mut limit = J::obj().with("until", last.resets.unwrap_or_default() as f64 * 1000.0);
+    let day = 86_400_000.0;
+    match last.kind {
+        Kind::FiveHours => limit.set("span", day * 5.0 / 24.0),
+        Kind::Week => limit.set("span", day * 7.0),
+        Kind::Month => limit.set("span", day * 31.0),
+        Kind::Other => {}
+    }
+    Some(limit)
 }
 
 /// Whether a turn ended because its plan is used up, as T3 Code classes

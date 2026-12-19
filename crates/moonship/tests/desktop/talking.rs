@@ -290,6 +290,32 @@ fn return_sends_into_the_turn_and_command_return_puts_it_in_the_queue() {
 }
 
 #[test]
+fn command_return_in_an_empty_field_sends_the_first_waiting_message_now_and_shift_command_return_is_left_to_zoom_pane() {
+    let host = Client::new();
+    let id = play(&host, RUNNING);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-step i3 ");
+    // As the owner's keyboard sends it.
+    app.ask("layout com.apple.keylayout.Turkish-QWERTY-PC");
+    for words in ["Then the changelog", "And the old numbers"] {
+        app.ask(&format!("commit {words}"));
+        press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+        until(|| host.ok(&["chat", "read", &id, "--json"]).contains(&format!(r#""text":"{words}""#)));
+    }
+    let line_of = |words: &str| host.ok(&["chat", "read", &id, "--json"]).lines().find(|l| l.contains(words)).unwrap_or_default().to_owned();
+    // ⇧⌘Return is Zoom Pane's: the field takes nothing of it.
+    assert_eq!(composer(&mut app), "");
+    press(&mut app, 0x24, COMMAND | SHIFT, ["\r"; 3]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(line_of("Then the changelog").contains(r#""state":"waiting""#), "{}", line_of("Then the changelog"));
+    // ⌘Return with nothing written: the first waiting message goes now.
+    press(&mut app, 0x24, COMMAND, ["\r"; 3]);
+    until(|| !line_of("Then the changelog").contains(r#""state":"waiting""#));
+    assert!(line_of("And the old numbers").contains(r#""state":"waiting""#), "{}", line_of("And the old numbers"));
+}
+
+#[test]
 fn escape_stops_the_turn_and_up_brings_back_what_was_said() {
     let host = Client::new();
     let id = play(&host, RUNNING);
@@ -327,6 +353,233 @@ fn a_draft_stays_with_its_chat_when_the_window_closes() {
     }
 }
 
+/// A conversation that can go back to its message, in its project.
+const BACK: &str = r#"{"agent":"claude","name":"Claude Code"}
+{"after":0,"state":{"can":["stop","queue","steer","rewind"],"form":"chat"}}
+{"after":0,"set":[{"id":"i1","kind":"user","text":"Make it faster","key":"k1","files":[],"state":"sent"},{"id":"i2","kind":"turn","began":-8000,"ms":6000,"end":"done"},{"id":"i3","kind":"text","turn":"i2","text":"It is faster."}]}
+"#;
+
+/// Going back puts the field's words aside first, by write's road: where
+/// they cannot be, nothing goes back and the field says why. Nothing is
+/// half done (0.29).
+#[test]
+fn going_back_with_words_that_cannot_be_put_aside_takes_nothing_back() {
+    use std::os::unix::fs::PermissionsExt;
+    let host = Client::new();
+    // The list of drafts put aside cannot be written: its folder is shut,
+    // or, where shutting does not hold, a file stands in its place.
+    let parked = host.0.join("state/parked");
+    std::fs::create_dir_all(&parked).unwrap();
+    std::fs::set_permissions(&parked, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::write(parked.join("probe"), "").is_ok() {
+        std::fs::remove_dir_all(&parked).unwrap();
+        std::fs::write(&parked, "").unwrap();
+    }
+    let id = play(&host, BACK);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "
+talk-said i1 ");
+    app.ask("commit half a thought");
+    assert_eq!(composer(&mut app), "half a thought");
+    let read = || host.ok(&["chat", "read", &id, "--json"]);
+    let before = read();
+    let edit = |app: &mut App| {
+        let [x, y, w, h] = rect_of(&app.scene(), "talk-said i1 ");
+        app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+        see(app, "
+talk-under i1/edit ");
+        app.click("talk-under i1/edit");
+        see(app, "
+takeback keep ");
+        app.click("takeback keep");
+    };
+    edit(&mut app);
+    see(&mut app, "talk-warning 1 0 0 0 0 The words in the field could not be put aside, so nothing was taken back.");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(read().matches(r#""kind":"#).count(), before.matches(r#""kind":"#).count(), "{}", read());
+    assert!(read().contains("It is faster."), "{}", read());
+    assert_eq!(composer(&mut app), "half a thought");
+    // Once they can be put aside: aside, back, and the message in the field.
+    if parked.is_dir() {
+        std::fs::set_permissions(&parked, std::fs::Permissions::from_mode(0o700)).unwrap();
+    } else {
+        std::fs::remove_file(&parked).unwrap();
+    }
+    edit(&mut app);
+    until(|| written(&app.scene()).as_deref() == Some("Make it faster"));
+    until(|| !read().contains("It is faster."));
+    let kept: Vec<_> = std::fs::read_dir(&parked).unwrap().filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
+    assert!(kept.iter().any(|list| list.contains("half a thought")), "{kept:?}");
+}
+
+/// Words put aside for a going back that the chat's program then refuses
+/// come back into the field: a refusal at any step leaves all as it was.
+#[test]
+fn words_put_aside_for_a_going_back_that_is_refused_come_back_into_the_field() {
+    let host = Client::new();
+    // The second message never went to the agent as one with a key: the
+    // chat's program refuses to go back to it.
+    let script = BACK.replace(
+        r#""text":"It is faster."}]}"#,
+        r#""text":"It is faster."},{"id":"i4","kind":"user","text":"Then the cache","files":[],"state":"sent"},{"id":"i5","kind":"turn","began":-4000,"ms":2000,"end":"done"},{"id":"i6","kind":"text","turn":"i5","text":"Cached."}]}"#,
+    );
+    assert!(script.contains("Cached."));
+    let id = play(&host, &script);
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-said i4 ");
+    app.ask("commit half a thought");
+    let read = || host.ok(&["chat", "read", &id, "--json"]);
+    let before = read();
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-said i4 ");
+    app.ask(&format!("mouse move 0 {} {}", x + w / 2, y + h / 2));
+    see(&mut app, "\ntalk-under i4/edit ");
+    app.click("talk-under i4/edit");
+    see(&mut app, "\ntakeback keep ");
+    app.click("takeback keep");
+    see(&mut app, "talk-warning 1 0 0 0 0 That message did not go to the agent.");
+    until(|| written(&app.scene()).as_deref() == Some("half a thought"));
+    assert_eq!(read().matches(r#""kind":"#).count(), before.matches(r#""kind":"#).count(), "{}", read());
+    // Taken up again: the project's list holds none of it.
+    let parked = host.0.join("state/parked");
+    let kept: Vec<_> = std::fs::read_dir(&parked).map(|d| d.filter_map(Result::ok).map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect()).unwrap_or_default();
+    assert!(!kept.iter().any(|list| list.contains("half a thought")), "{kept:?}");
+}
+
+/// A phone that reaches the chat of `terminal` and tells it a draft, if
+/// any, by a key of its own (the program answers a key it had again as it
+/// did): the last draft the chat's program told it, and the answer.
+fn phone(host: &Client, terminal: &str, tells: Option<(&str, &str)>) -> (Option<String>, Option<String>) {
+    use std::io::{BufRead, Write};
+    let mut relay = host.command(&["chat", "connect", terminal]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let out = std::io::BufReader::new(relay.stdout.take().unwrap());
+    let (tell, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || out.lines().map_while(Result::ok).try_for_each(|line| tell.send(line)));
+    let mut input = relay.stdin.take().unwrap();
+    let _ = writeln!(input, r#"{{"hello":1,"app":"test","last":1}}"#);
+    // What it was told up to its first part's end, then its draft's answer.
+    let (mut told, mut answer, mut ready) = (None, None, false);
+    while let Ok(line) = lines.recv_timeout(std::time::Duration::from_secs(5)) {
+        if line.contains(r#""draft":{"#) {
+            told = Some(line);
+        } else if !ready && line.starts_with(r#"{"ready":true"#) {
+            ready = true;
+            let Some((key, text)) = tells else { break };
+            let _ = writeln!(input, r#"{{"key":"{key}","do":"draft","text":"{text}"}}"#);
+        } else if tells.is_some_and(|(key, _)| line.contains(&format!(r#""re":"{key}""#))) {
+            answer = Some(line);
+            break;
+        }
+    }
+    drop(input);
+    let _ = relay.kill();
+    let _ = relay.wait();
+    (told, answer)
+}
+
+/// Waits until a phone that reaches the chat of `terminal` is told a
+/// draft that says `words`, and tells what it was told instead.
+#[track_caller]
+fn phones_told(host: &Client, terminal: &str, words: &str) {
+    let (wanted, deadline) = (format!(r#""draft":{{"text":"{words}""#), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    loop {
+        let (draft, _) = phone(host, terminal, None);
+        if draft.as_deref().is_some_and(|d| d.contains(&wanted)) {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "phones are told {draft:?}, not {words:?}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// The chat a Terminal shows, by its id, once the Terminal says it holds
+/// one.
+fn chat_of(host: &Client, terminal: &str) -> String {
+    let (prefix, deadline) = (format!("chat {terminal} "), std::time::Instant::now() + std::time::Duration::from_secs(8));
+    loop {
+        let layout = host.ok(&["layout"]);
+        if let Some(chat) = layout.lines().find_map(|l| l.strip_prefix(prefix.as_str())) {
+            return chat.trim().to_owned();
+        }
+        assert!(std::time::Instant::now() < deadline, "no chat of {terminal} in {layout}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A step back to 0.28 and on to this version again. 0.28 keeps the words
+/// alone, shows them, and takes them away once it sent them: they do not
+/// come back in the field, nor to phones. Words it wrote come up as it
+/// left them, and phones are told them.
+#[test]
+fn a_draft_sent_in_0_28_after_a_step_back_stays_gone_and_words_written_there_come_up_as_they_were() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let words = host.0.join(format!("state/drafts/{}.txt", chat_of(&host, &id)));
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit sent in 0.28");
+    phones_told(&host, &id, "sent in 0.28");
+    drop(app);
+    assert_eq!(std::fs::read_to_string(&words).unwrap(), "sent in 0.28");
+    std::fs::remove_file(&words).unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    phones_told(&host, &id, "");
+    assert_eq!(composer(&mut app), "");
+    drop(app);
+    std::fs::write(&words, "written in 0.28").unwrap();
+    let mut app = open(&host);
+    see(&mut app, "\ntalk-composer ");
+    phones_told(&host, &id, "written in 0.28");
+    assert_eq!(composer(&mut app), "written in 0.28");
+}
+
+/// The chat's program would not keep the field's draft: the field says so
+/// once and keeps its words, also over a draft a phone tells, which the
+/// words written here then take the place of. Once the program keeps them,
+/// a phone's later draft takes the field's place again.
+#[test]
+fn a_draft_the_chat_would_not_keep_stays_in_the_field_over_a_phones_until_it_is_kept() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let chat = chat_of(&host, &id);
+    // Where the program keeps the draft, beside its journal, stands a
+    // folder: it cannot keep one.
+    let journal = format!("{chat}.jsonl");
+    let mut folders = vec![host.0.clone()];
+    let mut kept = None;
+    while let Some(folder) = folders.pop() {
+        for path in std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().path()) {
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.file_name().is_some_and(|n| *n == *journal) {
+                kept = Some(path.with_extension("").join("draft.json"));
+            }
+        }
+    }
+    let kept = kept.unwrap_or_else(|| panic!("no {journal} in {}", host.0.display()));
+    std::fs::create_dir_all(&kept).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    app.ask("commit kept here alone");
+    see(&mut app, "This draft is kept on this computer only, not with your other windows and phones: ");
+    std::fs::remove_dir(&kept).unwrap();
+    let (_, answer) = phone(&host, &id, Some(("phone-1", "a phone's words")));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    phones_told(&host, &id, "kept here alone");
+    assert_eq!(composer(&mut app), "kept here alone");
+    let (_, answer) = phone(&host, &id, Some(("phone-2", "a phone's later words")));
+    assert!(answer.as_deref().is_some_and(|a| !a.contains("error")), "{answer:?}");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while composer(&mut app) != "a phone's later words" {
+        assert!(std::time::Instant::now() < deadline, "the field holds {:?}", composer(&mut app));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_turkish_keyboard_types_its_signs_in_the_field() {
     let host = Client::new();
@@ -359,6 +612,35 @@ fn a_dropped_file_goes_up_and_along_with_the_message() {
     until(|| host.ok(&["chat", "read", &id, "--json"]).contains(r#""name":"window.png""#));
     let read = host.ok(&["chat", "read", &id, "--json"]);
     assert!(read.contains(r#""bytes":300000"#) && read.contains("Why is the left edge cut?"), "{read}");
+}
+
+/// A picture past what an agent is given whole goes by its path also
+/// after its draft was put aside and taken up again, and the conversation
+/// says so (0.29: one picture rule for every agent).
+#[test]
+fn a_large_picture_of_a_draft_put_aside_and_taken_up_goes_by_its_path() {
+    let host = Client::new();
+    let id = play(&host, DONE);
+    let picture = host.0.join("orbit.png");
+    std::fs::File::create(&picture).unwrap().set_len(6 << 20).unwrap();
+    let mut app = open(&host);
+    app.ask("focus in");
+    see(&mut app, "\ntalk-composer ");
+    let [x, y, w, h] = rect_of(&app.scene(), "talk-column ");
+    app.ask(&format!("drop {} {}\tfile:{}", x + w / 2, y + h / 2, picture.display()));
+    see(&mut app, "| files orbit.png");
+    until(|| !app.scene().contains("(on its way)"));
+    app.ask("commit Look at the orbit");
+    // ⌘S puts it aside, and in the empty field takes the only one up.
+    press(&mut app, 0x01, COMMAND, ["s"; 3]);
+    until(|| written(&app.scene()).is_some_and(|w| !w.contains("Look at the orbit")) && !app.scene().contains("| files orbit.png"));
+    press(&mut app, 0x01, COMMAND, ["s"; 3]);
+    // The field's line names its files after its words.
+    until(|| written(&app.scene()).is_some_and(|w| w.starts_with("Look at the orbit")));
+    see(&mut app, "| files orbit.png");
+    until(|| !app.scene().contains("(on its way)"));
+    press(&mut app, 0x24, 0, ["\r"; 3]);
+    until(|| host.ok(&["chat", "read", &id, "--json"]).contains("orbit.png, 6.0 MB, is given by its path."));
 }
 
 /// The values of a column of the picker over a chat's model chip, a star

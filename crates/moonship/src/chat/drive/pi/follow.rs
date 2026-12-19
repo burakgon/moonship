@@ -9,7 +9,7 @@
 //! client, or once the Terminal, its conversation or its program is gone.
 
 use super::file::{Grow, Said, file_of};
-use crate::chat::drive::watch::{EVERY, Told, Watch};
+use crate::chat::drive::watch::{CLOSED, OUT_OF_REACH, Told, Watch};
 use crate::chat::drive::{Driver, ELSEWHERE, Event, Message};
 use crate::chat::js::J;
 use std::collections::VecDeque;
@@ -33,12 +33,15 @@ enum Step {
     Lands,
 }
 
-/// A client's message on its way into the Terminal.
+/// A client's message on its way into the Terminal, or a line run with `!`
+/// (`shell`), which has no id: no message of the chat's is it, and Pi's file
+/// tells its run.
 #[derive(Debug)]
 struct Out {
     id: String,
     key: String,
     text: String,
+    files: Vec<J>,
     words: String,
     step: Step,
     at: Instant,
@@ -207,7 +210,7 @@ impl Follow {
 
     fn tell_state(&mut self) {
         let works = matches!(self.told.status.as_str(), "working" | "blocked");
-        let mut can = vec![J::from("queue"), J::from("steer")];
+        let mut can = vec![J::from("queue"), J::from("steer"), J::from("shell")];
         if works {
             can.push(J::from("stop"));
         }
@@ -251,29 +254,51 @@ impl Follow {
 
     fn hear(&mut self, now: Instant) {
         match self.watch.hear(now) {
-            Some(Ok(told)) if told.pid != self.told.pid => self.end(),
+            Some(Ok(told)) if told.pid != self.told.pid => self.end(ELSEWHERE),
             Some(Ok(told)) => self.heard(told),
-            Some(Err(_)) => self.end(),
+            Some(Err(why)) => self.end(if Watch::closed(&why) { CLOSED } else { ELSEWHERE }),
+            // Only a Core out of reach for longer than an update takes ends
+            // it: never one read that failed.
+            None if self.watch.lost(now) => self.end(OUT_OF_REACH),
             None => {}
         }
     }
 
     /// The Terminal, its conversation or its program is gone: what was not
-    /// typed yet never is.
-    fn end(&mut self) {
+    /// typed yet never is, and its messages say `why`.
+    fn end(&mut self, why: &str) {
         while let Some(out) = self.out.pop_front() {
             if out.step == Step::Lands {
-                self.events.push(Event::Unsure(out.id));
+                self.told_of(out.id, Event::Unsure);
             } else {
-                self.failed(out, ELSEWHERE);
+                self.failed(out, why);
             }
         }
         self.over = true;
     }
 
+    /// What became of what was typed, told of its message: a line run with
+    /// `!` has none.
+    fn told_of(&mut self, id: String, event: fn(String) -> Event) {
+        if !id.is_empty() {
+            self.events.push(event(id));
+        }
+    }
+
     fn failed(&mut self, out: Out, why: &str) {
+        // A line run with `!` did not go: a note says so, and why.
+        if out.id.is_empty() {
+            self.notes += 1;
+            let note = J::obj()
+                .with("id", format!("note-shell-{}-{}", std::process::id(), self.notes))
+                .with("kind", "note")
+                .with("tone", "bad")
+                .with("text", format!("{} did not run: {why}", out.text));
+            self.events.push(Event::Set(note));
+            return;
+        }
         self.expected.retain(|(id, _, _)| *id != out.id);
-        let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(Vec::new())).with("key", out.key.as_str()).with("state", "failed").with("why", why);
+        let item = J::obj().with("id", out.id.as_str()).with("kind", "user").with("text", out.text.as_str()).with("files", J::Arr(out.files)).with("key", out.key.as_str()).with("state", "failed").with("why", why);
         self.events.push(Event::Set(item));
     }
 
@@ -291,13 +316,14 @@ impl Follow {
             return;
         }
         let (step, until) = (out.step, out.until);
-        // Held while it asks: the answer is the person's.
+        // Held while it asks: the answer is the person's. Looked at again
+        // once the Core has told more.
         if step == Step::Waits && self.told.status == "blocked" {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         }
         let Ok(screen) = self.screen() else {
-            self.out[0].at = now + EVERY;
+            self.out[0].at = self.watch.after(now);
             return;
         };
         let draft = editor(&screen);
@@ -306,10 +332,10 @@ impl Follow {
                 // Taken once the prompt lets it go.
                 let id = self.out[0].id.clone();
                 if draft.as_deref().is_some_and(|d| d.trim().is_empty()) {
-                    self.events.push(Event::Sent(id));
+                    self.told_of(id, Event::Sent);
                     self.next_out(now);
                 } else if now >= until {
-                    self.events.push(Event::Unsure(id));
+                    self.told_of(id, Event::Unsure);
                     self.next_out(now);
                 } else {
                     self.out[0].at = now + STEP;
@@ -428,12 +454,22 @@ fn drawn(rows: &[String]) -> Option<Vec<String>> {
 }
 
 impl Driver for Follow {
+    /// The program ends, also to give way: what is on its way and not
+    /// typed is not, and says so; one typed may have gone.
+    fn end(&mut self) {
+        Follow::end(self, crate::chat::unsent::NOT_TYPED);
+    }
+
     fn terminal(&mut self) -> Result<std::process::Command, String> {
         Err("It goes on in its Terminal already.".into())
     }
 
     fn follows(&self) -> bool {
         true
+    }
+
+    fn conversation(&self) -> Option<String> {
+        Some(self.told.session.clone()).filter(|s| !s.is_empty())
     }
 
     fn serves(&mut self, session: &str) -> bool {
@@ -479,21 +515,41 @@ impl Driver for Follow {
     /// paths. The turn is the file's.
     fn send(&mut self, message: &Message) -> Result<bool, String> {
         let mut words: String = message.text.trim_end().replace("\r\n", "\n").replace('\r', "\n").chars().filter(|&c| matches!(c, '\t' | '\n') || !c.is_control()).collect();
-        // One that begins with `!` runs as a command in Pi's prompt, as it
-        // does in a chat of Pi's own: the file tells it as a command.
-        let command = words.starts_with('!') && message.files.is_empty();
         for path in message.files.iter().filter_map(|f| f.str("path")) {
             if !words.is_empty() {
                 words.push('\n');
             }
             words.push_str(path);
         }
-        let now = Instant::now();
-        if !command {
-            self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
+        // Pi's prompt runs all of what begins with `!`, and nothing typed
+        // keeps that words there; a message is words, so Pi would run what
+        // the person never asked to (a paste, a draft taken up, words handed
+        // over, a message from the queue): refused. A command goes as one
+        // typed after a `!` into the chat's empty field (`asks`).
+        if super::runs(&words).is_some() {
+            return Err("In its Terminal, Pi runs a message that begins with ! as a command. Type ! first in the empty field to run one, or begin the message with a word.".into());
         }
-        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), words, step: Step::Waits, at: now, until: now });
+        let now = Instant::now();
+        self.expected.push_back((message.id.to_owned(), message.key.to_owned(), words.clone()));
+        self.out.push_back(Out { id: message.id.to_owned(), key: message.key.to_owned(), text: message.text.to_owned(), files: message.files.to_vec(), words, step: Step::Waits, at: now, until: now });
         Ok(false)
+    }
+
+    /// A line typed after a `!` into the chat's empty field (`shell`):
+    /// typed into Pi's prompt with its `!`, as a person runs one there, once
+    /// Pi is quiet; `!!` keeps its output from the model.
+    fn asks(&mut self, _key: &str, what: &str, request: &J) -> Result<Option<J>, String> {
+        if what != "shell" || request.flag("stop") {
+            return Err(crate::chat::asked::NOT_HERE.into());
+        }
+        let (hidden, command) = super::shell_line(request.str("command").unwrap_or_default()).ok_or("Write the command after the !, on one line.")?;
+        if matches!(self.told.status.as_str(), "working" | "blocked") {
+            return Err("Pi runs a command once it is quiet. Run it again then.".into());
+        }
+        let words: String = format!("{}{command}", if hidden { "!!" } else { "!" }).chars().filter(|c| *c == '\t' || !c.is_control()).collect();
+        let now = Instant::now();
+        self.out.push_back(Out { id: String::new(), key: String::new(), text: words.clone(), files: Vec::new(), words, step: Step::Waits, at: now, until: now });
+        Ok(Some(J::obj()))
     }
 
     fn answer(&mut self, _ask: &J, _answer: &J) -> Result<bool, String> {
