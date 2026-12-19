@@ -983,8 +983,10 @@ impl Viewer {
         }
         self.tend_tree(view);
         let keys = self.explorer.focused;
+        let key = self.key && self.changes.is_none();
         if let Some(file) = &mut self.files {
             file.tree_focus = keys;
+            file.watch(view, key);
         }
     }
 

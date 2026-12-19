@@ -1,0 +1,215 @@
+//! What is typed in a file and not saved outlives the window: kept beside
+//! the restore file, for this user alone, until it is saved or let go. The
+//! next time the file opens it is there again, an Undo away from the file
+//! as it is on disk; over a file changed since, with the bar that says so.
+//!
+//! The file in front is also looked at on its computer every two seconds:
+//! when it changed there, it is read again, quietly when nothing was typed
+//! in it, with the bar when something was.
+use super::{Files, Job};
+use crate::app::kept;
+use crate::review::files::{self, Act, Answer, Key};
+use desktop::window::View;
+use std::{
+    hash::{Hash, Hasher},
+    path::PathBuf,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+const KIND: &str = "edits";
+const VERSION: u8 = 1;
+/// The most often what is typed is written down.
+const EVERY: Duration = Duration::from_secs(1);
+/// How often the file in front is looked at on its computer.
+const WATCH: Duration = Duration::from_secs(2);
+
+/// What was last kept of a file's edits.
+pub(super) struct Kept {
+    hash: u64,
+    at: Instant,
+}
+
+/// A look at the file on its computer, under way or done.
+#[derive(Default)]
+pub(super) struct Watch {
+    reply: Option<mpsc::Receiver<files::Result<Answer>>>,
+    at: Option<Instant>,
+    /// The file's path and how it was on disk at the last look.
+    stamp: Option<(String, Key)>,
+}
+
+fn hash(text: &str) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    text.hash(&mut hasher);
+    // Never 0, which is no edits.
+    hasher.finish() | 1
+}
+
+/// Edits as they are kept: their version, the revision they were typed
+/// over, the text.
+fn encode(revision: &Key, text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(1 + revision.len() + text.len());
+    bytes.push(VERSION);
+    bytes.extend_from_slice(revision);
+    bytes.extend_from_slice(text.as_bytes());
+    bytes
+}
+
+/// What a kept file tells, if it is one this version wrote whole.
+fn decode(bytes: &[u8]) -> Option<(Key, String)> {
+    let (&version, rest) = bytes.split_first()?;
+    if version != VERSION {
+        return None;
+    }
+    let (revision, text) = rest.split_first_chunk::<32>()?;
+    let text = std::str::from_utf8(text).ok().filter(|t| t.len() <= files::MAX)?;
+    Some((*revision, text.to_owned()))
+}
+
+impl Files {
+    fn kept_file(&self, path: &str) -> Option<PathBuf> {
+        let root = self.catalog.as_ref().map_or(&self.folder, |c| &c.root);
+        kept::path(KIND, &[self.connection.name(), root, path])
+    }
+
+    /// Edits kept of the file at `path`, as they were typed over its
+    /// revision.
+    pub(super) fn kept_edits(&self, path: &str) -> Option<(Key, String)> {
+        self.kept_file(path).and_then(|file| kept::get(&file)).and_then(|bytes| decode(&bytes))
+    }
+
+    /// Writes down what is typed and not saved, at most each second, or at
+    /// once when `now`; takes away what was kept once it is saved or let go.
+    pub(super) fn keep_edits(&mut self, view: Option<View>, now: bool) {
+        let Some(e) = self.editor.as_ref().filter(|e| e.doc.editable) else { return };
+        let hash = if e.dirty() { hash(&e.field.value) } else { 0 };
+        if self.unsaved.as_ref().map_or(0, |k| k.hash) == hash {
+            return;
+        }
+        if hash != 0
+            && !now
+            && let Some(left) = self.unsaved.as_ref().and_then(|k| EVERY.checked_sub(k.at.elapsed()))
+        {
+            if let Some(view) = view {
+                view.waker().wake_after(left + Duration::from_millis(20));
+            }
+            return;
+        }
+        let Some(file) = self.kept_file(&e.doc.path) else { return };
+        let bytes = if hash == 0 { Vec::new() } else { encode(&e.doc.revision, &e.field.value) };
+        if kept::put(&file, &bytes).is_ok() {
+            self.unsaved = (hash != 0).then(|| Kept { hash, at: Instant::now() });
+        }
+    }
+
+    /// What was kept of the file at `path` is let go: its edits were
+    /// thrown away, or it is elsewhere now.
+    pub(super) fn forget_edits(&mut self, path: &str) {
+        if let Some(file) = self.kept_file(path) {
+            let _ = kept::put(&file, &[]);
+        }
+        self.unsaved = None;
+    }
+
+    /// Edits kept of the file just read come back into it, an Undo away
+    /// from it as it is on disk. Over a file changed since, the file as it
+    /// is now comes too, for the bar that says so.
+    pub(super) fn bring_back_edits(&mut self, e: &mut super::Editor) -> Option<Option<super::Editor>> {
+        if !e.doc.editable {
+            return None;
+        }
+        let (revision, text) = self.kept_edits(&e.doc.path)?;
+        if text == e.field.value {
+            self.forget_edits(&e.doc.path);
+            return None;
+        }
+        let line = e.line(e.field.cursor);
+        e.field.anchor = 0;
+        e.field.cursor = e.field.value.len();
+        e.replace(&text).ok()?;
+        e.goto(line + 1);
+        self.unsaved = Some(Kept { hash: hash(&text), at: Instant::now() });
+        Some((revision != e.doc.revision).then(|| super::Editor::new(e.doc.clone(), line + 1)))
+    }
+
+    /// Looks at the file in front on its computer, every two seconds while
+    /// the window is in front; a change there reads it again.
+    pub fn watch(&mut self, view: View, key: bool) {
+        if let Some(reply) = &self.watch.reply {
+            let answer = match reply.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return,
+                Ok(answer) => answer,
+                Err(mpsc::TryRecvError::Disconnected) => Err(files::Issue::Offline),
+            };
+            self.watch.reply = None;
+            let path = self.editor.as_ref().map(|e| e.doc.path.clone());
+            let before = self.watch.stamp.take().filter(|(p, _)| Some(p) == path.as_ref()).map(|(_, stamp)| stamp);
+            match answer {
+                Ok(Answer::Info(info)) => {
+                    if let Some(path) = path {
+                        self.watch.stamp = Some((path, info.stamp));
+                    }
+                    if before.is_some_and(|b| b != info.stamp) && self.pending.is_none() && self.outside.is_none() {
+                        self.quiet_check = true;
+                        self.request(view, Job::Check);
+                    }
+                }
+                // Gone or out of reach: reading it again says which.
+                Err(files::Issue::Gone | files::Issue::Changed | files::Issue::Access) if before.is_some() && self.pending.is_none() => {
+                    self.quiet_check = true;
+                    self.request(view, Job::Check);
+                }
+                _ => {}
+            }
+        }
+        self.keep_edits(Some(view), false);
+        let Some(c) = self.catalog.as_ref().filter(|c| c.whole) else { return };
+        let Some(path) = self.editor.as_ref().map(|e| e.doc.path.clone()) else { return };
+        if !key || self.pending.is_some() || self.opening.is_some() || !self.attached || self.question.is_some() {
+            return;
+        }
+        if let Some(left) = self.watch.at.and_then(|at| WATCH.checked_sub(at.elapsed())) {
+            view.waker().wake_after(left + Duration::from_millis(20));
+            return;
+        }
+        self.watch.at = Some(Instant::now());
+        let (tx, rx) = mpsc::channel();
+        let (conn, call) = (self.connection.clone(), self.call.clone().act(c.project, Act::Look { path }));
+        let waker = view.waker();
+        let looking = std::thread::Builder::new().name("file-watch".into()).spawn(move || {
+            let answer = if conn.retired() || conn.stale() {
+                Err(files::Issue::Offline)
+            } else {
+                conn.stream(false).map_err(|_| files::Issue::Offline).and_then(|stream| files::run(stream, conn.remote(), call))
+            };
+            if tx.send(answer).is_ok() {
+                waker.wake();
+            }
+        });
+        if looking.is_ok() {
+            self.watch.reply = Some(rx);
+        }
+        view.waker().wake_after(WATCH + Duration::from_millis(20));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kept_edits_come_back_only_whole_and_over_the_revision_they_were_typed_on() {
+        let revision = [7; 32];
+        let bytes = encode(&revision, "draft ✓\n");
+        assert_eq!(decode(&bytes), Some((revision, "draft ✓\n".to_owned())));
+        // Cut anywhere, or of another version, it is nothing.
+        for end in 0..33 {
+            assert_eq!(decode(&bytes[..end]), None, "{end}");
+        }
+        assert_eq!(decode(&bytes[..bytes.len() - 2]), None);
+        let mut other = bytes.clone();
+        other[0] = 2;
+        assert_eq!(decode(&other), None);
+    }
+}

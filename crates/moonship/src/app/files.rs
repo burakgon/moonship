@@ -8,6 +8,7 @@ mod opening;
 mod preview;
 mod search;
 mod seen;
+mod unsaved;
 pub(super) mod syntax;
 use super::{
     connection::Connection,
@@ -150,6 +151,9 @@ pub struct Files {
     seen: Option<Box<seen::Seen>>,
     /// The link of its Markdown just pressed.
     following: Option<String>,
+    /// What was last kept of its edits, and the look at its file on disk.
+    unsaved: Option<unsaved::Kept>,
+    watch: unsaved::Watch,
     seeing: Option<(seen::Loading, bool)>,
     on_disk: bool,
     dialog: Dialog,
@@ -213,6 +217,8 @@ impl Files {
             outside: None,
             seen: None,
             following: None,
+            unsaved: None,
+            watch: unsaved::Watch::default(),
             seeing: None,
             on_disk: false,
             dialog: Dialog::None,
@@ -230,8 +236,11 @@ impl Files {
         if self.editor.is_none() && self.seen.is_none() {
             return None;
         }
+        self.keep_edits(None, true);
         let editor = self.editor.take();
         let mut previous=Box::new(Self::empty(self.id,self.folder.clone(),self.connection.clone()));
+        previous.unsaved = self.unsaved.take();
+        self.watch = unsaved::Watch::default();
         previous.seen = self.seen.take();
         previous.tab=self.tab;
         previous.split=self.split;
@@ -375,6 +384,7 @@ impl Files {
     /// the new path, its text and its edits as they were.
     pub fn moved(&mut self, view: View, from: &str, to: &str) {
         let Some(path) = self.path() else { return };
+        let was = path.to_owned();
         let new = if path == from {
             to.to_owned()
         } else if let Some(rest) = path.strip_prefix(&format!("{from}/")) {
@@ -384,6 +394,10 @@ impl Files {
         };
         for editor in self.editor.iter_mut().chain(self.outside.iter_mut()) {
             editor.doc.path = new.clone();
+        }
+        if self.unsaved.is_some() {
+            self.forget_edits(&was);
+            self.keep_edits(None, true);
         }
         if let Some(seen) = &mut self.seen {
             let again = |p: &str| if p == from { Some(to.to_owned()) } else { p.strip_prefix(&format!("{from}/")).map(|rest| format!("{to}/{rest}")) };
@@ -399,6 +413,10 @@ impl Files {
         self.request(view, Job::Check);
     }
     fn request(&mut self, view: View, job: Job) {
+        // A save is never lost to a look at the disk under way.
+        if matches!(job, Job::Save(_)) {
+            self.stop_checking();
+        }
         if self.pending.is_some() {
             return;
         }
@@ -541,6 +559,8 @@ impl Files {
             Job::Read(_, line) => {
                 let mut next = Editor::new(d, line);
                 let rejected = self.opening.as_ref().is_some_and(|o| o.rejected);
+                let came = self.opening.as_ref().is_some_and(|o| o.path == next.doc.path) && self.attached;
+                let kept = if came { self.bring_back_edits(&mut next) } else { None };
                 if let Some(o) = &self.opening {
                     if !self.attached || o.path != next.doc.path || o.line != line {
                         self.issue = Some(Issue::Changed);
@@ -563,6 +583,12 @@ impl Files {
                 self.outside = None;
                 if rejected {
                     self.say("Input too large while opening. Paste again.");
+                } else if let Some(changed) = kept {
+                    self.say("Your unsaved changes are back.");
+                    if let Some(disk) = changed {
+                        self.notice = None;
+                        self.outside = Some(disk);
+                    }
                 }
                 return Outcome::Opened(previous,line);
             }
@@ -579,6 +605,7 @@ impl Files {
                         return Outcome::Stay;
                     }
                     self.notice = None;
+                    self.keep_edits(None, true);
                     if let Some(next) = next {
                         return self.proceed(next);
                     }
@@ -889,7 +916,12 @@ impl Files {
                     }
                 }
             }
-            Discard if let Dialog::Confirm(goal) = self.dialog => return self.proceed(goal),
+            Discard if let Dialog::Confirm(goal) = self.dialog => {
+                if let Some(path) = self.editor.as_ref().map(|e| e.doc.path.clone()) {
+                    self.forget_edits(&path);
+                }
+                return self.proceed(goal);
+            }
             SaveThen if let Dialog::Confirm(goal) = self.dialog => {
                 (self.dialog, self.question) = (Dialog::None, None);
                 self.request(view, Job::Save(Some(goal)))
