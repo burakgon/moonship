@@ -2,20 +2,24 @@ package com.bgnresearch.moonship
 
 import androidx.compose.runtime.mutableStateMapOf
 import com.bgnresearch.moonship.bridge.Facts
+import com.bgnresearch.moonship.bridge.PlanStop
 import com.bgnresearch.moonship.bridge.Sidebar
 
 /** A Status that turned to `error` while its computer's Sidebar named no plan's stop of that Terminal (0.29): the plan's stop
  * comes in the Sidebar answer after the status, and a conversation its plan stopped is never said as a failure, also for a
  * moment. Until the next Sidebar answer of that computer was read, or [WAIT] ms, the Terminal is shown with the status it had
- * before; then its status and the Sidebar's plans decide. A computer that tells no 0.29 list tells no plans: nothing waits. */
+ * before; then its status and the Sidebar's plans decide, the attention tone too ([rings]). A computer that tells no 0.29
+ * list tells no plans: nothing waits. */
 internal class StatusHold {
-    private class Held(val before: Facts, val since: Long)
+    /** [due]: the change called for the attention tone, which waits with it. */
+    private class Held(val before: Facts, val since: Long, val due: Boolean)
 
     private val held = mutableStateMapOf<Int, Held>()
 
-    /** A status came: [old] is what was known before [value], [sidebar] what the computer told last, [now] in ms. True where
-     * it is held, so that whoever asks lets it go once [WAIT] ms passed. */
-    fun told(old: Facts?, value: Facts, sidebar: Sidebar, now: Long): Boolean {
+    /** A status came: [old] is what was known before [value], [sidebar] what the computer told last, [now] in ms, [due]
+     * whether the change calls for the attention tone. True where it is held, so that whoever asks lets it go once [WAIT] ms
+     * passed; the tone of one held waits for [answered] or [expire]. */
+    fun told(old: Facts?, value: Facts, sidebar: Sidebar, now: Long, due: Boolean = false): Boolean {
         if (value.status != "error" || value.exitStatus != null) {
             held.remove(value.id)
             return false
@@ -23,17 +27,25 @@ internal class StatusHold {
         if (value.id in held) return false
         val list = sidebar.list ?: return false
         if (old == null || old.status == "error" || value.id in list.plans) return false
-        held[value.id] = Held(old, now)
+        held[value.id] = Held(old, now, due)
         return true
     }
 
-    /** A Sidebar answer was read: what it names decides for each one held. */
-    fun answered() = held.clear()
+    /** A Sidebar answer was read: what it names decides for each one held. The Terminals whose tone waited, to be decided
+     * now by [rings]. */
+    fun answered(): List<Int> {
+        val due = held.filterValues { it.due }.keys.toList()
+        held.clear()
+        return due
+    }
 
-    /** [WAIT] ms passed for Terminal [id] since [now] was told: it shows as it is now, a failure where no plan's stop came. */
-    fun expire(id: Int, now: Long) {
-        val it = held[id] ?: return
-        if (now - it.since >= WAIT) held.remove(id)
+    /** [WAIT] ms passed for Terminal [id] since [now] was told: it shows as it is now, a failure where no plan's stop came.
+     * True where its tone waited and no answer came: it rings as a failure does. */
+    fun expire(id: Int, now: Long): Boolean {
+        val it = held[id] ?: return false
+        if (now - it.since < WAIT) return false
+        held.remove(id)
+        return it.due
     }
 
     /** What the list, the tabs and a pane's title show of [facts] at [now]: the status, its kind and words of before while it
@@ -46,5 +58,11 @@ internal class StatusHold {
 
     companion object {
         const val WAIT = 3_000L
+
+        /** Whether the attention tone rings for [facts], whose computer names [plan] for it, at [now] in seconds: a plan's
+         * stop that goes on by itself at the reset is silent; one used up, passed or that will not go on rings as any stop
+         * that waits for the person, and so does every other Status that needs attention. */
+        fun rings(facts: Facts, plan: PlanStop?, now: Long): Boolean =
+            plan == null || facts.status != "error" || facts.exitStatus != null || plan.caseAt(now) != PlanStop.Case.GoesOn
     }
 }

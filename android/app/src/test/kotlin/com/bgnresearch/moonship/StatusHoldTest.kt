@@ -64,4 +64,33 @@ class StatusHoldTest {
         assertEquals(Signal.Working, again.row(working, told, now = 200).first)
         assertEquals(false, again.told(working, working.copy(status = "done"), told, now = 300))
     }
+
+    @Test fun theToneWaitsWithTheStatusAndIsSilentOnlyForAStopThatGoesOnByItself() {
+        val hold = StatusHold()
+        // The status first: its tone waits for the answer, which decides.
+        assertEquals(true, hold.told(working, failed, told, now = 0, due = true))
+        assertEquals(listOf(2), hold.answered())
+        assertEquals(false, StatusHold.rings(failed, stop, now = 1_000))
+        // Every other plan's stop waits for the person, and rings.
+        for (case in listOf(PlanStop.Case.UsedUp, PlanStop.Case.Passed, PlanStop.Case.WillNotTerminal, PlanStop.Case.WillNotConversation))
+            assertEquals(case.word, true, StatusHold.rings(failed, PlanStop(case, 9_000, "5-hour limit"), now = 1_000))
+        // One that was to go on at a reset that passed already starts anew: it waits for the person too.
+        assertEquals(true, StatusHold.rings(failed, PlanStop(PlanStop.Case.UsedUp, 900, "5-hour limit"), now = 1_000))
+        // The answer named none: a failure, which rings.
+        assertEquals(true, StatusHold.rings(failed, null, now = 1_000))
+        // Nothing came in three seconds: it rings as a failure, once.
+        val late = StatusHold()
+        late.told(working, failed, told, now = 0, due = true)
+        assertEquals(false, late.expire(2, now = 2_999))
+        assertEquals(true, late.expire(2, now = 3_000))
+        assertEquals(false, late.expire(2, now = 3_001))
+        assertEquals(emptyList<Int>(), late.answered())
+        // A change that called for no tone leaves none to decide.
+        val quiet = StatusHold()
+        quiet.told(working, failed, told, now = 0, due = false)
+        assertEquals(emptyList<Int>(), quiet.answered())
+        // A status other than error, or a program that ended, rings as before.
+        assertEquals(true, StatusHold.rings(working.copy(status = "done"), stop, now = 1_000))
+        assertEquals(true, StatusHold.rings(failed.copy(exitStatus = 1), stop, now = 1_000))
+    }
 }
