@@ -2329,10 +2329,15 @@ impl AgentPicker {
             p.sized(Rect { x: go.x + go.width - p.px(8. + 12.), width: p.px(12.), ..go }, Icon::Right, 12., c.tertiary);
             end = go.x + go.width - p.px(8. + 12. + 6.);
         }
+        // What the start of the row needs for the agent, its mark and its
+        // own name: what it has left gives way to it.
+        let colour = self.account(row).and_then(|profile| profile.colour).is_some();
+        let own_wide = if own.is_empty() { 0. } else { 6. + Style::Quiet.wide(own) };
+        let keep = p.px(8. + 20. + 9. + Style::Quiet.wide(&name) + if colour { 6. + new_tab::MARK } else { 0. } + own_wide + 8. + 8.);
         let end = match row {
             Row::Shell if self.opens() => draw_key(p, theme, r, end, "t", ground),
             Row::Resume => draw_key(p, theme, r, end, "y", ground),
-            _ => self.draw_left(p, theme, Rect { width: end - r.x + p.px(8.), ..r }, &left),
+            _ => self.draw_left(p, theme, Rect { width: end - r.x + p.px(8.), ..r }, &left, keep),
         };
         let x = tile.x + tile.width + p.px(9.);
         let wide = p.px(Style::Quiet.wide(&name)) + 1;
@@ -2350,7 +2355,9 @@ impl AgentPicker {
     }
 
     /// What an account has left, at the end of its row: where it begins.
-    fn draw_left(&self, p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, left: &Left) -> i32 {
+    /// `keep` is what the start of the row needs: a used-up account's
+    /// words are made shorter so as to leave it that.
+    fn draw_left(&self, p: &mut Paint<'_, '_>, theme: &Theme, r: Rect, left: &Left, keep: i32) -> i32 {
         let c = &theme.chrome;
         let end = r.x + r.width - p.px(8.);
         let ring = |p: &mut Paint<'_, '_>, x: i32| Rect { x, y: r.y + (r.height - p.px(14.)) / 2, width: p.px(14.), height: p.px(14.) };
@@ -2374,17 +2381,20 @@ impl AgentPicker {
                 at.x
             }
             // Used up: until when, in the tone of an error, and what starts
-            // in its place; shorter where half the row cannot hold it.
+            // in its place; shorter where the row cannot hold it beside the
+            // account's name, and never in more than two thirds of it.
             Left::UsedUp { until, then } => {
-                let half = r.width / 2;
+                let half = (r.width - keep).clamp(r.width / 3, r.width * 2 / 3);
                 let until_words = |long: bool| until.as_ref().map_or_else(|| "Used up".to_owned(), |at| if long { format!("until {at}") } else { at.clone() });
                 let then_words = then.as_ref().map(|then| format!("→ {then}"));
-                let width = |until: &str, then: Option<&String>| p.px(Style::Message.wide(until) + 14. + 6. + then.map_or(0., |then| 6. + Style::Message.wide(then)));
-                let (until_words, then_words) = match (until_words(true), then_words) {
-                    (long, then) if width(&long, then.as_ref()) <= half => (long, then),
-                    (_, then) if width(&until_words(false), then.as_ref()) <= half => (until_words(false), then),
-                    (_, _) => (until_words(false), None),
+                let width = |until: &str, then: Option<&String>, ring: bool| {
+                    p.px(Style::Message.wide(until) + if ring { 14. + 6. } else { 0. } + then.map_or(0., |then| 6. + Style::Message.wide(then)))
                 };
+                // The whole, then the time alone, then without the ring,
+                // and last without what starts in its place.
+                let forms = [(until_words(true), then_words.clone(), true), (until_words(false), then_words.clone(), true), (until_words(false), then_words, false)];
+                let (until_words, then_words, ring_drawn) =
+                    forms.into_iter().find(|(until, then, ring)| width(until, then.as_ref(), *ring) <= half).unwrap_or((until_words(false), None, true));
                 let mut x = end;
                 if let Some(then) = &then_words {
                     let wide = p.px(Style::Message.wide(then)) + 1;
@@ -2395,6 +2405,9 @@ impl AgentPicker {
                 let wide = p.px(Style::Message.wide(&until_words)) + 1;
                 x -= wide;
                 p.text(Rect { x, width: wide, ..r }, &until_words, Style::Message, Align::Start, ink(Tone::Error, theme));
+                if !ring_drawn {
+                    return x;
+                }
                 let at = ring(p, x - p.px(6. + 14.));
                 marks::ring(p, at, 0., Tone::Error, theme);
                 at.x
@@ -2428,7 +2441,7 @@ impl AgentPicker {
                     let tile = Rect { x: r.x + p.px(8.), y: r.y + (r.height - p.px(20.)) / 2, width: p.px(20.), height: p.px(20.) };
                     marks::tile(p, tile, Some(profile.agent), theme);
                     let label = self.model_label(profile.agent, model);
-                    let end = self.draw_left(p, theme, r, &self.left(profile));
+                    let end = self.draw_left(p, theme, r, &self.left(profile), r.width / 2);
                     let x = tile.x + tile.width + p.px(9.);
                     let wide = p.px(Style::Quiet.wide(&label)) + 1;
                     let room = end - p.px(8.) - x;
