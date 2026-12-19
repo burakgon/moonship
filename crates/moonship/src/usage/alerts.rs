@@ -239,7 +239,8 @@ fn watch(first: u64) {
         let settings = crate::settings::current();
         let rings = &settings.rings;
         let wanted = [notifications::Kind::Renewed, notifications::Kind::Resets].iter().any(|kind| rings.ways(*kind).has(notifications::Ways::APP));
-        let mut state = path().and_then(|path| std::fs::read_to_string(path).ok()).map(|text| parse(&text)).unwrap_or_default();
+        // A file larger than any state is no state.
+        let mut state = path().filter(|path| std::fs::metadata(path).is_ok_and(|file| file.len() <= 1 << 20)).and_then(|path| std::fs::read_to_string(path).ok()).map(|text| parse(&text)).unwrap_or_default();
         if wanted {
             let profiles = crate::profiles::asked(&[]).ok().and_then(|json| {
                 let root = crate::json::parse(&json)?;

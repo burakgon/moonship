@@ -95,6 +95,11 @@ impl Socket {
         self.whole()
     }
 
+    /// How much it holds that is no whole message yet, in bytes.
+    pub fn held(&self) -> usize {
+        self.raw.len() + self.message.len()
+    }
+
     /// The messages that are whole in what was read.
     pub fn whole(&mut self) -> Vec<String> {
         let mut messages = Vec::new();

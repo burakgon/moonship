@@ -40,6 +40,10 @@ impl Server {
         loop {
             let line = match self {
                 Server::Shared(socket, heard) => {
+                    // As much as from a server of its own, at most.
+                    if socket.held() > super::ANSWER_MOST || heard.iter().map(String::len).sum::<usize>() > super::ANSWER_MOST {
+                        return Err(super::stopped(TITLE, super::Stop::Much, limit));
+                    }
                     if heard.is_empty() {
                         if socket.gone() {
                             return Err(Problem::Failed(format!("{TITLE}'s server went away before it answered.")));
@@ -112,7 +116,7 @@ pub(super) fn read(mut command: Command, parent: &Path, limit: Duration, who: &m
         Some(socket) => Server::Shared(socket, VecDeque::new()),
         None => {
             command.arg("app-server");
-            Server::Own(Run::start(command, parent, true)?)
+            Server::Own(Run::start(command, parent, true)?.most(super::ANSWER_MOST))
         }
     };
     let info = J::obj().with("name", "moonship").with("title", "Moonship").with("version", env!("CARGO_PKG_VERSION"));
@@ -173,7 +177,7 @@ fn usage(limits: &J) -> Usage {
     let main = by_id.iter().find(|(id, _)| id == "codex").map(|(_, limit)| limit).or(limits.get("rateLimits")).filter(|limit| matches!(limit, J::Obj(_)));
     let Some(main) = main else { return Usage::default() };
     let mut windows = of(main, "");
-    for (id, limit) in by_id.iter().filter(|(id, _)| id != "codex") {
+    for (id, limit) in by_id.iter().filter(|(id, _)| id != "codex").take(super::WINDOWS_MOST) {
         windows.extend(of(limit, limit.str("limitName").unwrap_or(id)));
     }
     // Credits, where it has them and they are counted; banked resets, as
@@ -190,9 +194,10 @@ fn usage(limits: &J) -> Usage {
 /// to use end, as AI Usage reads them (a list that disagrees with the count
 /// gives no ends).
 fn reset_credits(block: &J) -> Option<super::Banked> {
-    let count = block.num("availableCount").filter(|n| n.is_finite() && *n >= 0.0 && *n < f64::from(i32::MAX))? as u32;
+    let count = block.num("availableCount").filter(|n| n.is_finite() && *n >= 0.0 && *n <= f64::from(super::COUNT_MOST))? as u32;
     let now = super::now();
-    let listed: Vec<&J> = block.arr("credits").iter().filter(|credit| credit.str("status").is_none_or(|status| status == "available")).collect();
+    // A list longer than the bound gives no ends: it cannot agree.
+    let listed: Vec<&J> = block.arr("credits").iter().take(super::ENDS_MOST + 1).filter(|credit| credit.str("status").is_none_or(|status| status == "available")).collect();
     let mut ends: Vec<u64> = listed.iter().filter_map(|credit| super::seconds(credit.get("expiresAt").or_else(|| credit.get("expires_at")))).filter(|&at| at > now).collect();
     if listed.len() as u32 != count {
         ends.clear();
