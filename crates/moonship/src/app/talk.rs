@@ -100,6 +100,29 @@ pub(crate) struct Talks {
     fills: Vec<(Connection, u32, Fill)>,
 }
 
+/// Why words handed to a chat did not go into its field (`Talks::paste_now`):
+/// said as it is, so that nobody is told to close what they cannot see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refused {
+    /// A panel of the chat is over its field.
+    Panel,
+    /// An answer of one's own is being written on a question's card.
+    OwnAnswer,
+    /// Not taken for another reason: the chat not ready, or its field as
+    /// it was.
+    Untaken,
+}
+
+impl Refused {
+    pub fn words(self) -> &'static str {
+        match self {
+            Refused::Panel => "Close the chat’s panel first, then send this again.",
+            Refused::OwnAnswer => "Finish your answer in the chat first, then send this again.",
+            Refused::Untaken => "The chat did not take the words. Nothing was sent; send this again.",
+        }
+    }
+}
+
 impl Talks {
     /// The Panes shown that are chats, of the computer in front.
     fn shown<'b>(&self, route: &Connection, bar: &'b Bar) -> impl Iterator<Item = &'b Shown> {
@@ -735,14 +758,17 @@ impl Talks {
 
     /// Words handed to the agent of the chat in Terminal `terminal`, for the
     /// person to read and send: added to what its field holds, and a long
-    /// text a file of its own over it, as a paste of it would be; whether
-    /// they are there. A chat not ready, or whose field a question or a
-    /// panel holds, takes nothing (0.29: what the words hold, notes, leaves
-    /// only once they are in).
-    pub fn paste_now(&mut self, route: &Connection, terminal: u32, text: String) -> bool {
-        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready) else { return false };
-        if talk.panel.is_some() || talk.writing_own() {
-            return false;
+    /// text a file of its own over it, as a paste of it would be. A chat
+    /// whose field a panel or an answer of one's own holds takes nothing,
+    /// and says which; so does one not ready, or whose field stayed as it
+    /// was (0.29: what the words hold, notes, leaves only once they are in).
+    pub fn paste_now(&mut self, route: &Connection, terminal: u32, text: String) -> Result<(), Refused> {
+        let Some(talk) = self.talks.get_mut().iter_mut().find(|t| t.terminal == terminal && t.route.same(route) && t.conv.ready) else { return Err(Refused::Untaken) };
+        if talk.panel.is_some() {
+            return Err(Refused::Panel);
+        }
+        if talk.writing_own() {
+            return Err(Refused::OwnAnswer);
         }
         let before = (talk.composer.text().len(), talk.composer.files.len());
         if chips::long_paste(&text) {
@@ -751,7 +777,7 @@ impl Talks {
         } else {
             talk.fill(&Fill { text, ..Fill::default() });
         }
-        (talk.composer.text().len(), talk.composer.files.len()) != before
+        if (talk.composer.text().len(), talk.composer.files.len()) == before { Err(Refused::Untaken) } else { Ok(()) }
     }
 
     /// A choice of a menu a chat asked for with `Want::Pick`, by its key.

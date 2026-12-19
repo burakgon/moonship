@@ -94,10 +94,9 @@ impl Viewer {
         // it is (`settle_opening`).
         if self.bar.as_ref().is_some_and(|bar| self.talks.shows(&self.connection, bar, id) == Some(true)) && self.talks.ready(&self.connection, id) {
             let given = words.given();
-            if self.talks.paste_now(&self.connection, id, words.text) {
-                self.handed(view, given);
-            } else {
-                self.opening_failed(view, CHAT_BUSY);
+            match self.talks.paste_now(&self.connection, id, words.text) {
+                Ok(()) => self.handed(view, given),
+                Err(why) => self.opening_failed(view, why.words()),
             }
             return;
         }
@@ -191,7 +190,3 @@ impl Viewer {
         self.handed(view, given);
     }
 }
-
-/// Why words for a chat did not go in: a question or a panel of it holds
-/// its field. Nothing they hold leaves.
-pub(super) const CHAT_BUSY: &str = "Close what is open in the chat first, then send this again.";

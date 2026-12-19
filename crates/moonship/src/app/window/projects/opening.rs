@@ -681,16 +681,15 @@ impl Viewer {
                 // a chat that is open, whatever is in front of it; what they
                 // hold leaves only once they are there.
                 let mut given = handing::Given::default();
-                let mut refused = false;
+                let mut refused = None;
                 for words in std::mem::take(&mut job.words) {
                     if let Some(at) = job.held.iter().position(|input| matches!(input, Input::Paste(text) if *text == words.text)) {
                         job.held.remove(at);
                     }
                     let theirs = words.given();
-                    if self.talks.paste_now(&self.connection, target, words.text) {
-                        given.add(theirs);
-                    } else {
-                        refused = true;
+                    match self.talks.paste_now(&self.connection, target, words.text) {
+                        Ok(()) => given.add(theirs),
+                        Err(why) => refused = refused.or(Some(why)),
                     }
                 }
                 for input in job.held {
@@ -702,8 +701,8 @@ impl Viewer {
                     self.chat_input(view, &event);
                 }
                 self.handed(view, given);
-                if refused {
-                    self.opening_failed(view, handing::CHAT_BUSY);
+                if let Some(why) = refused {
+                    self.opening_failed(view, why.words());
                 }
                 view.request_frame();
                 return;
