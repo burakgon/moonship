@@ -171,10 +171,23 @@ pub enum Command {
     Shortcuts = 230,
     /// Look for words in the text of the files of the project in front.
     FindInProject = 231,
+    /// The row in front, or the rows chosen, among their project's Done
+    /// ones, or back; snoozed until a time; archived off the list.
+    MarkDone = 300,
+    Snooze = 301,
+    Archive = 302,
+    /// The bell's list of what happened.
+    Notifications = 303,
+    /// The page of archived workspaces, to bring one back.
+    ArchivedWorkspaces = 304,
+    /// The alerts of the workspace in front, muted or not.
+    MuteWorkspace = 305,
+    /// The page of what rings.
+    NotificationSettings = 306,
 }
 
 impl Command {
-    const ALL: [Command; 104] = [
+    const ALL: [Command; 111] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -279,6 +292,13 @@ impl Command {
         Command::ContinueConversation,
         Command::Shortcuts,
         Command::FindInProject,
+        Command::MarkDone,
+        Command::Snooze,
+        Command::Archive,
+        Command::Notifications,
+        Command::ArchivedWorkspaces,
+        Command::MuteWorkspace,
+        Command::NotificationSettings,
     ];
 
     /// Every command, in the order of their numbers.
@@ -333,6 +353,7 @@ impl Command {
             OpenInEditor | OpenInMenu => Reach::Window,
             AgentStatus | AgentContext | McpServers | MemoryFiles | AgentPermissions | SubAgents | AgentTodos | AgentReview => Reach::Terminal,
             ForkConversation | AskOnTheSide | ContinueConversation => Reach::Terminal,
+            MarkDone | Snooze | Archive | Notifications | ArchivedWorkspaces | MuteWorkspace | NotificationSettings => Reach::Front,
         }
     }
 }
@@ -501,6 +522,11 @@ pub const APP: [Menu; 7] = [
             Separator,
             Do("Rename Tab…", Command::RenameTerminal as isize, "", 0),
             Do("Close Tab", Command::CloseTerminal as isize, "w", COMMAND),
+            Separator,
+            Do("Mark as Done", Command::MarkDone as isize, "s", COMMAND | SHIFT),
+            Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),
+            Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
+            Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
         ],
     },
     EDIT,
@@ -541,6 +567,10 @@ pub const APP: [Menu; 7] = [
             Do("Computers…", Command::Computers as isize, "", 0),
             #[cfg(target_os = "macos")]
             Do("Connect Phone…", Command::PairPhone as isize, "", 0),
+            Separator,
+            Do("Notifications", Command::Notifications as isize, "i", COMMAND | SHIFT),
+            Do("Archived Workspaces…", Command::ArchivedWorkspaces as isize, "", 0),
+            Do("Notification Settings…", Command::NotificationSettings as isize, "", 0),
         ],
     },
     Menu {

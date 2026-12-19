@@ -61,6 +61,8 @@ pub mod theme;
 mod text_field;
 mod text_keys;
 mod undo;
+mod tidy;
+mod rings;
 pub mod window;
 mod actions;
 mod editors;

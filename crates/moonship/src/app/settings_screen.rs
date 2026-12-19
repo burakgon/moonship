@@ -72,6 +72,8 @@ pub enum Part {
     Steps,
     /// The Shortcuts page, where each command's keys are changed.
     Shortcuts,
+    /// The page of what rings.
+    Notifications,
 }
 
 /// What the window is to do after an event.
@@ -90,6 +92,8 @@ pub enum Outcome {
     File,
     /// The Shortcuts page, in place of the rows.
     Shortcuts,
+    /// The page of what rings.
+    Notifications,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -137,12 +141,13 @@ enum Row {
     Skill,
     Steps,
     Shortcuts,
+    Notifications,
 }
 
 const GROUPS: [(&str, &[Row]); 4] = [
     ("Look", &[Row::Theme, Row::Light, Row::Dark, Row::Font, Row::Size, Row::Bar]),
     ("Terminal", &[Row::Command, Row::Folder, Row::Option]),
-    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::GoOn, Row::Shortcuts]),
+    ("Moonship", &[Row::Sounds, Row::Awake, Row::Updates, Row::OpenAs, Row::Steps, Row::Return, Row::GoOn, Row::Shortcuts, Row::Notifications]),
     ("Agents", &[Row::Profiles, Row::Writer, Row::PullWatch, Row::Skill]),
 ];
 
@@ -171,6 +176,7 @@ impl Row {
             Row::Skill => "Moonship's skill and hook",
             Row::Steps => "Chats show",
             Row::Shortcuts => "Keyboard shortcuts",
+            Row::Notifications => "Notifications",
         }
     }
 
@@ -200,6 +206,7 @@ impl Row {
             Row::Skill => "Tells Claude Code and Codex how to use Moonship from a Terminal.".into(),
             Row::Steps => format!("{} Also chosen at the top of every chat.", settings.steps.about()),
             Row::Shortcuts => "The keys of every command. Change any of them, or take Ghostty’s.".into(),
+            Row::Notifications => "What rings for each kind, your own sound, quiet hours.".into(),
         })
     }
 
@@ -250,6 +257,7 @@ impl Row {
             Part::Agents => Row::Skill,
             Part::Steps => Row::Steps,
             Part::Shortcuts => Row::Shortcuts,
+            Part::Notifications => Row::Notifications,
             Part::Close | Part::File => return None,
         })
     }
@@ -373,7 +381,7 @@ fn wrapped(text: &str, room: f64) -> Vec<String> {
 }
 
 /// Why a setting was not kept, from a capital.
-fn capitalized(why: &str) -> String {
+pub(super) fn capitalized(why: &str) -> String {
     why.chars().take(1).flat_map(char::to_uppercase).chain(why.chars().skip(1)).collect()
 }
 
@@ -672,6 +680,7 @@ impl SettingsScreen {
             Part::Profiles => "Open Agents".into(),
             Part::Writer => writer_label(&settings.writer),
             Part::Shortcuts => "Open Shortcuts".into(),
+            Part::Notifications => "Choose…".into(),
             Part::Command => visible(&settings.command),
             Part::Folder => visible(&settings.folder),
             Part::Smaller | Part::Larger => settings.font_size.to_string(),
@@ -757,6 +766,7 @@ impl SettingsScreen {
                     Row::GoOn => controls.push((Part::GoOn, at(right, px(34.), 20.))),
                     Row::Profiles => controls.push((Part::Profiles, at(right, wide(Style::Tab, "Open Agents") + px(24.), CONTROL))),
                     Row::Shortcuts => controls.push((Part::Shortcuts, at(right, wide(Style::Tab, "Open Shortcuts") + px(24.), CONTROL))),
+                    Row::Notifications => controls.push((Part::Notifications, at(right, wide(Style::Tab, "Choose…") + px(24.), CONTROL))),
                     Row::Skill => controls.push((Part::Agents, at(right, wide(Style::Tab, skill_says(self.skill.as_ref()).1) + px(24.), CONTROL))),
                     Row::Light => controls.push(pop(Part::Light)),
                     Row::Dark => controls.push(pop(Part::Dark)),
@@ -866,6 +876,7 @@ impl SettingsScreen {
             Part::Return,
             Part::GoOn,
             Part::Shortcuts,
+            Part::Notifications,
             Part::Profiles,
             Part::Writer,
             Part::PullWatch,
@@ -965,6 +976,7 @@ impl SettingsScreen {
             Part::Agents => Outcome::Agents.into(),
             Part::Profiles => Outcome::Profiles.into(),
             Part::Shortcuts => Outcome::Shortcuts.into(),
+            Part::Notifications => Outcome::Notifications.into(),
             Part::File => Outcome::File.into(),
         }
     }
@@ -1290,7 +1302,7 @@ impl SettingsScreen {
                 p.fill(r, 8., face);
                 p.text(r, if part == Part::Smaller { "−" } else { "+" }, Style::Tab, Align::Center, c.secondary);
             }
-            Part::Agents | Part::Profiles | Part::Shortcuts => {
+            Part::Agents | Part::Profiles | Part::Shortcuts | Part::Notifications => {
                 p.fill(r, 8., face);
                 p.text(r, &self.button(part, now), Style::Tab, Align::Center, c.label);
             }
@@ -1337,6 +1349,7 @@ impl SettingsScreen {
                 Part::Agents => "agents",
                 Part::Profiles => "agent-profiles",
                 Part::Shortcuts => "shortcuts",
+                Part::Notifications => "notifications",
                 Part::File => "open-file",
                 Part::Close => "close",
             };
@@ -1507,7 +1520,7 @@ mod tests {
         let now = now(&settings);
         let mut card = SettingsScreen::new();
         let mut seen = Vec::new();
-        for _ in 0..23 {
+        for _ in 0..24 {
             card.step(card.focus.unwrap_or(Part::File), false, &now);
             seen.push(card.focus.unwrap());
             if card.typing() {
@@ -1517,8 +1530,8 @@ mod tests {
         // Always dark: no light theme to choose.
         assert_eq!(seen[..6], [Part::Look(Look::Dark), Part::Dark, Part::Font, Part::Smaller, Part::Larger, Part::Bar]);
         assert_eq!(seen[9..11], [Part::Sounds, Part::Awake]);
-        assert_eq!(seen[12..22], [Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
-        assert_eq!(seen[22], Part::Look(Look::Dark));
+        assert_eq!(seen[12..23], [Part::OpenAs, Part::Steps, Part::Return, Part::GoOn, Part::Shortcuts, Part::Notifications, Part::Profiles, Part::Writer, Part::PullWatch, Part::Agents, Part::File]);
+        assert_eq!(seen[23], Part::Look(Look::Dark));
         assert!(!seen.contains(&Part::Light));
         card.step(Part::Folder, true, &now);
         assert_eq!((card.focus, card.typing.as_ref().map(|(part, _)| *part)), (Some(Part::Command), Some(Part::Command)));
@@ -1592,7 +1605,7 @@ mod tests {
         let (state, button) = (row.state.unwrap(), row.controls[0].1);
         assert!(state.x + state.width <= button.x && state.y + state.height / 2 == button.y + button.height / 2, "{state:?} {button:?}");
         assert!(row.lines.iter().all(|(_, r)| r.x + r.width <= state.x));
-        let said = card.describe(&now(&settings), (1280, 1400), 1.);
+        let said = card.describe(&now(&settings), (1280, 1600), 1.);
         assert!(said.contains(" Set Up Again…\n") && said.contains("\nsetting-skill ") && said.contains(" ✓ Set up\n"), "{said}");
     }
 

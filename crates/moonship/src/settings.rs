@@ -15,9 +15,10 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 19] = [
+pub const NAMES: [&str; 29] = [
     "theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "chat-steps", "pull-watch", "writer", "return-while-working",
-    "keybind", "ghostty-keys", "go-on-at-reset",
+    "keybind", "ghostty-keys", "go-on-at-reset", "ring-done", "ring-asks", "ring-failed", "ring-checks", "ring-tasks", "sound-file", "sound-volume",
+    "quiet-hours", "done-when-merged", "done-after",
 ];
 
 /// What Option does, by the names the settings give it, as Rex names
@@ -91,6 +92,8 @@ pub struct Settings {
     /// Whether a chat its plan stopped goes on by itself when the plan
     /// starts anew, unless somebody wrote first.
     pub go_on: bool,
+    /// What rings, and when a row is made Done by itself (0.29).
+    pub rings: crate::notifications::Rings,
 }
 
 impl Default for Settings {
@@ -115,6 +118,7 @@ impl Default for Settings {
             keybinds: Vec::new(),
             ghostty_keys: false,
             go_on: false,
+            rings: crate::notifications::Rings::default(),
         }
     }
 }
@@ -291,6 +295,7 @@ impl Settings {
                     _ => return Err(format!("return-while-working is adds or waits, not {value:?}")),
                 };
             }
+            _ if crate::notifications::NAMES.contains(&name) => self.rings.set(name, value)?,
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -317,7 +322,7 @@ impl Settings {
             "return-while-working" => self.return_waits = now.return_waits,
             "ghostty-keys" => self.ghostty_keys = now.ghostty_keys,
             "go-on-at-reset" => self.go_on = now.go_on,
-            _ => {}
+            _ => self.rings.keep(name, &now.rings),
         }
     }
 }
@@ -351,6 +356,7 @@ impl fmt::Display for Settings {
         if self.writer.is_empty() { writeln!(f, "writer =")?; } else { writeln!(f, "writer = {}", self.writer)?; }
         writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })?;
         writeln!(f, "go-on-at-reset = {}", if self.go_on { "on" } else { "off" })?;
+        write!(f, "{}", self.rings)?;
         // Keys are told only where they are not Moonship's own.
         if self.ghostty_keys {
             writeln!(f, "ghostty-keys = on")?;

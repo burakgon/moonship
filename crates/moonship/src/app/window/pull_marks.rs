@@ -65,7 +65,7 @@ impl Viewer {
             if self.control {
                 self.sounded.push((Alert { sound, ids: terminal.into_iter().collect() }, SystemTime::now()));
             } else {
-                self.player.play(sound);
+                self.player.play_at(sound, 100);
             }
         }
     }

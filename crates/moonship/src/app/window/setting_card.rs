@@ -112,6 +112,10 @@ impl Viewer {
             Outcome::Menu(part, under) => self.settings_menu(view, part, under),
             Outcome::Agents => self.ask_about_agents(view),
             Outcome::Profiles => self.open_agents_card(view),
+            Outcome::Notifications => {
+                self.close_settings(view, true);
+                self.open_rings(view);
+            }
             Outcome::File => self.open_settings_file(view),
             Outcome::Shortcuts => self.open_shortcuts(view, true),
         }

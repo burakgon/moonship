@@ -160,6 +160,11 @@ impl Menu {
         self.items.iter().all(|item| matches!(item, MenuItem::Separator))
     }
 
+    /// A line that says something of the items under it; not chosen.
+    pub(super) fn heading(&mut self, title: impl Into<String>) {
+        self.items.push(MenuItem::Heading(title.into()));
+    }
+
     pub(super) fn rule(&mut self) {
         if !matches!(self.items.last(), None | Some(MenuItem::Separator)) {
             self.items.push(MenuItem::Separator);
@@ -583,6 +588,7 @@ impl Viewer {
                 if !here {
                     menu.add("Open", Offer::List(other()));
                     fold(&mut menu);
+                    self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
                     return menu;
                 }
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
@@ -633,6 +639,7 @@ impl Viewer {
                 if !ws.folder.is_empty() {
                     self.editor_items(&mut menu, Self::folder_target(&ws.folder));
                 }
+                self.tidy_items(&mut menu, &computer, crate::rows::Row::Workspace(workspace.clone()));
                 if bar.projects.ready {
                     menu.rule();
                     menu.add(if ws.deletable { "Delete…" } else { "Remove from List…" }, Offer::Delete(workspace.clone()));
@@ -651,8 +658,12 @@ impl Viewer {
                         *offer = Offer::RenameRow(id);
                     }
                 }
+                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal));
             }
-            Action::Agent { computer, terminal } => menu.add("Open", Offer::List(Action::Agent { computer, terminal })),
+            Action::Agent { computer, terminal } => {
+                menu.add("Open", Offer::List(Action::Agent { computer: computer.clone(), terminal }));
+                self.tidy_items(&mut menu, &computer, crate::rows::Row::Terminal(terminal));
+            }
             Action::Helper { computer, terminal } => {
                 menu.add("Open", Offer::List(Action::Helper { computer: computer.clone(), terminal }));
                 if computer == self.connection.name() {
