@@ -149,6 +149,7 @@ impl Viewer {
             Outcome::Licences => self.open_licences(view),
             Outcome::Shortcuts => self.open_shortcuts(view, true),
             Outcome::VoiceTest => self.voice_test(view),
+            Outcome::VoiceModel => self.voice_model(view),
         }
         true
     }

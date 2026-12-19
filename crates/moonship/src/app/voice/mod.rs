@@ -20,6 +20,7 @@
 
 pub mod ear;
 mod paint;
+pub mod stream;
 #[cfg(target_os = "linux")]
 mod record;
 pub mod words;
@@ -189,6 +190,7 @@ impl Choices {
             "voice-hears" => {
                 let fine = value.is_empty()
                     || value == APPLE
+                    || value == "model"
                     || crate::hearing::providers::of(value).is_some()
                     || value.strip_prefix("computer ").is_some_and(|name| !name.trim().is_empty() && name.len() <= 200);
                 if !fine {
@@ -339,6 +341,9 @@ pub struct Hearer {
     /// The Mac's own recognizer, which gives words as they are said; else
     /// what hears the recording once the person stopped.
     pub hear: Option<Hear>,
+    /// A Whisper model that hears as one talks, here or on another
+    /// computer.
+    pub stream: Option<stream::Way>,
 }
 
 impl fmt::Debug for Hearer {
@@ -611,6 +616,69 @@ pub struct Known {
     pub level: String,
     /// Who hears now.
     pub hearer: String,
+    /// The models on this computer, as the `hear` part tells them.
+    pub models: Models,
+}
+
+/// The Whisper models of a computer: whether it has the program to hear
+/// with them, what it runs on, and each.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Models {
+    pub helper: bool,
+    pub backend: String,
+    pub list: Vec<LocalModel>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LocalModel {
+    pub id: String,
+    pub name: String,
+    pub about: String,
+    pub size: u64,
+    pub have: u64,
+    /// `absent`, `downloading`, `stopped`, `ready` or `failed`.
+    pub state: String,
+    pub error: String,
+}
+
+impl Models {
+    /// Read from what `hear models` answers.
+    pub fn read(text: &str) -> Option<Models> {
+        let json = crate::chat::js::J::parse(text)?;
+        let n = |j: &crate::chat::js::J, k: &str| j.num(k).filter(|v| v.is_finite() && *v >= 0.).map_or(0, |v| v as u64);
+        Some(Models {
+            helper: json.flag("helper"),
+            backend: json.str("backend").unwrap_or_default().to_owned(),
+            list: json
+                .arr("models")
+                .iter()
+                .filter_map(|m| {
+                    Some(LocalModel {
+                        id: m.str("id")?.to_owned(),
+                        name: m.str("name").unwrap_or_default().to_owned(),
+                        about: m.str("about").unwrap_or_default().to_owned(),
+                        size: n(m, "size"),
+                        have: n(m, "have"),
+                        state: m.str("state").unwrap_or("absent").to_owned(),
+                        error: m.str("error").unwrap_or_default().to_owned(),
+                    })
+                })
+                .collect(),
+        })
+    }
+
+    /// The model chosen, else the first ready one.
+    pub fn chosen(&self, choices: &Choices) -> Option<&LocalModel> {
+        match choices.model("model") {
+            Some(id) => self.list.iter().find(|m| m.id == id),
+            None => self.list.iter().find(|m| m.state == "ready"),
+        }
+    }
+
+    /// Whether one is downloading: read again soon.
+    pub fn busy(&self) -> bool {
+        self.list.iter().any(|m| m.state == "downloading")
+    }
 }
 
 /// A service another computer has ready: its id, name and models, the one
@@ -630,6 +698,7 @@ pub enum Fetched {
     Catalog(String, Listed),
     Check(String, String),
     Offers(String, Result<Vec<Offer>, String>),
+    Models(Option<Models>),
 }
 
 /// The languages a hearer elsewhere is told, by ISO 639-1, as the owner's
@@ -645,7 +714,7 @@ pub const LANGUAGES: [(&str, &str); 41] = [
 
 /// Who may be chosen to hear, in the order Settings lists them: the Mac's
 /// own, another computer, each service, the person's own server.
-pub const HEARS: [&str; 9] = [APPLE, "computer", "openrouter", "openai", "groq", "mistral", "elevenlabs", "grok", "server"];
+pub const HEARS: [&str; 10] = [APPLE, "model", "computer", "openrouter", "openai", "groq", "mistral", "elevenlabs", "grok", "server"];
 
 /// The offers of another computer, read from its answer.
 pub fn offers(text: &str) -> Result<Vec<Offer>, String> {
@@ -750,6 +819,9 @@ pub struct Voice {
     fetching: Vec<(String, mpsc::Receiver<Fetched>)>,
     tested: Option<String>,
     microphones: Option<(Instant, Vec<(String, String)>)>,
+    /// This computer's models, as read last, and when.
+    pub models: Models,
+    pub models_read: Option<Instant>,
 }
 
 impl Default for Voice {
@@ -786,6 +858,8 @@ impl Default for Voice {
             fetching: Vec::new(),
             tested: None,
             microphones: None,
+            models: Models::default(),
+            models_read: None,
         }
     }
 }
@@ -903,6 +977,11 @@ impl Voice {
                 Fetched::Offers(computer, list) => {
                     self.offers.retain(|(of, _)| *of != computer);
                     self.offers.push((computer, list));
+                }
+                Fetched::Models(models) => {
+                    if let Some(models) = models {
+                        self.models = models;
+                    }
                 }
             }
         }
@@ -1047,7 +1126,8 @@ impl Voice {
 
     fn listen(&mut self, target: Target, held: bool, names: &[String], waker: &Waker, now: Instant) {
         let after = self.hearer.clone().filter(|h| h.hear.is_some());
-        let language = if after.is_some() { self.code().unwrap_or_default() } else {
+        let streams = self.hearer.as_ref().and_then(|h| h.stream.clone());
+        let language = if after.is_some() || streams.is_some() { self.code().unwrap_or_default() } else {
             match self.pick() {
                 Some(language) => language,
                 None => {
@@ -1068,19 +1148,25 @@ impl Voice {
         own.truncate(100);
         let microphone = Some(self.choices.microphone.clone()).filter(|m| !m.is_empty());
         let Some(ear) = &mut self.ear else { return };
-        let how = if after.is_some() { How::Record } else { How::Recognize { language: &language, words: &own } };
+        let records = after.is_some() || streams.is_some();
+        let how = if records { How::Record } else { How::Recognize { language: &language, words: &own } };
         let mut listened = ear.listen(how, microphone.as_deref(), waker);
         // The microphone chosen is not there: the system's own hears, and
         // the person is told.
         let mut absent = false;
         if matches!(listened, Err(Failure::Absent)) {
             absent = true;
-            let how = if after.is_some() { How::Record } else { How::Recognize { language: &language, words: &own } };
+            let how = if records { How::Record } else { How::Recognize { language: &language, words: &own } };
             listened = ear.listen(how, None, waker);
         }
         if absent && listened.is_ok() {
             self.say("The microphone you chose is not connected: the system's own hears you.", true, None, Some(target.clone()), now);
         }
+        // A model hears the recording as it comes.
+        let listened = match (listened, streams) {
+            (Ok(recording), Some(way)) => Ok(Box::new(stream::Streamed::begin(recording, way, Some(language.clone()).filter(|l| !l.is_empty()), waker)) as Box<dyn Hearing>),
+            (listened, _) => listened,
+        };
         match listened {
             Ok(hearing) => {
                 self.phase = Phase::Listening(Session {
@@ -1421,7 +1507,8 @@ impl Voice {
             Phase::Finishing(mut s, since) => {
                 self.hear(&mut s, now);
                 let failed = s.failed_or_done();
-                if failed || now.saturating_duration_since(since) >= LAST_WORDS {
+                let waited = now.saturating_duration_since(since);
+                if failed || waited >= LAST_WORDS && !s.hearing.pending() || waited >= HEARING_MOST {
                     let (lost, target, name) = (s.lost.take(), s.target.clone(), self.name_of(&s.language));
                     self.land(s, now);
                     // Why it stopped, in place of "Nothing heard".
@@ -1693,6 +1780,7 @@ impl Voice {
             tested: self.tested.clone(),
             level,
             hearer: self.hearer.as_ref().map(Hearer::told).unwrap_or_default(),
+            models: self.models.clone(),
         };
         KNOWN.with(|k| *k.borrow_mut() = known);
         if self.ear.is_some() && self.access.is_none_or(|(at, _)| now.saturating_duration_since(at) >= Duration::from_secs(2)) {
@@ -1711,8 +1799,8 @@ impl Voice {
                 look.loud = s.meter.too_loud(now);
                 look.elapsed = now.saturating_duration_since(s.began);
                 look.language = self.name_of(&s.language);
-                look.after = s.after.is_some();
-                if let Some(hearer) = &s.after {
+                look.after = s.after.is_some() || s.hearing.slow();
+                if let Some(hearer) = s.after.as_ref().or_else(|| self.hearer.as_ref().filter(|h| h.stream.is_some())) {
                     look.language = hearer.told();
                 }
                 if let Target::Terminal(_, id) = s.target {

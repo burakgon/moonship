@@ -165,6 +165,9 @@ pub enum Outcome {
     Play,
     /// The microphone's test, begun or ended.
     VoiceTest,
+    /// The model chosen on this computer downloaded, or its download
+    /// stopped.
+    VoiceModel,
 }
 
 /// What an event asks of the window: settings to write, in order and as
@@ -339,7 +342,7 @@ impl Section {
             Section::Shortcuts => &[("Keys", &[Row::Shortcuts, Row::Ghostty])],
             Section::Voice => &[
                 ("Talking", &[Row::Voice, Row::TalkKey]),
-                ("Who Hears Your Words", &[Row::Hears(0), Row::Hears(1), Row::Hears(2), Row::Hears(3), Row::Hears(4), Row::Hears(5), Row::Hears(6), Row::Hears(7), Row::Hears(8)]),
+                ("Who Hears Your Words", &[Row::Hears(0), Row::Hears(1), Row::Hears(2), Row::Hears(3), Row::Hears(4), Row::Hears(5), Row::Hears(6), Row::Hears(7), Row::Hears(8), Row::Hears(9)]),
                 ("Listening", &[Row::Microphone, Row::Language, Row::Silence]),
                 ("Words", &[Row::Tidy, Row::Words, Row::Sends]),
             ],
@@ -405,8 +408,11 @@ impl Row {
     fn here(self) -> bool {
         let known = crate::app::voice::known();
         match self {
-            Row::Hears(0) => known.recognizes,
-            Row::Hears(1) => !known.computers.is_empty(),
+            Row::Hears(i) => match crate::app::voice::HEARS.get(usize::from(i)).copied() {
+                Some(crate::app::voice::APPLE) => known.recognizes,
+                Some("computer") => !known.computers.is_empty(),
+                _ => true,
+            },
             _ => true,
         }
     }
@@ -451,6 +457,8 @@ impl Row {
             Row::Words => "Your words",
             Row::Hears(i) => match crate::app::voice::HEARS.get(usize::from(i)).copied() {
                 Some(crate::app::voice::APPLE) => "Apple Speech",
+                Some("model") if cfg!(target_os = "macos") => "Whisper on this Mac",
+                Some("model") => "Whisper on this computer",
                 Some("computer") => "Another computer",
                 Some(id) => crate::hearing::providers::of(id).map_or("", |p| p.name),
                 None => "",
@@ -633,7 +641,7 @@ impl Row {
             "voice-silence" => Row::Silence,
             "voice-words" => Row::Words,
             "voice-hears" | "voice-models" => Row::Hears(0),
-            "voice-server" => Row::Hears(8),
+            "voice-server" => Row::Hears(9),
             "voice-microphone" => Row::Microphone,
             "voice-tidy" => Row::Tidy,
             _ => return RINGS.iter().position(|(kind, _)| ring_name(*kind) == name).map(|at| Row::Ring(at as u8)),
@@ -678,7 +686,7 @@ impl Row {
             Part::Silence => Row::Silence,
             Part::Words => Row::Words,
             Part::Pick(i) | Part::Model(i) | Part::AddKey(i) | Part::KeyField(i) => Row::Hears(i),
-            Part::Server => Row::Hears(8),
+            Part::Server => Row::Hears(9),
             Part::Microphone | Part::Test => Row::Microphone,
             Part::Tidy => Row::Tidy,
             Part::Browser => Row::Browser,
@@ -775,6 +783,25 @@ fn hears_line(row: Row, settings: &Settings) -> Option<String> {
             let check = known.checks.iter().find(|(of, _)| of == id).map(|(_, said)| format!(" {said}")).unwrap_or_default();
             match id {
                 APPLE => format!("{now}On {here}, built in, nothing to set up. Words come as you talk."),
+                "model" => {
+                    let models = &known.models;
+                    if !models.helper {
+                        return Some(format!("This Moonship has no program to hear with a model on {here}. Hear with a service or another computer."));
+                    }
+                    match models.chosen(voice) {
+                        None => format!("Whisper, downloaded to {here} and heard on it: nothing leaves it. Choose a model to download."),
+                        Some(m) => {
+                            let state = match m.state.as_str() {
+                                "ready" => format!("Downloaded. Words come as you talk{}.", if models.backend.is_empty() { String::new() } else { format!(", on {}", backend_name(&models.backend)) }),
+                                "downloading" => format!("Downloading: {} of {}.", crate::hear::bytes(m.have), crate::hear::bytes(m.size)),
+                                "stopped" => format!("Stopped at {} of {}.", crate::hear::bytes(m.have), crate::hear::bytes(m.size)),
+                                "failed" => format!("The download failed: {}", m.error.trim_end_matches('.')).trim_end().to_owned() + ".",
+                                _ => format!("Not downloaded yet: {}.", crate::hear::bytes(m.size)),
+                            };
+                            format!("{now}{}. {state} Nothing leaves {here}.", m.about)
+                        }
+                    }
+                }
                 "computer" => match voice.hears.strip_prefix("computer ") {
                     Some(name) => format!("{now}{name} hears with its own keys and models. Words come when you stop.{check}"),
                     None => "One of your computers hears with its own keys and models. Words come when you stop.".into(),
@@ -816,6 +843,7 @@ fn model_label(i: u8, settings: &Settings) -> String {
     use crate::hearing::providers;
     let voice = &settings.voice;
     match crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default() {
+        "model" => crate::app::voice::known().models.chosen(voice).map_or_else(|| "Choose a Model".into(), |m| format!("{} · {}", m.name, crate::hear::bytes(m.size))),
         "computer" => match voice.hears.strip_prefix("computer ") {
             Some(name) => match voice.model(&format!("@{name}")) {
                 Some(what) => {
@@ -833,6 +861,15 @@ fn model_label(i: u8, settings: &Settings) -> String {
             }
             None => String::new(),
         },
+    }
+}
+
+/// What a model runs on, as a person says it.
+fn backend_name(backend: &str) -> &str {
+    match backend {
+        "metal" => "the graphics card",
+        "vulkan" => "the graphics card",
+        _ => "the processor",
     }
 }
 
@@ -1011,13 +1048,13 @@ impl Part {
 
     /// The part of a field by the setting it writes.
     fn of_field(name: &str) -> Option<Part> {
-        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server].into_iter().chain((0..9).map(Part::KeyField)).find(|part| part.field_name() == name)
+        [Part::Command, Part::Folder, Part::Words, Part::SoundFile, Part::Quiet, Part::Server].into_iter().chain((0..10).map(Part::KeyField)).find(|part| part.field_name() == name)
     }
 }
 
 /// The names a key's field writes, by its place in `voice::HEARS`: never
 /// to the settings file; the window keeps the key where keys are kept.
-pub const KEY_FIELDS: [&str; 9] = ["voice-key", "voice-key-computer", "voice-key-openrouter", "voice-key-openai", "voice-key-groq", "voice-key-mistral", "voice-key-elevenlabs", "voice-key-grok", "voice-key-server"];
+pub const KEY_FIELDS: [&str; 10] = ["voice-key", "voice-key-model", "voice-key-computer", "voice-key-openrouter", "voice-key-openai", "voice-key-groq", "voice-key-mistral", "voice-key-elevenlabs", "voice-key-grok", "voice-key-server"];
 
 /// How a field is left keeping what it says: Return and Tab stay while
 /// that cannot be kept; a click elsewhere and closing the card let it go
@@ -1513,6 +1550,14 @@ impl SettingsScreen {
             Part::Silence => silence_label(settings.voice.silence),
             Part::Words => visible(&settings.voice.words),
             Part::Model(i) => model_label(i, settings),
+            Part::AddKey(i) if crate::app::voice::HEARS.get(usize::from(i)) == Some(&"model") => {
+                let models = crate::app::voice::known().models;
+                match models.chosen(&settings.voice).map(|m| m.state.as_str()) {
+                    Some("downloading") => "Stop".into(),
+                    Some("stopped" | "failed") => "Go On".into(),
+                    _ => "Download".into(),
+                }
+            }
             Part::AddKey(i) => {
                 let id = crate::app::voice::HEARS.get(usize::from(i)).copied().unwrap_or_default();
                 let has = crate::app::voice::known().ready.contains(&id) && id != "server";
@@ -1990,6 +2035,19 @@ impl SettingsScreen {
         let mut parts = Vec::new();
         match id {
             crate::app::voice::APPLE => {}
+            "model" => {
+                let models = crate::app::voice::known().models;
+                if !models.helper {
+                    return Vec::new();
+                }
+                parts.push(Part::Model(i));
+                if models.chosen(&now.settings.voice).is_some_and(|m| m.state != "ready") {
+                    parts.push(Part::AddKey(i));
+                }
+                if models.chosen(&now.settings.voice).is_some_and(|m| m.state != "ready") {
+                    return parts;
+                }
+            }
             "computer" => parts.push(Part::Model(i)),
             "server" => {
                 parts.push(Part::Server);
@@ -2049,6 +2107,11 @@ impl SettingsScreen {
                         None => Answer::default(),
                     },
                     crate::app::voice::APPLE => write("voice-hears", id.into()),
+                    "model" if ready => write("voice-hears", id.into()),
+                    "model" => match form.rect(Part::Model(i)) {
+                        Some(r) => Outcome::Menu(Part::Model(i), r).into(),
+                        None => Answer::default(),
+                    },
                     "server" if crate::hearing::providers::root(&settings.voice.server).is_none() => {
                         self.open(Part::Server, now);
                         Answer::default()
@@ -2061,6 +2124,8 @@ impl SettingsScreen {
                     }
                 }
             }
+            // Of the models on this computer, the button downloads or stops.
+            Part::AddKey(i) if crate::app::voice::HEARS.get(usize::from(i)) == Some(&"model") => Outcome::VoiceModel.into(),
             Part::AddKey(i) => {
                 self.open(Part::KeyField(i), now);
                 Answer::default()

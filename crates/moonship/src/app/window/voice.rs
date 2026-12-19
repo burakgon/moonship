@@ -24,7 +24,19 @@ impl Viewer {
         }
         self.voice.begin(&view.waker());
         // Who hears, made again when what it is made of changed.
-        let made = (self.voice.choices.clone(), self.voice.stamp, self.fleet.routes().iter().map(|r| r.name().to_owned()).collect::<Vec<_>>());
+        // The models on this computer, read again: often while one comes
+        // down, else now and then.
+        let now = Instant::now();
+        let every = if self.voice.models.busy() { Duration::from_millis(500) } else { Duration::from_secs(5) };
+        if self.voice.possible() && self.voice.models_read.is_none_or(|at| now.saturating_duration_since(at) >= every) {
+            self.voice.models_read = Some(now);
+            self.voice.fetch("models".into(), &view.waker(), || talking::Fetched::Models(crate::hear::answer(&["models"]).ok().and_then(|text| talking::Models::read(&text))));
+            if self.voice.models.busy() {
+                view.waker().wake_after(every);
+            }
+        }
+        let ready_models = self.voice.models.list.iter().filter(|m| m.state == "ready").count() + usize::from(self.voice.models.helper);
+        let made = (self.voice.choices.clone(), self.voice.stamp + ready_models as u64 * 1000, self.fleet.routes().iter().map(|r| r.name().to_owned()).collect::<Vec<_>>());
         if self.voice.made.as_ref() != Some(&made) {
             self.voice_hearer();
             self.voice.made = Some(made);
@@ -48,16 +60,33 @@ impl Viewer {
         use crate::hearing::{self, Ask, providers};
         let choices = self.voice.choices.clone();
         self.voice.ready = providers::ALL.iter().filter(|p| hearing::ready(p, &choices.server)).map(|p| p.id).collect();
+        if self.voice.models.helper && self.voice.models.chosen(&choices).is_some_and(|m| m.state == "ready") {
+            self.voice.ready.push("model");
+        }
         self.voice.computers = self.fleet.routes().iter().filter(|r| r.remote()).map(|r| r.name().to_owned()).collect();
         self.voice.missing = String::new();
         let hears = choices.hears.clone();
+        let mut return_hearer = None;
         self.voice.hearer = match hears.as_str() {
             "" => None,
+            "model" => match self.voice.models.chosen(&choices) {
+                Some(m) if m.state == "ready" && self.voice.models.helper => {
+                    Some(talking::Hearer { name: "Whisper".into(), model: m.name.clone(), hear: None, stream: Some(talking::stream::Way::Here(m.id.clone())) })
+                }
+                Some(m) => {
+                    self.voice.missing = format!("{} is not downloaded yet. Download it in Settings, Voice.", m.name);
+                    None
+                }
+                None => {
+                    self.voice.missing = "Choose a model to download in Settings, Voice.".into();
+                    None
+                }
+            },
             talking::APPLE => {
                 if !self.voice.recognizes() {
                     self.voice.missing = "Apple Speech is not on this computer. Choose who hears your words.".into();
                 }
-                self.voice.recognizes().then(|| talking::Hearer { name: "Apple Speech".into(), model: String::new(), hear: None })
+                self.voice.recognizes().then(|| talking::Hearer { name: "Apple Speech".into(), model: String::new(), hear: None, stream: None })
             }
             computer if computer.starts_with("computer ") => {
                 let name = computer.trim_start_matches("computer ").to_owned();
@@ -75,6 +104,8 @@ impl Viewer {
                     }
                     Some(route) => {
                         let shown = providers::of(&service).map_or(service.clone(), |p| p.name.to_owned());
+                        let route_for_model = route.clone();
+                        let (is_model, model_id) = (service == "model", model.clone());
                         let hear: talking::Hear = std::sync::Arc::new(move |wav: &[u8], language: Option<&str>, _words: &[String]| {
                             if wav.len() > 15 << 20 {
                                 return Err("the recording is longer than eight minutes".into());
@@ -82,7 +113,13 @@ impl Viewer {
                             let words = vec!["hear".to_owned(), service.clone(), model.clone(), language.unwrap_or_default().to_owned()];
                             route.voice(&words, wav, hearing::http::time_for(wav.len()).as_secs() + 10)
                         });
-                        Some(talking::Hearer { name: name.clone(), model: format!("{shown} · {}", what.split_once(' ').map_or("", |(_, m)| m)), hear: Some(hear) })
+                        if is_model {
+                            let model_name = crate::hear::model(&model_id).map_or(model_id.clone(), |m| m.name.to_owned());
+                            return_hearer = Some(talking::Hearer { name: name.clone(), model: format!("Whisper {model_name}"), hear: None, stream: Some(talking::stream::Way::There(route_for_model, model_id)) });
+                            None
+                        } else {
+                            Some(talking::Hearer { name: name.clone(), model: format!("{shown} · {}", what.split_once(' ').map_or("", |(_, m)| m)), hear: Some(hear), stream: None })
+                        }
                     }
                 }
             }
@@ -96,7 +133,7 @@ impl Viewer {
                         let ask = Ask { provider: &provider, server: &server, model: &model, language, words };
                         hearing::transcribe(&ask, wav).map_err(|fault| fault.short())
                     });
-                    Some(talking::Hearer { name: provider.name.into(), model: label, hear: Some(hear) })
+                    Some(talking::Hearer { name: provider.name.into(), model: label, hear: Some(hear), stream: None })
                 }
                 Some(provider) => {
                     self.voice.missing = if provider.base.is_empty() { "Give the address of your server in Settings, Voice.".into() } else { format!("Add your {} key in Settings, Voice.", provider.name) };
@@ -105,6 +142,9 @@ impl Viewer {
                 None => None,
             },
         };
+        if return_hearer.is_some() {
+            self.voice.hearer = return_hearer;
+        }
         self.voice.tidying = Some(match choices.tidy.as_str() {
             "off" => talking::Tidying::Off,
             "fillers" => talking::Tidying::Fillers,
@@ -175,6 +215,28 @@ impl Viewer {
         });
     }
 
+    /// The model chosen on this computer: downloaded, or its download
+    /// stopped. Said under its row.
+    pub(super) fn voice_model(&mut self, view: View) {
+        let Some(m) = self.voice.models.chosen(&self.settings.voice).cloned() else { return };
+        let words: Vec<&str> = if m.state == "downloading" { vec!["stop", &m.id] } else { vec!["download", &m.id] };
+        if let Err(why) = crate::hear::answer(&words) {
+            self.voice.check("model", why);
+        }
+        self.voice.models_read = None;
+        self.voice_sync(view);
+        view.request_frame();
+    }
+
+    /// A model deleted from this computer.
+    pub(super) fn voice_delete(&mut self, view: View, id: &str) {
+        if let Err(why) = crate::hear::answer(&["delete", id]) {
+            self.voice.check("model", why);
+        }
+        self.voice.models_read = None;
+        self.voice_sync(view);
+    }
+
     /// Settings' test of the microphone, begun or ended.
     pub(super) fn voice_test(&mut self, view: View) {
         let names = self.voice_names();
@@ -188,7 +250,7 @@ impl Viewer {
         self.voice_remote = Some((computer, service));
         let now = crate::app::settings_screen::Now { settings: &self.settings, chosen: self.remembered };
         if let Some(card) = &mut self.screen {
-            card.type_key(1, &now);
+            card.type_key(2, &now);
         }
         view.request_frame();
     }
@@ -269,6 +331,36 @@ impl Viewer {
                     }
                 }
                 menu.rule();
+            }
+            return self.offer_at(view, menu, Some(under));
+        }
+        if id == "model" {
+            let models = self.voice.models.clone();
+            let chosen = models.chosen(&choices).map(|m| m.id.clone());
+            menu.caption("Whisper models");
+            for m in &models.list {
+                let state = match m.state.as_str() {
+                    "ready" => "downloaded".to_owned(),
+                    "downloading" => format!("downloading, {}%", m.have.saturating_mul(100).checked_div(m.size).unwrap_or(0)),
+                    "stopped" => "stopped".to_owned(),
+                    "failed" => "failed".to_owned(),
+                    _ => crate::hear::bytes(m.size),
+                };
+                let mut writes = vec![("voice-models", choices.with_model("model", &m.id))];
+                if m.state == "ready" {
+                    writes.push(("voice-hears", "model".into()));
+                }
+                menu.choose(format!("{} · {state}", m.name), chosen.as_deref() == Some(&m.id), Offer::Voice(writes));
+                menu.line(&m.about);
+            }
+            // Downloaded, a model can be deleted.
+            let mut gone = Menu::new();
+            for m in models.list.iter().filter(|m| m.state != "absent") {
+                gone.add(format!("Delete {}", m.name), Offer::VoiceDelete(m.id.clone()));
+            }
+            if !gone.is_empty() {
+                menu.rule();
+                menu.sub("Delete a Model", gone);
             }
             return self.offer_at(view, menu, Some(under));
         }
@@ -631,6 +723,14 @@ impl Viewer {
         }
         if let Some((target, shown)) = ghost {
             if let Some(editor) = self.voice_editor(&target) {
+                // Shown as it will land: a space where it would touch a word.
+                let mut shown = shown;
+                let f = &editor.field;
+                let before = f.value.get(..f.cursor).unwrap_or_default();
+                if !shown.text.is_empty() && talking::words::spacing(before, &shown.text, "").0 == " " {
+                    shown.text.insert(0, ' ');
+                    shown.settled += 1;
+                }
                 editor.heard = Some(shown);
             }
             self.voice.shown = Some(target);

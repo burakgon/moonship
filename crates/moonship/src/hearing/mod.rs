@@ -273,6 +273,15 @@ pub fn serve(words: &[String], payload: &[u8]) -> Result<String, String> {
                     J::obj().with("id", p.id).with("name", p.name).with("models", J::Arr(models))
                 })
                 .collect();
+            // Its Whisper models, downloaded, where it has the program to
+            // hear with them: heard there as one talks.
+            let mut services = services;
+            if let Some(models) = crate::hear::answer(&["models"]).ok().and_then(|text| J::parse(&text)).filter(|j| j.flag("helper")) {
+                let ready: Vec<J> = models.arr("models").iter().filter(|m| m.str("state") == Some("ready")).filter_map(|m| m.str("id").map(J::from)).collect();
+                if !ready.is_empty() {
+                    services.push(J::obj().with("id", "model").with("name", "Whisper").with("models", J::Arr(ready)));
+                }
+            }
             Ok(J::obj().with("services", J::Arr(services)).text())
         }
         "hear" => {

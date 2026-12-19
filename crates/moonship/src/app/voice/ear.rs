@@ -113,6 +113,15 @@ pub trait Hearing {
     fn recorded(&mut self) -> Vec<i16> {
         Vec::new()
     }
+    /// Words come only when a stretch ends: this computer cannot hear again
+    /// fast enough.
+    fn slow(&self) -> bool {
+        false
+    }
+    /// Words still on their way after the microphone stopped.
+    fn pending(&self) -> bool {
+        false
+    }
 }
 
 /// The ear for this window: the stand-in where `MOONSHIP_VOICE_SCRIPT`
