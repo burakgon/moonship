@@ -1037,6 +1037,20 @@ fn a_repositorys_own_programs_are_listed_and_only_a_person_allows_them() {
     // A person can, and Git runs them as it does from then on.
     host.ok(&["projects", "allow-programs", &id, &hash]);
     let status = host.ok(&["projects", "ship", &id]);
-    assert!(!status.contains(r#""programs":"#), "{status}");
+    assert!(status.contains(r#""allowed":true"#), "{status}");
     assert!(mark.exists());
+    // Stop Allowing is a person's too, and then nothing of them runs.
+    let line = line.replace(&format!("allow-programs '{id}' '{hash}'"), &format!("forget-programs '{id}'"));
+    std::fs::remove_file(&out).unwrap();
+    host.ok(&["open", "--", "/bin/sh", "-c", &line]);
+    until(|| std::fs::read_to_string(&out).is_ok_and(|t| t.contains("exit")));
+    let said = std::fs::read_to_string(&out).unwrap();
+    assert!(said.contains("cannot change") && !said.contains("exit 0"), "{said}");
+    assert!(host.ok(&["projects", "ship", &id]).contains(r#""allowed":true"#));
+    host.ok(&["projects", "forget-programs", &id]);
+    std::fs::remove_file(&mark).unwrap();
+    std::fs::write(repo.join("kept"), "three\n").unwrap();
+    let status = host.ok(&["projects", "ship", &id]);
+    assert!(status.contains(r#""allowed":false"#), "{status}");
+    assert!(!mark.exists());
 }

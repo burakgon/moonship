@@ -298,6 +298,15 @@ pub(crate) fn allow(root: &str, shown: &str) -> std::result::Result<(), String> 
     Ok(())
 }
 
+/// Forgets every set of the repository's settings a person allowed: none
+/// of its programs runs again until a person allows them anew.
+pub(crate) fn disallow(root: &str) -> std::result::Result<(), String> {
+    let top = bare_read(root, &["rev-parse", "--path-format=absolute", "--show-toplevel"])?;
+    crate::projects::actions::forget_programs(&project(top.trim_end()))?;
+    forget(root);
+    Ok(())
+}
+
 /// The settings that turn off, for one Git command, each program of the
 /// repository's own settings that was not allowed: a filter does nothing,
 /// a merge driver leaves a conflict, a credential helper or an SSH command

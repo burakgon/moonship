@@ -287,6 +287,16 @@ pub fn allow_programs(root: &str, hash: &str, set: Vec<(String, String)>) -> Res
     store(&all).map_err(|_| "Moonship could not keep what you allowed.".to_owned())
 }
 
+/// Forgets every set of a repository's own Git settings that a person
+/// allowed to run programs, of the project `root`: they are asked for
+/// again, and run nothing until then.
+pub fn forget_programs(root: &str) -> Result<(), String> {
+    let mut all = load();
+    let Some(kept) = all.get_mut(root).filter(|kept| !kept.programs.is_empty()) else { return Ok(()) };
+    kept.programs.clear();
+    store(&all).map_err(|_| "Moonship could not forget what you allowed.".to_owned())
+}
+
 /// Everything kept on this computer, by the project's root.
 pub fn load() -> BTreeMap<String, Kept> {
     let Some(bytes) = path().and_then(|p| super::catalog::read_private(&p, 4 << 20).ok().flatten()) else { return BTreeMap::new() };

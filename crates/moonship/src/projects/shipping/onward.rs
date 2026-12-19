@@ -207,6 +207,12 @@ pub(super) fn run(core: &mut UnixStream, id: &str, folder: &str, action: &str, r
             ship::allow(folder, shown)?;
             Ok(message("Allowed for this repository: Moonship runs its settings’ programs as Git does.".into()))
         }
+        ("forget-programs", []) => {
+            super::super::exchange(core, false, &["setup-access"])
+                .map_err(|_| "A program in a Terminal cannot change what a repository’s settings may run. Change it in the Moonship window.".to_owned())?;
+            ship::disallow(folder)?;
+            Ok(message("Stopped allowing: Moonship runs none of this repository’s own Git programs until you allow them again.".into()))
+        }
         ("refused", []) => {
             let said = ship::refused(folder);
             Ok(format!(r#"{{"version":1,"output":{}}}"#, said.as_deref().map_or_else(|| "null".into(), quoted)))

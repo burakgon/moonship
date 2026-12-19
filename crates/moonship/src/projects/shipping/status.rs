@@ -174,8 +174,8 @@ pub(super) fn report(core: &mut UnixStream, id: &str, folder: &str, refresh: boo
         if own.as_ref().is_some_and(|own| !own.commits.is_empty()) || !git { String::new() } else { recent(folder, &p.head) },
     );
     // Since 0.29, at the end: the repository's own settings that run
-    // programs, where a person has not allowed them yet.
-    match ship::programs(folder).ok().filter(|programs| git && !programs.clear()) {
+    // programs: to allow, or, where a person allowed them, to stop.
+    match ship::programs(folder).ok().filter(|programs| git && !programs.listed.is_empty()) {
         Some(_) => Ok(format!(r#"{},"programs":{}}}"#, body.strip_suffix('}').unwrap_or(&body), super::onward::programs_json(folder)?)),
         None => Ok(body),
     }

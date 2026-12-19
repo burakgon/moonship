@@ -15,7 +15,7 @@ pub(crate) use paused::{Operation, Paused, Resume, Settle, abort, paused, procee
 mod progress;
 pub(crate) use progress::{Progress, progress};
 pub(crate) mod programs;
-pub(crate) use programs::{UNALLOWED, allow, programs};
+pub(crate) use programs::{UNALLOWED, allow, disallow, programs};
 mod publish;
 pub use publish::{Push, push, push_preview, replace};
 mod switch;
