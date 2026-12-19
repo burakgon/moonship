@@ -264,7 +264,11 @@ STATE:
      "asks":["i40"],                      items that wait for an answer, oldest first
      "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves;
                                           "Paused since you stopped it." after a stop while some waited (0.29): `go`
-                                          sends them, and the pause ends by itself once none waits
+                                          sends them, and the pause ends by itself once none waits. After a turn its
+                                          plan stopped "A message waits to be sent: send it once its plan starts
+                                          anew." (0.29); either hold of a turn that ended so ends once a later turn
+                                          ends `done`, and they go one turn after another (a line the person ran is
+                                          no sign of the plan)
      "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
                                           "move" and "draft": it takes the requests of 0.29 below;
                                           no compact or clear while the form is terminal; "terminal": it goes on as

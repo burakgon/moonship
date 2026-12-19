@@ -342,6 +342,25 @@ fn a_resume_claude_does_not_know_goes_on_afresh_and_says_so() {
     assert!(turn.lines().any(|l| l.contains(r#""text":"still there?""#) && l.contains(r#""state":"sent""#)), "{turn}");
 }
 
+/// As the lab saw with the real Claude Code (0.29): what waits after its
+/// plan stopped a turn says so in the plan's words, never as a failure;
+/// the person's message goes, and once its turn ended well what waited
+/// goes as the next turn, with no Resume.
+#[test]
+fn what_waits_after_a_plans_stop_goes_once_a_later_turn_ends_well() {
+    let (_ms, _, mut client) = claude_chat();
+    send(&mut client, "limit");
+    quiet(&mut client);
+    let mut waits = client.ask_lines(r#"{"do":"send","text":"The checks failed.","when":"after"}"#).join("\n");
+    if !waits.contains(r#""held""#) {
+        waits = client.until(|l| l.contains(r#""held""#)).join("\n");
+    }
+    assert!(waits.contains(r#""held":"A message waits to be sent: send it once its plan starts anew.""#), "{waits}");
+    send(&mut client, "go on");
+    let went = client.until(|l| l.contains("You said: The checks failed.")).join("\n");
+    assert!(went.contains("You said: go on") && !went.contains("The last turn failed."), "{went}");
+}
+
 #[test]
 fn a_limit_a_sign_in_and_a_compaction_are_told_in_their_own_words() {
     let (_ms, _, mut client) = claude_chat();

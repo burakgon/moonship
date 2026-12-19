@@ -46,6 +46,9 @@ const DRAFT_LINE: usize = 3 << 20;
 
 /// Why the queue is held after a person stopped the turn.
 pub const PAUSED: &str = "Paused since you stopped it.";
+/// Why the queue is held after a turn failed (rule 4), until a later turn
+/// ends well or Resume sends it.
+pub const FAILED: &str = "The last turn failed.";
 /// Where an answer was cut short by a message sent into its turn (0.29).
 pub const CUT: &str = "Cut short by the message you sent.";
 
@@ -814,8 +817,8 @@ impl Talk {
     }
 
     /// However the running turn ends, everything open in it ends with it
-    /// (rule 3); after a failed one the queue is held (rule 4); else the
-    /// next waiting message goes.
+    /// (rule 3); after a failed one the queue is held (rule 4), until one
+    /// ends well; else the next waiting message goes.
     fn settle(&mut self, end: &str) {
         let Some(turn) = self.running.take() else { return };
         if let Some(item) = self.item(&turn) {
@@ -878,10 +881,33 @@ impl Talk {
                 self.put(item);
             }
         }
-        if end == "failed" {
-            self.held = Some("The last turn failed.".into());
-        }
         self.going_ended(&turn, end);
+        // A turn its plan stopped is no failure: what waits says so as the
+        // plan's words do, its fold and the line over the field (0.29).
+        let by_plan = self.item(&turn).is_some_and(|item| item.str("by") == Some("plan"));
+        match (end, self.held.as_deref()) {
+            ("failed", _) => self.held = Some(if by_plan { going_on::WAITS } else { FAILED }.into()),
+            // A later turn that ended well makes those words untrue: what
+            // waited goes on in its order, as after Resume (0.29). A line
+            // the person ran is no sign of the plan.
+            ("done", Some(FAILED)) => self.held = None,
+            ("done", Some(going_on::WAITS)) if !self.ran_only(&turn) => self.held = None,
+            _ => {}
+        }
+    }
+
+    /// Whether turn `turn` held only a line the person ran, as Codex and
+    /// Pi run a `!` line in a turn of its own: nothing the model said or
+    /// did.
+    fn ran_only(&self, turn: &str) -> bool {
+        let mut ran = false;
+        for entry in self.entries.iter().filter(|e| e.turn.as_deref() == Some(turn)) {
+            if entry.kind != "step" || !self.item(&entry.id).is_some_and(|item| item.str("by") == Some("you")) {
+                return false;
+            }
+            ran = true;
+        }
+        ran
     }
 
     /// The agent took up messages sent into the running turn as a turn of
@@ -2570,6 +2596,51 @@ mod tests {
         assert_eq!(d.sent, ["first", "second"]);
         t.apply(Event::Ended("done"), &mut d);
         assert!(t.state().get("held").is_none());
+    }
+
+    /// A failed turn and the words a part gave after it.
+    fn failed_with_news(name: &str) -> (Tried, Taker) {
+        let (mut t, mut d) = (talk(name), Taker { turns: true, ..Taker::default() });
+        t.request(&person(), &request(r#"{"key":"a","do":"send","text":"first"}"#), &mut d);
+        t.apply(Event::Ended("failed"), &mut d);
+        let part = Who { inside: true, by: "Pull requests".into() };
+        for (key, words) in [("give-1", "The checks failed."), ("give-2", "A review came.")] {
+            t.request(&part, &super::super::giving(key, words), &mut d);
+        }
+        assert_eq!((t.state().str("held"), t.state().arr("queue").len()), (Some(FAILED), 2));
+        (t, d)
+    }
+
+    /// "The last turn failed." is untrue once a later turn ended well
+    /// (0.29): what waited goes on as after Resume, one turn after
+    /// another. The person's message is not held, and does not lift the
+    /// hold by being sent: its turn does, by going well.
+    #[test]
+    fn a_later_turn_that_ends_well_lets_what_waited_after_a_failed_one_go_in_its_order() {
+        let (mut t, mut d) = failed_with_news("lifted");
+        t.request(&person(), &request(r#"{"key":"b","do":"send","text":"again"}"#), &mut d);
+        assert_eq!(d.sent, ["first", "again"]);
+        assert_eq!(t.state().str("held"), Some(FAILED));
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first", "again", "The checks failed."]);
+        assert!(t.held.is_none() && t.working(), "{:?}", t.held);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first", "again", "The checks failed.", "A review came."]);
+    }
+
+    /// A turn that fails again leaves the hold as it was, and nothing goes
+    /// after it, until one ends well.
+    #[test]
+    fn a_later_turn_that_fails_too_keeps_what_waits_held() {
+        let (mut t, mut d) = failed_with_news("again");
+        t.request(&person(), &request(r#"{"key":"b","do":"send","text":"again"}"#), &mut d);
+        t.apply(Event::Ended("failed"), &mut d);
+        t.next(&mut d);
+        assert_eq!(d.sent, ["first", "again"]);
+        assert_eq!((t.state().str("held"), t.state().arr("queue").len()), (Some(FAILED), 2));
+        t.request(&person(), &request(r#"{"key":"c","do":"send","text":"once more"}"#), &mut d);
+        t.apply(Event::Ended("done"), &mut d);
+        assert_eq!(d.sent, ["first", "again", "once more", "The checks failed."]);
     }
 
     #[test]
