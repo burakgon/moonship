@@ -22,6 +22,7 @@ mod forward;
 mod core;
 mod crash;
 mod handoff;
+mod hear;
 mod hooks;
 mod json;
 mod keeper;
@@ -169,6 +170,7 @@ fn main() -> ExitCode {
         }
         ["bridge", args @ ..] => bridge::run(args),
         ["browser", args @ ..] => browser::run(args),
+        ["hear", args @ ..] => hear::run(args),
         ["settings"] => match settings::run() {
             Ok(fine) => return if fine { ExitCode::SUCCESS } else { ExitCode::FAILURE },
             Err(message) => Err(message),
