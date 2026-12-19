@@ -2449,25 +2449,19 @@ fn profile_words() -> Vec<String> {
 /// A variable of the environment Claude Code's program is given: the
 /// login profile's, which may move its files.
 fn claude_env(key: &str) -> Option<PathBuf> {
-    static ENV: std::sync::OnceLock<Vec<(String, PathBuf)>> = std::sync::OnceLock::new();
-    let env = ENV.get_or_init(|| {
-        let Some(path) = crate::profiles::program(crate::agents::Agent::Claude) else { return Vec::new() };
-        let command = crate::agents::command(&path);
-        command
-            .get_envs()
-            .filter(|(k, _)| *k == "CLAUDE_CONFIG_DIR" || *k == "HOME")
-            .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), PathBuf::from(v?))))
-            .collect()
-    });
-    env.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).or_else(|| std::env::var_os(key).map(PathBuf::from)).filter(|p| p.is_absolute())
+    static ENV: std::sync::OnceLock<[Option<PathBuf>; 2]> = std::sync::OnceLock::new();
+    let [dir, home] = ENV.get_or_init(|| ["CLAUDE_CONFIG_DIR", "HOME"].map(|key| crate::chat::trust::variable(crate::agents::Agent::Claude, key, &[])));
+    match key {
+        "CLAUDE_CONFIG_DIR" => dir.clone(),
+        "HOME" => home.clone(),
+        _ => crate::chat::trust::variable(crate::agents::Agent::Claude, key, &[]),
+    }
 }
 
-/// Claude Code's `.claude.json`, where its program would find it.
+/// Claude Code's `.claude.json`, where its program would find it: as a
+/// scheduled task's check finds it for its profile (`trust::record`).
 pub fn config_file() -> Option<PathBuf> {
-    match claude_env("CLAUDE_CONFIG_DIR") {
-        Some(dir) => Some(dir.join(".claude.json")),
-        None => Some(claude_env("HOME")?.join(".claude.json")),
-    }
+    crate::chat::trust::record(crate::chat::trust::Agent::Claude, &[])
 }
 
 /// Claude Code's own folder, where its program keeps the person's memory,

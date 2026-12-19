@@ -324,19 +324,19 @@ fn start_mode(agent: crate::agents::Agent, may: May) -> Option<&'static str> {
     }
 }
 
-/// Whether the person said yes to the agent in this folder, as its chat
-/// asks before it starts: a repository's own settings for the agent, its
-/// allow rules and hooks, apply only then.
-fn trusted(agent: crate::agents::Agent, folder: &str) -> bool {
-    use crate::agents::Agent;
+/// Whether the person said yes to the agent in this folder, as its chat's
+/// gate asks before it starts: a repository's own settings for the agent,
+/// its allow rules and hooks, apply only then. Its record is read where the
+/// agent keeps it when it starts with `variables`, its profile's, which
+/// may move it; where that cannot be told, nothing is trusted.
+fn trusted(agent: crate::agents::Agent, folder: &str, variables: &[(String, String)]) -> bool {
     use crate::chat::trust;
-    let folder = Path::new(folder);
-    match agent {
-        Agent::Claude => trust::trusted(trust::Agent::Claude, folder, None),
-        Agent::Antigravity => trust::trusted(trust::Agent::Antigravity, folder, None),
-        Agent::Codex => trust::trusted(trust::Agent::Codex, folder, trust::codex_config().as_deref()),
-        _ => true,
+    let Some(asked) = trust::of(agent) else { return true };
+    let record = trust::record(asked, variables);
+    if record.is_none() && asked != trust::Agent::Other {
+        return false;
     }
+    trust::trusted(asked, Path::new(folder), record.as_deref())
 }
 
 /// The run's steps; what it came to and why.
@@ -350,10 +350,14 @@ fn work(task: &Task, run: &mut Run) -> Result<(End, String), String> {
         return Err(super::PROGRAMS_OWN.into());
     }
     let (agent, profile) = agent_of(task);
-    if let Some(agent) = agent
-        && !trusted(agent, &folder)
-    {
-        return Err(format!("Trust this folder for {} first: open a chat of it in {folder} and answer its card.", agent.title()));
+    if let Some(agent) = agent {
+        // Its record is where the agent keeps it as the profile starts it.
+        let Some(known) = crate::profiles::read().known(&profile) else {
+            return Err(format!("There is no profile called {profile} on this computer."));
+        };
+        if !trusted(agent, &folder, &known.variables()) {
+            return Err(format!("Trust this folder for {} first: open a chat of it in {folder} and answer its card.", agent.title()));
+        }
     }
     if run.how != "now"
         && !task.check.trim().is_empty()

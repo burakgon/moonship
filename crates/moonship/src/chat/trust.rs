@@ -119,27 +119,77 @@ pub fn remember(folder: &Path) -> std::io::Result<()> {
     writeln!(file, "{line}")
 }
 
-/// The folders Claude Code's own record trusts: `projects[FOLDER]
-/// .hasTrustDialogAccepted` in its `.claude.json` (`file`, else the home
-/// folder's). A file that cannot be read trusts nothing.
-fn claudes(file: Option<&Path>) -> Vec<PathBuf> {
-    let file = match file {
-        Some(file) => file.to_owned(),
-        None => match home() {
-            Some(home) => home.join(".claude.json"),
-            None => return Vec::new(),
+/// The agent of Moonship's whose record a chat's gate asks: none for Pi,
+/// whose chat keeps no card (it reads a project's own files only where Pi
+/// itself was told to trust them), and Moonship's record alone for an
+/// agent over ACP but Antigravity.
+pub fn of(agent: crate::agents::Agent) -> Option<Agent> {
+    use crate::agents::Agent as A;
+    match agent {
+        A::Claude => Some(Agent::Claude),
+        A::Codex => Some(Agent::Codex),
+        A::Antigravity => Some(Agent::Antigravity),
+        A::OpenCode | A::Acp(_) => Some(Agent::Other),
+        A::Pi => None,
+    }
+}
+
+/// A variable of the environment `agent`'s program starts in through a
+/// profile that adds `profile`: the last of that name the profile adds,
+/// else the one its command is given (the login shell's exports, and the
+/// variables of the profile of the Terminal this runs in), else this
+/// process's own. One that is no full path is none. The chat's gate and a
+/// scheduled task's check both read an agent's record by it.
+pub fn variable(agent: crate::agents::Agent, key: &str, profile: &[(String, String)]) -> Option<PathBuf> {
+    let added = profile.iter().rev().find(|(name, _)| name == key).map(|(_, value)| PathBuf::from(value));
+    added
+        .or_else(|| {
+            let program = crate::profiles::program(agent)?;
+            let command = crate::agents::command(&program);
+            command.get_envs().find(|(name, _)| *name == std::ffi::OsStr::new(key)).and_then(|(_, value)| value.map(PathBuf::from))
+        })
+        .or_else(|| std::env::var_os(key).map(PathBuf::from))
+        .filter(|path| path.is_absolute())
+}
+
+/// Where `agent` keeps its record of the folders it trusts, as its program
+/// finds it through a profile that adds `profile`: Claude Code's
+/// `.claude.json` in `CLAUDE_CONFIG_DIR`, else in the home folder; Codex's
+/// `config.toml` in `CODEX_HOME`, else in the home folder's `.codex`;
+/// Antigravity's settings in the home folder. None where that cannot be
+/// told, and for an agent whose record Moonship does not read.
+pub fn record(agent: Agent, profile: &[(String, String)]) -> Option<PathBuf> {
+    use crate::agents::Agent as A;
+    let var = |of: A, key: &str| variable(of, key, profile);
+    match agent {
+        Agent::Claude => match var(A::Claude, "CLAUDE_CONFIG_DIR") {
+            Some(dir) => Some(dir.join(".claude.json")),
+            None => Some(var(A::Claude, "HOME")?.join(".claude.json")),
         },
-    };
+        Agent::Codex => match var(A::Codex, "CODEX_HOME") {
+            Some(dir) => Some(dir.join("config.toml")),
+            None => Some(var(A::Codex, "HOME")?.join(".codex/config.toml")),
+        },
+        Agent::Antigravity => Some(var(A::Antigravity, "HOME")?.join(".gemini/antigravity-cli/settings.json")),
+        Agent::Other => None,
+    }
+}
+
+/// The folders Claude Code's own record trusts: `projects[FOLDER]
+/// .hasTrustDialogAccepted` in its `.claude.json` (`file`, else where this
+/// process's program finds it). A file that cannot be read trusts nothing.
+fn claudes(file: Option<&Path>) -> Vec<PathBuf> {
+    let Some(file) = file.map(Path::to_owned).or_else(|| record(Agent::Claude, &[])) else { return Vec::new() };
     let Some(record) = std::fs::read_to_string(file).ok().and_then(|text| J::parse_agent(&text)) else { return Vec::new() };
     let J::Obj(projects) = record.get("projects").cloned().unwrap_or_default() else { return Vec::new() };
     projects.into_iter().filter(|(_, p)| p.flag("hasTrustDialogAccepted")).map(|(folder, _)| PathBuf::from(folder)).collect()
 }
 
 /// The folders Antigravity's own record trusts: `trustedWorkspaces` of its
-/// settings.
-fn antigravitys() -> Vec<PathBuf> {
-    let Some(home) = home() else { return Vec::new() };
-    let Some(settings) = std::fs::read_to_string(home.join(".gemini/antigravity-cli/settings.json")).ok().and_then(|t| J::parse_agent(&t)) else { return Vec::new() };
+/// settings (`file`, else where this process's program finds them).
+fn antigravitys(file: Option<&Path>) -> Vec<PathBuf> {
+    let Some(file) = file.map(Path::to_owned).or_else(|| record(Agent::Antigravity, &[])) else { return Vec::new() };
+    let Some(settings) = std::fs::read_to_string(file).ok().and_then(|t| J::parse_agent(&t)) else { return Vec::new() };
     settings.arr("trustedWorkspaces").iter().filter_map(J::as_str).map(PathBuf::from).collect()
 }
 
@@ -252,10 +302,9 @@ fn quoted(text: &str) -> Option<(String, &str)> {
 }
 
 /// Where Codex keeps its settings for this person: `CODEX_HOME`, else the
-/// home folder's `.codex`.
+/// home folder's `.codex`, as its program finds them here.
 pub fn codex_config() -> Option<PathBuf> {
-    let home = std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()).map(PathBuf::from).or_else(|| Some(home()?.join(".codex")))?;
-    Some(home.join("config.toml"))
+    record(Agent::Codex, &[])
 }
 
 /// Whether `folder` or one above it holds a `.git`, as Codex looks for the
@@ -265,9 +314,8 @@ fn in_git(folder: &Path) -> bool {
     folder.ancestors().any(|dir| dir.join(".git").symlink_metadata().is_ok())
 }
 
-/// Whether `agent` may start in `folder` without asking. `config` is
-/// Claude Code's `.claude.json` or Codex's `config.toml` as its program
-/// would find it.
+/// Whether `agent` may start in `folder` without asking. `config` is its
+/// record (`record`) as its program would find it.
 pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     let folder = real(folder);
     let (home, repository) = (home(), repository(&folder));
@@ -280,7 +328,7 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
     ours().iter().any(whole)
         || match agent {
             Agent::Claude => claudes(config).iter().any(whole),
-            Agent::Antigravity => antigravitys().iter().any(|record| real(record) == folder),
+            Agent::Antigravity => antigravitys(config).iter().any(|record| real(record) == folder),
             Agent::Codex => !in_git(&folder) || codexs(config).iter().map(|record| real(record)).any(|record| record == folder || repository.as_deref() == Some(record.as_path())),
             Agent::Other => false,
         }
