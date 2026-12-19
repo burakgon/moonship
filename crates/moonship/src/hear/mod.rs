@@ -103,6 +103,9 @@ struct Files {
     done: PathBuf,
     part: PathBuf,
     lock: PathBuf,
+    /// Who holds the lock: "PID STARTED", written by the downloader once it
+    /// holds it, whole or not at all.
+    fetcher: PathBuf,
     error: PathBuf,
 }
 
@@ -111,6 +114,7 @@ fn files(folder: &Path, model: &Model) -> Files {
         done: folder.join(format!("{}.bin", model.id)),
         part: folder.join(format!("{}.bin.part", model.id)),
         lock: folder.join(format!("{}.fetch", model.id)),
+        fetcher: folder.join(format!("{}.fetcher", model.id)),
         error: folder.join(format!("{}.error", model.id)),
     }
 }
@@ -163,15 +167,15 @@ pub fn answer(words: &[&str]) -> Result<String, String> {
         ["download", id] => download(&folder, id).map(|()| J::obj().with("started", true).text()),
         ["stop", id] => {
             let model = model(id).ok_or("No such model.")?;
-            stop(&files(&folder, model));
+            stop(&files(&folder, model), model.id);
             Ok(J::obj().with("stopped", true).text())
         }
         ["delete", id] => {
             let model = model(id).ok_or("No such model.")?;
             let f = files(&folder, model);
-            stop(&f);
+            stop(&f, model.id);
             listen::unload_if(&f.done);
-            for path in [&f.done, &f.part, &f.error, &f.lock] {
+            for path in [&f.done, &f.part, &f.error, &f.fetcher, &f.lock] {
                 match std::fs::remove_file(path) {
                     Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(format!("{} could not be deleted: {e}", path.display())),
                     _ => {}
@@ -272,20 +276,30 @@ fn download(folder: &Path, id: &str) -> Result<(), String> {
     crate::sys::detached(&mut command).map(drop).map_err(|e| format!("The download could not start: {e}"))
 }
 
-/// Ends the downloader of a model, by the process id it wrote in its lock.
-fn stop(f: &Files) {
+/// Ends the downloader of a model, and nothing else: only a process that
+/// is the downloader of this very model by its arguments, that started when
+/// its own record says, and that leads its own group, is signalled. A record
+/// left by a run before, whose number the system has since given to
+/// another program, names no one. Answers at once.
+fn stop(f: &Files, id: &str) {
     if !fetching(&f.lock) {
         return;
     }
-    let Some(pid) = std::fs::read_to_string(&f.lock).ok().and_then(|text| text.trim().parse::<i32>().ok()).filter(|pid| *pid > 1) else { return };
-    // Its group: curl, and the downloader itself.
-    let _ = crate::sys::signal_group(pid, crate::sys::SIGTERM);
-    for _ in 0..50 {
-        if !fetching(&f.lock) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(20));
+    if let Some(pid) = fetcher(&f.fetcher, id) {
+        // Its group: curl, and the downloader itself.
+        let _ = crate::sys::signal_group(pid, crate::sys::SIGTERM);
     }
+}
+
+/// The downloader the record names, if it is that very process now.
+fn fetcher(record: &Path, id: &str) -> Option<crate::sys::Pid> {
+    let text = std::fs::read_to_string(record).ok()?;
+    let (pid, started) = text.trim().split_once(' ')?;
+    let (pid, started) = (pid.parse::<crate::sys::Pid>().ok().filter(|pid| *pid > 1)?, started.parse::<u64>().ok()?);
+    let process = crate::sys::process(pid)?;
+    let arguments = crate::sys::arguments(pid);
+    let ours = arguments.get(1..).is_some_and(|words| words == ["hear", "fetch", id]);
+    (process.started == started && process.group == pid && ours).then_some(pid)
 }
 
 pub fn bytes(n: u64) -> String {
@@ -309,13 +323,19 @@ pub fn fetch(id: &str) -> Result<(), String> {
     if !crate::sys::try_lock(&lock).map_err(|e| e.to_string())? {
         return Ok(());
     }
-    let _ = std::fs::write(&f.lock, std::process::id().to_string());
+    // Who holds it, written to a file of this run's own and named into
+    // place whole: a reader finds the record of this run or of none.
+    let pid = std::process::id();
+    let started = crate::sys::Pid::try_from(pid).ok().and_then(crate::sys::process).map_or(0, |p| p.started);
+    let staged = folder.join(format!("{}.fetcher.{pid}", model.id));
+    std::fs::write(&staged, format!("{pid} {started}")).and_then(|()| std::fs::rename(&staged, &f.fetcher)).map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&f.error);
     let silence = files(&folder, &SILENCE);
     let result = get(&silence, &SILENCE).and_then(|()| get(&f, model));
     if let Err(why) = &result {
         let _ = std::fs::write(&f.error, why);
     }
+    let _ = std::fs::remove_file(&f.fetcher);
     drop(lock);
     let _ = std::fs::remove_file(&f.lock);
     result
@@ -431,6 +451,35 @@ mod tests {
             assert!(m.file.starts_with("ggml-") && m.file.ends_with(".bin"), "{}", m.id);
             assert!(!m.id.contains(['/', ' ']), "{}", m.id);
         }
+    }
+
+    // A record left by a run before names a process the system has given
+    // the number to since: stop signals no one but the downloader itself.
+    #[test]
+    fn stop_never_signals_a_process_that_is_not_this_models_downloader() {
+        use std::os::unix::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("ms-hear-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = files(&dir, &MODELS[0]);
+        // A download runs: its lock is held, here by this test.
+        let lock = File::options().create(true).truncate(false).write(true).open(&f.lock).unwrap();
+        assert!(crate::sys::try_lock(&lock).unwrap());
+        // A stranger that leads its own group, as a person's shell does.
+        let mut stranger = Command::new("/bin/sleep").arg("30").process_group(0).spawn().unwrap();
+        let pid = stranger.id() as crate::sys::Pid;
+        let started = crate::sys::process(pid).unwrap().started;
+        for record in [format!("{pid} {started}"), format!("{pid} {}", started + 1), format!("{pid}"), String::new()] {
+            std::fs::write(&f.fetcher, &record).unwrap();
+            stop(&f, MODELS[0].id);
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(stranger.try_wait().unwrap().is_none(), "{record:?} ended a stranger");
+        }
+        // And the record of a downloader of another model is not this one's.
+        assert_eq!(fetcher(&f.fetcher, "tiny"), None);
+        let _ = stranger.kill();
+        let _ = stranger.wait();
+        drop(lock);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // A part file is never given a model's name until its hash is the one

@@ -171,3 +171,28 @@ fn drain(pipe: &mut Option<impl std::io::Read>, into: &mut Vec<u8>) -> bool {
     *pipe = None;
     false
 }
+
+/// Where the access a person chose last in conversation `session` is kept:
+/// in the person's state folder, beside what waits to be sent, for a chat
+/// that opens the conversation again; nothing for a name that is not one.
+fn access_path(session: &str) -> Option<PathBuf> {
+    let named = !session.is_empty() && session.len() <= 128 && !session.starts_with('.') && session.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let state = crate::restore::path_of(None, std::env::var_os("XDG_STATE_HOME").as_deref(), std::env::var_os("HOME").as_deref());
+    named.then_some(())?;
+    Some(state?.parent()?.join("chats").join("access").join(format!("codex-{session}")))
+}
+
+/// Keeps the access a person chose in conversation `session`.
+pub fn keep_access(session: &str, access: &str) {
+    if let Some(path) = access_path(session) {
+        let _ = path.parent().map(std::fs::create_dir_all);
+        let _ = std::fs::write(path, access);
+    }
+}
+
+/// The access a person chose last in conversation `session`, if one was kept.
+pub fn kept_access(session: &str) -> Option<String> {
+    let path = access_path(session)?;
+    let kept = std::fs::read(path).ok().filter(|bytes| bytes.len() <= 32)?;
+    String::from_utf8(kept).ok().map(|kept| kept.trim().to_owned())
+}

@@ -7,8 +7,11 @@ so several agents can work on one project without getting in each other’s way.
 
 ## Add a project
 
-Choose **File → Open Folder…** (⌘O on Mac, Ctrl+Shift+L on Linux), or run a
-command in a folder. An empty folder works too.
+Choose **File → Open Folder…** (⌘O on Mac, Ctrl+Shift+L on Linux), press
+**+** beside the computer in front in the Sidebar, or run a command in a
+folder. An empty folder works too. **+** opens **Add Project** with three ways
+side by side: **Folder** adds one that is there, as it is; **Clone** brings a
+repository from its address; **New** makes one.
 
 ```sh
 moonship projects add .
@@ -20,7 +23,7 @@ Quote `~` for another computer, so that it is expanded there.
 ## Start a workspace
 
 Press **⌘N** on Mac or **Ctrl+Shift+N** on Linux, or choose **New workspace**
-in the list. The **+** beside a computer does the same there. The window
+in the list. The **+** beside another computer does the same there. The window
 shows a page in place of the workspace: what’s next in the project, a field
 as a chat has, and under it the conversations you had in the project lately,
 each with **Resume**. **All conversations** (⌘Y) lists them all.
@@ -43,8 +46,10 @@ each with **Resume**. **All conversations** (⌘Y) lists them all.
   Esc closes the menu.
 - **The project.** It is the one you are working in. Choose another one, also
   on another computer, or open a folder.
-- **The agent.** It is the one you used last for this project’s computer.
-  The chip in the field opens the agent picker: each account of each
+- **The agent.** It is the one this project starts new work with: its own,
+  else that of All Projects, else the first agent, as **Settings › New Work**
+  sets them, never the one used last. **New Work Defaults…** on a project’s
+  page leads there. The chip in the field opens the agent picker: each account of each
   agent with what its plan has left, the models of the one chosen and
   the levels of effort of its model. Choose **Terminal only** for a shell.
   Then the field is the name. Where the agent can also be a chat,

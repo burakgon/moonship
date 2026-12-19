@@ -20,7 +20,8 @@ unknown host key for you, so set up a key or an SSH agent.
 ssh dev@studio.example.net
 ```
 
-Then choose **Computers** at the foot of the list and **Add a Computer…**. Under
+Then press the name of the computer in front at the foot of the Sidebar, which
+opens **Computers and Phones** in Settings, and **Add a Computer…**. Under
 **SSH address** enter the address, such as `dev@studio.local`, or a name from
 `~/.ssh/config`. **Name in the list** follows it, and you can write another.
 Moonship signs in with your own SSH; your keys stay where they are. If the
@@ -108,9 +109,28 @@ while it is open. It leads to the server that was chosen and to nothing else. It
 stays when you close the page, and ends when you stop it, disconnect or close
 the window. A development server may need to be told to accept the address.
 
+## Hear with another computer
+
+Your words can be heard by another of your computers, with the Whisper models
+downloaded there and the keys of the services kept there. Choose **Another
+computer** under **Who hears your words** in Settings › Voice, then the
+computer and one of its models or services. **Download a Model on studio**
+downloads one there, with how far it has come, and a key that computer lacks
+can be given to it from here; it is kept there as its own keys are.
+
+While you talk, this computer records and sends the sound over the connection
+it already has, about 64 KB a second; the other one hears it and sends the
+words back as they come. It never hears elsewhere without saying so. Only a
+person, from a window or a shell outside Moonship, can hear or download a
+model there: a program in a Terminal is refused. A computer with a Moonship
+before 0.30 says that it is older and cannot hear with a model of its own.
+Nor can, yet, a Moonship that **Install and Connect** put on a Linux computer,
+nor one on a Linux computer with an Arm processor; a Linux processor without
+AVX2 says so.
+
 ## Connect a phone or iPad
 
-Choose **Computers → Connect a Phone…**.
+Choose **Connect a Phone…** in Settings › Computers and Phones.
 
 **On a Mac** this opens Moonship Direct. Scan the code with
 [the mobile app](../mobile/README.md#moonship-direct-on-a-mac), check that both
