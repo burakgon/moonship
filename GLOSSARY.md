@@ -156,6 +156,26 @@ _Avoid_: New Workspace card, start page, home
 Where the **Profiles** of each computer are set up: listed at the left with their plans and versions, the one chosen at the right with its limits, its sign-in, its program, what it starts with and its **Agent update**. A new one is made there in one form.
 _Avoid_: Agents card, accounts, providers
 
+**Fallback**:
+The **Profile** that a start from a window goes to while this one's plan is used up, named on the profile's page, or None. A fallback that is used up or signed out passes on to its own, never back (ADR-0038).
+_Avoid_: failover, backup account
+
+**Going on** (at a reset):
+A **Chat** stopped by its plan sending "continue" once when the plan starts anew, unless someone writes first: Go On in the chat, or the way of every chat where Settings says so.
+_Avoid_: auto-resume, retry
+
+**Project's own profile**:
+The **Profile** that every new piece of work in a **Project** starts with, in place of the one used last: Always Start With… in the project's menu.
+_Avoid_: default agent
+
+**Hidden profile**:
+A **Profile** that no **Agent picker** offers. It stays set up and signed in, and can still be another's **Fallback**.
+_Avoid_: disabled, archived
+
+**Profile colour**:
+One of eight colours a **Profile** can be given: a mark before its name wherever it is named.
+_Avoid_: tag, label
+
 **Helper**:
 A Terminal linked to the Terminal that opened it. While it works or asks something, it has a Tab beside its opener’s and a line under the workspace in the Sidebar. A Helper can open its own Helpers.
 _Avoid_: child, subprocess, background job
