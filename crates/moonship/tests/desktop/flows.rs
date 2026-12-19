@@ -63,6 +63,8 @@ mod new_tab;
 mod tabs;
 #[path = "talking.rs"]
 mod talking;
+#[path = "temp.rs"]
+mod temp;
 #[path = "upkeep.rs"]
 mod upkeep;
 #[path = "versions.rs"]
