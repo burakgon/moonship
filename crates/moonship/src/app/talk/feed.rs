@@ -758,7 +758,7 @@ impl<'a> Builder<'a> {
                         "user" => true,
                         "ask" => decided(item),
                         "text" => Some(k) == last,
-                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut"),
+                        "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last || matches!(item.str("of"), "compact" | "cut" | "again"),
                         "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
                     };
