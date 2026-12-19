@@ -54,6 +54,19 @@ that program keeps. Made from the contract of 0.18; a change here is an addition
   asks something is never cut off: it is refused with "Claude Code is working: stop it first." or "Claude Code asks
   something: answer it first.", so a client asks its person, presses Esc there once, waits until the agent stopped and
   asks again. Its model, effort and permission mode go along, here and with `form`, both ways.
+- A chat's agent in its terminal form tells how its conversation is resumed as any agent in a Terminal does (OSC 7577,
+  Claude Code through Moonship's hook) since 0.29. The Core keeps what each program other than the chat's own told in
+  a chat's Terminal aside, in its memory alone: never as that Terminal's agent, its conversation or a resume, never in
+  what is saved for a restore or passed on at a handoff; it goes with the Terminal. Once the program is gone the chat
+  tells its own report again with a pair `mark=N` (a Core of before leaves the key unread) and asks
+  `Held { id, pid, mark }`, tag 66, answered `Text`: "waiting" until the Core heard that mark, and so all the program
+  wrote before it; then when it told it, in seconds since 1970 by its own clock, and its command, a line each; "clear"
+  where it took that back, which says nothing of which
+  conversation (Codex takes it back for one not written down yet, a sub-agent's or under Full Access) but where Pi
+  took it back before the chat ended it: a new one without a file; nothing where it told nothing.
+  Only the chat program of Terminal `id` is told: any other caller hears nothing, and asking changes nothing. A Core
+  of before answers `Failed`, and would take such a report for the Terminal's own agent: the chat asks `Held` with
+  pid 0 and mark 0 as it starts, and its agent's program is given `OSC7577_TOKEN` only once a Core answered it.
 
 Starting one: `projects list` names in `chatAgents` the agents this computer can talk with in a chat, those installed
 there (`"chatAgents":["claude","antigravity","codex"]`; `codex` from 0.23; from 0.29 `pi`, `opencode` and each agent of
@@ -182,10 +195,15 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           waited and was taken back, or what came since where the Terminal goes on from
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
-    {"n":821,"draft":{"text","at","by","quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a client
-                                          last wrote it (0.29); `at` and `by` say when and who. An empty `text` with no
-                                          quotes or files is a field emptied: a client that holds older words for this
-                                          chat lets them go rather than bring them back
+    {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
+                                          client last wrote it (0.29); `at` and `by` say when and who, `after` its place
+                                          in the conversation. An empty `text` with no quotes or files is a field emptied:
+                                          a client that holds older words for this chat lets them go rather than bring
+                                          them back. A later message of the person's that says the same words (sent,
+                                          sending, waiting or unsure), from any client or the Terminal, takes a draft of
+                                          words alone along: the chat tells it emptied, at its start and at that message.
+                                          One with quotes or files stays. What a client that keeps no draft (0.28)
+                                          changed or cleared without sending is not known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
@@ -343,11 +361,15 @@ has no `turn`; a message sent into a running turn has it.
             then) and ended (`after`, `then`). `base` is `before` with what commits older than the turn brought in
             (a pull, a merge) and, in a folder of a larger repository, what changed outside the folder, laid over:
             the turn's own changes are those between `base` (else `before`) and `after`, `files`, `add` and `del`
-            their counts. Files Git ignores are not kept, nor a new or changed file over 10 MB (its commit's
-            record names it, `left PATH`), nor any new file where there are more than 20 000 of them or more than
-            200 MB in all (then `"unkept":true`, and a note `unkept-TURN` after the first turn it happens to), nor
-            a file that cannot be read (named in `left` too); files are kept and written back byte for byte, no
-            filter, line end change, hook or signature check of the repository's running. A chain keeps at most
+            their counts. Files Git ignores are not kept, nor a file over 10 MB, one that cannot be read or one
+            that is no regular file or link (a pipe, a socket, a device: never opened): each is left out of the
+            tree, and its commit's record names it (`named PATH`, a backslash before a backslash, line break or
+            carriage return in it; `unnamed` past 20 000 names), nor any new file where there are more than
+            20 000 of them or more than 200 MB in all (then `"unkept":true`, and a note `unkept-TURN` after the
+            first turn it happens to); files are kept and written back byte for byte, no filter, line end change,
+            hook or signature check of the repository's running, and no blob is taken from the index where a
+            filter is set up. A checkpoint that could not be made is said once on its turn, in a note
+            `unrecorded-TURN` with the reason. A chain keeps at most
             200 checkpoints and none older than 30 days, and goes with the conversation or its workspace. No Git
             repository: no `checkpoint`; nor where the repository's work tree is the home folder or `/`, in a
             partial clone, or past about a million files, where a note `checkpoints-off` says so once. A
@@ -454,7 +476,21 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      terminal: bring the chat back first; the form
                                                                      changes only while nothing runs, unless `can` has
                                                                      "terminal"; a compact may carry "words" (0.29):
-                                                                     what Claude Code is to keep
+                                                                     what Claude Code is to keep. Back in the chat
+                                                                     (0.29) it holds the conversation its Terminal
+                                                                     held: where one was begun or taken up there, a
+                                                                     note `note-…` "A new conversation began in the
+                                                                     Terminal.", its items from the start and its
+                                                                     `session`; the one before stays to resume.
+                                                                     Claude Code's own record of that very process,
+                                                                     read as the chat tells it to go, counts as its
+                                                                     report does: where they differ, the later by its
+                                                                     own time. Where
+                                                                     nothing tells, a note `untold-…` says so for that
+                                                                     return and the chat goes on at no reset; an
+                                                                     answer within a minute still takes the other up.
+                                                                     Against a Core of before, the note
+                                                                     `untold-earlier` says so once
     {"key","do":"rewind","id":MESSAGE,"files"?:true}                 (0.29, where `can` has "rewind") back to before a
                                                                      message that began a turn: it and all after it go
                                                                      (`gone`), the agent goes back too (Claude Code from
@@ -467,8 +503,11 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      first file changes (an error then: nothing
                                                                      changed). A file not kept then or now, one the
                                                                      ignore rules of then or of now ignore, one below a
-                                                                     link or a file where a folder was, and one that
-                                                                     changed meanwhile stays and is named; one that
+                                                                     link or a file where a folder was, one a sparse
+                                                                     checkout keeps out, and one that changed
+                                                                     meanwhile stays and is named; where the record of
+                                                                     then could not name all it left out, so does each
+                                                                     file it does not hold; one that
                                                                      cannot be written stays as it was, is named too,
                                                                      and the undo still brings all back; new files left
                                                                      out of either checkpoint stay, and the note says

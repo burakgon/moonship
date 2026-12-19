@@ -8,6 +8,7 @@ mod conversations;
 mod line_editor;
 mod projects;
 mod list;
+mod held;
 use crate::agents::Agent;
 use crate::antigravity;
 use crate::claude;
@@ -313,6 +314,9 @@ struct Core {
     /// its agent tells which one it has: a second resume in that moment
     /// would start it twice.
     resuming: BTreeMap<u32, (&'static str, String, Instant)>,
+    /// parity (0.29): what the agent a chat runs in its Terminal form told,
+    /// by Terminal, kept for the chat and taken for nothing else.
+    held: BTreeMap<u32, held::Kept>,
     /// What sockets are read into, made once.
     buffer: Box<[u8]>,
     /// What keeps the computer from idle sleep while an agent works.
@@ -488,6 +492,10 @@ impl Core {
             return;
         }
         let top = t.pid;
+        // The agent a chat runs in its Terminal form: the chat's (parity).
+        if self.held_report(id, &heard, body) {
+            return;
+        }
         let (chats, talks) = (self.layout.chats(), self.layout.talks());
         let changed = match heard.report {
             // A report that is no good takes back whatever its program
@@ -921,6 +929,7 @@ impl Core {
             antigravities: BTreeMap::new(),
             finds: Vec::new(),
             resuming: BTreeMap::new(),
+            held: BTreeMap::new(),
             buffer: vec![0; 64 << 10].into_boxed_slice(),
             keeping: crate::awake::Keeping::start(),
             list: list::List::default(),
@@ -1345,6 +1354,7 @@ impl Core {
             Request::Usage { .. } => Reply::Failed { reason: "Ask what a plan has left with `moonship usage`.".into() },
             // A version is asked of the agent's program and the network:
             // the same.
+            Request::Held { id, pid, mark } => self.held_told(client, id, pid, mark),
             Request::Versions { .. } => Reply::Failed { reason: "Ask for the versions of the agents with `moonship agents versions`.".into() },
             Request::Profiles { words } => {
                 let told = crate::profiles::asked(&words);
@@ -2256,6 +2266,7 @@ impl Core {
         self.layout.remove(id);
         self.codexes.remove(&id);
         self.antigravities.remove(&id);
+        self.held.remove(&id);
         // Followers forget it.
         self.changed.insert(id);
         self.send_keeper(&ToKeeper::Close { id });

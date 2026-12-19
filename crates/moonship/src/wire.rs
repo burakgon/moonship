@@ -177,6 +177,15 @@ pub enum Request {
     /// computer that tells `profiles::VERSIONS`: one of before ends the
     /// talk at it.
     Versions { profile: String, fresh: bool },
+    /// parity (0.29): what program `pid` in Terminal `id`, the agent its
+    /// chat runs there in its own form, last told of how to resume it,
+    /// asked by that chat's own program alone. Answered `Text`: when it told
+    /// it, in seconds since 1970 by its own clock, then its command, a line
+    /// each; "clear" where it took that back; nothing where it told
+    /// nothing, or to any other caller; "waiting" while the chat's report
+    /// with `mark` (not 0) was not heard yet. A Core of before answers
+    /// `Failed`.
+    Held { id: u32, pid: u32, mark: u64 },
     Consult(crate::consult::Call),
     LegacyConsult(crate::consult::Call),
     /// The Status of every Agent.
@@ -464,6 +473,7 @@ impl Request {
     pub const RUNS_TAG: u8 = 63;
     pub const USAGE_TAG: u8 = 64;
     pub const VERSIONS_TAG: u8 = 65;
+    pub const HELD_TAG: u8 = 66;
     pub const LIST_TAG: u8 = 130;
 
     pub fn encode(&self) -> Vec<u8> {
@@ -521,6 +531,7 @@ impl Request {
             Request::Runs { profile } => w.tag(Self::RUNS_TAG).str(profile),
             Request::Usage { profile, fresh } => w.tag(Self::USAGE_TAG).str(profile).u32(u32::from(*fresh)),
             Request::Versions { profile, fresh } => w.tag(Self::VERSIONS_TAG).str(profile).u32(u32::from(*fresh)),
+            Request::Held { id, pid, mark } => w.tag(Self::HELD_TAG).u32(*id).u32(*pid).u64(*mark),
             Request::List(words) => w.tag(Self::LIST_TAG).strs(words),
             Request::Present { id, size, intent } => {
                 w.tag(42).u32(*id);
@@ -671,6 +682,7 @@ impl Request {
             Self::RUNS_TAG => Request::Runs { profile: r.str()? },
             Self::USAGE_TAG => Request::Usage { profile: r.str()?, fresh: r.u32()? != 0 },
             Self::VERSIONS_TAG => Request::Versions { profile: r.str()?, fresh: r.u32()? != 0 },
+            Self::HELD_TAG => Request::Held { id: r.u32()?, pid: r.u32()?, mark: r.u64()? },
             Self::LIST_TAG => Request::List(r.strs()?),
             42 => {
                 let id = r.u32()?;
@@ -1181,6 +1193,7 @@ mod tests {
             (63, Request::Runs { profile: "claude@work".into() }),
             (64, Request::Usage { profile: "claude@work".into(), fresh: true }),
             (65, Request::Versions { profile: "codex@work".into(), fresh: false }),
+            (66, Request::Held { id: 7, pid: 4242, mark: 99 }),
             (130, Request::List(vec!["snooze".into(), "0123456789abcdef0123456789abcdef".into(), "1766400000".into()])),
             (49, Request::DismissQuestions { id: 8, revision: 0x1_ffff_ffff }),
             (50, Request::Activity),

@@ -1726,8 +1726,22 @@ impl Driver for Claude {
                 command.args([flag, chosen]);
             }
         }
-        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("OSC7577_TOKEN").env_remove("CLAUDECODE");
+        // It tells which conversation it holds, through Moonship's hook: the
+        // Core keeps that for the chat alone (parity).
+        command.current_dir(&self.folder).env("PWD", &self.folder).env(super::process::MARK, format!("{}/terminal", self.chat)).env_remove("CLAUDECODE");
         Ok(command)
+    }
+
+    fn tells(&self) -> Option<&'static str> {
+        Some("claude")
+    }
+
+    fn says(&self, pid: crate::sys::Pid, begun: std::time::SystemTime) -> Option<super::Said> {
+        parity::own_record(pid, begun)
+    }
+
+    fn take_up(&mut self, session: &str) -> Result<(), String> {
+        self.take_up_session(session)
     }
 
     fn reader(&mut self, after: Option<&str>) -> Box<dyn FnOnce() -> Vec<J> + Send> {
@@ -1740,7 +1754,13 @@ impl Driver for Claude {
         self.name_model();
         self.called();
         let (session, after, folder) = (self.session.clone(), after.map(uuid_of), self.folder.clone());
-        Box::new(move || read_since(&session, after.as_deref(), &folder).unwrap_or_else(|| vec![J::obj().with("unread", true)]))
+        Box::new(move || {
+            read_since(&session, after.as_deref(), &folder).unwrap_or_else(|| {
+                // A conversation where nothing was said yet has no record:
+                // there is nothing to read (parity).
+                if after.is_none() && transcript(&session).is_none() { Vec::new() } else { vec![J::obj().with("unread", true)] }
+            })
+        })
     }
 
     fn blocked(&self) -> bool {

@@ -395,6 +395,16 @@ pub fn writable(path: &Path) -> bool {
     unsafe { access(name.as_ptr(), 2) == 0 }
 }
 
+/// File `path` opened to read where it is a regular file: a pipe, a socket
+/// or a device in its place is never waited on, and is an error.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let file = File::options().read(true).custom_flags(O_NONBLOCK | O_NOCTTY).open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+    }
+    Ok(file)
+}
+
 /// A short configuration file on a lookup path. A FIFO in its place
 /// must never hold up the Sidebar or the Core.
 pub fn small_text(path: &Path, limit: u64) -> Option<String> {

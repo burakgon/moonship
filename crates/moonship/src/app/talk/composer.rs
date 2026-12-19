@@ -96,6 +96,14 @@ pub struct Composer {
     pub refused: Option<String>,
     /// Since when a change waits to be told to the chat's program.
     pub unsaid: Option<std::time::Instant>,
+    /// The field holds what 0.28 left after a step back: the first draft
+    /// the chat's program tells is weighed against it, and the one that
+    /// loses is put aside. Here the words this window kept before 0.28
+    /// changed or took them, which the program may still have.
+    pub since: Option<String>,
+    /// The last draft could not be written on this computer's disk, as the
+    /// field said once.
+    unkept: bool,
     /// Files of this computer a draft kept, to send on their way again.
     pub restore: Vec<J>,
     pub drag: Option<Drag>,
@@ -122,6 +130,23 @@ pub struct Composer {
     /// A `!` was typed into the empty field: Return runs its line in the
     /// workspace while it is one (0.29, parity).
     pub bang: bool,
+}
+
+/// Whether the field's draft is on the disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kept {
+    Yes,
+    /// The field has nowhere to be kept: it lives as long as the window.
+    Nowhere,
+    /// It could not be written: the field says so once.
+    Failed,
+}
+
+/// What writing the draft came to, and why it failed.
+enum Written {
+    Yes,
+    Nowhere,
+    Failed(String),
 }
 
 /// What the cards over the field can do, as the chat says now.
@@ -171,6 +196,12 @@ fn read_kept(path: Option<PathBuf>) -> Result<Option<String>, ()> {
     }
 }
 
+/// When a file was last written, in milliseconds since 1970.
+fn written_at(path: &std::path::Path) -> Option<f64> {
+    let since = std::fs::metadata(path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(since.as_secs_f64() * 1000.)
+}
+
 /// Where drafts are kept: beside the restore file, a file for each chat.
 fn draft_path(chat: &str, extension: &str) -> Option<PathBuf> {
     if chat.is_empty() || !chat.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
@@ -188,18 +219,38 @@ impl Composer {
     /// draft's, or none where the draft says they were written, are what
     /// 0.28 left in the field since.
     pub fn new(chat: Option<&str>) -> Composer {
-        let whole = read_kept(chat.and_then(|c| draft_path(c, "json"))).map(|whole| whole.and_then(|text| J::parse(&text)));
-        let words = read_kept(chat.and_then(|c| draft_path(c, "txt")));
+        let (whole_at, words_at) = (chat.and_then(|c| draft_path(c, "json")), chat.and_then(|c| draft_path(c, "txt")));
+        // A file there that says nothing this one reads, empty or cut short
+        // by a loss of power, is not known, and nothing is taken for gone.
+        let whole = match read_kept(whole_at) {
+            Ok(Some(text)) => J::parse(&text).filter(|j| matches!(j, J::Obj(_))).map(Some).ok_or(()),
+            other => other.map(|_| None),
+        };
+        let written = words_at.as_deref().and_then(written_at);
+        let words = match read_kept(words_at) {
+            Ok(Some(text)) if text.is_empty() => Err(()),
+            other => other,
+        };
+        // 0.28 wrote its words since where they differ beside a draft that
+        // says its own were written, or had none: without the mark, the
+        // words beside the draft could not be written then, and are older.
         let (kept, since) = match (whole, words) {
-            (Ok(Some(whole)), Ok(Some(words))) if whole.str("text") == Some(words.as_str()) => (Some(whole), false),
-            (Ok(Some(whole)), Ok(Some(words))) => (Some(whole.with("text", words)), true),
-            // What stood before a waiting message was taken up to change
-            // is what is left once 0.28 sent that one.
-            (Ok(Some(whole)), Ok(None)) if whole.flag("words") && whole.str("text").is_some_and(|t| !t.is_empty()) => (whole.get("editing").and_then(|e| e.get("before")).cloned(), true),
-            (Ok(None), Ok(Some(words))) => (Some(J::obj().with("text", words)), true),
+            (Ok(Some(whole)), Ok(Some(words))) if whole.str("text") == Some(words.as_str()) => (Some(whole), None),
+            (Ok(Some(whole)), Ok(Some(words))) if whole.flag("words") || whole.str("text").is_none_or(str::is_empty) => {
+                let was = whole.str("text").unwrap_or_default().to_owned();
+                (Some(whole.with("text", words)), Some((was, written)))
+            }
+            // The words it wrote are gone: 0.28 sent or cleared them. What
+            // stood before a waiting message was taken up to change is what
+            // is left once 0.28 sent that one.
+            (Ok(Some(whole)), Ok(None)) if whole.flag("words") && whole.str("text").is_some_and(|t| !t.is_empty()) => {
+                let was = whole.str("text").unwrap_or_default().to_owned();
+                (whole.get("editing").and_then(|e| e.get("before")).cloned(), Some((was, whole.num("at"))))
+            }
+            (Ok(None), Ok(Some(words))) => (Some(J::obj().with("text", words)), Some((String::new(), written))),
             // Where a file is there and could not be read, what could be is
             // shown, and nothing is taken for gone.
-            (whole, words) => (whole.ok().flatten().or_else(|| words.ok().flatten().map(|text| J::obj().with("text", text))), false),
+            (whole, words) => (whole.ok().flatten().or_else(|| words.ok().flatten().map(|text| J::obj().with("text", text))), None),
         };
         let mut composer = Composer {
             editor: Editor::chat(String::new()),
@@ -216,6 +267,8 @@ impl Composer {
             synced: None,
             refused: None,
             unsaid: None,
+            since: None,
+            unkept: false,
             restore: vec![],
             drag: None,
             queue: QueueShown::default(),
@@ -229,16 +282,18 @@ impl Composer {
             queue_open: false,
             bang: false,
         };
-        if let Some(kept) = kept {
-            composer.take(&kept);
+        if let Some(kept) = &kept {
+            composer.take(kept);
             composer.at = kept.num("at").unwrap_or(0.);
-            composer.kept = composer.whole().text();
         }
-        // 0.28 tells the chat's program nothing: what it left is kept as
-        // written now, newer than the draft the program has, and told.
-        if since {
-            composer.kept.clear();
-            composer.keep();
+        composer.kept = composer.whole().text();
+        // 0.28 tells the chat's program nothing: what it left is as old as
+        // when it wrote it, and told; the first draft the program tells is
+        // weighed against it.
+        if let Some((was, at)) = since {
+            composer.at = at.unwrap_or_else(crate::chat::js::now_ms);
+            composer.unsaid = Some(std::time::Instant::now());
+            composer.since = Some(was);
         }
         composer
     }
@@ -306,40 +361,71 @@ impl Composer {
         }
     }
 
-    /// Keeps the draft where it outlives the window; whether it is kept
-    /// as well as it can be, or a file could not be written.
-    pub fn keep(&mut self) -> bool {
+    /// Keeps the draft where it outlives the window, and says once over
+    /// the field where it could not.
+    pub fn keep(&mut self) -> Kept {
         let whole = self.whole().text();
         if whole == self.kept {
-            return true;
+            return Kept::Yes;
         }
         self.at = crate::chat::js::now_ms();
         self.unsaid.get_or_insert_with(std::time::Instant::now);
-        let Some(chat) = self.chat.as_deref() else { return true };
-        let (Some(path), Some(words)) = (draft_path(chat, "json"), draft_path(chat, "txt")) else { return true };
-        // The words alone first, as 0.28 kept them, so that a window of
-        // 0.28 after a step back shows them. Where they could not be
-        // written they go, or nothing is: older words there would be taken
-        // for newer ones. The draft says that they were written, for words
-        // gone since to be read as sent or cleared by 0.28.
-        let text = self.text().to_owned();
-        let said = if text.is_empty() { gone(&words) } else { put(&words, text.as_bytes()) };
-        if said.is_err() && gone(&words).is_err() {
-            return false;
-        }
-        let mut kept = J::parse(&whole).unwrap_or_else(J::obj).with("at", self.at);
-        if said.is_ok() && !text.is_empty() {
-            kept.set("words", true);
-        }
-        if self.empty() && self.editing.is_none() {
-            if gone(&path).is_err() {
-                return false;
+        let kept = self.write(&whole);
+        match kept {
+            Written::Failed(why) => {
+                if !self.unkept {
+                    self.warning = Some(format!("This draft could not be kept on this computer's disk ({why}): it is in the field while the window is open."));
+                }
+                self.unkept = true;
+                Kept::Failed
             }
-        } else if put(&path, kept.text().as_bytes()).is_err() {
-            return false;
+            Written::Yes => {
+                self.unkept = false;
+                self.kept = whole;
+                Kept::Yes
+            }
+            Written::Nowhere => Kept::Nowhere,
         }
-        self.kept = whole;
-        true
+    }
+
+    /// Keeps the field's draft again, though it did not change: once what
+    /// 0.28 left was weighed against the program's, it is written as this
+    /// version keeps a draft.
+    pub fn keep_anew(&mut self) -> Kept {
+        self.kept.clear();
+        self.keep()
+    }
+
+    /// Writes the draft: its words alone first, as 0.28 kept them, so
+    /// that a window of 0.28 after a step back shows them; then the whole,
+    /// which says the words beside it were written. Words gone from beside
+    /// a draft that says so were sent or cleared by 0.28. Where the words
+    /// cannot be written, the whole says it has none before they go; where
+    /// that fails too, both stay as they were, an older pair.
+    fn write(&self, whole: &str) -> Written {
+        let Some(chat) = self.chat.as_deref() else { return Written::Nowhere };
+        let (Some(path), Some(words)) = (draft_path(chat, "json"), draft_path(chat, "txt")) else { return Written::Nowhere };
+        let failed = |e: std::io::Error| Written::Failed(e.to_string());
+        // One notion of empty for both: words are kept only beside a draft.
+        if self.empty() && self.editing.is_none() {
+            // The words go first: a window that ends between leaves a draft
+            // that says they were written, read as emptied.
+            if let Err(e) = gone(&words).and_then(|()| gone(&path)) {
+                return failed(e);
+            }
+            return Written::Yes;
+        }
+        let mut draft = J::parse(whole).unwrap_or_else(J::obj).with("at", self.at);
+        let text = self.text();
+        if !text.is_empty() && put(&words, text.as_bytes()).is_ok() {
+            draft.set("words", true);
+            return put(&path, draft.text().as_bytes()).map_or_else(failed, |()| Written::Yes);
+        }
+        if let Err(e) = put(&path, draft.text().as_bytes()) {
+            return failed(e);
+        }
+        let _ = gone(&words);
+        Written::Yes
     }
 
     /// The chat's program would not keep what stands in the field: it is
@@ -359,6 +445,18 @@ impl Composer {
     pub fn takes_theirs(&self, theirs_at: f64) -> bool {
         let ours = self.shared().text();
         self.refused.is_none() && self.editing.is_none() && (self.synced.as_deref() == Some(ours.as_str()) || self.synced.is_none() && theirs_at > self.at)
+    }
+
+    /// Adds another draft to what stands in the field: its words after a
+    /// blank line, its quotes, and its files on the chat's computer.
+    pub fn add(&mut self, other: &J) {
+        let words = other.str("text").unwrap_or_default().trim();
+        if !words.is_empty() {
+            let text = if self.text().trim().is_empty() { words.to_owned() } else { format!("{}\n\n{words}", self.text().trim_end()) };
+            self.set(&text);
+        }
+        self.quotes.extend(other.arr("quotes").iter().filter_map(Quote::of));
+        self.files.extend(other.arr("files").iter().filter_map(File::there_of));
     }
 
     /// Puts other words in the field, the cursor at their end.
