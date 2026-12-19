@@ -173,7 +173,9 @@ fn what_the_watcher_tells_during_a_turn_waits_in_the_conversation_and_nothing_is
     let terminal = String::from_utf8(opened.stdout).unwrap().trim().to_owned();
     assert!(host.ok(&["projects", "list"]).contains(&format!(r#""terminals":[{terminal}]"#)), "{}", host.ok(&["projects", "list"]));
     let read = || String::from_utf8_lossy(&host.run(&["chat", "read", &terminal, "--json"]).stdout).into_owned();
-    until(|| host.run(&["chat", "read", &terminal, "--json"]).status.success());
+    // The watcher tells an agent that is free: once the chat has started
+    // Claude Code, it is idle.
+    until(|| host.ok(&["status"]).contains(&format!("{terminal}\tidle\t")));
     // GitHub CLI, asked for the log, has the person's words start a turn
     // that goes on until something is sent into it.
     host.install(
@@ -186,7 +188,7 @@ case "$*" in
     *jobs/4711/logs*)
         if [ ! -f "$HOME/turned" ]; then
             : > "$HOME/turned"
-            /usr/bin/env -i HOME='{dir}' PATH='{dir}/bin:/usr/bin:/bin' TMPDIR='{dir}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' '{bin}' chat send {terminal} 'wait for me' > /dev/null 2>&1
+            /usr/bin/env -i HOME='{dir}' PATH='{dir}/bin:/usr/bin:/bin' TMPDIR='{dir}' MOONSHIP_RUNTIME_DIR='{dir}/r' MOONSHIP_RESTORE='{dir}/state/restore' MOONSHIP_SETTINGS='{dir}/config/settings' '{bin}' chat send {terminal} 'wait for me' > "$HOME/turned" 2>&1
             i=0; until grep -q '^turn wait for me' "$HOME/claude.log" 2>/dev/null || [ $i -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
         fi
         echo 'error: the test failed' ;;
@@ -214,7 +216,8 @@ esac
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let log = || std::fs::read_to_string(host.0.join("claude.log")).unwrap_or_default();
-    assert!(log().contains("turn wait for me"), "{}", log());
+    let turned = std::fs::read_to_string(host.0.join("turned")).unwrap_or_else(|_| "the log was never asked for".into());
+    assert!(log().contains("turn wait for me"), "{turned}\n{}\n{}", host.ok(&["status"]), log());
     // The words wait in the conversation, under the watcher's name.
     let items = read();
     let words = items.lines().find(|l| l.contains("Checks failed on pull request #12 (Search)")).unwrap_or_else(|| panic!("{items}"));
