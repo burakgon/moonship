@@ -38,6 +38,47 @@ fn a_task_runs_with_no_more_leave_than_its_form_gives_and_its_history_says_how_i
     assert_eq!(history.matches(r#"{"run":"#).count(), 1, "{history}");
 }
 
+/// A task of Claude Code's profile `claude@work`, whose own folder is
+/// `homes/work`, in the stand-in's folder: the Moonship, the task and that
+/// folder.
+fn work_profiles_task() -> (Moonship, String, std::path::PathBuf) {
+    let ms = agents();
+    write_program(&ms.dir.join("bin/claude"), STAND_IN.as_bytes());
+    let work = ms.dir.join("homes/work");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(ms.dir.join("config")).unwrap();
+    std::fs::write(ms.dir.join("config/profiles"), format!("[claude@work]\nname = Work\nhome = {}\n", work.display())).unwrap();
+    let folder = ms.dir.join("folder").canonicalize().unwrap();
+    ms.ok(&["projects", "add", folder.to_str().unwrap()]);
+    let made = ms.ok(&["tasks", "add", "Nightly", "--when", "daily 03:00", "--words", "Fix it", "--project", folder.to_str().unwrap(), "--may", "edits", "--profile", "claude@work"]);
+    let task = field(&made, "id").unwrap();
+    (ms, task, work)
+}
+
+/// Claude Code keeps its record of the folders it trusts in the folder of
+/// its own a profile gives it (`CLAUDE_CONFIG_DIR`): a task of the profile
+/// reads it there, where its chat does, and runs.
+#[test]
+fn a_task_of_a_profile_whose_own_claude_folder_trusts_its_folder_runs() {
+    let (ms, task, work) = work_profiles_task();
+    // Trusted in the profile's record alone.
+    std::fs::rename(ms.dir.join("home/.claude.json"), work.join(".claude.json")).unwrap();
+    ms.ok(&["tasks", "run", &task]);
+    let run = ended(&ms, &task);
+    assert!(run.contains(r#""end":"done""#), "{run}\n{}", log(&ms));
+}
+
+/// The reverse: a yes in the home folder's record is not the profile's.
+#[test]
+fn a_task_of_a_profile_whose_own_claude_folder_does_not_trust_its_folder_is_refused_though_the_home_folders_does() {
+    let (ms, task, work) = work_profiles_task();
+    std::fs::write(work.join(".claude.json"), r#"{"projects":{}}"#).unwrap();
+    ms.ok(&["tasks", "run", &task]);
+    let run = ended(&ms, &task);
+    assert!(run.contains(r#""end":"failed""#) && run.contains("Trust this folder for Claude Code first"), "{run}");
+    assert!(!log(&ms).contains("turn Fix it"), "{}", log(&ms));
+}
+
 /// `moonship tasks …` as an agent in a Terminal runs it.
 fn as_program(ms: &Moonship, args: &[&str]) -> std::process::Output {
     ms.command(args).env("MOONSHIP_TERMINAL", "7").output().unwrap()
