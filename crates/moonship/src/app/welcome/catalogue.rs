@@ -69,6 +69,15 @@ pub const INSTALL: &str = "install:";
 /// for Return.
 pub const ENDED: &str = "Install ended";
 
+/// Whether a Terminal's program, as the Core names it, is the one that
+/// runs installs: this Moonship. A Terminal restored after a quit keeps an
+/// install's name but runs a shell, and installs nothing.
+pub fn runs_installs(program: &str) -> bool {
+    static OWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let own = OWN.get_or_init(|| std::env::current_exe().ok().and_then(|exe| Some(exe.file_name()?.to_str()?.to_owned())).unwrap_or_else(|| "moonship".to_owned()));
+    program == own
+}
+
 /// What stands in for each maker's line in tests: a folder with a program
 /// for each agent, `install-claude`, run instead.
 pub const STAND_IN: &str = "MOONSHIP_AGENT_INSTALLS";

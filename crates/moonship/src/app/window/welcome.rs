@@ -144,11 +144,15 @@ impl Viewer {
     }
 
     /// Every install's Terminal on the computer in front: its id, its
-    /// agent and whether it still runs.
+    /// agent and whether it still runs. One of a restore, which runs a
+    /// shell under the install's name, is none.
     fn installs(&self) -> Vec<(u32, Agent, bool)> {
         let Some(bar) = &self.bar else { return Vec::new() };
         let of = |name: &str| catalogue::CATALOGUE.iter().map(|entry| entry.agent).find(|agent| name.strip_prefix("Install ") == Some(agent.title()));
-        bar.ids().into_iter().filter_map(|id| bar.terminal_facts(id).and_then(|facts| Some((id, of(&facts.name)?, facts.exited.is_none() && facts.title != catalogue::ENDED)))).collect()
+        bar.ids()
+            .into_iter()
+            .filter_map(|id| bar.terminal_facts(id).filter(|facts| catalogue::runs_installs(&facts.program)).and_then(|facts| Some((id, of(&facts.name)?, facts.exited.is_none() && facts.title != catalogue::ENDED))))
+            .collect()
     }
 
     /// What the page shows of the computer in front.
