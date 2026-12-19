@@ -12,8 +12,28 @@ impl Viewer {
     /// Opens the page of pull request `number` of the workspace in front.
     /// A computer of before 0.29 shows it on GitHub, as before.
     pub(super) fn open_pull_page(&mut self, view: View, number: u64, url: String) {
+        let Some(id) = self.bar.as_ref().and_then(|bar| bar.workspace_in_front()).map(|ws| ws.id.clone()) else { return };
+        self.open_pull_page_of(view, id, number, url);
+    }
+
+    /// The page of the pull request of the workspace in front, by what its
+    /// computer saw last, else of its branch: View → Pull Request.
+    pub(super) fn open_pull_page_in_front(&mut self, view: View) {
         let Some(bar) = &self.bar else { return };
-        let Some(id) = bar.workspace_in_front().map(|ws| ws.id.clone()) else { return };
+        let Some(id) = bar.workspace_in_front().map(|ws| ws.id.clone()) else {
+            return self.opening_failed(view, "Choose a workspace first: its branch's pull request shows.");
+        };
+        let (number, url) = bar.pulls.get(&id).map_or((0, String::new()), |mark| (mark.number, mark.url.clone()));
+        if !bar.projects.pulls && url.is_empty() {
+            return self.opening_failed(view, "Update Moonship on this computer to see its pull requests here.");
+        }
+        self.open_pull_page_of(view, id, number, url);
+    }
+
+    /// Opens the page of pull request `number` of workspace `id`; 0 is the
+    /// one of its branch.
+    pub(super) fn open_pull_page_of(&mut self, view: View, id: String, number: u64, url: String) {
+        let Some(bar) = &self.bar else { return };
         if !bar.projects.pulls {
             self.open(&url);
             return;
@@ -87,9 +107,8 @@ impl Viewer {
         self.tell_page_its_agent();
     }
 
-    /// Gives the words to the workspace's agent: a chat takes them as a
-    /// message of the person's, a Terminal in its prompt, for the person to
-    /// send.
+    /// Gives the words to the workspace's agent for the person to read and
+    /// send: a chat in its message field, a Terminal in its prompt.
     fn tell_workspace_agent(&mut self, view: View, workspace: &str, text: String) {
         let Some(first) = self.first_terminal(workspace) else {
             return self.opening_failed(view, "Start an agent in this workspace first.");
@@ -98,7 +117,7 @@ impl Viewer {
         if let &[(agent, _)] = agents.as_slice()
             && let Some(bar) = &self.bar
             && self.talks.shows(&self.connection, bar, agent) == Some(true)
-            && self.talks.send(&self.connection, agent, &text)
+            && self.talks.put(&self.connection, agent, &text)
         {
             self.set_aside();
             self.look_at(view, agent);
@@ -130,9 +149,15 @@ impl Viewer {
             _ => return false,
         }
         let outcome = page.input(view, event, self.size, self.glyphs.scale, &self.theme);
-        let methods = page.methods();
-        let id = page.id.clone();
         self.copy_told(view, event);
+        self.pulled(view, outcome);
+        true
+    }
+
+    /// Does what the page asked of the window.
+    fn pulled(&mut self, view: View, outcome: Pulled) {
+        let Some(page) = &self.pull_page else { return };
+        let (id, methods, more, people) = (page.id.clone(), page.methods(), page.more(), page.people());
         match outcome {
             Pulled::Stay => {}
             Pulled::Close => self.close_pull_page(view),
@@ -147,7 +172,25 @@ impl Viewer {
             Pulled::Methods(under) => {
                 let mut menu = Menu::new();
                 for (title, holds, word) in methods {
-                    menu.choose(title.to_owned(), holds, Offer::PullMethod(word));
+                    menu.choose(title.to_owned(), holds, Offer::Pull(format!("method:{word}")));
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Pulled::More(under) => {
+                let mut menu = Menu::new();
+                for item in more {
+                    match item {
+                        Some((title, word)) => menu.add(title, Offer::Pull(word.to_owned())),
+                        None => menu.rule(),
+                    }
+                }
+                self.offer_at(view, menu, Some(under));
+            }
+            Pulled::People(under) => {
+                let mut menu = Menu::new();
+                for (name, asked) in people {
+                    let word = if asked { format!("unrequest:{name}") } else { format!("request:{name}") };
+                    menu.choose(name, asked, Offer::Pull(word));
                 }
                 self.offer_at(view, menu, Some(under));
             }
@@ -156,14 +199,13 @@ impl Viewer {
                 self.tell_workspace_agent(view, &id, text);
             }
         }
-        true
     }
 
-    /// The merge method chosen in the menu under Merge.
-    pub(super) fn pull_method(&mut self, view: View, word: &str) {
+    /// What was chosen in a menu of the page.
+    pub(super) fn pull_pick(&mut self, view: View, word: &str) {
         if let Some(page) = &mut self.pull_page {
-            page.choose(word);
-            view.request_frame();
+            let outcome = page.pick(view, word);
+            self.pulled(view, outcome);
         }
     }
 

@@ -37,6 +37,7 @@ mod typing;
 mod setting_card;
 mod hooking;
 mod pages;
+mod pull_marks;
 mod pull_page;
 mod writer;
 
@@ -530,6 +531,7 @@ fn open(
         pull_pages: Vec::new(),
         commit_writing: None,
         writer_tip: false,
+        pull_marks: Default::default(),
         foregrounds: Vec::new(),
         copied: Arc::default(),
         opened: None,
@@ -1182,6 +1184,8 @@ struct Viewer {
     /// over its button is shown.
     commit_writing: Option<super::writer::Writing>,
     writer_tip: bool,
+    /// What the computer in front noted of its pull requests.
+    pull_marks: super::pull_marks::Poll,
     /// For each tab to close, how many Terminals the Core is asked about,
     /// and what it has told of them.
     foregrounds: Vec<(usize, pane::Foregrounds)>,
@@ -1711,6 +1715,7 @@ impl Viewer {
                 self.tend_drops(view);
                 self.tend_requests(view);
                 self.tend_pull_page(view);
+                self.tend_pull_marks(view);
                 self.tend_writer(view);
                 self.tend_workspaces(view);
                 self.settle_startup(view);
@@ -1818,6 +1823,8 @@ impl Viewer {
                         Command::SwitchForm => self.other_form(view),
                         Command::DevelopmentServers => self.search(view, super::finder::Scope::Servers),
                         Command::ResumeConversation => self.search(view, super::finder::Scope::Conversations),
+                        Command::PullRequest => self.open_pull_page_in_front(view),
+                        Command::PullRequests => self.search(view, super::finder::Scope::PullRequests),
                         Command::NewTabCard => self.open_agent_picker(view),
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
@@ -3298,6 +3305,7 @@ impl Viewer {
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_pull_page());
+        rows.push_str(&self.describe_pull_marks());
         rows.push_str(&self.describe_usage());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
         if let Some(changes) = &self.changes { rows.push_str(&changes.describe(self.review_area(), self.glyphs.scale, &self.theme)); }

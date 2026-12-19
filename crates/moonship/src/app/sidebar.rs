@@ -478,6 +478,8 @@ pub struct Bar {
     update: Option<(&'static str, String, bool)>,
     /// The bar at the window's bottom.
     pub foot: super::foot::Foot,
+    /// The pull request of each workspace, as its computer last saw it.
+    pub pulls: super::pull_marks::Marks,
 }
 
 impl Bar {
@@ -534,6 +536,7 @@ impl Bar {
             measured: false,
             update: None,
             foot: Default::default(),
+            pulls: Default::default(),
         }
     }
 

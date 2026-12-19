@@ -99,6 +99,21 @@ impl Github {
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
 
+    /// A REST call that changes something: its method, its path, and the
+    /// JSON it sends.
+    pub(super) fn rest(&self, method: &str, path: &str, body: Option<&str>, failure: &'static str) -> Result<String, String> {
+        let mut args = vec!["api", "--hostname", "github.com", "--method", method, path];
+        if body.is_some() {
+            args.extend(["--input", "-"]);
+        }
+        self.run_with_input(&args, body.map(str::as_bytes), failure)
+    }
+
+    /// The same that reads.
+    pub(super) fn get(&self, path: &str, failure: &'static str) -> Result<String, String> {
+        self.run_with_input(&["api", "--hostname", "github.com", path], None, failure)
+    }
+
     /// No terminal, interactive prompts or repository-selected command.
     /// Account details in stderr and raw JSON stay on this computer.
     fn run_with_input(&self, args: &[&str], input: Option<&[u8]>, failure: &'static str) -> Result<String, String> {

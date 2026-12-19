@@ -117,10 +117,14 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// The page of the pull request of the workspace in front.
+    PullRequest = 120,
+    /// Search among the pull requests of the workspaces.
+    PullRequests = 121,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 71] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +194,8 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::PullRequest,
+        Command::PullRequests,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -232,7 +238,7 @@ impl Command {
             | PreviousPane | PaneLeft | PaneRight | PaneUp | PaneDown | Terminal1 | Terminal2 | Terminal3 | Terminal4
             | Terminal5 | Terminal6 | Terminal7 | Terminal8 | LastTerminal | ShowWaitingAgent | NavigateBack
             | NavigateForward | GoToTerminal | Commands | RenameTerminal | SetUpAgents | Computers | DevelopmentServers
-            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard => Reach::Front,
+            | PairPhone | OpenFolder | NewWorkspace | ResumeConversation | NewTabCard | PullRequest | PullRequests => Reach::Front,
         }
     }
 }
@@ -336,6 +342,7 @@ const APP_VIEW: Menu = view!(
     Hidden(Command::ToggleSidebar as isize, "/", COMMAND),
     Do("Toggle Right Panel", Command::ToggleInspector as isize, "", 0),
     Do("Changes", Command::Review as isize, "g", COMMAND | OPTION),
+    Do("Pull Request", Command::PullRequest as isize, "", 0),
     Do("Switch Between Chat and Terminal", Command::SwitchForm as isize, "t", COMMAND | OPTION),
     Separator,
     Do("Browser", Command::Browser as isize, "b", COMMAND | SHIFT),
@@ -373,6 +380,7 @@ pub const APP: [Menu; 7] = [
         items: &[
             Do("Search…", Command::GoToTerminal as isize, "p", COMMAND),
             Do("Command Palette…", Command::Commands as isize, "p", COMMAND | SHIFT),
+            Do("Pull Requests…", Command::PullRequests as isize, "", 0),
             Do("Next Waiting Agent", Command::ShowWaitingAgent as isize, "j", COMMAND),
             Separator,
             Do("Back", Command::NavigateBack as isize, "[", COMMAND | OPTION),

@@ -2,7 +2,7 @@
 //! and what can be done to it, each one request through `gh`. The account
 //! is `gh`'s own: no token is read here or shown anywhere.
 use super::github::Github;
-use super::host::{self, Act, Check, Comment, Host, Method, Page, Reviewer, Thread};
+use super::host::{self, Act, Annotation, Check, Comment, Host, Log, Method, Page, Reviewer, Thread};
 use crate::chat::js::J;
 use crate::json::quoted;
 
@@ -23,8 +23,12 @@ const PAGE: &str = r#"query($owner:String!,$name:String!,$number:Int!){
   viewer{ login }
   repository(owner:$owner,name:$name){
     nameWithOwner viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed viewerDefaultMergeMethod
+    assignableUsers(first:40){ nodes{ login } }
     pullRequest(number:$number){
-      id number title url state isDraft updatedAt
+      id number title url state isDraft updatedAt body
+      isCrossRepository headRef{ id } viewerCanDeleteHeadRef viewerCanUpdateBranch
+      isMergeQueueEnabled mergeQueueEntry{ position }
+      suggestedReviewers{ reviewer{ login } }
       author{ login } headRefName headRefOid baseRefName
       mergeable mergeStateStatus reviewDecision
       additions deletions changedFiles
@@ -32,7 +36,7 @@ const PAGE: &str = r#"query($owner:String!,$name:String!,$number:Int!){
       reviewRequests(first:20){ nodes{ requestedReviewer{ __typename ... on User{ login } ... on Team{ name } ... on Bot{ login } ... on Mannequin{ login } } } }
       latestReviews(first:20){ nodes{ author{ login } state } }
       commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state contexts(first:100){ nodes{ __typename
-        ... on CheckRun{ databaseId name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number) checkSuite{ workflowRun{ workflow{ name } } } }
+        ... on CheckRun{ databaseId name status conclusion startedAt completedAt detailsUrl isRequired(pullRequestNumber:$number) checkSuite{ workflowRun{ databaseId workflow{ name } } } }
         ... on StatusContext{ context state targetUrl createdAt isRequired(pullRequestNumber:$number) }
       } } } } } }
       reviewThreads(first:60){ nodes{ id isResolved isOutdated path line originalLine comments(first:30){ nodes{ id author{ login } body createdAt url } } } }
@@ -65,7 +69,7 @@ fn check(node: &J, now: u64) -> Option<Check> {
             let state = match node.str("status")? {
                 "COMPLETED" => word(
                     node.str("conclusion"),
-                    &[("SUCCESS", "passing"), ("FAILURE", "failing"), ("TIMED_OUT", "failing"), ("STARTUP_FAILURE", "failing"), ("ACTION_REQUIRED", "failing"), ("CANCELLED", "cancelled"), ("SKIPPED", "skipped"), ("NEUTRAL", "neutral"), ("STALE", "neutral")],
+                    &[("SUCCESS", "passing"), ("FAILURE", "failing"), ("TIMED_OUT", "failing"), ("STARTUP_FAILURE", "failing"), ("ACTION_REQUIRED", "approval"), ("CANCELLED", "cancelled"), ("SKIPPED", "skipped"), ("NEUTRAL", "neutral"), ("STALE", "neutral")],
                 )
                 .unwrap_or("neutral"),
                 "IN_PROGRESS" => "running",
@@ -78,7 +82,9 @@ fn check(node: &J, now: u64) -> Option<Check> {
                 (from, 0) => now.saturating_sub(from),
                 (from, to) => to.saturating_sub(from),
             };
-            let job = node.get("databaseId").and_then(J::as_num).filter(|id| *id >= 1. && id.fract() == 0. && *id < 1e15).map(|id| format!("{id:.0}")).unwrap_or_default();
+            let id = |value: Option<&J>| value.and_then(J::as_num).filter(|id| *id >= 1. && id.fract() == 0. && *id < 1e15).map(|id| format!("{id:.0}")).unwrap_or_default();
+            let job = id(node.get("databaseId"));
+            let run = id(node.get("checkSuite").and_then(|suite| suite.get("workflowRun")).and_then(|run| run.get("databaseId")));
             Some(Check {
                 name: match workflow {
                     Some(workflow) if !workflow.is_empty() => format!("{} / {name}", line(workflow)),
@@ -89,6 +95,7 @@ fn check(node: &J, now: u64) -> Option<Check> {
                 job,
                 url: node.str("detailsUrl").filter(|url| url.starts_with("https://")).unwrap_or_default().to_owned(),
                 seconds,
+                run,
             })
         }
         "StatusContext" => Some(Check {
@@ -98,6 +105,7 @@ fn check(node: &J, now: u64) -> Option<Check> {
             job: String::new(),
             url: node.str("targetUrl").filter(|url| url.starts_with("https://")).unwrap_or_default().to_owned(),
             seconds: 0,
+            run: String::new(),
         }),
         _ => None,
     }
@@ -204,6 +212,16 @@ pub(super) fn parse(text: &str, repo: &str, now: u64) -> Option<Page> {
     }
     comments.sort_by_key(|c| c.at);
     let write = matches!(r.str("viewerPermission"), Some("ADMIN" | "MAINTAIN" | "WRITE"));
+    // Those the host suggests first, then who may be asked at all.
+    let mut people: Vec<String> = Vec::new();
+    let suggested = pr.arr("suggestedReviewers").iter().filter_map(|s| s.get("reviewer").and_then(|who| who.str("login")));
+    for name in suggested.chain(nodes(r.get("assignableUsers")).iter().filter_map(|who| who.str("login"))) {
+        let name = line(name);
+        if !name.is_empty() && name != login(data.get("viewer")) && !people.contains(&name) {
+            people.push(name);
+        }
+    }
+    let branch_ref = pr.get("headRef").and_then(|head| head.str("id")).filter(|_| pr.flag("viewerCanDeleteHeadRef") && !pr.flag("isCrossRepository"));
     let count = |key: &str| pr.num(key).filter(|n| *n >= 0. && *n < 1e12).unwrap_or(0.) as u64;
     Some(Page {
         id: pr.str("id")?.to_owned(),
@@ -232,6 +250,13 @@ pub(super) fn parse(text: &str, repo: &str, now: u64) -> Option<Page> {
         threads,
         comments,
         host: "GitHub",
+        body: pr.str("body").unwrap_or_default().chars().take(64 << 10).collect(),
+        queue: pr.get("mergeQueueEntry").and_then(|entry| entry.num("position")).filter(|n| *n >= 0. && *n < 1e6).map_or(0, |n| n as u64 + 1),
+        queue_required: pr.flag("isMergeQueueEnabled"),
+        behind: pr.str("mergeStateStatus") == Some("BEHIND"),
+        can_update: pr.flag("viewerCanUpdateBranch"),
+        branch_ref: branch_ref.unwrap_or_default().to_owned(),
+        people,
     })
 }
 
@@ -293,12 +318,16 @@ impl Host for Github {
         parse(&text, &self.repo, now).map(Some).ok_or_else(|| ODD.into())
     }
 
-    fn log(&self, job: &str) -> Result<String, String> {
+    fn log(&self, job: &str) -> Result<Log, String> {
         if job.is_empty() || job.len() > 20 || !job.bytes().all(|b| b.is_ascii_digit()) {
             return Err(NO_LOG.into());
         }
         let raw = self.tail(&format!("repos/{}/actions/jobs/{job}/logs", self.repo), 256 << 10, NO_LOG)?;
-        Ok(host::log_end(&raw, 80, 8 << 10))
+        // The step that failed and the job's notes on lines help; without
+        // them the log is still worth its end.
+        let step = self.get(&format!("repos/{}/actions/jobs/{job}", self.repo), UNREAD).ok().and_then(|text| failed_step(&text)).unwrap_or_default();
+        let annotations = self.get(&format!("repos/{}/check-runs/{job}/annotations?per_page=20", self.repo), UNREAD).ok().map(|text| annotations(&text)).unwrap_or_default();
+        Ok(Log { text: host::log_end(&raw, 80, 8 << 10), step, annotations })
     }
 
     fn act(&self, pull: &str, act: &Act) -> Result<(), String> {
@@ -307,7 +336,45 @@ impl Host for Github {
         let head = |head: &str| -> Result<String, String> {
             if matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(head.to_owned()) } else { Err(ODD.into()) }
         };
+        let rest = |method: &str, path: String, body: Option<String>| self.rest(method, &path, body.as_deref(), UNDONE).map(drop);
+        let login = |name: &str| -> Result<String, String> {
+            let fine = (1..=39).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+            if fine { Ok(name.to_owned()) } else { Err(ODD.into()) }
+        };
+        let digits = |id: &str| (1..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit());
         let (query, input) = match act {
+            Act::Request { number, login: name, asked } => {
+                let body = J::obj().with("reviewers", J::Arr(vec![J::from(login(name)?.as_str())])).text();
+                return rest(if *asked { "POST" } else { "DELETE" }, format!("repos/{}/pulls/{number}/requested_reviewers", self.repo), Some(body));
+            }
+            Act::Rerun { runs, checks, failed } => {
+                if runs.iter().chain(checks).any(|id| !digits(id)) || runs.is_empty() && checks.is_empty() {
+                    return Err("No check of it can be run again from here. Open it on GitHub.".into());
+                }
+                // The host's own runs again, the failed jobs alone where
+                // asked; other services are asked for their check anew.
+                for run in runs {
+                    rest("POST", format!("repos/{}/actions/runs/{run}/{}", self.repo, if *failed { "rerun-failed-jobs" } else { "rerun" }), None)?;
+                }
+                for check in checks {
+                    rest("POST", format!("repos/{}/check-runs/{check}/rerequest", self.repo), None)?;
+                }
+                return Ok(());
+            }
+            Act::Edit { title, body } => (
+                "mutation($input:UpdatePullRequestInput!){ updatePullRequest(input:$input){ clientMutationId } }",
+                J::obj().with("pullRequestId", pull).with("title", title.as_str()).with("body", body.as_str()),
+            ),
+            Act::Update { rebase, head: h } => (
+                "mutation($input:UpdatePullRequestBranchInput!){ updatePullRequestBranch(input:$input){ clientMutationId } }",
+                J::obj().with("pullRequestId", pull).with("expectedHeadOid", head(h)?).with("updateMethod", if *rebase { "REBASE" } else { "MERGE" }),
+            ),
+            Act::Enqueue { head: h } => (
+                "mutation($input:EnqueuePullRequestInput!){ enqueuePullRequest(input:$input){ clientMutationId } }",
+                J::obj().with("pullRequestId", pull).with("expectedHeadOid", head(h)?),
+            ),
+            Act::Dequeue => ("mutation($input:DequeuePullRequestInput!){ dequeuePullRequest(input:$input){ clientMutationId } }", J::obj().with("id", pull)),
+            Act::DeleteBranch(reference) => ("mutation($input:DeleteRefInput!){ deleteRef(input:$input){ clientMutationId } }", J::obj().with("refId", node_id(reference)?)),
             Act::Reply { thread, text } => (
                 "mutation($input:AddPullRequestReviewThreadReplyInput!){ addPullRequestReviewThreadReply(input:$input){ comment{ id } } }",
                 J::obj().with("pullRequestReviewThreadId", node_id(thread)?).with("body", text.as_str()),
@@ -333,6 +400,38 @@ impl Host for Github {
     }
 }
 
+/// The name of the first step of a job that failed, from the job as the
+/// REST API tells it.
+fn failed_step(text: &str) -> Option<String> {
+    let job = J::parse(text)?;
+    let failed = job.arr("steps").iter().find(|step| matches!(step.str("conclusion"), Some("failure" | "timed_out" | "cancelled")))?;
+    Some(line(failed.str("name")?))
+}
+
+/// What a check noted on lines of files, its failures first.
+fn annotations(text: &str) -> Vec<Annotation> {
+    let Some(root) = J::parse(text) else { return Vec::new() };
+    let mut notes: Vec<Annotation> = root
+        .as_arr()
+        .iter()
+        .filter_map(|a| {
+            Some(Annotation {
+                path: line(a.str("path").unwrap_or_default()),
+                line: a.num("start_line").filter(|n| *n >= 0. && *n < 1e9).unwrap_or(0.) as u64,
+                level: word(a.str("annotation_level"), &[("failure", "failure"), ("warning", "warning"), ("notice", "notice")]).unwrap_or("notice"),
+                message: a.str("message").map(|m| m.chars().take(2000).collect())?,
+            })
+        })
+        .take(20)
+        .collect();
+    notes.sort_by_key(|a| match a.level {
+        "failure" => 0,
+        "warning" => 1,
+        _ => 2,
+    });
+    notes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,13 +441,15 @@ mod tests {
     pub(crate) fn answer() -> String {
         format!(
             r#"{{"data":{{"viewer":{{"login":"alex"}},"repository":{{"nameWithOwner":"team/Orbit","viewerPermission":"WRITE","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":false,"autoMergeAllowed":true,"viewerDefaultMergeMethod":"SQUASH",
-            "pullRequest":{{"id":"PR_kw1","number":128,"title":"Draw less","url":"https://github.com/team/Orbit/pull/128","state":"OPEN","isDraft":false,"updatedAt":"2026-12-19T10:20:30Z",
+            "assignableUsers":{{"nodes":[{{"login":"alex"}},{{"login":"kim"}},{{"login":"sam"}}]}},
+            "pullRequest":{{"body":"Less.","isCrossRepository":false,"headRef":{{"id":"REF_1"}},"viewerCanDeleteHeadRef":true,"viewerCanUpdateBranch":true,
+            "isMergeQueueEnabled":true,"mergeQueueEntry":{{"position":0}},"suggestedReviewers":[{{"reviewer":{{"login":"sam"}}}}],"id":"PR_kw1","number":128,"title":"Draw less","url":"https://github.com/team/Orbit/pull/128","state":"OPEN","isDraft":false,"updatedAt":"2026-12-19T10:20:30Z",
             "author":{{"login":"alex"}},"headRefName":"topic","headRefOid":"{HEAD}","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"UNSTABLE","reviewDecision":"CHANGES_REQUESTED",
             "additions":12,"deletions":3,"changedFiles":2,"autoMergeRequest":null,
             "reviewRequests":{{"nodes":[{{"requestedReviewer":{{"__typename":"Team","name":"core"}}}}]}},
             "latestReviews":{{"nodes":[{{"author":{{"login":"sam"}},"state":"CHANGES_REQUESTED"}}]}},
             "commits":{{"nodes":[{{"commit":{{"oid":"{HEAD}","statusCheckRollup":{{"state":"FAILURE","contexts":{{"nodes":[
-              {{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":"https://github.com/team/Orbit/actions/runs/1/job/4711","isRequired":true,"checkSuite":{{"workflowRun":{{"workflow":{{"name":"CI"}}}}}}}},
+              {{"__typename":"CheckRun","databaseId":4711,"name":"test","status":"COMPLETED","conclusion":"FAILURE","startedAt":"2026-12-19T10:00:00Z","completedAt":"2026-12-19T10:01:40Z","detailsUrl":"https://github.com/team/Orbit/actions/runs/1/job/4711","isRequired":true,"checkSuite":{{"workflowRun":{{"databaseId":31,"workflow":{{"name":"CI"}}}}}}}},
               {{"__typename":"CheckRun","databaseId":4712,"name":"lint","status":"IN_PROGRESS","conclusion":null,"startedAt":"2026-12-19T10:00:00Z","completedAt":null,"detailsUrl":null,"isRequired":false,"checkSuite":null}},
               {{"__typename":"StatusContext","context":"deploy/preview","state":"SUCCESS","targetUrl":"https://example.com/p","createdAt":"2026-12-19T10:00:00Z","isRequired":false}}
             ]}}}}}}}}]}},
@@ -370,6 +471,11 @@ mod tests {
         let checks: Vec<_> = page.checks.iter().map(|c| (c.name.as_str(), c.state, c.required, c.job.as_str(), c.seconds)).collect();
         assert_eq!(checks, [("CI / test", "failing", true, "4711", 100), ("lint", "running", false, "4712", 120), ("deploy/preview", "passing", false, "", 0)]);
         assert_eq!((page.threads.len(), page.open_threads().count(), page.threads[1].line), (2, 1, 1));
+        // A rerun names the check's run; who may be asked is the suggested
+        // first, never the one signed in; its place in the queue counts
+        // from one.
+        assert_eq!((page.checks[0].run.as_str(), page.checks[1].run.as_str()), ("31", ""));
+        assert_eq!((page.people.clone(), page.branch_ref.as_str(), page.queue, page.queue_required, page.body.as_str()), (vec!["sam".to_owned(), "kim".to_owned()], "REF_1", 1, true, "Less."));
         // A review without words of its own is no comment; one with no
         // author is the ghost's.
         let said: Vec<_> = page.comments.iter().map(|c| (c.author.as_str(), c.kind)).collect();
@@ -382,6 +488,17 @@ mod tests {
         // What the window reads keeps everything it shows.
         let json = page.json();
         assert_eq!((json.str("checks_state"), json.arr("threads").len(), json.arr("checks")[0].str("job")), (Some("failing"), 2, Some("4711")));
+    }
+
+    #[test]
+    fn a_failed_jobs_step_and_notes_are_read_as_the_host_tells_them() {
+        let job = r#"{"steps":[{"name":"Build","conclusion":"success"},{"name":"Run tests","conclusion":"failure"},{"name":"Post","conclusion":"failure"}]}"#;
+        assert_eq!(failed_step(job).as_deref(), Some("Run tests"));
+        assert_eq!((failed_step(r#"{"steps":[{"conclusion":"success"}]}"#), failed_step("[]"), failed_step("")), (None, None, None));
+        let notes = annotations(r#"[{"path":"a.rs","start_line":3,"annotation_level":"notice","message":"m"},{"path":"b.rs","start_line":-1,"annotation_level":"failure","message":"broke"},{"path":"c.rs"}]"#);
+        let read: Vec<_> = notes.iter().map(|a| (a.path.as_str(), a.line, a.level)).collect();
+        assert_eq!(read, [("b.rs", 0, "failure"), ("a.rs", 3, "notice")]);
+        assert!(annotations(r#"{"message":"Not Found"}"#).is_empty());
     }
 
     #[test]

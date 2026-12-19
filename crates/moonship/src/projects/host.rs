@@ -39,6 +39,28 @@ pub(crate) struct Check {
     pub url: String,
     /// How long it ran, or runs, in seconds.
     pub seconds: u64,
+    /// The run of the host's own CI it is a job of, which a rerun names;
+    /// none for a check another service reports.
+    pub run: String,
+}
+
+/// What the host notes on a line of a file for a check.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Annotation {
+    pub path: String,
+    pub line: u64,
+    /// failure, warning or notice.
+    pub level: &'static str,
+    pub message: String,
+}
+
+/// What is read of a failed check: the step that failed, what it noted on
+/// lines of files, and the end of its log.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Log {
+    pub text: String,
+    pub step: String,
+    pub annotations: Vec<Annotation>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -108,6 +130,21 @@ pub(crate) struct Page {
     pub comments: Vec<Comment>,
     /// Which host it is on, for the page's words: "GitHub".
     pub host: &'static str,
+    /// What it says of itself: its description.
+    pub body: String,
+    /// Its place in the merge queue, from 1; 0 where it is not in one.
+    pub queue: u64,
+    /// Its base merges through a queue only.
+    pub queue_required: bool,
+    /// Its base has commits its branch lacks, and the one signed in may
+    /// bring them in.
+    pub behind: bool,
+    pub can_update: bool,
+    /// The host's name for its branch where the one signed in may delete
+    /// it: none once it is gone.
+    pub branch_ref: String,
+    /// Who may be asked to review: those the host suggests first.
+    pub people: Vec<String>,
 }
 
 /// What can be done to a pull request.
@@ -122,6 +159,18 @@ pub(crate) enum Act {
     Auto { method: Option<Method>, head: String },
     Ready(bool),
     Close(bool),
+    Edit { title: String, body: String },
+    /// Brings its base's commits into its branch, by a merge commit or by a
+    /// rebase, at the head it was seen at.
+    Update { rebase: bool, head: String },
+    Enqueue { head: String },
+    Dequeue,
+    /// Asks a person for a review, or no more: by the pull request's number.
+    Request { number: u64, login: String, asked: bool },
+    DeleteBranch(String),
+    /// Runs its checks again: those that failed, or all; by the host's
+    /// runs, and checks of other services by their own ids.
+    Rerun { runs: Vec<String>, checks: Vec<String>, failed: bool },
 }
 
 /// A host of pull requests.
@@ -129,8 +178,8 @@ pub(crate) trait Host {
     /// The open pull request of `branch`, or the one of number `number`;
     /// none where there is none.
     fn page(&self, branch: &str, number: Option<u64>) -> Result<Option<Page>, String>;
-    /// The end of the log of a check's job.
-    fn log(&self, job: &str) -> Result<String, String>;
+    /// The failed step, the notes and the end of the log of a check's job.
+    fn log(&self, job: &str) -> Result<Log, String>;
     /// Does it; `pull` is the host's id of the pull request.
     fn act(&self, pull: &str, act: &Act) -> Result<(), String>;
 }
@@ -148,6 +197,34 @@ impl Check {
             .with("job", self.job.as_str())
             .with("url", self.url.as_str())
             .with("seconds", self.seconds)
+            .with("run", self.run.as_str())
+    }
+}
+
+impl Log {
+    /// As a window reads it, after the log's own word.
+    pub(crate) fn json(&self) -> J {
+        J::obj()
+            .with("version", 1u64)
+            .with("log", self.text.as_str())
+            .with("step", self.step.as_str())
+            .with(
+                "annotations",
+                J::Arr(self.annotations.iter().map(|a| J::obj().with("path", a.path.as_str()).with("line", a.line).with("level", a.level).with("message", a.message.as_str())).collect()),
+            )
+    }
+
+    pub(crate) fn read(j: &J) -> Option<Self> {
+        Some(Self {
+            text: j.str("log")?.to_owned(),
+            step: said(j, "step"),
+            annotations: j
+                .arr("annotations")
+                .iter()
+                .filter_map(|a| Some(Annotation { path: said(a, "path"), line: count(a, "line"), level: one_of(a.str("level"), &["notice", "warning", "failure"]), message: a.str("message")?.to_owned() }))
+                .take(50)
+                .collect(),
+        })
     }
 }
 
@@ -230,6 +307,13 @@ impl Page {
                 ),
             )
             .with("comments", J::Arr(self.comments.iter().map(Comment::json).collect()))
+            .with("body", self.body.as_str())
+            .with("queue", self.queue)
+            .with("queueRequired", self.queue_required)
+            .with("behind", self.behind)
+            .with("canUpdate", self.can_update)
+            .with("branchRef", self.branch_ref.as_str())
+            .with("people", J::Arr(self.people.iter().map(|name| J::from(name.as_str())).collect()))
     }
 }
 
@@ -248,7 +332,7 @@ fn said(j: &J, key: &str) -> String {
     j.str(key).unwrap_or_default().to_owned()
 }
 
-const CHECKS: [&str; 7] = ["neutral", "passing", "failing", "running", "waiting", "skipped", "cancelled"];
+const CHECKS: [&str; 8] = ["neutral", "passing", "failing", "running", "waiting", "skipped", "cancelled", "approval"];
 const KINDS: [&str; 5] = ["comment", "approved", "changes", "commented", "dismissed"];
 
 impl Comment {
@@ -291,7 +375,7 @@ impl Page {
             reviewers: list("reviewers").iter().filter_map(|r| Some(Reviewer { name: r.str("name")?.to_owned(), state: one_of(r.str("state"), &["requested", "approved", "changes", "commented", "dismissed"]) })).collect(),
             checks: list("checks")
                 .iter()
-                .filter_map(|c| Some(Check { name: c.str("name")?.to_owned(), state: one_of(c.str("state"), &CHECKS), required: c.flag("required"), job: said(c, "job"), url: said(c, "url"), seconds: count(c, "seconds") }))
+                .filter_map(|c| Some(Check { name: c.str("name")?.to_owned(), state: one_of(c.str("state"), &CHECKS), required: c.flag("required"), job: said(c, "job"), url: said(c, "url"), seconds: count(c, "seconds"), run: said(c, "run") }))
                 .collect(),
             threads: list("threads")
                 .iter()
@@ -308,6 +392,13 @@ impl Page {
                 .collect(),
             comments: list("comments").iter().filter_map(Comment::read).collect(),
             host: one_of(j.str("host"), &["GitHub"]),
+            body: said(j, "body"),
+            queue: count(j, "queue"),
+            queue_required: j.flag("queueRequired"),
+            behind: j.flag("behind"),
+            can_update: j.flag("canUpdate"),
+            branch_ref: said(j, "branchRef"),
+            people: list("people").iter().filter_map(|name| name.as_str().map(str::to_owned)).take(60).collect(),
         })
     }
 }
@@ -398,6 +489,11 @@ mod tests {
         assert_eq!(log_end(raw, 1, 4096), "Error: Process completed with exit code 101.");
         // Cut from its start, at a character.
         assert_eq!(log_end("éééé", 5, 3), "é");
+        // What a window reads of a log keeps its step and notes; an older
+        // computer's answer, the log alone, still reads.
+        let log = Log { text: "end".into(), step: "Run tests".into(), annotations: vec![Annotation { path: "a.rs".into(), line: 3, level: "failure", message: "broke".into() }] };
+        assert_eq!(Log::read(&J::parse(&log.json().text()).unwrap()), Some(log));
+        assert_eq!(Log::read(&J::parse(r#"{"version":1,"log":"end"}"#).unwrap()).map(|log| log.text), Some("end".into()));
     }
 
     #[test]
@@ -412,7 +508,7 @@ mod tests {
             auto: Some(Method::Squash),
             host: "GitHub",
             reviewers: vec![Reviewer { name: "sam".into(), state: "approved" }],
-            checks: vec![Check { name: "test".into(), state: "failing", required: true, job: "9".into(), url: "u".into(), seconds: 61 }],
+            checks: vec![Check { name: "test".into(), state: "failing", required: true, job: "9".into(), url: "u".into(), seconds: 61, run: "77".into() }],
             threads: vec![Thread { id: "T".into(), path: "a.rs".into(), line: 3, outdated: true, comments: vec![Comment { id: "C".into(), kind: "comment", ..Comment::default() }], ..Thread::default() }],
             ..Page::default()
         };

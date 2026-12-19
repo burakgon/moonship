@@ -58,17 +58,17 @@ impl Viewer {
 
     /// Takes what the agent wrote into the field it was asked for.
     pub(super) fn tend_writer(&mut self, view: View) {
-        if let Some(writing) = &self.commit_writing {
-            if let Some(written) = writing.poll() {
-                let (connection, id) = (writing.connection.clone(), writing.id.clone());
-                self.commit_writing = None;
-                let written = written.map(|written| match written {
-                    Written::Message(message) => message,
-                    Written::Pull { title, body } => format!("{title}\n\n{body}"),
-                });
-                self.shipping.written(&connection, &id, written);
-                view.request_frame();
-            }
+        if let Some(writing) = &self.commit_writing
+            && let Some(written) = writing.poll()
+        {
+            let (connection, id) = (writing.connection.clone(), writing.id.clone());
+            self.commit_writing = None;
+            let written = written.map(|written| match written {
+                Written::Message(message) => message,
+                Written::Pull { title, body } => format!("{title}\n\n{body}"),
+            });
+            self.shipping.written(&connection, &id, written);
+            view.request_frame();
         }
         // The card of a pull request learns who writes for it.
         if let Some(card) = &self.pull_request {

@@ -5,8 +5,8 @@
 //! of failed checks and new comments itself: once per change, and never
 //! while the agent works or asks something. It runs on a thread of its own
 //! and asks its own Core as any client would: the Core's loop never waits.
-use super::pulls::{Note, ask_checks, ask_review, host_of};
-use super::host::Host;
+use super::pulls::{Note, ask_checks, ask_conflicts, ask_review, host_of};
+use super::host::{Host, Page};
 use crate::chat::js::J;
 use crate::wire::{Reply, Request};
 use std::io::Write;
@@ -72,17 +72,9 @@ fn look() {
     let Some(list) = workspaces() else { return };
     let agents = agents();
     // A note of a workspace that is gone goes too.
-    if let Some(folder) = crate::restore::path()
-        && let Ok(entries) = std::fs::read_dir(&folder)
-    {
-        for entry in entries.flatten().take(4096) {
-            let name = entry.file_name();
-            if let Some(id) = name.to_str().and_then(|name| name.strip_prefix(".projects.")).and_then(|rest| rest.strip_suffix(".pull"))
-                && super::valid_id(id)
-                && !list.iter().any(|w| w.id == id)
-            {
-                Note::forget(id);
-            }
+    for id in super::pulls::noted() {
+        if !list.iter().any(|w| w.id == id) {
+            Note::forget(&id);
         }
     }
     for open in list.iter().filter(|w| !w.terminals.is_empty() && super::valid_id(&w.id)) {
@@ -95,7 +87,13 @@ fn look() {
         let number = before.as_ref().filter(|note| note.branch == branch && note.repo == gh.repo && matches!(note.state.as_str(), "open" | "draft")).map(|note| note.number);
         let Ok(Some(page)) = gh.page(&branch, number) else { continue };
         let (_, mut note) = Note::seen(&open.id, &gh.repo, &branch, &page, true);
-        if !note.watch || !matches!(page.state, "open" | "draft") {
+        // The eye closes with the pull request: one reopened is the
+        // person's to watch again.
+        if note.watch && !matches!(page.state, "open" | "draft") {
+            note.watch = false;
+            note.write(&open.id);
+        }
+        if !note.watch {
             continue;
         }
         // Whom to tell: the workspace's first agent, when it is free.
@@ -103,25 +101,65 @@ fn look() {
         if !matches!(agent.status.as_str(), "idle" | "done" | "error") {
             continue;
         }
-        let mut told = None;
-        let failed = format!("checks:{}:{}", page.head, note.failed.join(","));
-        if page.checks_state() == "failing" && !note.told.contains(&failed) {
-            told = ask_checks(&page, &gh).map(|text| (failed, text));
+        let Some((keys, text, comments_only)) = news(&page, &note, &gh) else { continue };
+        // A run of comments alone, as bots that answer each other make,
+        // closes the eye.
+        if comments_only && note.streak >= STREAK {
+            note.watch = false;
+            note.event += 1;
+            note.what = "quiet".into();
+            note.news = format!("Stopped telling the agent after {STREAK} comments in a row. Open the eye again to go on.");
+            note.write(&open.id);
+            continue;
         }
-        // Comments are told from the newest the eye found on.
-        let newest = note.said.last().cloned().unwrap_or_default();
-        let review = format!("review:{newest}");
-        if told.is_none() && !newest.is_empty() && !note.told.contains(&review) {
-            told = ask_review(&page).map(|text| (review, text));
-        }
-        let Some((key, text)) = told else { continue };
         if tell(agent.id, &text) {
-            note.told.push(key);
+            note.told.extend(keys);
             let keep = note.told.len().saturating_sub(20);
             note.told.drain(..keep);
+            note.streak = if comments_only { note.streak + 1 } else { 0 };
             note.write(&open.id);
         }
     }
+}
+
+/// How many tells of comments alone come in a row at most.
+const STREAK: u64 = 5;
+
+/// What the agent is to hear of the pull request that it was not told:
+/// failed checks, new comments, a conflict with the base, as one message
+/// (T3 Code's watcher, `PullRequestWatchReactor.ts`, wakes its agent with
+/// one message for all a sweep found). The keys that mark them told, and
+/// whether comments are all of it.
+fn news(page: &Page, note: &Note, gh: &super::github::Github) -> Option<(Vec<String>, String, bool)> {
+    let mut parts: Vec<(String, String)> = Vec::new();
+    let failed = format!("checks:{}:{}", page.head, note.failed.join(","));
+    if page.checks_state() == "failing" && !note.told.contains(&failed)
+        && let Some(text) = ask_checks(page, gh)
+    {
+        parts.push((failed, text));
+    }
+    let conflict = format!("conflict:{}", page.head);
+    if page.mergeable == "no" && !note.told.contains(&conflict)
+        && let Some(text) = ask_conflicts(page)
+    {
+        parts.push((conflict, text));
+    }
+    // Comments are told from the newest the eye found on.
+    let newest = note.said.last().cloned().unwrap_or_default();
+    let review = format!("review:{newest}");
+    let mut comments_only = false;
+    if !newest.is_empty() && !note.told.contains(&review)
+        && let Some(text) = ask_review(page, None)
+    {
+        comments_only = parts.is_empty();
+        parts.push((review, text));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut text = format!("An update on pull request #{}, which Moonship watches for you:\n\n", page.number);
+    text += &parts.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n\n---\n\n");
+    Some((parts.into_iter().map(|(key, _)| key).collect(), text, comments_only))
 }
 
 /// Gives the agent of Terminal `terminal` the words as a message: through
