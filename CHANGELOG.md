@@ -16,12 +16,14 @@
 ### Write on while the agent works
 
 - Under the field it says what Return does now, ↩ waits its turn or ↩ adds to this turn, and ⌘↩ does the other once. Return while an agent works, in Settings, chooses what Return does at first.
-- Messages that wait stand as cards over the field, in the order they will go: Send Now, the pencil to change one, × to take it away. Drag a card to move it, and Send All Now where several wait.
-- When you stop the agent, what waits stays: “Paused since you stopped it.” with Clear All and Resume. A message that did not get there says Not sent, with Send Again.
+- Messages that wait stand as cards over the field, in the order they will go: Send Now, the pencil to change one, × to take it away. Drag a card to move it, and Send All Now where several wait. ⌘↩ in an empty field sends the first one now.
+- When you stop the agent, what waits stays: “Paused since you stopped it.” with Clear All and Resume.
+- A message for an agent that is stopped in its Terminal, or behind another program there, waits and says why under it, with Don’t Send and Show Terminal. When nobody has watched the chat for a minute, or after ten minutes, it is Not sent, its words kept, with Send Again.
 - ↑ in an empty field brings back what you said before, in this conversation first and then anywhere in the project.
-- A draft is never lost. The chat keeps what its field holds, words, quotes, files and pictures, through a switch of tabs, a closed window, an update and a restart.
-- ⌘S puts a draft aside and empties the field. ⌘S in an empty field, or /drafts, lists the drafts put aside in the project, for any of its chats to take up.
-- Add to Chat (⇧⌘L, in the Edit menu and the right-click menu) quotes what you selected in a terminal, a file, a diff, an answer or a web page, as a chip that says where it is from. Reply, beside Copy under a message, quotes it.
+- A draft is never lost. The chat keeps what its field holds, words, quotes, files and pictures, through a switch of tabs, a closed window, an update and a restart. One of more than 1 MB of words, or of quotes, stays in this window on this computer, and the field says so.
+- Nothing you wrote is taken for sent on a guess. A kept draft goes only when this chat sends the same words at your word. Where two versions of a draft differ, the newer stands and the other is put aside, and the field says so.
+- ⌘S puts a draft aside and empties the field. ⌘S in an empty field, or /drafts, lists the drafts put aside in the project, for any of its chats to take up: fifty at most, 4 MB together. One you let go there has Undo until the list closes.
+- Add to Chat (⇧⌘L, in the Edit menu and the right-click menu) quotes what you selected in a terminal, a file, a diff, an answer or a web page, as a chip that says where it is from. Quotes past 1 MB together go as a file of their own. Reply, beside Copy under a message, quotes it.
 - A paste of more than 40 lines or 5,000 characters becomes a chip, “Pasted text · 412 lines”, which you can read or turn back into words. ⇧⌘V pastes words as they are.
 - / lists every command the chat has, Moonship’s own and the agent’s, each with what it does and what may follow it.
 - One control beside the model says what the agent may do unasked, in the same words for every agent: Ask First, Accept Edits, Auto or Full Access, each where the agent has it, with Plan First as a switch beside it. Shift-Tab goes round Ask First, Accept Edits, Plan First and Auto, and never to Full Access, which is chosen from the control alone.
@@ -30,9 +32,11 @@
 
 ### Take a turn back, fork it, ask on the side
 
-- Every turn of a chat keeps the files of its folder as they were, as Git trees in your repository’s own store. Your index, HEAD, branches and stash are never touched, and git status and a push show nothing of it.
+- Every turn of a chat keeps the files of its folder as they were, as Git trees in your repository’s own store. Your index, HEAD, branches and stash are never touched, git status and a push show nothing of it, and no filter or hook of the repository runs for it.
+- Files Git ignores, a file over 10 MB, a repository inside the folder such as a clone under vendor/ or a submodule, and new files past 20,000 or 200 MB are not kept. Taking files back leaves each of them as it is, and says which. A folder whose repository is your whole home folder keeps no files.
 - The files card under an answer opens Changes on what that turn alone changed, “Turn 3 of this chat”.
-- Edit from Here, the pencil beside Copy on a message of yours, takes the conversation back to before it and puts its words in the field. Take the Files Back Too puts the files back as well, Keep the Files leaves them. Undo brings it all back until you send again.
+- Edit from Here, the pencil beside Copy on a message of yours, takes the conversation back to before it and puts its words in the field. Take the Files Back Too puts the files back as well, Keep the Files leaves them. While another agent works in the folder, the files stay and it says so. Undo brings it all back until you send again, and leaves every file changed or made since, naming each.
+- A turn typed in the agent’s own Terminal can be taken back where its files are known as it began. Where they are not, the turn says so and why.
 - Fork from Here under an answer, /fork, or File ▸ Fork Conversation opens a new tab, “Fork of …”, that goes on from that point with Claude Code or Codex. The first chat stays as it was.
 - /btw or /side, or Ask on the Side on words you select, opens a side question in a chat beside: it knows the conversation and leaves it untouched. Add to the Chat under its answer quotes the answer back.
 - Continue with Another Agent…, in the File menu and the tab’s menu, has another agent go on in a new chat, “Continued: …”, told what was said.
