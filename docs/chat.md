@@ -416,7 +416,10 @@ has no `turn`; a message sent into a running turn has it.
             program keeps one at its start, at each turn's end and after files are taken back). Else, and in a
             folder resting from slow checkpoints, it has no `before`, and its note `unrecorded-TURN` says why ("its
             files were not yet kept when it began." or "its files were not kept when it began, and some had changed
-            since they last were.").
+            since they last were."), also in its `why` (0.29), which a client's question before going back says. A
+            turn typed in the Terminal form comes in whole once the chat is back, with no `before` and a note that
+            says so ("it was typed in the Terminal, where its files are not kept as a turn begins."); the files are
+            kept then for the turns after it. Where the folder is in no Git repository, the hello has `"git":false`.
 
 ### What a client asks
 
@@ -583,6 +586,17 @@ other conversation there refuses the request (0.19.1). Versions before take it f
                                                                      continue` from this one, says so: a note
                                                                      `continued-CHAT` names its agent, once. Checked
                                                                      against CHAT's journal; any client may say it
+    {"key","do":"fork-check","at":ITEM,"as"?:"side"}                 (0.29, where `can` has "fork-check") whether a
+                                                                     chat can begin as a copy of this one after ITEM,
+                                                                     as `--from` would begin it with the same agent:
+                                                                     asked before its tab opens, so that one that
+                                                                     cannot opens none and the error says why. Claude
+                                                                     Code's answer is looked up where it stands: after
+                                                                     a going back, in the conversation the copy not
+                                                                     made yet comes from (the head's `fork`), else in
+                                                                     any the journal names that has the record of the
+                                                                     message after it (a message typed in the Terminal
+                                                                     by `u-RECORD`)
 
 The agent's own panels (0.29). Each is asked only where `can` has its word ("status" in every chat; "memory", "rules"
 and "agents" for Claude Code, "memory" and "rules" for Codex; "mcp", "context", "shell", "background", "thinking",
