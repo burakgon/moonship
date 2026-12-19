@@ -1596,9 +1596,11 @@ impl Viewer {
         self.leave_document();
         if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
             self.park_editor();
-            super::changes::recall_shape(self.control);
+            super::changes::recall_shape(self.control, &self.settings.git);
             let mut changes = Changes::new(home, self.connection.clone(), looks);
-            changes.split = self.review_split;
+            // Split and folded files as Settings › Diffs says (0.31).
+            changes.split = if self.control { self.review_split } else { self.settings.git.split };
+            changes.folded = self.settings.git.folded;
             self.notebooks.restore(&mut changes);
             self.changes = Some(changes);
         } else if let Some(changes) = &mut self.changes {

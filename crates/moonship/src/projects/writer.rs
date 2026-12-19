@@ -58,17 +58,24 @@ pub(crate) enum Ask<'a> {
     Pull,
 }
 
-/// `write ID commit PROFILE [-- PATH...]` and `write ID pr PROFILE`.
-pub(crate) fn run(id: &str, folder: &str, profile: &str, ask: Ask<'_>) -> Result<String, String> {
+/// `write ID commit PROFILE [--how TEXT] [-- PATH...]` and `write ID pr
+/// PROFILE`. `how` is what the person's settings say of the message's form.
+pub(crate) fn run(id: &str, folder: &str, profile: &str, ask: Ask<'_>, how: &str) -> Result<String, String> {
     let profiles = crate::profiles::read();
     let profile = profiles.known(profile).ok_or("That profile is not on this computer any more. Choose another in Settings.")?;
     if !writes(profile.agent) {
         return Err(format!("{} cannot write without a conversation.", profile.agent.title()));
     }
-    let prompt = match ask {
+    let mut prompt = match ask {
         Ask::Commit(files) => commit_prompt(folder, files)?,
         Ask::Pull => pull_prompt(folder)?,
     };
+    let how: String = how.chars().filter(|c| !c.is_control()).take(2000).collect();
+    if !how.trim().is_empty() {
+        prompt.push_str("\n\nHow the person wants commit messages written, above all else here: ");
+        prompt.push_str(how.trim());
+        prompt.push('\n');
+    }
     let stop = Arc::new(AtomicBool::new(false));
     if let Ok(mut list) = RUNNING.lock() {
         for (of, earlier) in list.iter() {

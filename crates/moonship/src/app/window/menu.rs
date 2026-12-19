@@ -138,6 +138,10 @@ pub(super) enum Offer {
     ProjectStart(usize, String, String),
     /// A link in a Terminal, opened as a ⌘-click opens it.
     Link(u32, String),
+    /// Of the panel's Changes (0.31): a choice of its menus, and an
+    /// address on GitHub (`window/shipping.rs`).
+    Ship(crate::app::shipping::Pick),
+    Web(String),
 }
 
 /// What a chat's menu does.
@@ -406,10 +410,20 @@ impl Viewer {
     }
 
     /// Under the panel's button: the other steps that are possible now.
-    pub(super) fn steps_menu(&mut self, view: View, steps: Vec<(Step, String)>, under: Rect) {
+    pub(super) fn steps_menu(&mut self, view: View, steps: Vec<Option<(Step, String, String)>>, under: Rect) {
         let mut menu = Menu::new();
-        for (step, says) in steps {
+        for step in steps {
+            let Some((step, says, beside)) = step else {
+                menu.rule();
+                continue;
+            };
             menu.add(says, Offer::Step(Some(step)));
+            if !beside.is_empty() {
+                menu.key(&beside);
+            }
+            if step == Step::Discard {
+                menu.danger();
+            }
         }
         menu.rule();
         menu.add("Refresh", Offer::Step(None));
@@ -463,8 +477,11 @@ impl Viewer {
                 self.editor_items(&mut menu, target);
             }
         }
+        // Stage or Unstage, as its row offers (0.31, `window/shipping.rs`).
+        self.staging_items(&mut menu, &path);
         menu.rule();
         menu.add("Copy Path", Offer::CopyPath(path.clone()));
+        self.path_items(&mut menu, &path);
         let settles = self.shipping.resolutions(&path);
         if !settles.is_empty() {
             menu.rule();
@@ -948,6 +965,8 @@ impl Viewer {
             Offer::Elsewhere(computer, id) => self.card_elsewhere(view, &computer, &id),
             Offer::Dismiss(id) => self.dismiss_start(view, id),
             Offer::Step(step) => self.take_step(view, step),
+            Offer::Ship(pick) => self.ship_pick(view, pick),
+            Offer::Web(address) => self.open_web(view, &address),
             Offer::Review(offer) => {
                 if let Some(changes) = &mut self.changes {
                     let outcome = changes.take_offer(view, offer);

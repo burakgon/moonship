@@ -135,26 +135,28 @@ const WHOLE_KEY: &str = "ReviewWholeFile";
 const WRAP_KEY: &str = "ReviewWordWrap";
 const NO_LIST_KEY: &str = "ReviewHideFileList";
 
-/// Reads, once, how diffs were shown before: without whitespace, whole,
-/// broken at spaces, without the list of files.
-pub fn recall_shape(control: bool) {
+/// How a diff starts: whitespace and word wrap as Settings › Diffs says
+/// them (0.31, read anew at each new diff, its own "…" menu changing only
+/// what is shown now); the whole file and the list of files as they were
+/// left, read once.
+pub fn recall_shape(control: bool, diffs: &crate::app::shipping::choices::Git) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         DRIVEN.store(control, Relaxed);
         if control {
             return;
         }
-        let mut bits = 0;
-        if desktop::window::remembered(HIDE_SPACE_KEY) {
-            bits |= review::HIDE_SPACE;
-        }
         if desktop::window::remembered(WHOLE_KEY) {
-            bits |= review::WHOLE;
+            SHAPE.fetch_or(review::WHOLE, Relaxed);
         }
-        SHAPE.store(bits, Relaxed);
-        WRAP.store(desktop::window::remembered(WRAP_KEY), Relaxed);
         NO_LIST.store(desktop::window::remembered(NO_LIST_KEY), Relaxed);
     });
+    if control {
+        return;
+    }
+    let whole = SHAPE.load(Relaxed) & review::WHOLE;
+    SHAPE.store(whole | if diffs.hide_whitespace { review::HIDE_SPACE } else { 0 }, Relaxed);
+    WRAP.store(diffs.wrap, Relaxed);
 }
 
 fn remember(key: &str, on: bool) {
@@ -311,6 +313,8 @@ pub struct Changes {
     pub agent: Option<String>,
     /// Two columns, where there is room for them.
     pub split: bool,
+    /// Each file starts folded, as Settings › Diffs says (0.31).
+    pub folded: bool,
     source: Option<Source>,
     /// What the files of the page are of.
     seen: Option<Source>,
@@ -392,6 +396,7 @@ impl Changes {
             connection,
             agent: None,
             split: false,
+            folded: false,
             source: None,
             seen: None,
             list: None,
@@ -842,7 +847,7 @@ impl Changes {
 
     /// Whether files begin open: Settings' Diffs row says so.
     fn default_open(&self) -> bool {
-        true
+        !self.folded
     }
 
     /// A newer version of a file goes in: its lines stay where they are.
@@ -1370,7 +1375,6 @@ impl Changes {
 
     /// Each file in conflict's blocks left, and how many it had, as the
     /// conflict view counted them; for the panel's rows.
-    #[allow(dead_code, reason = "the changes part's panel rows read the counts so")]
     pub fn conflicts_left(&self) -> Vec<(String, usize, usize)> {
         self.merge.as_ref().map(conflicts::Merge::counts).unwrap_or_default()
     }
