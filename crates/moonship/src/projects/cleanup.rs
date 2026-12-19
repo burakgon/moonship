@@ -121,7 +121,8 @@ fn merged_here(root: &Path, folder: &Path, branch: &str, default: &str) -> bool 
 /// squash or a rebase counts only for that very commit.
 fn merged_on_github(root: &Path) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
-    let Some(origin) = git(root, &["remote", "get-url", "origin"], Duration::from_secs(5)) else { return found };
+    // As the person set it: an insteadOf of theirs may point elsewhere.
+    let Some(origin) = git(root, &["config", "--get", "remote.origin.url"], Duration::from_secs(5)) else { return found };
     let Ok(repo) = super::github::repository(origin.trim()) else { return found };
     let Some(said) = gh(&["pr", "list", "--repo", &repo, "--state", "merged", "--limit", "100", "--json", "headRefName,headRefOid"], Duration::from_secs(12)) else { return found };
     if !said.ok {

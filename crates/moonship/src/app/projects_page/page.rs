@@ -506,8 +506,15 @@ impl ProjectsPage {
             room = r.x - form.px(12.) - x;
         }
         form.push(Part::Title(title.into()), Rect { x, y, width: room.max(0), height: form.px(24.) });
-        form.push(Part::Words(fit_path(line, Style::Message, room.max(0), form.scale), Ink::Secondary, Style::Message), Rect { x, y: y + form.px(25.), width: room.max(0), height: form.px(18.) });
-        form.y += side + form.px(14.);
+        // A folder is cut from its start; a sentence wraps under the title.
+        let room = room.max(0);
+        let lines = if line.starts_with(['~', '/']) { vec![fit_path(line, Style::Message, room, form.scale)] } else { lines_of(line, Style::Message, room, 3, form.scale) };
+        let mut below = y + form.px(25.);
+        for words in &lines {
+            form.push(Part::Words(words.clone(), Ink::Secondary, Style::Message), Rect { x, y: below, width: room, height: form.px(18.) });
+            below += form.px(18.);
+        }
+        form.y = (y + side).max(below) + form.px(14.);
         if let Some((note, ink)) = &self.note {
             form.words(note, *ink, Style::Message, 3);
         }
@@ -531,7 +538,7 @@ impl ProjectsPage {
         let r = form.row("Folder", FIELD, CONTROL, self.says(&super::key_of(Control::AllWorkspaces), "Each project’s workspaces go in a folder of its own in here.".into()));
         self.field(form, Control::AllWorkspaces, &all.default_workspaces, r);
         let pattern = self.fields.get(&Control::AllBranch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
-        let r = form.row("Branch name", FIELD, CONTROL, self.says(&super::key_of(Control::AllBranch), branch_line(&pattern, "")));
+        let r = form.row("Branch name", FIELD, CONTROL, self.says(&super::key_of(Control::AllBranch), branch_line(&pattern, &all.user)));
         self.field(form, Control::AllBranch, &all.default_branch, r);
         form.caption("Cleanup");
         self.rule_rows(form, &all, None);
@@ -604,7 +611,7 @@ impl ProjectsPage {
         let all = section.all.clone().unwrap_or_default();
         let shown = match about {
             Some(Ok(about)) if !about.shown.is_empty() => about.shown.clone(),
-            _ => root.to_owned(),
+            _ => section.shown(root),
         };
         let known = matches!(about, Some(Ok(about)) if !about.missing);
         let remote = match about {
@@ -613,14 +620,14 @@ impl ProjectsPage {
         };
         let gh = matches!(about, Some(Ok(about)) if about.gh);
         let publish = (known && remote.is_empty() && gh && listed.git && self.publishing.is_none()).then_some((Spot::Act(Act::Publish), "Publish to GitHub…", Look::Plain));
-        let line = if remote.is_empty() { shown.clone() } else { format!("{shown}  ·  {}", remote.trim_start_matches("https://").trim_start_matches("git@").replacen(':', "/", 1).trim_end_matches(".git")) };
+        let line = if remote.is_empty() { shown.clone() } else { format!("{shown}  ·  {}", remote_shown(&remote)) };
         self.head(form, Part::Tile(Some(listed.hue), listed.letters.clone()), &listed.name, &line, publish);
         match about {
             None => {
                 form.words("Reading the project…", Ink::Tertiary, Style::Message, 1);
             }
             Some(Err(why)) => form.words(why, Ink::Blocked, Style::Message, 3),
-            Some(Ok(about)) if about.missing => self.missing_parts(form, root, about),
+            Some(Ok(about)) if about.missing => self.missing_parts(form, section, root, about),
             Some(Ok(_)) => {}
         }
         if let Some(private) = self.publishing {
@@ -679,7 +686,7 @@ impl ProjectsPage {
         self.field(form, Control::Workspaces, all.workspaces_place(), r);
         let pattern = self.fields.get(&Control::Branch).map(|field| field.value.trim().to_owned()).filter(|typed| !typed.is_empty()).unwrap_or_else(|| all.branch_pattern().to_owned());
         let follows = if told.branch.is_none() { "Follows All Projects. " } else { "" };
-        let r = form.row("Branch name", FIELD, CONTROL, self.says(&super::key_of(Control::Branch), format!("{follows}{}", branch_line(&pattern, &about.user))));
+        let r = form.row("Branch name", FIELD, CONTROL, self.says(&super::key_of(Control::Branch), format!("{follows}{}", branch_line(&pattern, if about.user.is_empty() { &all.user } else { &about.user }))));
         self.field(form, Control::Branch, all.branch_pattern(), r);
         let default = if about.default.is_empty() { "its default branch".to_owned() } else { about.default.clone() };
         let start = if told.start.is_empty() { format!("{default} (its default)") } else { told.start.clone() };
@@ -726,11 +733,11 @@ impl ProjectsPage {
 
     /// A project whose folder is not there: where it was found, or a field
     /// for where it is now.
-    fn missing_parts(&self, form: &mut Form, root: &str, about: &About) {
-        form.words(&format!("Its folder is not there any more: {root}."), Ink::Blocked, Style::Quiet, 2);
+    fn missing_parts(&self, form: &mut Form, section: &Section, root: &str, about: &About) {
+        form.words(&format!("Its folder is not there any more: {}.", section.shown(root)), Ink::Blocked, Style::Quiet, 2);
         match &about.found {
             Some(found) => {
-                form.words(&format!("A copy of the same repository is at {found}. Use that folder, and Moonship joins its workspaces to it again where Git can."), Ink::Secondary, Style::Message, 3);
+                form.words(&format!("A copy of the same repository is at {}. Use that folder, and Moonship joins its workspaces to it again where Git can.", section.shown(found)), Ink::Secondary, Style::Message, 3);
                 let y = form.y;
                 let r = form.button(Spot::Act(Act::UseFound), "Use That Folder", Look::Primary, form.x, y);
                 if self.on_way.contains("relocate") {
@@ -876,6 +883,14 @@ impl ProjectsPage {
         self.choices(form, ground, &[(Spot::Mode(true), "From an Address", self.adding.address), (Spot::Mode(false), "New Project", !self.adding.address)]);
         form.y += form.px(CONTROL + 18.);
         if self.adding.address {
+            // The clones first: what a person waits for after Clone.
+            if !section.clones.is_empty() {
+                form.caption("Clones");
+                for clone in &section.clones {
+                    self.clone_parts(form, clone);
+                }
+                form.caption("Another Repository");
+            }
             let typed = self.fields.get(&Control::Address).is_some_and(|field| !field.value.trim().is_empty());
             let line = match (self.clone_target(), &self.refused) {
                 (_, Some((key, why))) if key == "clone" => (why.clone(), Ink::Blocked),
@@ -898,7 +913,7 @@ impl ProjectsPage {
                     let found: Vec<_> = repositories.iter().filter(|repo| typed.is_empty() || repo.name.to_lowercase().contains(&typed)).take(5).collect();
                     let (cx, cw) = form.column();
                     if !found.is_empty() && !repositories.iter().any(|repo| repo.name.eq_ignore_ascii_case(&typed)) {
-                        form.push(Part::Column(if typed.is_empty() { "Pushed to last".into() } else { "Your repositories".into() }), Rect { x: cx, y: form.y - form.px(4.), width: cw, height: form.px(14.) });
+                        form.push(Part::Column(if typed.is_empty() { "Your repositories, last pushed first".into() } else { "Your repositories".into() }), Rect { x: cx, y: form.y - form.px(4.), width: cw, height: form.px(14.) });
                         form.y += form.px(14.);
                         for repo in found {
                             form.push(Part::Repo(repo.name.clone(), repo.private, repo.about.clone()), Rect { x: cx - form.px(8.), y: form.y, width: cw.min(form.px(FIELD + 96.)), height: form.px(34.) });
@@ -926,12 +941,6 @@ impl ProjectsPage {
                 form.push(Part::Spinner, Rect { x: b.x + b.width + form.px(8.), width: form.px(16.), ..b });
             }
             form.y += form.px(CONTROL + 8.);
-            if !section.clones.is_empty() {
-                form.caption("Clones");
-                for clone in &section.clones {
-                    self.clone_parts(form, clone);
-                }
-            }
         } else {
             let line = match self.new_target() {
                 Some(target) => format!("It is made at {target}, with a README and a first commit."),
@@ -1261,6 +1270,7 @@ impl ProjectsPage {
             Spot::Mode(address) => {
                 self.adding.address = address;
                 self.refused = None;
+                self.focus = Some(Spot::Field(if address { Control::Address } else { Control::NewName }));
             }
             Spot::Ignore(kind) => self.adding.ignore = kind,
             Spot::Private(private) => self.adding.private = private,
@@ -1639,7 +1649,7 @@ impl ProjectsPage {
                     let Some(listed) = section.listed(root) else { continue };
                     draw_tile(&mut p, tile, Some(listed.hue), &listed.letters, theme);
                     p.text(Rect { y: r.y + p.px(5.), height: p.px(18.), ..text }, &visible(&listed.name), Style::Quiet, Align::Start, c.label);
-                    let (line, ink) = if listed.missing { ("Its folder is missing".to_owned(), theme.status_label("blocked")) } else { (fit_path(root, Style::Message, text.width, scale), c.tertiary) };
+                    let (line, ink) = if listed.missing { ("Its folder is missing".to_owned(), theme.status_label("blocked")) } else { (fit_path(&section.shown(root), Style::Message, text.width, scale), c.tertiary) };
                     p.text(Rect { y: r.y + p.px(23.), height: p.px(16.), ..text }, &line, Style::Message, Align::Start, ink);
                 }
                 _ => {
@@ -1838,8 +1848,15 @@ impl ProjectsPage {
                 if let Some(saved) = layout.parts.iter().find_map(|(part, at)| (matches!(part, Part::Saved) && at.x > r.x && at.x < r.x + r.width && at.y == r.y).then_some(at.x)) {
                     inner.width = inner.width.min(saved - p.px(8.) - inner.x).max(0);
                 }
+                // A field's own clip is its rect alone: one the pane shows
+                // in part is drawn as plain text, which the pane clips.
+                let view = layout.detail_view;
+                let whole = r.y >= view.y && r.y + r.height <= view.y + view.height;
                 if let Some(field) = self.field_ref(*control) {
-                    if let Some(at) = field.paint_in(face(*control), p, theme, inner, has, hint) {
+                    if !whole {
+                        let (text, ink) = if field.value.is_empty() { (hint.as_str(), c.secondary) } else { (field.value.as_str(), c.label) };
+                        p.text(inner, text, face(*control), Align::Start, ink);
+                    } else if let Some(at) = field.paint_in(face(*control), p, theme, inner, has, hint) {
                         return Some(at);
                     }
                 } else {
@@ -1973,6 +1990,22 @@ impl ProjectsPage {
 }
 
 /// What a branch pattern makes of a workspace called "fix login".
+/// A remote as a person reads it: github.com/owner/name for an HTTPS or an
+/// SSH address, other ones as they are.
+fn remote_shown(remote: &str) -> String {
+    let bare = remote.trim().trim_end_matches('/').trim_end_matches(".git");
+    if let Some((scheme, rest)) = bare.split_once("://") {
+        if ["https", "http", "ssh", "git"].iter().any(|known| scheme.eq_ignore_ascii_case(known)) {
+            return rest.rsplit_once('@').map_or(rest, |(_, host)| host).to_owned();
+        }
+        return bare.to_owned();
+    }
+    match bare.split_once(':') {
+        Some((login, path)) if login.contains('@') && !path.starts_with('/') => format!("{}/{path}", login.rsplit_once('@').map_or(login, |(_, host)| host)),
+        _ => bare.to_owned(),
+    }
+}
+
 fn branch_line(pattern: &str, user: &str) -> String {
     let user = if user.is_empty() { "you" } else { user };
     let example = pattern.replace("{name}", "fix-login").replace("{user}", user);

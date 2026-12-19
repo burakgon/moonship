@@ -125,6 +125,9 @@ pub struct All {
     pub default_projects: String,
     pub default_workspaces: String,
     pub default_branch: String,
+    /// The computer's home and GitHub name, where it tells them (0.29).
+    pub home: String,
+    pub user: String,
 }
 
 impl All {
@@ -278,6 +281,17 @@ impl Section {
             polling: false,
             repositories: None,
             here,
+        }
+    }
+
+    /// A folder of this computer as the page writes it: from `~` where it
+    /// lies under the home the computer told.
+    pub fn shown(&self, path: &str) -> String {
+        let home = self.all.as_ref().map_or("", |all| all.home.trim_end_matches('/'));
+        match path.strip_prefix(home) {
+            Some(rest) if !home.is_empty() && rest.is_empty() => "~".into(),
+            Some(rest) if !home.is_empty() && rest.starts_with('/') => format!("~{rest}"),
+            _ => path.to_owned(),
         }
     }
 
@@ -527,8 +541,9 @@ impl ProjectsPage {
                 section.cleanup = None;
             }
         }
+        // Add Project is for typing: its caret waits in the first field.
+        self.focus = (pick == Pick::Add).then(|| Spot::Field(if self.adding.address { Control::Address } else { Control::NewName }));
         self.chosen = pick;
-        self.focus = None;
         self.fill(true);
         self.look(waker, false);
     }
@@ -715,6 +730,8 @@ impl ProjectsPage {
                         }
                         self.fields.insert(Control::Address, TextField::default());
                         self.refused = None;
+                        // The new clone stands at the top of the form.
+                        self.detail_top = 0.;
                     }
                     Some(None) => self.refused = Some(("clone".into(), "The computer told nothing Moonship can read.".into())),
                     None => {}
@@ -1240,6 +1257,8 @@ fn read_all_in(body: &str, value: &Value) -> Option<All> {
         default_projects: string(defaults, "projects"),
         default_workspaces: string(defaults, "workspaces"),
         default_branch: string(defaults, "branch"),
+        home: string(value, "home"),
+        user: string(value, "user"),
     })
 }
 

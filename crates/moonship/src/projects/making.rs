@@ -165,7 +165,7 @@ pub(super) fn about(root: &str) -> Result<String, String> {
         return Ok(format!(r#"{{"version":1,"root":{},"missing":true,"found":{}}}"#, quoted(root), found.map_or_else(|| "null".to_owned(), |f| quoted(&f))));
     }
     let limit = Duration::from_secs(8);
-    let remote = git(folder, &["remote", "get-url", "origin"], limit).map(|url| super::address::without_credentials(url.trim())).unwrap_or_default();
+    let remote = git(folder, &["config", "--get", "remote.origin.url"], limit).map(|url| super::address::without_credentials(url.trim())).unwrap_or_default();
     let default = git(folder, &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"], limit)
         .and_then(|name| name.trim().strip_prefix("refs/remotes/origin/").map(str::to_owned))
         .or_else(|| git(folder, &["symbolic-ref", "--quiet", "--short", "HEAD"], limit).map(|name| name.trim().to_owned()))

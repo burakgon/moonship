@@ -528,9 +528,14 @@ fn all_json(store: &Store) -> String {
     let all = &store.all;
     let branch = all.branch.as_ref().map_or_else(|| "null".to_owned(), |b| quoted(b));
     format!(
-        r#""all":{{"projects":{},"byOwner":{},"workspaces":{},"branch":{branch},"cleanup":{}}},"defaults":{{"projects":{},"workspaces":{},"branch":{},"merged":true,"days":{DAYS},"auto":false}}"#,
-        quoted(&all.projects), all.by_owner, quoted(&all.workspaces), rule_json(&all.cleanup), quoted(&projects_default()), quoted(WORKSPACES), quoted(BRANCH)
+        r#""all":{{"projects":{},"byOwner":{},"workspaces":{},"branch":{branch},"cleanup":{}}},"defaults":{{"projects":{},"workspaces":{},"branch":{},"merged":true,"days":{DAYS},"auto":false}},"home":{},"user":{}"#,
+        quoted(&all.projects), all.by_owner, quoted(&all.workspaces), rule_json(&all.cleanup), quoted(&projects_default()), quoted(WORKSPACES), quoted(BRANCH), quoted(&tilde_home()), quoted(&all.user)
     )
+}
+
+/// This computer's home, for the window to write its folders from `~`.
+fn tilde_home() -> String {
+    std::env::var_os("HOME").map(std::path::PathBuf::from).filter(|home| home.is_absolute()).map(|home| home.display().to_string()).unwrap_or_default()
 }
 
 /// The answer for all projects alone.
