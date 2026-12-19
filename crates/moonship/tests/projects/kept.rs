@@ -1,6 +1,7 @@
 //! What a person keeps is never written over: a settings file Moonship
 //! cannot read, another project's settings where a project is found again,
-//! and the workspaces of a project joined to a copy of its repository.
+//! the workspaces of a project joined to a copy of its repository, and the
+//! repository's own exclude file when a folder is brought along as a link.
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
@@ -118,4 +119,28 @@ fn a_copy_of_the_repository_never_takes_the_workspaces_of_the_one_that_moved() {
     let said = host.fails(&["projects", "relocate", root, backup.to_str().unwrap(), "--anyway"]);
     assert!(said.contains("stands in the way"), "{said}");
     assert_eq!(std::fs::read_to_string(workspace.join(".git")).unwrap(), link);
+}
+
+#[test]
+fn a_link_brought_along_only_ever_adds_its_line_to_the_exclude_file() {
+    let host = Host::new();
+    let (repo, main) = host.saved_repo();
+    let root = repo.to_str().unwrap();
+    // `node_modules/` leaves a link of that name shown as a new file.
+    std::fs::write(repo.join(".gitignore"), "node_modules/\n").unwrap();
+    git(&repo, &["add", ".gitignore"]);
+    git(&repo, &["commit", "--quiet", "-m", "Ignore"]);
+    std::fs::create_dir(repo.join("node_modules")).unwrap();
+    std::fs::write(repo.join("node_modules/x.js"), "x\n").unwrap();
+    // The person's own patterns, in a file that is not UTF-8.
+    let exclude = repo.join(".git/info/exclude");
+    let theirs = b"# caf\xe9 r\xe9sum\xe9\n.env.local".to_vec();
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, &theirs).unwrap();
+
+    host.ok(&["projects", "settings", root, "share", "node_modules", "link"]);
+    host.ok(&["projects", "create", &main, "Feature"]);
+    let now = std::fs::read(&exclude).unwrap();
+    assert!(now.starts_with(&theirs), "{}", String::from_utf8_lossy(&now));
+    assert!(now[theirs.len()..].starts_with(b"\n") && String::from_utf8_lossy(&now).contains("\n/node_modules\n"), "{}", String::from_utf8_lossy(&now));
 }

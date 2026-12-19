@@ -833,6 +833,9 @@ impl ProjectsPage {
             "Copy gives each workspace a folder of its own. This disk cannot share blocks, so each copy takes its full size.".to_owned()
         };
         form.words(&copy, Ink::Secondary, Style::Note, 3);
+        if !about.cheap && copied > crate::projects::bring::PLAIN_MOST {
+            form.words(&format!("Copied byte by byte, {} takes longer than a new workspace waits: Moonship begins none until these are a Link or left out.", size(copied, false)), Ink::Blocked, Style::Note, 3);
+        }
         form.words("Link puts a link to this project’s folder in the workspace: nothing is copied, but every workspace then changes that one folder, and a build in one is seen in all of them.", Ink::Secondary, Style::Note, 3);
         form.words("Files that .worktreeinclude names are copied as well, as before.", Ink::Tertiary, Style::Note, 1);
     }

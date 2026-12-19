@@ -133,22 +133,72 @@ fn copy(from: &Path, to: &Path, how: Copying) -> Result<(), String> {
     if said.ok { Ok(()) } else { Err(format!("Copying {} did not end well: {}", from.display(), said.err)) }
 }
 
-/// Brings the project's chosen folders into the new workspace at `into`:
-/// what it could not, by name.
-pub(crate) fn along(main: &Path, into: &Path) -> Vec<String> {
-    let Some(root) = main.to_str() else { return Vec::new() };
-    let store = super::settings::load();
-    let Some(project) = store.projects.get(root) else { return Vec::new() };
-    let mut failed = Vec::new();
+/// The most a new workspace copies byte by byte, all its copies together,
+/// where the disk cannot share blocks: more would take longer than a new
+/// workspace is waited for, from another computer too.
+pub(crate) const PLAIN_MOST: u64 = 256 << 20;
+
+/// Why a new workspace of the project at `main` is not begun: the folders
+/// it brings along as copies would be copied byte by byte, and are too
+/// large to be copied in the time a new workspace is waited for. Said
+/// before anything is made, so that nothing goes on after a refusal.
+pub(crate) fn ready(main: &Path) -> Result<(), String> {
+    let Some(root) = main.to_str() else { return Ok(()) };
+    // Settings that do not read bring nothing, and the workspace says so.
+    let Ok(store) = super::settings::read() else { return Ok(()) };
+    let Some(project) = store.projects.get(root) else { return Ok(()) };
+    let base = super::settings::workspaces_folder(root).or_else(|| crate::review::workspaces::home().map(|home| home.join("Moonship Workspaces")));
+    let Some(base) = base else { return Ok(()) };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let (mut slow, mut bytes, mut more) = (Vec::new(), 0u64, false);
     for (path, how) in &project.shared {
-        if bring(main, into, path, *how).is_err() {
-            failed.push(path.clone());
+        let from = main.join(path);
+        if *how != How::Copy || !from.is_dir() || copying(&from, &base) == Copying::Cheap {
+            continue;
         }
+        let (counted, unfinished) = size(&from, deadline);
+        bytes += counted;
+        more |= unfinished;
+        slow.push(path.as_str());
     }
-    failed
+    if slow.is_empty() || (!more && bytes <= PLAIN_MOST) {
+        return Ok(());
+    }
+    let (names, it) = if slow.len() == 1 { (slow[0].to_owned(), "it") } else { (slow.join(", "), "them") };
+    let much = if more { format!("more than {} MB", bytes >> 20) } else { format!("{} MB", bytes >> 20) };
+    Err(format!("{names} would be copied byte by byte on this disk, {much}, which takes longer than a new workspace waits. Bring {it} as a Link on the project’s page, or leave {it} out."))
 }
 
-fn bring(main: &Path, into: &Path, path: &str, how: How) -> Result<(), String> {
+/// Brings the project's chosen folders into the new workspace at `into`:
+/// what did not go as asked, each in a sentence.
+pub(crate) fn along(main: &Path, into: &Path) -> Vec<String> {
+    let Some(root) = main.to_str() else { return Vec::new() };
+    let store = match super::settings::read() {
+        Ok(store) => store,
+        Err(_) => return vec!["No folder came along: the projects’ settings do not read.".into()],
+    };
+    let Some(project) = store.projects.get(root) else { return Vec::new() };
+    let (mut failed, mut shown) = (Vec::new(), Vec::new());
+    for (path, how) in &project.shared {
+        match bring(main, into, path, *how) {
+            Ok(true) => {}
+            Ok(false) => shown.push(path.as_str()),
+            Err(_) => failed.push(path.as_str()),
+        }
+    }
+    let mut said = Vec::new();
+    if !failed.is_empty() {
+        said.push(format!("{} did not come along.", failed.join(", ")));
+    }
+    if !shown.is_empty() {
+        said.push(format!("{} came along as a link, but Git could not be told to leave it out: it may show as a new file.", shown.join(", ")));
+    }
+    said
+}
+
+/// Brings one folder: whether Git leaves it out, as it does a copy of what
+/// it ignores already.
+fn bring(main: &Path, into: &Path, path: &str, how: How) -> Result<bool, String> {
     super::settings::shared_path(path)?;
     let from = main.join(path);
     let to = into.join(path);
@@ -159,7 +209,7 @@ fn bring(main: &Path, into: &Path, path: &str, how: How) -> Result<(), String> {
         return Err(format!("{path} is not a folder of the project."));
     }
     if to.symlink_metadata().is_ok() {
-        return Ok(());
+        return Ok(true);
     }
     let parent = to.parent().ok_or("No folder.")?;
     if !parent.starts_with(into) {
@@ -169,35 +219,43 @@ fn bring(main: &Path, into: &Path, path: &str, how: How) -> Result<(), String> {
     match how {
         How::Link => {
             std::os::unix::fs::symlink(&from, &to).map_err(|_| format!("{path} could not be linked."))?;
-            ignore_link(into, path);
-            Ok(())
+            Ok(ignore_link(into, path))
         }
-        How::Copy => copy(&from, &to, copying(&from, into)),
+        How::Copy => copy(&from, &to, copying(&from, into)).map(|()| true),
     }
 }
 
 /// A `.gitignore` that says `node_modules/` leaves a link of that name
 /// shown as a new file: the repository is told to leave it out, in its own
-/// exclude file, which no commit carries.
-fn ignore_link(into: &Path, path: &str) {
+/// exclude file, which no commit carries. A line is only ever added to what
+/// is there, whatever its bytes; a file that does not read is left alone.
+/// Whether Git leaves the link out.
+fn ignore_link(into: &Path, path: &str) -> bool {
+    use std::io::Write;
     let ignored = git(into, &["check-ignore", "-q", "--no-index", "--", path], Duration::from_secs(5)).is_some();
     if ignored {
-        return;
+        return true;
     }
-    let Some(common) = git(into, &["rev-parse", "--path-format=absolute", "--git-common-dir"], Duration::from_secs(5)) else { return };
+    let Some(common) = git(into, &["rev-parse", "--path-format=absolute", "--git-common-dir"], Duration::from_secs(5)) else { return false };
     let exclude = PathBuf::from(common.trim()).join("info").join("exclude");
     let line = format!("/{path}");
-    let had = fs::read_to_string(&exclude).unwrap_or_default();
-    if had.lines().any(|known| known.trim() == line) {
-        return;
+    let had = match fs::read(&exclude) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(_) => return false,
+    };
+    if had.split(|&b| b == b'\n').any(|known| known.trim_ascii() == line.as_bytes()) {
+        return true;
     }
-    let mut text = had;
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
+    let mut more = Vec::new();
+    if !had.is_empty() && !had.ends_with(b"\n") {
+        more.push(b'\n');
     }
-    text += &format!("# Linked into Moonship workspaces\n{line}\n");
-    let _ = fs::create_dir_all(exclude.parent().unwrap_or(&exclude));
-    let _ = fs::write(&exclude, text);
+    more.extend_from_slice(format!("# Linked into Moonship workspaces\n{line}\n").as_bytes());
+    if fs::create_dir_all(exclude.parent().unwrap_or(&exclude)).is_err() {
+        return false;
+    }
+    fs::OpenOptions::new().append(true).create(true).open(&exclude).and_then(|mut file| file.write_all(&more)).is_ok()
 }
 
 #[cfg(test)]

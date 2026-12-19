@@ -125,6 +125,9 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
         return Err(Issue::Invalid.message().into());
     }
     let folder = super::saved_folder(&mut core, id)?;
+    // Copies that would outlast the wait are refused before anything is
+    // made: a workspace never goes on being made after a refusal.
+    super::bring::ready(std::path::Path::new(&folder))?;
     let call = Call::saved(id, &folder);
     let base = if let Some(key) = options.base {
         if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -154,7 +157,7 @@ pub(super) fn create(mut core: UnixStream, id: &str, title: &str, args: &[&str])
                 let warning = if creation.incomplete {
                     r#","warning":"Some ignored files could not be copied. Check .worktreeinclude.""#.to_owned()
                 } else if !creation.unbrought.is_empty() {
-                    format!(r#","warning":{}"#, quoted(&format!("{} did not come along. Check the project’s settings.", creation.unbrought.join(", "))))
+                    format!(r#","warning":{}"#, quoted(&format!("{} Check the project’s settings.", creation.unbrought.join(" "))))
                 } else { String::new() };
                 return Ok(format!(
                     r#"{{"version":1,"terminal":{terminal},"name":{},"head":"{}","baseStatus":"{}"{warning}}}"#,
