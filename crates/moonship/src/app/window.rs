@@ -431,7 +431,7 @@ fn open(
         bar.foot.on = settings.bar;
         bar
     });
-    for kind in ["notes", "forms"] {
+    for kind in ["notes", "forms", "edits", "file-notes"] {
         super::kept::tidy(kind);
     }
     let dark = app.dark()?;
@@ -1612,7 +1612,17 @@ impl Viewer {
             Outcome::File(path, line) => self.open_file(view, id, path, line),
             Outcome::Ask(text, notes) => {
                 let notes = notes.then(|| changes.origin());
-                self.ask_agent(view, id, handing::Words { text, notes });
+                // The notes on lines of the project's files go with the
+                // diff's, in one message.
+                let files = notes.as_ref().and_then(|_| changes.files_place()).filter(|place| crate::app::files::notes::count(place) > 0);
+                let text = match &files {
+                    Some(place) => crate::app::files::notes::bundle(changes.has_notes().then_some(text), &crate::app::files::notes::waiting(place)),
+                    None => Ok(text),
+                };
+                match text {
+                    Ok(text) => self.ask_agent(view, id, handing::Words { text, notes: notes.filter(|_| changes.has_notes()), files }),
+                    Err(reason) => self.opening_failed(view, reason),
+                }
             }
             Outcome::Menu(under) => self.review_menu(view, under),
             Outcome::Sources(under) => self.sources_menu(view, under),
@@ -1682,6 +1692,7 @@ impl Viewer {
 
     fn handle(&mut self, view: View, event: Event) {
         let Some(event) = self.meant(event) else { return };
+        self.tree_pointed(view, &event);
         if self.voice_input(view, &event) {
             return;
         }
@@ -1894,6 +1905,18 @@ impl Viewer {
                         | Command::NotificationSettings => {
                             self.tidy_command(view, command);
                         }
+                        Command::NewFile | Command::NewFolder | Command::ShowHiddenFiles | Command::CollapseFolders => {
+                            self.tree_command(view, command);
+                        }
+                        // Of a file in front, which has them before: none is.
+                        Command::GoToLine
+                        | Command::FindAndReplace
+                        | Command::BlameLine
+                        | Command::NextChange
+                        | Command::PreviousChange
+                        | Command::GoToSymbol => {}
+                        Command::AddNote => {}
+                        Command::WordWrap => {}
                         Command::Computers => self.open_computers(view, None),
                         Command::Commands => self.search(view, super::finder::Scope::Commands),
                         Command::GoToTerminal => self.search(view, super::finder::Scope::Everything),
@@ -4008,6 +4031,8 @@ impl Viewer {
                 view.copy();
             }
             ["wheel", x, y, lines] => reply(wheel_control(view, x, y, lines)),
+            // A move sideways: pixels of a trackpad, or lines of a wheel.
+            ["wheel-sideways", x, y, dx, how @ ("pixels" | "lines")] => reply(number(x).and_then(|x| Ok((x, number(y)?, number(dx)?))).and_then(|(x, y, dx)| view.scroll(dx, 0, *how == "pixels", x, y))),
             ["paste", ..] => reply(view.paste(line.split_once(' ').map_or("", |(_, text)| text))),
             // Lines pasted at once, each `\n` a line's end.
             ["paste-lines", ..] => reply(view.paste(&line.split_once(' ').map_or("", |(_, text)| text).replace("\\n", "\n"))),
@@ -4163,6 +4188,7 @@ impl Viewer {
             ["dock-menu"] => reply_text(&native::dock_titles().join("\n")),
             ["dock-choose", title @ ..] => reply(native::choose_in_dock(&title.join(" "))),
             ["menu-checked", "secure-keyboard-entry"] => reply_text(&view.checked(Command::SecureKeyboardEntry as isize).to_string()),
+            ["menu-checked", "word-wrap"] => reply_text(&view.checked(Command::WordWrap as isize).to_string()),
             ["option-key"] => reply_text(settings::option_name(view.option())),
             ["secure-keyboard"] => reply_text(&format!("asked {} held {}", self.secure, self.secured)),
             ["menu-title", "close"] => reply_text(&view.menu_title(Command::CloseTerminal as isize).unwrap_or_default()),

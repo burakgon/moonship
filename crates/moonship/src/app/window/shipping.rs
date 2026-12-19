@@ -172,7 +172,7 @@ impl Viewer {
             Pressed::Ask(asking) => self.ask_step(view, asking),
             Pressed::Hand(text) => {
                 if let Some(id) = self.bar.as_ref().and_then(Bar::focus) {
-                    self.ask_agent(view, id, handing::Words { text, notes: None });
+                    self.ask_agent(view, id, handing::Words { text, notes: None, files: None });
                 }
             }
         }

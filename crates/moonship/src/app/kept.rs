@@ -13,8 +13,18 @@ const MOST: u64 = 4 << 20;
 /// What nobody came back to for so long is taken away.
 const AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
+// A unit test's own folder for what is kept, on its thread alone.
+#[cfg(test)]
+thread_local! {
+    pub static TESTS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn folder(kind: &str) -> Option<PathBuf> {
     // A unit test must never meet what the user has written.
+    #[cfg(test)]
+    if let Some(own) = TESTS.with(|t| t.borrow().clone()) {
+        return Some(own.join(kind));
+    }
     #[cfg(test)]
     std::env::var_os("MOONSHIP_RESTORE")?;
     Some(crate::restore::path()?.parent()?.join(kind))

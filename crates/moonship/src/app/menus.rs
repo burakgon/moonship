@@ -198,10 +198,30 @@ pub enum Command {
     /// Elements of the page in front pointed at one after another, to send
     /// to an agent.
     PointAtElements = 373,
+    /// A file or a folder made in the project in front, named in its tree.
+    NewFile = 320,
+    NewFolder = 321,
+    /// In the file in front: to a line by its number; its text found and
+    /// replaced; who last changed the line of the cursor; the next and the
+    /// previous of its changes against Git; to a heading or a definition.
+    GoToLine = 322,
+    FindAndReplace = 323,
+    /// The tree of the project's files: with what begins with a dot or
+    /// without it, and every folder closed.
+    ShowHiddenFiles = 324,
+    CollapseFolders = 325,
+    BlameLine = 326,
+    NextChange = 327,
+    PreviousChange = 328,
+    GoToSymbol = 329,
+    /// A note on the lines chosen in the file in front, for the agent.
+    AddNote = 330,
+    /// The long lines of files of the kind in front wrapped, or running on.
+    WordWrap = 331,
 }
 
 impl Command {
-    const ALL: [Command; 117] = [
+    const ALL: [Command; 129] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -319,6 +339,18 @@ impl Command {
         Command::ImportCookies,
         Command::PrivateBrowser,
         Command::PointAtElements,
+        Command::NewFile,
+        Command::NewFolder,
+        Command::GoToLine,
+        Command::FindAndReplace,
+        Command::ShowHiddenFiles,
+        Command::CollapseFolders,
+        Command::BlameLine,
+        Command::NextChange,
+        Command::PreviousChange,
+        Command::GoToSymbol,
+        Command::AddNote,
+        Command::WordWrap,
     ];
 
     /// Every command, in the order of their numbers.
@@ -362,6 +394,10 @@ impl Command {
         match self {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
+            GoToLine | FindAndReplace | BlameLine | NextChange | PreviousChange | GoToSymbol => Reach::Document,
+            AddNote => Reach::Document,
+            WordWrap => Reach::Document,
+            NewFile | NewFolder | ShowHiddenFiles | CollapseFolders => Reach::Window,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
             | CheckForUpdates | WhatsNew | AddToChat | Welcome | Talk => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
@@ -448,6 +484,9 @@ const EDIT: Menu = Menu {
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
         Separator,
+        Do("Find and Replace…", Command::FindAndReplace as isize, "f", COMMAND | OPTION),
+        Do("Who Changed This Line", Command::BlameLine as isize, "", 0),
+        Separator,
         Do("Add to Chat", Command::AddToChat as isize, "l", COMMAND | SHIFT),
         // Shown with its key; the view takes the key itself, held or not.
         #[cfg(target_os = "macos")]
@@ -521,6 +560,10 @@ const APP_VIEW: Menu = view!(
     Do("To-dos", Command::AgentTodos as isize, "", 0),
     Do("Review with Codex…", Command::AgentReview as isize, "", 0),
     Separator,
+    Do("Show Hidden Files", Command::ShowHiddenFiles as isize, ".", COMMAND | SHIFT),
+    Do("Collapse All Folders", Command::CollapseFolders as isize, "", 0),
+    Do("Word Wrap", Command::WordWrap as isize, "", 0),
+    Separator,
 );
 
 /// The App's menus, in the order of a day's work: start something, go to
@@ -566,6 +609,9 @@ pub const APP: [Menu; 7] = [
             Do("Snooze…", Command::Snooze as isize, "s", CONTROL | COMMAND),
             Do("Archive", Command::Archive as isize, "a", CONTROL | COMMAND),
             Do("Mute Notifications", Command::MuteWorkspace as isize, "", 0),
+            Separator,
+            Do("New File…", Command::NewFile as isize, "", 0),
+            Do("New Folder…", Command::NewFolder as isize, "", 0),
         ],
     },
     EDIT,
@@ -610,6 +656,14 @@ pub const APP: [Menu; 7] = [
             Do("Notifications", Command::Notifications as isize, "i", COMMAND | SHIFT),
             Do("Archived Workspaces…", Command::ArchivedWorkspaces as isize, "", 0),
             Do("Notification Settings…", Command::NotificationSettings as isize, "", 0),
+            Separator,
+            // ⌃G, as editors have it, is the file's own: with the
+            // Terminal in front it is the program's.
+            Do("Go to Line…", Command::GoToLine as isize, "", 0),
+            Do("Go to Heading or Definition…", Command::GoToSymbol as isize, "o", COMMAND | SHIFT),
+            Do("Next Change", Command::NextChange as isize, "\u{f708}", OPTION),
+            Do("Previous Change", Command::PreviousChange as isize, "\u{f708}", OPTION | SHIFT),
+            Do("Add Note…", Command::AddNote as isize, "", 0),
         ],
     },
     Menu {

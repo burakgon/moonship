@@ -306,6 +306,37 @@ impl Notebooks {
     }
 }
 
+impl Origin {
+    /// Of the workspace of Terminal `terminal`, for the notes on lines of
+    /// its files to go along with those of its diff.
+    pub fn of(workspace: String, terminal: u32, connection: Connection) -> Origin {
+        Origin { workspace, terminal, connection }
+    }
+}
+
+/// The diff's notes of a workspace, wherever they wait: in a review open,
+/// in one closed, or in the file kept of them.
+fn review_of<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> Option<std::borrow::Cow<'a, [Note]>> {
+    let open = open.into_iter().find(|changes| origin.is(changes)).map(|changes| &changes.review);
+    let closed = || books.0.iter().find(|(o, _)| o.connection.same(&origin.connection) && o.workspace == origin.workspace).map(|(_, review)| review);
+    match open.or_else(closed) {
+        Some(review) => Some(std::borrow::Cow::Borrowed(&review.notes[..])),
+        None => Review::decode(&kept::get(&origin.path()?)?).map(|review| std::borrow::Cow::Owned(review.notes)),
+    }
+}
+
+/// How many notes the diff of a workspace has, for the count beside a
+/// file of it.
+pub fn waiting_count<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> usize {
+    review_of(origin, open, books).map_or(0, |notes| notes.len())
+}
+
+/// The diff's notes of a workspace as words for an Agent, if it has any:
+/// the notes on lines of its files go along in the same message.
+pub fn waiting<'a>(origin: &Origin, open: impl IntoIterator<Item = &'a Changes>, books: &'a Notebooks) -> Option<Result<String, &'static str>> {
+    review_of(origin, open, books).filter(|notes| !notes.is_empty()).map(|notes| batch(&notes))
+}
+
 const INTRO: &str = "Please review these notes against the current files. The quoted lines are the changes as I saw them.\n";
 const TOO_LONG: &str = "That is too much for one message. Shorten a note or choose fewer lines.";
 
@@ -387,6 +418,22 @@ impl Changes {
 
     pub fn give_notes(&mut self) {
         self.review.clear();
+    }
+
+    /// Where the notes on lines of this project's files are kept.
+    pub fn files_place(&self) -> Option<PathBuf> {
+        crate::app::files::notes::place(self.connection.name(), &self.list.as_ref()?.root)
+    }
+
+    /// How many notes wait: on the diff, and on lines of the project's
+    /// files, which go with them.
+    pub fn notes_waiting(&self) -> usize {
+        self.review.notes.len() + self.files_place().map_or(0, |place| crate::app::files::notes::count(&place))
+    }
+
+    /// Whether the diff itself has notes.
+    pub fn has_notes(&self) -> bool {
+        !self.review.notes.is_empty()
     }
 
     pub(super) fn notes_here(&self) -> impl Iterator<Item = (usize, &super::notes::Note)> {

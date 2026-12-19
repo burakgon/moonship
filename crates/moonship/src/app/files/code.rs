@@ -1,8 +1,8 @@
 //! Project only the viewport into the existing native renderer. Selection,
 //! mouse and composition use the same font metrics and display escapes.
 use super::{
-    editor::Editor,
-    layout::{Bounds, Canvas, rect, right},
+    editor::{Editor, cells},
+    layout::{Bounds, Canvas, px, rect, right},
     syntax,
 };
 use crate::app::{
@@ -41,7 +41,50 @@ fn nearest(line: &str, x: f64, b: Bounds) -> usize {
 fn colored(c: &mut Canvas, b: Bounds, r: Rect, x0: i32, line: &str, lang: syntax::Language) {
     syntax::draw(&mut c.p,c.theme,Rect{x:x0,width:right(b.body)-x0,..r},line,lang);
 }
+/// The width of a cell of the code's font.
+fn advance(b: Bounds) -> f64 {
+    measure("01234567890123456789", b.scale) as f64 / 20.
+}
+/// Of a long row moved `left` pixels, the bytes in sight across `width`,
+/// a cell or two to spare at each side: what is drawn of it.
+fn in_sight(line: &str, left: i32, width: i32, b: Bounds) -> (usize, usize) {
+    let advance = advance(b).max(1.);
+    let (first, last) = ((f64::from(left) / advance) as usize, ((f64::from(left + width)) / advance).ceil() as usize + 2);
+    let (mut used, mut at, mut from) = (0, 0, None);
+    for g in vt::graphemes(line) {
+        if from.is_none() && used + cells(g) + 2 > first {
+            from = Some(at);
+        }
+        if used > last {
+            return (from.unwrap_or(at), at);
+        }
+        used += cells(g);
+        at += g.len();
+    }
+    (from.unwrap_or(at), line.len())
+}
 impl Editor {
+    /// Lines that are not wrapped: moved no further than the widest row
+    /// needs, and so that the caret is in sight once it moved.
+    pub fn fit_across(&mut self, b: Bounds) {
+        if self.wrap {
+            (self.left, self.across) = (0, false);
+            return;
+        }
+        let room = (b.code.width - px(b.scale, 5.)).max(1);
+        if std::mem::take(&mut self.across) && let Some(row) = self.rows.get(self.row(self.field.cursor)).copied() {
+            let line = &self.field.value[row.range()];
+            let x = offset(line, self.field.cursor.saturating_sub(row.start), b);
+            let margin = px(b.scale, 40.).min(room / 4);
+            if x < self.left + margin {
+                self.left = x - margin;
+            } else if x > self.left + room - margin {
+                self.left = x - room + margin;
+            }
+        }
+        let most = (self.widest as f64 * advance(b)).ceil() as i32 + px(b.scale, 24.) - room;
+        self.left = self.left.clamp(0, most.max(0));
+    }
     pub fn locate(&mut self, b: Bounds, x: f64, y: f64, drag: bool, shift: bool, clicks: usize) {
         if self.rows.is_empty() {
             return;
@@ -59,11 +102,20 @@ impl Editor {
             if y >= first + b.body.height as f64 {
                 self.scroll(1., b.page())
             }
+            // Past a side, the lines move under the pointer; fit_across
+            // keeps them within the widest.
+            if !self.wrap && self.gutter_drag.is_none() {
+                if x >= f64::from(right(b.code)) {
+                    self.left += px(b.scale, 24.);
+                } else if x < f64::from(b.code.x) {
+                    self.left = (self.left - px(b.scale, 24.)).max(0);
+                }
+            }
         }
-        let row = ((y - first) / height + self.top)
+        let shown = ((y - first) / height + self.top)
             .floor()
-            .clamp(0., (self.rows.len() - 1) as f64) as usize;
-        let item = self.rows[row];
+            .clamp(0., (self.shown_rows() - 1) as f64) as usize;
+        let item = self.rows[self.at_shown(shown).0];
         if !drag {
             self.field.dragging = true;
             self.gutter_drag = (x < b.code.x as f64 || clicks >= 3).then_some(if shift {
@@ -75,7 +127,7 @@ impl Editor {
         if let Some(start) = self.gutter_drag {
             self.select_lines(start, item.line);
         } else {
-            let col = nearest(&self.field.value[item.range()], x - b.code.x as f64, b);
+            let col = nearest(&self.field.value[item.range()], x - b.code.x as f64 + f64::from(self.left), b);
             self.move_to(item.start + col, shift || drag);
             if !drag && clicks == 2 {
                 self.field.select_word_at(self.field.cursor)
@@ -91,16 +143,18 @@ impl Editor {
         let top = self.top;
         let cursor = self.row(self.field.cursor);
         c.p.marks.push(Mark::Clip(Some(b.body)));
-        let first = top as usize;
-        for (i, row) in self
-            .rows
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(b.page().ceil() as usize + 1)
-        {
+        let first = self.at_shown(top.max(0.) as usize).0;
+        let last = top + b.page().ceil() + 1.;
+        // Lines moved to the left go under the gutter, never over it.
+        let x0 = b.code.x - self.left;
+        let across = (self.left > 0).then(|| rect(b.code.x - c.px(2.), b.body.y, right(b.body) - b.code.x + c.px(2.), b.body.height));
+        for (i, row) in self.rows.iter().enumerate().skip(first) {
+            let shown = self.shown(i);
+            if shown as f64 > last {
+                break;
+            }
             let row = *row;
-            let r = b.row(i, top);
+            let r = b.row(shown, top);
             let current = i == cursor;
             let line = &self.field.value[row.range()];
             let margin = rect(
@@ -121,14 +175,22 @@ impl Editor {
                     if current { c.ink } else { ch.tertiary },
                 )
             }
+            // Whole lines chosen are chosen across the card.
+            let whole = sel.filter(|&(a, z)| a <= row.start && z >= row.end && z > row.start);
+            if whole.is_some() {
+                c.p.fill(r, 0., tint(c.theme.accent(), 0x42))
+            }
+            if across.is_some() {
+                c.p.marks.push(Mark::Clip(across));
+            }
             let highlight = |c: &mut Canvas, span: Range<usize>, color| {
                 if span.start > row.end || span.end <= row.start {
                     return;
                 }
                 let start = (span.start.saturating_sub(row.start)).min(line.len());
                 let end = (span.end - row.start).min(line.len());
-                let x = b.code.x + offset(line, start, b);
-                let w = (offset(line, end, b) + b.code.x - x
+                let x = x0 + offset(line, start, b);
+                let w = (offset(line, end, b) + x0 - x
                     + if span.end > row.end { c.px(5.) } else { 0 })
                 .max(c.px(2.));
                 c.p.fill(rect(x, r.y, w, r.height), 2., color)
@@ -139,16 +201,14 @@ impl Editor {
                     highlight(c, h.clone(), tint([230, 164, 35], 81))
                 }
             }
-            // Whole lines chosen are chosen across the card.
-            if let Some((a, z)) = sel {
-                let accent = tint(c.theme.accent(), 0x42);
-                if a <= row.start && z >= row.end && z > row.start { c.p.fill(r, 0., accent) } else { highlight(c, a..z, accent) }
+            if let Some((a, z)) = sel.filter(|_| whole.is_none()) {
+                highlight(c, a..z, tint(c.theme.accent(), 0x42))
             }
             let at = self.field.cursor.saturating_sub(row.start).min(line.len());
             let composing = focused && current && !self.field.composing.is_empty();
             if composing {
-                colored(c, b, r, b.code.x, &line[..at], lang);
-                let x = b.code.x + offset(line, at, b);
+                colored(c, b, r, x0, &line[..at], lang);
+                let x = x0 + offset(line, at, b);
                 let marked = visible(&self.field.composing);
                 let width = measure(&marked, b.scale);
                 c.p.fill(
@@ -164,11 +224,15 @@ impl Editor {
                     c.ink,
                 );
                 colored(c, b, r, x + width, &line[at..], lang)
+            } else if self.wrap || line.len() <= 512 {
+                colored(c, b, r, x0, line, lang)
             } else {
-                colored(c, b, r, b.code.x, line, lang)
+                // Of a long row, what is in sight.
+                let (from, to) = in_sight(line, self.left, right(b.body) - b.code.x, b);
+                colored(c, b, r, x0 + offset(line, from, b), &line[from..to], lang)
             }
             if current && focused {
-                let mut x = b.code.x + offset(line, at, b);
+                let mut x = x0 + offset(line, at, b);
                 if composing {
                     x += measure(
                         &visible(
@@ -193,9 +257,12 @@ impl Editor {
                 }
                 caret = Some(at)
             }
+            if across.is_some() {
+                c.p.marks.push(Mark::Clip(Some(b.body)));
+            }
         }
         c.p.marks.push(Mark::Clip(None));
-        c.scroll(b, self.top, self.rows.len());
+        c.scroll(b, self.top, self.shown_rows());
         caret
     }
 }

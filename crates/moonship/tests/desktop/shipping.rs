@@ -830,11 +830,12 @@ fn the_letters_in_the_tree_follow_what_happens_in_the_workspace() {
     ship.write("notes.txt", "new\n");
     ship.git(&["commit", "-qm", "Two"]);
     ship.stir();
-    until(|| told(&mut ship).is_empty());
+    // The tree lists the folder again: a file never added shows as new.
+    until(|| told(&mut ship) == ["notes.txt ?"]);
     ship.write("src/draw.rs", "two\n");
     ship.stir();
     ship.app.click("explorer-folder src");
-    until(|| told(&mut ship) == ["src/draw.rs M"]);
+    until(|| told(&mut ship) == ["src/draw.rs M", "notes.txt ?"]);
 }
 
 /// What the card for a pull request says of itself, a line each.

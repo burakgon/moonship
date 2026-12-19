@@ -2,8 +2,8 @@
 //! Keeper needs a display, an audio device or a running desktop.
 #[cfg(target_os = "macos")]
 pub use macos::{
-    appkit as window, browser, cf::locale, color, direct, font, metal as graphics, notify, objc::autoreleasepool, plist, png,
-    sound, speech,
+    appkit as window, browser, cf::locale, color, direct, font, metal as graphics, notify, objc::autoreleasepool, pdf, plist, png,
+    sound, speech, svg, trash,
 };
 
 #[cfg(target_os = "linux")]

@@ -359,7 +359,7 @@ fn inspector_expands_a_folder_and_opens_the_file_on_its_original_computer() {
     app.show_files("folder Sources");
     let scene = app.scene();
     assert!(
-        !scene.contains("explorer-file Sources/Navigation.swift ") && !scene.contains("explorer-file trash "),
+        !scene.contains("explorer-file Sources/Navigation.swift ") && scene.contains("files tree-ignored trash"),
         "{scene}"
     );
     app.click("explorer-folder Sources");

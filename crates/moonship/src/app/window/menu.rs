@@ -465,6 +465,22 @@ impl Viewer {
             self.offer(view, menu);
             return true;
         }
+        // Over the text of a file in front: what can be done with it.
+        if let Some((chosen, notes)) = self.files.as_deref().and_then(|file| file.menu_at(x, y)) {
+            let mut menu = Menu::new();
+            if chosen {
+                menu.items.push(MenuItem::Action("Copy", c"copy:", "", 0));
+            }
+            menu.add("Select All", Offer::Command(Command::SelectAll));
+            menu.rule();
+            if notes {
+                menu.add("Add Note…", Offer::File(crate::app::files::Item::Note));
+            }
+            menu.add("Find…", Offer::Command(Command::Find));
+            menu.add("Go to Line…", Offer::Command(Command::GoToLine));
+            self.offer(view, menu);
+            return true;
+        }
         let mut menu = Menu::new();
         match self.target(x, y) {
             Some(Pressed::Tab { id, whole, .. }) => menu = self.tab_menu(id, whole),
