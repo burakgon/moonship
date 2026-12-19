@@ -178,8 +178,9 @@ internal class ListSize(
     /** One step further in, and the room between two projects. */
     val step: Dp, val gap: Dp, val radius: Dp,
 )
-private val phoneList = ListSize(44.dp, 26.dp, 17, 14, 60.dp, 44.dp, 20.dp, 16, 14, 13, 20.dp, 38.dp, 14.dp, 14, 16.dp, 30.dp, 8.dp, 18.dp)
-private val columnList = ListSize(38.dp, 22.dp, 15, 13, 50.dp, 38.dp, 17.dp, 15, 13, 12, 18.dp, 32.dp, 13.dp, 13, 15.dp, 24.dp, 6.dp, 12.dp)
+// Two lines as dense as a mail app's; gaps on the 4-point scale.
+private val phoneList = ListSize(40.dp, 26.dp, 17, 14, 52.dp, 44.dp, 20.dp, 16, 14, 13, 20.dp, 36.dp, 14.dp, 14, 16.dp, 28.dp, 8.dp, 18.dp)
+private val columnList = ListSize(36.dp, 22.dp, 15, 13, 48.dp, 36.dp, 17.dp, 15, 13, 12, 18.dp, 32.dp, 13.dp, 13, 15.dp, 24.dp, 4.dp, 12.dp)
 
 @Composable
 internal fun Home(fleet: Fleet, compact: Boolean = false) {
@@ -190,15 +191,15 @@ internal fun Home(fleet: Fleet, compact: Boolean = false) {
     val size = if (compact) columnList else phoneList
     Column(Modifier.fillMaxSize().testTag("home")) {
         if (!compact) {
-            Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End) {
+            // No large title: the rows have the height. The page's name and its buttons share one line.
+            Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 20.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(t(R.string.workspaces), Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(Modifier.clip(CircleShape).background(ink.text.copy(alpha = .09f))) {
                     Round(S.Devices, t(R.string.computers), Modifier.testTag("computers")) { fleet.open(Panel.Computers) }
                     Round(S.Gear, t(R.string.settings), Modifier.testTag("settings")) { fleet.open(Panel.Settings) }
                 }
             }
-            Text(t(R.string.workspaces), Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 4.dp).semantics { heading() },
-                fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-.64).sp, lineHeight = 38.sp)
         } else {
             ColumnAction(S.Plus, t(R.string.new_space), Modifier.testTag("new-workspace")) { fleet.newWorkspace() }
             SearchField(fleet, true)

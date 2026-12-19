@@ -123,7 +123,7 @@ struct UsageSheet: View {
         }
         .presentationDetents(height > 0 ? [.height(height + SheetFit.bar), .large] : [.large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(theme.raisedSheet)
+        .sheetGround(theme.raisedSheet)
         .tint(.primary)
         .accessibilityIdentifier("usage-sheet")
     }

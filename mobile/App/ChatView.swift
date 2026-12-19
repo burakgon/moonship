@@ -18,6 +18,7 @@ struct ChatView: View {
     /// Someone is writing: a card that comes now waits before it takes a press.
     private var typing: Bool { composing || !feed.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     @State private var above: CGFloat = 0
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,8 +51,8 @@ struct ChatView: View {
                 }
             VStack(spacing: 0) {
                 ChatQueue(feed: feed)
-                if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: 720) }
-                ChatBlocked(feed: feed).frame(maxWidth: 720)
+                if let plan = feed.plan { ChatPlanBar(item: plan).frame(maxWidth: measure) }
+                ChatBlocked(feed: feed).frame(maxWidth: measure)
             }
             .onGeometryChange(for: CGFloat.self) {
                 $0.size.height
@@ -64,12 +65,12 @@ struct ChatView: View {
                 .first
             if let ask, ask["of"]?.string == "choose" {
                 ChatQuestionCard(item: ask, feed: feed, room: feedHeight + cardHeight - 120, typing: typing)
-                    .frame(maxWidth: 720).id(ask.id).modifier(Measured(height: $cardHeight))
+                    .frame(maxWidth: measure).id(ask.id).modifier(Measured(height: $cardHeight))
                     .layoutPriority(1)
             } else {
                 if let ask {
                     ChatApprovalCard(item: ask, feed: feed, room: feedHeight + cardHeight, typing: typing)
-                        .frame(maxWidth: 720).id(ask.id).modifier(Measured(height: $cardHeight))
+                        .frame(maxWidth: measure).id(ask.id).modifier(Measured(height: $cardHeight))
                         // The card has the room before the feed: the feed gives way to nothing.
                         .layoutPriority(1)
                 }
@@ -760,6 +761,7 @@ private struct Measured: ViewModifier {
 struct ChatFollowStop: View {
     let feed: ChatFeed
     @Environment(\.theme) private var theme
+    @ScaledMetric(relativeTo: .body) private var measure = ChatType.measure
 
     var body: some View {
         let working = ["working", "starting", "stopping", "compacting"].contains(feed.state?.phase ?? "")
@@ -774,7 +776,7 @@ struct ChatFollowStop: View {
                 .background(Color.primary, in: .circle)
                 .accessibilityIdentifier("chat-stop")
             }
-            .frame(maxWidth: 720).padding(.horizontal, 26).padding(.bottom, 10)
+            .frame(maxWidth: measure).padding(.horizontal, 26).padding(.bottom, 10)
         }
     }
 }

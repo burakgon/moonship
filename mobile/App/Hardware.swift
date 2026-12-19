@@ -157,6 +157,36 @@ final class WorkspaceHost: UIHostingController<HostedRoot> {
     required init?(coder: NSCoder) { fatalError() }
 
     override var canBecomeFirstResponder: Bool { true }
+
+    /// The size class follows the window's width, not the device's name: a
+    /// Duo's cover is one column, its inner screen two, and so is a tablet's
+    /// window from 600 points; a phone on its side stays one.
+    private var widthClass: UIUserInterfaceSizeClass?
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        fit()
+    }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (self: Self, _) in
+            self.fit()
+        }
+    }
+    private func fit() {
+        let size = view.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+        let wanted: UIUserInterfaceSizeClass = PaneSpace.twoColumns(size) ? .regular : .compact
+        if widthClass != wanted, let scene = view.window?.windowScene {
+            widthClass = wanted
+            scene.traitOverrides.horizontalSizeClass = wanted
+        }
+        let fleet = rootView.fleet
+        let short = PaneSpace.short(size)
+        if fleet.short != short { fleet.short = short }
+        let side = traitCollection.verticalBarEdge != .unspecified
+        if fleet.sideBar != side { fleet.sideBar = side }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if rootView.fleet.currentTerminal?.keyboard != true { becomeFirstResponder() }

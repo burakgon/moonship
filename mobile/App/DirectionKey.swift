@@ -79,8 +79,9 @@ struct DirectionKey: View {
 
     private var scale: CGFloat { height / 44 }
     private var size: CGSize { CGSize(width: 56 * scale, height: max(39, height - 5)) }
-    /// A finger has the whole height of the bar.
-    private var room: CGFloat { max(52, height + 8) }
+    /// A finger has the whole height of the bar: on a short screen the
+    /// bar is no taller than a key's touch.
+    private var room: CGFloat { fleet.short ? height : max(52, height + 8) }
     private var available: Bool { terminal.acceptsKeyBar(in: fleet, session: session) }
     /// The finger is followed a little way, as a stick would be.
     private var stick: CGSize {
