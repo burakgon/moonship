@@ -197,6 +197,10 @@ pub struct IssuesPage {
     sighted: RefCell<Vec<String>>,
     fetching: usize,
     budget: (usize, u64),
+    /// The issue Start a Workspace was pressed on while its pictures were
+    /// still coming, and what it starts once they are in.
+    starting: Option<u64>,
+    started: Option<(String, String, Vec<String>)>,
     /// The words of the issue read laid out, for a width.
     laid: RefCell<Option<(u64, i32, Vec<Laid>)>>,
     tell: mpsc::Sender<Answer>,
@@ -381,6 +385,8 @@ impl IssuesPage {
             sighted: RefCell::new(Vec::new()),
             fetching: 0,
             budget: (0, 0),
+            starting: None,
+            started: None,
             laid: RefCell::new(None),
             tell,
             answers,
@@ -611,6 +617,18 @@ impl IssuesPage {
         if self.pictures.borrow_mut().poll() {
             view.request_frame();
         }
+        // A start that waited for its issue's pictures goes once each is in,
+        // or kept on GitHub; it is let go with another issue chosen, or with
+        // the issue no longer read.
+        if self.starting.is_some() && (self.starting != self.chosen || self.issue().is_none()) {
+            self.starting = None;
+        }
+        if self.starting.is_some() && self.pictures_in() {
+            self.starting = None;
+            if let (Some(root), Some((words, files))) = (self.root().map(str::to_owned), self.first_words()) {
+                self.started = Some((root, words, files));
+            }
+        }
         if self.asked_at.is_some_and(|at| at.elapsed() >= AGAIN) && self.focus != Some(Spot::Search) {
             self.ask(&waker);
         }
@@ -794,6 +812,18 @@ impl IssuesPage {
     /// The words a workspace started from the issue read begins with: its
     /// title first, which names the workspace and its branch, then its
     /// words, and the line that closes it once the work is merged.
+    /// Whether every picture of the issue read is fetched, or failed, or
+    /// was left on GitHub past its budget: none is still to come.
+    fn pictures_in(&self) -> bool {
+        self.issue().is_some_and(|issue| issue.arr("pictures").iter().filter_map(J::as_str).all(|url| matches!(self.fetched.get(url), Some(Some(_)))))
+    }
+
+    /// What Start a Workspace starts once its pictures came, for the window
+    /// to take.
+    pub fn take_start(&mut self) -> Option<(String, String, Vec<String>)> {
+        self.started.take()
+    }
+
     fn first_words(&self) -> Option<(String, Vec<String>)> {
         let issue = self.issue()?;
         let number = issue.num("number")? as u64;
@@ -968,9 +998,9 @@ impl IssuesPage {
         let mut buttons: Vec<(Spot, &str, Look)> = Vec::new();
         if self.working(n).is_some_and(|ws| ws.terminal.is_some()) {
             buttons.push((Spot::OpenWorkspace, "Open Its Workspace", Look::Primary));
-            buttons.push((Spot::Start, "Start Another", Look::Plain));
+            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting Its Pictures…" } else { "Start Another" }, Look::Plain));
         } else {
-            buttons.push((Spot::Start, "Start a Workspace", Look::Primary));
+            buttons.push((Spot::Start, if self.starting == Some(n) { "Getting Its Pictures…" } else { "Start a Workspace" }, Look::Primary));
         }
         buttons.push((Spot::Toggle, if open { "Close…" } else { "Reopen" }, Look::Plain));
         buttons.push((Spot::Take, if mine { "Unassign Me" } else { "Assign to Me" }, Look::Plain));
@@ -1422,6 +1452,22 @@ impl IssuesPage {
                     self.read(&waker, n);
                 }
             }
+            // Its pictures go with its words: those not fetched yet, out of
+            // sight or still coming, are asked for, and it starts once they
+            // are in (`wake`).
+            Spot::Start if !self.pictures_in() => {
+                if let Some(issue) = self.issue() {
+                    let urls: Vec<String> = issue.arr("pictures").iter().filter_map(J::as_str).map(str::to_owned).collect();
+                    let mut sighted = self.sighted.borrow_mut();
+                    for url in urls {
+                        if !self.fetched.contains_key(&url) && !sighted.contains(&url) {
+                            sighted.push(url);
+                        }
+                    }
+                }
+                self.starting = self.chosen;
+                self.fetch_sighted(&waker);
+            }
             Spot::Start => {
                 if let (Some(root), Some((words, files))) = (self.root().map(str::to_owned), self.first_words()) {
                     return Outcome::Start { root, words, files };
@@ -1553,8 +1599,9 @@ impl IssuesPage {
             } else if lit(&spot) {
                 p.fill(*r, 10., c.hover);
             }
-            let dot = Rect { x: r.x + p.px(10.), y: r.y + p.px(12.), width: p.px(10.), height: p.px(10.) };
-            p.fill(dot, 5., c.rule);
+            // A draft is an issue not yet on GitHub: its mark, in the faint ink.
+            let mark = Rect { x: r.x + p.px(7.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
+            p.sized(mark, Icon::Issue, 14., c.tertiary);
             let tx = r.x + p.px(28.);
             let room = r.width - p.px(36.);
             p.text(Rect { x: tx, y: r.y + p.px(6.), width: room, height: p.px(20.) }, &fit(draft.str("title").unwrap_or_default(), Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);
@@ -1570,8 +1617,9 @@ impl IssuesPage {
                 p.fill(*r, 10., c.hover);
             }
             let open = issue.str("state") == Some("open");
-            let dot = Rect { x: r.x + p.px(10.), y: r.y + p.px(12.), width: p.px(10.), height: p.px(10.) };
-            p.fill(dot, 5., tint(tone(if open { Tone::Open } else { Tone::Closed }, theme), 0xff));
+            // As GitHub marks one: open, a ring and its dot; closed, a ring and a tick.
+            let mark = Rect { x: r.x + p.px(7.), y: r.y + p.px(9.), width: p.px(16.), height: p.px(16.) };
+            p.sized(mark, if open { Icon::Issue } else { Icon::Complete }, 14., tone(if open { Tone::Open } else { Tone::Closed }, theme));
             let tx = r.x + p.px(28.);
             let room = r.width - p.px(36.);
             p.text(Rect { x: tx, y: r.y + p.px(6.), width: room, height: p.px(20.) }, &fit(issue.str("title").unwrap_or_default(), Style::Quiet, room, scale), Style::Quiet, Align::Start, c.label);

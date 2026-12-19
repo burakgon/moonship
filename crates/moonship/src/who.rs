@@ -219,6 +219,10 @@ pub const TABLE: &[Line] = &[
     // asks, and is answered to anyone.
     line(Request::PROJECTS_TAG, &["tasks-take"], 1, Need::Person("take a scheduled task's turn")),
     Line { tag: Request::PROJECTS_TAG, words: &["tasks", "*"], least: 2, only: Some(tasks_changed), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
+    // issues. What shows on GitHub, or throws a draft away, goes on from a
+    // program marked as a program's; the computer the project is on makes a
+    // draft of it, or refuses. Reading is anyone's.
+    Line { tag: Request::PROJECTS_TAG, words: &["issues", "*"], least: 2, only: Some(issues_public), need: Need::Marked { word: crate::tasks::BY_PROGRAM, at: None } },
     // helpers. The person's own answer, and a Helper or a tab they start.
     line(CONSULT, &["human-reply"], 1, Need::Person("answer for the person")),
     line(CONSULT, &["continue"], 1, Need::Person("answer for the person")),
@@ -256,6 +260,12 @@ fn actions_changed(words: &[&str]) -> bool {
 /// reads is anyone's.
 fn tasks_changed(words: &[&str]) -> bool {
     !matches!(words.get(1), None | Some(&("list" | "show" | "history" | "when" | "conversation"))) && !words.contains(&crate::tasks::BY_PROGRAM)
+}
+
+/// What of issues shows on GitHub or throws a draft away, not yet marked as
+/// a program's.
+fn issues_public(words: &[&str]) -> bool {
+    matches!(words.get(1), Some(&("new" | "comment" | "close" | "reopen" | "assign" | "unassign" | "label" | "drop-draft"))) && !words.contains(&crate::tasks::BY_PROGRAM)
 }
 
 /// A request as the table reads it: its tag, and its words.
@@ -529,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn a_programs_change_of_a_scheduled_task_is_marked_as_one_and_only_a_person_takes_a_runs_turn() {
+    fn a_programs_change_of_a_scheduled_task_or_an_issue_is_marked_as_one_and_only_a_person_takes_a_runs_turn() {
         let projects = |w: &[&str]| Request::Projects(crate::projects::Call(w.iter().map(|word| (*word).to_owned()).collect()));
         // A change goes on marked, after its last word, once.
         let add = projects(&["tasks", "add", "Nightly review", "--words", "Review the commits.", "--may", "ask"]);
@@ -541,6 +551,15 @@ mod tests {
         assert_eq!(for_program(&marked, Who::Multiplexed), Ok(None));
         // What only reads goes on as it is.
         for read in [&["tasks", "list"][..], &["tasks", "show", "t1"], &["tasks", "history", "t1"], &["tasks", "when", "weekdays", "09:00"], &["tasks", "conversation", "claude", "c1"]] {
+            assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
+        }
+        // What shows on GitHub, or throws a draft away, goes on marked;
+        // reading an issue is anyone's.
+        for verb in ["new", "comment", "close", "reopen", "assign", "unassign", "label", "drop-draft"] {
+            assert_eq!(for_program(&projects(&["issues", verb, "/p", "41"]), Who::Program(Some(3))), Ok(Some(projects(&["issues", verb, "/p", "41", "--by-program"]))), "{verb}");
+        }
+        assert_eq!(for_program(&projects(&["issues", "comment", "/p", "41", "Seen.", "--by-program"]), Who::Unseen), Ok(None));
+        for read in [&["issues", "list", "/p"][..], &["issues", "view", "/p", "41"], &["issues", "drafts", "/p"]] {
             assert_eq!(need(&projects(read)), Need::Anyone, "{read:?}");
         }
         // Who asks is told to anyone; a run's turn is a person's to take.

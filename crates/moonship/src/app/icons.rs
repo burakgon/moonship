@@ -48,6 +48,9 @@ pub enum Icon {
     Question,
     Problem,
     Complete,
+    /// An issue of a repository, as GitHub draws an open one: a ring with a
+    /// dot at its middle, in the pen of the clock beside it.
+    Issue,
     Branch,
     Commit,
     PullRequest,
@@ -353,6 +356,7 @@ fn shape(icon: Icon) -> Vec<Part> {
             vec![disc((8.0, 8.0), 6.3), line([(8.0, 4.7), (8.0, 8.6)]).cut(), disc((8.0, 11.2), 0.85).cut()]
         }
         Icon::Complete => vec![ring((8.0, 8.0), 5.7), line([(5.6, 8.2), (7.3, 9.9), (10.5, 6.2)])],
+        Icon::Issue => vec![ring((8.0, 8.0), 5.6), disc((8.0, 8.0), 1.25)],
         Icon::Branch => vec![
             ring((4.6, 3.9), 1.6),
             ring((4.6, 12.1), 1.6),
@@ -593,7 +597,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 77] = [
+    const ALL: [Icon; 78] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -614,6 +618,7 @@ mod tests {
         Icon::Question,
         Icon::Problem,
         Icon::Complete,
+        Icon::Issue,
         Icon::Branch,
         Icon::Commit,
         Icon::PullRequest,
