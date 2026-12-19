@@ -691,7 +691,7 @@ impl Viewer {
         let Some(all) = &bar.projects.actions else { return vec![] };
         let front = bar.workspace_in_front().map(|ws| ws.id.clone());
         let mut runs = vec![];
-        let mut workspaces: Vec<_> = bar.projects.workspaces.iter().filter(|ws| ws.own).collect();
+        let mut workspaces: Vec<_> = bar.projects.saved().filter(|ws| ws.own).collect();
         workspaces.sort_by_key(|ws| Some(&ws.id) != front.as_ref());
         for ws in workspaces {
             let Some(actions) = all.get(&ws.root) else { continue };

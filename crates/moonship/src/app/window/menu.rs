@@ -33,6 +33,9 @@ pub(super) enum Offer {
     /// Where its row of the list is.
     RenameRow(u32),
     RenameWorkspace(String),
+    /// Saves a temp project, and closes one: by its id.
+    KeepTemp(String),
+    CloseTemp(String),
     /// Its folder and branch go with it, or it only leaves the list.
     Delete(String),
     Beside(u32, u32),
@@ -782,6 +785,11 @@ impl Viewer {
                     return menu;
                 }
                 let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return menu };
+                // A temp project has a menu of its own: nothing branches
+                // from it, and it has no settings and nothing to delete.
+                if ws.temp {
+                    return self.temp_menu(ws);
+                }
                 // The project's folder for its own workspace, as the row
                 // names it; a task's name for the others.
                 let folder = ws.folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
@@ -1036,6 +1044,8 @@ impl Viewer {
             Offer::Rename(id) if there(&id) => self.start_rename(view, Named::Tab(id)),
             Offer::RenameRow(id) if there(&id) => self.start_rename(view, Named::Row(id)),
             Offer::RenameWorkspace(id) => self.rename_workspace(view, id),
+            Offer::KeepTemp(id) => self.keep_temp(view, id),
+            Offer::CloseTemp(id) => self.close_temp(view, &id),
             Offer::Delete(id) => self.delete_workspace(view, &id),
             Offer::Beside(id, side) if there(&id) => self.open_beside(view, id, side),
             Offer::Detach(id) if there(&id) => {

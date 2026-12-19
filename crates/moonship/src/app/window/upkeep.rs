@@ -160,6 +160,14 @@ impl Viewer {
         self.upkeep.naming.push((self.connection.clone(), asked(view, &self.connection, vec!["rename".into(), id, name], |_| Some(()))));
     }
 
+    /// Keep as Project, or as a workspace of the project its folder is in:
+    /// the computer in front saves a temp project with its Terminals. The
+    /// list is asked again when it answers, and what it refuses is said in
+    /// the line over the list's foot, as for a name.
+    pub(super) fn keep_temp(&mut self, view: View, id: String) {
+        self.upkeep.naming.push((self.connection.clone(), asked(view, &self.connection, vec!["keep".into(), id], |_| Some(()))));
+    }
+
     /// Asks what a workspace takes with it, and shows the question at once.
     pub(super) fn delete_workspace(&mut self, view: View, id: &str) {
         let Some(bar) = &self.bar else { return };

@@ -256,6 +256,16 @@ impl Finder {
     }
 
     /// The actions of the workspaces of the computer in front.
+    /// New Temp Project says where it would open: the folder in front, on
+    /// a computer that opens them.
+    pub fn with_temp_in(mut self, folder: Option<String>) -> Self {
+        if let (Some(folder), Some(entry)) = (folder, self.commands.iter_mut().find(|entry| matches!(entry.goal, Goal::Command(Command::NewTempProject)))) {
+            entry.face = Face::Icon(Icon::Prompt);
+            entry.aside = format!("Terminal in {folder}");
+        }
+        self
+    }
+
     pub fn with_actions(mut self, runs: Vec<Run>) -> Self {
         if matches!(self.scope, Scope::Servers | Scope::Conversations) {
             return self;
@@ -1160,12 +1170,14 @@ fn found_on(computer: &str, bar: &Bar, several: bool, front: bool) -> Vec<Entry>
         let pull = bar.pulls.get(&ws.id).map(|mark| format!("#{} {}", mark.number, mark.title)).unwrap_or_default();
         let more = [&ws.project, &ws.branch, &ws.name, &row.line().to_owned(), &place.to_owned(), &row.state.words().to_owned(), &ws.folder, &pull];
         let (letters, hue) = bar.tile(&ws.root, &ws.project);
+        // A temp project by its sign, and beside "Temp" its folder.
+        let aside = if ws.temp { format!("{} · {}", row.aside(), bar.abbreviate(&ws.folder)) } else { row.aside().to_owned() };
         found.push(Entry {
             goal: Goal::Row(Action::Open { computer: computer.to_owned(), workspace: ws.id.clone(), terminal: row.terminal }),
-            face: Face::Tile(letters, hue),
+            face: if ws.temp { Face::Icon(Icon::Prompt) } else { Face::Tile(letters, hue) },
             words: [fold(&row.name), fold(row.aside()), fold(&more.map(String::as_str).join(" "))],
             name: row.name.clone(),
-            aside: row.aside().to_owned(),
+            aside,
             end: end.clone(),
             state: row.state,
             inferred: row.guessed(),
@@ -1320,6 +1332,7 @@ fn aliases(command: Command) -> &'static str {
         Command::BrowserProfiles => "browser chromium cookies sign in accounts separate profil çerez oturum",
         Command::ImportCookies => "browser cookies chrome safari firefox arc brave edge sign in session bring import çerez aktar oturum",
         Command::PrivateBrowser => "incognito private browser page window gizli",
+        Command::NewTempProject => "temp temporary quick terminal scratch throwaway shell here folder not saved geçici hızlı terminal",
         Command::PointAtElements => "design mode element inspect select pick send agent chat öğe seç",
         _ => "",
     }

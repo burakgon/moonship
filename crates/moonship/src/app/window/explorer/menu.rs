@@ -25,8 +25,10 @@ enum Do {
     /// actions: Open In, with the editor used last and with another.
     OpenIn,
     OpenInMenu,
+    /// A temp project in the folder, as it is.
+    NewTemp,
 }
-const ALL: [Do; 18] = [
+const ALL: [Do; 19] = [
     Do::Open,
     Do::Side,
     Do::Find,
@@ -45,6 +47,7 @@ const ALL: [Do; 18] = [
     Do::Undo,
     Do::OpenIn,
     Do::OpenInMenu,
+    Do::NewTemp,
 ];
 
 pub(super) struct Target {
@@ -109,6 +112,12 @@ impl Viewer {
         let directory = row.is_some_and(|r| r.folder);
         let local = !self.connection.remote();
         let mut items = vec![];
+        // A folder's menu, and the tree's own, open a temp project there
+        // first, on a computer that has them.
+        if paths.len() <= 1 && (directory || row.is_none()) && bar.projects.ready && bar.projects.temps {
+            items.push(item("New Temp Project Here", Do::NewTemp));
+            items.push(MenuItem::Separator);
+        }
         if paths.len() > 1 {
             items.push(item(format!("{TRASH} ({})", paths.len()), Do::Trash));
             items.push(item(format!("Duplicate {} Items", paths.len()), Do::Duplicate));
@@ -223,6 +232,10 @@ impl Viewer {
             Do::RelativePath | Do::Path => {
                 self.explorer.selected = target.paths.iter().cloned().collect();
                 self.copy_chosen(view, what == Do::RelativePath);
+            }
+            Do::NewTemp if target.directory || target.paths.is_empty() => {
+                let Some(folder) = full.to_str() else { return true };
+                self.open_temp(view, folder.trim_end_matches('/').to_owned());
             }
             Do::Find if target.directory => self.find_in_tree(view, first.map(|p| format!("{p}/"))),
             Do::Open | Do::Side if !target.directory => {

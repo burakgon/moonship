@@ -60,6 +60,7 @@ mod voice;
 mod browser_more;
 mod sent_notes;
 mod forward;
+mod temp;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -520,6 +521,7 @@ fn open(
         screen: None,
         told: false,
         upkeep: Default::default(),
+        temp: Default::default(),
         confirmation: None,
         floating: Default::default(),
         takeback: Default::default(),
@@ -1176,6 +1178,8 @@ struct Viewer {
     /// The card that asks before a Terminal closes, while it shows; and
     /// what the Core tells of the programs in Terminals to close.
     upkeep: upkeep::Upkeep,
+    /// The modifier of the "+" that opens a temp project, while it is held.
+    temp: temp::Temp,
     confirmation: Option<confirm::Asked>,
     floating: floating::Floating,
     takeback: takeback::Taking,
@@ -1378,6 +1382,7 @@ impl Handler for Viewer {
         if press || matches!(event, Event::Focus(false) | Event::Visible(false) | Event::Close) {
             view.cancel_paste();
         }
+        self.temp_sees(view, &event);
         self.handle(view, event);
         self.settle_pages(view);
         if release {
@@ -1950,6 +1955,7 @@ impl Viewer {
                         Command::AgentStatus | Command::AgentContext | Command::McpServers | Command::MemoryFiles | Command::AgentPermissions | Command::SubAgents | Command::AgentTodos | Command::AgentReview => self.agent_panel(view, command),
                         Command::PairPhone => self.pair_phone(view),
                         Command::NewWorkspace => self.new_selected_workspace(view),
+                        Command::NewTempProject => self.new_temp_project(view),
                         Command::OpenFolder => self.want_folder(view, starting::Wanted::Project),
                         Command::AddProject => self.open_projects(view, super::projects_page::Pick::Add, None),
                         Command::Projects => self.open_projects(view, super::projects_page::Pick::All, None),

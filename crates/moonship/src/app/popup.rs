@@ -618,13 +618,13 @@ pub fn icon_for(title: &str) -> Option<Icon> {
     Some(match title {
         "New Tab" | "New Workspace…" | "New Conversation" | "New Terminal" => Icon::Plus,
         "New Workspace from Here…" => Icon::Branch,
-        "Setup Command…" | "Show Terminal" => Icon::Prompt,
+        "Setup Command…" | "Show Terminal" | "New Temp Project Here" => Icon::Prompt,
         "Rename…" | "Edit…" => Icon::Pencil,
         "Pin to Top" | "Unpin" => Icon::Pin,
-        "Fold Project" | "Show Project" | "Open Folder…" => Icon::Folder,
+        "Fold Project" | "Show Project" | "Open Folder…" | "Keep as Project" => Icon::Folder,
         "Show in Finder" | "Show in File Manager" => Icon::Folder,
         "Delete…" | "Remove…" | "Clear Scrollback" => Icon::Trash,
-        "Remove from List…" | "Dismiss" | "Close" => Icon::Close,
+        "Remove from List…" | "Dismiss" | "Close" | "Close Temp Project" => Icon::Close,
         "Copy" | "Copy Path" | "Copy Relative Path" | "Copy Last Answer" => Icon::Copy,
         "Split Right" => Icon::PaneRight,
         "Split Down" => Icon::PaneDown,
@@ -641,6 +641,7 @@ pub fn icon_for(title: &str) -> Option<Icon> {
         "Computer Settings…" => Icon::Settings,
         "Open In…" => Icon::OpenOut,
         _ if title.starts_with("Open in ") => Icon::OpenOut,
+        _ if title.starts_with("Keep as Workspace in ") => Icon::Branch,
         _ => return None,
     })
 }

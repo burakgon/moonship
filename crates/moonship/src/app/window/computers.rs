@@ -78,6 +78,8 @@ pub(super) enum Then {
     /// In the project of a folder there.
     StartIn(String),
     Folder,
+    /// A temp project in its home.
+    Temp,
 }
 
 struct Parked {
@@ -459,7 +461,7 @@ impl Fleet {
     fn groups(&self, active: &Connection) -> Vec<Group> {
         let group = |name: &str, status: &str, detail: &str| match self.others.get(name).filter(|p| p.ready()) {
             Some(parked) => parked.bar.group(name, status, detail),
-            None => Group { name: name.into(), status: status.into(), detail: detail.into(), rows: vec![], bare: false },
+            None => Group { name: name.into(), status: status.into(), detail: detail.into(), rows: vec![], bare: false, temps: false },
         };
         let local = Group::local();
         let mut groups = vec![group(&local.name, &local.status, &local.detail)];
@@ -482,6 +484,7 @@ impl Fleet {
                 detail: "Removed".into(),
                 rows: vec![],
                 bare: false,
+                temps: false,
             });
         }
         groups
@@ -918,7 +921,7 @@ impl Viewer {
         // What tidies the list is its own.
         let Some(action) = self.tidy_action(view, action) else { return };
         self.fleet.after = None;
-        let stays = matches!(action, Action::Computer(_) | Action::Fold { .. });
+        let stays = matches!(action, Action::Computer(_) | Action::Fold { .. } | Action::TempMenu(_) | Action::CloseTemp(_));
         // Over a narrow window, the list goes once something is chosen.
         if !stays && let Some(bar) = &mut self.bar {
             bar.peek(false);
@@ -959,6 +962,9 @@ impl Viewer {
                 }
             },
             Action::Start(name) => self.go_to_computer(view, name, Then::Start),
+            Action::Temp(computer) => self.temp_on(view, computer),
+            Action::TempMenu(workspace) => self.temp_more(view, &workspace),
+            Action::CloseTemp(workspace) => self.close_temp(view, &workspace),
             Action::Add { computer, project } => self.go_to_computer(view, computer, Then::StartIn(project)),
             Action::Folder(name) => self.go_to_computer(view, name, Then::Folder),
             Action::Open { computer, workspace, .. } if self.resume_page(view, &computer, &workspace) => {}
@@ -1025,6 +1031,7 @@ impl Viewer {
             Then::Start => self.new_selected_workspace(view),
             Then::StartIn(project) => self.new_workspace_of(view, &project),
             Then::Folder => self.want_folder(view, super::starting::Wanted::Project),
+            Then::Temp => self.open_temp(view, "~".into()),
         }
     }
 

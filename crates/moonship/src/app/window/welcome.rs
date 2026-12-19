@@ -216,7 +216,7 @@ impl Viewer {
         // The home folder, where a Terminal opens that was asked for no
         // project (an install's too), is none.
         let home = std::env::var("HOME").unwrap_or_default();
-        let mut roots: Vec<&str> = bar.map(|bar| bar.projects.workspaces.iter().map(|ws| ws.root.as_str()).filter(|root| home.is_empty() || root.trim_end_matches('/') != home.trim_end_matches('/')).collect()).unwrap_or_default();
+        let mut roots: Vec<&str> = bar.map(|bar| bar.projects.saved().map(|ws| ws.root.as_str()).filter(|root| home.is_empty() || root.trim_end_matches('/') != home.trim_end_matches('/')).collect()).unwrap_or_default();
         roots.sort_unstable();
         roots.dedup();
         let place = match connection.name() {
@@ -257,7 +257,7 @@ impl Viewer {
                 Some(why) => Err(why.clone()),
                 None => Ok(reading.rows.clone()),
             };
-            let known: Vec<String> = self.bar.as_ref().map(|bar| bar.projects.workspaces.iter().flat_map(|ws| [ws.root.clone(), ws.folder.clone()]).collect()).unwrap_or_default();
+            let known: Vec<String> = self.bar.as_ref().map(|bar| bar.projects.saved().flat_map(|ws| [ws.root.clone(), ws.folder.clone()]).collect()).unwrap_or_default();
             card.page.recent_from(rows, &known);
             card.conversations = None;
         }
