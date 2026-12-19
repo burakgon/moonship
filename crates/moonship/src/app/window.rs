@@ -1302,7 +1302,7 @@ impl Handler for Viewer {
             view.request_frame();
         }
         if let Some(bar) = &mut self.bar {
-            let mut changed = self.talks.sync(view, &self.connection, bar, wake);
+            let mut changed = self.talks.show_steps(self.settings.steps) | self.talks.sync(view, &self.connection, bar, wake);
             for pane in &mut self.panes {
                 pane.talk = self.talks.covers(&self.connection, bar, pane.id);
             }

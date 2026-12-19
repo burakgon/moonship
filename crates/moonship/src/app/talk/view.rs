@@ -319,6 +319,14 @@ impl Talk {
         }
     }
 
+    /// How much of the work it shows, as the settings say.
+    pub fn set_shows(&mut self, steps: crate::settings::Steps) {
+        if self.opened.shows != steps {
+            self.opened.shows = steps;
+            self.opened.rev += 1;
+        }
+    }
+
     /// Lets the line go; what is held stays.
     pub fn rest(&mut self) {
         self.line = None;
@@ -566,6 +574,10 @@ impl Talk {
         let step = item.inside.clone();
         let outer = step.as_ref().and_then(|step| self.conv.get(step)).unwrap_or(item);
         let (turn, thought) = (outer.turn.clone(), item.kind == "thought");
+        // A long message found is shown whole.
+        if self.opened.whole.insert(id.clone()) {
+            self.opened.rev += 1;
+        }
         if let Some(step) = step
             && self.opened.steps.insert(step)
         {
@@ -720,6 +732,9 @@ impl Talk {
                         self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", action.as_str()));
                     }
                     Act::Copy(id) => self.copy_item(id),
+                    Act::Halt(id) => {
+                        self.ask(J::obj().with("do", "act").with("id", id.as_str()).with("action", "stop"));
+                    }
                     Act::Under(item, action) => super::under::press(self, item, action),
                     // What may have arrived goes once more, as a message of
                     // its own: the person chose to.
@@ -1238,8 +1253,8 @@ fn action_places(row: &Row) -> Vec<(Act, f64, f64, f64)> {
 /// row's corner: after it. It is `feed::FOOT` wide and high.
 fn copy_place(row: &Row) -> Option<(f64, f64)> {
     match &row.body {
-        Body::Step { verb, what, right, .. } if !what.is_empty() => {
-            let (at, end) = feed::step_room(row.width, verb, right);
+        Body::Step { verb, what, right, stop, .. } if !what.is_empty() => {
+            let (at, end) = feed::step_room(row.width, verb, right, *stop);
             Some((at + text::wide(Style::Mono, what).min(end - at - feed::FOOT).max(0.) + 1., 0.))
         }
         _ => None,
@@ -1252,6 +1267,11 @@ fn inside(row: &Row, k: usize, x: f64, y: f64, pans: &[f64]) -> Option<Hit> {
         && (top..=top + feed::FOOT).contains(&y)
     {
         return Some(Hit::Act(Act::Copy(row.id.clone())));
+    }
+    if let Body::Step { stop: true, .. } = &row.body
+        && x >= row.width - feed::STOP
+    {
+        return Some(Hit::Act(Act::Halt(row.id.clone())));
     }
     for (act, left, top, width) in action_places(row) {
         if (left..=left + width).contains(&x) && (top..=top + feed::FOOT).contains(&y) {
@@ -1380,11 +1400,20 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
     }
     match &row.body {
         Body::Bubble { laid, width, unsure, failed, .. } => {
-            let bubble = Rect { x, y, width: px(*width), height: px(laid.height + 18.) };
-            p.fill(bubble, 16., tint(c.label, 0x14));
+            // A long one folded shows its beginning, fading at the foot.
+            let high = row.height - if *unsure || *failed { 24. } else { 0. };
+            let bubble = Rect { x, y, width: px(*width), height: px(high) };
+            let face = tint(c.label, 0x14);
+            p.fill(bubble, 16., face);
+            let inner = intersect(clip, Rect { y: y + px(4.), height: px(high - 12.), ..bubble });
+            p.marks.push(Mark::Clip(Some(inner)));
             selected(laid, k, selection, p, t, x + px(14.), y + px(9.), scale);
             shown += found_in(laid, found, p, t, x + px(14.), y + px(9.), scale);
-            text::paint(laid, p, t, x + px(14.), y + px(9.), clip, hover, pans);
+            text::paint(laid, p, t, x + px(14.), y + px(9.), inner, hover, pans);
+            p.marks.push(Mark::Clip(Some(clip)));
+            if high < laid.height + 18. - 0.5 {
+                fade(p, Rect { x: bubble.x, y: bubble.y + bubble.height - px(40.), width: bubble.width, height: px(32.) }, blend(t.background, c.label, 0x14), 0.);
+            }
             if *unsure || *failed {
                 let words = if *unsure { "It may have arrived." } else { "It was not sent." };
                 let again = "Send Again";
@@ -1395,6 +1424,16 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 p.text(Rect { x: right - px(b), width: px(b) + 2, ..line }, again, Style::Section, Align::Start, if lit { t.accent() } else { c.label });
             }
         }
+        Body::Text { laid } | Body::Thought { laid } if row.height < laid.height - 0.5 => {
+            // A long answer folded: its beginning, fading into the ground.
+            let inner = intersect(clip, Rect { x: x - px(4.), y, width: w + px(8.), height: h });
+            p.marks.push(Mark::Clip(Some(inner)));
+            selected(laid, k, selection, p, t, x, y, scale);
+            shown += found_in(laid, found, p, t, x, y, scale);
+            text::paint(laid, p, t, x, y, inner, hover, pans);
+            p.marks.push(Mark::Clip(Some(clip)));
+            fade(p, Rect { x: x - px(4.), y: y + h - px(72.), width: w + px(8.), height: px(72.) }, t.background, 0.);
+        }
         Body::Text { laid } | Body::Thought { laid } => {
             selected(laid, k, selection, p, t, x, y, scale);
             shown += found_in(laid, found, p, t, x, y, scale);
@@ -1404,9 +1443,17 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             let r = Rect { x, y, width: w, height: h };
             let width = text::wide(Style::Fold, label);
             p.text(Rect { width: px(width) + 2, ..r }, label, Style::Fold, Align::Start, if lit { c.label } else { c.secondary });
-            p.sized(Rect { x: x + px(width + 7.), width: px(13.), ..r }, if *open { Icon::Down } else { Icon::Right }, 13., c.tertiary);
+            // A long message's opens down and closes up; the rest point to
+            // what they open.
+            let icon = match (row.part == 7, *open) {
+                (true, false) => Icon::Down,
+                (true, true) => Icon::Up,
+                (false, true) => Icon::Down,
+                (false, false) => Icon::Right,
+            };
+            p.sized(Rect { x: x + px(width + 7.), width: px(13.), ..r }, icon, 13., c.tertiary);
         }
-        Body::Step { icon, ink, verb, what, right, depth, opens, open, spins } => {
+        Body::Step { icon, ink, verb, what, right, depth, opens, open, spins, stop } => {
             let r = Rect { x, y, width: w, height: h };
             if *depth > 0 {
                 p.fill(Rect { x: x - px(12.5), y, width: px(1.5).max(1), height: h }, 0., c.edge);
@@ -1417,7 +1464,7 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
             } else {
                 p.sized(icon_box, *icon, 15., ink.rgb(t));
             }
-            let (from, to) = feed::step_room(row.width, verb, right);
+            let (from, to) = feed::step_room(row.width, verb, right, *stop);
             p.text(Rect { x: x + px(15. + 9.), width: px(from - 33.) + 2, ..r }, verb, Style::Tab, Align::Start, c.label);
             if !what.is_empty() {
                 // The button that copies it stands after it.
@@ -1431,6 +1478,13 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
                 rx += sw + px(6.);
             }
             let _ = (opens, open);
+            // Its own Stop, at its end.
+            if *stop {
+                let lit = matches!(hovered, Some(Act::Halt(id)) if *id == row.id);
+                let b = Rect { x: x + w - px(feed::STOP), y: y + (h - px(feed::STOP_HIGH)) / 2, width: px(feed::STOP), height: px(feed::STOP_HIGH) };
+                p.fill(b, 7., tint(c.label, if lit { 0x26 } else { 0x14 }));
+                p.text(b, "Stop", Style::Note, Align::Center, c.label);
+            }
         }
         Body::Box { lines, more, framed, path } => {
             let r = Rect { x, y, width: w, height: h };
@@ -1604,6 +1658,26 @@ fn paint_row(row: &Row, k: usize, p: &mut Paint<'_, '_>, t: &Theme, x: i32, y: i
         }
     }
     shown
+}
+
+/// A band that fades from nothing at its top to `ground` at its foot, over
+/// what was drawn under it.
+fn fade(p: &mut Paint<'_, '_>, band: Rect, ground: [u8; 3], radius: f64) {
+    let steps = 12;
+    let each = (band.height / steps).max(1);
+    for s in 0..steps {
+        let alpha = (255 * (s + 1) / (steps + 1)) as u8;
+        let last = s + 1 == steps;
+        let r = Rect { y: band.y + s * each, height: if last { band.height - s * each } else { each }, ..band };
+        p.fill(r, if last { radius } else { 0. }, tint(ground, alpha));
+    }
+}
+
+/// `over` laid over `ground` at `alpha`, as one colour.
+fn blend(ground: [u8; 3], over: [u8; 3], alpha: u8) -> [u8; 3] {
+    let a = u32::from(alpha);
+    let mix = |g: u8, o: u8| ((u32::from(g) * (255 - a) + u32::from(o) * a) / 255) as u8;
+    [mix(ground[0], over[0]), mix(ground[1], over[1]), mix(ground[2], over[2])]
 }
 
 fn intersect(a: Rect, b: Rect) -> Rect {

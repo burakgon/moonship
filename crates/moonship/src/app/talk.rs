@@ -76,6 +76,8 @@ pub(crate) struct Talks {
     wants: Vec<Want>,
     /// A chat went, with all it drew.
     closed: bool,
+    /// How much of an agent's work the chats show, as the settings say.
+    steps: crate::settings::Steps,
 }
 
 impl Talks {
@@ -120,6 +122,19 @@ impl Talks {
         self.sync(view, route, bar, true);
     }
 
+    /// How much of an agent's work every chat shows, from now on; whether
+    /// that changed.
+    pub fn show_steps(&mut self, steps: crate::settings::Steps) -> bool {
+        if self.steps == steps {
+            return false;
+        }
+        self.steps = steps;
+        for talk in self.talks.get_mut() {
+            talk.set_shows(steps);
+        }
+        true
+    }
+
     /// Whether a chat went since this was last asked: the glyphs its words
     /// were drawn with can go too.
     pub fn take_closed(&mut self) -> bool {
@@ -156,10 +171,12 @@ impl Talks {
                     }
                 }
                 None => {
-                    talks.push(match bar.chat_of(id) {
+                    let mut talk = match bar.chat_of(id) {
                         Some(chat) => Talk::new(view, route, id, Some(chat), false),
                         None => Talk::new(view, route, id, bar.talk_of(id), true),
-                    });
+                    };
+                    talk.set_shows(self.steps);
+                    talks.push(talk);
                     redraw = true;
                 }
             }

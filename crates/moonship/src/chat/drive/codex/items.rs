@@ -551,6 +551,17 @@ pub fn context(params: &J) -> Option<J> {
     Some(J::obj().with("used", used).with("of", usage.num("modelContextWindow")?))
 }
 
+/// The tokens the whole conversation used, as Codex counts them: read
+/// fresh, read from its cache, and written, thinking included.
+pub fn usage(params: &J) -> Option<J> {
+    let total = params.get("tokenUsage")?.get("total")?;
+    let n = |k: &str| total.num(k).filter(|v| v.is_finite() && *v >= 0.).unwrap_or(0.);
+    let cached = n("cachedInputTokens");
+    let fresh = (n("inputTokens") - cached).max(0.);
+    let written = n("outputTokens");
+    (fresh + cached + written > 0.).then(|| J::obj().with("input", fresh).with("cached", cached).with("output", written))
+}
+
 /// How a turn ended, and why it failed.
 pub fn ended(turn: &J) -> (&'static str, Option<String>) {
     match turn.str("status") {

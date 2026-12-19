@@ -5,6 +5,7 @@
 
 use super::asking::of_trust;
 use super::under::{self, Action, Under};
+use crate::settings::Steps;
 use super::markdown::{ASIDE, Span};
 use super::model::{Conversation, Item};
 use super::text::{self, Ink, Laid, Line, Run};
@@ -22,8 +23,9 @@ pub enum Body {
     Text { laid: Rc<Laid> },
     /// A finished turn folded, or a run of steps: its words, open or not.
     Fold { label: String, open: bool },
-    /// A step: what it did, to what, and what it came to.
-    Step { icon: Icon, ink: Ink, verb: String, what: String, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool },
+    /// A step: what it did, to what, and what it came to; and a Stop of its
+    /// own at its end, where the agent lets it be stopped alone.
+    Step { icon: Icon, ink: Ink, verb: String, what: String, right: Vec<(String, Ink)>, depth: usize, opens: bool, open: bool, spins: bool, stop: bool },
     /// What an opened step shows: lines in a box; a diff's in the colours
     /// of the file at `path`.
     Box { lines: Vec<BoxLine>, more: Option<String>, framed: bool, path: String },
@@ -216,10 +218,55 @@ pub const RAN: i8 = 2;
 /// What stands between a command and what it printed.
 pub const RAN_GAP: f64 = 13.;
 
-/// Where the words after a step's verb begin, and where they end at most.
-pub fn step_room(width: f64, verb: &str, right: &[(String, Ink)]) -> (f64, f64) {
+/// Where the words after a step's verb begin, and where they end at most;
+/// a Stop of its own takes its room at the end.
+pub fn step_room(width: f64, verb: &str, right: &[(String, Ink)], stop: bool) -> (f64, f64) {
     let told: f64 = right.iter().map(|(s, _)| text::wide(Style::Figure, s)).sum::<f64>() + 6. * right.len().saturating_sub(1) as f64;
+    let width = if stop { width - STOP - 10. } else { width };
     (15. + 9. + text::wide(Style::Tab, verb) + 9., width - told - 12.)
+}
+
+/// How wide a step's own Stop is, and how high.
+pub const STOP: f64 = 52.;
+pub const STOP_HIGH: f64 = 22.;
+
+/// How many of a running command's last lines show under it.
+const LIVE: usize = 5;
+
+/// A message longer than this, in points, folds to the second; the
+/// person's sooner, an answer only when a newer one is there.
+const LONG_SAID: f64 = 460.;
+const FOLDED_SAID: f64 = 300.;
+const LONG_TEXT: f64 = 1100.;
+const FOLDED_TEXT: f64 = 620.;
+
+/// The last lines of what a command printed, as a terminal shows them: a
+/// line rewritten with a carriage return as its last writing.
+pub fn tail(out: &str, most: usize) -> Vec<String> {
+    let lines: Vec<&str> = out.trim_end_matches(['\n', '\r']).split('\n').collect();
+    let from = lines.len().saturating_sub(most);
+    lines.get(from..).unwrap_or_default().iter().map(|line| line.trim_end_matches('\r').rsplit('\r').next().unwrap_or_default().to_owned()).collect()
+}
+
+/// Whether a step or a thought is over and went well: what Hide What
+/// Worked folds away.
+fn worked(item: &Item) -> bool {
+    match item.kind.as_str() {
+        "thought" => !item.open(),
+        "step" => item.str("state") == "done" && item.j.num("exit").is_none_or(|e| e == 0.),
+        _ => false,
+    }
+}
+
+/// Whether a step went wrong: it failed, was stopped or refused, or its
+/// command ended with another code than 0.
+fn went_wrong(item: &Item) -> bool {
+    item.kind == "step" && (matches!(item.str("state"), "failed" | "stopped" | "refused") || item.j.num("exit").is_some_and(|e| e != 0.))
+}
+
+/// How many steps, in words.
+fn of_steps(n: usize) -> String {
+    format!("{n} step{}", if n == 1 { "" } else { "s" })
 }
 
 /// How a row's words are laid out, for laying them out again when the
@@ -273,6 +320,10 @@ pub enum Act {
     SendAgain(String),
     /// A step's command into the clipboard.
     Copy(String),
+    /// A step that goes on by itself stopped, and nothing else.
+    Halt(String),
+    /// A long message shown whole, or folded again.
+    Whole(String),
     /// An action on a message (`under`): its id and the action's.
     Under(String, String),
 }
@@ -294,13 +345,15 @@ pub struct Row {
 }
 
 /// What the person opened or closed: turns, runs of steps, steps,
-/// thoughts.
+/// thoughts, long messages; and how much of the work shows.
 #[derive(Debug, Default, Clone)]
 pub struct Opened {
     pub turns: HashSet<String>,
     pub runs: HashSet<String>,
     pub steps: HashSet<String>,
     pub thoughts: HashSet<String>,
+    pub whole: HashSet<String>,
+    pub shows: Steps,
     pub rev: u64,
 }
 
@@ -311,6 +364,7 @@ impl Opened {
             Act::Run(id) => (&mut self.runs, id),
             Act::Step(id) => (&mut self.steps, id),
             Act::Thought(id) => (&mut self.thoughts, id),
+            Act::Whole(id) => (&mut self.whole, id),
             _ => return false,
         };
         if !set.remove(id) {
@@ -425,6 +479,8 @@ struct Builder<'a> {
     children: HashMap<&'a str, Vec<&'a Item>>,
     /// The step an open approval asks for.
     asked: Option<String>,
+    /// The agent's newest words: never folded for being long.
+    newest: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -466,7 +522,8 @@ pub fn build(c: &Conversation, cache: &mut Cache, opened: &Opened, width: f64, n
     let known: HashSet<&str> = turns.keys().copied().collect();
     let signature = super::line::signed();
     let asked = asked_step(c);
-    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked };
+    let newest = c.items.iter().rev().find(|i| i.kind == "text" && i.inside.is_none()).map(|i| i.id.as_str());
+    let mut b = Builder { c, cache, opened, width, now, signature, rows: vec![], used: HashSet::new(), y: 0., last: None, children, asked, newest };
     for item in &c.items {
         if item.inside.is_some() || item.turn.as_deref().is_some_and(|t| known.contains(t)) {
             continue;
@@ -557,9 +614,14 @@ impl<'a> Builder<'a> {
                 ("unknown", _) => "Ended unseen".into(),
                 _ => "Worked".into(),
             };
+            // What it folds: how many steps.
+            let steps = inside.iter().filter(|i| i.kind == "step" && i.inside.is_none()).count();
+            let label = if steps > 0 { format!("{label} · {}", of_steps(steps)) } else { label };
+            let messages = self.opened.shows == Steps::Messages;
             // A turn that did nothing but answer folds to nothing; one that
-            // was stopped, failed or was lost says so, steps or not.
-            let hidden = end == "done" && inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i) || decided(i));
+            // was stopped, failed or was lost says so, steps or not. Where
+            // only messages show, a turn that went well has no line.
+            let hidden = end == "done" && (messages || inside.iter().all(|i| matches!(i.kind.as_str(), "text" | "user") || brief(i) || decided(i)));
             if !hidden || opened {
                 self.push(turn, 0, Kind::Fold, 28., 0., self.width, Body::Fold { label, open: opened }, Some(Act::Turn(turn.id.clone())));
             }
@@ -567,9 +629,13 @@ impl<'a> Builder<'a> {
                 self.run_of(inside, false);
             } else {
                 let steps: Vec<&Item> = inside.iter().copied().filter(|i| i.kind == "step").collect();
-                self.folded(turn, &steps, &Act::Turn(turn.id.clone()));
+                if !messages {
+                    self.folded(turn, &steps, &Act::Turn(turn.id.clone()));
+                }
                 // Folded: what the person said into it, its last words, and
-                // what asks for a hand.
+                // what asks for a hand; where what worked is hidden, what
+                // went wrong stays in sight too.
+                let wrong = self.opened.shows == Steps::HideWorked;
                 let last = inside.iter().rposition(|i| i.kind == "text" && i.inside.is_none());
                 for (k, item) in inside.iter().enumerate() {
                     let shown = match item.kind.as_str() {
@@ -577,6 +643,7 @@ impl<'a> Builder<'a> {
                         "ask" => decided(item),
                         "text" => Some(k) == last,
                         "note" => item.j.get("action").is_some() || matches!(item.str("tone"), "warn" | "bad") && Some(k) > last,
+                        "step" => wrong && went_wrong(item) && Some(k) < last,
                         _ => false,
                     };
                     if shown && item.inside.is_none() {
@@ -584,8 +651,9 @@ impl<'a> Builder<'a> {
                     }
                 }
                 // What the turn left running in the background is in sight
-                // until it ends.
-                for item in inside.iter().filter(|i| i.kind == "step" && i.inside.is_none() && doing(i)) {
+                // until it ends, and what went wrong after its last words.
+                let after = |k: usize, i: &Item| wrong && went_wrong(i) && !doing(i) && Some(k) > last;
+                for (_, item) in inside.iter().enumerate().filter(|(k, i)| i.kind == "step" && i.inside.is_none() && (doing(i) && !messages || after(*k, i))) {
                     self.item(item, 0);
                 }
             }
@@ -628,6 +696,50 @@ impl<'a> Builder<'a> {
         } else {
             inside
         };
+        match self.opened.shows {
+            Steps::Everything => {}
+            // Only what was said: no step, no thought, no plan.
+            Steps::Messages => {
+                for item in inside.iter().copied().filter(|i| i.inside.is_none() && !is_step(i) && i.kind != "plan") {
+                    self.item(item, 0);
+                }
+                return;
+            }
+            // What went well folds into one line for each run of it, which
+            // says what it did and opens with a press.
+            Steps::HideWorked => {
+                let mut k = 0;
+                while k < inside.len() {
+                    let item = inside[k];
+                    if item.inside.is_some() || (item.kind == "plan" && live) {
+                        k += 1;
+                        continue;
+                    }
+                    if !worked(item) {
+                        self.item(item, 0);
+                        k += 1;
+                        continue;
+                    }
+                    let mut end = k;
+                    while end < inside.len() && (worked(inside[end]) || inside[end].inside.is_some()) {
+                        end += 1;
+                    }
+                    let run: Vec<&'a Item> = inside[k..end].iter().copied().filter(|i| i.inside.is_none()).collect();
+                    let open = self.opened.runs.contains(&run[0].id);
+                    if run.len() > 1 {
+                        let label = summary(run.iter().copied());
+                        self.push(run[0], 3, Kind::Step, 28., 0., self.width, Body::Fold { label, open }, Some(Act::Run(run[0].id.clone())));
+                    }
+                    if open || run.len() == 1 {
+                        for step in &run {
+                            self.item(step, 0);
+                        }
+                    }
+                    k = end;
+                }
+                return;
+            }
+        }
         let mut k = 0;
         while k < inside.len() {
             let item = inside[k];
@@ -769,8 +881,18 @@ impl<'a> Builder<'a> {
                 let state = item.str("state");
                 let (unsure, failed) = (state == "unsure", state == "failed");
                 let extra = if unsure || failed { 24. } else { 0. };
-                self.push(item, 0, Kind::Bubble, laid.height + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said) }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
+                // A long message of one's own folds, with Show All.
+                let long = laid.height > LONG_SAID;
+                let whole = self.opened.whole.contains(&item.id);
+                let high = if long && !whole { FOLDED_SAID } else { laid.height };
+                self.push(item, 0, Kind::Bubble, high + 18. + extra, width - bubble, bubble, Body::Bubble { laid, width: bubble, unsure, failed, actions: under::actions(self.c, item, Under::Said) }, (unsure || failed).then(|| Act::SendAgain(item.id.clone())));
                 self.laid_by(Lay::Said(most));
+                if long {
+                    let label = if whole { "Show Less" } else { "Show All" }.to_owned();
+                    let wide = text::wide(Style::Fold, &label) + 20.;
+                    self.y -= 12.;
+                    self.push(item, 7, Kind::Fold, 28., width - wide, wide, Body::Fold { label, open: whole }, Some(Act::Whole(item.id.clone())));
+                }
             }
             "text" => {
                 if item.str("text").trim().is_empty() {
@@ -778,8 +900,16 @@ impl<'a> Builder<'a> {
                 }
                 let room = width - indent;
                 let laid = self.laid(item, 0, Lay::Markdown(room));
-                self.push(item, 0, Kind::Text, laid.height, indent, room, Body::Text { laid }, None);
+                // A long answer before the newest folds, with Show All.
+                let long = depth == 0 && !item.open() && laid.height > LONG_TEXT && self.newest != Some(item.id.as_str());
+                let whole = self.opened.whole.contains(&item.id);
+                let height = if long && !whole { FOLDED_TEXT } else { laid.height };
+                self.push(item, 0, Kind::Text, height, indent, room, Body::Text { laid }, None);
                 self.laid_by(Lay::Markdown(room));
+                if long {
+                    let label = if whole { "Show Less" } else { "Show All" }.to_owned();
+                    self.push(item, 7, Kind::Fold, 28., indent, room, Body::Fold { label, open: whole }, Some(Act::Whole(item.id.clone())));
+                }
             }
             "thought" => {
                 let open = item.open() || self.opened.thoughts.contains(&item.id);
@@ -793,7 +923,7 @@ impl<'a> Builder<'a> {
                     28.,
                     indent,
                     width - indent,
-                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb, what: String::new(), right, depth, opens: true, open, spins: false },
+                    Body::Step { icon: Icon::Thought, ink: Ink::Tertiary, verb, what: String::new(), right, depth, opens: true, open, spins: false, stop: false },
                     Some(Act::Thought(item.id.clone())),
                 );
                 if open && !item.str("text").trim().is_empty() {
@@ -963,11 +1093,14 @@ impl<'a> Builder<'a> {
         }
         let has = |k: &str| !item.str(k).is_empty();
         let verb_text = item.j.str("title").unwrap_or("Step").to_owned();
+        // One that goes on by itself may be stopped alone, where the agent
+        // says it can be.
+        let stop = spins && j.flag("stop");
         // A command's line leaves out the `cd` into the chat's own folder,
         // and what has no room on it: opened, that stands over its output.
         let whole = copied(item).trim_end();
         let what = whole.lines().next().unwrap_or_default().to_owned();
-        let (from, to) = step_room(width - indent, &verb_text, &right);
+        let (from, to) = step_room(width - indent, &verb_text, &right, stop);
         let across = || if what.is_ascii() { what.len() as f64 * text::wide(Style::Mono, "0") } else { text::wide(Style::Mono, &what) };
         let cut = verb == "run" && (what.len() < whole.len() || across() > to - from);
         let opens = has("diff") || has("out") || cut || !kids.is_empty();
@@ -982,9 +1115,18 @@ impl<'a> Builder<'a> {
             28.,
             indent,
             width - indent,
-            Body::Step { icon, ink, verb: verb_text, what, right, depth, opens, open, spins },
+            Body::Step { icon, ink, verb: verb_text, what, right, depth, opens, open, spins, stop },
             opens.then(|| Act::Step(item.id.clone())),
         );
+        // A command that runs writes as it runs: its last lines are under
+        // it, until it ends or is opened.
+        if spins && verb == "run" && !open && has("out") {
+            let lines: Vec<BoxLine> = tail(item.str("out"), LIVE).into_iter().map(|text| BoxLine { number: String::new(), text, sign: 0 }).collect();
+            let height = 20. + lines.len() as f64 * 18.;
+            self.y += 4.;
+            self.push(item, 8, Kind::Box, height, indent + 25., width - indent - 25., Body::Box { lines, more: None, framed: false, path: String::new() }, Some(Act::Step(item.id.clone())));
+            self.y += 6.;
+        }
         // What it looked at is in sight, opened or not.
         let seen = pictures(item);
         if !seen.is_empty() {
@@ -1307,12 +1449,12 @@ mod tests {
         let c = conversation(&[DONE]);
         let mut opened = Opened::default();
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
-        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s", "text", "summary 4", "foot"]);
+        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps", "text", "summary 4", "foot"]);
         // What it changed and what copies its words are one line.
         assert!(built.rows[3].y == built.rows[4].y && built.rows[4].x > built.rows[3].width && built.height == built.rows[3].y + 30.);
         opened.toggle(&Act::Turn("t".into()));
         let built = build(&c, &mut Cache::default(), &opened, 600., 0.);
-        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4", "foot"]);
+        assert_eq!(kinds(&built), ["bubble", "fold Worked for 1 m 12 s · 2 steps open", "step Read a.rs", "text", "step Edited a.rs", "text", "summary 4", "foot"]);
     }
 
     #[test]
@@ -1384,7 +1526,7 @@ mod tests {
     fn a_message_that_waits_between_a_turns_items_keeps_the_turn_whole() {
         let c = conversation(&[r#"{"n":1,"set":[{"id":"t","kind":"turn","at":1,"began":0,"ms":5000,"end":"done"},{"id":"s1","kind":"step","turn":"t","at":2,"verb":"read","title":"Read","what":"a.rs","state":"done"},{"id":"w","kind":"user","at":3,"text":"Later","state":"waiting"},{"id":"s2","kind":"step","turn":"t","at":4,"verb":"read","title":"Read","what":"b.rs","state":"done"},{"id":"x","kind":"text","turn":"t","at":5,"text":"Done."}]}"#]);
         let built = build(&c, &mut Cache::default(), &Opened::default(), 600., 0.);
-        assert_eq!(kinds(&built), ["fold Worked for 5 s", "text", "foot"]);
+        assert_eq!(kinds(&built), ["fold Worked for 5 s · 2 steps", "text", "foot"]);
     }
 
     #[test]
@@ -1421,12 +1563,12 @@ mod tests {
             )
         };
         let rows = |state: &str| kinds(&build(&conversation(&[&line(state)]), &mut Cache::default(), &Opened::default(), 600., 0.));
-        assert_eq!(rows("doing"), ["fold Worked for 11 s", "text", "step Asking a sub-agent Look around"]);
-        assert_eq!(rows("done"), ["fold Worked for 11 s", "text", "foot"]);
+        assert_eq!(rows("doing"), ["fold Worked for 11 s · 2 steps", "text", "step Asking a sub-agent Look around"]);
+        assert_eq!(rows("done"), ["fold Worked for 11 s · 2 steps", "text", "foot"]);
         // What the sub-agent says afterwards is never the turn's last word.
         let later = r#"{"n":2,"set":[{"id":"y","kind":"text","turn":"t","in":"a","at":9,"text":"Two callers."}]}"#;
         let built = build(&conversation(&[&line("done"), later]), &mut Cache::default(), &Opened::default(), 600., 0.);
-        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Worked for 11 s", "It runs.", ""]);
+        assert_eq!(built.rows.iter().map(words).collect::<Vec<_>>(), ["Worked for 11 s · 2 steps", "It runs.", ""]);
     }
 
     #[test]
