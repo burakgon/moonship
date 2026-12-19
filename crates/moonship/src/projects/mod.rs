@@ -90,6 +90,9 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   upload-part ID OFFSET BASE64          add the next part; "done PATH" at the end
   conversations                         the conversations of Claude Code, Codex and
                                         Antigravity here, newest first
+  conversations --with WORDS [--in FOLDER]...
+                                        those whose messages have WORDS ("two words"
+                                        together), each with the lines that have them
   resume AGENT ID [chat]                resume one in its folder, or show its tab
 
 Commands return JSON. Use workspace IDs from list on the same computer.
@@ -214,6 +217,9 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
     if !remote && let ["bases", id] = args {
         return creation::bases(stream, id);
     }
+    if !remote && let ["conversations", "--with", words @ ..] = args {
+        return resuming::with_words(stream, words);
+    }
     if !remote && let ["conversations"] = args {
         return resuming::list(stream);
     }
@@ -288,7 +294,7 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,

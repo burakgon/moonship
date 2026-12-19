@@ -6,6 +6,7 @@
 pub(crate) mod antigravity;
 pub(crate) mod claude;
 mod codex;
+pub mod said;
 
 use crate::json::quoted;
 use std::collections::{HashMap, HashSet};

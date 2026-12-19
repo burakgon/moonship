@@ -785,7 +785,7 @@ impl Viewer {
         }
     }
 
-    fn activate(&mut self, view: View, name: &str, id: Option<u32>) -> bool {
+    pub(super) fn activate(&mut self, view: View, name: &str, id: Option<u32>) -> bool {
         let Some(current) = &mut self.bar else {
             return false;
         };

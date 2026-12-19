@@ -17,6 +17,33 @@ pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
     Ok(format!(r#"{{"version":1,"conversations":[{}]}}"#, told.join(",")))
 }
 
+/// `projects conversations --with WORDS [--in FOLDER]… [--from N]`: those
+/// whose messages have the words, newest first, each with the messages
+/// that have them; read for a few seconds at most, from the `N`th, and told
+/// with how far it read of how many, so that the asker asks on from there.
+pub(super) fn with_words(mut stream: UnixStream, args: &[&str]) -> Result<String, String> {
+    const USE: &str = "Use projects conversations --with WORDS [--in FOLDER]... [--from N].";
+    let [words, rest @ ..] = args else { return Err(USE.into()) };
+    if words.trim().is_empty() || words.len() > 1000 || words.chars().any(char::is_control) {
+        return Err("Type the words to find on one line, up to 1,000 characters.".into());
+    }
+    let (mut folders, mut from) = (Vec::new(), 0);
+    for pair in rest.chunks(2) {
+        match pair {
+            ["--in", folder] if folder.starts_with('/') && folders.len() < 64 => folders.push((*folder).to_owned()),
+            ["--from", n] => from = n.parse().map_err(|_| USE.to_owned())?,
+            _ => return Err(USE.into()),
+        }
+    }
+    let (held, others) = held(&mut stream)?;
+    let chats: Vec<&str> = crate::chat::agents().into_iter().filter(|agent| crate::chat::resumes_as_chat(agent)).collect();
+    let until = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+    let words = conversations::said::Words::of(words);
+    let searched = conversations::said::search(&others, &words, &folders, from, until);
+    let told: Vec<String> = searched.found.iter().map(|(c, hits)| conversations::said::json(c, chats.contains(&c.agent), terminal_of(&held, c.agent, &c.id), hits)).collect();
+    Ok(format!(r#"{{"version":1,"read":{},"of":{},"conversations":[{}]}}"#, searched.read, searched.of, told.join(",")))
+}
+
 /// `projects resume AGENT ID [chat]`: the Terminal that has it, if one
 /// has it already, or a new one that resumes it, in its own folder.
 /// Nothing the caller says of it is taken but which it is: all else is

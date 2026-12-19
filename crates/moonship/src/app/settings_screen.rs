@@ -412,7 +412,30 @@ impl Form {
     }
 }
 
+/// Every setting, for Search to find it by name: the seam's word for its
+/// row, its title, its group, and the names its lines have in the file.
+pub fn findable() -> Vec<(String, &'static str, &'static str, String)> {
+    const KEYS: [&str; 13] = ["theme", "font", "font-size", "bar", "command", "folder", "option", "sounds", "awake", "updates", "agents-open-as", "keybind", "ghostty-keys"];
+    GROUPS
+        .iter()
+        .flat_map(|(group, rows)| rows.iter().map(move |row| (row, *group)))
+        .map(|(row, group)| {
+            let keys: Vec<String> = KEYS.iter().filter(|key| Row::named(key) == Some(*row)).map(|key| key.replace('-', " ")).collect();
+            (row.word(), row.label(), group, keys.join(" "))
+        })
+        .collect()
+}
+
 impl SettingsScreen {
+    /// Puts the keyboard on the setting the seam calls `word`, in sight, as
+    /// Search found it by name.
+    pub fn show(&mut self, word: &str, now: &Now, size: (usize, usize), scale: f64) {
+        let form = self.form(now, size, scale);
+        let Some(laid) = form.rows.iter().find(|laid| laid.row.word() == word) else { return };
+        self.focus = laid.controls.first().map(|(part, _)| *part);
+        self.reveal(now, size, scale);
+    }
+
     pub fn new() -> Self {
         Self { keys: None, fonts: None, focus: None, hover: None, held: None, typing: None, left: None, refused: None, told: None, problems: Vec::new(), read: Vec::new(), top: 0., skill: None, reading: None, saved: None }
     }
