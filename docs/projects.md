@@ -395,7 +395,15 @@ moonship projects remove FOLDER
   restart that follows it, this computer's Moonship cannot tell yet, and
   says "This computer's Moonship has not restarted since it was updated.
   Quit and reopen Moonship, then try again."; it is asked again each
-  time. Two kinds of program still pass: one that leaves its session on
+  time. Reopening brings the Core forward: as the App starts it asks the
+  Core its version (`CoreVersion`, tag 69, answered `Text`, or by a Core
+  of before 0.29 `Failed "malformed request"`), and where the Core is
+  older and would run the App's own file, asks it the Handoff once
+  (ADR-0005). In those seconds a chat's program cannot ask its Core who
+  its client is and judges it itself, as 0.28 did: the window, a phone
+  and a shell outside Moonship answer its questions, a program in a
+  Terminal is refused, and a program that leaves its Terminal's session
+  on purpose passes for a person until the Core is this version. Two kinds of program still pass: one that leaves its session on
   purpose (started with `setsid` and its own terminal taken away, a job
   of launchd or systemd, or a second ssh login is a person here), and one
   that points Moonship at another runtime folder, where no Moonship runs
@@ -408,6 +416,13 @@ moonship projects remove FOLDER
   commands in a Terminal from changing what every Terminal of the project
   is given. It is no wall against a program of your account that means to
   pass it: such a program can write the settings file itself.
+  The one road is request `Who { pid }`, tag 68 (0.29), which a process
+  of this computer asks its Core of the process at the other end of its
+  own socket, a Bridge of its peer and a chat's program of a client. It is
+  answered `Text`: `person`, `terminal 3`, `program` or `multiplexed`, and
+  anything else is taken for a program. A Core of before 0.29 answers
+  `Failed "malformed request"` and keeps the connection: that is the
+  restart above, and is never kept as the answer.
 - A settings file that does not read (another mode than 600, another
   owner, a link, larger than 4 MB, or text Moonship did not write) is
   left exactly as it is: every change is refused until it reads again,
@@ -521,6 +536,21 @@ how it goes on the command line; another computer and the App are told
 it is unknown, as an earlier Moonship tells them.
 `files` holds the files another computer sent, each in a folder of its own,
 readable by you alone. They go after 30 days, as a chat’s files do.
+
+What a person does to the list's rows and to the notifications (0.29)
+goes to the Core as `List(words)`, tag 130, in the words of `moonship
+list`: `done`, `snooze`, `archive`, `restore`, `mute`, `notify`,
+`notifications`, `read`, `unread` and `rows`, answered `Text`, JSON, or
+`Failed`. A Core of 0.28 answers `Failed "malformed request"` and keeps
+the connection: the window then says "studio runs a Moonship before
+0.29, which cannot do this.", and `moonship list` prints the Core's
+`malformed request`. The `Sidebar` answer of 0.29 grows at its end, after 0.26's
+awake flag, where a reader of 0.28 stops: each Terminal in a workspace
+with that workspace's id, then the rows put away, the workspaces muted
+and the rows looked at lately, then how the notifications changed and
+how many are unread, each list with its count first, and then the awake
+flag once more, so that it still ends the answer. They are told only
+where one of them holds any.
 
 Versions before 0.16 don’t read `restore.projects.names`. If you go back to
 one, it calls a workspace by its branch and leaves out those that share a

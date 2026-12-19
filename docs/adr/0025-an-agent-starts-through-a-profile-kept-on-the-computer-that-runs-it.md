@@ -30,3 +30,5 @@ From 0.25 an agent is started through a **profile**: the agent as its user set i
 - What a plan has left is up to five minutes old, and 45 seconds where it could not be read. It is kept by who is signed in, so after signing in to another account in the same home the next look asks anew; Refresh asks at once.
 - A Codex that runs a server of its own, with `-c`, `-p` or `--no-daemon` among its profile's arguments, cannot be shown as a chat.
 - The profile a Terminal runs in is a part of the saved layout, and of what a computer tells its clients at the end of the Sidebar message, where a window or a phone of before leaves it unread.
+
+From 0.29 a person can name, for a profile, the one that starts in its place when its plan is used up (ADR-0038). A conversation still never changes its account.

@@ -10,3 +10,5 @@ What is left serves other versions and what the user wrote:
 - **A bot's conversation that was open goes on** in its Terminal, under the rules of any Ask. It has no opener, so no inbox shows it, and a Restore leaves it closed.
 
 Going back to 0.16 finds every workspace. The bots are still there if 0.17 saved nothing in between, and otherwise in the copy.
+
+In 0.29 scheduled tasks and issues came back, thought through again (ADR-0041).
