@@ -23,7 +23,7 @@ pub(super) fn list(mut stream: UnixStream) -> Result<String, String> {
 /// looked up again, now.
 pub(super) fn resume(mut stream: UnixStream, agent: &str, id: &str, chat: bool) -> Result<String, String> {
     if conversations::title(agent).is_empty() {
-        return Err("Name claude, codex or antigravity, and the id of one of its conversations.".into());
+        return Err("Name claude, codex, pi, opencode or antigravity, and the id of one of its conversations.".into());
     }
     let (held, others) = held(&mut stream)?;
     let found = conversations::find(agent, id, &others).ok_or(conversations::GONE)?;
