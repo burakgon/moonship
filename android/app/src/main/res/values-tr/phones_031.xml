@@ -128,4 +128,15 @@
     <string name="pull_line_n">satır %1$d</string>
     <string name="pull_reply_hint">Cevapla…</string>
     <string name="pull_reply">Cevapla</string>
+    <!-- The task form in the drawn order (0.31). -->
+    <string name="task_where_who">Nerede ve kim</string>
+    <string name="task_more_options">Daha fazla seçenek: izin, yalnızca bir komut başarılıysa çalış, süre sınırı, uykudayken kaçırılan</string>
+    <string name="task_check_succeeds">Yalnızca bu komut başarılı olursa çalışır</string>
+    <string name="task_make_short">Kaydet</string>
+    <string name="task_last_done">Son: bitti</string>
+    <string name="task_last_failed">Son: başarısız</string>
+    <string name="task_last_stopped">Son: durduruldu</string>
+    <string name="task_last_missed">Son: kaçırıldı</string>
+    <string name="task_last_skipped">Son: atlandı</string>
+    <string name="task_last_asks">Son: sizi bekliyor</string>
 </resources>

@@ -11,8 +11,8 @@
     <string name="task_words">Ne Söylenecek</string>
     <string name="task_words_about">Her çalıştırmada ajana sohbetindeki bir mesaj olarak gönderilir; bir konuşmada ise sırasını bekleyen mesajlarınızdan biri olarak.</string>
     <plurals name="task_files">
-        <item quantity="one">Sözlerle birlikte 1 dosya olduğu gibi gider: bir göreve dosyaları kendi bilgisayarındaki Moonship’te verilir.</item>
-        <item quantity="other">Sözlerle birlikte %d dosya olduğu gibi gider: bir göreve dosyaları kendi bilgisayarındaki Moonship’te verilir.</item>
+        <item quantity="one">Bu görevin 1 dosyası var. Dosyalar yalnızca bilgisayarda değiştirilebilir.</item>
+        <item quantity="other">Bu görevin %d dosyası var. Dosyalar yalnızca bilgisayarda değiştirilebilir.</item>
     </plurals>
     <string name="task_computer">Bilgisayar</string>
     <string name="task_computer_about">Görevi onun Core’u çalıştırır, bütün pencereler kapalıyken de; saatler onun saatine göredir.</string>

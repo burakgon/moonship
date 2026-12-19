@@ -128,4 +128,15 @@
     <string name="pull_line_n">line %1$d</string>
     <string name="pull_reply_hint">Reply…</string>
     <string name="pull_reply">Reply</string>
+    <!-- The task form in the drawn order (0.31). -->
+    <string name="task_where_who">Where and who</string>
+    <string name="task_more_options">More options: permission, run only if a command succeeds, time limit, missed while asleep</string>
+    <string name="task_check_succeeds">Runs only if this command succeeds</string>
+    <string name="task_make_short">Save</string>
+    <string name="task_last_done">Last: done</string>
+    <string name="task_last_failed">Last: failed</string>
+    <string name="task_last_stopped">Last: stopped</string>
+    <string name="task_last_missed">Last: missed</string>
+    <string name="task_last_skipped">Last: skipped</string>
+    <string name="task_last_asks">Last: asks you</string>
 </resources>

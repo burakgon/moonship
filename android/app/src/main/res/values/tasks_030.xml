@@ -11,8 +11,8 @@
     <string name="task_words">What to Say</string>
     <string name="task_words_about">Sent to the agent each run, as a message in its chat; in a conversation, as one of yours that waits its turn.</string>
     <plurals name="task_files">
-        <item quantity="one">1 file goes with the words, as it is: a task\'s files are given to it in Moonship on its computer.</item>
-        <item quantity="other">%d files go with the words, as they are: a task\'s files are given to it in Moonship on its computer.</item>
+        <item quantity="one">This task has 1 file. Files can be changed on the computer only.</item>
+        <item quantity="other">This task has %d files. Files can be changed on the computer only.</item>
     </plurals>
     <string name="task_computer">Computer</string>
     <string name="task_computer_about">Its Core runs the task, with every window closed; times are its clock\'s.</string>

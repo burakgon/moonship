@@ -158,17 +158,40 @@ private fun TaskRow(fleet: Fleet, page: TasksPage, host: Computer, task: JSONObj
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp))
         .clickable(role = Role.Button) { fleet.open(TaskPage(host, id)) }.padding(start = 8.dp, top = 8.dp, bottom = 8.dp).testTag("task-$id"),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { RunDot(if (running) "running" else task.optJSONObject("last")?.text("end").orEmpty()) }
-        Spacer(Modifier.width(10.dp))
+        // 0.31: how the last run ended in a word, "Last: failed", not a coloured dot; the ring only while one runs.
+        if (running) Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { RunDot("running") }
+        Spacer(Modifier.width(if (running) 10.dp else 4.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(visibleText(task.text("name", 200)), color = if (on) ink.text else ink.muted, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(second, color = if (waiting) ink.warning else ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val end = task.optJSONObject("last")?.text("end").orEmpty()
+            val last = lastWords(end).takeIf { !running && !waiting }
+            Text(androidx.compose.ui.text.buildAnnotatedString {
+                if (last != null) {
+                    pushStyle(androidx.compose.ui.text.SpanStyle(color = endTone(end)))
+                    append(last)
+                    pop()
+                    append(" · ")
+                }
+                append(second)
+            }, color = if (waiting) ink.warning else ink.quiet, fontSize = 13.5.sp, lineHeight = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         val label = t(R.string.task_switch)
         Switch(on, { want -> page.switch(host, id, want) }, Modifier.padding(horizontal = 8.dp).semantics { contentDescription = label }
             .testTag("task-switch-$id"), enabled = "${host.id}/$id" !in page.switching)
     }
+}
+
+/** How the last run ended, in words: "Last: done", "Last: failed"; none before the first. */
+@Composable
+private fun lastWords(end: String): String? = when (end) {
+    "done", "quiet" -> t(R.string.task_last_done)
+    "failed" -> t(R.string.task_last_failed)
+    "stopped" -> t(R.string.task_last_stopped)
+    "missed" -> t(R.string.task_last_missed)
+    "skipped" -> t(R.string.task_last_skipped)
+    "asking" -> t(R.string.task_last_asks)
+    else -> null
 }
 
 /** How a run ended, as a dot in its colour; a turning ring while it runs. */

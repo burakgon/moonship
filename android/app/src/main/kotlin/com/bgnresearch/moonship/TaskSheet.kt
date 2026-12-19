@@ -293,9 +293,13 @@ internal fun TaskSheet(fleet: Fleet, form: TaskForm) {
     ModalBottomSheet(onDismissRequest = { if (fleet.panel === form) fleet.back() }, sheetState = sheet, containerColor = ink.sheet,
         contentColor = ink.text, sheetMaxWidth = 640.dp, modifier = Modifier.sheetEdge().testTag("task-form"),
         dragHandle = if (crowded) null else ({ BottomSheetDefaults.DragHandle() })) {
-        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
-            .padding(start = 18.dp, end = 18.dp, top = if (crowded) 12.dp else 0.dp, bottom = 18.dp)) {
-            TaskFormBody(fleet, form)
+        Column(Modifier.fillMaxWidth().imePadding()) {
+            // 0.31: Cancel, the form's name and Save in one line over it, always in sight.
+            TaskFormHead(form)
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(start = 18.dp, end = 18.dp, top = if (crowded) 4.dp else 0.dp, bottom = 18.dp)) {
+                TaskFormBody(fleet, form)
+            }
         }
     }
     if (form.picking) TaskAgents(form)
@@ -316,44 +320,55 @@ private fun TaskFormBody(fleet: Fleet, form: TaskForm) {
     LaunchedEffect(form, rows) { form.found(rows) }
     val profile = host.agentProfiles?.firstOrNull { it.id == f.profile.ifEmpty { "claude" } }
     LaunchedEffect(host, profile?.program) { profile?.program?.let { host.readModels(it) } }
-    Text(t(if (editing) R.string.task_edit_title else R.string.task_new), Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp)
-        .semantics { heading() }, color = ink.text, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
     if (form.back) Line(t(R.string.task_back), ink.quiet)
     book.warning?.let { Line(saidSentences(it), ink.warning) }
     // A computer of before 0.29 keeps no tasks; one away cannot be asked.
     val older = book.older || host.interactive && host.sidebar.list == null
     if (!host.interactive || older) {
         Line(if (older) t(R.string.task_update) else t(R.string.start_offline, visibleText(host.profile.name)), ink.warning, Modifier.testTag("task-form-away"))
-        Spacer(Modifier.height(12.dp))
-        TextButton(form::cancel, Modifier.fillMaxWidth().testTag("task-cancel")) { Text(t(R.string.cancel), color = ink.tint) }
         return
     }
+    // The computer's refusal where it is seen, under Save.
+    form.refused?.let { Line(saidSentences(it), ink.danger, Modifier.padding(bottom = 6.dp).testTag("task-form-refused")) }
 
+    // 0.31, in the drawn order: Name; When with its next runs; What to say; Where and who; the rest under More options.
     Label(t(R.string.name))
     FormGroup { WordsField(form.name, t(R.string.task_name_hint), "task-name", single = true) }
     About(t(R.string.task_name_about))
+
+    WhenGroup(form, host)
 
     Label(t(R.string.task_words))
     FormGroup { WordsField(form.words, t(R.string.task_words), "task-words", single = false) }
     About(t(R.string.task_words_about))
     if (form.files > 0) About(pluralStringResource(R.plurals.task_files, form.files, form.files), Modifier.testTag("task-files"))
 
+    Label(t(R.string.task_where_who))
     val computers = fleet.saved.filter { it.schedule.able || it === host }
     if (!editing && computers.size > 1) {
-        Label(t(R.string.task_computer))
         FormGroup {
             ChoiceRow(t(R.string.task_computer), visibleText(host.profile.name), computers.map { MenuChoice(it.id, visibleText(it.profile.name)) },
                 host.id, "task-computer") { id -> computers.firstOrNull { it.id == id }?.let(form::move) }
         }
         About(t(R.string.task_computer_about))
+        Spacer(Modifier.height(8.dp))
+    }
+    WhereGroup(form, host, book)
+    if (!f.talk) {
+        Spacer(Modifier.height(8.dp))
+        AgentGroup(form, host, profile)
     }
 
-    WhereGroup(form, host, book)
-    if (!f.talk) AgentGroup(form, host, profile)
-    WhenGroup(form, host)
+    var more by remember(form) { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 14.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button) { more = !more }
+        .testTag("task-more").padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Glyph(if (more) G.ChevronDown else G.ChevronRight, tint = ink.muted, size = 16.dp)
+        Text(t(R.string.task_more_options), Modifier.weight(1f), color = ink.text, fontSize = 15.sp, lineHeight = 20.sp)
+    }
+    if (!more) return
     if (!f.talk) MayGroup(form, profile)
 
-    Label(t(R.string.task_label_check))
+    Label(t(R.string.task_check_succeeds))
     FormGroup { FieldLine(f.check, t(R.string.task_check_hint), "task-check") { typed -> form.change { copy(check = typed) } } }
     About(t(R.string.task_check_about))
 
@@ -379,17 +394,26 @@ private fun TaskFormBody(fleet: Fleet, form: TaskForm) {
             form.change { copy(catchUp = on) }
         }
     }
+}
 
-    form.refused?.let { Line(saidSentences(it), ink.danger, Modifier.padding(top = 10.dp).testTag("task-form-refused")) }
-    Spacer(Modifier.height(16.dp))
-    val label = when {
-        editing && form.busy -> t(R.string.task_saving)
-        editing -> t(R.string.save)
-        form.busy -> t(R.string.task_making)
-        else -> t(R.string.task_make)
+/** Cancel, the form's name, and Save (Make Task for a new one) at the right, always in sight. */
+@Composable
+private fun TaskFormHead(form: TaskForm) {
+    val editing = form.id != null
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(form::cancel, Modifier.testTag("task-cancel")) { Text(t(R.string.cancel), color = ink.tint) }
+        Text(t(if (editing) R.string.task_edit_title else R.string.task_new), Modifier.weight(1f).semantics { heading() }, color = ink.text,
+            fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val label = when {
+            editing && form.busy -> t(R.string.task_saving)
+            editing -> t(R.string.save)
+            form.busy -> t(R.string.task_making)
+            else -> t(R.string.task_make_short)
+        }
+        TextButton({ form.save() }, Modifier.testTag("task-save"), enabled = form.ready) {
+            Text(label, color = if (form.ready) ink.tint else ink.quiet, fontWeight = FontWeight.SemiBold)
+        }
     }
-    MainButton(label, "task-save", form.ready, form.busy) { form.save() }
-    TextButton(form::cancel, Modifier.fillMaxWidth().padding(top = 4.dp).testTag("task-cancel")) { Text(t(R.string.cancel), color = ink.tint) }
 }
 
 /** Where each run works: a new workspace of a project from a branch, its folder itself where that is not in Git, or one
@@ -400,7 +424,6 @@ private fun WhereGroup(form: TaskForm, host: Computer, book: TaskBook) {
     val projects = projectsOf(host)
     val chosen = projects.firstOrNull { it.root == f.project }
     val plain = !f.talk && chosen != null && !chosen.git
-    Label(t(R.string.task_label_where))
     FormGroup {
         val workspace = t(if (plain) R.string.task_where_folder else R.string.task_where_new)
         val talk = t(R.string.task_where_talk)
@@ -451,7 +474,6 @@ private fun WhereGroup(form: TaskForm, host: Computer, book: TaskBook) {
 @Composable
 private fun AgentGroup(form: TaskForm, host: Computer, profile: AgentProfile?) {
     val f = form.fields
-    Label(t(R.string.task_label_agent))
     FormGroup {
         val title = profile?.title ?: AgentProgram.named(f.profile.substringBefore('@'))?.label ?: f.profile
         PickRow(t(R.string.task_label_agent), visibleText(title), "task-agent", host.agentProfiles != null) { form.picking = true }
