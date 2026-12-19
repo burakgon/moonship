@@ -46,9 +46,9 @@ internal fun ChatItem.objects(name: String): List<JSONObject> =
 
 /** A card that appears while someone types takes no press for 1.5 seconds (CONTRACT §4, rule 6). */
 @Composable
-private fun settled(card: ChatItem, typing: Boolean): Boolean {
-    var ready by remember(card.id) { mutableStateOf(!typing) }
-    LaunchedEffect(card.id) {
+private fun settled(card: ChatItem, typing: Boolean, same: String = card.id): Boolean {
+    var ready by remember(same) { mutableStateOf(!typing) }
+    LaunchedEffect(same) {
         if (!ready) {
             delay(1_500)
             ready = true
@@ -172,7 +172,7 @@ internal fun AllowCard(room: ChatRoom, card: ChatItem, space: androidx.compose.u
 @Composable
 private fun Refused(room: ChatRoom, card: ChatItem) {
     room.notTaken[card.id]?.let {
-        Text(said(it), Modifier.padding(top = 10.dp).testTag("refused-${card.id}"), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
+        Text(if (it == QuestionKeeper.LINGERS) t(R.string.chat_question_lingers) else said(it), Modifier.padding(top = 10.dp).testTag("refused-${card.id}"), color = ink.warning, fontSize = 14.sp, lineHeight = 19.sp)
     }
 }
 
@@ -267,27 +267,33 @@ internal fun visible(text: String, breaks: Boolean): String = buildString {
  * choices, "Something else…", Skip and Answer. [whole]: what it stands in scrolls, not its choices alone. */
 @Composable
 internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false) {
-    val ready = settled(card, room.draft.isNotBlank())
+    // 0.31: the same question, shown again under a new id or after a moment, takes keys at once and keeps all that was chosen
+    // and written: it is kept with the conversation (ChatRoom.answers), by what it asks, not here by its id.
+    val print = remember(card.json) { questionPrint(card.json) } ?: card.id
+    val ready = settled(card, room.draft.isNotBlank(), print)
     val questions = card.objects("questions")
     if (questions.isEmpty()) return
-    var at by remember(card.id) { mutableIntStateOf(0) }
-    val chosen = remember(card.id) { mutableStateMapOf<String, List<String>>() }
-    val own = remember(card.id) { mutableStateMapOf<String, String>() }
-    var writing by remember(card.id) { mutableStateOf(false) }
-    val question = questions[at.coerceIn(0, questions.lastIndex)]
+    val draft = room.questionDraft(card.id)
+    fun change(next: QuestionDraft) = room.questionChanged(card.id, next)
+    val at = draft.at.coerceIn(0, questions.lastIndex)
+    val chosen = draft.chosen
+    val own = draft.own
+    val writing = draft.writing
+    val question = questions[at]
     val id = question.optString("id")
     val many = question.optBoolean("many")
     val picked = chosen[id].orEmpty()
     fun finish(skip: Boolean) {
-        if (skip) chosen.remove(id)
+        val now = room.questionDraft(card.id)
+        val kept = if (skip) now.chosen - id else now.chosen
         if (at < questions.lastIndex) {
-            at++
-            writing = false
+            change(now.copy(at = at + 1, chosen = kept, writing = false))
             return
         }
+        if (skip) change(now.copy(chosen = kept))
         val answers = questions.associate { q ->
             val qid = q.optString("id")
-            qid to (chosen[qid].orEmpty() + listOfNotNull(own[qid]?.trim()?.ifEmpty { null }))
+            qid to (kept[qid].orEmpty() + listOfNotNull(now.own[qid]?.trim()?.ifEmpty { null }))
         }
         room.answer(card, answers)
     }
@@ -309,9 +315,10 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false
                 val on = cid in picked
                 Option(index + 1, choice.optString("name"), choice.optString("about").ifEmpty { null }, on, many, "choice-$cid") {
                     // From what is chosen now: two presses within one frame both count.
-                    val now = chosen[id].orEmpty()
-                    chosen[id] = if (many) (if (cid in now) now - cid else now + cid) else listOf(cid)
-                    if (!many) { own.remove(id); writing = false }
+                    val d = room.questionDraft(card.id)
+                    val now = d.chosen[id].orEmpty()
+                    val next = d.chosen + (id to if (many) (if (cid in now) now - cid else now + cid) else listOf(cid))
+                    change(if (many) d.copy(chosen = next) else d.copy(chosen = next, own = d.own - id, writing = false))
                 }
             }
             if (question.optBoolean("own")) {
@@ -321,12 +328,12 @@ internal fun QuestionCard(room: ChatRoom, card: ChatItem, whole: Boolean = false
                 LaunchedEffect(writing, at) { if (writing) focus.requestFocus() }
                 val write = {
                     if (writing) focus.requestFocus()
-                    writing = true
-                    if (!many) chosen.remove(id)
+                    val d = room.questionDraft(card.id)
+                    change(d.copy(writing = true, chosen = if (many) d.chosen else d.chosen - id))
                     Unit
                 }
                 Option(choices.size + 1, t(R.string.chat_something_else), null, on, many, "choice-own", if (!on) null else ({
-                    BasicTextField(words, { own[id] = it }, Modifier.fillMaxWidth().focusRequester(focus).testTag("own-words"),
+                    BasicTextField(words, { typed -> val d = room.questionDraft(card.id); change(d.copy(own = d.own + (id to typed))) }, Modifier.fillMaxWidth().focusRequester(focus).testTag("own-words"),
                         textStyle = TextStyle(color = ink.text, fontSize = 16.sp, lineHeight = 21.sp), cursorBrush = SolidColor(ink.tint),
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
                             capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,

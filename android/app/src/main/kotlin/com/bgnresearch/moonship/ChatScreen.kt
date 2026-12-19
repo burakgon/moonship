@@ -148,8 +148,9 @@ internal fun chatGround(): Color = Color(ink.terminal.background or 0xFF000000.t
 /** What stands under the conversation: the plan of the running turn and the composer. */
 @Composable
 private fun ChatFoot(state: WorkspaceState, session: Session, room: ChatRoom, tall: androidx.compose.ui.unit.Dp) {
-    val card = room.asking
-    if (card != null && card.json.optString("of") == "choose") {
+    // The question asked, or the one in sight a moment after it was no longer told (0.31).
+    val card = room.question
+    if (card != null) {
         // The conversation waits for it, and it stands in the composer's place: it has most of the room, and nearly all
         // while one's own words are written. Its title and its buttons stay in sight, its choices scroll between them;
         // where that leaves them no room (a phone on its side) it scrolls whole.
