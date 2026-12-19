@@ -108,7 +108,8 @@ impl Switcher {
 
     fn lay_out(&self, size: (usize, usize), scale: f64) -> Layout {
         let heads = self.rows.iter().enumerate().filter(|(_, row)| matches!(row, Row::Head(_))).map(|(at, _)| at).collect();
-        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), Some(SWITCH)).with_heads(heads)
+        // While an agent works in the folder, Switch cannot be pressed.
+        self.list.lay_out(size, scale, (self.rows.len(), usize::MAX), Some(SWITCH)).with_heads(heads).with_button_off(self.working)
     }
 
     fn item(&self, at: usize) -> Item<'_> {

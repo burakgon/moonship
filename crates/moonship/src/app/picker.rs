@@ -107,6 +107,8 @@ pub struct Layout {
     /// The rows that only say what the ones under them are.
     heads: Vec<usize>,
     button: Option<Rect>,
+    /// Its button cannot be pressed now, as what the card says tells why.
+    button_off: bool,
     /// How many rows there are, and fit.
     count: usize,
     room: usize,
@@ -166,7 +168,7 @@ impl Picker {
             let width = (Style::Heading.wide(label) * scale) as i32 + px(32.);
             Rect { x: card.x + card.width - px(12.) - width, y: card.y + card.height - px(12.) - px(30.), width, height: px(30.) }
         });
-        Layout { card, field, list, rows, heads: vec![], button, count, room: most, scale }
+        Layout { card, field, list, rows, heads: vec![], button, button_off: false, count, room: most, scale }
     }
 
     fn go(&mut self, to: usize, layout: &Layout) {
@@ -386,7 +388,7 @@ impl Picker {
             if !layout.rows.is_empty() {
                 p.text(Rect { x, width: r.x - x - p.px(10.), ..r }, note, Style::Note, Align::Start, c.secondary);
             }
-            super::look::button(&mut p, r, label, None, super::look::Kind::Primary, super::look::State::hover(self.over_button), theme);
+            super::look::button(&mut p, r, label, None, super::look::Kind::Primary, super::look::State::hover(self.over_button).off(layout.button_off), theme);
         }
         caret
     }
@@ -406,7 +408,7 @@ impl Picker {
             out.push_str(&format!("pick {at} {rect}{mark} {}{aside}\n", visible(&item.name)));
         }
         if let Some(rect) = layout.button {
-            out.push_str(&format!("button pick-done {rect}\n"));
+            out.push_str(&format!("button pick-done {rect}{}\n", if layout.button_off { " off" } else { "" }));
         }
         out
     }
@@ -415,6 +417,12 @@ impl Picker {
 impl Layout {
     pub fn with_heads(mut self, heads: Vec<usize>) -> Self {
         self.heads = heads;
+        self
+    }
+
+    /// Its button drawn as one that cannot be pressed, where `off`.
+    pub fn with_button_off(mut self, off: bool) -> Self {
+        self.button_off = off;
         self
     }
 
