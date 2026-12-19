@@ -198,14 +198,16 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
     {"n":821,"draft":{"text","at","by","after"?,"quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a
-                                          client last wrote it (0.29); `at` and `by` say when and who, `after` its place
-                                          in the conversation. An empty `text` with no quotes or files is a field emptied:
-                                          a client that holds older words for this chat lets them go rather than bring
-                                          them back. A later message of the person's that says the same words (sent,
-                                          sending, waiting or unsure), from any client or the Terminal, takes a draft of
-                                          words alone along: the chat tells it emptied, at its start and at that message.
-                                          One with quotes or files stays. What a client that keeps no draft (0.28)
-                                          changed or cleared without sending is not known to the chat
+                                          client last wrote it (0.29); `at` and `by` say when and who, `after` the number
+                                          of the next message the chat makes. An empty `text` with no quotes or files is a
+                                          field emptied: a client that holds older words for this chat lets them go rather
+                                          than bring them back. A message the chat sent at a client's word (it has the
+                                          request's `key`) whose number is at least `after` and that says the same words
+                                          (sent, sending, waiting or unsure) takes a draft of words alone along: the chat
+                                          tells it emptied, at its start and at that message. History a follower reads
+                                          back, a message moved back to wait, and one typed in the Terminal never do; one
+                                          with quotes or files stays. What a client that keeps no draft (0.28) changed or
+                                          cleared without sending is not known to the chat
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
