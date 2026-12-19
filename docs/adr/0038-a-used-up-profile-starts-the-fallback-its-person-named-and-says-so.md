@@ -21,7 +21,7 @@ This does not undo ADR-0025: the person names each step, a start says what it di
 
 ## Consequences
 
-- The fallback is kept in the profiles file of the computer that runs the agent (ADR-0025), with whether pickers show the profile and its colour, at the end of what windows read; an earlier Moonship passes over them.
+- The fallback is kept in the profiles file of the computer that runs the agent (ADR-0025), with whether pickers show the profile and its colour, and told at the end of what windows read. A Moonship of before 0.29 on that computer counts those lines among the ones it does not know, and starts its profiles without them.
 - The window applies the fallback; the Core does not. A start from a shell, as `moonship open -- agent:claude@work`, gets the profile it names.
 - Going on at a reset works for Claude Code and Codex, which tell when a plan starts anew. An agent in a Terminal and Antigravity tell no such time, and nothing is guessed.
 - A hidden profile can still be another's fallback.
