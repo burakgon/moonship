@@ -198,7 +198,8 @@ struct Clock {
     running: BTreeSet<String>,
     /// Whether the history of every task was looked at once.
     swept: bool,
-    /// Tasks whose run stopped too soon after it began to be settled yet.
+    /// Tasks whose run started, or stopped too soon after it began to be
+    /// settled yet: each looked at again until it runs or is settled.
     later: BTreeSet<String>,
 }
 
@@ -289,6 +290,10 @@ impl Clock {
                         (run.end, run.why, run.ended) = (End::Failed, why, now);
                         let _ = store::note(&task.id, &run);
                         super::tell::notify(&format!("{} did not start", task.name), &run.why, 0, &run.id);
+                    } else {
+                        // Looked at again, also where it ends before a look
+                        // sees it go.
+                        self.later.insert(task.id.clone());
                     }
                 }
                 Act::Note { slot, end, why, count } => fold(&task.id, slot, now, end, &why, count),
