@@ -2511,7 +2511,11 @@ impl AgentPicker {
                     let tick = Rect { x: r.x + p.px(10.), width: p.px(12.), ..r };
                     p.sized(tick, Icon::Check, 12., theme.accent());
                     let x = tick.x + tick.width + p.px(6.);
-                    p.text(Rect { x, width: (r.x + r.width - p.px(10.) - x).max(0), ..r }, &words, Style::Message, Align::Start, ink);
+                    // As wide as its words, a pixel more, so that none is
+                    // cut where the button was made to fit them.
+                    let room = (r.x + r.width - p.px(10.) - x).max(0);
+                    let width = if p.px(Style::Message.wide(&words)) <= room + p.px(2.) { p.px(Style::Message.wide(&words)) + 1 } else { room };
+                    p.text(Rect { x, width, ..r }, &words, Style::Message, Align::Start, ink);
                 }
                 false => p.text(r, &words, Style::Message, Align::Center, ink),
             }
