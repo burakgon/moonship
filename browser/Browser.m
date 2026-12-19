@@ -470,6 +470,7 @@ static void checkTermination(void) {
     if (!started || liveWindows || pages.count)
       return;
     started = NO;
+    forgetElementFolder();
     fn_cef_shutdown();
     [NSApp terminate:nil];
   });
@@ -601,6 +602,7 @@ static void beforeClose(cef_life_span_handler_t *self, cef_browser_t *browser) {
   [page cancel:@"The page closed"];
   [pages removeObject:page];
   pageGone(page);
+  [page forgetPictures];
   [frames removeObjectForKey:@(page.number)];
   if (selected == page)
     selected = nil;
@@ -689,38 +691,53 @@ static NSDictionary *dictionary(const void *bytes, size_t length) {
   return [value isKindOfClass:NSDictionary.class] ? value : nil;
 }
 
+// The words of an answer's error, where it has them.
+static NSString *failure(NSDictionary *value) {
+  return pageLine(value[@"message"], 500) ?: @"Chromium command failed";
+}
+
 static void methodResult(cef_dev_tools_message_observer_t *self, cef_browser_t *browser, int serial,
                          int success, const void *bytes, size_t length) {
   Page *page = pageFor(browser);
   releaseCEF(browser);
-  if (serial > 500000000 && serial == page.capture.ticket) {
-    NSString *frame =
-        success && length <= 32 * 1024 * 1024 ? dictionary(bytes, length)[@"data"] : nil;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      if (serial == page.capture.ticket)
-        [page.capture receive:frame];
-    });
-    return;
-  }
-  if (serial > 1100000000 && serial < 1200000000) {
-    NSDictionary *value = length <= 32 * 1024 * 1024 ? dictionary(bytes, length) : nil;
-    [page answered:serial
-            result:success ? value : nil
-             error:success && value ? nil : value[@"message"] ?: @"Chromium command failed"];
-    return;
-  }
-  if (!page.pending || serial != page.serial)
-    return;
-  if (length > 32 * 1024 * 1024) {
-    [page cancel:@"Chromium response too large"];
-    return;
-  }
-  NSDictionary *value = dictionary(bytes, length);
-  if (!value) {
-    [page cancel:@"Malformed Chromium response"];
-    return;
-  }
-  [page received:value error:success ? nil : value[@"message"] ?: @"Chromium command failed"];
+  guarded(page, ^{
+    if (serial > 500000000 && serial == page.capture.ticket) {
+      NSString *frame = success && length <= 32 * 1024 * 1024
+                            ? pageText(dictionary(bytes, length)[@"data"], NSUIntegerMax)
+                            : nil;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        guarded(page, ^{
+          if (serial == page.capture.ticket)
+            [page.capture receive:frame];
+        }, nil);
+      });
+      return;
+    }
+    if (serial > 1100000000 && serial < 1200000000) {
+      // Over its limit, an answer is not even parsed.
+      if (length > [page limitOf:serial]) {
+        [page answered:serial result:nil error:@"too large"];
+        return;
+      }
+      NSDictionary *value = dictionary(bytes, length);
+      [page answered:serial
+              result:success ? value : nil
+               error:success && value ? nil : failure(value)];
+      return;
+    }
+    if (!page.pending || serial != page.serial)
+      return;
+    if (length > 32 * 1024 * 1024) {
+      [page cancel:@"Chromium response too large"];
+      return;
+    }
+    NSDictionary *value = dictionary(bytes, length);
+    if (!value) {
+      [page cancel:@"Malformed Chromium response"];
+      return;
+    }
+    [page received:value error:success ? nil : failure(value)];
+  }, nil);
 }
 
 static void devToolsEvent(cef_dev_tools_message_observer_t *self, cef_browser_t *browser,
@@ -738,9 +755,11 @@ static void devToolsEvent(cef_dev_tools_message_observer_t *self, cef_browser_t 
       ![event isEqual:@"Runtime.executionContextDestroyed"] &&
       ![event isEqual:@"Runtime.executionContextsCleared"] && ![event isEqual:@"Log.entryAdded"])
     return;
-  NSDictionary *info = dictionary(bytes, length);
-  if (info)
-    [page observe:event info:info];
+  guarded(page, ^{
+    NSDictionary *info = dictionary(bytes, length);
+    if (info)
+      [page observe:event info:info];
+  }, nil);
 }
 
 static cef_browser_view_delegate_t *popupDelegate(cef_browser_view_delegate_t *self,
@@ -923,6 +942,7 @@ static NSString *startChromium(void) {
   if (!root)
     return error;
   forgetFolders();
+  forgetDeadElementFolders();
   cef_settings_t options = {.size = sizeof(options),
                             .external_message_pump = 1,
                             .log_severity = LOGSEVERITY_WARNING,
@@ -1186,6 +1206,8 @@ static void observePage(Page *page) {
   else if ([op isEqual:@"pick-many"])
     [self pickElements];
   else if ([op isEqual:@"elements-clear"])
+    [self discardElements];
+  else if ([op isEqual:@"elements-sent"])
     [self clearElements];
   else if ([op isEqual:@"close"])
     [self requestClose];
@@ -1328,10 +1350,22 @@ void browserNotice(Page *page, NSString *message) {
     [alert beginSheetModalForWindow:browserSheetParent() completionHandler:nil];
   }
 }
-NSData *jsonData(id value) {
-  return [NSJSONSerialization dataWithJSONObject:value
-                                         options:NSJSONWritingFragmentsAllowed
-                                           error:NULL];
+void guarded(Page *page, void (^work)(void), void (^instead)(void)) {
+  @try {
+    work();
+  } @catch (NSException *exception) {
+    if (instead)
+      instead();
+    // Told once a minute at most: a page may send the same again and again.
+    static CFAbsoluteTime told;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (now - told < 60)
+      return;
+    told = now;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      browserNotice(page, @"Moonship left out something a page sent that it could not read.");
+    });
+  }
 }
 BOOL webURL(NSString *url) {
   if (![url isKindOfClass:NSString.class] || url.length > 65536 ||
@@ -1751,11 +1785,7 @@ const char *moonship_browser_action_v2(void *raw, const char *action,
     return "ok";
   }
   if ([op isEqual:@"forget-element"] && page && tokens.count == 3) {
-    NSIndexSet *at = [page.elements indexesOfObjectsPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
-      return [e[@"number"] intValue] == [tokens[2] intValue];
-    }];
-    [page.elements removeObjectsAtIndexes:at];
-    notifyWindow(page.number, PageElements);
+    [page forgetElement:[tokens[2] intValue]];
     return "ok";
   }
   // Cookies brought from another browser into a profile.

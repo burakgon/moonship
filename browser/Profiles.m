@@ -9,6 +9,7 @@
 #include "include/capi/cef_download_handler_capi.h"
 #include <dlfcn.h>
 #include <stdatomic.h>
+#include <stdio.h>
 
 static __typeof__(&cef_request_context_create_context) createContext;
 
@@ -121,19 +122,30 @@ void setProfiles(NSDictionary *list) {
     }
 }
 
-// The folders of profiles deleted or cleared, removed before Chromium
-// starts, when nothing has them open.
+// The folders of profiles deleted or cleared, before Chromium starts,
+// when nothing has them open: each is renamed aside at once, which a
+// folder of a gigabyte takes no longer than an empty one, and removed on
+// a queue of its own. What a run left aside goes too.
 void forgetFolders(void) {
   NSString *error = nil;
   NSString *root = chromiumRoot(&error);
   if (!root)
     return;
+  NSFileManager *files = NSFileManager.defaultManager;
   NSSet *live = [NSSet setWithArray:[known.allValues valueForKey:@"folder"]];
-  for (NSString *folder in gone)
-    if (![live containsObject:folder])
-      [NSFileManager.defaultManager
-          removeItemAtPath:[root stringByAppendingPathComponent:folder]
-                     error:nil];
+  for (NSString *folder in gone) {
+    if ([live containsObject:folder])
+      continue;
+    NSString *aside = [root stringByAppendingPathComponent:
+        [@".gone-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    rename([root stringByAppendingPathComponent:folder].fileSystemRepresentation,
+           aside.fileSystemRepresentation);
+  }
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    for (NSString *name in [files contentsOfDirectoryAtPath:root error:nil])
+      if ([name hasPrefix:@".gone-"])
+        [files removeItemAtPath:[root stringByAppendingPathComponent:name] error:nil];
+  });
 }
 
 // The profiles, for `browser profiles`: the default first.
@@ -264,7 +276,7 @@ static struct {
 } import;
 static BOOL importing, writing;
 static NSUInteger generation, pending, imported, failed, removed;
-static NSArray<NSString *> *importSites;
+static NSSet<NSString *> *importHosts;
 static NSArray<NSDictionary *> *importCookiesList;
 static cef_cookie_manager_t *importManager;
 static NSString *importError;
@@ -292,19 +304,19 @@ static int visitorDrop(cef_base_ref_counted_t *b) {
 }
 static int writtenDrop(cef_base_ref_counted_t *b) { return atomic_fetch_sub(writtenCount(b), 1) == 1; }
 
-static BOOL ofChosenSite(NSString *domain) {
+// A cookie the profile has goes where the import brings one of its host:
+// the window names each host the reader took, by the reader's own rule of
+// what belongs to a ticked site, and nothing is matched by its end here.
+static BOOL replaced(NSString *domain) {
   NSString *host = domain.lowercaseString;
   while ([host hasPrefix:@"."])
     host = [host substringFromIndex:1];
-  for (NSString *site in importSites)
-    if ([host isEqual:site] || [host hasSuffix:[@"." stringByAppendingString:site]])
-      return YES;
-  return NO;
+  return [importHosts containsObject:host];
 }
 
 static int visitCookie(cef_cookie_visitor_t *self, const cef_cookie_t *cookie, int count,
                        int total, int *deleteCookie) {
-  if (ofChosenSite(cefText(&cookie->domain))) {
+  if (replaced(cefText(&cookie->domain))) {
     *deleteCookie = 1;
     removed++;
   }
@@ -341,14 +353,14 @@ static void writeAll(NSUInteger asked) {
     cookie.value = cefString(c[@"value"]);
     cookie.domain = cefString(c[@"domain"]);
     cookie.path = cefString(c[@"path"]);
-    cookie.secure = [c[@"secure"] boolValue];
-    cookie.httponly = [c[@"httponly"] boolValue];
-    long long expires = [c[@"expires"] longLongValue];
+    cookie.secure = pageNumber(c[@"secure"]) != 0;
+    cookie.httponly = pageNumber(c[@"httponly"]) != 0;
+    long long expires = (long long)MAX(0, MIN(pageNumber(c[@"expires"]), 253402300799.0));
     if (expires > 0) {
       cookie.has_expires = 1;
       cookie.expires.val = (expires + 11644473600LL) * 1000000LL;
     }
-    cookie.same_site = (cef_cookie_same_site_t)[c[@"samesite"] intValue];
+    cookie.same_site = (cef_cookie_same_site_t)MAX(0, MIN(pageNumber(c[@"samesite"]), 3));
     cookie.priority = CEF_COOKIE_PRIORITY_MEDIUM;
     cef_string_t url = cefString(c[@"url"]);
     import.written.base.add_ref(&import.written.base);
@@ -383,20 +395,21 @@ static void finishImport(NSString *error) {
   notifyWindow(0, PageImported);
 }
 
-// {"profile": id, "sites": [site], "cookies": [{url, name, value, domain,
-// path, secure, httponly, expires, samesite}]}: the domain empty for a
-// cookie of its host alone, expires in seconds since 1970 or 0.
+// {"profile": id, "sites": [site], "replace": [host], "cookies": [{url,
+// name, value, domain, path, secure, httponly, expires, samesite}]}: the
+// domain empty for a cookie of its host alone, expires in seconds since
+// 1970 or 0; the profile's cookies of the hosts of "replace" go first.
 void importCookies(NSString *profile, NSData *json) {
   if (importing)
     return;
   NSDictionary *asked = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
   NSArray *cookies = [asked isKindOfClass:NSDictionary.class] ? asked[@"cookies"] : nil;
-  NSArray *sites = [asked isKindOfClass:NSDictionary.class] ? asked[@"sites"] : nil;
+  NSArray *hosts = [asked isKindOfClass:NSDictionary.class] ? asked[@"replace"] : nil;
   importing = YES;
   writing = NO;
   imported = failed = removed = 0;
   importError = nil;
-  if (![cookies isKindOfClass:NSArray.class] || ![sites isKindOfClass:NSArray.class]) {
+  if (![cookies isKindOfClass:NSArray.class] || ![hosts isKindOfClass:NSArray.class]) {
     finishImport(@"The cookies to bring were not readable.");
     return;
   }
@@ -409,9 +422,11 @@ void importCookies(NSString *profile, NSData *json) {
     else
       failed++;
   importCookiesList = valid;
-  importSites = [sites filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id site, NSDictionary *b) {
-    return [site isKindOfClass:NSString.class] && [site length] > 0;
-  }]];
+  NSMutableSet *named = [NSMutableSet set];
+  for (id host in hosts)
+    if ([host isKindOfClass:NSString.class] && [host length])
+      [named addObject:[host lowercaseString]];
+  importHosts = named.copy;
   cef_request_context_t *context = contextFor(profile);
   importManager = context ? context->get_cookie_manager(context, NULL) : NULL;
   releaseRef(context);

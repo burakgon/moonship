@@ -2,11 +2,15 @@
 // debugging nor a browser-wide DevTools endpoint is exposed to clients.
 #import "Page.h"
 #import <ImageIO/ImageIO.h>
+#include <errno.h>
+#include <signal.h>
 
 // Chrome can return a transparent surface for pages that rely on the
 // browser's white canvas. Composite only the PNG, never change the DOM or
 // override the site's colors. Leave raw CDP captures untouched.
 NSData *opaqueScreenshot(NSString *encoded) {
+  if (![encoded isKindOfClass:NSString.class])
+    return nil;
   NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
   if (!data.length)
     return nil;
@@ -51,8 +55,9 @@ NSData *opaqueScreenshot(NSString *encoded) {
   return saved ? png : nil;
 }
 
-static NSString *literal(NSString *s) {
-  return [[NSString alloc] initWithData:jsonData(s) encoding:NSUTF8StringEncoding];
+static NSString *literal(id s) {
+  NSData *data = jsonData(s);
+  return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
 }
 
 static NSNumber *number(NSString *s, int min, int max) {
@@ -115,7 +120,7 @@ static NSString *sourceOf(NSDictionary *stack) {
   NSDictionary *top = [frames isKindOfClass:NSArray.class] ? frames.firstObject : nil;
   if (![top isKindOfClass:NSDictionary.class] || ![top[@"url"] isKindOfClass:NSString.class] || ![top[@"url"] length])
     return @"";
-  return [NSString stringWithFormat:@"%@:%d", top[@"url"], [top[@"lineNumber"] intValue] + 1];
+  return [NSString stringWithFormat:@"%@:%.0f", top[@"url"], pageNumber(top[@"lineNumber"]) + 1];
 }
 
 static NSString *shortText(NSString *s) {
@@ -152,15 +157,20 @@ static NSString *const soundScript =
 // gathers it (src/main/browser/element-grab/browser-grab-payload.ts): its
 // selector, text, HTML and the attributes that are safe to share, its
 // accessible role and name, the styles that matter and are not the
-// defaults, where it lies and the elements around it. Values of fields,
-// handlers and what looks like a secret are left out; addresses lose
-// their query.
+// defaults, where it lies and the elements around it. It runs in a world of
+// Moonship's own, which the page's own scripts do not reach. Left out:
+// values of fields and text areas, scripts and handlers, every data-
+// attribute of the copy, srcset, poster and formaction, and what looks like
+// a secret: a key of a known shape, a JSON web token, an Authorization
+// line; addresses lose their query, those in styles too.
 static NSString *const elementScript =
     @"function () { const el = this; const cs = getComputedStyle(el); const r = el.getBoundingClientRect();"
     @"const clip = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n) + '…' : s; };"
-    @"const hide = s => String(s || '').replace(/\\b(eyJ[\\w-]{8,}\\.[\\w-]{8,}\\.[\\w-]{8,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|xox[abpr]-[A-Za-z0-9-]{10,})\\b/g, '[hidden]');"
+    @"const hide = s => String(s || '').replace(/\\b(Authorization\\s*:\\s*)(?:(?:Bearer|Basic|Token)\\s+)?\\S+/gi, '$1[hidden]')"
+    @"  .replace(/\\b(eyJ[\\w-]{8,}\\.[\\w-]{8,}\\.[\\w-]{8,}|sk-[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|glpat-[0-9A-Za-z_-]{20,}|npm_[A-Za-z0-9]{36}|xox[abpr]-[A-Za-z0-9-]{10,})\\b/g, '[hidden]');"
     @"const secret = /(token|secret|passw|api[_-]?key|auth|session|cookie|bearer|csrf)/i;"
     @"const plain = u => { try { const a = new URL(u, location.href); a.search = ''; a.hash = ''; a.username = ''; a.password = ''; return a.href; } catch (e) { return ''; } };"
+    @"const unquery = s => String(s || '').replace(/url\\(\\s*(['\"]?)([^'\")]*)\\1\\s*\\)/gi, (m, q, u) => 'url(' + q + plain(u) + q + ')');"
     @"const esc = s => CSS.escape(s);"
     @"const selector = (() => { if (el.id && document.querySelectorAll('#' + esc(el.id)).length === 1) return '#' + esc(el.id);"
     @"  const parts = []; let n = el;"
@@ -175,40 +185,71 @@ static NSString *const elementScript =
     @"const keep = ['id', 'class', 'name', 'type', 'role', 'href', 'src', 'alt', 'title', 'placeholder', 'for', 'action', 'method'];"
     @"const attributes = {};"
     @"for (const a of el.attributes) { if (!keep.includes(a.name) && !a.name.startsWith('aria-') && !a.name.startsWith('data-test')) continue;"
-    @"  if (secret.test(a.name)) continue;"
+    @"  if (secret.test(a.name) || Object.keys(attributes).length >= 24) continue;"
     @"  attributes[a.name] = clip(hide(['href', 'src', 'action'].includes(a.name) ? plain(a.value) : a.value), 200); }"
     @"const copy = el.cloneNode(true);"
     @"for (const n of [copy, ...copy.querySelectorAll('*')]) {"
-    @"  for (const a of [...n.attributes]) if (a.name === 'value' || secret.test(a.name) || /^on/i.test(a.name) || (a.name === 'style' && a.value.length > 300)) n.removeAttribute(a.name);"
+    @"  for (const a of [...n.attributes]) if (/^(on|data-)/i.test(a.name) || /^(value|srcset|poster|formaction)$/i.test(a.name) || secret.test(a.name) || (a.name === 'style' && a.value.length > 300)) n.removeAttribute(a.name);"
     @"    else if (['href', 'src', 'action'].includes(a.name)) n.setAttribute(a.name, plain(a.value));"
-    @"  if (n.localName === 'script' || n.localName === 'style') n.textContent = '';"
+    @"    else if (a.name === 'style') n.setAttribute(a.name, unquery(a.value));"
+    @"  if (n.localName === 'script' || n.localName === 'style' || n.localName === 'textarea') n.textContent = '';"
     @"  if (n.localName === 'path') n.removeAttribute('d'); }"
     @"const names = ['display', 'position', 'width', 'height', 'margin', 'padding', 'color', 'background-color', 'background-image', 'border', 'border-radius', 'font-family', 'font-size', 'font-weight', 'line-height', 'letter-spacing', 'text-align', 'gap', 'flex-direction', 'align-items', 'justify-content', 'grid-template-columns', 'z-index', 'opacity', 'box-shadow', 'overflow', 'cursor'];"
     @"const plainValues = new Set(['auto', 'normal', 'none', 'static', '0px', 'rgba(0, 0, 0, 0)', 'transparent', 'start', 'visible', '1', 'row', 'stretch']);"
-    @"const styles = {}; for (const name of names) { const v = cs.getPropertyValue(name); if (v && !plainValues.has(v)) styles[name] = clip(v, 200); }"
+    @"const styles = {}; for (const name of names) { const v = cs.getPropertyValue(name); if (v && !plainValues.has(v)) styles[name] = clip(hide(unquery(v)), 200); }"
     @"const text = clip(hide((el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim()), 200);"
     @"const roles = { a: 'link', button: 'button', input: 'textbox', select: 'combobox', textarea: 'textbox', img: 'img', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', nav: 'navigation', main: 'main', form: 'form', ul: 'list', ol: 'list', li: 'listitem', table: 'table', dialog: 'dialog' };"
-    @"const role = el.getAttribute('role') || (el.localName === 'input' && ['checkbox', 'radio', 'button', 'submit'].includes(el.type) ? (el.type === 'submit' ? 'button' : el.type) : roles[el.localName] || '');"
+    @"const role = clip(el.getAttribute('role') || (el.localName === 'input' && ['checkbox', 'radio', 'button', 'submit'].includes(el.type) ? (el.type === 'submit' ? 'button' : el.type) : roles[el.localName] || ''), 60);"
     @"const label = el.labels && el.labels[0] ? el.labels[0].innerText : '';"
     @"const name = clip(hide(el.getAttribute('aria-label') || el.getAttribute('alt') || label || el.getAttribute('title') || el.getAttribute('placeholder') || text), 120);"
-    @"const around = []; for (let n = el.parentElement; n && around.length < 8 && n !== document.documentElement; n = n.parentElement) around.unshift(n.localName + (n.id ? '#' + n.id : ''));"
+    @"const around = []; for (let n = el.parentElement; n && around.length < 8 && n !== document.documentElement; n = n.parentElement) around.unshift(n.localName + (n.id ? '#' + clip(n.id, 40) : ''));"
     @"return { tag: el.localName, selector, text, html: clip(hide(copy.outerHTML), 4096), attributes, role, name, styles, path: around.join(' > '),"
     @"  rect: { x: r.x, y: r.y, width: r.width, height: r.height }, scroll: { x: scrollX, y: scrollY }, viewport: { width: innerWidth, height: innerHeight },"
-    @"  url: plain(location.href), title: clip(document.title, 200) }; }";
+    @"  url: plain(location.href), title: clip(hide(document.title), 200) }; }";
 
-// Where the pictures of elements go: a folder of this run's own.
+// Where the pictures of elements go: a folder of this run's own, in this
+// user's temporary folder.
+static NSString *elementFolderPath(void) {
+  return [NSTemporaryDirectory()
+      stringByAppendingPathComponent:[NSString stringWithFormat:@"moonship-elements-%d", getpid()]];
+}
 static NSString *elementFolder(void) {
-  static NSString *folder;
-  if (!folder) {
-    folder = [NSTemporaryDirectory()
-        stringByAppendingPathComponent:[NSString stringWithFormat:@"moonship-elements-%d",
-                                                                  getpid()]];
-    [NSFileManager.defaultManager createDirectoryAtPath:folder
-                            withIntermediateDirectories:YES
-                                             attributes:@{NSFilePosixPermissions : @0700}
-                                                  error:nil];
-  }
+  NSString *folder = elementFolderPath();
+  [NSFileManager.defaultManager createDirectoryAtPath:folder
+                          withIntermediateDirectories:YES
+                                           attributes:@{NSFilePosixPermissions : @0700}
+                                                error:nil];
   return folder;
+}
+// An element's picture, where it is one of this run's.
+static void removePicture(id path) {
+  if ([path isKindOfClass:NSString.class] && [path length] &&
+      [[path stringByDeletingLastPathComponent] isEqual:elementFolderPath()])
+    [NSFileManager.defaultManager removeItemAtPath:path error:nil];
+}
+void forgetElementFolder(void) {
+  [NSFileManager.defaultManager removeItemAtPath:elementFolderPath() error:nil];
+}
+// The folders of Apps that are gone: their pictures stayed when they died.
+void forgetDeadElementFolders(void) {
+  NSString *temporary = NSTemporaryDirectory();
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSFileManager *files = NSFileManager.defaultManager;
+    for (NSString *name in [files contentsOfDirectoryAtPath:temporary error:nil]) {
+      if (![name hasPrefix:@"moonship-elements-"])
+        continue;
+      NSString *digits = [name substringFromIndex:18];
+      NSScanner *scan = [NSScanner scannerWithString:digits];
+      int pid = 0;
+      if (!digits.length || digits.length > 9 || ![scan scanInt:&pid] || !scan.isAtEnd || pid <= 0 ||
+          pid == getpid())
+        continue;
+      // Alive, or another user's to tell: left alone.
+      if (kill(pid, 0) == 0 || errno != ESRCH)
+        continue;
+      [files removeItemAtPath:[temporary stringByAppendingPathComponent:name] error:nil];
+    }
+  });
 }
 
 @implementation Page (Control)
@@ -276,58 +317,122 @@ static NSString *elementFolder(void) {
 }
 // A DevTools method of the window's own, answered to `done` on the main
 // thread: its ids are apart from an agent's and from inspection's.
-- (void)ask:(NSString *)method params:(NSDictionary *)params done:(Completion)done {
+// An answer over `limit` bytes is not parsed: `done` hears "too large".
+- (void)ask:(NSString *)method
+     params:(NSDictionary *)params
+      limit:(NSUInteger)limit
+       done:(Completion)done {
   static int next;
   next = next % 90000000 + 1;
   int serial = 1100000000 + next;
+  // A value JSON cannot hold is not sent: jsonData answers nil for it.
   NSData *message = jsonData(@{@"id" : @(serial), @"method" : method, @"params" : params});
   if (!self.calls)
     self.calls = [NSMutableDictionary dictionary];
+  if (!self.callLimits)
+    self.callLimits = [NSMutableDictionary dictionary];
   if (!host || !message || !host->send_dev_tools_message(host, message.bytes, message.length)) {
     done(nil, @"Chromium rejected the command");
     return;
   }
   self.calls[@(serial)] = done;
+  self.callLimits[@(serial)] = @(limit);
+}
+- (NSUInteger)limitOf:(int)serial {
+  NSNumber *limit = self.callLimits[@(serial)];
+  return limit ? limit.unsignedIntegerValue : 32 * 1024 * 1024;
 }
 - (void)answered:(int)serial result:(NSDictionary *)result error:(NSString *)error {
   Completion done = self.calls[@(serial)];
   [self.calls removeObjectForKey:@(serial)];
+  [self.callLimits removeObjectForKey:@(serial)];
   if (done)
     dispatch_async(dispatch_get_main_queue(), ^{
-      done(result, error);
+      guarded(self, ^{
+        done(result, error);
+      }, nil);
     });
 }
 // What it shows of the element of `node` now, its picture cut from the
-// page as it is seen.
+// page as it is seen. Its script runs in a world of Moonship's own in a
+// frame of the page, where the page's changes to prototypes and globals do
+// not reach: the frames are tried in turn, the main one first, until one
+// holds the element.
 - (void)keepElement:(NSNumber *)node {
   if (self.elements.count >= 32) {
     browserNotice(self, @"32 elements are pointed at: send them before pointing at more.");
     return;
   }
+  [self ask:@"Page.getFrameTree"
+       params:@{}
+        limit:1024 * 1024
+         done:^(NSDictionary *tree, NSString *error) {
+           NSMutableArray<NSString *> *frames = [NSMutableArray array];
+           NSMutableArray *walk = [NSMutableArray array];
+           if (pageObject(tree[@"frameTree"]))
+             [walk addObject:tree[@"frameTree"]];
+           while (walk.count && frames.count < 16) {
+             NSDictionary *at = pageObject(walk.firstObject);
+             [walk removeObjectAtIndex:0];
+             NSString *frame = pageText(pageObject(at[@"frame"])[@"id"], 256);
+             if (frame.length)
+               [frames addObject:frame];
+             id children = at[@"childFrames"];
+             if ([children isKindOfClass:NSArray.class] && walk.count < 64)
+               [walk addObjectsFromArray:children];
+           }
+           [self keepElement:node frames:frames at:0];
+         }];
+}
+- (void)keepElement:(NSNumber *)node frames:(NSArray<NSString *> *)frames at:(NSUInteger)at {
+  if (at >= frames.count) {
+    [self dropElement];
+    return;
+  }
+  void (^next)(void) = ^{
+    [self keepElement:node frames:frames at:at + 1];
+  };
   NSString *group = @"moonship-elements";
-  [self ask:@"DOM.resolveNode"
-       params:@{@"backendNodeId" : node, @"objectGroup" : group}
-         done:^(NSDictionary *found, NSString *error) {
-           NSString *object = found[@"object"][@"objectId"];
-           if (![object isKindOfClass:NSString.class])
+  [self ask:@"Page.createIsolatedWorld"
+       params:@{@"frameId" : frames[at], @"worldName" : @"Moonship elements"}
+        limit:16 * 1024
+         done:^(NSDictionary *world, NSString *error) {
+           id context = world[@"executionContextId"];
+           if (![context isKindOfClass:NSNumber.class]) {
+             next();
              return;
-           [self ask:@"Runtime.callFunctionOn"
-                params:@{@"objectId" : object, @"functionDeclaration" : elementScript, @"returnByValue" : @YES}
-                  done:^(NSDictionary *result, NSString *error) {
-                    [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : group}];
-                    NSDictionary *value = result[@"result"][@"value"];
-                    if (![value isKindOfClass:NSDictionary.class])
+           }
+           [self ask:@"DOM.resolveNode"
+                params:@{@"backendNodeId" : node, @"executionContextId" : context, @"objectGroup" : group}
+                 limit:64 * 1024
+                  done:^(NSDictionary *found, NSString *error) {
+                    NSString *object = pageText(pageObject(found[@"object"])[@"objectId"], 1024);
+                    if (!object.length) {
+                      next();
                       return;
-                    [self keepElement:value picture:YES];
+                    }
+                    [self ask:@"Runtime.callFunctionOn"
+                         params:@{@"objectId" : object, @"functionDeclaration" : elementScript, @"returnByValue" : @YES}
+                          limit:ElementAnswer
+                           done:^(NSDictionary *result, NSString *error) {
+                             [self inspection:@"Runtime.releaseObjectGroup" params:@{@"objectGroup" : group}];
+                             NSMutableDictionary *entry = elementEntry(pageObject(result[@"result"])[@"value"]);
+                             if (entry)
+                               [self keepElement:entry picture:YES];
+                             else
+                               [self dropElement];
+                           }];
                   }];
          }];
 }
-- (void)keepElement:(NSDictionary *)value picture:(BOOL)picture {
-  NSDictionary *r = value[@"rect"], *scroll = value[@"scroll"], *view = value[@"viewport"];
-  double x = MAX([r[@"x"] doubleValue], 0), y = MAX([r[@"y"] doubleValue], 0);
-  double right = MIN([r[@"x"] doubleValue] + [r[@"width"] doubleValue], [view[@"width"] doubleValue]);
-  double bottom = MIN([r[@"y"] doubleValue] + [r[@"height"] doubleValue], [view[@"height"] doubleValue]);
-  NSMutableDictionary *entry = value.mutableCopy;
+// An element pressed but left out: its answer was over its limit, or could
+// not be read. The card says how many.
+- (void)dropElement {
+  self.elementsDropped++;
+  tellState(self);
+  notifyWindow(self.number, PageElements);
+}
+- (void)keepElement:(NSMutableDictionary *)entry picture:(BOOL)picture {
   entry[@"note"] = @"";
   entry[@"picture"] = @"";
   static int counter;
@@ -337,24 +442,17 @@ static NSString *elementFolder(void) {
       [self.elements addObject:entry];
     notifyWindow(self.number, PageElements);
   };
-  if (!picture || right - x < 2 || bottom - y < 2) {
+  NSDictionary *clip = picture ? elementClip(entry) : nil;
+  if (!clip) {
     keep();
     return;
   }
-  double side = MAX(right - x, bottom - y);
-  double scale = side > 1600 ? 1600 / side : 1;
-  NSDictionary *clip = @{
-    @"x" : @(x + [scroll[@"x"] doubleValue]),
-    @"y" : @(y + [scroll[@"y"] doubleValue]),
-    @"width" : @(right - x),
-    @"height" : @(bottom - y),
-    @"scale" : @(scale)
-  };
   [self ask:@"Page.captureScreenshot"
        params:@{@"format" : @"png", @"clip" : clip}
+        limit:8 * 1024 * 1024
          done:^(NSDictionary *shot, NSString *error) {
-           NSData *png = [shot[@"data"] isKindOfClass:NSString.class]
-               ? [[NSData alloc] initWithBase64EncodedString:shot[@"data"] options:0] : nil;
+           NSString *data = pageText(shot[@"data"], NSUIntegerMax);
+           NSData *png = data ? [[NSData alloc] initWithBase64EncodedString:data options:0] : nil;
            if (png.length && png.length <= 4 * 1024 * 1024) {
              NSString *path = [elementFolder() stringByAppendingPathComponent:
                  [NSString stringWithFormat:@"element-%d-%@.png", self.number, entry[@"number"]]];
@@ -366,9 +464,36 @@ static NSString *elementFolder(void) {
            keep();
          }];
 }
+// The list emptied, as when its elements went to an agent: their pictures
+// stay for the agent to read, until the page closes or Moonship quits.
 - (void)clearElements {
   [self.elements removeAllObjects];
+  self.elementsDropped = 0;
+  tellState(self);
   notifyWindow(self.number, PageElements);
+}
+// The list thrown away, the pictures of what it held with it.
+- (void)discardElements {
+  for (NSDictionary *element in self.elements)
+    removePicture(element[@"picture"]);
+  [self clearElements];
+}
+- (void)forgetElement:(int)number {
+  NSIndexSet *at = [self.elements indexesOfObjectsPassingTest:^BOOL(NSDictionary *e, NSUInteger i, BOOL *stop) {
+    return [e[@"number"] intValue] == number;
+  }];
+  for (NSDictionary *element in [self.elements objectsAtIndexes:at])
+    removePicture(element[@"picture"]);
+  [self.elements removeObjectsAtIndexes:at];
+  notifyWindow(self.number, PageElements);
+}
+// Every picture of the page's, sent ones too: it closed.
+- (void)forgetPictures {
+  NSString *folder = elementFolderPath();
+  NSString *prefix = [NSString stringWithFormat:@"element-%d-", self.number];
+  for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder error:nil])
+    if ([name hasPrefix:prefix])
+      removePicture([folder stringByAppendingPathComponent:name]);
 }
 - (void)addError:(NSString *)kind text:(NSString *)text where:(NSString *)where {
   if (!self.errors)
@@ -397,6 +522,7 @@ static NSString *elementFolder(void) {
     @"sound" : @(sound),
     @"errors" : @(self.errorCount),
     @"elements" : @(self.elements.count),
+    @"dropped" : @(self.elementsDropped),
     @"pointing" : @(self.pickingMany)
   };
 }
@@ -478,7 +604,11 @@ static NSString *elementFolder(void) {
   dispatch_async(dispatch_get_main_queue(), ^{
     if (self.generation != generation || !self.response)
       return;
-    callback(result, error);
+    guarded(self, ^{
+      callback(result, error);
+    }, ^{
+      [self cancel:@"Moonship could not read Chromium's answer."];
+    });
   });
 }
 - (void)observe:(NSString *)event info:(NSDictionary *)info {
@@ -489,7 +619,9 @@ static NSString *elementFolder(void) {
         [info[@"backendNodeId"] isKindOfClass:NSNumber.class]) {
       NSNumber *node = info[@"backendNodeId"];
       dispatch_async(dispatch_get_main_queue(), ^{
-        [self keepElement:node];
+        guarded(self, ^{
+          [self keepElement:node];
+        }, nil);
         // On to the next, as long as pointing lasts.
         if (self.picking)
           [self armPicking];
@@ -541,7 +673,9 @@ static NSString *elementFolder(void) {
     });
   } else if ([event isEqual:@"Runtime.consoleAPICalled"]) {
     NSMutableArray *args = [NSMutableArray array];
-    for (NSDictionary *item in info[@"args"]) {
+    id given = info[@"args"];
+    for (id each in [given isKindOfClass:NSArray.class] ? given : @[]) {
+      NSDictionary *item = pageObject(each);
       id value = item[@"value"] ?: item[@"description"];
       if (value)
         [args addObject:shortText([value isKindOfClass:NSString.class] ? value : literal(value))];
@@ -549,36 +683,34 @@ static NSString *elementFolder(void) {
         break;
     }
     append(self.console, @{
-      @"type" : info[@"type"] ?: @"log",
+      @"type" : pageLine(info[@"type"], 64) ?: @"log",
       @"text" : shortText([args componentsJoinedByString:@" "])
     });
     if ([info[@"type"] isEqual:@"error"] || [info[@"type"] isEqual:@"assert"])
       [self addError:@"console" text:[args componentsJoinedByString:@" "] where:sourceOf(info[@"stackTrace"])];
   } else if ([event isEqual:@"Runtime.exceptionThrown"]) {
-    NSDictionary *detail = info[@"exceptionDetails"];
-    append(self.console, @{
-      @"type" : @"exception",
-      @"text" : shortText(detail[@"exception"][@"description"] ?: detail[@"text"])
-    });
+    NSDictionary *detail = pageObject(info[@"exceptionDetails"]);
+    NSString *said = pageText(pageObject(detail[@"exception"])[@"description"], 2048) ?: pageText(detail[@"text"], 2048) ?: @"";
+    append(self.console, @{@"type" : @"exception", @"text" : said});
     NSString *where = [detail[@"url"] isKindOfClass:NSString.class] && [detail[@"url"] length]
-        ? [NSString stringWithFormat:@"%@:%d", detail[@"url"], [detail[@"lineNumber"] intValue] + 1]
+        ? [NSString stringWithFormat:@"%@:%.0f", detail[@"url"], pageNumber(detail[@"lineNumber"]) + 1]
         : sourceOf(detail[@"stackTrace"]);
-    [self addError:@"exception" text:detail[@"exception"][@"description"] ?: detail[@"text"] where:where];
+    [self addError:@"exception" text:said where:where];
   } else if ([event isEqual:@"Network.responseReceived"]) {
-    NSDictionary *res = info[@"response"];
-    NSURLComponents *url = [NSURLComponents componentsWithString:res[@"url"] ?: @""];
+    NSDictionary *res = pageObject(info[@"response"]);
+    NSURLComponents *url = [NSURLComponents componentsWithString:pageText(res[@"url"], 65536) ?: @""];
     url.query = nil;
     url.fragment = nil;
     url.user = nil;
     url.password = nil;
     append(self.network, @{
-      @"requestId" : info[@"requestId"] ?: @"",
-      @"status" : res[@"status"] ?: @0,
+      @"requestId" : pageLine(info[@"requestId"], 128) ?: @"",
+      @"status" : @(pageNumber(res[@"status"])),
       @"url" : shortText(url.string)
     });
   } else if ([event isEqual:@"Network.loadingFailed"]) {
     append(self.network,
-           @{@"requestId" : info[@"requestId"] ?: @"", @"error" : shortText(info[@"errorText"])});
+           @{@"requestId" : pageLine(info[@"requestId"], 128) ?: @"", @"error" : shortText(info[@"errorText"])});
   }
 }
 
@@ -596,12 +728,13 @@ static NSString *elementFolder(void) {
   [self call:@"Runtime.evaluate"
       params:@{@"expression" : expression, @"awaitPromise" : @YES, @"returnByValue" : @YES}
         done:^(NSDictionary *result, NSString *error) {
-          NSDictionary *exception = result[@"exceptionDetails"];
-          if (error || exception) {
-            [self cancel:error ?: exception[@"exception"][@"description"] ?: exception[@"text"] ?: @"JavaScript failed"];
+          NSDictionary *exception = pageObject(result[@"exceptionDetails"]);
+          if (error || result[@"exceptionDetails"]) {
+            [self cancel:error ?: pageText(pageObject(exception[@"exception"])[@"description"], 2048) ?: pageText(exception[@"text"], 2048) ?: @"JavaScript failed"];
             return;
           }
-          done(result[@"result"][@"value"] ?: result[@"result"][@"unserializableValue"] ?: NSNull.null);
+          NSDictionary *answer = pageObject(result[@"result"]);
+          done(answer[@"value"] ?: answer[@"unserializableValue"] ?: NSNull.null);
         }];
 }
 - (void)waitFor:(NSString *)selector text:(BOOL)text {
@@ -686,7 +819,7 @@ static NSString *elementFolder(void) {
   [self call:node ? @"DOM.resolveNode" : @"Runtime.evaluate"
       params:params
         done:^(NSDictionary *r, NSString *error) {
-          NSString *obj = r[node ? @"object" : @"result"][@"objectId"];
+          NSString *obj = pageText(pageObject(r[node ? @"object" : @"result"])[@"objectId"], 1024);
           if (error || !obj || r[@"exceptionDetails"]) {
             [self cancel:error
                              ?: (r[@"exceptionDetails"]
@@ -733,12 +866,12 @@ static NSString *elementFolder(void) {
                 @"returnByValue" : @YES
               }
               done:^(NSDictionary *result, NSString *err) {
-                NSDictionary *exception = result[@"exceptionDetails"];
-                if (err || exception) {
-                  [self cancel:err ?: exception[@"exception"][@"description"] ?: @"Cannot use element"];
+                NSDictionary *exception = pageObject(result[@"exceptionDetails"]);
+                if (err || result[@"exceptionDetails"]) {
+                  [self cancel:err ?: pageText(pageObject(exception[@"exception"])[@"description"], 2048) ?: @"Cannot use element"];
                   return;
                 }
-                id answer = result[@"result"][@"value"];
+                id answer = pageObject(result[@"result"])[@"value"];
                 if ([action isEqual:@"fill"]) {
                   if (value.length)
                     [self simple:@"Input.insertText" params:@{@"text" : value}];
@@ -804,24 +937,28 @@ static NSString *elementFolder(void) {
             return;
           }
           NSMutableArray *nodes = [NSMutableArray array];
-          for (NSDictionary *n in r[@"nodes"]) {
-            if ([n[@"ignored"] boolValue] || !n[@"backendDOMNodeId"])
+          id given = r[@"nodes"];
+          for (id each in [given isKindOfClass:NSArray.class] ? given : @[]) {
+            NSDictionary *n = pageObject(each);
+            if (!n || [n[@"ignored"] isEqual:@YES] || ![n[@"backendDOMNodeId"] isKindOfClass:NSNumber.class])
               continue;
-            NSString *role = n[@"role"][@"value"];
+            NSString *role = pageLine(pageObject(n[@"role"])[@"value"], 128);
             if ([role isEqual:@"InlineTextBox"] || [role isEqual:@"generic"])
               continue;
             NSMutableDictionary *entry = [@{
               @"id" : [NSString stringWithFormat:@"@%@", n[@"backendDOMNodeId"]],
               @"role" : role ?: @"",
-              @"name" : shortText(n[@"name"][@"value"])
+              @"name" : shortText(pageObject(n[@"name"])[@"value"])
             } mutableCopy];
-            for (NSDictionary *property in n[@"properties"]) {
+            id properties = n[@"properties"];
+            for (id one in [properties isKindOfClass:NSArray.class] ? properties : @[]) {
+              NSDictionary *property = pageObject(one);
               NSString *key = property[@"name"];
               if ([@[
                     @"disabled", @"checked", @"expanded", @"selected", @"focused", @"required",
                     @"pressed", @"readonly", @"invalid", @"level"
                   ] containsObject:key]) {
-                id value = property[@"value"][@"value"];
+                id value = pageObject(property[@"value"])[@"value"];
                 if (value && ![value isEqual:@"false"] && ![value isEqual:@NO])
                   entry[key] = value;
                 else if ([@[ @"checked", @"expanded", @"selected", @"pressed" ] containsObject:key])
@@ -846,7 +983,10 @@ static NSString *elementFolder(void) {
           }
           dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             @autoreleasepool {
-              NSData *png = opaqueScreenshot(r[@"data"] ?: @"");
+              __block NSData *png = nil;
+              guarded(self, ^{
+                png = opaqueScreenshot(r[@"data"]);
+              }, nil);
               dispatch_async(dispatch_get_main_queue(), ^{
                 if (self.generation == generation)
                   [self finish:png error:(png ? nil : @"Screenshot unavailable")];
@@ -860,7 +1000,7 @@ static NSString *elementFolder(void) {
   [self call:@"DOM.resolveNode"
       params:@{@"backendNodeId" : node, @"objectGroup" : self.objectGroup}
         done:^(NSDictionary *result, NSString *error) {
-          NSString *object = result[@"object"][@"objectId"];
+          NSString *object = pageText(pageObject(result[@"object"])[@"objectId"], 1024);
           if (!object || error) {
             [self result:item];
             return;
@@ -882,7 +1022,7 @@ static NSString *elementFolder(void) {
                 @"objectGroup" : self.objectGroup
               }
               done:^(NSDictionary *details, NSString *failure) {
-                NSDictionary *value = details[@"result"][@"value"];
+                NSDictionary *value = pageObject(pageObject(details[@"result"])[@"value"]);
                 if (!failure && [value isKindOfClass:NSDictionary.class])
                   for (NSString *key in @[ @"rect", @"styles", @"viewport" ])
                     if ([value[key] isKindOfClass:NSDictionary.class])
@@ -930,15 +1070,15 @@ static NSString *elementFolder(void) {
       [self call:@"DOM.describeNode"
           params:@{@"backendNodeId" : node, @"depth" : @0}
             done:^(NSDictionary *result, NSString *error) {
-              NSDictionary *n = result[@"node"];
+              NSDictionary *n = pageObject(result[@"node"]);
               if (error || !n) {
                 [self cancel:@"Selection expired. Ask the user to select again."];
                 return;
               }
-              NSArray *attrs = n[@"attributes"];
+              NSArray *attrs = [n[@"attributes"] isKindOfClass:NSArray.class] ? n[@"attributes"] : @[];
               NSMutableDictionary *item = [@{
                 @"id" : [NSString stringWithFormat:@"@%@", node],
-                @"tag" : n[@"localName"] ?: @""
+                @"tag" : pageLine(n[@"localName"], 64) ?: @""
               } mutableCopy];
               for (NSUInteger i = 0; i + 1 < attrs.count; i += 2)
                 if ([@[ @"id", @"role", @"aria-label", @"class", @"name", @"data-testid" ]
@@ -973,9 +1113,8 @@ static NSString *elementFolder(void) {
       [self call:@"Page.getLayoutMetrics"
           params:@{}
             done:^(NSDictionary *metrics, NSString *error) {
-              NSDictionary *size = metrics[@"cssContentSize"];
-              double w = ceil([size[@"width"] doubleValue]),
-                     h = ceil([size[@"height"] doubleValue]);
+              NSDictionary *size = pageObject(metrics[@"cssContentSize"]);
+              double w = ceil(pageNumber(size[@"width"])), h = ceil(pageNumber(size[@"height"]));
               if (error || w < 1 || h < 1 || w > 16384 || h > 16384 || w * h > 32000000) {
                 [self cancel:error ?: @"Page too large. Use screenshot for the viewport."];
                 return;

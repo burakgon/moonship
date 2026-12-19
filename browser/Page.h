@@ -7,6 +7,7 @@
 #include "include/capi/views/cef_browser_view_capi.h"
 #include "include/capi/views/cef_window_capi.h"
 #include "include/capi/cef_request_context_capi.h"
+#import "Values.h"
 
 typedef void (^Response)(NSData *data, NSString *error);
 typedef void (^Completion)(NSDictionary *result, NSString *error);
@@ -68,8 +69,12 @@ typedef NS_ENUM(unsigned, PageNews) {
 @property(nonatomic) NSUInteger errorCount;
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *elements;
 @property(nonatomic) BOOL pickingMany, statePending;
-// The window's own calls of DevTools methods, by id, waiting for answers.
+// Elements pressed but left out: their answer was too large or unread.
+@property(nonatomic) NSUInteger elementsDropped;
+// The window's own calls of DevTools methods, by id, waiting for answers,
+// and the most bytes each answer may have where it has a limit.
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, Completion> *calls;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *callLimits;
 - (void)ensureObserver;
 - (void)perform:(NSString *)action;
 - (void)focus;
@@ -95,9 +100,13 @@ typedef NS_ENUM(unsigned, PageNews) {
 - (void)run:(NSArray<NSString *> *)arguments reply:(Response)reply;
 - (void)pickElements;
 - (void)answered:(int)serial result:(NSDictionary *)result error:(NSString *)error;
+- (NSUInteger)limitOf:(int)serial;
+- (void)forgetElement:(int)number;
+- (void)forgetPictures;
 - (void)loadStarted;
 - (NSDictionary *)state;
 - (void)clearElements;
+- (void)discardElements;
 @end
 
 // Profiles: their request contexts, Private's while it has pages, and
@@ -125,7 +134,6 @@ void notifyWindow(unsigned page, PageNews news);
 BOOL webURL(NSString *url);
 BOOL webDocument(NSString *url);
 NSWindow *browserSheetParent(void);
-NSData *jsonData(id value);
 BOOL browserFirstMouse(NSTimeInterval timestamp);
 
 // A page's capture or selection changed: the window hears of a recording.
@@ -136,3 +144,11 @@ void assistCapture(void);
 BOOL browserTesting(void);
 NSData *opaqueScreenshot(NSString *encoded);
 void browserNotice(Page *page, NSString *message);
+// Runs `work`, which reads what a page or Chromium sent. An exception there
+// would end the App: it is dropped, `instead` runs where given, and the
+// window is told in words.
+void guarded(Page *page, void (^work)(void), void (^instead)(void));
+// The pictures of elements: removed with their page, all at quit, and
+// those an App that died left at the next start.
+void forgetElementFolder(void);
+void forgetDeadElementFolders(void);
