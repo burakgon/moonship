@@ -35,11 +35,33 @@ extension Computer {
         }
     }
 
-    /// The bell's list, newest first; nil where the computer has none.
+    /// The bell's list of every kind this phone shows, newest first; nil
+    /// where the computer has none. A Core before 0.31 is asked again
+    /// without the kinds, once, and not asked with them again (0.31).
     func notices() async -> ListNotices? {
-        guard keepsList, let reply = try? await request(.list(["notifications"])), case .text(let text) = reply
-        else { return nil }
-        return ListNotices.reading(text)
+        guard keepsList else { return nil }
+        let named = listNamesKinds != false
+        guard let reply = try? await request(.list(ListKinds.notifications(named: named))) else { return nil }
+        switch reply {
+        case .text(let text):
+            if named { listNamesKinds = true }
+            let read = ListNotices.reading(text)
+            if let read { inboxUnread = read.unread }
+            return read
+        case .failed(let why) where named && ListKinds.refusesKinds(why):
+            listNamesKinds = false
+            return await notices()
+        default: return nil
+        }
+    }
+
+    /// Mark All Read, of the kinds this phone shows.
+    func readAllNotices() async {
+        let named = listNamesKinds != false
+        if let why = await list(ListKinds.readAll(named: named)), named, ListKinds.refusesKinds(why) {
+            listNamesKinds = false
+            _ = await list(ListKinds.readAll(named: false))
+        }
     }
 }
 
@@ -447,7 +469,7 @@ struct NoticesList: View {
                 ToolbarItem(placement: .primaryAction) {
                     Button("Mark All Read") {
                         Task {
-                            _ = await host.list(["read", "all"])
+                            await host.readAllNotices()
                             await load()
                         }
                     }
@@ -474,6 +496,12 @@ struct NoticesList: View {
             Image(systemName: Self.symbol(notice.kind)).font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Self.ink(notice.kind)).frame(width: 22).padding(.top, 2)
             VStack(alignment: .leading, spacing: 2) {
+                // The two kinds of 0.31 say what they are first.
+                if notice.kind == .renewed {
+                    Text("A limit renewed").font(.caption.weight(.semibold)).foregroundStyle(Ink.done)
+                } else if notice.kind == .resets {
+                    Text("A banked reset is about to end").font(.caption.weight(.semibold)).foregroundStyle(Ink.failed)
+                }
                 HStack(alignment: .firstTextBaseline) {
                     // The Core's words: "Claude Code reached its 5-hour limit", "Checks failed".
                     Text(verbatim: ChatWords.local(notice.title)).font(.body.weight(notice.read ? .regular : .semibold))
@@ -520,15 +548,17 @@ struct NoticesList: View {
         case .tasks?: "calendar.badge.clock"
         // A plan's stop is no failure: a clock, in the warning colour.
         case .limit?: "clock"
+        // A limit renewed (green), a banked reset about to end (red): ↻ (0.31).
+        case .renewed?, .resets?: "arrow.clockwise"
         case nil: "bell"
         }
     }
 
     static func ink(_ kind: ListNotice.Kind?) -> Color {
         switch kind {
-        case .done?: Ink.done
+        case .done?, .renewed?: Ink.done
         case .asks?, .limit?: Ink.waitingText
-        case .failed?: Ink.failed
+        case .failed?, .resets?: Ink.failed
         default: Ink.secondary
         }
     }
