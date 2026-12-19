@@ -2,7 +2,7 @@
 //! stay visible. Measure paragraphs at layout time, never on each frame.
 use super::*;
 use crate::app::{
-    card::{self, Paint, tint},
+    card::{Paint, tint},
     multiline,
     releases::{self, Entry, Notes},
 };
@@ -388,18 +388,13 @@ impl Panel {
         let l = &self.layout;
         let c = &theme.chrome;
         let accent = theme.status_label("working");
-        let window = Rect {
-            x: 0,
-            y: 0,
-            width: l.size.0 as i32,
-            height: l.size.1 as i32,
-        };
-        marks.push(card::filled(window, 0., l.scale, [0, 0, 0, 96]));
-        card::frame(l.card, l.scale, theme, marks);
         let mut p = Paint {
             scale: l.scale,
             marks,
         };
+        // Dimmed as under Settings, the card as every card floats.
+        crate::app::look::scrim(&mut p, l.size, theme);
+        crate::app::look::float(&mut p, l.card, crate::app::look::Float::Card, theme);
         let compact = l.card.width < p.px(430.);
         let current = Version::current();
         let version = match self.page.target() {
@@ -509,42 +504,12 @@ impl Panel {
             );
         }
         for &(action, r) in &l.buttons {
-            let hovered = self.hover == Some(action);
-            let focus = self.keyboard && self.selected == action;
-            if focus {
-                let outer = p.inset(r, -2., -2.);
-                p.fill(outer, 8., tint(accent, 255));
-            }
+            use crate::app::look::{Kind, State};
+            // The window's buttons: the one the notes are for in the
+            // label's ink.
             let primary = matches!(action, Action::Install(_) | Action::Restart(_) | Action::Check);
-            let ink = if primary {
-                p.fill(r, 7., tint(theme.accent(), 255));
-                if hovered {
-                    p.fill(r, 7., tint(c.label, 32));
-                }
-                c.card
-            } else {
-                if focus {
-                    p.fill(r, 7., tint(c.card, 255));
-                }
-                if hovered || action == Action::Close {
-                    p.fill(r, 7., if hovered { c.edge } else { c.rule });
-                }
-                if action == Action::Close {
-                    c.label
-                } else {
-                    accent
-                }
-            };
-            if self.pressed == Some(action) && hovered {
-                p.fill(r, 7., tint(c.label, 50));
-            }
-            p.text(
-                r,
-                self.page.label(action, l.short),
-                Style::Entry,
-                Align::Center,
-                ink,
-            );
+            let state = State { hover: self.hover == Some(action), pressed: self.pressed == Some(action), off: false, focus: self.keyboard && self.selected == action };
+            crate::app::look::button(&mut p, r, self.page.label(action, l.short), None, if primary { Kind::Primary } else { Kind::Plain }, state, theme);
         }
     }
 }
