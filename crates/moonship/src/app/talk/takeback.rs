@@ -407,7 +407,6 @@ impl super::Talks {
     }
 
     /// Whether the chat of `terminal` has a whole turn to go on from.
-    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     pub fn has_answer(&self, route: &crate::app::connection::Connection, terminal: u32) -> bool {
         self.talk_of(route, terminal).is_some_and(|talk| talk.conv.items.iter().any(|i| i.kind == "turn" && i.j.get("end").is_some()))
     }

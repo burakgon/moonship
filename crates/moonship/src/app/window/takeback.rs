@@ -8,7 +8,6 @@
 //! that goes on from another is a chat program started with `--from CHAT
 //! --at ITEM [--as side|continue]` (`docs/chat.md`), in the same workspace.
 use super::confirm::Matter;
-use super::menu::{Menu, Offer};
 use super::*;
 use crate::app::question::{Question, Tone, Words};
 use crate::app::talk::takeback::{Answered, Ask, From};
@@ -67,23 +66,6 @@ impl Viewer {
             },
         }
         view.request_frame();
-    }
-
-    /// The menu of a chat's tab: what can go on from it.
-    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
-    pub(super) fn takeback_items(&self, menu: &mut Menu, id: u32) {
-        let route = &self.connection;
-        if !self.talks.has_answer(route, id) || self.talks.is_side(route, id) {
-            return;
-        }
-        menu.rule();
-        if self.talks.can(route, id, "fork") {
-            menu.add("Fork from the Last Answer", Offer::Takeback(id, Command::ForkConversation));
-        }
-        if self.talks.can(route, id, "side") {
-            menu.add("Ask on the Side", Offer::Takeback(id, Command::AskOnTheSide));
-        }
-        menu.add("Continue with Another Agent…", Offer::Takeback(id, Command::ContinueConversation));
     }
 
     /// A command of the menus, for the chat in front.

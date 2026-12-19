@@ -108,7 +108,6 @@ pub(super) enum Offer {
     /// A choice of a menu of a chat's field, by its key (0.29).
     Pick(u32, String),
     /// What goes on from the chat of a Terminal (0.29).
-    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Takeback(u32, Command),
     /// What a message's menu does to message `item` of the chat of a
     /// Terminal, in the word of the action (0.29, `window/of_message.rs`).
@@ -134,12 +133,9 @@ pub(super) enum Offer {
 /// What a chat's menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TalkDo {
-    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Find,
     CopyLast,
-    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Compact,
-    #[allow(dead_code, reason = "the tab's menu offers it no more (0.30); the chat's head (part `write`) offers what goes on from a chat")]
     Clear,
     /// A panel of the agent's own (0.29, `window/parity.rs`).
     Panel(&'static str),
