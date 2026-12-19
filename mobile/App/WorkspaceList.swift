@@ -108,6 +108,19 @@ enum ProjectHue {
     static func fill(_ hue: Int, dark: Bool) -> Color {
         Color(rgb: values[hue % count].base).opacity(dark ? 0x2b / 255.0 : 0x22 / 255.0)
     }
+    /// The hue of a colour a project chose (0.29): the same eight, in the
+    /// same order, as a profile's.
+    nonisolated static func index(_ colour: String) -> Int? { AgentProfile.colours.firstIndex(of: colour) }
+
+    /// A project's tile as a picture, for a menu's line, which draws no
+    /// view of its own: in its colours, as the list draws it.
+    @MainActor static func picture(letters: String, hue: Int, dark: Bool, edge: CGFloat = 22) -> UIImage {
+        let tile = ProjectTile(letters: letters, hue: hue, edge: edge)
+            .environment(\.colorScheme, dark ? .dark : .light)
+        let renderer = ImageRenderer(content: tile)
+        renderer.scale = UITraitCollection.current.displayScale
+        return (renderer.uiImage ?? UIImage()).withRenderingMode(.alwaysOriginal)
+    }
 }
 
 struct ProjectTile: View {
