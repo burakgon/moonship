@@ -60,6 +60,11 @@ impl Drop for Lab {
     }
 }
 
+thread_local! {
+    /// What a test does to the copy of the index just before Git writes it.
+    pub(crate) static MEDDLE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
 /// The tests' folder for temporary files: their own, in the temporary
 /// folder, never the runtime folder of the computer's Moonship. Empty once
 /// they end (the Linux lab's temporary folder goes with its run).
@@ -755,27 +760,63 @@ fn a_going_back_makes_no_file_outside_a_sparse_checkout() {
 }
 
 #[test]
-fn what_a_chat_that_ended_part_way_left_goes_and_nothing_else() {
+fn what_a_chat_that_ended_part_way_left_goes_and_nothing_in_use_whatever_its_age() {
     let lab = Lab::new("sweep");
     let dir = lab.base.join("scratch");
-    std::fs::create_dir_all(dir.join("moonship-read-00000000000000aa")).unwrap();
-    std::fs::write(dir.join("moonship-read-00000000000000aa/0"), "a copy").unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    let labels = ["moonship-index-", "moonship-read-", "moonship-given-", "moonship-told-"];
+    // In use: held by its lock.
+    let held = Aside::new(&dir, "moonship-index").unwrap();
+    std::fs::write(held.0.join("index"), "a copy").unwrap();
+    // Left by a program that ended: its lock free.
+    std::fs::create_dir(dir.join("moonship-read-00000000000000aa")).unwrap();
+    std::fs::write(dir.join("moonship-read-00000000000000aa").join(LOCK), "").unwrap();
+    // Without a lock: a folder of before locks, and one left half made.
+    std::fs::create_dir(dir.join("moonship-read-00000000000000ab")).unwrap();
+    std::fs::create_dir(dir.join("moonship-index-00000000000000ac.part")).unwrap();
     let outside = lab.base.join("outside.txt");
     std::fs::write(&outside, "not Moonship's").unwrap();
     std::os::unix::fs::symlink(&outside, dir.join("moonship-told-00000000000000bb")).unwrap();
-    for name in ["moonship-index-00000000000000cc", "moonship-index-00000000000000cc.lock", "moonship-given-00000000000000dd", "moonship-index-short", "notes-00000000000000ee"] {
+    for name in ["moonship-index-00000000000000cc", "moonship-given-00000000000000dd", "moonship-index-short", "notes-00000000000000ee"] {
         std::fs::write(dir.join(name), "x").unwrap();
     }
-    // A copy of an index in use is dated 1970: never taken for an old one.
+    // Dated 1970, as a copy of an index in use is: never taken for old.
     std::fs::File::options().write(true).open(dir.join("moonship-index-00000000000000cc")).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
-    sweep_in(&dir, std::time::Duration::from_secs(60 * 60));
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 7);
-    // Once old, those of its names go, a link without what it points to.
-    sweep_in(&dir, std::time::Duration::ZERO);
-    let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    let names = || {
+        let mut all: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort();
+        all
+    };
+    let held_name = held.0.file_name().unwrap().to_str().unwrap().to_owned();
+    sweep_in(&dir, &labels, std::time::Duration::from_secs(60 * 60));
+    assert!(!names().contains(&"moonship-read-00000000000000aa".to_owned()));
+    assert_eq!(names().len(), 8, "{:?}", names());
+    // Once old, all of those names go but the one in use, a link without
+    // what it points to.
+    sweep_in(&dir, &labels, std::time::Duration::ZERO);
+    let mut left = vec![held_name, "moonship-index-short".to_owned(), "notes-00000000000000ee".to_owned()];
     left.sort();
-    assert_eq!(left, ["moonship-index-short", "notes-00000000000000ee"]);
-    assert!(outside.exists());
+    assert_eq!(names(), left);
+    assert!(outside.exists() && held.0.join("index").exists());
+    drop(held);
+    assert_eq!(names().len(), 2);
+}
+
+#[test]
+fn a_checkpoint_whose_copy_of_the_index_went_meanwhile_is_not_kept() {
+    let lab = Lab::new("emptied");
+    for n in 0..20 {
+        lab.write(&format!("src/f{n}.rs"), "fn f() {}\n");
+    }
+    lab.git(&["add", "-A"]);
+    lab.git(&["commit", "-q", "-m", "files"]);
+    lab.write("src/f0.rs", "fn f() { changed }\n");
+    MEDDLE.with(|meddle| meddle.set(Some(|copy: &Path| std::fs::remove_file(copy).unwrap())));
+    let taken = lab.repo().take("c52", "turn i1 began");
+    MEDDLE.with(|meddle| meddle.set(None));
+    let why = taken.expect_err("a tree of one file was kept");
+    assert!(why.contains("held 1 of the 23"), "{why}");
+    assert_eq!(lab.git(&["for-each-ref", "refs/moonship"]), "");
 }
 
 /// One checkpoint of a made-up repository of 100 000 small files, timed: the

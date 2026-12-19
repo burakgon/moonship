@@ -614,12 +614,33 @@ impl Repo {
         // 1970 first, so that it takes none for that.
         if !info.is_empty() {
             unracy(&index.0)?;
+            #[cfg(test)]
+            tests::MEDDLE.with(|meddle| meddle.get().map(|meddle| meddle(&index.0)));
             self.git(&["update-index", "-z", "--index-info"], &env, Some(&info))?;
         }
         unracy(&index.0)?;
         taken.tree = self.text(&["write-tree"], &env)?;
         if !object_id(&taken.tree) {
             return Err("Git wrote no tree.".into());
+        }
+        // The tree holds every path of the scope the listing named, less
+        // those a line took away, with those a line brought: else Git began
+        // from less than the copy (one gone or emptied meanwhile), and a
+        // going back to this tree would remove what it lacks.
+        let mut expected = listed_paths(&listed);
+        for line in info.split(|&b| b == 0).filter(|l| !l.is_empty()) {
+            let Some(tab) = line.iter().position(|&b| b == b'\t') else { continue };
+            let path = line.get(tab + 1..).unwrap_or_default().to_vec();
+            if line.starts_with(b"0 ") {
+                expected.remove(&path);
+            } else {
+                expected.insert(path);
+            }
+        }
+        let held = run_capped(&self.top, &["ls-tree", "-r", "-z", "--name-only", "--full-tree", &taken.tree, "--", &scope], &[], None, LONG, LISTED_MOST)?;
+        let count = held.split(|&b| b == 0).filter(|p| !p.is_empty()).count();
+        if count != expected.len() {
+            return Err(format!("Git's tree of the files held {count} of the {} it should, so it was not kept.", expected.len()));
         }
         *self.seen.borrow_mut() = seen;
         Ok(taken)
@@ -1594,27 +1615,14 @@ fn safe_path(path: &str) -> bool {
     !path.is_empty() && !path.starts_with('/') && !path.contains('\0') && path.split('/').all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
 }
 
-/// A file of Moonship's own for an index: removed when it goes.
-struct Scratch(PathBuf);
+/// A copy of an index, in a folder of Moonship's own held while it is in
+/// use: removed when it goes.
+struct Scratch(PathBuf, #[allow(dead_code)] Aside);
 
 impl Scratch {
     fn new() -> Result<Scratch, String> {
-        Scratch::named("moonship-index")
-    }
-
-    /// A file named `label` and a random tag, in the temporary folder.
-    fn named(label: &str) -> Result<Scratch, String> {
-        let mut bytes = [0u8; 8];
-        crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
-        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Scratch(scratch()?.join(format!("{label}-{name}"))))
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-        let _ = std::fs::remove_file(self.0.with_extension("lock"));
+        let held = Aside::new(&scratch()?, "moonship-index")?;
+        Ok(Scratch(held.0.join("index"), held))
     }
 }
 
@@ -1648,6 +1656,30 @@ fn listing(bytes: &[u8]) -> Vec<Tracked> {
             continue;
         }
         all.push(Tracked { path: path.to_owned(), mode: mode.to_owned(), oid: oid.to_owned(), stage: stage.parse().unwrap_or(0), skip: tag.eq_ignore_ascii_case("S"), stat: index_stat(stat) });
+    }
+    all
+}
+
+/// Each path the listing `bytes` of `git ls-files -z -s -v --debug` names,
+/// as bytes, whatever they are: also those `listing` leaves out.
+fn listed_paths(bytes: &[u8]) -> HashSet<Vec<u8>> {
+    let mut all = HashSet::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let Some(rest) = bytes.get(at..) else { break };
+        let Some(end) = rest.iter().position(|&b| b == 0) else { break };
+        let head = rest.get(..end).unwrap_or_default();
+        at += end + 1;
+        while bytes.get(at) == Some(&b' ') {
+            let Some(len) = bytes.get(at..).and_then(|rest| rest.iter().position(|&b| b == b'\n')) else {
+                at = bytes.len();
+                break;
+            };
+            at += len + 1;
+        }
+        if let Some(tab) = head.iter().position(|&b| b == b'\t') {
+            all.insert(head.get(tab + 1..).unwrap_or_default().to_vec());
+        }
     }
     all
 }
@@ -1731,27 +1763,44 @@ fn scratch() -> Result<PathBuf, String> {
 /// exactly those names, once an hour old; never through a link.
 pub fn sweep_scratch() {
     if let Ok(dir) = scratch() {
-        sweep_in(&dir, Duration::from_secs(60 * 60));
+        sweep_in(&dir, &["moonship-index-", "moonship-read-", "moonship-given-", "moonship-told-"], Duration::from_secs(60 * 60));
     }
 }
 
 /// Removes from `dir` what a chat's program left there, of exactly those
-/// names, unchanged for `age`. Its age is told by when it last changed in
-/// any way, never by its modified time alone: a copy of an index in use
-/// is dated 1970 on purpose.
-fn sweep_in(dir: &Path, age: Duration) {
+/// names: a folder whose lock nobody holds; one with no lock, as made
+/// before there were locks or left half made, and a file, once unchanged
+/// for `age`, told by when it last changed in any way (never by its
+/// modified time alone: a copy of an index in use is dated 1970 on
+/// purpose). Never through a link.
+fn sweep_in(dir: &Path, labels: &[&str], age: Duration) {
     use std::os::unix::fs::MetadataExt;
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some(tag) = ["moonship-index-", "moonship-read-", "moonship-given-", "moonship-told-"].iter().find_map(|label| name.strip_prefix(label)) else { continue };
-        let tag = tag.strip_suffix(".lock").unwrap_or(tag);
+        let Some(tag) = labels.iter().find_map(|label| name.strip_prefix(label)) else { continue };
+        let (tag, part) = match tag.strip_suffix(".part") {
+            Some(tag) => (tag, true),
+            None => (tag.strip_suffix(".lock").unwrap_or(tag), false),
+        };
         if tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
             continue;
         }
         let path = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        if meta.file_type().is_dir() && !part {
+            match std::fs::File::open(path.join(LOCK)) {
+                Ok(lock) => {
+                    if crate::sys::try_lock(&lock).unwrap_or(false) {
+                        let _ = std::fs::remove_dir_all(&path);
+                    }
+                    continue;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => continue,
+            }
+        }
         let changed = std::time::UNIX_EPOCH + Duration::from_secs(u64::try_from(meta.ctime().max(meta.mtime())).unwrap_or(0));
         if !changed.elapsed().is_ok_and(|was| was >= age) {
             continue;
@@ -1786,39 +1835,46 @@ fn unracy(path: &Path) -> Result<(), String> {
 }
 
 /// Folders of Moonship's own in the Git folder `git_dir` that a program which
-/// ended part way left behind: gone after an hour. Only folders of exactly
+/// ended part way left behind: gone once nobody holds them. Only of exactly
 /// those names, never through a link.
 fn sweep(git_dir: &Path) {
-    let Ok(entries) = std::fs::read_dir(git_dir) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(tag) = name.to_str().and_then(|name| ["moonship-blobs-", "moonship-rules-", "moonship-files-"].iter().find_map(|label| name.strip_prefix(label))) else { continue };
-        if tag.len() != 16 || !tag.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-        let old = meta.modified().ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(60 * 60));
-        if meta.file_type().is_dir() && old {
-            let _ = std::fs::remove_dir_all(&path);
-        }
-    }
+    sweep_in(git_dir, &["moonship-blobs-", "moonship-rules-", "moonship-files-"], Duration::from_secs(60 * 60));
 }
 
-/// A folder of Moonship's own for a while, removed with all it holds.
-struct Aside(PathBuf);
+/// A folder of Moonship's own for a while, removed with all it holds. Its
+/// lock is held as long as it is: a sweep removes only one whose lock it
+/// can take, never one in use however old it looks.
+struct Aside(PathBuf, #[allow(dead_code)] std::fs::File);
 
 impl Aside {
     fn new(within: &Path, label: &str) -> Result<Aside, String> {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        let words = |e: std::io::Error| format!("A folder for the files could not be made in {} ({e}).", within.display());
         let mut bytes = [0u8; 8];
-        crate::sys::random(&mut bytes).map_err(|e| e.to_string())?;
+        crate::sys::random(&mut bytes).map_err(words)?;
         let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        // Made and locked under a name no sweep takes, then named.
+        let part = within.join(format!("{label}-{name}.part"));
         let folder = within.join(format!("{label}-{name}"));
-        std::fs::DirBuilder::new().mode(0o700).create(&folder).map_err(|e| format!("A folder for the files could not be made ({e})."))?;
-        Ok(Aside(folder))
+        std::fs::DirBuilder::new().mode(0o700).create(&part).map_err(words)?;
+        let made = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(part.join(LOCK)).and_then(|lock| match crate::sys::try_lock(&lock) {
+            Ok(true) => Ok(lock),
+            Ok(false) => Err(std::io::Error::new(std::io::ErrorKind::WouldBlock, "its lock is held")),
+            Err(e) => Err(e),
+        });
+        let lock = match made.and_then(|lock| std::fs::rename(&part, &folder).map(|()| lock)) {
+            Ok(lock) => lock,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&part);
+                return Err(words(e));
+            }
+        };
+        Ok(Aside(folder, lock))
     }
 }
+
+/// The file in a folder of Moonship's own that is locked while it is used.
+const LOCK: &str = "moonship.lock";
 
 impl Drop for Aside {
     fn drop(&mut self) {
