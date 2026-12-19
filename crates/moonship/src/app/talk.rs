@@ -133,7 +133,7 @@ impl Talks {
 
     /// Where a chat's parts are in its Pane, its foot as high as it needs.
     fn frame(talk: &Talk, shown: &Shown, scale: f64) -> Frame {
-        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), |width| talk.reading.strip_height(width))
+        Frame::of(shown, scale, |width, room| talk.dock_height(width, scale, room), |_| talk.line_height())
     }
 
     /// Whether Pane `id` shows its chat, in place of its Terminal.
@@ -423,6 +423,7 @@ impl Talks {
                         view.tool_tip(match (&dock, &lit) {
                             (Some(composer::Press::Room), _) => talk.fullness(),
                             (_, Some(Hit::Act(act))) => talk.tip_of(act),
+                            (_, Some(Hit::Read(reading::Spot::Line(part)))) => Some(talk.line_tip(part)),
                             (Some(composer::Press::Plan), _) => Some("Plan first: it plans and changes nothing until you agree".to_owned()),
                             (Some(composer::Press::MarkUp(_)), _) => Some("Mark up this picture: boxes, arrows, words, covers".to_owned()),
                             (Some(composer::Press::Parked), _) => Some("Drafts put aside in this project".to_owned()),

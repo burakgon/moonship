@@ -1005,7 +1005,11 @@ impl View {
                             }
                             MenuItem::Action(title, action, key, mask) => (title, action, key, mask),
                             MenuItem::Command(title, _, key, mask) => (title, c"command:", key, mask),
-                            MenuItem::Choice(..) | MenuItem::Chosen(..) | MenuItem::Heading(_) => continue,
+                            MenuItem::Heading(ref title) => {
+                                add_item(menu.id(), section_header(item_class, cf::string(title)?.as_id()));
+                                continue;
+                            }
+                            MenuItem::Choice(..) | MenuItem::Chosen(..) => continue,
                             MenuItem::Hidden(_, key, mask) => ("", c"command:", key, mask),
                         };
                         let added = add_item_with_title(menu.id(), cf::string(title)?.as_id(), objc::sel(action), cf::string(key)?.as_id());

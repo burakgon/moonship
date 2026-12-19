@@ -1,7 +1,8 @@
-//! Sub-agents (`/agents`): those Claude Code may hand work to here, the
-//! project's, the person's and its own, each with what it is for and its
-//! model; opened to change, named in the field to use, and a new one made
-//! in the project from a beginning to fill in.
+//! Sub-agents (`/agents`): those at work now, as the chip on the line above
+//! the field counts them (0.30); then their types, those Claude Code may
+//! hand work to here, the project's, the person's and its own, each with
+//! what it is for and its model; opened to change, named in the field to
+//! use, and a new one made in the project from a beginning to fill in.
 
 use super::super::panel::Do;
 use super::super::chips::Fill;
@@ -13,11 +14,13 @@ use crate::chat::js::J;
 pub struct Agents {
     place: Place,
     told: Option<J>,
+    /// Those at work as it opened: what each does.
+    working: Vec<String>,
 }
 
 impl Agents {
-    pub fn new(place: Place) -> Agents {
-        Agents { place, told: None }
+    pub fn new(place: Place, working: Vec<String>) -> Agents {
+        Agents { place, told: None, working }
     }
 }
 
@@ -56,8 +59,15 @@ impl Kind for Agents {
         let Some(told) = &self.told else { return vec![] };
         let all = told.arr("agents");
         let mut lines = vec![];
+        if !self.working.is_empty() {
+            lines.push(Line::Heading("Working now".into()));
+            for what in &self.working {
+                lines.push(Line::Row(Row { icon: Some(Icon::Agent), dot: Some(Tone::Working), title: what.clone(), ..Row::default() }));
+            }
+        }
+        lines.push(Line::Heading("Types".into()));
         if all.is_empty() {
-            lines.push(Line::Say("No sub-agents are defined for this folder yet.".into(), Tone::Plain, vec![]));
+            lines.push(Line::Say("No sub-agent types are set up for this folder yet.".into(), Tone::Plain, vec![]));
         }
         let mut last = "";
         for agent in all {
@@ -65,7 +75,7 @@ impl Kind for Agents {
             let kind = agent.str("kind").unwrap_or_default();
             if kind_words(kind) != last {
                 last = kind_words(kind);
-                lines.push(Line::Heading(last.into()));
+                lines.push(Line::Row(Row { title: last.into(), note: String::new(), ..Row::default() }));
             }
             // A link out of its folder shows as one, and is not opened.
             let link = super::link_words(agent);

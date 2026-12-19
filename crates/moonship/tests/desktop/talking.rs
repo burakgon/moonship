@@ -1219,7 +1219,9 @@ fn a_chat_shows_its_terminal_from_the_tabs_menu() {
     see(&mut app, "\ntalk-said i1 ");
     let menu = app.menu_of(&format!("tab {id}"));
     assert_eq!(menu[..2], ["Show Terminal".to_owned(), "Rename…".to_owned()], "{menu:?}");
-    assert!(["Find…", "Copy Last Answer", "Compact", "New Conversation"].iter().all(|item| menu.iter().any(|m| m == item)), "{menu:?}");
+    // What belongs to a tab alone (0.30): the agent's panels are above its
+    // field, and what goes on from a chat is in its head.
+    assert!(menu.iter().any(|m| m == "Copy Last Answer") && !["Find…", "Compact", "New Conversation", "Status", "Continue with Another Agent…"].iter().any(|item| menu.iter().any(|m| m == item)), "{menu:?}");
     // A played chat has no agent of its own to go on as: the program says
     // so, and the window tells it.
     app.choose("Show Terminal");
@@ -1337,13 +1339,13 @@ fn a_conversation_in_a_terminal_shows_as_a_chat_and_back_while_its_agent_works_o
     told(&host, &id, "working");
     let menu = app.menu_of(&format!("tab {id}"));
     assert_eq!(menu[0], "Show Terminal", "{menu:?}");
-    assert!(menu.iter().any(|item| item == "Find…") && !menu.iter().any(|item| item == "Compact" || item == "New Conversation"), "{menu:?}");
+    assert!(menu.iter().any(|item| item == "Copy Last Answer") && !menu.iter().any(|item| item == "Compact" || item == "New Conversation"), "{menu:?}");
     app.choose("Copy Last Answer");
     // The same key leads there and back, from the chat and from the Terminal.
     let switch = |app: &mut App| press(app, 0x11, COMMAND | OPTION, ["₺", "t", "T"]);
     switch(&mut app);
     until(|| shown(&app.scene()) == ["show-terminal"] && !app.scene().contains("\ntalk-text "));
-    assert_eq!(app.menu_of(&format!("tab {id}"))[0], "Show as Chat");
+    assert_eq!(app.menu_of(&format!("tab {id}"))[0], "Show Chat");
     switch(&mut app);
     see(&mut app, "\ntalk-text ");
     // The next window shows it as this one did, and the Terminal once its
@@ -1660,8 +1662,8 @@ fn what_can_only_be_answered_in_the_terminal_leads_there() {
     say("status working", "told");
     let mut app = open(&host);
     app.ask("focus in");
-    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
-    app.choose("Show as Chat");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show Chat"));
+    app.choose("Show Chat");
     see(&mut app, "\ntalk-text ");
     host.ok(&["write", &id, "status blocked permission\r"]);
     see(&mut app, "\ntalk-card choice-terminal ");
@@ -1685,8 +1687,8 @@ fn an_approval_the_terminal_shows_is_answered_from_the_chat() {
     let (id, say) = typed_claude(&host);
     let mut app = open(&host);
     app.ask("focus in");
-    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
-    app.choose("Show as Chat");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show Chat"));
+    app.choose("Show Chat");
     see(&mut app, "\ntalk-text ");
     // Drawn as Claude Code draws, at the size the window gave it.
     say("box", "boxed");
@@ -1719,8 +1721,8 @@ fn questions_asked_in_a_terminal_are_answered_one_after_another() {
     std::fs::write(host.0.join("records/three.jsonl"), questions).unwrap();
     let mut app = open(&host);
     app.ask("focus in");
-    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
-    app.choose("Show as Chat");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show Chat"));
+    app.choose("Show Chat");
     see(&mut app, "\ntalk-text ");
     say("box", "boxed");
     let log = || std::fs::read_to_string(host.0.join("claude.log")).unwrap();
@@ -1785,8 +1787,8 @@ fn one_question(host: &Client) -> (App, String) {
     std::fs::write(host.0.join("records/one.jsonl"), question).unwrap();
     let mut app = open(host);
     app.ask("focus in");
-    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show as Chat"));
-    app.choose("Show as Chat");
+    until(|| app.menu_of(&format!("tab {id}")).first().is_some_and(|item| item == "Show Chat"));
+    app.choose("Show Chat");
     see(&mut app, "\ntalk-text ");
     say("box", "boxed");
     (app, id)
@@ -1918,8 +1920,8 @@ fn a_chat_shown_in_its_terminal_comes_back_at_work_only_with_a_yes() {
     say("status working", "told");
     until(|| host.ok(&["agents"]).lines().any(|l| l.starts_with(&format!("live\t{chat}\t")) && l.contains("\tworking\t")));
     let mut app = open(&host);
-    until(|| app.menu_of(&format!("tab {chat}")).first().is_some_and(|item| item == "Show as Chat"));
-    app.choose("Show as Chat");
+    until(|| app.menu_of(&format!("tab {chat}")).first().is_some_and(|item| item == "Show Chat"));
+    app.choose("Show Chat");
     see(&mut app, "\nform question ");
     let asked = app.scene();
     assert!(asked.contains(" Claude Code is not done yet.\n") && asked.contains("form-says Busy This stops what it does now."), "{asked}");
@@ -2017,8 +2019,8 @@ fn codex_starts_as_a_chat_of_its_own_from_the_window() {
     app.choose("Show Terminal");
     until(|| host.ok(&["read", &id]).contains("resumed "));
     assert!(!app.scene().contains("form question "), "{}", app.scene());
-    until(|| app.menu_of(&format!("tab {id}")).iter().any(|item| item == "Show as Chat"));
-    app.choose("Show as Chat");
+    until(|| app.menu_of(&format!("tab {id}")).iter().any(|item| item == "Show Chat"));
+    app.choose("Show Chat");
     see(&mut app, "\ntalk-composer ");
     assert!(!app.scene().contains("form question "), "{}", app.scene());
     // Still at work: what is said now is read in the same turn.

@@ -798,6 +798,9 @@ impl Keymap {
                         items.push(if taken { MenuItem::Action(title, action, "", 0) } else { MenuItem::Action(title, action, key, held) });
                     }
                     MenuItem::Command(title, tag, ..) => {
+                        if let Some(heading) = super::menus::heading_over(tag) {
+                            items.push(MenuItem::Heading(heading.to_owned()));
+                        }
                         let keys = Command::numbered(tag).map(|command| self.keys(command)).unwrap_or_default();
                         let (key, held) = keys.first().map_or(("", 0), |chord| (intern(&chord.menu_key()), chord.held));
                         items.push(MenuItem::Command(title, tag, key, held));

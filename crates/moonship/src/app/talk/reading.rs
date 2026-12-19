@@ -5,6 +5,7 @@
 //! conversation.
 
 use super::feed::{Body, Built, took};
+use super::panels::line::Part;
 use super::model::{Conversation, Item};
 use super::view::{Frame, Talk, Want};
 use crate::app::card::{self, Paint, tint};
@@ -24,9 +25,6 @@ pub const HEAD: f64 = 40.;
 /// between its two rows where it stacks them; the column's width under
 /// which it does.
 pub const STRIP: f64 = 38.;
-const STRIP_ROW: f64 = 30.;
-const STRIP_GAP: f64 = 6.;
-const NARROW: f64 = 560.;
 /// The rail's marks: how far apart at most and at least, how wide.
 const MARK_GAP: f64 = 14.;
 const MARK_LEAST: f64 = 5.;
@@ -49,6 +47,10 @@ pub enum Read {
     Rename(u32, String),
     /// The ways of copying a table: as Markdown, CSV, tab-separated.
     Table(std::rc::Rc<[String; 3]>),
+    /// The agent's panels folded into the line's More (parity): the chat
+    /// of Terminal `id`, each by its name, the open one ticked, under a
+    /// place.
+    Panels(u32, Rect, Vec<(&'static str, String, bool)>),
 }
 
 /// A part of the head, the rail, the strip or the card.
@@ -60,10 +62,9 @@ pub enum Spot {
     Shows,
     /// The rail, at the person's message of a number.
     Mark(usize),
-    /// The strip: the list of what goes on by itself.
-    Strip,
-    /// The strip's part of the plan: its list.
-    Plan,
+    /// A part of the line above the field (parity): a chip of what goes
+    /// on, a panel's name, More.
+    Line(super::panels::line::Part),
     /// A row of the list: its step, brought into view.
     Work(String),
     /// The Stop of a step that can be stopped alone.
@@ -137,19 +138,6 @@ impl Plan {
         let now = steps.iter().position(|s| s.1 == "doing").or_else(|| steps.iter().position(|s| s.1 != "done")).unwrap_or(steps.len() - 1);
         Some(Plan { steps, now })
     }
-
-    fn done(&self) -> bool {
-        self.steps.iter().all(|s| s.1 == "done")
-    }
-
-    /// "2 of 4".
-    fn count(&self) -> String {
-        format!("{} of {}", if self.done() { self.steps.len() } else { self.now + 1 }, self.steps.len())
-    }
-
-    fn words(&self) -> &str {
-        if self.done() { "All done" } else { self.steps.get(self.now).map_or("", |s| s.0.as_str()) }
-    }
 }
 
 #[derive(Default)]
@@ -159,6 +147,10 @@ pub struct Reading {
     pub about: Option<Anchor>,
     /// The strip's list is open.
     pub listed: bool,
+    /// Where the line's More was drawn last: its menu opens over it.
+    pub more_at: Option<Rect>,
+    /// How many MCP servers the agent named last (parity), for the line.
+    pub mcp: Option<usize>,
     pub hover: Option<Spot>,
     /// New words came while the view was away from the end.
     pub unseen: bool,
@@ -190,17 +182,6 @@ impl Reading {
             self.planned = false;
         }
         self.unseen = !follow && !renewed;
-    }
-
-    /// How high the strip is, in points, in a column `width` points wide:
-    /// none with neither work nor a plan; one row, work at the left and the
-    /// plan at the right; two in a narrow column.
-    pub fn strip_height(&self, width: f64) -> f64 {
-        match (!self.works.is_empty(), self.plan.is_some()) {
-            (false, false) => 0.,
-            (true, true) if width < NARROW => STRIP + STRIP_ROW + STRIP_GAP,
-            _ => STRIP,
-        }
     }
 
     /// The plan of the turn that runs stands in the strip (0.29), not over
@@ -270,20 +251,6 @@ pub fn works(conv: &Conversation) -> Vec<Work> {
             asks: open.contains(item.id.as_str()),
         })
         .collect()
-}
-
-/// "2 agents · 1 shell": what goes on, counted.
-pub fn counted(works: &[Work]) -> String {
-    let agents = works.iter().filter(|w| w.agent).count();
-    let shells = works.len() - agents;
-    let mut parts = Vec::new();
-    if agents > 0 {
-        parts.push(format!("{agents} {}", if agents == 1 { "agent" } else { "agents" }));
-    }
-    if shells > 0 {
-        parts.push(format!("{shells} {}", if shells == 1 { "shell" } else { "shells" }));
-    }
-    parts.join(" · ")
 }
 
 /// Where the rail's marks are: the rail, and each mark's place down it, in
@@ -547,29 +514,6 @@ impl Talk {
         Some((card, places.into_iter().map(|r| Rect { x: card.x + r.x, y: card.y + r.y, ..r }).collect()))
     }
 
-    /// The strip's parts: what goes on by itself, and the plan; side by
-    /// side, or stacked where the strip has two rows.
-    fn strip_parts(&self, frame: &Frame) -> (Option<Rect>, Option<Rect>) {
-        if frame.strip.height == 0 {
-            return (None, None);
-        }
-        let row = Rect { height: frame.px(STRIP_ROW), ..frame.strip };
-        match (!self.reading.works.is_empty(), self.reading.plan.is_some()) {
-            (true, true) if frame.strip.height >= frame.px(STRIP + STRIP_ROW) => (Some(row), Some(Rect { y: row.y + row.height + frame.px(STRIP_GAP), ..row })),
-            (true, true) => {
-                // The work as wide as its words, within two fifths.
-                let said = counted(&self.reading.works);
-                let asks = if self.reading.works.iter().any(|w| w.asks) { 84. } else { 0. };
-                let natural = frame.px(34. + Style::Tab.wide(&said) + 64. + asks + 30.);
-                let left = natural.clamp(frame.px(180.), row.width * 2 / 5);
-                (Some(Rect { width: left, ..row }), Some(Rect { x: row.x + left, width: row.width - left, ..row }))
-            }
-            (true, false) => (Some(row), None),
-            (false, true) => (None, Some(row)),
-            (false, false) => (None, None),
-        }
-    }
-
     /// The plan's list over the strip, and each step's row.
     fn plan_place(&self, frame: &Frame) -> Option<(Rect, Vec<Rect>)> {
         let plan = self.reading.plan.as_ref().filter(|_| self.reading.planned && frame.strip.height > 0)?;
@@ -679,12 +623,8 @@ impl Talk {
         {
             return Some(Spot::Card);
         }
-        let (work, plan) = self.strip_parts(frame);
-        if work.is_some_and(has) {
-            return Some(Spot::Strip);
-        }
-        if plan.is_some_and(has) {
-            return Some(Spot::Plan);
+        if let Some((part, ..)) = self.lay_line(frame).parts.into_iter().find(|(_, r, _)| has(*r)) {
+            return Some(Spot::Line(part));
         }
         if let Some((title, shows)) = self.head_place(frame) {
             if has(title) && self.reading.renaming.is_none() {
@@ -722,15 +662,27 @@ impl Talk {
                     self.show_at(y);
                 }
             }
-            Spot::Strip => {
+            Spot::Line(Part::Work) => {
                 self.reading.about = None;
                 self.reading.planned = false;
                 self.reading.listed = !self.reading.listed;
             }
-            Spot::Plan => {
+            Spot::Line(Part::Todos) => {
                 self.reading.about = None;
                 self.reading.listed = false;
                 self.reading.planned = !self.reading.planned;
+            }
+            Spot::Line(Part::Panel(of)) => {
+                self.reading.close();
+                self.toggle_panel(of);
+            }
+            Spot::Line(Part::More) => {
+                self.reading.close();
+                let under = self.reading.more_at;
+                if let Some(under) = under {
+                    let panels = self.more_panels();
+                    self.wants.push(Want::Reading(Read::Panels(self.terminal, under, panels)));
+                }
             }
             Spot::Work(id) => {
                 self.reading.listed = false;
@@ -890,71 +842,12 @@ impl Talk {
         if let Some(rail) = rail(frame, self.reading.marks.len()) {
             self.paint_rail(frame, p, t, &rail);
         }
-        let (work, plan) = self.strip_parts(frame);
-        // One slab for both parts side by side, a hairline between them.
-        let slab = |p: &mut Paint<'_, '_>, r: Rect| {
-            p.fill(Rect { x: r.x - 1, y: r.y - 1, width: r.width + 2, height: r.height + 2 }, 10., c.edge);
-            p.fill(r, 10., tint(super::view::composer_face(t), 0xff));
+        let on_line = match &hover {
+            Some(Spot::Line(part)) => Some(part.clone()),
+            _ => None,
         };
-        match (work, plan) {
-            (Some(w), Some(l)) if w.y == l.y => {
-                slab(p, Rect { width: l.x + l.width - w.x, ..w });
-                p.fill(Rect { x: l.x, y: l.y + p.px(7.), width: p.px(1.).max(1), height: l.height - p.px(14.) }, 0., c.edge);
-            }
-            _ => {
-                for r in [work, plan].into_iter().flatten() {
-                    slab(p, r);
-                }
-            }
-        }
-        if let Some(r) = work {
-            if hover == Some(Spot::Strip) || self.reading.listed {
-                p.fill(r, 10., c.hover);
-            }
-            let icon = Rect { x: r.x + p.px(10.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
-            p.sized(icon, Icon::Spinner(spin), 14., t.accent());
-            let said = counted(&self.reading.works);
-            let x = icon.x + p.px(24.);
-            let right = r.x + r.width - p.px(30.);
-            p.text(Rect { x, width: (right - x).max(0), ..r }, &said, Style::Tab, Align::Start, c.label);
-            let mut x = x + p.px(Style::Tab.wide(&said) + 8.);
-            let now = crate::chat::js::now_ms();
-            if let Some(since) = self.reading.works.iter().filter_map(|w| w.since).reduce(f64::min).filter(|s| now - s >= 1000.) {
-                let time = took(now - since);
-                p.text(Rect { x, width: (right - x).max(0), ..r }, &time, Style::Note, Align::Start, c.tertiary);
-                x += p.px(Style::Note.wide(&time) + 8.);
-            }
-            if self.reading.works.iter().any(|w| w.asks) {
-                let words = "Asks you";
-                let wide = p.px(Style::Note.wide(words) + 16.);
-                if x + wide <= right {
-                    let badge = Rect { x: right - wide, y: r.y + (r.height - p.px(20.)) / 2, width: wide, height: p.px(20.) };
-                    p.fill(badge, 10., tint(c.status[2], 0x30));
-                    p.text(badge, words, Style::Note, Align::Center, c.status[2]);
-                }
-            }
-            let chevron = Rect { x: r.x + r.width - p.px(26.), y: icon.y, width: p.px(16.), height: p.px(16.) };
-            p.sized(chevron, if self.reading.listed { Icon::Down } else { Icon::Up }, 12., c.tertiary);
-        }
-        if let (Some(r), Some(plan)) = (plan, &self.reading.plan) {
-            if hover == Some(Spot::Plan) || self.reading.planned {
-                p.fill(r, 10., c.hover);
-            }
-            let icon = Rect { x: r.x + p.px(12.), y: r.y + (r.height - p.px(16.)) / 2, width: p.px(16.), height: p.px(16.) };
-            if plan.done() {
-                p.sized(icon, Icon::Complete, 14., c.tertiary);
-            } else {
-                p.sized(icon, Icon::Spinner(spin), 14., t.accent());
-            }
-            let count = plan.count();
-            let cw = p.px(Style::Figure.wide(&count) + 2.);
-            let right = r.x + r.width - p.px(30.);
-            let x = icon.x + p.px(24.);
-            p.text(Rect { x, width: (right - cw - p.px(10.) - x).max(0), ..r }, plan.words(), Style::Tab, Align::Start, c.label);
-            p.text(Rect { x: right - cw, width: cw, ..r }, &count, Style::Figure, Align::Start, c.tertiary);
-            let chevron = Rect { x: r.x + r.width - p.px(26.), y: icon.y, width: p.px(16.), height: p.px(16.) };
-            p.sized(chevron, if self.reading.planned { Icon::Down } else { Icon::Up }, 12., c.tertiary);
-        }
+        self.reading.more_at = self.lay_line(frame).parts.iter().find(|(part, ..)| *part == Part::More).map(|(_, r, _)| *r);
+        self.paint_above(frame, p, t, spin, on_line.as_ref());
     }
 
     fn paint_rail(&self, frame: &Frame, p: &mut Paint<'_, '_>, t: &Theme, rail: &Rail) {
@@ -1214,13 +1107,7 @@ impl Talk {
                 let _ = writeln!(out, "talk-mark {}/{first} {} {} {} {} {words}{asked}", said.id, rail.rect.x, y - frame.px(3.), rail.rect.width, frame.px(6.));
             }
         }
-        let (work, plan) = self.strip_parts(frame);
-        if let Some(r) = work {
-            let _ = writeln!(out, "talk-strip {id} {} {} {} {} {}{}", r.x, r.y, r.width, r.height, counted(&self.reading.works), if self.reading.listed { " open" } else { "" });
-        }
-        if let (Some(r), Some(plan)) = (plan, &self.reading.plan) {
-            let _ = writeln!(out, "talk-plan {id} {} {} {} {} {} · {}{}", r.x, r.y, r.width, r.height, plan.words(), plan.count(), if self.reading.planned { " open" } else { "" });
-        }
+        self.describe_line(frame, out);
         if let (Some((_, rows)), Some(plan)) = (self.plan_place(frame), &self.reading.plan) {
             for (k, (row, (words, state))) in rows.iter().zip(&plan.steps).enumerate() {
                 let _ = writeln!(out, "talk-plan-step {id}/{} {} {} {} {} {state} {words}", k + 1, row.x, row.y, row.width, row.height);
@@ -1264,7 +1151,7 @@ impl Talk {
         if !self.reading.card_open() {
             return false;
         }
-        let inside = matches!(hit, Some(super::view::Hit::Read(spot)) if spot.in_card() || matches!(spot, Spot::Strip | Spot::Plan | Spot::Title));
+        let inside = matches!(hit, Some(super::view::Hit::Read(spot)) if spot.in_card() || matches!(spot, Spot::Line(Part::Work | Part::Todos) | Spot::Title));
         if inside {
             return false;
         }
@@ -1295,6 +1182,6 @@ mod tests {
         conv.apply(&line);
         let works = works(&conv);
         assert_eq!(works.iter().map(|w| (w.id.as_str(), w.stop, w.asks)).collect::<Vec<_>>(), [("a", false, true), ("b", true, false)]);
-        assert_eq!(counted(&works), "1 agent · 1 shell");
+        assert_eq!(super::super::panels::line::work_words(&works), ["1 sub-agent working", "1 command in the background"]);
     }
 }

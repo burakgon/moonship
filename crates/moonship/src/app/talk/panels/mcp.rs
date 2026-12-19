@@ -59,7 +59,7 @@ fn place(word: &str) -> &'static str {
 
 impl Kind for Mcp {
     fn title(&self) -> String {
-        "MCP Servers".into()
+        "MCP servers".into()
     }
 
     fn look(&self) -> Option<J> {

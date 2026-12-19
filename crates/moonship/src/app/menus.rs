@@ -576,20 +576,31 @@ const APP_VIEW: Menu = view!(
     #[cfg(target_os = "macos")]
     Do("Import Cookies…", Command::ImportCookies as isize, "", 0),
     Separator,
-    Do("Agent Status", Command::AgentStatus as isize, "", 0),
-    Do("Agent Context", Command::AgentContext as isize, "", 0),
+    // Under the heading "Agent" (`HEADINGS`), by the names the line
+    // above a chat's field gives them (0.30).
+    Do("Status", Command::AgentStatus as isize, "", 0),
+    Do("Context", Command::AgentContext as isize, "", 0),
     Do("MCP Servers", Command::McpServers as isize, "", 0),
-    Do("Memory Files", Command::MemoryFiles as isize, "", 0),
-    Do("Agent Permissions", Command::AgentPermissions as isize, "", 0),
+    Do("Instructions", Command::MemoryFiles as isize, "", 0),
+    Do("Allowed Commands", Command::AgentPermissions as isize, "", 0),
     Do("Sub-agents", Command::SubAgents as isize, "", 0),
     Do("To-dos", Command::AgentTodos as isize, "", 0),
-    Do("Review with Codex…", Command::AgentReview as isize, "", 0),
+    Do("Review…", Command::AgentReview as isize, "", 0),
     Separator,
     Do("Show Hidden Files", Command::ShowHiddenFiles as isize, ".", COMMAND | SHIFT),
     Do("Collapse All Folders", Command::CollapseFolders as isize, "", 0),
     Do("Word Wrap", Command::WordWrap as isize, "", 0),
     Separator,
 );
+
+/// Headings a menu shows over a command: what the items under it have in
+/// common (0.30, part `parity`).
+pub const HEADINGS: [(Command, &str); 1] = [(Command::AgentStatus, "Agent")];
+
+/// The heading over command `tag`, if a menu shows one.
+pub fn heading_over(tag: isize) -> Option<&'static str> {
+    HEADINGS.iter().find(|(command, _)| *command as isize == tag).map(|(_, words)| *words)
+}
 
 /// The App's menus, in the order of a day's work: start something, go to
 /// it, arrange it.

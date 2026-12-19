@@ -452,6 +452,7 @@ impl Talk {
         }
         let error = answer.str("error").map(str::to_owned);
         let key = request.str("key").unwrap_or_default().to_owned();
+        super::panels::heard(self, request, answer);
         // An answer to the panel's request is the panel's.
         if let Some(open) = self.panel.as_mut().filter(|o| o.keys.contains(&key)) {
             open.keys.retain(|k| *k != key);
@@ -1250,7 +1251,7 @@ impl Talk {
     pub fn open_panel(&mut self, of: &'static str, mut panel: Box<dyn Panel>) {
         panel.state(&self.conv.state);
         self.composer.menu = None;
-        self.panel = Some(panel::Open { of, panel, keys: vec![], place: Rect::default(), pressed: false });
+        self.panel = Some(panel::Open { of, panel, keys: vec![], place: Rect::default(), pressed: false, reading: false });
     }
 
     /// Whether a point, in pixels, is on the panel.

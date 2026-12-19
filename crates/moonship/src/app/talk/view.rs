@@ -507,6 +507,9 @@ impl Talk {
         if self.ready.is_none() && self.conv.ready {
             self.ready = Some(self.opened_at.elapsed());
         }
+        if self.conv.ready {
+            super::panels::read(self);
+        }
         if changed.epoch {
             self.opened = feed::Opened::default();
             self.selection = None;
