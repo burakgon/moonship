@@ -587,7 +587,7 @@ mod tests {
     #[test]
     fn save_changes_means_save_though_the_file_can_no_longer_be_saved_by_the_time_it_is_answered() {
         let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
-        let doc = Document { path: "src/render.rs".into(), text: "one\n".into(), revision: [5; 32], crlf: false, editable: true };
+        let doc = Document { path: "src/render.rs".into(), text: "one\n".into(), revision: [5; 32], crlf: false, editable: true, created: 0 };
         let mut editor = Editor::new(doc, 1);
         editor.field.value = "one, changed\n".into();
         file.editor = Some(editor);

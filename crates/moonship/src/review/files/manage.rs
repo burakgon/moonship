@@ -417,7 +417,7 @@ pub(super) fn encode(answer: &Answer, w: &mut Writer) {
             w.tag(13);
         }
         Answer::File(d) => {
-            w.tag(2).str(&d.path).bytes(&d.revision).u32(d.editable as u32 | (d.crlf as u32) << 1).str(&d.text);
+            w.tag(2).str(&d.path).bytes(&d.revision).u32(d.editable as u32 | (d.crlf as u32) << 1).str(&d.text).u64(d.created);
         }
     }
 }
@@ -503,11 +503,11 @@ pub(super) fn decode(tag: u8, r: &mut Reader<'_>, act: &Act) -> Option<Answer> {
         }
         (10, Act::Blame { .. }) => Answer::Blame(Blame { commit: r.str()?, author: r.str()?, mail: r.str()?, time: r.u64()?, summary: r.str()? }),
         (2, Act::Open { path } | Act::Save { path, .. }) => {
-            let (got, revision, flags, text) = (r.str()?, r.bytes()?.try_into().ok()?, r.u32()?, r.str()?);
+            let (got, revision, flags, text, created) = (r.str()?, r.bytes()?.try_into().ok()?, r.u32()?, r.str()?, r.u64()?);
             if got != *path || flags > 3 || !valid_text(&text) || matches!(act, Act::Save { text: sent, .. } if *sent != text) {
                 return None;
             }
-            Answer::File(Document { path: got, text, revision, editable: flags & 1 != 0, crlf: flags & 2 != 0 })
+            Answer::File(Document { path: got, text, revision, editable: flags & 1 != 0, crlf: flags & 2 != 0, created })
         }
         _ => return None,
     })

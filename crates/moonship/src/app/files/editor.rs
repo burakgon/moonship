@@ -618,6 +618,7 @@ mod tests {
                 revision: [5; 32],
                 crlf: false,
                 editable: true,
+                created: 0,
             },
             1,
         )

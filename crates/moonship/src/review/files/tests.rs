@@ -194,6 +194,7 @@ fn file_protocol_rejects_ambiguous_operations_and_mismatched_content() {
         revision: [0; 32],
         crlf: false,
         editable: true,
+        created: 0,
     };
     let resp = protocol::encode(Ok(Answer::File(d)), &open);
     assert!(protocol::decode(&resp[4..], &save).is_none());

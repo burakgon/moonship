@@ -157,6 +157,9 @@ pub struct Document {
     pub revision: Key,
     pub crlf: bool,
     pub editable: bool,
+    /// When the file was made, in seconds since 1970 by its computer's
+    /// clock: 0 where that is not told.
+    pub created: u64,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
@@ -398,6 +401,7 @@ fn inspect(file: &File, key: Key, path: &str) -> Result<(Document, bool)> {
         return Err(Issue::Unsupported);
     }
     let editable = meta.uid() == sys::uid() && meta.mode() & 0o7200 == 0o200;
+    let created = meta.created().ok().and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
     Ok((
         Document {
             path: path.to_owned(),
@@ -405,6 +409,7 @@ fn inspect(file: &File, key: Key, path: &str) -> Result<(Document, bool)> {
             revision,
             crlf,
             editable,
+            created,
         },
         bom,
     ))

@@ -22,7 +22,7 @@ use std::{
 };
 
 const KIND: &str = "edits";
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
 /// Who wrote kept edits: the process, and its tab.
 type Owner = (u32, u64);
@@ -64,8 +64,10 @@ const LONGEST: Duration = Duration::from_secs(60);
 pub(super) struct Kept {
     hash: u64,
     at: Instant,
-    /// What the edits were typed over, as kept.
+    /// What the edits were typed over, as kept, and when that file was
+    /// made, by its computer's clock (0: not told).
     revision: Key,
+    created: u64,
 }
 
 /// A look at the file on its computer, under way or done.
@@ -89,27 +91,29 @@ fn hash(revision: &Key, text: &str) -> u64 {
 
 /// Edits as they are kept: their version, who wrote them, the revision
 /// they were typed over, the text.
-fn encode(owner: Owner, revision: &Key, text: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(13 + revision.len() + text.len());
+fn encode(owner: Owner, created: u64, revision: &Key, text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(21 + revision.len() + text.len());
     bytes.push(VERSION);
     bytes.extend_from_slice(&owner.0.to_le_bytes());
     bytes.extend_from_slice(&owner.1.to_le_bytes());
+    bytes.extend_from_slice(&created.to_le_bytes());
     bytes.extend_from_slice(revision);
     bytes.extend_from_slice(text.as_bytes());
     bytes
 }
 
 /// What a kept file tells, if it is one this version wrote whole.
-fn decode(bytes: &[u8]) -> Option<(Owner, Key, String)> {
+fn decode(bytes: &[u8]) -> Option<(Owner, u64, Key, String)> {
     let (&version, rest) = bytes.split_first()?;
     if version != VERSION {
         return None;
     }
     let (pid, rest) = rest.split_first_chunk::<4>()?;
     let (tab, rest) = rest.split_first_chunk::<8>()?;
+    let (created, rest) = rest.split_first_chunk::<8>()?;
     let (revision, text) = rest.split_first_chunk::<32>()?;
     let text = std::str::from_utf8(text).ok().filter(|t| t.len() <= files::MAX)?;
-    Some(((u32::from_le_bytes(*pid), u64::from_le_bytes(*tab)), *revision, text.to_owned()))
+    Some(((u32::from_le_bytes(*pid), u64::from_le_bytes(*tab)), u64::from_le_bytes(*created), *revision, text.to_owned()))
 }
 
 impl Files {
@@ -122,10 +126,10 @@ impl Files {
     /// revision.
     #[cfg(test)]
     pub(super) fn kept_edits(&self, path: &str) -> Option<(Key, String)> {
-        self.kept_whole(path).map(|(_, revision, text)| (revision, text))
+        self.kept_whole(path).map(|(_, _, revision, text)| (revision, text))
     }
 
-    fn kept_whole(&self, path: &str) -> Option<(Owner, Key, String)> {
+    fn kept_whole(&self, path: &str) -> Option<(Owner, u64, Key, String)> {
         self.kept_file(path).and_then(|file| kept::get(&file)).and_then(|bytes| decode(&bytes))
     }
 
@@ -149,9 +153,9 @@ impl Files {
         // While the file is changed on disk and nothing is chosen, the
         // edits stay over what they were typed on: after a restart the
         // choice is asked again. Keep Mine takes them over the new one.
-        let revision = match &self.unsaved {
-            Some(kept) if self.outside.is_some() => kept.revision,
-            _ => e.doc.revision,
+        let (revision, created) = match &self.unsaved {
+            Some(kept) if self.outside.is_some() => (kept.revision, kept.created),
+            _ => (e.doc.revision, e.doc.created),
         };
         let hash = if e.dirty() { hash(&revision, &e.field.value) } else { 0 };
         if self.unsaved.as_ref().map_or(0, |k| k.hash) == hash {
@@ -171,9 +175,9 @@ impl Files {
             let path = e.doc.path.clone();
             self.let_go(&path);
             self.unsaved = None;
-        } else if kept::put(&file, &encode(self.owner(), &revision, &e.field.value)).is_ok() {
+        } else if kept::put(&file, &encode(self.owner(), created, &revision, &e.field.value)).is_ok() {
             hold(&file, &self.holder, true);
-            self.unsaved = Some(Kept { hash, at: Instant::now(), revision });
+            self.unsaved = Some(Kept { hash, at: Instant::now(), revision, created });
         }
     }
 
@@ -194,8 +198,13 @@ impl Files {
             return None;
         }
         let file = self.kept_file(&e.doc.path)?;
-        let (owner, revision, text) = self.kept_whole(&e.doc.path)?;
+        let (owner, created, revision, text) = self.kept_whole(&e.doc.path)?;
         if owner.0 != std::process::id() && alive(owner.0) || held_elsewhere(&file, &self.holder) {
+            return None;
+        }
+        // Typed over a file that was made before the one now at its path:
+        // not laid over this one.
+        if created != 0 && e.doc.created > created {
             return None;
         }
         if text == e.field.value {
@@ -207,7 +216,7 @@ impl Files {
         e.field.cursor = e.field.value.len();
         e.replace(&text).ok()?;
         e.goto(line + 1);
-        let kept = Kept { hash: hash(&revision, &text), at: Instant::now(), revision };
+        let kept = Kept { hash: hash(&revision, &text), at: Instant::now(), revision, created };
         Some((kept, (revision != e.doc.revision).then(|| super::Editor::new(e.doc.clone(), line + 1))))
     }
 
@@ -215,7 +224,7 @@ impl Files {
     pub(super) fn take_edits(&mut self, kept: Kept) {
         let Some(e) = &self.editor else { return };
         let Some(file) = self.kept_file(&e.doc.path) else { return };
-        if kept::put(&file, &encode(self.owner(), &kept.revision, &e.field.value)).is_ok() {
+        if kept::put(&file, &encode(self.owner(), kept.created, &kept.revision, &e.field.value)).is_ok() {
             hold(&file, &self.holder, true);
         }
         self.unsaved = Some(kept);
@@ -316,15 +325,15 @@ mod tests {
     #[test]
     fn kept_edits_come_back_only_whole_and_over_the_revision_they_were_typed_on() {
         let revision = [7; 32];
-        let bytes = encode((41, 9), &revision, "draft ✓\n");
-        assert_eq!(decode(&bytes), Some(((41, 9), revision, "draft ✓\n".to_owned())));
+        let bytes = encode((41, 9), 1_700_000_000, &revision, "draft ✓\n");
+        assert_eq!(decode(&bytes), Some(((41, 9), 1_700_000_000, revision, "draft ✓\n".to_owned())));
         // Cut anywhere, or of another version, it is nothing.
-        for end in 0..45 {
+        for end in 0..53 {
             assert_eq!(decode(&bytes[..end]), None, "{end}");
         }
         assert_eq!(decode(&bytes[..bytes.len() - 2]), None);
         let mut other = bytes.clone();
-        other[0] = 1;
+        other[0] = 2;
         assert_eq!(decode(&other), None);
     }
 
@@ -334,7 +343,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("ms-kept-{}", std::process::id()));
         crate::app::kept::TESTS.with(|t| *t.borrow_mut() = Some(folder.clone()));
         let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
-        let mut editor = Editor::new(Document { path: "notes.md".into(), text: "saved\n".into(), revision: [3; 32], crlf: false, editable: true }, 1);
+        let mut editor = Editor::new(Document { path: "notes.md".into(), text: "saved\n".into(), revision: [3; 32], crlf: false, editable: true, created: 0 }, 1);
         editor.field.value = "saved, and typed since\n".into();
         file.editor = Some(editor);
         // A look out on a computer, or on a mount, that does not answer.
@@ -349,7 +358,7 @@ mod tests {
     fn a_file_brought_up_to_date_from_disk_gives_back_what_the_tab_had_with_undo() {
         use crate::{app::{connection::Connection, files::{editor::Editor, search::Recent}}, review::files::Document};
         let mut file = Files::empty(1, "/tmp/orbit".into(), Connection::new(None, false));
-        let doc = |text: &str, n: u8| Document { path: "notes.md".into(), text: text.into(), revision: [n; 32], crlf: false, editable: true };
+        let doc = |text: &str, n: u8| Document { path: "notes.md".into(), text: text.into(), revision: [n; 32], crlf: false, editable: true, created: 0 };
         file.editor = Some(Editor::new(doc("the person's saved words\n", 1), 1));
         // An agent checks out an older copy: the tab follows it quietly.
         file.received(Job::Check, doc("an older copy\n", 2), &mut Recent::default());

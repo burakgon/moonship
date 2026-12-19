@@ -414,7 +414,7 @@ fn open(
         bar.foot.on = settings.bar;
         bar
     });
-    for kind in ["notes", "forms"] {
+    for kind in ["notes", "forms", "edits"] {
         super::kept::tidy(kind);
     }
     let dark = app.dark()?;

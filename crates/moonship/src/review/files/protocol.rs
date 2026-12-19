@@ -214,6 +214,7 @@ pub(super) fn decode(bytes: &[u8], call: &Call) -> Option<Result<Answer>> {
                 revision,
                 editable: flags & 1 != 0,
                 crlf: flags & 2 != 0,
+                created: 0,
             }))
         }
         _ => return None,
