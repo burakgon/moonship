@@ -167,7 +167,9 @@ Git is given here; so is one at a `break` or a failed command while files
 have changes that are not committed, which Git takes only once they are
 committed or stashed, and `ship` then answers `step` `none` with those words
 in `why`. Where Git is stopped at its time limit, nothing is left out: the
-message says where it was. `abort` is refused while it would throw away a
+message says where it was, and a `continue` after it is refused while the
+operation stands where Git was stopped, as Git could go on without the
+commit it was on; `abort` is still taken. `abort` is refused while it would throw away a
 path staged during the pause that is neither in conflict, settled, nor one
 the operation brings, for every operation; of a rebase also a file changed
 since it stopped or one in the way; and, as Switch's `keep` and the skip
