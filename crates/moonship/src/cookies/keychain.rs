@@ -9,7 +9,7 @@
 use super::{Engine, Failure};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Keys {
     System,
     Folder(PathBuf),

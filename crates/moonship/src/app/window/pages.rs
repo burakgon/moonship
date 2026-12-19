@@ -510,7 +510,7 @@ impl StandIn {
                             let number = page.number;
                             self.told.push_back((number, crate::app::window::browser_more::news::STATE));
                         }
-                        "elements-clear" => {
+                        "elements-clear" | "elements-sent" => {
                             page.elements.clear();
                             let number = page.number;
                             self.told.push_back((number, crate::app::window::browser_more::news::ELEMENTS));

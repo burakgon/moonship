@@ -82,8 +82,8 @@ struct Columns {
 
 fn open(file: &Path) -> Result<(Database, super::sqlite::Table, Columns), Failure> {
     let (bytes, log) = snapshot(file)?;
-    let db = Database::read(bytes, log.as_deref()).map_err(Failure::Unreadable)?;
-    let table = db.table("moz_cookies").map_err(Failure::Unreadable)?;
+    let db = Database::read(bytes, log.as_deref()).map_err(Failure::of_reader)?;
+    let table = db.table("moz_cookies").map_err(Failure::of_reader)?;
     let need = |name: &str| table.column(name).ok_or_else(|| Failure::Unreadable(format!("its cookies have no {name}")));
     let columns = Columns {
         host: need("host")?,
@@ -114,7 +114,7 @@ pub fn hosts(file: &Path) -> Result<Vec<String>, Failure> {
             hosts.push(row[c.host].text().to_owned());
         }
     })
-    .map_err(Failure::Unreadable)?;
+    .map_err(Failure::of_reader)?;
     Ok(hosts)
 }
 
@@ -149,6 +149,6 @@ pub fn read(file: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<Cookie>, F
             same_site,
         });
     })
-    .map_err(Failure::Unreadable)?;
+    .map_err(Failure::of_reader)?;
     Ok(cookies)
 }

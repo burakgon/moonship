@@ -160,6 +160,9 @@ pub enum Failure {
     WrongKey,
     /// It changed each time it was read: the browser writes it now.
     Busy,
+    /// Reading it took far more than the file holds: it is not as a
+    /// browser writes one.
+    Spent,
     Unreadable(String),
 }
 
@@ -171,9 +174,31 @@ impl Failure {
             Failure::KeychainMissing => format!("{browser} keeps no key for its cookies in the keychain."),
             Failure::WrongKey => format!("The key from the keychain does not open {browser}'s cookies."),
             Failure::Busy => format!("{browser} was writing its cookies each time Moonship read them."),
+            Failure::Spent => format!("{}.", sqlite::SPENT),
             Failure::Unreadable(reason) => format!("Moonship could not read {browser}'s cookies: {reason}."),
         }
     }
+}
+
+impl Failure {
+    /// What a reader of a store said went wrong.
+    pub fn of_reader(reason: String) -> Failure {
+        if reason == sqlite::SPENT { Failure::Spent } else { Failure::Unreadable(reason) }
+    }
+}
+
+thread_local! {
+    static STOP: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Reading on this thread ends early once `stop` is set: whoever asked
+/// has gone, as when the sheet that asked closes.
+pub fn stop_with(stop: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    STOP.with(|s| *s.borrow_mut() = Some(stop));
+}
+
+pub(crate) fn stopped() -> bool {
+    STOP.with(|s| s.borrow().as_ref().is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)))
 }
 
 /// How a browser keeps its cookies.
@@ -254,6 +279,21 @@ impl Source {
             Engine::Safari => false,
         }
     }
+}
+
+/// Where the person's browsers are looked for, and where the passwords of
+/// their keys are: the home folder and the keychain; under `--control`
+/// only the folder a test names in `MOONSHIP_BROWSER_HOME`, the passwords
+/// files of its `Keychain`, and with none nothing is found.
+pub fn place(control: bool, home: Option<std::ffi::OsString>, lab: Option<std::ffi::OsString>) -> (Option<PathBuf>, keychain::Keys) {
+    if !control {
+        return (home.map(PathBuf::from), keychain::Keys::System);
+    }
+    // Empty or relative, a name would be read from wherever the App was
+    // started: the person's home folder, as like as not.
+    let lab = lab.map(PathBuf::from).filter(|lab| lab.is_absolute());
+    let keys = keychain::Keys::Folder(lab.as_ref().map_or_else(|| PathBuf::from("/nonexistent"), |lab| lab.join("Keychain")));
+    (lab, keys)
 }
 
 /// The browsers of `home` that keep cookies, a profile each, in the order
@@ -367,6 +407,20 @@ pub(crate) fn denied(error: &std::io::Error) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn under_control_only_a_tests_own_absolute_folder_is_ever_read() {
+        use keychain::Keys;
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        let nowhere = (None, Keys::Folder(PathBuf::from("/nonexistent")));
+        // Empty or relative, a name would be read from wherever the App was
+        // started, the person's home among them: nothing is found.
+        assert_eq!(place(true, os("/Users/ada"), os("")), nowhere);
+        assert_eq!(place(true, os("/Users/ada"), os("Library")), nowhere);
+        assert_eq!(place(true, os("/Users/ada"), None), nowhere);
+        assert_eq!(place(true, os("/Users/ada"), os("/tmp/lab")), (Some(PathBuf::from("/tmp/lab")), Keys::Folder(PathBuf::from("/tmp/lab/Keychain"))));
+        assert_eq!(place(false, os("/Users/ada"), os("")), (Some(PathBuf::from("/Users/ada")), Keys::System));
+    }
 
     fn cookie(host: &str, name: &str) -> Cookie {
         Cookie { host: host.into(), name: name.into(), value: "v".into(), path: "/".into(), expires: None, secure: true, http_only: false, same_site: SameSite::None }

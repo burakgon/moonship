@@ -45,6 +45,11 @@ impl Value {
 
 /// Far more rows than any browser keeps cookies.
 const MOST_ROWS: usize = 2_000_000;
+/// SQLite's own most columns of a table.
+const MOST_COLUMNS: usize = 2_000;
+/// What a reader ends with where a file makes it read far more than the
+/// file holds: cells of other cells, pages that lead back to themselves.
+pub const SPENT: &str = "This browser's cookie store could not be read";
 
 pub struct Database {
     pages: Vec<u8>,
@@ -54,6 +59,9 @@ pub struct Database {
     /// Pages the log holds newer than the file's, by number.
     logged: HashMap<u32, Vec<u8>>,
     pub user_version: u32,
+    /// The bytes of cells it may still read: four times the file and its
+    /// log, which a store as browsers write one never comes near.
+    budget: std::cell::Cell<usize>,
 }
 
 impl Database {
@@ -77,7 +85,8 @@ impl Database {
         }
         let user_version = u32::from_be_bytes([file[60], file[61], file[62], file[63]]);
         let count = file.len() / size;
-        let mut db = Database { pages: file, size, usable: size - reserved, count, logged: HashMap::new(), user_version };
+        let budget = std::cell::Cell::new(file.len().saturating_add(log.map_or(0, <[u8]>::len)).saturating_mul(4));
+        let mut db = Database { pages: file, size, usable: size - reserved, count, logged: HashMap::new(), user_version, budget };
         if let Some(log) = log {
             db.take_log(log);
         }
@@ -232,6 +241,17 @@ impl Database {
         Ok(())
     }
 
+    /// Charges `bytes` read against the budget: past it, or once whoever
+    /// asked has gone, the reading ends.
+    fn spend(&self, bytes: usize) -> Result<(), String> {
+        let left = self.budget.get().checked_sub(bytes).ok_or(SPENT)?;
+        self.budget.set(left);
+        if super::stopped() {
+            return Err("no longer wanted".into());
+        }
+        Ok(())
+    }
+
     /// The payload of the leaf cell at `at` of `page`, with what overflows
     /// into other pages, and its rowid.
     fn cell(&self, page: &[u8], at: usize) -> Result<(Vec<u8>, i64), String> {
@@ -242,6 +262,7 @@ impl Database {
         if length > 64 << 20 {
             return Err("a cell too long".into());
         }
+        self.spend(length.max(1))?;
         let start = at + a + b;
         let u = self.usable;
         let x = u - 35;
@@ -310,6 +331,9 @@ fn record(bytes: &[u8]) -> Result<Vec<Value>, String> {
     }
     let mut types = Vec::new();
     while at < header {
+        if types.len() >= MOST_COLUMNS {
+            return Err("a record of more columns than SQLite keeps".into());
+        }
         let (kind, n) = varint(bytes, at)?;
         types.push(kind);
         at += n;

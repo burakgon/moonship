@@ -57,13 +57,16 @@ pub struct PageState {
     pub sound: bool,
     pub errors: usize,
     pub elements: usize,
+    /// Elements pressed but left out: too large, or not read.
+    pub dropped: usize,
     /// Elements are being pointed at in it now.
     pub pointing: bool,
 }
 
 impl PageState {
     /// As `state N` answers: `{"profile","muted","sound","errors",
-    /// "elements","pointing"}`; what it leaves out stays as it was.
+    /// "elements","dropped","pointing"}`; what it leaves out stays as it
+    /// was.
     pub fn read(&mut self, words: &str) -> bool {
         let Some(value) = crate::json::parse(words) else { return false };
         let before = self.clone();
@@ -76,6 +79,7 @@ impl PageState {
         self.sound = flag("sound").unwrap_or(self.sound);
         self.errors = count("errors").unwrap_or(self.errors);
         self.elements = count("elements").unwrap_or(self.elements);
+        self.dropped = count("dropped").unwrap_or(self.dropped);
         self.pointing = flag("pointing").unwrap_or(self.pointing);
         *self != before
     }

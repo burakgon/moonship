@@ -555,7 +555,7 @@ impl BrowserPage {
                     n => format!("Import {n} Sites"),
                 };
                 layout.spots.push((Spot::Start, Rect { x: x + width - button(&start), y: foot_y, width: button(&start), height: px(32.) }));
-                let said = if count == 0 { "Tick the sites to bring along.".to_owned() } else { format!("The cookies {into} has of these sites are replaced.") };
+                let said = if count == 0 { "Tick the sites to bring along.".to_owned() } else { format!("Cookies {into} has of the same hosts are replaced.") };
                 layout.words.push((Rect { x, y: foot_y, width: width - button(&start) - px(12.), height: px(32.) }, said, 1));
             }
             Step::Importing { source, sites } => {

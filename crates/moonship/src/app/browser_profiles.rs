@@ -248,12 +248,22 @@ impl Profiles {
     }
 }
 
-/// What the browser is told to import: the profile, the sites whose
-/// cookies it has that go first, and each cookie as Chromium sets one. A
-/// cookie of a host alone has no domain; one of a domain keeps its dot.
+/// What the browser is told to import: the profile, the sites ticked,
+/// the hosts whose cookies it has that go first, and each cookie as
+/// Chromium sets one. A cookie of a host alone has no domain; one of a
+/// domain keeps its dot.
+///
+/// The hosts are those of the cookies brought, which the reader took by
+/// `cookies::site`: a cookie the profile has goes only where one of the
+/// same host comes in its place, never one of a site that was not ticked,
+/// as `app.localhost` is not `localhost`'s.
 pub fn import_words(profile: &str, sites: &[String], cookies: &[crate::cookies::Cookie]) -> String {
     use crate::json::quoted;
     let sites: Vec<String> = sites.iter().map(|site| quoted(site)).collect();
+    let mut hosts: Vec<String> = cookies.iter().map(|c| c.host.trim_start_matches('.').to_ascii_lowercase()).filter(|host| !host.is_empty()).collect();
+    hosts.sort();
+    hosts.dedup();
+    let hosts: Vec<String> = hosts.iter().map(|host| quoted(host)).collect();
     let rows: Vec<String> = cookies
         .iter()
         .map(|c| {
@@ -271,7 +281,7 @@ pub fn import_words(profile: &str, sites: &[String], cookies: &[crate::cookies::
             )
         })
         .collect();
-    format!("{{\"profile\":{},\"sites\":[{}],\"cookies\":[{}]}}", quoted(profile), sites.join(","), rows.join(","))
+    format!("{{\"profile\":{},\"sites\":[{}],\"replace\":[{}],\"cookies\":[{}]}}", quoted(profile), sites.join(","), hosts.join(","), rows.join(","))
 }
 
 /// A name as it is kept: on one line, without space around it.
@@ -325,6 +335,35 @@ mod tests {
         profiles.remove(&work);
         assert_eq!((profiles.new_pages.as_str(), profiles.projects.len()), (DEFAULT, 0));
         assert!(profiles.words(&[(7, DEFAULT.into())]).contains("\"7\":\"default\""));
+    }
+
+    #[test]
+    fn an_import_replaces_the_cookies_of_no_host_it_does_not_bring() {
+        use crate::cookies::{Cookie, SameSite, site};
+        let cookie = |host: &str| Cookie { host: host.into(), name: "sid".into(), value: "1".into(), path: "/".into(), expires: None, secure: false, http_only: false, same_site: SameSite::Lax };
+        // What the browser deletes in the profile before it writes: the
+        // hosts the request names, each as it is, a leading dot or not.
+        let replaced = |words: &str, host: &str| {
+            let value = crate::json::parse(words).expect("JSON");
+            let hosts: Vec<String> = match value.get("replace").map(|v| &v.kind) {
+                Some(crate::json::Kind::Array(items)) => items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+                _ => Vec::new(),
+            };
+            hosts.contains(&host.trim_start_matches('.').to_ascii_lowercase())
+        };
+        // A site of one label: what is under it is a site of its own.
+        let sites = ["localhost".to_owned()];
+        let brought: Vec<Cookie> = ["localhost", ".localhost"].iter().map(|h| cookie(h)).filter(|c| sites.contains(&site(&c.host))).collect();
+        let words = import_words("p1", &sites, &brought);
+        assert!(replaced(&words, "localhost") && replaced(&words, ".localhost"), "{words}");
+        assert_eq!(site("app.localhost"), "app.localhost");
+        assert!(!replaced(&words, "app.localhost") && !replaced(&words, ".app.localhost"), "{words}");
+        // A listed suffix is a site of its own, and each name under it too.
+        let sites = ["github.io".to_owned()];
+        let brought: Vec<Cookie> = [".github.io", "ada.github.io"].iter().map(|h| cookie(h)).filter(|c| sites.contains(&site(&c.host))).collect();
+        let words = import_words("p1", &sites, &brought);
+        assert!(replaced(&words, "github.io"), "{words}");
+        assert!(!replaced(&words, "ada.github.io") && !replaced(&words, "blog.github.io"), "{words}");
     }
 
     #[test]

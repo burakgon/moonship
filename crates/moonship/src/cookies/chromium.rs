@@ -70,7 +70,7 @@ struct Columns {
 
 fn open(file: &Path) -> Result<(Database, super::sqlite::Table, Columns, i64), Failure> {
     let (bytes, log) = snapshot(file)?;
-    let db = Database::read(bytes, log.as_deref()).map_err(Failure::Unreadable)?;
+    let db = Database::read(bytes, log.as_deref()).map_err(Failure::of_reader)?;
     let version = match db.table("meta") {
         Ok(meta) => {
             let mut version = 0;
@@ -83,7 +83,7 @@ fn open(file: &Path) -> Result<(Database, super::sqlite::Table, Columns, i64), F
         }
         Err(_) => 0,
     };
-    let table = db.table("cookies").map_err(Failure::Unreadable)?;
+    let table = db.table("cookies").map_err(Failure::of_reader)?;
     let one = |names: &[&str]| names.iter().find_map(|name| table.column(name));
     let need = |names: &[&str]| one(names).ok_or_else(|| Failure::Unreadable(format!("its cookies have no {}", names[0])));
     let columns = Columns {
@@ -114,7 +114,7 @@ pub fn hosts(file: &Path) -> Result<Vec<String>, Failure> {
             hosts.push(row[c.host].text().to_owned());
         }
     })
-    .map_err(Failure::Unreadable)?;
+    .map_err(Failure::of_reader)?;
     Ok(hosts)
 }
 
@@ -213,7 +213,7 @@ pub fn read(file: &Path, wanted: &dyn Fn(&str) -> bool, password: Option<&[u8]>)
             }),
         });
     })
-    .map_err(Failure::Unreadable)?;
+    .map_err(Failure::of_reader)?;
     // Not one opened: the key is not this browser's.
     if sealed_count > 0 && closed.len() == sealed_count {
         return Err(if password.is_none() && cfg!(target_os = "macos") { Failure::KeychainMissing } else { Failure::WrongKey });

@@ -109,7 +109,7 @@ impl Bar {
     pub(super) fn describe_page_marks(&self, text: &mut String) {
         use std::fmt::Write as _;
         for key in self.browsers.keys() {
-            let Some(PageState { profile, muted, sound, errors, elements, pointing }) = self.browsers.state(key) else { continue };
+            let Some(PageState { profile, muted, sound, errors, elements, pointing, .. }) = self.browsers.state(key) else { continue };
             let flag = |on: bool, word: &str| if on { format!(" {word}") } else { String::new() };
             let _ = writeln!(
                 text,

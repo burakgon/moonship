@@ -56,6 +56,9 @@ pub(super) struct BrowserMore {
     sent: String,
     page: Option<BrowserPage>,
     jobs: Option<mpsc::Receiver<Job>>,
+    /// Set when what the job reads is no longer wanted: the sheet closed,
+    /// or another job took its place.
+    stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     elements: Option<ElementsCard>,
     delivery: Option<Delivery>,
     /// The cookies of an import left out as they were read, and their
@@ -205,6 +208,7 @@ impl Viewer {
                         let words = self.browser(view, &format!("elements {number}")).unwrap_or_default();
                         if let Some(card) = &mut self.browser_more.elements {
                             card.update(browser_elements::read(&words));
+                            card.dropped = state.as_ref().map_or(card.dropped, |state| state.dropped);
                         }
                         view.request_frame();
                     }
@@ -427,7 +431,9 @@ impl Viewer {
 
     fn close_browser_page(&mut self, view: View) {
         // A step that waits on the browser goes on: what it brings is kept.
+        // Another browser's store read for the sheet is no longer wanted.
         self.browser_more.page = None;
+        self.stop_job();
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
     }
@@ -644,28 +650,38 @@ impl Viewer {
 
     // The import.
 
-    /// Where other browsers are looked for: the home folder; under
-    /// `--control` only a test's own, never the person's.
+    /// Where other browsers are looked for, and their keys: the home
+    /// folder and the keychain; under `--control` only a test's own, never
+    /// the person's.
+    fn browsers_place(&self) -> (Option<PathBuf>, cookies::keychain::Keys) {
+        cookies::place(self.control, std::env::var_os("HOME"), std::env::var_os("MOONSHIP_BROWSER_HOME"))
+    }
+
     fn browsers_home(&self) -> Option<PathBuf> {
-        if self.control {
-            return std::env::var_os("MOONSHIP_BROWSER_HOME").map(PathBuf::from);
-        }
-        std::env::var_os("HOME").map(PathBuf::from)
+        self.browsers_place().0
     }
 
     fn keys(&self) -> cookies::keychain::Keys {
-        match (self.control, self.browsers_home()) {
-            (true, Some(home)) => cookies::keychain::Keys::Folder(home.join("Keychain")),
-            (true, None) => cookies::keychain::Keys::Folder(PathBuf::from("/nonexistent")),
-            (false, _) => cookies::keychain::Keys::System,
+        self.browsers_place().1
+    }
+
+    /// Tells the job that runs that what it reads is no longer wanted.
+    fn stop_job(&mut self) {
+        if let Some(stop) = self.browser_more.stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
         }
     }
 
-    /// Runs `work` off the window's thread; its answer comes with a wake.
+    /// Runs `work` off the window's thread, in place of the one before;
+    /// its answer comes with a wake.
     fn run_job(&mut self, view: View, name: &str, work: impl FnOnce() -> Job + Send + 'static) {
+        self.stop_job();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.browser_more.stop = Some(stop.clone());
         let (tx, rx) = mpsc::channel();
         let waker = view.waker();
         let started = std::thread::Builder::new().name(name.into()).spawn(move || {
+            cookies::stop_with(stop);
             if tx.send(work()).is_ok() {
                 waker.wake();
             }
@@ -777,7 +793,9 @@ impl Viewer {
             near.filter(|id| agents.contains(id)).or(agents.first().copied()).or(near)
         });
         let to = to.map(|terminal| Destination { terminal, name: self.destination_name(terminal), chat: self.talks.shows(&self.connection, bar, terminal) == Some(true) });
-        self.browser_more.elements = Some(ElementsCard::new(page, elements, to));
+        let mut card = ElementsCard::new(page, elements, to);
+        card.dropped = bar.browsers.key(page).and_then(|key| bar.browsers.state(key)).map_or(0, |state| state.dropped);
+        self.browser_more.elements = Some(card);
         self.pressed = None;
         self.forget_pointer(view);
         view.request_frame();
@@ -873,7 +891,9 @@ impl Viewer {
                 let _ = self.browser(view, &format!("note {} {} {}", card.page, element.number, note.replace('\n', " ")));
             }
         }
-        let _ = self.browser(view, &format!("perform {} elements-clear", card.page));
+        // The list empties; the pictures stay for the agent to read until
+        // the page closes or Moonship quits.
+        let _ = self.browser(view, &format!("perform {} elements-sent", card.page));
         if to.chat {
             // A chat: a quote for each element, a chip that says which,
             // and its picture along as a file of this computer.

@@ -48,7 +48,12 @@ pub fn parse(bytes: &[u8]) -> Option<Vec<Cookie>> {
         if table_end > page.len() {
             return None;
         }
-        let mut taken: Vec<(usize, usize)> = Vec::new();
+        if super::stopped() {
+            return None;
+        }
+        // Where each record lies: inside its page, and over no other, as
+        // its neighbours in order of place tell.
+        let mut taken: Vec<(usize, usize)> = Vec::with_capacity(count.min(page.len() / RECORD));
         for i in 0..count {
             let at = le(8 + i * 4)?;
             if at < table_end || at.checked_add(RECORD)? > page.len() {
@@ -56,10 +61,17 @@ pub fn parse(bytes: &[u8]) -> Option<Vec<Cookie>> {
             }
             let length = le(at)?;
             let end = at.checked_add(length)?;
-            if length < RECORD || end > page.len() || taken.iter().any(|&(s, e)| at < e && end > s) {
+            if length < RECORD || end > page.len() {
                 return None;
             }
             taken.push((at, end));
+        }
+        let mut placed = taken.clone();
+        placed.sort_unstable();
+        if placed.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return None;
+        }
+        for (at, end) in taken {
             let record = &page[at..end];
             let field = |at: usize| record.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
             let flags = field(8)?;
