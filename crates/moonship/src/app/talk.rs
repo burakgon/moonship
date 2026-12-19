@@ -462,6 +462,8 @@ impl Talks {
                         // On a message: its menu (`under::Message`).
                         talk.wants.push(Want::Message(talk.terminal, item, at));
                     }
+                    // Either menu opens now, not at the next press.
+                    Self::hand_over(view, talk, &mut self.wants);
                     return Some(None);
                 }
                 if (in_dock || talk.field().field.dragging || talk.dock_pressed_any()) && talk.dock_mouse(m, scale) {
