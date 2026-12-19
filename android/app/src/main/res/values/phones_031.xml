@@ -38,4 +38,17 @@
     <string name="queue_waits_end">Waits for the turn\'s end</string>
     <string name="queue_edit">Edit</string>
     <string name="chat_fork_word">Fork</string>
+    <!-- A workspace's head and its tabs' sheet (0.31). -->
+    <string name="workspace_terminal_word">Terminal</string>
+    <string name="workspace_chat_word">Chat</string>
+    <string name="tabs_needs_you">Needs you</string>
+    <string name="tabs_working">Working</string>
+    <string name="tabs_idle">Idle</string>
+    <string name="tabs_this_workspace">This workspace</string>
+    <string name="tabs_pull_number">Pull Request #%1$d</string>
+    <string name="chat_about_conversation">About This Conversation</string>
+    <plurals name="workspace_tabs">
+        <item quantity="one">1 tab</item>
+        <item quantity="other">%d tabs</item>
+    </plurals>
 </resources>
