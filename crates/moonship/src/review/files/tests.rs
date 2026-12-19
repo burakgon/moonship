@@ -437,7 +437,7 @@ fn pieces_of_a_file_that_shrinks_or_goes_away_say_what_it_is_now() {
 
 mod labs_trash {
     use super::super::manage::bin::{Bin, bin};
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     fn folder() -> (PathBuf, impl Drop) {
         struct Gone(PathBuf);
@@ -450,7 +450,6 @@ mod labs_trash {
         std::fs::create_dir_all(&path).unwrap();
         (path.clone(), Gone(path))
     }
-    const ITEM: &str = "/Users/someone/Developer/orbit/notes.md";
     fn me() -> u32 {
         crate::sys::uid()
     }
@@ -459,9 +458,9 @@ mod labs_trash {
     fn a_release_build_without_control_never_reads_the_labs_trash() {
         let (lab, _gone) = folder();
         let set = || Some(lab.clone().into_os_string());
-        assert_eq!(bin(set(), false, false, Path::new(ITEM), me(), &[]), Bin::Real);
-        assert_eq!(bin(set(), true, false, Path::new(ITEM), me(), &[]), Bin::Lab(lab.clone()));
-        assert_eq!(bin(set(), false, true, Path::new(ITEM), me(), &[]), Bin::Lab(lab.clone()));
+        assert_eq!(bin(set(), false, false, me()), Bin::Real);
+        assert_eq!(bin(set(), true, false, me()), Bin::Lab(lab.clone()));
+        assert_eq!(bin(set(), false, true, me()), Bin::Lab(lab.clone()));
     }
 
     #[test]
@@ -471,21 +470,18 @@ mod labs_trash {
         std::os::unix::fs::symlink(&lab, lab.join("a link")).unwrap();
         let wrong = [PathBuf::from("trash"), lab.join("not made"), lab.join("a file"), lab.join("a link"), PathBuf::new()];
         for place in wrong {
-            assert_eq!(bin(Some(place.clone().into_os_string()), true, true, Path::new(ITEM), me(), &[]), Bin::None, "{place:?}");
+            assert_eq!(bin(Some(place.clone().into_os_string()), true, true, me()), Bin::None, "{place:?}");
         }
         // Another user's folder.
-        assert_eq!(bin(Some(lab.clone().into_os_string()), true, true, Path::new(ITEM), me() + 1, &[]), Bin::None);
+        assert_eq!(bin(Some(lab.clone().into_os_string()), true, true, me() + 1), Bin::None);
     }
 
     #[test]
-    fn under_control_or_in_a_temporary_folder_of_a_development_build_the_real_trash_is_refused() {
-        let temporary = [PathBuf::from("/private/tmp"), PathBuf::from("/var/folders")];
-        assert_eq!(bin(None, true, false, Path::new(ITEM), me(), &temporary), Bin::None);
-        assert_eq!(bin(None, true, true, Path::new(ITEM), me(), &temporary), Bin::None);
-        assert_eq!(bin(None, false, true, Path::new("/private/tmp/lab/orbit/notes.md"), me(), &temporary), Bin::None);
-        assert_eq!(bin(None, false, true, Path::new("/var/folders/x/T/orbit/notes.md"), me(), &temporary), Bin::None);
-        // Elsewhere, and in a release build, the person's own Trash.
-        assert_eq!(bin(None, false, true, Path::new(ITEM), me(), &temporary), Bin::Real);
-        assert_eq!(bin(None, false, false, Path::new("/private/tmp/orbit/notes.md"), me(), &temporary), Bin::Real);
+    fn a_development_build_or_one_under_control_without_a_labs_trash_has_no_trash_at_all() {
+        assert_eq!(bin(None, true, false, me()), Bin::None);
+        assert_eq!(bin(None, true, true, me()), Bin::None);
+        assert_eq!(bin(None, false, true, me()), Bin::None);
+        // A release build, as the person runs it: their own Trash.
+        assert_eq!(bin(None, false, false, me()), Bin::Real);
     }
 }
