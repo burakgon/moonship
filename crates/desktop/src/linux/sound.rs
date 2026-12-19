@@ -20,6 +20,7 @@ library!(c"libpulse-simple.so.0",
 pub struct Sound {
     samples: Arc<[u8]>,
     rate: u32,
+    volume: f32,
 }
 
 impl Sound {
@@ -39,7 +40,13 @@ impl Sound {
         Ok(Self {
             samples: wave[44..].into(),
             rate,
+            volume: 1.,
         })
+    }
+
+    /// How loud it plays, from 0 to 1.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0., 1.);
     }
 
     pub fn seconds(&self) -> f64 {
@@ -50,7 +57,13 @@ impl Sound {
         if handle(c"libpulse-simple.so.0") == 0 {
             return false;
         }
-        let samples = self.samples.clone();
+        let samples: Arc<[u8]> = if self.volume < 1. {
+            let volume = self.volume;
+            let (pairs, _) = self.samples.as_chunks::<2>();
+            pairs.iter().flat_map(|pair| ((f32::from(i16::from_le_bytes(*pair)) * volume) as i16).to_le_bytes()).collect()
+        } else {
+            self.samples.clone()
+        };
         let spec = Format {
             kind: 3,
             rate: self.rate,

@@ -1,0 +1,217 @@
+//! Conversations found by what was said in them, as their computer tells
+//! (`projects conversations --with`): asked a moment after typing rests,
+//! asked again while the computer has more of them to read, and the answer
+//! of words no longer typed never shown.
+use super::connection::Connection;
+use super::conversations::{self, Conversation};
+use crate::chat::js::J;
+use desktop::window::View;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+/// How long typing rests before the computer is asked.
+const REST: Duration = Duration::from_millis(180);
+/// The fewest characters looked for.
+const FEWEST: usize = 2;
+/// The most conversations found shown: the computer is asked no further.
+const MOST: usize = 200;
+
+/// A message that has the words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    /// The person's, or the agent's.
+    pub you: bool,
+    /// Which message of the conversation, from 0.
+    pub at: usize,
+    pub line: String,
+    pub spots: Vec<(usize, usize)>,
+}
+
+/// What a computer found.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Found {
+    pub talks: Vec<(Conversation, Vec<Hit>)>,
+    /// How many conversations it read, of how many there are.
+    pub read: usize,
+    pub of: usize,
+}
+
+/// The question: the words, and the folders of the project where only its
+/// conversations are looked through.
+type Question = (String, Vec<String>);
+
+pub struct Saying {
+    route: Connection,
+    asked: Option<Question>,
+    pub found: Option<Found>,
+    pub error: Option<String>,
+    pending: Option<mpsc::Receiver<Result<String, String>>>,
+    newest: Arc<AtomicU64>,
+}
+
+impl Saying {
+    pub fn new(route: Connection) -> Self {
+        Saying { route, asked: None, found: None, error: None, pending: None, newest: Arc::new(AtomicU64::new(0)) }
+    }
+
+    /// Asks for the conversations that have these words, unless they were
+    /// asked for already.
+    pub fn ask(&mut self, view: View, words: &str, folders: &[String]) {
+        let question = (words.trim().to_owned(), folders.to_vec());
+        if self.asked.as_ref() == Some(&question) {
+            return;
+        }
+        let changed = self.asked.as_ref().is_none_or(|(asked, _)| *asked != question.0);
+        self.asked = Some(question.clone());
+        self.error = None;
+        if changed {
+            self.found = None;
+        }
+        self.found = None;
+        if question.0.chars().count() < FEWEST {
+            self.newest.fetch_add(1, Ordering::Relaxed);
+            self.pending = None;
+            return;
+        }
+        self.send(view, question, 0, REST);
+    }
+
+    fn send(&mut self, view: View, (words, folders): Question, from: usize, rest: Duration) {
+        let mine = self.newest.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut args = vec!["conversations".to_owned(), "--with".to_owned(), words];
+        for folder in folders {
+            args.extend(["--in".to_owned(), folder]);
+        }
+        if from > 0 {
+            args.extend(["--from".to_owned(), from.to_string()]);
+        }
+        let (tx, rx) = mpsc::channel();
+        let (route, waker, newest) = (self.route.clone(), view.waker(), self.newest.clone());
+        let asked = std::thread::Builder::new().name("conversations-said".into()).spawn(move || {
+            std::thread::sleep(rest);
+            if newest.load(Ordering::Relaxed) != mine {
+                return;
+            }
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let answer = super::projects::request(&route, &args);
+            if newest.load(Ordering::Relaxed) == mine && tx.send(answer).is_ok() {
+                waker.wake();
+            }
+        });
+        self.pending = asked.is_ok().then_some(rx);
+    }
+
+    /// Takes the answer, if it came; asks again where the computer has more
+    /// to read. Whether anything changed.
+    pub fn poll(&mut self, view: View) -> bool {
+        let Some(pending) = &self.pending else { return false };
+        let answer = match pending.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                return false;
+            }
+            Ok(answer) => answer,
+        };
+        self.pending = None;
+        match answer {
+            Ok(body) => match read(&body) {
+                Some(mut found) => {
+                    let before = self.found.as_ref().map_or(0, |was| was.read);
+                    // Further down the list: what came before stays, and one
+                    // that moved down as another was used is not told twice.
+                    if let Some(was) = self.found.take() {
+                        found.talks.retain(|(c, _)| !was.talks.iter().any(|(had, _)| had.agent == c.agent && had.id == c.id));
+                        found.talks.splice(0..0, was.talks);
+                    }
+                    let more = found.read < found.of && found.read > before && found.talks.len() < MOST;
+                    let from = found.read;
+                    self.found = Some(found);
+                    if more && let Some(question) = self.asked.clone() {
+                        self.send(view, question, from, Duration::ZERO);
+                    }
+                }
+                None => self.error = Some("The conversations found could not be read.".into()),
+            },
+            Err(why) if why == crate::projects::UNKNOWN => self.error = Some(older(&self.route)),
+            Err(why) => self.error = Some(why),
+        }
+        true
+    }
+
+    /// The computer it asks.
+    pub fn route(&self) -> &Connection {
+        &self.route
+    }
+
+    /// Asked, and not answered yet, or reading on.
+    pub fn waits(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// What it says of how far it read, while it is not all.
+    pub fn reading(&self) -> Option<String> {
+        let found = self.found.as_ref()?;
+        (found.read < found.of && self.pending.is_some()).then(|| format!("Read {} of {} conversations…", found.read, found.of))
+    }
+}
+
+fn older(route: &Connection) -> String {
+    match route.name() {
+        "local" => "Update Moonship on this computer to find what was said in its conversations.".into(),
+        name => format!("Update Moonship on {name} to find what was said in its conversations."),
+    }
+}
+
+/// An answer, as many of its conversations as are whole.
+pub fn read(body: &str) -> Option<Found> {
+    let told = J::parse(body)?;
+    (told.num("version") == Some(1.0)).then_some(())?;
+    let count = |key| told.num(key).filter(|n| n.is_finite() && *n >= 0.).map(|n| n as usize);
+    let talks = told
+        .arr("conversations")
+        .iter()
+        .filter_map(|row| {
+            let conversation = conversations::row(row)?;
+            let hits = row
+                .arr("hits")
+                .iter()
+                .filter_map(|hit| {
+                    let line = hit.str("line")?.to_owned();
+                    if line.chars().any(char::is_control) {
+                        return None;
+                    }
+                    let spots = hit
+                        .arr("spots")
+                        .iter()
+                        .filter_map(|spot| match spot.as_arr() {
+                            [at, end] => {
+                                let (at, end) = (at.as_num()? as usize, end.as_num()? as usize);
+                                (at < end && end <= line.len() && line.is_char_boundary(at) && line.is_char_boundary(end)).then_some((at, end))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    Some(Hit { you: hit.flag("you"), at: hit.num("at").map_or(0, |n| n.max(0.) as usize), line, spots })
+                })
+                .collect::<Vec<_>>();
+            (!hits.is_empty()).then_some((conversation, hits))
+        })
+        .collect();
+    Some(Found { talks, read: count("read")?, of: count("of")? })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_is_read_with_its_hits_and_what_is_not_whole_is_left_out() {
+        let body = r#"{"version":1,"read":2,"of":5,"conversations":[{"agent":"claude","id":"a","title":"Flaky bridge","folder":"/o","used":5,"hits":[{"you":false,"at":1,"line":"the socket closes","spots":[[4,10],[4,99]]}]},{"agent":"codex","id":"b","title":"No hits","folder":"/o","used":4,"hits":[]},{"agent":"codex","title":"no id","folder":"/o","used":3,"hits":[{"you":true,"at":0,"line":"x","spots":[]}]}]}"#;
+        let found = read(body).unwrap_or_default();
+        assert_eq!((found.read, found.of, found.talks.len()), (2, 5, 1));
+        assert_eq!(found.talks[0].1, [Hit { you: false, at: 1, line: "the socket closes".into(), spots: vec![(4, 10)] }]);
+        assert_eq!(read(r#"{"version":2,"read":0,"of":0,"conversations":[]}"#), None);
+    }
+}

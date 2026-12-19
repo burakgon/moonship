@@ -352,7 +352,7 @@ fn all_files_are_chosen_or_only_those_somebody_staged() {
 
 #[test]
 fn a_proposal_never_takes_the_place_of_what_was_typed() {
-    let preview = |message: &str| Preview { key: KEY.into(), branch: "ms/skip".into(), head: "0".into(), message: message.into(), hooks: false, signed: false };
+    let preview = |message: &str| Preview { key: KEY.into(), branch: "ms/skip".into(), head: "0".into(), message: message.into(), hooks: false, signed: false, on: String::new() };
     let (mut fresh, rows) = form(&[file("a", 'M', false, true)]);
     assert!(!fresh.ready(&rows));
     fresh.take(preview("Skip idle frames"));
@@ -373,7 +373,7 @@ fn a_proposal_never_takes_the_place_of_what_was_typed() {
 fn shown(work: Work, width: i32, theme: &Theme) -> (Scene, Rect) {
     let shipping = Shipping { works: vec![work], front: true, ..Shipping::default() };
     let area = Rect { x: 2000, y: 92, width: width * 2, height: 1000 };
-    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)) };
+    let look = Seeing { area, scale: 2., step: 3, now: 400, front: Some(super::super::changes::Shown::File("src/a".into())), older: crate::update::Version::parse("0.5.0").map(|version| ("studio".into(), version)), writer: None };
     (shipping.scene(&look, theme), area)
 }
 
@@ -416,7 +416,7 @@ fn every() -> Vec<(&'static str, Work)> {
     for (name, rows) in [("writing", &long), ("writing much", &many)] {
         let mut writing = work(state(&[("next", "\"commit\""), ("changes", rows)]), None);
         let mut form = Form::open(&writing.state.as_ref().unwrap().files, None);
-        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: true, signed: true });
+        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: true, signed: true, on: String::new() });
         writing.form = Some(form);
         all.push((name, writing));
     }
@@ -486,7 +486,7 @@ fn the_next_step_stands_back_as_the_cards_own_buttons_do_and_the_sheets_does_not
         // The sheet's own button is the one thing to do there.
         let mut writing = commit();
         let mut form = Form::open(&writing.state.as_ref().unwrap().files, None);
-        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: false, signed: false });
+        form.take(Preview { key: KEY.into(), branch: String::new(), head: String::new(), message: "Skip idle frames".into(), hooks: false, signed: false, on: String::new() });
         writing.form = Some(form);
         let (scene, _) = shown(writing, 304, theme);
         let sheet = scene.place(Action::Commit).unwrap();

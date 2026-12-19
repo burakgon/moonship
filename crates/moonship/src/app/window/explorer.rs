@@ -913,12 +913,8 @@ impl Explorer {
                     if !hover {
                         p.fill(r, 5., c.group);
                     }
-                    let key = if cfg!(target_os = "linux") {
-                        "Ctrl+Shift+O"
-                    } else {
-                        "⌘P"
-                    };
-                    p.find(r, "Find file", key, ink);
+                    let key = crate::app::shortcuts::label(Command::GoToTerminal);
+                    p.find(r, "Find file", &key, ink);
                 }
                 Action::Refresh => p.icon(r, Icon::Refresh, ink),
                 Action::New => p.icon(r, Icon::Plus, ink),

@@ -1139,6 +1139,9 @@ fn linux_command(
 /// has the keyboard.
 pub(super) fn linux_shortcut(key: &Key) -> bool {
     let s = state();
+    if s.every_key.get() {
+        return false;
+    }
     let hit = linux_command(&s.menus.borrow(), key, s.browser_commands.get());
     match hit {
         Some(MatchTarget::Command(tag)) if for_text(key) => {
@@ -1153,6 +1156,9 @@ pub(super) fn linux_shortcut(key: &Key) -> bool {
 /// Ctrl+Shift for every key Command has.
 pub(super) fn shortcut(key: &Key) -> bool {
     let s = state();
+    if s.every_key.get() {
+        return false;
+    }
     let hit = match_shortcut(&s.menus.borrow(), key, s.browser_commands.get());
     hit.is_some_and(run)
 }

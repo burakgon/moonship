@@ -18,12 +18,53 @@ impl Viewer {
         self.forget_pointer(view);
     }
 
+    /// Opens the picker in *choose* for the fallback of the profile `of`
+    /// on `connection`, under the control of its form, on the one it has
+    /// now: what Return or a press takes goes to the Agents page.
+    pub(super) fn pick_fallback(&mut self, view: View, connection: &Connection, under: Rect, of: &str, now: &str) {
+        view.request_frame();
+        let offers = self.offers_of(connection);
+        self.finding = None;
+        self.agent_picker = Some(AgentPicker::choose_fallback(view, connection.clone(), offers, under, of, now));
+        self.pressed = None;
+        self.forget_pointer(view);
+    }
+
+    /// The menu of a project's row: what it always starts with opens the
+    /// one picker under the row; where its work goes is a choice there.
+    pub(super) fn pick_always(&mut self, view: View, workspace: &str) {
+        let Some(bar) = &self.bar else { return };
+        let Some(ws) = bar.projects.workspaces.iter().find(|ws| ws.id == workspace) else { return };
+        let (root, project) = (ws.root.clone(), bar.called(&ws.root, &ws.project));
+        let now = bar.projects.last_start.as_ref().and_then(|last| last.always(&root)).map(str::to_owned);
+        let under = bar.workspace_row(workspace).unwrap_or_default();
+        let connection = self.connection.clone();
+        let offers = self.offers_of(&connection);
+        self.finding = None;
+        self.agent_picker = Some(crate::app::agent_picker::AgentPicker::choose_always(view, connection, offers, under, &root, &project, now.as_deref()));
+        self.pressed = None;
+        self.forget_pointer(view);
+        view.request_frame();
+    }
+
+    /// What the picker of a fallback took: the Agents page sets it, and the
+    /// picker goes.
+    fn fallback_chosen(&mut self, view: View, chosen: &Chosen) {
+        let of = self.agent_picker.as_ref().and_then(AgentPicker::fallback_of).map(str::to_owned);
+        self.close_agent_picker(view);
+        if let (Some(of), Some(card)) = (of, &mut self.agents_card) {
+            let tab = card.tab;
+            card.change(tab, &of, crate::app::agents::Change::Fallback(chosen.profile.clone().unwrap_or_default()), &view.waker());
+        }
+    }
+
     /// Opens the picker of "+" under it, on the computer in front and the
     /// profile the project in front was last started with, as its computer
     /// tells; else the one started last from this window. Or puts it away
     /// where it shows already.
     pub(super) fn open_agent_picker(&mut self, view: View) {
         view.request_frame();
+        self.picker_closed();
         if self.agent_picker.take().is_some_and(|picker| matches!(picker.use_, Use::Open { .. })) {
             return;
         }
@@ -89,7 +130,7 @@ impl Viewer {
     }
 
     /// What can be chosen on a computer, as its list tells it.
-    fn offers_of(&self, connection: &Connection) -> Offers {
+    pub(super) fn offers_of(&self, connection: &Connection) -> Offers {
         let bar = if self.connection.same(connection) { self.bar.as_ref() } else { self.fleet.bar(connection) };
         let Some(projects) = bar.map(|bar| &bar.projects) else { return Offers { profiles: Some(vec![]), ..Offers::default() } };
         let agents: Vec<agents::Agent> = agents::OFFERED.into_iter().filter(|agent| connection.available(*agent)).collect();
@@ -104,6 +145,7 @@ impl Viewer {
 
     pub(super) fn close_agent_picker(&mut self, view: View) {
         self.agent_picker = None;
+        self.picker_closed();
         view.tool_tip(None);
         native::set_pointer(Pointer::Arrow);
         view.request_frame();
@@ -187,6 +229,10 @@ impl Viewer {
         match outcome {
             Outcome::Stay => {}
             Outcome::Close => self.close_agent_picker(view),
+            Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.fallback_of().is_some()) => self.fallback_chosen(view, &chosen),
+            Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.always_of().is_some()) => self.always_chosen(view, &chosen),
+            Outcome::Chosen(chosen) if self.agent_picker.as_ref().is_some_and(|picker| picker.carried().is_some()) => self.carry_chosen(view, &chosen),
+            Outcome::Always(profile) => self.page_always(view, profile),
             Outcome::Chosen(chosen) => self.agent_chosen(view, &chosen),
             Outcome::Open(start) => self.start_from_picker(view, start),
             Outcome::Agent(agent) => {
@@ -202,6 +248,10 @@ impl Viewer {
             Outcome::Agents => self.agents_from_picker(view, super::agents_card::Door::Agents),
             Outcome::AddAccount => self.agents_from_picker(view, super::agents_card::Door::Add),
             Outcome::Arguments => self.agents_from_picker(view, super::agents_card::Door::Arguments),
+            Outcome::SetUp => {
+                self.close_agent_picker(view);
+                self.open_welcome(view, Some(crate::app::welcome::state::Step::Agents));
+            }
             Outcome::Talk(option, value, last) => {
                 if let Some(id) = self.agent_picker.as_ref().and_then(AgentPicker::held_terminal) {
                     self.talks.choose(&self.connection, id, &option, &value);
@@ -217,7 +267,11 @@ impl Viewer {
     /// Starts a profile on the computer in front, in the workspace in
     /// front, as an agent in a new tab is started: the picker goes, and
     /// what the computer refuses is said where the tab was to be.
-    fn start_from_picker(&mut self, view: View, start: Start) {
+    pub(super) fn start_from_picker(&mut self, view: View, start: Start) {
+        let start = self.continuation_falls_back(start);
+        if self.start_continuation(view, &start) { return; }
+        // A profile whose plan is used up starts its fallback, and says so.
+        let start = self.fall_back(&self.connection.clone(), start);
         let Some(bar) = &self.bar else { return };
         let workspace = bar.focus().and_then(|id| bar.projects.workspace(id)).filter(|_| bar.projects.ready).cloned();
         let (_, folder, env) = self.connection.shell(&self.settings);
@@ -237,6 +291,20 @@ impl Viewer {
     }
 
     pub(super) fn draw_agent_picker(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        // One the Agents page opened is drawn over it.
+        if self.agents_card.is_none() {
+            self.draw_agent_picker_now(view, over);
+        }
+    }
+
+    /// The picker the Agents page opened, its fallback's, over the page.
+    pub(super) fn draw_agent_picker_over_page(&self, view: View, over: &mut Vec<Mark<'_>>) {
+        if self.agents_card.is_some() {
+            self.draw_agent_picker_now(view, over);
+        }
+    }
+
+    fn draw_agent_picker_now(&self, view: View, over: &mut Vec<Mark<'_>>) {
         if !self.hold_still() {
             return;
         }

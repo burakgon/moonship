@@ -59,9 +59,61 @@ fn unstaged(root: &str) -> Result<Vec<(String, bool)>> {
 /// builds such a commit in an index of its own, which is also what a hook
 /// sees. One with no change left is left out, as Git does.
 pub(crate) fn commit_files(preview: Commit, message: &str, files: &[&str]) -> Result<String> {
+    chosen(preview, message, Some(files), false)
+}
+
+/// What an amend of the last commit replaces, and what it can take.
+pub(crate) struct Amend {
+    pub staged: Commit,
+    pub unstaged: Vec<String>,
+    /// The last commit's whole message, and the remote branch that has it
+    /// already, if one has: amending it then replaces it there at the next
+    /// push.
+    pub message: String,
+    pub on: String,
+}
+
+pub(crate) fn amend_preview(root: &str) -> Result<Amend> {
+    let staged = staged(root)?;
+    if staged.head.is_empty() {
+        return Err("Make a commit first: there is none to amend.");
+    }
+    let message = read(root, &["log", "-1", "--no-show-signature", "--format=%B", "HEAD", "--"])?;
+    let on = read(root, &["for-each-ref", "--contains", "HEAD", "--count=1", "--format=%(refname:short)", "refs/remotes"]).unwrap_or_default();
+    let on = on.trim();
+    Ok(Amend {
+        unstaged: unstaged(root)?.into_iter().map(|(path, _)| path).collect(),
+        message: message.trim_end().chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect(),
+        on: if safe(on) { on.to_owned() } else { String::new() },
+        staged,
+    })
+}
+
+/// Amends the last commit: its message, and what is staged, exactly the
+/// files named, or with an empty list nothing but the message.
+pub(crate) fn amend(preview: Commit, message: &str, files: Option<&[&str]>) -> Result<String> {
+    if preview.head.is_empty() {
+        return Err(STALE);
+    }
+    match files {
+        None => {
+            if staged(&preview.state.root).map_err(|_| STALE)? != preview {
+                return Err(STALE);
+            }
+            preview.make(message, Take::Index, true)
+        }
+        Some(files) => chosen(preview, message, Some(files), true),
+    }
+}
+
+fn chosen(preview: Commit, message: &str, files: Option<&[&str]>, amend: bool) -> Result<String> {
     let root = preview.state.root.clone();
     if staged(&root).map_err(|_| STALE)? != preview {
         return Err(STALE);
+    }
+    let files = files.unwrap_or_default();
+    if amend && files.is_empty() {
+        return preview.make(message, Take::Message, true);
     }
     let mut changed: HashMap<_, _> = preview.paths.iter().map(|path| (path.clone(), true)).collect();
     changed.extend(unstaged(&root)?);
@@ -78,7 +130,7 @@ pub(crate) fn commit_files(preview: Commit, message: &str, files: &[&str]) -> Re
     let new: Vec<_> = chosen.into_iter().filter(|path| !changed[*path]).collect();
     announce(&root, &new)?;
     let hooks = preview.hooks;
-    let made = preview.make(message, Some(&list.0));
+    let made = preview.make(message, Take::Files(&list.0), amend);
     if made.is_err() {
         withdraw(&root, &new);
     } else if hooks {

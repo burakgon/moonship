@@ -1,0 +1,1235 @@
+//! The Shortcuts page of Settings: every command of the menus, grouped as
+//! the menus are, with the keys it has. A row's keys pressed take the next
+//! keys pressed in their place; + adds more; keys another command has say
+//! whose they are and are given over on Return. A change is written to the
+//! settings file at once, as lines a person could write, and the menus show
+//! it. The page draws in the rectangle it is given and takes its own input:
+//! what is around it is the window's.
+use super::{
+    card::{self, Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    menus::Command,
+    renderer::{Align, Mark},
+    search,
+    shortcuts::{self, Change, Chord, Keymap, Refused},
+    sidebar::Rect,
+    text_field::TextField,
+    theme::Theme,
+};
+use desktop::window::{self, Event, Key, KeyKind, MouseKind, Pointer, View, modifiers};
+use std::fmt::Write as _;
+use std::time::Instant;
+
+/// Sizes, in points.
+const TOP: f64 = 50.;
+const FIELD: f64 = 32.;
+const CHIPS: f64 = 26.;
+const HEAD: f64 = 30.;
+const ROW: f64 = 34.;
+const LINE: f64 = 18.;
+const FOOT: f64 = 64.;
+const CAP: f64 = 22.;
+/// The keys a row shows: more are rare, and said as a number.
+const SHOWN: usize = 3;
+/// The width of the field keys are recorded in.
+const RECORDER: f64 = 150.;
+
+/// Which rows show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    /// Those whose keys the settings file changed.
+    Changed,
+    /// Those with no keys.
+    Keyless,
+}
+
+const FILTERS: [(Filter, &str); 3] = [(Filter::All, "All"), (Filter::Changed, "Changed"), (Filter::Keyless, "Without Keys")];
+
+/// A control of the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Close,
+    Find,
+    /// The switch in the find field that finds commands by keys pressed.
+    FindKeys,
+    Filter(Filter),
+    /// The settings file, opened.
+    File,
+    /// The line that says which lines of the file were skipped.
+    Problem,
+    Row(Command),
+    /// One of the keys a row shows, by its place.
+    Caps(Command, usize),
+    /// The + that adds keys to a command.
+    Add(Command),
+    /// The Reset beside a changed command's keys.
+    Reset(Command),
+    /// The button that gives keys another command has to the one recorded.
+    TakeOver,
+    Ghostty,
+    ResetAll,
+}
+
+/// What the window is to do after an event.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Asked {
+    Stay,
+    /// The page goes, and Settings with it.
+    Close,
+    /// Back to the rows of Settings, where it was opened from.
+    Back,
+    Change(Change),
+    /// Ghostty's keys are to be used, or no longer.
+    Ghostty,
+    /// The settings file, in the editor the system has for it.
+    File,
+}
+
+/// What is said under the row whose keys are being recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Said {
+    Why(String),
+    /// The keys pressed are another command's.
+    Taken(Chord, Command),
+}
+
+#[derive(Clone, Debug)]
+struct Recording {
+    command: Command,
+    /// The keys the next ones pressed take the place of; none to add them.
+    instead: Option<Chord>,
+    /// The modifiers held while no key is yet.
+    held: usize,
+    said: Option<Said>,
+}
+
+/// A line of the list: a menu's name, or one of its commands, by its place
+/// in `shortcuts::table()`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Line {
+    Head(&'static str),
+    Row(usize),
+}
+
+struct Laid {
+    line: Line,
+    rect: Rect,
+    /// The row itself, without what is said under it.
+    row: Rect,
+    /// Each of the keys shown, from the left.
+    caps: Vec<Rect>,
+    add: Option<Rect>,
+    reset: Option<Rect>,
+    take_over: Option<Rect>,
+}
+
+struct Form {
+    card: Rect,
+    title: Rect,
+    close: Rect,
+    find: Rect,
+    find_keys: Rect,
+    chips: Vec<(Filter, Rect)>,
+    file: Option<Rect>,
+    problem: Option<Rect>,
+    view: Rect,
+    lines: Vec<Laid>,
+    ghostty: Rect,
+    ghostty_words: Rect,
+    reset_all: Rect,
+    scrolled: i32,
+    most: i32,
+}
+
+pub struct ShortcutsPage {
+    find: TextField,
+    /// The find field takes keys pressed, and finds who has them.
+    finding_keys: bool,
+    /// The keys pressed there, and those held while none is yet.
+    found: Option<Chord>,
+    found_held: usize,
+    filter: Filter,
+    /// The row with the keyboard, by its command.
+    at: Option<Command>,
+    /// How far the rows are scrolled, in points.
+    top: f64,
+    hover: Option<Part>,
+    held: Option<Part>,
+    recording: Option<Recording>,
+    /// The command changed last, for Saved beside it, and when.
+    saved: Option<(Command, Instant)>,
+    /// Reset All was pressed once: it asks to be pressed again.
+    sure: bool,
+    /// Opened from the rows of Settings: Escape goes back there.
+    pub from_settings: bool,
+    /// The lines of keys in the file not understood: their numbers, and why.
+    problems: Vec<(usize, String)>,
+    /// How many of Ghostty's lines give keys to commands of Moonship's.
+    ghostty: Option<(usize, usize)>,
+    /// The keys every command has without the person's lines: Moonship's,
+    /// with Ghostty's over them where they are used.
+    base: Keymap,
+    /// Why the last change could not be written.
+    refused: Option<String>,
+}
+
+impl ShortcutsPage {
+    pub fn new(from_settings: bool) -> Self {
+        let mut page = ShortcutsPage {
+            find: TextField::default(),
+            finding_keys: false,
+            found: None,
+            found_held: 0,
+            filter: Filter::All,
+            at: None,
+            top: 0.,
+            hover: None,
+            held: None,
+            recording: None,
+            saved: None,
+            sure: false,
+            from_settings,
+            problems: Vec::new(),
+            ghostty: None,
+            base: Keymap::default(),
+            refused: None,
+        };
+        page.read();
+        page
+    }
+
+    /// Reads again what the file says wrong, and what Ghostty's gives.
+    pub fn read(&mut self) {
+        let text = crate::settings::path().and_then(|path| std::fs::read_to_string(path).ok()).unwrap_or_default();
+        self.problems = shortcuts::problems(&text);
+        let lines = shortcuts::ghostty_lines();
+        self.ghostty = Some((lines.len(), shortcuts::ghostty_shared(&lines)));
+        self.base = Keymap::of(&[], &shortcuts::ghostty_now());
+    }
+
+    /// Whether every key is the page's: while keys are recorded, or found
+    /// by.
+    pub fn recording(&self) -> bool {
+        self.recording.is_some() || self.finding_keys
+    }
+
+    /// Whether the find field has the keyboard.
+    pub fn typing(&self) -> bool {
+        !self.recording()
+    }
+
+    pub fn selected(&self) -> Option<&str> {
+        self.find.selected_text()
+    }
+
+    pub fn select_all(&mut self) {
+        self.find.select_all();
+    }
+
+    /// A change was written: Saved beside its command a moment.
+    pub fn saved(&mut self, change: &Change) {
+        self.refused = None;
+        self.saved = match change {
+            Change::Give(command, ..) | Change::Drop(command, _) | Change::Reset(command) => Some((*command, Instant::now())),
+            Change::ResetAll => None,
+        };
+        self.read();
+    }
+
+    /// Why a change could not be written.
+    pub fn refuse(&mut self, why: String) {
+        self.refused = Some(why);
+        self.saved = None;
+    }
+
+    /// Lets Saved go once its moment is over: whether the page changed.
+    pub fn wake(&mut self) -> bool {
+        if self.saved.is_some_and(|(_, at)| at.elapsed() >= card::SAVED_FOR) {
+            self.saved = None;
+            return true;
+        }
+        false
+    }
+
+    /// Whether the person's lines changed a command's keys.
+    fn changed(&self, map: &Keymap, command: Command) -> bool {
+        let (now, base) = (map.keys(command), self.base.keys(command));
+        now.len() != base.len() || now.iter().zip(base).any(|(now, base)| !now.same(base))
+    }
+
+    /// What a row says of where its keys come from, beside its name.
+    fn tag(&self, map: &Keymap, command: Command) -> Option<&'static str> {
+        if self.changed(map, command) {
+            Some("Changed")
+        } else if !self.base.as_given(command) {
+            Some("Ghostty")
+        } else {
+            None
+        }
+    }
+
+    /// Whether a row is found by what is typed, or the keys pressed, in the
+    /// find field.
+    fn found_by(&self, map: &Keymap, at: usize, words: &[String]) -> bool {
+        let Some(row) = shortcuts::table().get(at) else { return false };
+        if let Some(chord) = &self.found {
+            return map.keys(row.command).iter().any(|has| has.same(chord));
+        }
+        if words.is_empty() {
+            return true;
+        }
+        // By its name, every word found in it; or by its keys, every word
+        // one of them (as T3 Code finds keys: "cmd d" is ⌘D, not any name
+        // with a d in it).
+        let (title, place, name) = (search::fold(&row.title), search::fold(row.menu), row.name.replace('_', " "));
+        let by_name = words.iter().all(|word| search::score(word, &title, &place, &name).is_some() || name.split_whitespace().any(|part| part.starts_with(word.as_str())));
+        by_name || map.keys(row.command).iter().any(|chord| {
+            let (tokens, label) = (chord.words(), chord.label().to_lowercase());
+            let tokens: Vec<&str> = tokens.split_whitespace().collect();
+            // Signs typed together, as a menu shows them: ⇧⌘ or ⇧⌘k.
+            let signs = |word: &str| !word.chars().all(char::is_alphanumeric) && label.contains(word);
+            words.iter().flat_map(|word| word.split('+')).filter(|word| !word.is_empty()).all(|word| tokens.contains(&word) || signs(word))
+        })
+    }
+
+    fn shows(&self, map: &Keymap, command: Command, filter: Filter) -> bool {
+        match filter {
+            Filter::All => true,
+            Filter::Changed => self.changed(map, command),
+            Filter::Keyless => map.keys(command).is_empty(),
+        }
+    }
+
+    /// The commands found, by their places in the table.
+    fn found_rows(&self, map: &Keymap) -> Vec<usize> {
+        let words: Vec<String> = search::fold(&self.find.value).split_whitespace().map(str::to_owned).collect();
+        let rows = shortcuts::table();
+        (0..rows.len()).filter(|&at| !(cfg!(target_os = "linux") && rows[at].command == Command::SecureKeyboardEntry) && self.found_by(map, at, &words)).collect()
+    }
+
+    /// How many of those found each filter shows.
+    fn counts(&self, map: &Keymap) -> [usize; 3] {
+        let found = self.found_rows(map);
+        FILTERS.map(|(filter, _)| found.iter().filter(|&&at| self.shows(map, shortcuts::table()[at].command, filter)).count())
+    }
+
+    /// The lines of the list, for what is found and the filter chosen.
+    fn lines(&self, map: &Keymap) -> Vec<Line> {
+        let mut lines = Vec::new();
+        let mut menu = "";
+        for at in self.found_rows(map) {
+            let row = &shortcuts::table()[at];
+            if !self.shows(map, row.command, self.filter) {
+                continue;
+            }
+            if row.menu != menu {
+                menu = row.menu;
+                lines.push(Line::Head(menu));
+            }
+            lines.push(Line::Row(at));
+        }
+        lines
+    }
+
+    /// The row with the keyboard: the one chosen, if it is found, or the
+    /// first.
+    fn chosen(&self, lines: &[Line]) -> Option<Command> {
+        let rows = || lines.iter().filter_map(|line| if let Line::Row(at) = line { shortcuts::table().get(*at).map(|row| row.command) } else { None });
+        rows().find(|command| Some(*command) == self.at).or_else(|| rows().next())
+    }
+
+    fn title_of(command: Command) -> String {
+        shortcuts::table().iter().find(|row| row.command == command).map_or(String::new(), |row| row.title.trim_end_matches('…').to_owned())
+    }
+
+    /// What is said under a row, in the order drawn: words, and their ink.
+    fn under(&self, command: Command, map: &Keymap) -> Vec<(String, Ink)> {
+        let mut said = Vec::new();
+        if let Some(recording) = self.recording.as_ref().filter(|recording| recording.command == command) {
+            said.push(match (&recording.said, &recording.instead) {
+                (None, Some(old)) => (format!("Press the keys to use in place of {}. Escape keeps them; Delete takes them away.", old.label()), Ink::Quiet),
+                (None, None) if map.keys(command).is_empty() => ("Press the keys to give it. Escape leaves it without.".to_owned(), Ink::Quiet),
+                (None, None) => ("Press the keys to add. Escape adds none.".to_owned(), Ink::Quiet),
+                (Some(Said::Why(why)), _) => (why.clone(), Ink::Red),
+                (Some(Said::Taken(chord, other)), _) => (format!("{} is {}’s. Return gives it to {}.", chord.label(), Self::title_of(*other), Self::title_of(command)), Ink::Warn),
+            });
+        }
+        // Keys a program in a Terminal had, that Moonship takes now.
+        if self.changed(map, command)
+            && let Some(chord) = map.keys(command).iter().find(|chord| chord.programs() && !self.base.keys(command).iter().any(|base| base.same(chord)))
+        {
+            said.push((format!("Programs in a Terminal no longer get {}.", chord.label()), Ink::Quiet));
+        }
+        said
+    }
+
+    /// How tall the page would be with every row in sight, in pixels.
+    pub fn height(&self, map: &Keymap, scale: f64) -> i32 {
+        let px = |n: f64| (n * scale).round() as i32;
+        let rows: i32 = self.lines(map).iter().map(|line| self.line_height(*line, map, scale)).sum();
+        self.above(scale) + rows.max(px(ROW) * 2) + px(8.) + px(FOOT)
+    }
+
+    fn above(&self, scale: f64) -> i32 {
+        let px = |n: f64| (n * scale).round() as i32;
+        let problem = !self.problems.is_empty() || self.refused.is_some();
+        px(TOP) + px(FIELD) + px(8.) + px(CHIPS) + px(10.) + if problem { px(LINE) + px(8.) } else { 0 }
+    }
+
+    fn line_height(&self, line: Line, map: &Keymap, scale: f64) -> i32 {
+        let px = |n: f64| (n * scale).round() as i32;
+        match line {
+            Line::Head(_) => px(HEAD),
+            Line::Row(at) => {
+                let under = shortcuts::table().get(at).map_or(0, |row| self.under(row.command, map).len());
+                px(ROW) + px(LINE) * under as i32 + if under > 0 { px(6.) } else { 0 }
+            }
+        }
+    }
+
+    fn form(&self, map: &Keymap, card: Rect, scale: f64) -> Form {
+        let px = |n: f64| (n * scale).round() as i32;
+        let wide = |style: Style, text: &str| (style.wide(text) * scale).ceil() as i32;
+        let pad = px(if card.width < px(400.) { 14. } else { 22. });
+        let inner = (card.width - 2 * pad).max(0);
+        let right = card.x + pad + inner;
+        let above = self.above(scale);
+        let view = Rect { x: card.x, y: card.y + above, width: card.width, height: (card.height - above - px(FOOT)).max(0) };
+        let mut y = 0;
+        let mut laid = Vec::new();
+        for line in self.lines(map) {
+            let height = self.line_height(line, map, scale);
+            let row = if matches!(line, Line::Head(_)) { height } else { px(ROW) };
+            let rect = Rect { x: card.x + pad - px(8.), y, width: inner + px(16.), height };
+            laid.push(Laid { line, rect, row: Rect { height: row, ..rect }, caps: Vec::new(), add: None, reset: None, take_over: None });
+            y += height;
+        }
+        let most = (y.max(px(ROW) * 2) + px(8.) - view.height).max(0);
+        let scrolled = px(self.top).clamp(0, most);
+        let lines: Vec<Line> = laid.iter().map(|laid| laid.line).collect();
+        let chosen = self.chosen(&lines);
+        for laid in &mut laid {
+            laid.rect.y += view.y - scrolled;
+            laid.row.y += view.y - scrolled;
+            let Line::Row(at) = laid.line else { continue };
+            let Some(command) = shortcuts::table().get(at).map(|row| row.command) else { continue };
+            let r = laid.row;
+            let recording = self.recording.as_ref().is_some_and(|recording| recording.command == command);
+            let mut end = right;
+            if recording {
+                end -= px(RECORDER);
+            } else {
+                // The keys, the first at the left.
+                let chords = map.keys(command);
+                let mut x = end - self.caps_wide(command, map, scale);
+                for (i, chord) in chords.iter().take(SHOWN).enumerate() {
+                    if i > 0 {
+                        x += px(20.) + wide(Style::Note, "or");
+                    }
+                    let w = caps_width(&chord.caps(), scale);
+                    laid.caps.push(Rect { x: x - px(3.), y: r.y + (r.height - px(CAP)) / 2 - px(2.), width: w + px(6.), height: px(CAP) + px(4.) });
+                    x += w;
+                }
+                end -= self.caps_wide(command, map, scale);
+                if chords.len() > SHOWN {
+                    end -= wide(Style::Note, &format!("+{}", chords.len() - SHOWN)) + px(8.);
+                }
+                let lit = self.hover.is_some_and(|part| matches!(part, Part::Row(c) | Part::Caps(c, _) | Part::Add(c) | Part::Reset(c) if c == command)) || Some(command) == chosen;
+                if !chords.is_empty() && lit {
+                    let side = px(22.);
+                    let add = Rect { x: end - px(6.) - side, y: r.y + (r.height - side) / 2, width: side, height: side };
+                    laid.add = Some(add);
+                    end = add.x;
+                }
+            }
+            if self.changed(map, command) && !recording {
+                let w = wide(Style::Note, "Reset") + px(12.);
+                laid.reset = Some(Rect { x: end - px(6.) - w, y: r.y + (r.height - px(22.)) / 2, width: w, height: px(22.) });
+            }
+            if let Some(Recording { said: Some(Said::Taken(..)), .. }) = self.recording.as_ref().filter(|recording| recording.command == command) {
+                let w = wide(Style::Tab, "Take Over") + px(20.);
+                laid.take_over = Some(Rect { x: right - w, y: r.y + r.height - px(2.), width: w, height: px(24.) });
+            }
+        }
+        let title = Rect { x: card.x + pad, y: card.y + px(18.), width: inner - px(48.), height: px(24.) };
+        let close = Rect { x: right - px(40.), y: card.y + px(18.), width: px(40.), height: px(24.) };
+        let find = Rect { x: card.x + pad, y: card.y + px(TOP), width: inner, height: px(FIELD) };
+        let keys_w = wide(Style::Note, "Record Keys") + px(16.);
+        let find_keys = Rect { x: find.x + find.width - px(4.) - keys_w, y: find.y + px(4.), width: keys_w, height: find.height - px(8.) };
+        let chips_y = find.y + find.height + px(8.);
+        let counts = self.counts(map);
+        let mut x = find.x;
+        let mut chips = Vec::new();
+        for (i, (filter, name)) in FILTERS.iter().enumerate() {
+            let w = wide(Style::Note, &format!("{name} {}", counts[i])) + px(18.);
+            chips.push((*filter, Rect { x, y: chips_y, width: w, height: px(CHIPS) }));
+            x += w + px(6.);
+        }
+        let file_w = wide(Style::Note, "Open Settings File") + px(18.);
+        let file = (x + px(12.) + file_w <= right).then(|| Rect { x: right - file_w, y: chips_y, width: file_w, height: px(CHIPS) });
+        let problem = (!self.problems.is_empty() || self.refused.is_some()).then(|| Rect { x: card.x + pad, y: chips_y + px(CHIPS) + px(10.), width: inner, height: px(LINE) });
+        let foot = card.y + card.height - px(FOOT);
+        let ghostty = Rect { x: card.x + pad, y: foot + px(16.), width: px(34.), height: px(20.) };
+        let all = wide(Style::Tab, if self.sure { "Reset Every Key?" } else { "Reset All Keys" }) + px(24.);
+        let reset_all = Rect { x: right - all, y: foot + (px(FOOT) - px(28.)) / 2, width: all, height: px(28.) };
+        let ghostty_words = Rect { x: ghostty.x + ghostty.width + px(12.), y: foot + px(10.), width: reset_all.x - ghostty.x - ghostty.width - px(24.), height: px(FOOT) - px(20.) };
+        Form { card, title, close, find, find_keys, chips, file, problem, view, lines: laid, ghostty, ghostty_words, reset_all, scrolled, most }
+    }
+
+    /// How wide a command's keys are drawn, at the right of its row.
+    fn caps_wide(&self, command: Command, map: &Keymap, scale: f64) -> i32 {
+        let px = |n: f64| (n * scale).round() as i32;
+        if self.recording.as_ref().is_some_and(|recording| recording.command == command) {
+            return px(RECORDER);
+        }
+        let chords = map.keys(command);
+        let mut width = 0;
+        for (i, chord) in chords.iter().take(SHOWN).enumerate() {
+            if i > 0 {
+                width += px(20.) + (Style::Note.wide("or") * scale).ceil() as i32;
+            }
+            width += caps_width(&chord.caps(), scale);
+        }
+        width
+    }
+
+    /// The control at a pixel.
+    fn at(form: &Form, x: f64, y: f64) -> Option<Part> {
+        if form.close.contains(x, y) {
+            return Some(Part::Close);
+        }
+        if form.find_keys.contains(x, y) {
+            return Some(Part::FindKeys);
+        }
+        if form.find.contains(x, y) {
+            return Some(Part::Find);
+        }
+        if let Some((filter, _)) = form.chips.iter().find(|(_, r)| r.contains(x, y)) {
+            return Some(Part::Filter(*filter));
+        }
+        if form.file.is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::File);
+        }
+        if form.problem.is_some_and(|r| r.contains(x, y)) {
+            return Some(Part::Problem);
+        }
+        if form.ghostty.contains(x, y) || form.ghostty_words.contains(x, y) {
+            return Some(Part::Ghostty);
+        }
+        if form.reset_all.contains(x, y) {
+            return Some(Part::ResetAll);
+        }
+        if !form.view.contains(x, y) {
+            return None;
+        }
+        form.lines.iter().find_map(|laid| {
+            let Line::Row(at) = laid.line else { return None };
+            let command = shortcuts::table().get(at)?.command;
+            if laid.take_over.is_some_and(|r| r.contains(x, y)) {
+                return Some(Part::TakeOver);
+            }
+            if laid.reset.is_some_and(|r| r.contains(x, y)) {
+                return Some(Part::Reset(command));
+            }
+            if laid.add.is_some_and(|r| r.contains(x, y)) {
+                return Some(Part::Add(command));
+            }
+            if let Some(i) = laid.caps.iter().position(|r| r.contains(x, y)) {
+                return Some(Part::Caps(command, i));
+            }
+            laid.rect.contains(x, y).then_some(Part::Row(command))
+        })
+    }
+
+    /// Scrolls the row with the keyboard into sight.
+    fn reveal(&mut self, map: &Keymap, card: Rect, scale: f64) {
+        let form = self.form(map, card, scale);
+        let lines: Vec<Line> = form.lines.iter().map(|laid| laid.line).collect();
+        let Some(command) = self.recording.as_ref().map(|recording| recording.command).or_else(|| self.chosen(&lines)) else { return };
+        let Some(laid) = form.lines.iter().position(|laid| matches!(laid.line, Line::Row(at) if shortcuts::table().get(at).is_some_and(|row| row.command == command))) else { return };
+        // The head over the first row of a menu comes into sight with it.
+        let from = if laid > 0 && matches!(form.lines[laid - 1].line, Line::Head(_)) { laid - 1 } else { laid };
+        let (top, bottom) = (form.lines[from].rect.y, form.lines[laid].rect.y + form.lines[laid].rect.height);
+        let (view_top, view_bottom) = (form.view.y, form.view.y + form.view.height);
+        let by = if top < view_top { top - view_top } else if bottom > view_bottom { bottom - view_bottom } else { 0 };
+        self.top = f64::from((form.scrolled + by).clamp(0, form.most)) / scale;
+    }
+
+    /// Records keys for a command from the next ones pressed: in place of
+    /// those named, or besides those it has.
+    fn record(&mut self, command: Command, instead: Option<Chord>) {
+        self.at = Some(command);
+        self.recording = Some(Recording { command, instead, held: 0, said: None });
+        self.finding_keys = false;
+        (self.sure, self.refused) = (false, None);
+    }
+
+    /// The list starts again from its top, for what is found now.
+    fn found_anew(&mut self) {
+        (self.at, self.top, self.sure) = (None, 0., false);
+    }
+
+    pub fn input(&mut self, view: View, event: &Event, map: &Keymap, card: Rect, scale: f64) -> Asked {
+        let form = self.form(map, card, scale);
+        let asked = match event {
+            Event::Key(key) => self.key(view, key, &form, map, scale),
+            Event::Text(text) | Event::Paste(text) if !self.recording() => {
+                self.find.clear_composing();
+                if self.find.insert(text, matches!(event, Event::Paste(_))) {
+                    self.found_anew();
+                }
+                Asked::Stay
+            }
+            Event::Marked { text, selected } if !self.recording() => {
+                self.find.composing.clone_from(text);
+                self.find.composing_cursor = *selected;
+                Asked::Stay
+            }
+            Event::Scroll(scroll) if form.card.contains(scroll.x, scroll.y) => {
+                let by = if scroll.precise { scroll.dy / scale } else { scroll.dy * ROW };
+                self.top = (self.top - by).clamp(0., f64::from(form.most) / scale);
+                self.hover = None;
+                Asked::Stay
+            }
+            Event::Left => {
+                (self.hover, self.held) = (None, None);
+                Asked::Stay
+            }
+            Event::Mouse(mouse) => self.mouse(mouse, &form, map, scale),
+            _ => Asked::Stay,
+        };
+        if matches!(event, Event::Key(key) if key.kind == Some(KeyKind::Down)) {
+            self.reveal(map, card, scale);
+        }
+        asked
+    }
+
+    /// A key while the find field finds by keys: the keys pressed are
+    /// those looked for; Escape alone ends it, Delete alone empties it.
+    fn find_key(&mut self, key: &Key) -> Asked {
+        if key.kind == Some(KeyKind::Modifiers) {
+            self.found_held = key.modifiers & shortcuts::HELD;
+            return Asked::Stay;
+        }
+        if key.kind != Some(KeyKind::Down) || key.repeat {
+            return Asked::Stay;
+        }
+        let alone = key.modifiers & shortcuts::HELD == 0;
+        match key.code {
+            0x35 if alone => {
+                self.finding_keys = false;
+                if self.found.take().is_some() {
+                    self.found_anew();
+                }
+            }
+            0x33 | 0x75 if alone => {
+                self.found = None;
+                self.found_anew();
+            }
+            _ => {
+                if let Some(chord) = shortcuts::pressed(key) {
+                    self.found = Some(chord);
+                    self.found_held = 0;
+                    self.found_anew();
+                }
+            }
+        }
+        Asked::Stay
+    }
+
+    fn key(&mut self, view: View, key: &Key, form: &Form, map: &Keymap, scale: f64) -> Asked {
+        if self.finding_keys && self.recording.is_none() {
+            return self.find_key(key);
+        }
+        if let Some(recording) = &mut self.recording {
+            if key.kind == Some(KeyKind::Modifiers) {
+                recording.held = key.modifiers & shortcuts::HELD;
+                return Asked::Stay;
+            }
+            if key.kind != Some(KeyKind::Down) || key.repeat {
+                return Asked::Stay;
+            }
+            let (command, instead) = (recording.command, recording.instead.clone());
+            // Keys another command has are given on Return, and kept on
+            // Escape; other keys are recorded in their place.
+            if let Some(Said::Taken(chord, _)) = &recording.said
+                && key.modifiers & shortcuts::HELD == 0
+            {
+                match key.code {
+                    0x24 | 0x4c => {
+                        let chord = chord.clone();
+                        self.recording = None;
+                        return Asked::Change(Change::Give(command, chord, instead));
+                    }
+                    0x35 => {
+                        self.recording = None;
+                        return Asked::Stay;
+                    }
+                    _ => {}
+                }
+            }
+            return match shortcuts::recorded(key) {
+                Err(Refused::Stop) => {
+                    self.recording = None;
+                    Asked::Stay
+                }
+                Err(Refused::Clear) => {
+                    self.recording = None;
+                    match instead {
+                        Some(old) => Asked::Change(Change::Drop(command, old)),
+                        None => Asked::Stay,
+                    }
+                }
+                Err(Refused::Why(why)) => {
+                    recording.said = Some(Said::Why(why));
+                    recording.held = 0;
+                    Asked::Stay
+                }
+                Ok(chord) => match map.command(&chord) {
+                    // The same keys again change nothing.
+                    Some(other) if other == command && instead.as_ref().is_none_or(|old| old.same(&chord)) => {
+                        self.recording = None;
+                        Asked::Stay
+                    }
+                    Some(other) if other != command => {
+                        recording.said = Some(Said::Taken(chord, other));
+                        recording.held = 0;
+                        Asked::Stay
+                    }
+                    _ => {
+                        self.recording = None;
+                        Asked::Change(Change::Give(command, chord, instead))
+                    }
+                },
+            };
+        }
+        if key.kind != Some(KeyKind::Down) {
+            return Asked::Stay;
+        }
+        let lines: Vec<Line> = form.lines.iter().map(|laid| laid.line).collect();
+        let rows: Vec<Command> = lines.iter().filter_map(|line| if let Line::Row(at) = line { shortcuts::table().get(*at).map(|row| row.command) } else { None }).collect();
+        let chosen = self.chosen(&lines);
+        let place = chosen.and_then(|command| rows.iter().position(|row| *row == command)).unwrap_or(0);
+        let held = key.modifiers & shortcuts::HELD;
+        let page = ((f64::from(form.view.height) / (ROW * scale)) as usize).max(1);
+        if !key.composing {
+            match key.code {
+                0x35 if key.repeat => return Asked::Stay,
+                0x35 if self.sure => {
+                    self.sure = false;
+                    return Asked::Stay;
+                }
+                0x35 if !self.find.value.is_empty() => {
+                    self.find = TextField::default();
+                    self.found_anew();
+                    return Asked::Stay;
+                }
+                0x35 if self.filter != Filter::All => {
+                    self.filter = Filter::All;
+                    self.found_anew();
+                    return Asked::Stay;
+                }
+                0x35 => return if self.from_settings { Asked::Back } else { Asked::Close },
+                0x24 | 0x4c if key.repeat => return Asked::Stay,
+                0x24 | 0x4c if held == 0 => {
+                    if let Some(command) = chosen {
+                        self.record(command, map.keys(command).first().cloned());
+                        view.request_frame();
+                    }
+                    return Asked::Stay;
+                }
+                0x7e | 0x7d if held == 0 => {
+                    let to = if key.code == 0x7e { place.saturating_sub(1) } else { (place + 1).min(rows.len().saturating_sub(1)) };
+                    self.at = rows.get(to).copied();
+                    return Asked::Stay;
+                }
+                0x74 | 0x79 => {
+                    let to = if key.code == 0x74 { place.saturating_sub(page) } else { (place + page).min(rows.len().saturating_sub(1)) };
+                    self.at = rows.get(to).copied();
+                    return Asked::Stay;
+                }
+                _ => {}
+            }
+        }
+        if self.find.edit_key(view, key) {
+            self.found_anew();
+        }
+        Asked::Stay
+    }
+
+    fn mouse(&mut self, mouse: &window::Mouse, form: &Form, map: &Keymap, scale: f64) -> Asked {
+        let part = Self::at(form, mouse.x, mouse.y);
+        match mouse.kind {
+            MouseKind::Moved => {
+                window::set_pointer(Self::pointer_for(part));
+                self.hover = part;
+            }
+            MouseKind::Down if mouse.button == 0 => {
+                if !form.card.contains(mouse.x, mouse.y) {
+                    self.recording = None;
+                    return Asked::Close;
+                }
+                // A click anywhere but on the keys being recorded ends it.
+                if let Some(recording) = &self.recording {
+                    let own = matches!(part, Some(Part::Row(c) | Part::Caps(c, _)) if c == recording.command) || part == Some(Part::TakeOver);
+                    if !own {
+                        self.recording = None;
+                    }
+                }
+                if part == Some(Part::Find) {
+                    self.finding_keys = false;
+                    let shift = mouse.modifiers & modifiers::SHIFT != 0;
+                    self.find.locate_in(Style::Entry, mouse.x, Self::text_rect(form.find, form.find_keys, scale), scale, shift, mouse.clicks);
+                    self.find.dragging = true;
+                    return Asked::Stay;
+                }
+                self.held = part;
+            }
+            MouseKind::Dragged if self.find.dragging => {
+                self.find.locate_in(Style::Entry, mouse.x, Self::text_rect(form.find, form.find_keys, scale), scale, true, 1);
+            }
+            MouseKind::Up if mouse.button == 0 => {
+                self.find.dragging = false;
+                if let Some(held) = self.held.take().filter(|held| Some(*held) == part) {
+                    return self.press(held, map);
+                }
+            }
+            _ => {}
+        }
+        Asked::Stay
+    }
+
+    /// What a click on a control does.
+    fn press(&mut self, part: Part, map: &Keymap) -> Asked {
+        let sure = std::mem::take(&mut self.sure);
+        match part {
+            Part::Close => {
+                self.recording = None;
+                if self.from_settings { Asked::Back } else { Asked::Close }
+            }
+            Part::Find => Asked::Stay,
+            Part::FindKeys => {
+                self.finding_keys = !self.finding_keys;
+                self.found_held = 0;
+                if !self.finding_keys && self.found.take().is_some() {
+                    self.found_anew();
+                }
+                Asked::Stay
+            }
+            Part::Filter(filter) => {
+                self.filter = filter;
+                self.found_anew();
+                Asked::Stay
+            }
+            Part::File | Part::Problem => Asked::File,
+            Part::Row(command) | Part::Caps(command, _) if self.recording.as_ref().is_some_and(|recording| recording.command == command) => {
+                self.recording = None;
+                Asked::Stay
+            }
+            Part::Row(command) => {
+                self.record(command, map.keys(command).first().cloned());
+                Asked::Stay
+            }
+            Part::Caps(command, i) => {
+                self.record(command, map.keys(command).get(i).cloned());
+                Asked::Stay
+            }
+            Part::Add(command) => {
+                self.record(command, None);
+                Asked::Stay
+            }
+            Part::Reset(command) => {
+                self.recording = None;
+                Asked::Change(Change::Reset(command))
+            }
+            Part::TakeOver => match self.recording.take() {
+                Some(Recording { command, instead, said: Some(Said::Taken(chord, _)), .. }) => Asked::Change(Change::Give(command, chord, instead)),
+                _ => Asked::Stay,
+            },
+            Part::Ghostty => Asked::Ghostty,
+            Part::ResetAll if sure => {
+                self.recording = None;
+                Asked::Change(Change::ResetAll)
+            }
+            Part::ResetAll => {
+                self.sure = true;
+                Asked::Stay
+            }
+        }
+    }
+
+    fn pointer_for(part: Option<Part>) -> Pointer {
+        match part {
+            Some(Part::Find) => Pointer::Text,
+            Some(_) => Pointer::Link,
+            None => Pointer::Arrow,
+        }
+    }
+
+    pub fn pointer(&self, map: &Keymap, card: Rect, scale: f64, x: f64, y: f64) -> Pointer {
+        Self::pointer_for(Self::at(&self.form(map, card, scale), x, y))
+    }
+
+    /// The text of the find field, inside it, short of its switch.
+    fn text_rect(field: Rect, switch: Rect, scale: f64) -> Rect {
+        let lead = (32. * scale).round() as i32;
+        Rect { x: field.x + lead, width: switch.x - field.x - lead - (8. * scale).round() as i32, ..field }
+    }
+
+    /// The sentence the line of problems says.
+    fn problem_line(&self) -> String {
+        if let Some(why) = &self.refused {
+            return why.clone();
+        }
+        match self.problems.as_slice() {
+            [] => String::new(),
+            [(line, why)] => format!("Line {line} of the settings file was skipped: {why}."),
+            [(line, why), more @ ..] => format!("{} lines of keys in the settings file were skipped. Line {line}: {why}.", more.len() + 1),
+        }
+    }
+
+    /// What the line under Ghostty's switch says.
+    fn ghostty_line(&self, on: bool) -> String {
+        let keys = |n: usize| if n == 1 { "key".to_owned() } else { format!("{n} keys") };
+        match (on, self.ghostty) {
+            (_, Some((0, _))) => "No keys were found in Ghostty’s settings file.".into(),
+            (_, Some((_, 0))) => "None of the keys in Ghostty’s settings file are for commands the two share.".into(),
+            (true, Some((_, n))) => format!("The {} Ghostty’s settings file gives commands the two share are used. Keys set here come first.", keys(n)),
+            (false, Some((_, n))) => format!("Uses the {} Ghostty’s settings file gives commands the two share. Keys set here come first.", keys(n)),
+            _ => "Uses the keys Ghostty’s settings file gives commands the two share. Keys set here come first.".into(),
+        }
+    }
+
+    /// What the list says when it has no row.
+    fn nothing(&self) -> String {
+        if let Some(chord) = &self.found {
+            return format!("No command has {}.", chord.label());
+        }
+        match (self.find.value.trim().is_empty(), self.filter) {
+            (true, Filter::Changed) => "No command has keys the settings file changed.".into(),
+            (true, Filter::Keyless) => "Every command has keys.".into(),
+            _ => "No command is called that, or has those keys.".into(),
+        }
+    }
+
+    /// Draws it in `card`, and tells where the caret is.
+    pub fn draw(&self, map: &Keymap, ghostty: bool, card: Rect, scale: f64, theme: &Theme, marks: &mut Vec<Mark<'_>>) -> Option<Rect> {
+        let c = &theme.chrome;
+        let form = self.form(map, card, scale);
+        let mut p = Paint { marks, scale };
+        p.text(form.title, "Keyboard Shortcuts", Style::Dialog, Align::Start, c.label);
+        let close = if self.hover == Some(Part::Close) { c.secondary } else { c.tertiary };
+        p.text(form.close, "Esc", Style::Message, Align::End, close);
+        // The find field, and its switch that finds by keys.
+        if self.recording.is_none() {
+            card::ring(&mut p, form.find, 8., theme);
+        }
+        p.fill(form.find, 8., tint(c.label, 0x10));
+        p.sized(Rect { x: form.find.x + p.px(8.), width: p.px(18.), ..form.find }, Icon::Search, 14., c.secondary);
+        let text = Self::text_rect(form.find, form.find_keys, scale);
+        let caret = if self.finding_keys || self.found.is_some() {
+            let (words, ink) = match &self.found {
+                Some(chord) => (chord.label(), c.label),
+                None if self.found_held != 0 => (format!("{}…", Chord { key: String::new(), held: self.found_held }.caps().concat()), c.label),
+                None => ("Press the keys to find who has them".to_owned(), c.tertiary),
+            };
+            p.text(text, &words, Style::Entry, Align::Start, ink);
+            None
+        } else {
+            self.find.paint_in(Style::Entry, &mut p, theme, text, self.recording.is_none(), "Find a command or keys")
+        };
+        let over = self.hover == Some(Part::FindKeys);
+        let face = if self.finding_keys { tint(theme.accent(), 0x40) } else { tint(c.label, if over { 0x1a } else { 0x00 }) };
+        p.fill(form.find_keys, 6., face);
+        p.text(form.find_keys, "Record Keys", Style::Note, Align::Center, if self.finding_keys || over { c.label } else { c.secondary });
+        // The filters, each with how many it shows, and the file.
+        let counts = self.counts(map);
+        for (i, (filter, r)) in form.chips.iter().enumerate() {
+            let on = self.filter == *filter;
+            let over = self.hover == Some(Part::Filter(*filter));
+            let face = if on { tint(c.label, 0x22) } else { tint(c.label, if over { 0x14 } else { 0x08 }) };
+            p.fill(*r, 13., face);
+            let words = format!("{} {}", FILTERS[i].1, counts[i]);
+            p.text(*r, &words, Style::Note, Align::Center, if on { c.label } else { c.secondary });
+        }
+        if let Some(r) = form.file {
+            let over = self.hover == Some(Part::File);
+            p.fill(r, 13., tint(c.label, if over { 0x14 } else { 0x00 }));
+            p.text(r, "Open Settings File", Style::Note, Align::Center, if over { c.label } else { c.secondary });
+        }
+        if let Some(r) = form.problem {
+            p.text(r, &self.problem_line(), Style::Entry, Align::Start, theme.status_label("error"));
+        }
+        if form.scrolled > 0 {
+            p.fill(Rect { y: form.view.y - p.px(1.), height: p.px(1.), ..form.view }, 0., c.rule);
+        }
+        p.marks.push(Mark::Clip(Some(form.view)));
+        let chosen = self.chosen(&form.lines.iter().map(|laid| laid.line).collect::<Vec<_>>());
+        let right = form.find.x + form.find.width;
+        for laid in &form.lines {
+            if laid.rect.y + laid.rect.height < form.view.y || laid.rect.y > form.view.y + form.view.height {
+                continue;
+            }
+            let at = match laid.line {
+                Line::Head(name) => {
+                    let r = Rect { x: laid.rect.x + p.px(8.), y: laid.rect.y + p.px(8.), height: laid.rect.height - p.px(8.), ..laid.rect };
+                    p.text(r, name, Style::Section, Align::Start, c.secondary);
+                    continue;
+                }
+                Line::Row(at) => at,
+            };
+            let Some(row) = shortcuts::table().get(at) else { continue };
+            let recording = self.recording.as_ref().filter(|recording| recording.command == row.command);
+            let mine = |part: Option<Part>| part.is_some_and(|part| matches!(part, Part::Row(c) | Part::Caps(c, _) | Part::Add(c) | Part::Reset(c) if c == row.command));
+            if recording.is_some() || Some(row.command) == chosen && self.recording.is_none() {
+                p.fill(laid.rect, 8., c.focus_on_card());
+            } else if mine(self.hover) {
+                p.fill(laid.rect, 8., c.hover);
+            }
+            let r = laid.row;
+            let mut end = right;
+            if let Some(recording) = recording {
+                let field = Rect { x: end - p.px(RECORDER), y: r.y + (r.height - p.px(26.)) / 2, width: p.px(RECORDER), height: p.px(26.) };
+                card::ring(&mut p, field, 7., theme);
+                p.fill(field, 7., tint(c.label, 0x10));
+                let held = Chord { key: String::new(), held: recording.held };
+                let (words, ink) = match &recording.said {
+                    Some(Said::Taken(chord, _)) if recording.held == 0 => (chord.label(), c.label),
+                    _ if recording.held == 0 => ("Press keys".to_owned(), c.tertiary),
+                    _ => (format!("{}…", held.caps().join(if cfg!(target_os = "linux") { "+" } else { "" }).trim_end_matches('+')), c.label),
+                };
+                p.text(field, &words, Style::Message, Align::Center, ink);
+                end = field.x;
+            } else {
+                let chords = map.keys(row.command);
+                for (i, (chord, cap)) in chords.iter().zip(&laid.caps).enumerate() {
+                    if i > 0 {
+                        let w = (Style::Note.wide("or") * scale).ceil() as i32;
+                        p.text(Rect { x: cap.x + p.px(3.) - p.px(10.) - w, width: w, ..r }, "or", Style::Note, Align::Start, c.tertiary);
+                    }
+                    if self.hover == Some(Part::Caps(row.command, i)) {
+                        p.fill(*cap, 7., tint(c.label, 0x12));
+                    }
+                    let x = cap.x + p.px(3.);
+                    draw_caps(&mut p, &chord.caps(), x, r, theme);
+                }
+                end -= self.caps_wide(row.command, map, scale);
+                if chords.len() > SHOWN {
+                    let more = format!("+{}", chords.len() - SHOWN);
+                    let w = (Style::Note.wide(&more) * scale).ceil() as i32 + p.px(8.);
+                    p.text(Rect { x: end - w, width: w, ..r }, &more, Style::Note, Align::Start, c.tertiary);
+                    end -= w;
+                }
+                if let Some(add) = laid.add {
+                    let over = self.hover == Some(Part::Add(row.command));
+                    if over {
+                        p.fill(add, 6., tint(c.label, 0x14));
+                    }
+                    p.sized(add, Icon::Plus, 12., if over { c.label } else { c.secondary });
+                    end = add.x;
+                }
+                if chords.is_empty() && (mine(self.hover) || Some(row.command) == chosen) {
+                    let w = (Style::Note.wide("Record Keys") * scale).ceil() as i32 + p.px(2.);
+                    p.text(Rect { x: right - w, width: w, ..r }, "Record Keys", Style::Note, Align::End, c.tertiary);
+                    end = right - w;
+                }
+            }
+            if let Some(reset) = laid.reset {
+                let over = self.hover == Some(Part::Reset(row.command));
+                if over {
+                    p.fill(reset, 6., tint(c.label, 0x14));
+                }
+                p.text(reset, "Reset", Style::Note, Align::Center, if over { c.label } else { c.secondary });
+                end = reset.x;
+            }
+            if self.saved.is_some_and(|(command, at)| command == row.command && at.elapsed() < card::SAVED_FOR) && recording.is_none() {
+                let w = card::saved_wide(scale);
+                p.saved(Rect { x: end - p.px(10.) - w, width: w, ..r }, theme);
+                end -= p.px(10.) + w;
+            }
+            // The name, and where its keys come from where they are not
+            // Moonship's own.
+            let title = Rect { x: r.x + p.px(10.), width: end - r.x - p.px(20.), ..r };
+            p.text(title, &row.title, Style::Title, Align::Start, c.label);
+            if let Some(tag) = self.tag(map, row.command) {
+                let w = (Style::Note.wide(tag) * scale).ceil() as i32 + p.px(12.);
+                let x = title.x + (Style::Title.wide(&row.title) * scale).ceil() as i32 + p.px(8.);
+                if x + w <= end - p.px(10.) {
+                    let pill = Rect { x, y: r.y + (r.height - p.px(18.)) / 2, width: w, height: p.px(18.) };
+                    let changed = tag == "Changed";
+                    p.fill(pill, 9., tint(if changed { theme.accent() } else { c.secondary }, 0x24));
+                    p.text(pill, tag, Style::Note, Align::Center, if changed { c.label } else { c.secondary });
+                }
+            }
+            for (i, (words, ink)) in self.under(row.command, map).iter().enumerate() {
+                let line = Rect { x: r.x + p.px(10.), y: r.y + r.height - p.px(4.) + p.px(LINE) * i as i32, width: r.width - p.px(20.), height: p.px(LINE) };
+                let ink = match ink {
+                    Ink::Quiet => c.secondary,
+                    Ink::Red => theme.status_label("error"),
+                    Ink::Warn => theme.status_label("blocked"),
+                };
+                let line = match laid.take_over.filter(|_| i == 0) {
+                    Some(button) => Rect { width: button.x - line.x - p.px(8.), ..line },
+                    None => line,
+                };
+                p.text(line, words, Style::Entry, Align::Start, ink);
+            }
+            if let Some(button) = laid.take_over {
+                let over = self.hover == Some(Part::TakeOver);
+                p.fill(button, 7., tint(c.label, if over { 0x24 } else { 0x14 }));
+                p.text(button, "Take Over", Style::Tab, Align::Center, c.label);
+            }
+        }
+        if form.lines.is_empty() {
+            let r = Rect { x: form.view.x, y: form.view.y + p.px(12.), width: form.view.width, height: p.px(ROW) };
+            p.text(r, &self.nothing(), Style::Title, Align::Center, c.secondary);
+        }
+        p.marks.push(Mark::Clip(None));
+        if form.most > 0 {
+            let track = form.view;
+            let height = (track.height * track.height / (track.height + form.most)).max(p.px(24.));
+            let y = track.y + (track.height - height) * form.scrolled / form.most;
+            p.fill(Rect { x: form.card.x + form.card.width - p.px(6.), y, width: p.px(3.), height }, 1.5, tint(c.secondary, 0x6e));
+        }
+        // The foot: Ghostty's keys, and Reset All.
+        let foot = Rect { x: form.card.x, y: form.card.y + form.card.height - p.px(FOOT), width: form.card.width, height: p.px(1.).max(1) };
+        p.fill(Rect { x: form.find.x, width: form.find.width, ..foot }, 0., c.rule);
+        let r = form.ghostty;
+        p.fill(r, 10., if ghostty { tint(theme.accent(), 0xff) } else { tint(c.label, 0x26) });
+        let side = p.px(16.);
+        let x = if ghostty { r.x + r.width - p.px(2.) - side } else { r.x + p.px(2.) };
+        p.fill(Rect { x, y: r.y + p.px(2.), width: side, height: side }, 8., [0xff; 4]);
+        let words = form.ghostty_words;
+        p.text(Rect { y: words.y + p.px(1.), height: p.px(20.), ..words }, "Use my Ghostty keys", Style::Title, Align::Start, c.label);
+        let lines = wrapped(&self.ghostty_line(ghostty), f64::from(words.width) / scale);
+        for (i, line) in lines.iter().take(2).enumerate() {
+            p.text(Rect { y: words.y + p.px(21.) + p.px(15.) * i as i32, height: p.px(15.), ..words }, line, Style::Note, Align::Start, c.secondary);
+        }
+        let any = map != &Keymap::default() || ghostty;
+        let over = self.hover == Some(Part::ResetAll);
+        let face = if self.sure { tint(theme.status_label("error"), 0x30) } else { tint(c.label, if over { 0x20 } else { 0x12 }) };
+        p.fill(form.reset_all, 8., face);
+        let label = if self.sure { "Reset Every Key?" } else { "Reset All Keys" };
+        p.text(form.reset_all, label, Style::Tab, Align::Center, if self.sure { theme.status_label("error") } else if any { c.label } else { c.tertiary });
+        caret.filter(|_| !self.recording())
+    }
+
+    /// Where everything is, as the window's tests read it.
+    pub fn describe(&self, map: &Keymap, ghostty: bool, card: Rect, scale: f64) -> String {
+        let form = self.form(map, card, scale);
+        let mut out = format!("keys page {}{}\n", form.card, if form.most > 0 { " scrolls" } else { "" });
+        let _ = writeln!(out, "keys close {}", form.close);
+        let found = self.found.as_ref().map_or_else(|| self.find.value.clone(), Chord::label);
+        let _ = writeln!(out, "keys find {} text {found}", form.find);
+        let _ = writeln!(out, "keys find-keys {}{}", form.find_keys, if self.finding_keys { " on" } else { "" });
+        let counts = self.counts(map);
+        for (i, (filter, r)) in form.chips.iter().enumerate() {
+            let name = match filter {
+                Filter::All => "all",
+                Filter::Changed => "changed",
+                Filter::Keyless => "keyless",
+            };
+            let _ = writeln!(out, "keys-filter {name} {r} {}{}", counts[i], if self.filter == *filter { " on" } else { "" });
+        }
+        if let Some(r) = form.file {
+            let _ = writeln!(out, "keys file {r}");
+        }
+        if let Some(r) = form.problem {
+            let _ = writeln!(out, "keys problem {r} {}", self.problem_line());
+        }
+        let lines: Vec<Line> = form.lines.iter().map(|laid| laid.line).collect();
+        let chosen = self.chosen(&lines);
+        let seen = |r: Rect| r.y >= form.view.y && r.y + r.height <= form.view.y + form.view.height;
+        if form.lines.is_empty() {
+            let _ = writeln!(out, "keys-says nothing {}", self.nothing());
+        }
+        for laid in form.lines.iter().filter(|laid| seen(laid.row)) {
+            let row = match laid.line {
+                Line::Head(name) => {
+                    let _ = writeln!(out, "keys-head {name} {}", laid.rect);
+                    continue;
+                }
+                Line::Row(at) => match shortcuts::table().get(at) {
+                    Some(row) => row,
+                    None => continue,
+                },
+            };
+            let keys: Vec<String> = map.keys(row.command).iter().map(Chord::label).collect();
+            let mut marks = String::new();
+            if Some(row.command) == chosen {
+                marks.push_str(" chosen");
+            }
+            if let Some(tag) = self.tag(map, row.command) {
+                let _ = write!(marks, " {}", tag.to_lowercase());
+            }
+            if self.recording.as_ref().is_some_and(|recording| recording.command == row.command) {
+                marks.push_str(" recording");
+            }
+            let _ = writeln!(out, "keys-row {} {}{marks} {} | {}", row.name, laid.row, row.title, keys.join(" or "));
+            for (i, r) in laid.caps.iter().enumerate() {
+                let _ = writeln!(out, "keys-caps {}:{i} {r}", row.name);
+            }
+            if let Some(r) = laid.add {
+                let _ = writeln!(out, "keys-add {} {r}", row.name);
+            }
+            if let Some(r) = laid.reset {
+                let _ = writeln!(out, "keys-reset {} {r}", row.name);
+            }
+            if let Some(r) = laid.take_over {
+                let _ = writeln!(out, "keys take-over {r}");
+            }
+            for (words, _) in self.under(row.command, map) {
+                let _ = writeln!(out, "keys-says {} {words}", row.name);
+            }
+        }
+        let _ = writeln!(out, "keys ghostty {} {}", form.ghostty, if ghostty { "on" } else { "off" });
+        let _ = writeln!(out, "keys reset-all {}{}", form.reset_all, if self.sure { " sure" } else { "" });
+        out
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ink {
+    Quiet,
+    Red,
+    Warn,
+}
+
+/// A quiet line in the lines it takes in `room` points.
+fn wrapped(text: &str, room: f64) -> Vec<String> {
+    super::multiline::display_lines(text, room).into_iter().map(|range| text[range].trim_end().to_owned()).collect()
+}
+
+/// How wide keys are drawn as caps.
+fn caps_width(caps: &[String], scale: f64) -> i32 {
+    let px = |n: f64| (n * scale).round() as i32;
+    let mut width = 0;
+    for (i, cap) in caps.iter().enumerate() {
+        if i > 0 {
+            width += px(3.);
+        }
+        width += ((Style::Message.wide(cap) * scale).ceil() as i32 + px(12.)).max(px(CAP));
+    }
+    width
+}
+
+/// Draws keys as caps from `x`, in the middle of `r`: where they end.
+fn draw_caps(p: &mut Paint<'_, '_>, caps: &[String], mut x: i32, r: Rect, theme: &Theme) -> i32 {
+    let c = &theme.chrome;
+    for (i, cap) in caps.iter().enumerate() {
+        if i > 0 {
+            x += p.px(3.);
+        }
+        let width = ((Style::Message.wide(cap) * p.scale).ceil() as i32 + p.px(12.)).max(p.px(CAP));
+        let face = Rect { x, y: r.y + (r.height - p.px(CAP)) / 2, width, height: p.px(CAP) };
+        let edge = p.px(0.5).max(1);
+        p.fill(Rect { x: face.x - edge, y: face.y - edge, width: face.width + 2 * edge, height: face.height + 2 * edge }, 5.5, c.rule);
+        p.fill(face, 5., tint(c.card, 0xff));
+        p.fill(face, 5., tint(c.label, if theme.is_dark() { 0x14 } else { 0x08 }));
+        p.text(face, cap, Style::Message, Align::Center, c.label);
+        x += width;
+    }
+    x
+}

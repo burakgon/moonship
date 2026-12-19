@@ -347,7 +347,7 @@ pub fn items(step: &J, id: &str, folder: &str) -> Vec<J> {
         }
         ("NOTIFY_USER", _) => Some(J::obj().with("kind", "text").with("text", words("notifyUser", "notificationContent"))),
         ("SYSTEM_MESSAGE", _) => heard(step),
-        ("CHECKPOINT", _) if state(step) == "done" => Some(J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.")),
+        ("CHECKPOINT", _) if state(step) == "done" => Some(J::obj().with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact")),
         ("ERROR_MESSAGE", _) => trouble(step),
         ("MCP_TOOL" | "GENERIC", _) => called(step),
         _ => None,

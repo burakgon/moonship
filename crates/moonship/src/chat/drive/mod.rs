@@ -6,12 +6,15 @@
 pub mod acp;
 pub mod antigravity;
 pub mod asks;
+pub mod back;
 pub mod calls;
 pub mod claude;
 pub mod codex;
 pub mod process;
 pub mod follow;
 pub mod join;
+pub mod dialect;
+pub mod pi;
 pub mod prompt;
 pub mod setup;
 pub mod socket;
@@ -235,6 +238,9 @@ pub enum Event {
     /// A change to the chat's head, on the disk before the next tick: how
     /// many times a new workspace's setup began and ended.
     Head(J),
+    /// The answer to a request of a panel's that the driver took to answer
+    /// later (`Driver::asks`, 0.29): its key, and what it says or why not.
+    Answer(String, Result<J, String>),
 }
 
 /// A user message on its way to the agent.
@@ -312,6 +318,12 @@ pub trait Driver {
     fn commands(&mut self) -> J {
         J::Arr(Vec::new())
     }
+    /// A request of the chat's panels (0.29) that asks the agent itself:
+    /// `what` is its `do`. Answered now, or later with `Event::Answer` and
+    /// `key`; a driver that cannot says so.
+    fn asks(&mut self, _key: &str, _what: &str, _request: &J) -> Result<Option<J>, String> {
+        Err(crate::chat::asked::NOT_HERE.into())
+    }
     /// compact, clear or form.
     fn control(&mut self, what: &str, request: &J) -> Result<(), String>;
     /// Ends the agent: the program is ending.
@@ -337,4 +349,41 @@ pub trait Driver {
     }
     /// How many clients the program has now.
     fn clients(&mut self, _count: usize) {}
+    /// Whether it can go back in its conversation to before a message of
+    /// the person's, and begin a copy of the conversation at an answer.
+    fn can_go_back(&self) -> bool {
+        false
+    }
+    /// Goes back to before `message`, a message of the person's that
+    /// began a turn, whose turn before was `before` (an item id): what
+    /// came since is no longer the agent's, and the next message goes on
+    /// from there. What the agent had stays its own, for an undo.
+    fn go_back(&mut self, _message: &J, _before: Option<&str>) -> Result<(), String> {
+        Err("This agent cannot go back in a conversation.".into())
+    }
+    /// Undoes `go_back` before a message went: `was` holds the head's
+    /// `session`, `begun` and `fork` as they were.
+    fn undo_back(&mut self, _was: &J) -> Result<(), String> {
+        Err("This agent cannot go back in a conversation.".into())
+    }
+}
+
+/// A mode of the agent's as a choice of the field's one permission control
+/// (0.29): in Moonship's words for every agent, by its `kind` ("ask",
+/// "edits", "auto" or "full"), with what it means for this agent.
+pub fn access_choice(id: &str, kind: &str, about: &str) -> J {
+    let name = match kind {
+        "ask" => "Ask First",
+        "edits" => "Accept Edits",
+        "auto" => "Auto",
+        "full" => "Full Access",
+        _ => kind,
+    };
+    J::obj().with("id", id).with("name", name).with("about", about).with("access", kind)
+}
+
+/// The agent's mode that plans first and changes nothing, beside them: the
+/// switch by the control.
+pub fn plan_choice(id: &str, about: &str) -> J {
+    J::obj().with("id", id).with("name", "Plan First").with("about", about).with("plan", true)
 }

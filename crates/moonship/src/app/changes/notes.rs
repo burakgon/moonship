@@ -397,6 +397,15 @@ impl Changes {
         Ok(Note { place, digest: diff.patch.digest, start, end, lines, title, within, quote, ..Note::default() })
     }
 
+    /// The chosen lines, for a chat's quote (0.29): where they are, and
+    /// they as the diff shows them, each with its mark.
+    pub fn chat_quote(&self) -> Option<(String, String)> {
+        let (diff, (start, end)) = (self.diff.as_ref()?, self.span()?);
+        let (place, quote) = diff.selection(start, end).ok()?;
+        let lines: Vec<&str> = quote.lines().map(|line| line.strip_prefix("> ").unwrap_or(line)).collect();
+        Some((place, lines.join("\n")))
+    }
+
     /// The chosen lines for an Agent.
     pub(super) fn quoted(&self) -> Result<String, &'static str> {
         self.snapshot().map(|note| format!("{}{}\n{}", note.title, note.within, note.quote))

@@ -6,6 +6,7 @@ const DESTINATION: &str =
 const REJECTED: &str =
     "Check push access, hooks and passwordless Git sign-in in a Terminal on this computer.";
 const TRACKING: &str = "Pushed. Set the upstream branch in Terminal.";
+const NOT_REWRITTEN: &str = "The remote branch has commits this one never had. Pull them first.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Push {
@@ -17,12 +18,33 @@ pub struct Push {
     pub target: String,
     pub destination: String,
     pub set_upstream: bool,
+    /// The remote branch has commits this one does not: a push would put
+    /// this branch in their place, and does so only when asked, and only
+    /// while the remote is still at `lease`.
+    pub replaces: bool,
+    pub lease: String,
     local: Option<Local>,
     pub(super) tracking: String,
     state: State,
 }
 
 impl Push {
+    /// Where the remote branch was when this was read: its remote-tracking
+    /// branch's commit, or nothing.
+    pub fn tip(&self) -> &str {
+        self.tracking.trim_end().split_once('\0').map(|(_, tip)| tip).filter(|tip| oid(tip)).unwrap_or_default()
+    }
+
+    /// How many commits of the remote branch a replacing push takes away
+    /// from it.
+    pub fn replacing(&self) -> usize {
+        if !self.replaces {
+            return 0;
+        }
+        read(&self.state.root, &["rev-list", "--count", &format!("{}..{}", self.state.head, self.lease), "--"])
+            .ok().and_then(|count| count.trim().parse().ok()).unwrap_or(0)
+    }
+
     /// Pruning a remote ref after a merge changes the push receipt,
     /// but not which commit GitHub says was merged.
     pub(crate) fn merged_tip(&self, workspace: &str) -> (&str, [u8; 32]) {
@@ -75,12 +97,12 @@ impl Config {
 // insteadOf. Display only unambiguous endpoints with no query or userinfo.
 // A local destination is bound to its directory as well as its path.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Local {
+pub(super) struct Local {
     directory: (u64, u64),
     settings: Settings,
 }
 
-fn destination(url: &str) -> Result<Option<Local>> {
+pub(super) fn destination(url: &str) -> Result<Option<Local>> {
     if !safe(url) || url.contains(['?', '#']) {
         return Err(DESTINATION);
     }
@@ -226,6 +248,8 @@ pub(super) fn preview(root: &str, checkout: Checkout) -> Result<Push> {
             &reference,
         ],
     )?;
+    let lease = tracking.trim_end().split_once('\0').map(|(_, tip)| tip.to_owned()).filter(|tip| oid(tip)).unwrap_or_default();
+    let replaces = !lease.is_empty() && lease != state.head && read(root, &["merge-base", "--is-ancestor", &lease, &state.head]).is_err();
     Ok(Push {
         branch: branch.clone(),
         head: state.head[..10].into(),
@@ -235,6 +259,8 @@ pub(super) fn preview(root: &str, checkout: Checkout) -> Result<Push> {
         target: target.into(),
         destination: url.into(),
         set_upstream,
+        replaces,
+        lease: if replaces { lease } else { String::new() },
         local,
         tracking,
         state,
@@ -242,6 +268,25 @@ pub(super) fn preview(root: &str, checkout: Checkout) -> Result<Push> {
 }
 
 pub fn push(preview: Push) -> Result<String> {
+    send(preview, false)
+}
+
+/// Pushes a branch whose remote copy has commits it does not, as a rewrite
+/// of it leaves it: in their place, with a lease, so that a commit someone
+/// else pushed since is never lost.
+pub fn replace(preview: Push) -> Result<String> {
+    if !preview.replaces {
+        return Err(STALE);
+    }
+    // Only a branch that was rewritten replaces: a remote commit that is
+    // not this branch's own, as it was before, is pulled, never dropped.
+    if !super::progress::rewritten(&preview.state.root, &preview.branch, &preview.state.head, &preview.lease) {
+        return Err(NOT_REWRITTEN);
+    }
+    send(preview, true)
+}
+
+fn send(preview: Push, replace: bool) -> Result<String> {
     let root = &preview.state.root;
     let mut git = command(root);
     if preview.local.is_none() {
@@ -279,7 +324,10 @@ pub fn push(preview: Push) -> Result<String> {
         "http.followRedirects=false",
         "push",
         "--porcelain",
-        "--no-force",
+    ]);
+    let lease = format!("--force-with-lease=refs/heads/{}:{}", preview.target, preview.lease);
+    git.arg(if replace { lease.as_str() } else { "--no-force" });
+    git.args([
         "--no-follow-tags",
         "--recurse-submodules=no",
         "--",
@@ -316,5 +364,5 @@ pub fn push(preview: Push) -> Result<String> {
             return Ok(TRACKING.into());
         }
     }
-    Ok(format!("Pushed to {}/{}.", preview.remote, preview.target))
+    Ok(format!("{} {}/{}.", if replace { "Replaced" } else { "Pushed to" }, preview.remote, preview.target))
 }

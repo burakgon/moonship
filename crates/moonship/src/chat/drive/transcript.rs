@@ -42,6 +42,9 @@ struct Ours {
 pub struct Transcript {
     folder: String,
     events: Vec<Event>,
+    /// A line the person ran with `!`, until its output is written down:
+    /// its step's id, the line, and when (0.29).
+    bash: Option<(String, String, f64)>,
     turn: Option<Turn>,
     /// The message that ended the last turn and that turn: what more of
     /// that message comes belongs to it.
@@ -360,6 +363,36 @@ impl Transcript {
         self.events.push(Event::Set(item));
     }
 
+    /// A line the person ran with `!` in Claude Code, as it writes it down
+    /// (0.29): `<bash-input>`, then what it printed. A step of the
+    /// person's; a line sent from the chat becomes that step.
+    fn bash(&mut self, words: &str, uuid: &str, when: f64) {
+        if let Some(line) = tag(words, "bash-input") {
+            let line = line.trim().to_owned();
+            let id = self.claim(&format!("!{line}"), false).unwrap_or_else(|| format!("b-{uuid}"));
+            self.made.insert(id.clone(), self.now);
+            let item = J::obj().with("id", id.as_str()).with("kind", "step").with("verb", "run").with("title", "Running").with("what", line.as_str()).with("state", "doing").with("by", "you");
+            self.set(item);
+            self.bash = Some((id, line, when));
+            return;
+        }
+        let Some((id, line, began)) = self.bash.take() else { return };
+        let out = tag(words, "bash-stdout").unwrap_or_default().trim_end();
+        let err = tag(words, "bash-stderr").unwrap_or_default().trim_end();
+        let shown = [out, err].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
+        let item = J::obj()
+            .with("id", id)
+            .with("kind", "step")
+            .with("verb", "run")
+            .with("title", "You ran")
+            .with("what", line)
+            .with("state", "done")
+            .with("by", "you")
+            .with("out", shown)
+            .with("ms", (when - began).max(0.0));
+        self.set(item);
+    }
+
     /// A plan Claude asks to start on, as words it says: the same item when
     /// it asks and once the transcript has it, another each time it asks.
     pub fn planned(&self, plan: &str) -> J {
@@ -419,6 +452,11 @@ impl Transcript {
             if self.turn.is_none() {
                 self.begin(format!("t-{uuid}"), when);
             }
+            return;
+        }
+        if words.starts_with("<bash-") {
+            self.next(record);
+            self.bash(&words, &uuid, when);
             return;
         }
         if record.flag("isMeta") || record.flag("isCompactSummary") || words.trim().is_empty() || words.starts_with('<') {
@@ -617,13 +655,20 @@ impl Transcript {
             }
             Some("compact_boundary") => {
                 let uuid = record.str("uuid").unwrap_or_default();
+                let mut note = J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted.").with("of", "compact");
                 if let Some(told) = record.get("compactMetadata") {
                     if told.str("trigger") == Some("auto") {
                         self.room = told.num("preTokens").filter(|full| *full > 0.0);
                     }
                     self.used = told.num("postTokens").or(self.used);
+                    if let Some(from) = told.num("preTokens").filter(|n| *n > 0.) {
+                        note.set("before", from);
+                    }
+                    if let Some(to) = told.num("postTokens").filter(|n| *n > 0.) {
+                        note.set("after", to);
+                    }
                 }
-                self.set(J::obj().with("id", format!("r-{uuid}")).with("kind", "note").with("tone", "plain").with("text", "The conversation was compacted."));
+                self.set(note);
             }
             _ => {}
         }

@@ -96,16 +96,31 @@ struct NavigationEvents: View {
     }
 }
 
-/// The workspace screen has its own back button, with how many others wait.
-/// Hiding the system one also stops its swipes back; this keeps them.
 /// Titles the system back button of a workspace on a phone with the number
 /// of other workspaces that wait, as a messaging app does. The system's
-/// button keeps the system's edge swipe; a hidden one turns it off.
+/// button keeps the system's edge swipe; a hidden bar turns it off, so where
+/// the work hides its bar (a short screen with a side bar) the swipe is
+/// asked for here, and given back to the system once the bar shows again.
 struct BackTitle: UIViewControllerRepresentable {
     let waiting: Int
+    var barHidden = false
+
+    /// Lets the edge swipe begin over a hidden bar, while there is a screen
+    /// to go back to and none is on its way.
+    final class Swipe: NSObject, UIGestureRecognizerDelegate {
+        weak var navigation: UINavigationController?
+        weak var system: UIGestureRecognizerDelegate?
+
+        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+            guard let navigation, navigation.viewControllers.count > 1 else { return false }
+            return navigation.transitionCoordinator == nil
+        }
+    }
 
     final class Probe: UIViewController {
         var waiting = 0
+        var barHidden = false
+        private var swipe: Swipe?
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -126,15 +141,49 @@ struct BackTitle: UIViewControllerRepresentable {
                         ? String(localized: "Workspaces, \(waiting) waiting") : String(localized: "Workspaces")
                     list.navigationItem.backBarButtonItem = back
                     list.navigationItem.backButtonDisplayMode = waiting > 0 ? .default : .minimal
+                    keepSwipe(navigation)
                 }
                 next = controller.parent
             }
+        }
+
+        private func keepSwipe(_ navigation: UINavigationController) {
+            guard let gesture = navigation.interactivePopGestureRecognizer else { return }
+            if barHidden {
+                guard swipe == nil else { return }
+                let swipe = Swipe()
+                swipe.navigation = navigation
+                swipe.system = gesture.delegate
+                gesture.delegate = swipe
+                self.swipe = swipe
+            } else {
+                giveSwipeBack()
+            }
+        }
+
+        /// The system's own again, once the bar shows or the workspace goes.
+        func giveSwipeBack() {
+            guard let swipe else { return }
+            if let gesture = swipe.navigation?.interactivePopGestureRecognizer, gesture.delegate === swipe {
+                gesture.delegate = swipe.system
+            }
+            self.swipe = nil
+        }
+
+        override func willMove(toParent parent: UIViewController?) {
+            if parent == nil { giveSwipeBack() }
+            super.willMove(toParent: parent)
         }
     }
 
     func makeUIViewController(context: Context) -> Probe { Probe() }
     func updateUIViewController(_ probe: Probe, context: Context) {
         probe.waiting = waiting
+        probe.barHidden = barHidden
         probe.attach()
+    }
+
+    static func dismantleUIViewController(_ probe: Probe, coordinator: ()) {
+        probe.giveSwipeBack()
     }
 }

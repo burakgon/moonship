@@ -22,8 +22,11 @@ enum Do {
     Hidden,
     Refresh,
     Undo,
+    /// actions: Open In, with the editor used last and with another.
+    OpenIn,
+    OpenInMenu,
 }
-const ALL: [Do; 16] = [
+const ALL: [Do; 18] = [
     Do::Open,
     Do::Side,
     Do::Find,
@@ -40,6 +43,8 @@ const ALL: [Do; 16] = [
     Do::Hidden,
     Do::Refresh,
     Do::Undo,
+    Do::OpenIn,
+    Do::OpenInMenu,
 ];
 
 pub(super) struct Target {
@@ -129,6 +134,12 @@ impl Viewer {
             if local {
                 items.push(item(REVEAL, Do::Reveal));
             }
+            if let Some((_, name, more)) = self.editor_for(directory) {
+                items.push(item(format!("Open in {name}"), Do::OpenIn));
+                if more {
+                    items.push(item("Open In…", Do::OpenInMenu));
+                }
+            }
         } else {
             if whole {
                 items.push(item("New File…", Do::NewFile));
@@ -215,6 +226,15 @@ impl Viewer {
                 {
                     file.split.get_or_insert(5000);
                     file.terminal_focus = false;
+                }
+            }
+            Do::OpenIn | Do::OpenInMenu => {
+                let Some(path) = full.to_str() else { return true };
+                let opened = crate::app::editors::Target { path: path.to_owned(), line: None, folder: target.directory, root: Some(target.catalog.root.clone()) };
+                if what == Do::OpenInMenu {
+                    self.editors_menu(view, opened, None);
+                } else if let Some((id, ..)) = self.editor_for(target.directory) {
+                    self.open_in(view, id, opened);
                 }
             }
             Do::Review if !target.directory => {

@@ -6,7 +6,7 @@
 
 mod antigravity;
 mod claude;
-mod codex;
+pub mod codex;
 
 use crate::agents::Agent;
 use crate::chat::js::J;
@@ -446,7 +446,7 @@ fn ask_whole(agent: Agent, command: Command, parent: &Path, limit: Duration) -> 
         Agent::Claude => claude::read(command, parent, limit, &mut who),
         Agent::Codex => codex::read(command, parent, limit, &mut who),
         Agent::Antigravity => antigravity::read(command, parent, limit),
-        Agent::OpenCode | Agent::Pi => Err(Problem::Unsupported),
+        Agent::OpenCode | Agent::Pi | Agent::Acp(_) => Err(Problem::Unsupported),
     };
     // Only where it told what is left.
     if told.is_err() {
@@ -784,7 +784,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         let id = match Agent::offered(name) {
             Some(agent) => agent.name().to_owned(),
             None if name.contains('@') && crate::profiles::named(name).is_some() => (*name).to_owned(),
-            None => return Err(format!("no agent called {name}: claude, codex, agy, opencode, pi")),
+            None => return Err(format!("no agent called {name}: claude, codex, agy, opencode, pi{}", crate::agents::acp::SPOKEN.iter().map(|s| format!(", {}", s.program)).collect::<String>())),
         };
         if !wanted.iter().any(|(had, _)| *had == id) {
             let known = all.iter().find(|(known, _)| *known == id).map(|(_, title)| title.clone());

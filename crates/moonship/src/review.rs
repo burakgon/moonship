@@ -16,13 +16,13 @@ pub(crate) use changed::{Changed, Changes, changes};
 pub mod files;
 mod history;
 pub use history::{Catalog, Revision};
-pub(crate) use history::{Own, own};
+pub(crate) use history::{Own, own, recent};
 pub mod ship;
 pub mod record;
 mod transport;
 pub mod tools;
 pub mod workspaces;
-pub use transport::{Answer, Call, in_words, run, serve};
+pub use transport::{Answer, Call, HIDE_SPACE, OURS, THEIRS, Trees, WHOLE, in_words, older, run, serve};
 #[cfg(test)]
 mod tests;
 
@@ -37,6 +37,11 @@ const BUSY: &str = "Git took too long. Refresh to check the current state.";
 pub(crate) const NOT_REPO: &str = "No Git repository in this terminal’s folder.";
 const APPLY_FAILED: &str = "Could not update the index. Refresh and check the change.";
 const CONFLICT: &str = "Resolve the merge conflict before staging this file.";
+/// Since 0.29: what a diff without whitespace leaves of a file.
+const SPACES: &str = "Only whitespace changed in this file.";
+const NO_SIDE: &str = "Both sides added this file: there is no common version to compare with.";
+const SIDE_GONE: &str = "This side deleted the file.";
+const SIDE_SAME: &str = "This side did not change the file.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
@@ -344,6 +349,28 @@ const PATCH: &[&str] = &[
     "--submodule=short",
     "--ignore-submodules=all",
 ];
+
+/// A diff as the window asked to see it: without whitespace, or with the
+/// whole file around the changes.
+fn shape(args: &mut Vec<&str>, options: u8) {
+    if options & WHOLE != 0 {
+        for arg in args.iter_mut().filter(|arg| **arg == "--unified=3") {
+            *arg = "--unified=100000000";
+        }
+    }
+    if options & HIDE_SPACE != 0 {
+        args.push("--ignore-all-space");
+    }
+}
+
+/// What is left of a diff once whitespace is hidden: nothing is no change
+/// that moved on.
+fn shaped(root: &Path, file: &File, data: Vec<u8>, options: u8) -> Result<Patch> {
+    if data.is_empty() && options & HIDE_SPACE != 0 {
+        return Err(SPACES);
+    }
+    finish_patch(root, file, data)
+}
 
 // Reject links, special files and unmerged entries. The two paths of
 // an index rename never become pathspecs for unrelated worktree edits.

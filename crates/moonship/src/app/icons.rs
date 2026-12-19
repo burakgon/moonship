@@ -79,6 +79,37 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// A project's actions: run, test, lint, build, configure, debug; and
+    /// Open In, a box with an arrow out of it.
+    Play,
+    Flask,
+    Lint,
+    Hammer,
+    Wrench,
+    Bug,
+    OpenOut,
+    /// A message quoted in a reply: an arrow back.
+    Reply,
+    /// A conversation that goes on from here in a chat of its own: two
+    /// ways that part (0.29), as a fork of a repository is drawn.
+    Fork,
+    /// The notifications: a bell; muted, struck through.
+    Bell,
+    Muted,
+    /// A row snoozed until a time: a clock.
+    Clock,
+    /// Fewer rows of a list: a funnel.
+    Filter,
+    /// A box to put away what is done with: archived.
+    Archive,
+    /// Talking instead of typing: a microphone on its stand.
+    Mic,
+    /// A page that plays sound, and one muted: a speaker, with its waves or
+    /// a cross.
+    Speaker,
+    SpeakerOff,
+    /// A page that keeps nothing: a hat over glasses.
+    Private,
 }
 
 impl Icon {
@@ -90,7 +121,7 @@ impl Icon {
             Some(agents::Agent::OpenCode) => Icon::OpenCode,
             Some(agents::Agent::Pi) => Icon::Pi,
             Some(agents::Agent::Antigravity) => Icon::Antigravity,
-            None => Icon::Agent,
+            Some(agents::Agent::Acp(_)) | None => Icon::Agent,
         }
     }
 }
@@ -415,6 +446,94 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Play => vec![round([(5.0, 3.0), (12.8, 8.0), (5.0, 13.0), (5.0, 3.0)], 1.3)],
+        Icon::Flask => vec![
+            round([(6.6, 2.6), (6.6, 6.4), (2.9, 12.0), (3.6, 13.3), (12.4, 13.3), (13.1, 12.0), (9.4, 6.4), (9.4, 2.6)], 0.9),
+            line([(5.6, 2.6), (10.4, 2.6)]),
+            line([(4.9, 9.8), (11.1, 9.8)]),
+        ],
+        Icon::Lint => vec![
+            line([(1.9, 4.6), (3.1, 5.8), (5.3, 3.4)]),
+            line([(7.6, 4.6), (14.1, 4.6)]),
+            line([(1.9, 10.8), (3.1, 12.0), (5.3, 9.6)]),
+            line([(7.6, 10.8), (14.1, 10.8)]),
+        ],
+        Icon::Hammer => vec![
+            round([(6.7, 4.2), (8.7, 2.2), (13.2, 6.7), (11.2, 8.7), (6.7, 4.2)], 0.7),
+            line([(2.8, 13.2), (9.2, 6.8)]),
+        ],
+        Icon::Wrench => vec![stroke(arc((10.3, 5.7), 3.1, 0.0, 0.75)), line([(8.1, 7.9), (2.8, 13.2)])],
+        Icon::Bug => vec![
+            frame((5.1, 5.2), (5.8, 8.2), 2.8),
+            stroke(arc((8.0, 5.2), 1.9, 0.5, 1.0)),
+            line([(8.0, 7.6), (8.0, 13.0)]),
+            line([(5.1, 8.0), (2.6, 7.0)]),
+            line([(10.9, 8.0), (13.4, 7.0)]),
+            line([(5.1, 10.6), (2.4, 10.6)]),
+            line([(10.9, 10.6), (13.6, 10.6)]),
+            line([(5.6, 12.6), (3.2, 13.8)]),
+            line([(10.4, 12.6), (12.8, 13.8)]),
+        ],
+        Icon::OpenOut => vec![
+            round([(7.0, 3.0), (3.0, 3.0), (3.0, 13.0), (13.0, 13.0), (13.0, 9.0)], 1.8),
+            line([(9.4, 2.6), (13.4, 2.6), (13.4, 6.6)]),
+            line([(13.2, 2.8), (7.6, 8.4)]),
+        ],
+        Icon::Reply => {
+            let mut tail = vec![(2.8, 8.0), (10.2, 8.0)];
+            tail.extend(arc((10.2, 11.0), 3.0, -0.25, 0.0));
+            tail.push((13.2, 12.6));
+            vec![line([(6.4, 4.4), (2.8, 8.0), (6.4, 11.6)]), stroke(tail)]
+        }
+        Icon::Fork => vec![
+            ring((4.2, 3.8), 1.6),
+            ring((11.8, 3.8), 1.6),
+            ring((8.0, 12.2), 1.6),
+            round([(4.2, 5.4), (4.2, 7.9), (11.8, 7.9), (11.8, 5.4)], 1.6),
+            line([(8.0, 7.9), (8.0, 10.6)]),
+        ],
+        Icon::Bell | Icon::Muted => {
+            let mut dome = curve((3.2, 11.2), (4.4, 9.8), (4.4, 8.6), (4.4, 7.0));
+            dome.extend(curve((4.4, 7.0), (4.4, 4.8), (6.0, 3.2), (8.0, 3.2)));
+            dome.extend(curve((8.0, 3.2), (10.0, 3.2), (11.6, 4.8), (11.6, 7.0)));
+            dome.extend(curve((11.6, 7.0), (11.6, 8.6), (11.6, 9.8), (12.8, 11.2)));
+            dome.push((3.2, 11.2));
+            let mut parts = vec![stroke(dome), line([(6.6, 13.2), (9.4, 13.2)]), line([(8.0, 1.6), (8.0, 3.2)])];
+            if icon == Icon::Muted {
+                parts.push(thick(line([(2.4, 2.4), (13.6, 13.6)]), 2.6).cut());
+                parts.push(line([(2.4, 2.4), (13.6, 13.6)]));
+            }
+            parts
+        }
+        Icon::Clock => vec![ring((8.0, 8.0), 5.6), line([(8.0, 4.8), (8.0, 8.0), (10.4, 9.4)])],
+        Icon::Filter => vec![round([(2.4, 3.6), (13.6, 3.6), (9.4, 8.6), (9.4, 12.8), (6.6, 11.4), (6.6, 8.6), (2.4, 3.6)], 0.8)],
+        Icon::Archive => vec![
+            frame((2.0, 3.0), (12.0, 3.4), 1.0),
+            round([(3.0, 6.4), (3.0, 13.0), (13.0, 13.0), (13.0, 6.4)], 1.2),
+            line([(6.4, 9.0), (9.6, 9.0)]),
+        ],
+        Icon::Mic => vec![
+            // Its head, round at both ends, in the cup of its stand.
+            frame((5.9, 1.9), (4.2, 8.0), 2.1),
+            stroke(arc((8.0, 7.6), 4.3, 0.0, 0.5)),
+            line([(8.0, 11.9), (8.0, 14.0)]),
+            line([(5.7, 14.0), (10.3, 14.0)]),
+        ],
+        Icon::Speaker | Icon::SpeakerOff => {
+            let body = Part { form: Form::Fill(vec![vec![(1.8, 6.0), (4.4, 6.0), (7.8, 3.0), (7.8, 13.0), (4.4, 10.0), (1.8, 10.0)]]), ink: 1.0 };
+            if icon == Icon::SpeakerOff {
+                vec![body, line([(10.2, 6.0), (14.2, 10.0)]), line([(14.2, 6.0), (10.2, 10.0)])]
+            } else {
+                vec![body, stroke(arc((8.4, 8.0), 2.6, -0.11, 0.11)), stroke(arc((8.4, 8.0), 5.2, -0.13, 0.13))]
+            }
+        }
+        Icon::Private => vec![
+            Part { form: Form::Fill(vec![vec![(4.6, 3.0), (11.4, 3.0), (12.4, 7.0), (3.6, 7.0)]]), ink: 1.0 },
+            line([(1.6, 7.6), (14.4, 7.6)]),
+            ring((5.0, 11.3), 2.1),
+            ring((11.0, 11.3), 2.1),
+            line([(7.1, 11.0), (8.9, 11.0)]),
+        ],
     }
 }
 
@@ -422,7 +541,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 50] = [
+    const ALL: [Icon; 68] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -473,6 +592,24 @@ mod tests {
         Icon::Chat,
         Icon::Cup,
         Icon::Eye,
+        Icon::Play,
+        Icon::Flask,
+        Icon::Lint,
+        Icon::Hammer,
+        Icon::Wrench,
+        Icon::Bug,
+        Icon::OpenOut,
+        Icon::Reply,
+        Icon::Fork,
+        Icon::Bell,
+        Icon::Muted,
+        Icon::Clock,
+        Icon::Filter,
+        Icon::Archive,
+        Icon::Mic,
+        Icon::Speaker,
+        Icon::SpeakerOff,
+        Icon::Private,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

@@ -26,6 +26,9 @@ pub enum Agent {
     Claude,
     Antigravity,
     Codex,
+    /// One whose own record Moonship does not read (OpenCode, and those
+    /// that speak ACP alone): Moonship's record alone says yes.
+    Other,
 }
 
 fn home() -> Option<PathBuf> {
@@ -279,6 +282,7 @@ pub fn trusted(agent: Agent, folder: &Path, config: Option<&Path>) -> bool {
             Agent::Claude => claudes(config).iter().any(whole),
             Agent::Antigravity => antigravitys().iter().any(|record| real(record) == folder),
             Agent::Codex => !in_git(&folder) || codexs(config).iter().map(|record| real(record)).any(|record| record == folder || repository.as_deref() == Some(record.as_path())),
+            Agent::Other => false,
         }
 }
 

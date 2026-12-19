@@ -589,3 +589,25 @@ fn deletion_shows_and_closes_nested_helpers_and_rejects_an_unseen_helper() {
     let list = host.ok(&["projects", "list"]);
     assert!(list.contains(r#""terminals":[4,5]"#), "{list}");
 }
+
+#[test]
+fn an_action_that_leaves_a_program_running_before_a_delete_lets_it_end_at_once() {
+    let task = Task::new();
+    // It leaves behind a program that holds what it writes to for five
+    // minutes, and says which one.
+    let left = task.host.0.join("left-running");
+    let command = format!("sleep 300 & echo $! > '{}'; echo done", left.display());
+    task.host.ok(&["projects", "actions", task.repo.to_str().unwrap(), "add", "Archive", &command, "--when", "deleting"]);
+    let seen = task.look();
+    assert!(seen.ends_with(r#","runs":["Archive"]}"#), "{seen}");
+    let started = std::time::Instant::now();
+    let answer = task.delete(&seen);
+    let took = started.elapsed();
+    // What it left running is ended here, however the delete went.
+    if let Ok(pid) = std::fs::read_to_string(&left) {
+        let _ = Command::new("/bin/kill").arg(pid.trim()).status();
+    }
+    assert!(answer.contains(r#""deleted":true"#), "{answer}");
+    assert!(took < std::time::Duration::from_secs(20), "the delete waited {took:?} for what the action left running");
+    task.gone();
+}

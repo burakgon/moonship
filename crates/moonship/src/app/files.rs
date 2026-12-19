@@ -431,6 +431,11 @@ impl Files {
     pub fn path(&self) -> Option<&str> {
         self.current().map(|editor| editor.doc.path.as_str()).or_else(|| self.seen.as_ref().map(|seen| seen.path.as_str()))
     }
+    /// The line the caret is on, from 1: where an editor of the person's
+    /// own opens it.
+    pub fn line_now(&self) -> Option<usize> {
+        self.current().map(|editor| editor.line_span().0 + 1)
+    }
     /// Another file in its place. A refreshed directory can introduce new
     /// paths, but never rebind the active editor to a different project.
     pub fn select(&mut self, view: View, tree: Arc<Catalog>, path: &str, line: usize) {
@@ -651,6 +656,23 @@ impl Files {
     fn dirty(&self) -> bool {
         self.editor.as_ref().is_some_and(Editor::dirty)
     }
+    /// What is selected in the file in front, for a chat's quote (0.29):
+    /// its place as `path:lines`, its words, and the language its
+    /// extension names; the caret's line where nothing is selected.
+    pub fn chat_quote(&self) -> Option<(String, String, String)> {
+        let e = self.current()?;
+        let (a, b) = e.line_span();
+        let text = match e.field.selected_text() {
+            Some(text) => text.to_owned(),
+            None => e.field.value.get(e.range(a, b))?.to_owned(),
+        };
+        if text.trim().is_empty() {
+            return None;
+        }
+        let code = std::path::Path::new(&e.doc.path).extension().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+        Some((e.reference(), text, code))
+    }
+
     fn current(&self) -> Option<&Editor> {
         if self.on_disk {
             self.outside.as_ref()

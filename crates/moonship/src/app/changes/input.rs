@@ -146,6 +146,15 @@ impl Changes {
         if key.code == 0x35 {
             return Some(Action::Back);
         }
+        // ⌘⌫ discards the file in view, ⇧⌘⌫ every change: both ask first.
+        if primary && key.code == 0x33 && !self.find.typing && !key.repeat {
+            return Some(Action::Discard(shift));
+        }
+        // ⌥↓ and ⌥↑ go to the next change and the one before.
+        if held & modifiers::OPTION != 0 && matches!(key.code, 0x7d | 0x7e) && !self.find.typing && !primary {
+            self.jump(view, key.code == 0x7e, page);
+            return None;
+        }
         if primary {
             match key.base.to_ascii_lowercase().as_str() {
                 "f" => return Some(Action::Find),
@@ -193,6 +202,27 @@ impl Changes {
             _ => {}
         }
         None
+    }
+
+    /// Chooses the first line of the next change, or of the one before,
+    /// and brings it to a third of the way down.
+    pub(super) fn jump(&mut self, view: View, up: bool, page: f64) {
+        let Some(diff) = self.diff.clone() else { return };
+        let change = |at: usize| diff.lines.get(at).is_some_and(|line| matches!(line.kind, super::Kind::Add | super::Kind::Remove));
+        let starts = |at: &usize| change(*at) && (*at == 0 || !change(*at - 1));
+        let found = match self.selected {
+            Some(at) if up => (0..at).rev().find(starts),
+            Some(at) => (at + 1..diff.lines.len()).find(starts),
+            None if up => (0..self.top_line()).rev().find(starts),
+            None => (self.top_line()..diff.lines.len()).find(starts),
+        };
+        let Some(at) = found else {
+            self.told(view, if up { "No change before this one" } else { "No change after this one" });
+            return;
+        };
+        self.select(at, false);
+        let (first, _) = self.rows_of(at, at);
+        self.scroll = (first as f64 - (page / 3.).floor()).max(0.);
     }
 
     fn move_line(&mut self, up: bool, extend: bool, page: f64) {
@@ -284,6 +314,10 @@ impl Changes {
             let rect = self.scene(&g, theme, true, false).hits.into_iter().find(|(action, _)| *action == Action::More);
             return rect.map_or(Outcome::Stay, |(_, rect)| Outcome::Menu(rect));
         }
+        if action == Some(Action::Sources) {
+            let rect = self.scene(&g, theme, true, false).hits.into_iter().find(|(action, _)| *action == Action::Sources);
+            return rect.map_or(Outcome::Stay, |(_, rect)| Outcome::Sources(rect));
+        }
         let outcome = action.map_or(Outcome::Stay, |action| self.activate(view, action));
         self.release(view);
         view.request_frame();
@@ -298,6 +332,7 @@ impl Changes {
             Action::Unified => "In one column",
             Action::Previous => "Previous file (←)",
             Action::Next => "Next file (→)",
+            Action::Sources => "What the diff is of",
             Action::NextMatch => "Next match (⌘G)",
             Action::PrevMatch => "Previous match (⇧⌘G)",
             Action::EndFind => "Close (Esc)",

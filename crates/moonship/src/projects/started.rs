@@ -3,6 +3,11 @@
 //! started at all. Kept beside the projects' own file, so that every
 //! window, phone and the CLI opens the next start as the last one was
 //! made, also after the Core started again.
+//!
+//! Since 0.29 a project may also say what it always starts with, the
+//! profile and the place, which win over the last until taken off: a list
+//! tells them as what the next start opens on, so that a window or a phone
+//! of before follows them too, and apart, so that one of now says so.
 use crate::json::{self, Kind, Value, quoted};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -20,6 +25,10 @@ pub struct Last {
     pub profile: Option<String>,
     /// [`BRANCH`] or [`FOLDER`]: where the last new workspace was made.
     pub place: Option<String>,
+    /// The profile it always starts with, where a person said one.
+    pub always: Option<String>,
+    /// The place every new workspace of it is made at, where one was said.
+    pub always_place: Option<String>,
 }
 
 /// Every project's, by its root, and the computer's.
@@ -62,6 +71,40 @@ pub fn note(root: &str, profile: Option<&str>, place: Option<&str>) -> Result<()
     crate::restore::write(&path, all.text().as_bytes()).map_err(|_| "Moonship could not keep what was started.".to_owned())
 }
 
+/// Has the project at `root` always start with `value` as `key` says:
+/// `profile` and a profile's id, or `place` and [`BRANCH`] or [`FOLDER`];
+/// an empty value, or `none`, takes it off.
+pub fn always(root: &str, key: &str, value: &str) -> Result<(), String> {
+    let value = if value == "none" { "" } else { value };
+    match key {
+        "profile" if !value.is_empty() && crate::profiles::named(value).is_none() => return Err(format!("{value:?} is not a profile, as claude@work")),
+        "place" if ![BRANCH, FOLDER, ""].contains(&value) => return Err(format!("a project's work goes to its {FOLDER} or a {BRANCH} of its own, not {value:?}")),
+        "profile" | "place" => {}
+        _ => return Err(format!("a project always starts with a profile or a place, not {key:?}")),
+    }
+    let path = path().ok_or("Moonship cannot keep what was started on this computer.")?;
+    let mut all = load();
+    let last = all.projects.entry(root.to_owned()).or_default();
+    let said = (!value.is_empty()).then(|| value.to_owned());
+    if key == "profile" { last.always = said } else { last.always_place = said }
+    crate::restore::write(&path, all.text().as_bytes()).map_err(|_| "Moonship could not keep what the project starts with.".to_owned())
+}
+
+/// What the projects on this computer always start with, as JSON: each
+/// that says one, by its root, or only the one at `root` where it is said.
+pub fn always_json(all: &Started, root: Option<&str>) -> String {
+    let rows: Vec<String> = all
+        .projects
+        .iter()
+        .filter(|(at, last)| root.is_none_or(|root| root == at.as_str()) && (last.always.is_some() || last.always_place.is_some()))
+        .map(|(at, last)| {
+            let parts = [("profile", &last.always), ("place", &last.always_place)].into_iter().filter_map(|(key, value)| Some(format!(",{}:{}", quoted(key), quoted(value.as_ref()?)))).collect::<String>();
+            format!(r#"{{"root":{}{parts}}}"#, quoted(at))
+        })
+        .collect();
+    format!(r#"{{"always":[{}]}}"#, rows.join(","))
+}
+
 /// The profile a start of `argv` goes through: as this computer's profiles
 /// say, else the agent its first word names, as installed. None for a
 /// shell or any other program.
@@ -84,17 +127,25 @@ pub fn word(first: &str) -> Option<String> {
 
 impl Last {
     fn json(&self) -> String {
-        let parts: Vec<String> = [("profile", &self.profile), ("place", &self.place)]
+        let parts: Vec<String> = [("profile", &self.profile), ("place", &self.place), ("always", &self.always), ("alwaysPlace", &self.always_place)]
             .into_iter()
             .filter_map(|(key, value)| Some(format!("{}:{}", quoted(key), quoted(value.as_ref()?))))
             .collect();
         format!("{{{}}}", parts.join(","))
     }
 
+    /// As a list tells it: what the next start opens on first, what the
+    /// project always starts with in place of the last where it says one,
+    /// then that apart.
+    fn told(&self) -> String {
+        let opens = Last { profile: self.always.clone().or_else(|| self.profile.clone()), place: self.always_place.clone().or_else(|| self.place.clone()), ..self.clone() };
+        opens.json()
+    }
+
     fn read(value: &Value) -> Self {
         let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
-        let place = text("place").filter(|place| place == BRANCH || place == FOLDER);
-        Self { profile: text("profile"), place }
+        let place = |key: &str| text(key).filter(|place| place == BRANCH || place == FOLDER);
+        Self { profile: text("profile"), place: place("place"), always: text("always").filter(|id| crate::profiles::named(id).is_some()), always_place: place("alwaysPlace") }
     }
 }
 
@@ -120,13 +171,17 @@ impl Started {
     /// What the row of the project at `root` adds to a list: nothing where
     /// nothing was started there.
     pub fn row(&self, root: &str) -> String {
-        self.projects.get(root).filter(|last| last.profile.is_some() || last.place.is_some()).map(|last| format!(r#","lastStart":{}"#, last.json())).unwrap_or_default()
+        self.projects
+            .get(root)
+            .filter(|last| last.profile.is_some() || last.place.is_some() || last.always.is_some() || last.always_place.is_some())
+            .map(|last| format!(r#","lastStart":{}"#, last.told()))
+            .unwrap_or_default()
     }
 
     /// What a list says of the computer: the profile last started there,
     /// or nothing yet; that it says it at all tells that it notes starts.
     pub fn computer(&self) -> String {
-        let last = Last { profile: self.computer.clone(), place: None };
+        let last = Last { profile: self.computer.clone(), ..Last::default() };
         format!(r#","lastStart":{}"#, last.json())
     }
 }
@@ -154,8 +209,8 @@ mod tests {
     #[test]
     fn what_is_kept_reads_back_and_a_tab_keeps_the_place() {
         let mut all = Started::default();
-        all.projects.insert("/work/orbit".into(), Last { profile: Some("claude@work".into()), place: Some(BRANCH.into()) });
-        all.projects.insert("/work/atlas \"x\"".into(), Last { profile: Some(String::new()), place: None });
+        all.projects.insert("/work/orbit".into(), Last { profile: Some("claude@work".into()), place: Some(BRANCH.into()), ..Last::default() });
+        all.projects.insert("/work/atlas \"x\"".into(), Last { profile: Some(String::new()), ..Last::default() });
         all.computer = Some("claude@work".into());
         assert_eq!(Started::read(all.text().as_bytes()), all);
         assert_eq!(all.row("/work/orbit"), r#","lastStart":{"profile":"claude@work","place":"branch"}"#);
@@ -165,6 +220,20 @@ mod tests {
         assert_eq!(Started::default().computer(), r#","lastStart":{}"#);
         // A place that is not one of the two is none.
         let odd = Started::read(br#"{"version":1,"projects":{"/a":{"place":"elsewhere","profile":"pi"}}}"#);
-        assert_eq!(odd.projects["/a"], Last { profile: Some("pi".into()), place: None });
+        assert_eq!(odd.projects["/a"], Last { profile: Some("pi".into()), ..Last::default() });
+    }
+
+    #[test]
+    fn what_a_project_always_starts_with_is_what_a_list_opens_on_and_is_told_apart() {
+        let mut all = Started::default();
+        all.projects.insert("/work/orbit".into(), Last { profile: Some("claude".into()), place: Some(BRANCH.into()), always: Some("claude@work".into()), always_place: Some(FOLDER.into()) });
+        all.projects.insert("/work/atlas".into(), Last { always_place: Some(BRANCH.into()), ..Last::default() });
+        // Kept as it is, with the last start beside it.
+        assert_eq!(Started::read(all.text().as_bytes()), all);
+        // An earlier window or phone reads what the next start opens on.
+        assert_eq!(all.row("/work/orbit"), r#","lastStart":{"profile":"claude@work","place":"folder","always":"claude@work","alwaysPlace":"folder"}"#);
+        assert_eq!(all.row("/work/atlas"), r#","lastStart":{"place":"branch","alwaysPlace":"branch"}"#);
+        assert_eq!(always_json(&all, None), r#"{"always":[{"root":"/work/atlas","place":"branch"},{"root":"/work/orbit","profile":"claude@work","place":"folder"}]}"#);
+        assert_eq!(always_json(&all, Some("/work/none")), r#"{"always":[]}"#);
     }
 }

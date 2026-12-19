@@ -15,6 +15,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+mod takeback;
+
 /// The longest line either side may send.
 pub const LINE_MAX: usize = 4 << 20;
 /// What a client may owe before it is let go: it comes back and catches up.
@@ -191,6 +193,8 @@ pub struct Host {
     keeper: Option<sys::Pid>,
     interactive: bool,
     watched: Vec<RawFd>,
+    /// Who asked what is answered later (0.29), by its key.
+    later: HashMap<String, RawFd>,
     quiet: Duration,
     /// Since when nothing works, and whether the agent has rested since.
     quiet_since: Option<Instant>,
@@ -224,6 +228,8 @@ pub struct Host {
     yielded: bool,
     /// Can be read once the Terminal was closed.
     closing: io::PipeReader,
+    /// The checkpoints of its turns, and what is asked of taking back.
+    taking: takeback::Taking,
 }
 
 fn identity(path: &Path) -> Option<u64> {
@@ -245,7 +251,9 @@ impl Host {
         let exe = std::env::current_exe().ok().and_then(|path| Some((identity(&path)?, path))).map(|(id, path)| (path, id));
         // One that was killed here had no time to take back what it said.
         let _ = std::fs::remove_file(session_path(&path));
+        let taking = takeback::Taking::new(&talk, driver.as_ref());
         Ok(Host {
+            taking,
             talk,
             driver,
             show,
@@ -270,6 +278,7 @@ impl Host {
             session: String::new(),
             reading: None,
             yielded: false,
+            later: HashMap::new(),
             closing,
             path,
         })
@@ -283,7 +292,7 @@ impl Host {
             // Nothing rests or renews while the agent's own program runs in
             // front: it is not this program's to end.
             let rest = self.quiet_since.filter(|_| !self.rested && self.front.is_none()).map(|since| since + self.quiet);
-            let soon = (self.going.is_some() || self.reading.is_some() || self.driver.blocked()).then(|| Instant::now() + Duration::from_millis(20));
+            let soon = (self.going.is_some() || self.reading.is_some() || self.driver.blocked() || self.taking.owed()).then(|| Instant::now() + Duration::from_millis(20));
             let wake = [self.talk.wake(), self.driver.wake(), rest, super::drive::process::wake(), self.leaving_front, self.back.wake(), soon].into_iter().flatten().min();
             let timeout = wake.map(|at| at.saturating_duration_since(Instant::now()));
             let n = self.kq.wait(&mut events, timeout).map_err(|e| e.to_string())?;
@@ -550,6 +559,7 @@ impl Host {
     fn settle(&mut self) {
         // A message held for the last agent to be gone goes once it is.
         if !self.driver.blocked() {
+            self.ahead_of_next();
             self.talk.next(self.driver.as_mut());
         }
         for _ in 0..64 {
@@ -561,6 +571,7 @@ impl Host {
                 self.talk.apply(event, self.driver.as_mut());
             }
         }
+        self.checkpoints();
         self.tell_session();
         let name = self.talk.head.str("name").unwrap_or_default().to_owned();
         self.show.title(self.talk.title().unwrap_or(&name));
@@ -592,6 +603,16 @@ impl Host {
                 self.flush(fd);
             }
         }
+        // The answers the panels waited for go to whoever asked.
+        for (key, line) in self.talk.take_later() {
+            let Some(fd) = self.later.remove(&key) else { continue };
+            if let Some(client) = self.clients.get_mut(&fd) {
+                client.outbox.extend_from_slice(line.as_bytes());
+                client.outbox.push(b'\n');
+            }
+            self.flush(fd);
+        }
+        self.send_due();
         self.show.items(self.talk.take_shown());
         let state = self.talk.state();
         let ask = state.arr("asks").first().and_then(|id| id.as_str()).and_then(|id| self.talk.item(id));
@@ -698,14 +719,25 @@ impl Host {
                 }
             }
             if ready {
-                let answer = if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
-                    self.form(&value)
+                let answer = if let Some(answer) = self.takeback(fd, &value, &who) {
+                    answer
+                } else if value.str("do") == Some("form") && !who.inside && super::talk::valid_key(value.str("key").unwrap_or_default()) {
+                    Some(self.form(&value))
                 } else {
-                    self.talk.request(&who, &value, self.driver.as_mut())
+                    Some(self.talk.request(&who, &value, self.driver.as_mut()))
                 };
                 // What the request changed goes first, then its answer.
                 self.settle();
-                if let Some(client) = self.clients.get_mut(&fd) {
+                // One answered later goes to whoever asked last by its key.
+                if answer.as_deref() == Some("") {
+                    if let Some(key) = value.str("key") {
+                        self.later.insert(key.to_owned(), fd);
+                    }
+                    continue;
+                }
+                if let Some(answer) = answer
+                    && let Some(client) = self.clients.get_mut(&fd)
+                {
                     client.outbox.extend_from_slice(answer.as_bytes());
                     client.outbox.push(b'\n');
                 }
