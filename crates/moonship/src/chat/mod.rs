@@ -74,6 +74,9 @@ pub fn told(choice: &crate::models::Choice) -> Vec<String> {
             told.extend(["--effort".to_owned(), choice.effort.clone()]);
         }
     }
+    if crate::models::mode_told(&choice.mode) {
+        told.extend(["--mode".to_owned(), choice.mode.clone()]);
+    }
     told
 }
 
@@ -96,7 +99,7 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
         return Some(Err(refused(agent)));
     }
     let mut program: Vec<String> = [exe, "chat", "--agent", agent].map(str::to_owned).to_vec();
-    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --resume and --first and the first words.", argv[0])));
+    let wrong = || Some(Err(format!("Name {} alone, or with --model, --effort, --mode, --resume and --first and the first words.", argv[0])));
     let mut rest = &argv[1..];
     let mut choice = crate::models::Choice::default();
     for (name, value) in [("--model", &mut choice.model), ("--effort", &mut choice.effort)] {
@@ -109,6 +112,14 @@ pub fn program_of(exe: &str, argv: &[String]) -> Option<Result<Vec<String>, Stri
     }
     if choice != crate::models::Choice::default() && !crate::models::told(&choice.model, &choice.effort) {
         return wrong();
+    }
+    // The mode a scheduled run starts it in.
+    if let [flag, mode, more @ ..] = rest
+        && flag == "--mode"
+        && crate::models::mode_told(mode)
+    {
+        choice.mode.clone_from(mode);
+        rest = more;
     }
     program.extend(told(&choice));
     if let [flag, id, more @ ..] = rest
@@ -449,6 +460,7 @@ fn program(start: Start) -> Result<(), String> {
                 // from Claude's own transcript. Its agent starts with the
                 // next message, once the Terminal's is gone.
                 talk.import(drive::claude::said_since(&session, None, &folder));
+                claude.tell_options();
             }
             first = new.message.filter(|m| !m.trim().is_empty());
             // A new chat asks Claude what it offers at once; no turn runs.

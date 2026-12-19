@@ -47,6 +47,10 @@ pub struct Acp {
     asks: HashMap<String, (J, J)>,
     models: J,
     modes: J,
+    /// The mode the agent itself said it is in, and the change asked of it
+    /// that it has not answered yet.
+    said_mode: Option<String>,
+    mode_asked: Option<(u64, String)>,
     resume: bool,
     notes: u64,
 }
@@ -77,6 +81,8 @@ impl Acp {
             asks: HashMap::new(),
             models: J::Null,
             modes: J::Null,
+            said_mode: None,
+            mode_asked: None,
             resume: false,
             notes: 0,
         }
@@ -187,7 +193,12 @@ impl Acp {
                     J::obj().with("id", id).with("name", word(id, m.str("name").unwrap_or_default())).with("about", m.str("name").unwrap_or_default())
                 })
                 .collect();
-            options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices)));
+            let mut option = J::obj().with("id", "mode").with("name", "Mode").with("value", value.as_str()).with("shown", shown).with("choices", J::Arr(choices));
+            // What the agent itself said, for one that must know it is so.
+            if let Some(said) = &self.said_mode {
+                option.set("said", said.as_str());
+            }
+            options.push(option);
         }
         J::Arr(options)
     }
@@ -225,6 +236,14 @@ impl Acp {
         let what = self.pending.remove(&id).unwrap_or("");
         let result = message.get("result").cloned().unwrap_or_default();
         let error = message.get("error").and_then(|e| e.str("message")).map(str::to_owned);
+        if what == "mode"
+            && let Some((_, mode)) = self.mode_asked.take_if(|(asked, _)| *asked == id)
+        {
+            if error.is_none() {
+                self.said_mode = Some(mode);
+            }
+            self.events.push(Event::State(J::obj().with("options", self.options())));
+        }
         match what {
             "initialize" => {
                 self.booted = None;
@@ -254,13 +273,15 @@ impl Acp {
                 }
                 if let Some(modes) = result.get("modes") {
                     self.modes = modes.clone();
+                    self.said_mode = modes.str("currentModeId").map(str::to_owned);
                 }
                 self.ready = true;
                 if let Some(model) = self.model.clone() {
                     self.call("session/set_model", J::obj().with("sessionId", self.session.as_str()).with("modelId", model), "model", true);
                 }
                 if let Some(mode) = self.mode.clone() {
-                    self.call("session/set_mode", J::obj().with("sessionId", self.session.as_str()).with("modeId", mode), "mode", true);
+                    let asked = self.call("session/set_mode", J::obj().with("sessionId", self.session.as_str()).with("modeId", mode.as_str()), "mode", true);
+                    self.mode_asked = Some((asked, mode));
                 }
                 self.events.push(Event::State(J::obj().with("phase", J::Null).with("options", self.options()).with("can", J::Arr(["images", "queue", "stop"].map(J::from).to_vec()))));
                 for line in std::mem::take(&mut self.held) {
@@ -413,6 +434,7 @@ impl Acp {
             }
             "current_mode_update" => {
                 self.mode = update.str("currentModeId").map(str::to_owned);
+                self.said_mode.clone_from(&self.mode);
                 self.events.push(Event::State(J::obj().with("options", self.options())));
             }
             _ => {}
@@ -678,7 +700,8 @@ impl Driver for Acp {
             }
             "mode" => {
                 if live {
-                    self.call("session/set_mode", J::obj().with("sessionId", self.session.as_str()).with("modeId", value.as_str()), "mode", true);
+                    let asked = self.call("session/set_mode", J::obj().with("sessionId", self.session.as_str()).with("modeId", value.as_str()), "mode", true);
+                    self.mode_asked = Some((asked, value.clone()));
                 }
                 self.mode = Some(value);
             }

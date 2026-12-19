@@ -38,6 +38,16 @@ pub struct Choice {
     /// profile would start it with the one chosen last. The profile forgets
     /// that one with this start.
     pub none: bool,
+    /// The mode a chat starts in, as its agent names it: given by a
+    /// scheduled run alone, so that its agent never starts wider than the
+    /// task says. Nothing else keeps it.
+    pub mode: String,
+}
+
+/// Whether a mode can be told at a chat's start: a word of an agent's
+/// list, never a flag.
+pub fn mode_told(mode: &str) -> bool {
+    mode.len() <= 40 && mode.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric()) && mode.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// Whether a model and an effort can be told: a name as a list has it,
