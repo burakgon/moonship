@@ -231,12 +231,20 @@ impl Page {
         Outcome::Ask(vec![vec!["seen".into(), mark]])
     }
 
-    /// What the form says under the key of `action`.
-    fn key_says(&self, action: &Action) -> String {
-        match self.told.as_ref().is_some_and(|t| t.actions.held(action)) {
-            true => format!("{} is your own action’s: this one has no key.", key_words(action.key)),
-            false => "Runs it from anywhere in the window.".into(),
-        }
+    /// What the form says under the key of `action`, and in which ink:
+    /// where an action of the person's own holds the same key, which one
+    /// it runs, in the caution ink.
+    fn key_says(&self, action: &Action) -> (String, Ink) {
+        let Some(actions) = self.told.as_ref().map(|t| &t.actions).filter(|actions| actions.held(action)) else {
+            return ("Runs it from anywhere in the window.".into(), Ink::Tertiary);
+        };
+        let key = key_words(action.key);
+        let own = actions.list.iter().find(|a| a.own() && a.key == action.key).map(|a| a.name.trim()).filter(|name| !name.is_empty());
+        let says = match own {
+            Some(name) => format!("{key} runs your own action “{name}”, so it does not run this one."),
+            None => format!("{key} runs an action of your own, so it does not run this one."),
+        };
+        (says, Ink::Blocked)
     }
 
     /// What went wrong, said where the form is.
@@ -746,17 +754,17 @@ impl Page {
         };
         // A note under its control: on a second line where one is too
         // narrow for it, never cut.
-        let note = |l: &mut Layout, y: &mut i32, x: i32, width: i32, words: &str| {
+        let note = |l: &mut Layout, y: &mut i32, x: i32, width: i32, words: &str, ink: Ink| {
             let fits = |w: &str| (Style::Note.wide(w) * scale).ceil() as i32 <= width;
             let split = (!fits(words)).then(|| words.match_indices(' ').map(|(at, _)| at).rev().find(|&at| fits(&words[..at]))).flatten();
             match split {
                 Some(at) => {
-                    l.words.push((words[..at].to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
-                    l.words.push((words[at + 1..].to_owned(), Rect { x, y: *y + p(19.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
+                    l.words.push((words[..at].to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, ink));
+                    l.words.push((words[at + 1..].to_owned(), Rect { x, y: *y + p(19.), width, height: p(16.) }, Style::Note, ink));
                     *y += p(42.);
                 }
                 None => {
-                    l.words.push((words.to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, Ink::Tertiary));
+                    l.words.push((words.to_owned(), Rect { x, y: *y + p(3.), width, height: p(16.) }, Style::Note, ink));
                     *y += p(26.);
                 }
             }
@@ -794,7 +802,7 @@ impl Page {
                 caption(l, &mut y, r.x, r.width, title);
                 l.spots.push((Spot::Field(field), Rect { x: r.x, y, width: r.width, height: p(FIELD) }));
                 y += p(FIELD);
-                note(l, &mut y, r.x, r.width, words);
+                note(l, &mut y, r.x, r.width, words, Ink::Tertiary);
             }
             y += p(6.);
             l.spots.push((Spot::Add, Rect { x: r.x, y, width: p(120.), height: p(30.) }));
@@ -823,20 +831,20 @@ impl Page {
             caption(l, &mut y, r.x, r.width, title);
             l.spots.push((Spot::Field(field), Rect { x: r.x, y, width: r.width, height: p(FIELD) }));
             y += p(FIELD);
-            note(l, &mut y, r.x, r.width, words);
+            note(l, &mut y, r.x, r.width, words, Ink::Tertiary);
         }
         // Two choices to a row.
         let half = (r.width - p(16.)) / 2;
-        let key_says = self.key_says(action);
-        for pair in [[(Choice::Icon, "Icon", "The mark beside its name."), (Choice::Key, "Key", key_says.as_str())], [(Choice::When, "Runs", WHEN_SAYS), (Choice::Kept, "Kept", KEPT_SAYS)]] {
+        let (key_says, key_ink) = self.key_says(action);
+        for pair in [[(Choice::Icon, "Icon", "The mark beside its name.", Ink::Tertiary), (Choice::Key, "Key", key_says.as_str(), key_ink)], [(Choice::When, "Runs", WHEN_SAYS, Ink::Tertiary), (Choice::Kept, "Kept", KEPT_SAYS, Ink::Tertiary)]] {
             let mut bottom = y;
-            for (at, (choice, title, words)) in pair.into_iter().enumerate() {
+            for (at, (choice, title, words, ink)) in pair.into_iter().enumerate() {
                 let x = r.x + at as i32 * (half + p(16.));
                 let mut yy = y;
                 caption(l, &mut yy, x, half, title);
                 l.spots.push((Spot::Select(choice), Rect { x, y: yy, width: half, height: p(FIELD) }));
                 yy += p(FIELD);
-                note(l, &mut yy, x, half, words);
+                note(l, &mut yy, x, half, words, ink);
                 bottom = bottom.max(yy);
             }
             y = bottom;
@@ -853,7 +861,7 @@ impl Page {
         l.icons.push((if action.opens { Icon::Check } else { Icon::Unchecked }, Rect { x: r.x, width: p(20.), ..opens }, if action.opens { Ink::Ticked } else { Ink::Secondary }));
         l.words.push(("Open its address in the browser when it is up".into(), Rect { x: r.x + p(28.), width: r.width - p(28.), ..opens }, Style::Message, Ink::Label));
         y += p(24.);
-        note(l, &mut y, r.x + p(28.), r.width - p(28.), "Moonship watches what it prints for a local address, as a dev server says it.");
+        note(l, &mut y, r.x + p(28.), r.width - p(28.), "Moonship watches what it prints for a local address, as a dev server says it.", Ink::Tertiary);
         let at = (r.y + r.height - p(56.)).max(y);
         if self.removing {
             let asks = if action.shared() { format!("Remove {} from the repository for everyone?", action.name) } else { format!("Remove {}? Its key goes with it.", action.name) };
