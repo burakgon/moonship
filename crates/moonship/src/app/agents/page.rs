@@ -885,7 +885,7 @@ impl Agents {
         }
         if editable {
             let note = if self.can_lock() { environment::NOTE } else { environment::NOTE_BEFORE };
-            let lines = lines_of(note, Style::Note, value_w - px(10.), 3, scale);
+            let lines = lines_of(note, Style::Note, value_w - px(10.), 6, scale);
             for (n, said) in lines.iter().enumerate() {
                 parts.push((Part::Words(said.clone(), Ink::Tertiary, Style::Note), Rect { x: value_x + px(10.), y: *y - px(3.) + px(16.) * n as i32, width: value_w - px(10.), height: px(16.) }));
             }

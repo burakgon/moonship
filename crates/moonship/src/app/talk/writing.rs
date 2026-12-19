@@ -424,7 +424,7 @@ impl Talk {
                 Press::Model | Press::Mode => {
                     let id = if *press == Press::Model { "model" } else { "mode" };
                     let shown = |id: &str| self.conv.state.arr("options").iter().find(|o| o.str("id") == Some(id)).and_then(|o| o.str("shown")).unwrap_or_default().to_owned();
-                    let mut said = shown(id);
+                    let mut said = if *press == Press::Mode { super::access::named(&shown(id)) } else { shown(id) };
                     // The model chip's effort, and who holds the chat with
                     // what its plan has left, where the window knows it.
                     if *press == Press::Model && let Some(held) = &self.held_by {
