@@ -503,7 +503,7 @@ impl Welcome {
             Part::Next => self.next(),
             Part::Install(agent) => Outcome::Install(agent),
             Part::CopyLine(agent) => match catalogue::entry(agent) {
-                Some(entry) => self.copy(Part::CopyLine(agent), entry.line.to_owned()),
+                Some(entry) => self.copy(Part::CopyLine(agent), entry.line()),
                 None => Outcome::Stay,
             },
             Part::SignIn(agent) => Outcome::SignIn(agent),
@@ -1166,10 +1166,11 @@ impl Welcome {
                 Is::Missing => {
                     // The line its makers give, and what installs it.
                     let install = now.here.then_some((Part::Install(found.agent), "Install in a Terminal", Face::Plain));
-                    let end = Self::row(pen, r, Lead::Agent(found.agent, true), title_words, (entry.line, Style::Code, |t| t.chrome.secondary), install, None);
+                    let line = entry.line();
+                    let end = Self::row(pen, r, Lead::Agent(found.agent, true), title_words, (&line, Style::Code, |t| t.chrome.secondary), install, None);
                     // Copy, beside the line's end.
                     let button_w = if now.here { pen.button_wide("Install in a Terminal") + px(12.) } else { 0 };
-                    let line_w = ((Style::Code.wide(entry.line) * pen.scale).ceil() as i32).min(at.width - px(13. + 34. + 12. + 14. + COPY) - button_w);
+                    let line_w = ((Style::Code.wide(&line) * pen.scale).ceil() as i32).min(at.width - px(13. + 34. + 12. + 14. + COPY) - button_w);
                     let copied = self.copied.as_ref().is_some_and(|(part, _)| *part == Part::CopyLine(found.agent));
                     let copy = Rect { x: r.x + px(13. + 34. + 12.) + line_w.max(0) + px(4.), y: r.y + px(29.), width: px(22.), height: px(20.) };
                     pen.icon_button(copy, Part::CopyLine(found.agent), if copied { Icon::Check } else { Icon::Copy }, if copied { "Copied" } else { "Copy" });
@@ -1193,7 +1194,7 @@ impl Welcome {
             .agents
             .iter()
             .filter(|found| found.is == Is::Missing)
-            .filter_map(|found| catalogue::entry(found.agent)?.needs.map(|needs| format!(" {}'s line needs {needs}, which comes with Node.js.", found.agent.title())))
+            .filter_map(|found| catalogue::entry(found.agent)?.needs().map(|needs| format!(" {}'s line needs {needs}, which comes with Node.js.", found.agent.title())))
             .collect();
         let note = if now.here {
             format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{}", needs.concat())

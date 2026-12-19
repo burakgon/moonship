@@ -2,10 +2,10 @@
 //! give for it, in one table; and the Terminal that runs that line where
 //! the person watches it, as an update runs (ADR 0027): never silently.
 //!
-//! The lines are those of each agent's own documentation, as T3 Code
-//! (`packages/shared/src/vendorCliInstall.ts`) and Orca
-//! (`src/shared/agent-session/lifecycle/launch/agent-session-setup-commands.ts`)
-//! give them too.
+//! Each line is one a peer runs too, checked against its source: Orca's
+//! `src/shared/agent-session/lifecycle/launch/agent-session-setup-commands.ts`
+//! and T3 Code's `packages/shared/src/vendorCliInstall.ts`. A line that is
+//! in neither, nor in Moonship's own code, has no place here.
 use crate::agents::{Agent, OFFERED};
 use std::path::Path;
 
@@ -13,25 +13,49 @@ use std::path::Path;
 #[derive(Clone, Copy, Debug)]
 pub struct Entry {
     pub agent: Agent,
-    /// Who makes it, and what it is, in a few words.
-    pub maker: &'static str,
-    /// The line that installs it, as its makers give it: run by a shell.
-    pub line: &'static str,
-    /// A program the line needs that not every computer has.
-    pub needs: Option<&'static str>,
+    pub how: How,
 }
 
-/// Every agent offered, in the order a new tab offers them. Their makers'
-/// pages: docs.anthropic.com/en/docs/claude-code/setup,
-/// developers.openai.com/codex/cli, opencode.ai/docs,
-/// github.com/badlogic/pi-mono, antigravity.google.
+/// How an agent installs.
+#[derive(Clone, Copy, Debug)]
+pub enum How {
+    /// By a line its makers give, run by a shell.
+    Line(&'static str),
+    /// By npm, as the package it is published as (`versions::way`), so that
+    /// no package is named in two places.
+    Npm,
+}
+
+/// Every agent offered, in the order a new tab offers them.
 pub const CATALOGUE: [Entry; 5] = [
-    Entry { agent: Agent::Claude, maker: "Anthropic", line: "curl -fsSL https://claude.ai/install.sh | bash", needs: None },
-    Entry { agent: Agent::Codex, maker: "OpenAI", line: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", needs: None },
-    Entry { agent: Agent::OpenCode, maker: "SST", line: "curl -fsSL https://opencode.ai/install | bash", needs: None },
-    Entry { agent: Agent::Pi, maker: "Mario Zechner", line: "npm install -g @mariozechner/pi-coding-agent", needs: Some("npm") },
-    Entry { agent: Agent::Antigravity, maker: "Google", line: "curl -fsSL https://antigravity.google/cli/install.sh | bash", needs: None },
+    // Orca's and T3 Code's alike.
+    Entry { agent: Agent::Claude, how: How::Line("curl -fsSL https://claude.ai/install.sh | bash") },
+    // T3 Code's; Orca's runs the same script without the variable, which
+    // keeps the script from asking to start Codex in the install's Terminal.
+    Entry { agent: Agent::Codex, how: How::Line("curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh") },
+    // Orca's; T3 Code installs no OpenCode.
+    Entry { agent: Agent::OpenCode, how: How::Line("curl -fsSL https://opencode.ai/install | bash") },
+    // In neither table: T3 Code's `packages/provider-pi/src/server/status.ts`
+    // names the package, as Moonship's own `versions/way.rs` does.
+    Entry { agent: Agent::Pi, how: How::Npm },
+    // Orca's and T3 Code's alike.
+    Entry { agent: Agent::Antigravity, how: How::Line("curl -fsSL https://antigravity.google/cli/install.sh | bash") },
 ];
+
+impl Entry {
+    /// The line that installs it, run by a shell.
+    pub fn line(&self) -> String {
+        match self.how {
+            How::Line(line) => line.to_owned(),
+            How::Npm => crate::versions::way::packages(self.agent, None).first().map_or_else(String::new, |package| format!("npm install -g {package}")),
+        }
+    }
+
+    /// A program the line needs that not every computer has.
+    pub fn needs(&self) -> Option<&'static str> {
+        matches!(self.how, How::Npm).then_some("npm")
+    }
+}
 
 /// The entry of an agent.
 pub fn entry(agent: Agent) -> Option<&'static Entry> {
@@ -95,15 +119,16 @@ pub fn run(args: &[&str]) -> Result<(), String> {
 fn install_here(entry: &Entry, stand_in: Option<&str>) -> Result<(), String> {
     use std::io::Write;
     let title = entry.agent.title();
-    println!("Installing {title}, as {} gives it:", entry.maker);
-    println!("{}", entry.line);
+    let line = entry.line();
+    println!("Installing {title} with its makers' own line:");
+    println!("{line}");
     println!();
     let _ = std::io::stdout().flush();
     let mut command = match stand_in {
         Some(folder) => std::process::Command::new(Path::new(folder).join(format!("install-{}", entry.agent.name()))),
         None => {
             let mut shell = std::process::Command::new("/bin/sh");
-            shell.arg("-c").arg(entry.line);
+            shell.arg("-c").arg(&line);
             shell
         }
     };
@@ -158,5 +183,20 @@ mod tests {
             assert!(installing("/m", name, None).is_err(), "{name}");
         }
         assert!(CATALOGUE.iter().all(|entry| OFFERED.contains(&entry.agent)) && OFFERED.iter().all(|agent| entry(*agent).is_some()));
+    }
+
+    #[test]
+    fn every_npm_line_installs_a_package_the_agent_is_published_as() {
+        let mut npm = 0;
+        for entry in &CATALOGUE {
+            let line = entry.line();
+            if let Some(package) = line.strip_prefix("npm install -g ") {
+                npm += 1;
+                assert!(crate::versions::way::packages(entry.agent, None).contains(&package), "{line}");
+            }
+            assert!(!line.is_empty() && line.starts_with("npm ") == entry.needs().is_some(), "{line}");
+        }
+        assert_eq!(npm, 1);
+        assert_eq!(entry(Agent::Pi).map(Entry::line).as_deref(), Some("npm install -g @earendil-works/pi-coding-agent"));
     }
 }

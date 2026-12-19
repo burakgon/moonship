@@ -89,8 +89,9 @@ pub struct Here<'a> {
 }
 
 /// The packages an agent is published as on npm, the one its version
-/// would install first: OpenCode moved to another from 2.0.
-fn packages(agent: Agent, installed: Option<Version>) -> &'static [&'static str] {
+/// would install first: OpenCode moved to another from 2.0. The Welcome
+/// page's install of an agent by npm takes its package from here.
+pub(crate) fn packages(agent: Agent, installed: Option<Version>) -> &'static [&'static str] {
     match agent {
         Agent::Claude => &["@anthropic-ai/claude-code"],
         Agent::Codex => &["@openai/codex"],
