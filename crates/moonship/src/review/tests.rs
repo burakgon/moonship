@@ -330,7 +330,7 @@ fn history_resolves_a_merge_base_and_never_mixes_in_worktree_or_index_edits() {
     let path = &branch.list.files[0];
     assert_eq!(path.from.as_deref(), Some("one"));
     assert_eq!(path.path, "İş alanı");
-    let p = branch.preview(path).unwrap();
+    let p = branch.preview(path, 0).unwrap();
     assert!(p.text.contains("rename from one"));
     assert!(!p.text.contains("edited") && !p.text.contains("staged"));
     assert_eq!(repo.git(&["show", ":İş alanı"]), "staged");
@@ -391,6 +391,11 @@ fn a_turns_own_changes_come_between_its_two_trees_and_the_call_travels_whole() {
         assert_eq!(sent(call), Some(crate::wire::Request::Review(call)));
         assert_eq!(sent(call.select(&list, &list.files[0])), Some(crate::wire::Request::Review(call.select(&list, &list.files[0]))));
         assert_eq!(sent(call.select(&list, &list.files[0]).confirm([0; 32])), None);
+        // Shaped as the window shapes a diff (git's, after the id), it
+        // keeps both the shape and the turn.
+        let shaped = call.shaped(crate::review::HIDE_SPACE | crate::review::WHOLE).select(&list, &list.files[0]);
+        assert_eq!(sent(shaped), Some(crate::wire::Request::Review(shaped)));
+        assert!(matches!(transport::perform(&repo.0, shaped), Ok(Answer::Preview(patch)) if patch.text.contains("+b")));
     }
     // A tree that is gone is said to be.
     let gone = Trees::of(&"1".repeat(40), &after).unwrap();

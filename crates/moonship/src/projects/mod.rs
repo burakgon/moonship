@@ -33,6 +33,11 @@ pub const FILES_LIMIT: usize = 1 << 20;
 pub(crate) const TASK_LIMIT: usize = 16 << 10;
 pub(crate) const NAME_USED: &str = "That name is already in use here. Choose another workspace name.";
 const REPLY_LIMIT: usize = 8 << 20;
+/// The verbs of 0.29 that go to the worker of a workspace's changes, as
+/// ship, commit, push and pr do.
+fn shipping_verb(verb: &str) -> bool {
+    matches!(verb, "fetch" | "pull" | "update" | "continue" | "abort" | "discard" | "restore" | "amend" | "refused" | "branches" | "switch" | "resolve")
+}
 /// How a Moonship that does not know a command answers, an earlier one too.
 pub(crate) const UNKNOWN: &str = "Unknown Projects command.";
 const UPDATE: &str = "Check the connection and update Moonship on this computer to use Projects.";
@@ -78,17 +83,50 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
   ship ID [--refresh]                   show the next step, optionally checking GitHub
   commit ID                             preview what is staged, what is not and a message
   commit ID KEY MESSAGE [-- PATH...]    commit what is staged, or exactly these files
-  push ID [KEY]                         preview a push or confirm with its key
+  push ID [KEY [replace [LEASE]]]       preview a push or confirm with its key;
+                                        replace puts a rewritten branch in the
+                                        place of its remote copy, with a lease,
+                                        and refuses when the remote branch is
+                                        no longer at the preview's LEASE
+  fetch ID [SECONDS]                    look at the branch's remote now, never
+                                        asking for a password; SECONDS (30 to
+                                        180) is how long it may take
+  pull ID [KEY]                         preview or bring in the commits of the
+                                        branch's remote copy
+  update ID [KEY [merge|rebase]]        preview or bring in the new commits of
+                                        the branch it started from; rebase only
+                                        while it is not on its remote
+  continue ID [KEY]                     go on with a paused merge, rebase,
+                                        cherry-pick or revert
+  abort ID [KEY]                        go back to before it began
+  resolve ID [KEY ours|theirs|keep|delete|undo PATH]
+                                        settle one file of a paused operation:
+                                        one side's text, the file as it is now,
+                                        or no file; undo puts a settled file
+                                        back in conflict as it was
+  discard ID [KEY [-- PATH...]]         keep the changes in Git's stash and put
+                                        the files back as the last commit has them
+  restore ID STASH                      bring back what a discard or a switch
+                                        of branch kept
+  amend ID [KEY MESSAGE [-- [PATH...]]] amend the last commit: what is staged,
+                                        these files, or with -- alone the message
+  refused ID                            what a hook said when it refused a commit
+  branches ID                           the branches to switch to, with a key
+  switch ID KEY BRANCH [new] [carry|keep]
+                                        switch the project's own folder to a
+                                        branch, or a new one; keep stashes the
+                                        changed files first
   pr ID                                 preview a pull request or show one already there
   pr ID KEY ready|draft TITLE BODY      open it on GitHub with the text shown
-  pull ID [NUMBER]                      the pull request of the branch: its checks,
+  pull-page ID [NUMBER]                 the pull request of the branch: its checks,
                                         review threads and comments
   pull-log ID JOB                       the end of the log of a failed check's job,
                                         the step it failed at and its notes on lines
-  pull-ask ID NUMBER checks|review|conflicts|thread THREAD
+  pull-ask ID NUMBER checks|review|conflicts|news|thread THREAD
                                         what an agent is told of the failed checks,
                                         the comments that wait for an answer, one
-                                        thread of them or a conflict with the base
+                                        thread of them, a conflict with the base,
+                                        or all of it with everyone's comments
   pull-do ID NUMBER ACTION [WORDS...]   reply THREAD TEXT, resolve THREAD, unresolve
                                         THREAD, comment TEXT, merge|auto METHOD HEAD,
                                         auto-off, ready, draft, close, reopen,
@@ -96,7 +134,8 @@ const HELP: &str = r#"moonship [--on COMPUTER] projects COMMAND
                                         queue HEAD, unqueue, request|unrequest LOGIN,
                                         rerun failed|all, delete-branch
   pull-watch ID on|off                  tell the agent of failed checks and new
-                                        comments without a press, or stop
+                                        comments by people the repository trusts
+                                        without a press, through its chat, or stop
   pulls                                 what the watcher saw of every pull request
   write ID commit PROFILE [-- PATH...]  a commit message written by the profile's
                                         agent, from the diff of these files or of
@@ -144,6 +183,8 @@ Use --task with an interactive agent for a first message up to 16 KB.
 Use --agent chat:AGENT for a chat with an agent that list names in chatAgents.
 With a task, use "" for NAME to name the workspace from its first line.
 Use - for --task, MESSAGE or BODY to read from standard input.
+Anything that rewrites history or throws changes away needs the key of its
+preview; discarded changes stay in Git's stash until restore or git stash drop.
 Deleting closes the workspace's terminals. A folder goes only if Moonship made
 it. Uncommitted files move to Git's stash, and commits stay on their branch."#;
 
@@ -160,7 +201,7 @@ pub fn command(args: &[&str]) -> Result<(), String> {
     }
     let mut args = args.to_vec();
     let mut input = String::new();
-    if let ["commit", _, _, text] | ["commit", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
+    if let ["commit" | "amend", _, _, text] | ["commit" | "amend", _, _, text, "--", ..] | ["pr", _, _, _, _, text] | ["pull-do", _, _, "reply", _, text] | ["pull-do", _, _, "comment", text] | ["pull-do", _, _, "edit", _, text] = args.as_mut_slice() && *text == "-" {
         input = shipping::input()?;
         *text = &input;
     } else if let ["create" | "share", _, _, options @ ..] = args.as_mut_slice()
@@ -221,7 +262,7 @@ fn dispatch(mut stream: UnixStream, route: Route, args: &[&str]) -> Result<Strin
         return Err(UNKNOWN.into());
     }
     check_removed(args)?;
-    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command)) {
+    if args.first().is_some_and(|command| matches!(*command, "ship" | "push" | "commit" | "pr") || pulls::ours(command) || shipping_verb(command)) {
         if !remote {
             return if args.first().is_some_and(|command| pulls::ours(command)) { pulls::run(stream, args) } else { shipping::run(stream, args) };
         }
@@ -427,17 +468,22 @@ fn send(stream: &mut UnixStream, route: Route, args: &[&str]) -> Result<String, 
     let frame = request.encode();
     if frame.len() > limit(args.first().copied()) + 4 {
         return Err(match args {
-            ["commit", ..] => "Choose fewer files for one commit.",
+            ["commit" | "amend", ..] => "Choose fewer files for one commit.",
+            ["discard", ..] => "Choose fewer files to discard at once.",
             _ => "Shorten this Projects request to 32 KB.",
         }.into());
     }
-    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull" | "pull-log" | "pull-ask" | "write" | "write-stop", ..]);
+    let reads = matches!(args, ["ship", ..] | ["files" | "find", ..] | ["conversations", "--with", ..] | ["list" | "conversations" | "holding" | "pulls"] | ["with-tasks" | "with-titles", "list"] | ["folder" | "bases" | "delete" | "push" | "commit" | "pr", _] | ["pull-page" | "pull-log" | "pull-ask" | "write" | "write-stop", ..])
+        || matches!(args, ["pull" | "update" | "continue" | "abort" | "discard" | "amend" | "refused" | "branches" | "fetch" | "resolve", _] | ["fetch", _, _]);
     let fail = if reads { UPDATE } else { CHECK };
     let timeout = match (remote, args) {
         // An agent writes for two and a half minutes at most.
         (true, ["write", ..]) => 180,
         (true, ["create" | "push" | "commit", ..] | ["delete", _, _]) => 150,
-        (true, ["pull" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
+        // Git can merge, rebase or switch a large tree, and run hooks.
+        (_, ["pull" | "update" | "continue" | "abort" | "amend" | "switch" | "discard" | "restore" | "resolve" | "fetch", _, _, ..]) => 200,
+        (_, ["fetch" | "pull" | "update" | "continue" | "abort" | "amend" | "branches" | "discard" | "refused" | "resolve", _]) => 75,
+        (true, ["pull-page" | "pull-log" | "pull-ask" | "pull-do" | "pull-watch" | "pulls" | "write-stop", ..]) => 75,
         // Another computer reads its agents' files first.
         (true, ["ship" | "pr" | "bases" | "delete" | "upload-part" | "conversations" | "resume" | "find", ..]) => 75,
         _ => 10,
@@ -481,7 +527,7 @@ pub fn serve(core: UnixStream, mut channel: UnixStream, call: Call) {
 }
 
 fn limit(command: Option<&str>) -> usize {
-    if matches!(command, Some("commit" | "upload-part" | "write")) { FILES_LIMIT } else { REQUEST_LIMIT }
+    if matches!(command, Some("commit" | "amend" | "discard" | "upload-part" | "write")) { FILES_LIMIT } else { REQUEST_LIMIT }
 }
 
 /// Arguments can include the user's names and folders.

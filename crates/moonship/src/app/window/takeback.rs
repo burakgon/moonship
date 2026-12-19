@@ -164,6 +164,22 @@ impl Viewer {
 
     /// What the picker started, if it was open to continue a chat: the
     /// agent chosen goes on with it, in its workspace. Whether it did.
+    /// A continuation started with a profile whose plan is used up goes on
+    /// with its fallback, as a new start does and as the picker's row says,
+    /// where that picker offers the fallback: one shown, whose agent has a
+    /// chat here. Else it goes on with the profile chosen, whose chat tells
+    /// its limit.
+    pub(super) fn continuation_falls_back(&mut self, start: crate::app::agent_picker::Start) -> crate::app::agent_picker::Start {
+        let connection = self.connection.clone();
+        if !self.takeback.continuing.as_ref().is_some_and(|(route, _)| route.same(&connection)) {
+            return start;
+        }
+        match self.falls_to(&connection, &start.profile) {
+            Some(to) if !to.hidden && self.offers_of(&connection).chats(to.agent) => self.fall_back(&connection, start),
+            _ => start,
+        }
+    }
+
     pub(super) fn start_continuation(&mut self, view: View, start: &crate::app::agent_picker::Start) -> bool {
         let Some((route, id)) = self.takeback.continuing.take() else { return false };
         if !route.same(&self.connection) {

@@ -49,6 +49,7 @@ mod shortcut_card;
 mod project_finding;
 mod carry_on;
 mod tidying;
+mod welcome;
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
@@ -293,7 +294,9 @@ pub fn run_app(mode: Mode) -> Result<(), String> {
     {
         eprintln!("moonship: cannot refresh agent skills: {reason}");
     }
-    // Before a Core leaves the first files of a new user.
+    // Before a Core leaves the first files of a new user: whether this is
+    // a person's first start, which shows the Welcome page.
+    welcome::first_start(super::welcome::state::at_start(control, remote));
     super::releases::begin();
     // Opening the App starts Moonship, if it is not running, and brings back
     // the Terminals of before a reboot, if they wait to be.
@@ -570,6 +573,7 @@ fn open(
         look: None,
         updates: Default::default(),
         writing: Default::default(),
+        welcome: welcome::at_first_start(),
     };
     #[cfg(target_os = "linux")]
     let commands = (!viewer.connection.remote(), viewer.updater.is_some());
@@ -1250,6 +1254,8 @@ struct Viewer {
     updates: super::foot::Updates,
     /// What a chat's field waits for from elsewhere (0.29).
     writing: slash::Writing,
+    /// The Welcome page, where it is open.
+    welcome: Option<welcome::WelcomeCard>,
 }
 
 /// What the App measures of itself, for the control channel's `stats`.
@@ -1510,6 +1516,7 @@ impl Viewer {
         self.leave_document();
         if self.changes.as_ref().is_none_or(|changes| changes.home.workspace != home.workspace) && !self.resume_review(view, &home.workspace) {
             self.park_editor();
+            super::changes::recall_shape(self.control);
             let mut changes = Changes::new(home, self.connection.clone(), looks);
             changes.split = self.review_split;
             self.notebooks.restore(&mut changes);
@@ -1600,6 +1607,8 @@ impl Viewer {
                 self.ask_agent(view, id, handing::Words { text, notes });
             }
             Outcome::Menu(under) => self.review_menu(view, under),
+            Outcome::Sources(under) => self.sources_menu(view, under),
+            Outcome::Discard(files) => self.discard_changes(view, files),
         }
     }
 
@@ -1675,7 +1684,7 @@ impl Viewer {
         if self.agents_card.is_some() && self.presses_a_plan(&event) {
             return;
         }
-        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
+        if self.confirmation_input(view, &event) || self.notes_input(view, &event) || self.menu_input(view, &event) || self.usage_input(view, &event) || self.tidy_input(view, &event) || self.agent_picker_input(view, &event) || self.agents_input(view, &event) || self.welcome_input(view, &event) || self.actions_page_input(view, &event) || self.starting_input(view, &event) || self.request_input(view, &event) || self.switch_input(view, &event) || self.pull_page_input(view, &event) || self.finding_input(view, &event) || self.project_find_input(view, &event) || self.hook_input(view, &event) || self.computers_input(view, &event) || self.settings_input(view, &event) || self.fall_input(view, &event) {
             return;
         }
         if self.opening_input(view, &event) || self.link_input(view, &event) {
@@ -1922,6 +1931,7 @@ impl Viewer {
                             self.browser_command(view, command);
                         }
                         Command::Help => self.open(HELP),
+                        Command::Welcome => self.open_welcome(view, None),
                         Command::SetUpAgents => self.ask_about_agents(view),
                         Command::RunAction | Command::ActionsMenu | Command::EditActions | Command::StopAction | Command::HandFailure
                         | Command::Action1 | Command::Action2 | Command::Action3 | Command::Action4 | Command::Action5
@@ -3363,12 +3373,14 @@ impl Viewer {
         rows.push_str(&self.describe_request());
         if let Some(finder) = &self.finding { rows.push_str(&finder.describe(self.size, self.glyphs.scale)); }
         rows.push_str(&self.describe_project_find());
+        rows.push_str(&self.describe_switcher());
         rows.push_str(&self.describe_agent_picker());
         rows.push_str(&self.describe_fall());
         rows.push_str(&self.describe_agents_card());
         rows.push_str(&self.describe_actions_page());
         rows.push_str(&self.describe_pull_page());
         rows.push_str(&self.describe_pull_marks());
+        rows.push_str(&self.describe_welcome());
         rows.push_str(&self.describe_usage());
         rows.push_str(&self.describe_tidy());
         if let Some(f) = &self.files { rows.push_str(&f.describe(self.file_area(), self.glyphs.scale, &self.theme)); }
@@ -3624,12 +3636,14 @@ impl Viewer {
             bar.panel_ground(&self.theme, &mut over);
             self.draw_panel(view, behind, &mut over);
         }
+        self.draw_welcome(&mut over);
         self.draw_computers(view, &mut over);
         self.draw_opening(&mut over);
         self.draw_fall(&mut over);
         self.draw_link(&mut over);
         self.draw_starting(view, &mut over);
         self.draw_request(view, &mut over);
+        self.draw_switcher(view, &mut over);
         if let Some(finder) = &self.finding {
             let at = finder.draw(self.size, self.glyphs.scale, &self.theme, self.bar.as_ref().map_or(0, Bar::step), &mut over);
             view.set_text_cursor(at.x.max(0) as usize, at.y.max(0) as usize, at.width.max(1) as usize, at.height.max(1) as usize);
@@ -3903,6 +3917,10 @@ impl Viewer {
                     Err(reason) => reply(Err(reason)),
                 }
             }
+            ["welcome", words @ ..] if self.control => match self.obey_welcome(view, words) {
+                Ok(()) => reply(Ok(())),
+                Err(reason) => reply(Err(reason)),
+            },
             ["page", words @ ..] if self.control => match self.obey_pages(words) {
                 Ok(value) => reply_text(&value),
                 Err(reason) => reply(Err(reason)),

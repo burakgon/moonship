@@ -406,6 +406,8 @@ struct Said<'a> {
     muted: bool,
     /// The pointer is over it: its buttons stand at its end.
     quick: bool,
+    /// What Git waits on in its folder, as "2 conflicts", or nothing.
+    held: &'a str,
 }
 
 impl Kind {
@@ -1397,7 +1399,7 @@ impl Bar {
                 // An agent of a task is put away with it.
                 let (put, muted) = if entry.own { (agent.put.map(|mark| mark.put), false) } else { (None, false) };
                 let quick = over && entry.own && self.list.row_of(place.kind).is_some();
-                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, hue: self.profile_hue(agent.terminal), put, muted, quick };
+                let said = Said { icon: agent.icon, name: &agent.name, shared: agent.shared, apart: false, line: &agent.line, age: &agent.age, state: agent.state, inferred: agent.inferred, hue: self.profile_hue(agent.terminal), put, muted, quick, held: "" };
                 self.row_marks(&said, r, theme, &mut p);
             }
             Kind::Shelf(group, first) => {
@@ -1520,6 +1522,12 @@ impl Bar {
                 end -= width + p.px(8.);
             }
         }
+        let held = if entry.own { self.held_in(&entry.workspace) } else { "" };
+        if !held.is_empty() {
+            let width = self.wide(Style::Note, held) + 1;
+            p.text(Rect { x: end - width, width, ..r }, held, Style::Note, Align::Start, c.status[4]);
+            end -= width + p.px(8.);
+        }
         let name = if entry.own { &entry.name } else { &entry.project };
         let from = self.name_marks(name, entry.shared, Rect { x, width: end - x, ..r }, Style::Name, if closed { c.secondary } else { c.label }, p) + p.px(6.);
         // Its branch, and what runs there where no agent does.
@@ -1548,6 +1556,7 @@ impl Bar {
             put: entry.put.map(|mark| mark.put),
             muted: entry.muted,
             quick,
+            held: self.held_in(&entry.workspace),
         };
         // Its pull request's mark at the end of its first line.
         let first = Rect { height: if says { p.px(26.) } else { r.height }, ..r };
@@ -1595,6 +1604,11 @@ impl Bar {
             p.sized(Rect { x: end - p.px(16.), width: p.px(16.), ..upper }, icon, 15., ink);
             end -= p.px(24.);
         }
+        if !said.held.is_empty() {
+            let width = self.wide(Style::Note, said.held) + 1;
+            p.text(Rect { x: end - width, width, ..upper }, said.held, Style::Note, Align::Start, c.status[4]);
+            end -= width + p.px(8.);
+        }
         // Of a copy of its own, beside those in the project's folder; and
         // muted, a bell struck through.
         let room = p.px(if said.apart { 17. } else { 0. } + if said.muted { 17. } else { 0. });
@@ -1611,6 +1625,11 @@ impl Bar {
         if said.muted {
             p.sized(Rect { x: after + p.px(4.), width: p.px(13.), ..upper }, Icon::Muted, 11., c.tertiary);
         }
+    }
+
+    /// What Git waits on in a workspace's folder, as its row says it.
+    fn held_in(&self, workspace: &str) -> &str {
+        self.held.as_ref().filter(|(id, _)| id == workspace).map_or("", |(_, word)| word.as_str())
     }
 
     /// The agents at work in a workspace, by name.
@@ -1798,6 +1817,10 @@ impl Bar {
                     let front = if group.name == self.list.active && shows { "front" } else { "back" };
                     let (name, state, terminal) = (word(&entry.name), entry.state.word(), entry.terminal.unwrap_or(0));
                     let _ = writeln!(out, "workspace {}.{name} {rect} {state} {front} {terminal} {} | {}", group.name, word(&entry.aside), entry.line);
+                    let held = self.held_in(&entry.workspace);
+                    if !held.is_empty() {
+                        let _ = writeln!(out, "workspace-held {}.{name} {rect} {held}", group.name);
+                    }
                 }
                 Kind::Add(..) => {
                     let Some((group, entry)) = self.list.entry(place.kind) else { continue };

@@ -184,10 +184,12 @@ pub enum Command {
     MuteWorkspace = 305,
     /// The page of what rings.
     NotificationSettings = 306,
+    /// The Welcome page: the first minutes, from agents to a first project.
+    Welcome = 360,
 }
 
 impl Command {
-    const ALL: [Command; 111] = [
+    const ALL: [Command; 112] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -299,6 +301,7 @@ impl Command {
         Command::ArchivedWorkspaces,
         Command::MuteWorkspace,
         Command::NotificationSettings,
+        Command::Welcome,
     ];
 
     /// Every command, in the order of their numbers.
@@ -324,7 +327,7 @@ impl Command {
             self,
             Computers | Quit | ToggleSidebar | Settings | DevelopmentServers | PairPhone | GoToTerminal | Commands
                 | NewWorkspace | ShowWaitingAgent | Terminal1 | Terminal2 | Terminal3 | Terminal4 | Terminal5 | Terminal6
-                | Terminal7 | Terminal8 | LastTerminal | Shortcuts
+                | Terminal7 | Terminal8 | LastTerminal | Shortcuts | Welcome
         )
     }
 
@@ -337,7 +340,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew | AddToChat => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat | Welcome => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit | PreviousMessage
             | NextMessage => Reach::Behind,
             CopyMode | SwitchForm | Browser | BrowserTab | ReopenBrowser | MarkupBrowser | AboutConversation => Reach::Terminal,
@@ -596,7 +599,11 @@ pub const APP: [Menu; 7] = [
 /// The Help menu, where AppKit puts its search of the menus.
 const HELP: Menu = Menu {
     title: "Help",
-    items: &[Do("Moonship Help", Command::Help as isize, "", 0), Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION)],
+    items: &[
+        Do("Moonship Help", Command::Help as isize, "", 0),
+        Do("Keyboard Shortcuts…", Command::Shortcuts as isize, ",", COMMAND | OPTION),
+        Do("Welcome…", Command::Welcome as isize, "", 0),
+    ],
 };
 
 /// The Dock icon's menu, under the window AppKit lists, as Terminal.app's,
