@@ -42,7 +42,7 @@ const BUTTON: f64 = 28.;
 const ROW: f64 = 60.;
 
 /// What an agent of the table is on the computer in front.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Is {
     /// Installed; its version and sign-in not read yet.
     Checking,
@@ -52,6 +52,22 @@ pub enum Is {
     Missing,
     /// Its install's Terminal is open.
     Installing,
+    /// Installed, where whether it is signed in cannot be told without
+    /// starting it: an agent that speaks ACP alone.
+    Found,
+}
+
+impl Is {
+    /// Whether the agent is on the computer, ready or not.
+    fn here(self) -> bool {
+        matches!(self, Is::Ready | Is::Found)
+    }
+}
+
+/// Whether an agent is one of the more, under the fold: one that speaks
+/// ACP alone.
+fn more(agent: Agent) -> bool {
+    matches!(agent, Agent::Acp(_))
 }
 
 #[derive(Clone, Debug)]
@@ -176,6 +192,8 @@ pub enum Part {
     AddFolders,
     AddComputer,
     ConnectPhone,
+    /// The fold of more agents.
+    More,
 }
 
 impl Part {
@@ -208,6 +226,7 @@ impl Part {
             Part::AddFolders => "add-folders".into(),
             Part::AddComputer => "add-computer".into(),
             Part::ConnectPhone => "connect-phone".into(),
+            Part::More => "more-agents".into(),
         }
     }
 }
@@ -325,6 +344,9 @@ pub struct Welcome {
     pub adding: bool,
     pub added: Option<Result<usize, String>>,
     copied: Option<(Part, Instant)>,
+    /// The fold of more agents, as it was opened or closed here; as the
+    /// computer is where it was not: open where one of them is found.
+    more: Option<bool>,
 }
 
 /// How long Copied shows.
@@ -349,7 +371,13 @@ impl Welcome {
             adding: false,
             added: None,
             copied: None,
+            more: None,
         }
+    }
+
+    /// Whether the fold of more agents is open.
+    fn more_open(&self, now: &Now) -> bool {
+        self.more.unwrap_or_else(|| now.agents.iter().any(|found| more(found.agent) && found.is != Is::Missing))
     }
 
     /// Reads beside the window what the steps show: the terminals' settings
@@ -410,7 +438,7 @@ impl Welcome {
     /// Whether a step is done: as the computer is, or as it was chosen here.
     pub fn done(&self, step: Step, now: &Now) -> bool {
         match step {
-            Step::Agents => now.agents.iter().any(|found| found.is == Is::Ready),
+            Step::Agents => now.agents.iter().any(|found| found.is.here()),
             Step::OpenAs | Step::Look => self.state.chose.contains(&step),
             Step::Alerts => matches!(now.alerts, Alerts::Granted | Alerts::Unavailable),
             Step::Command => self.command().is_some_and(|command| command.link == command::Link::Ours),
@@ -501,6 +529,10 @@ impl Welcome {
                 Outcome::Stay
             }
             Part::Next => self.next(),
+            Part::More => {
+                self.more = Some(!self.more_open(now));
+                Outcome::Stay
+            }
             Part::Install(agent) => Outcome::Install(agent),
             Part::CopyLine(agent) => match catalogue::entry(agent) {
                 Some(entry) => self.copy(Part::CopyLine(agent), entry.line()),
@@ -1045,10 +1077,13 @@ impl Welcome {
     fn rail_state(&self, step: Step, now: &Now) -> Option<String> {
         match step {
             Step::Agents => {
-                let ready = now.agents.iter().filter(|found| found.is == Is::Ready).count();
-                Some(match ready {
+                // Ready where each is told signed in; found where one is not.
+                let here = now.agents.iter().filter(|found| found.is.here()).count();
+                let found = now.agents.iter().any(|found| found.is == Is::Found);
+                Some(match here {
                     0 if now.listing => return None,
                     0 => "None yet".into(),
+                    n if found => format!("{n} found"),
                     n => format!("{n} ready"),
                 })
             }
@@ -1186,6 +1221,43 @@ impl Welcome {
         r.y + r.height
     }
 
+    /// The fold of more agents: what they are, how many are here, and a
+    /// press that opens or closes it.
+    fn fold(pen: &mut Pen<'_, '_, '_>, at: Rect, open: bool, now: &Now) -> i32 {
+        let scale = pen.scale;
+        let px = move |points: f64| (points * scale).round() as i32;
+        let r = Rect { height: px(44.), ..at };
+        let part = Part::More;
+        let lit = pen.hover.as_ref() == Some(&part) || pen.focus.as_ref() == Some(&part);
+        if let Some((theme, p)) = &mut pen.paint {
+            if pen.focus.as_ref() == Some(&part) {
+                card::ring(p, r, 10., theme);
+            }
+            p.fill(r, 10., if lit { theme.chrome.tab } else { theme.chrome.group });
+        }
+        pen.icon(Rect { x: r.x + px(14.), y: r.y, width: px(16.), height: r.height }, if open { Icon::Down } else { Icon::Right }, 11., |t| t.chrome.secondary);
+        let title = "More agents";
+        let title_w = (Style::Name.wide(title) * scale).ceil() as i32;
+        let text_x = r.x + px(40.);
+        pen.text(Rect { x: text_x, y: r.y, width: title_w, height: r.height }, title, Style::Name, Align::Start, |t| t.chrome.label);
+        let here = now.agents.iter().filter(|found| more(found.agent) && found.is != Is::Missing).count();
+        let end = if here > 0 { format!("{here} found") } else { String::new() };
+        let end_w = (Style::Note.wide(&end) * scale).ceil() as i32;
+        let names: Vec<&str> = now.agents.iter().filter(|found| more(found.agent)).map(|found| found.agent.title()).collect();
+        let names = match names.as_slice() {
+            [first @ .., last] if !first.is_empty() => format!("{} and {last}, each a chat of its own", first.join(", ")),
+            _ => names.concat(),
+        };
+        let names_x = text_x + title_w + px(12.);
+        pen.text(Rect { x: names_x, y: r.y, width: r.x + r.width - px(16.) - end_w - px(12.) - names_x, height: r.height }, &names, Style::Note, Align::Start, |t| t.chrome.tertiary);
+        if here > 0 {
+            pen.text(Rect { x: r.x + r.width - px(16.) - end_w, y: r.y, width: end_w, height: r.height }, &end, Style::Note, Align::End, |t| t.status_label("done"));
+        }
+        pen.layout.words.push((part.clone(), format!("{title}{}", if open { " open" } else { "" })));
+        pen.layout.parts.push((part, r));
+        r.y + r.height
+    }
+
     fn caption(pen: &mut Pen<'_, '_, '_>, at: Rect, words: &str) -> i32 {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
@@ -1197,8 +1269,18 @@ impl Welcome {
         let scale = pen.scale;
         let px = move |points: f64| (points * scale).round() as i32;
         let mut y = at.y;
+        let open = self.more_open(now);
+        let mut folded = false;
         for found in &now.agents {
             let Some(entry) = catalogue::entry(found.agent) else { continue };
+            // The more agents, under a fold of their own.
+            if more(found.agent) && !folded {
+                folded = true;
+                y = Self::fold(pen, Rect { y, ..at }, open, now) + px(8.);
+            }
+            if more(found.agent) && !open {
+                continue;
+            }
             let r = Rect { y, ..at };
             let title_words = found.agent.title();
             let known = |found: &Found| [found.version.as_str(), found.plan.as_str(), found.at.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -1218,23 +1300,39 @@ impl Welcome {
                     let line = known(found);
                     Self::row(pen, r, Lead::Agent(found.agent, false), title_words, (&line, Style::Note, |t| t.chrome.secondary), None, Some(("✓ Ready", |t: &Theme| t.status_label("done"))))
                 }
+                // It signs in as it starts, which is not done here.
+                Is::Found => {
+                    let line = [known(found), "Its sign-in shows when it starts".to_owned()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
+                    Self::row(pen, r, Lead::Agent(found.agent, false), title_words, (&line, Style::Note, |t| t.chrome.secondary), None, Some(("✓ Installed", |t: &Theme| t.status_label("done"))))
+                }
             } + px(8.);
         }
         y += px(4.);
-        // What a line needs that not every computer has.
-        let needs: Vec<String> = now
+        // What the lines in sight need that not every computer has.
+        let missing: Vec<(&Found, (&str, Option<u8>))> = now
             .agents
             .iter()
-            .filter(|found| found.is == Is::Missing)
-            .filter_map(|found| catalogue::entry(found.agent)?.needs().map(|needs| format!(" {}'s line needs {needs}, which comes with Node.js.", found.agent.title())))
+            .filter(|found| found.is == Is::Missing && (open || !more(found.agent)))
+            .filter_map(|found| Some((found, catalogue::entry(found.agent)?.needs()?)))
             .collect();
+        let titles: Vec<&str> = missing.iter().map(|(found, _)| found.agent.title()).collect();
+        let mut needs = match titles.as_slice() {
+            [] => String::new(),
+            [one] => format!(" {one}'s line needs npm, which comes with Node.js."),
+            [first @ .., last] => format!(" The lines of {} and {last} need npm, which comes with Node.js.", first.join(", ")),
+        };
+        for (found, (_, node)) in &missing {
+            if let Some(version) = node {
+                needs.push_str(&format!(" {}'s line needs Node.js {version} or later.", found.agent.title()));
+            }
+        }
         let note = if now.here {
-            format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{}", needs.concat())
+            format!("Each install runs its makers' own line in a Terminal you watch, where you can stop it.{needs}")
         } else {
             let here = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
             format!("Installs run on {here} only. On {}, run an agent's line in a terminal of its own.", now.place)
         };
-        y += pen.lines(Rect { y, ..at }, &note, Style::Note, |t| t.chrome.tertiary, 3);
+        y += pen.lines(Rect { y, ..at }, &note, Style::Note, |t| t.chrome.tertiary, 5);
         y += px(12.);
         let wide = pen.button_wide("Agents Page…");
         pen.button(Rect { x: at.x, y, width: wide, height: px(BUTTON) }, Part::AgentsPage, "Agents Page…", Face::Plain);
@@ -1599,7 +1697,7 @@ pub fn title(step: Step) -> &'static str {
 fn heading(step: Step, now: &Now) -> &'static str {
     match step {
         Step::Agents if now.listing => "Your agents",
-        Step::Agents if now.agents.iter().any(|found| found.is == Is::Ready) => "Your agents are here",
+        Step::Agents if now.agents.iter().any(|found| found.is.here()) => "Your agents are here",
         Step::Agents => "Get an agent",
         Step::OpenAs => "How an agent opens",
         Step::Look => "Make it yours",
@@ -1764,7 +1862,7 @@ mod tests {
     fn now(settings: &crate::settings::Settings) -> Now<'_> {
         let found = |agent: Agent, is: Is| Found { agent, is, version: "1.0.0".into(), plan: String::new(), at: "~/.local/bin/x".into() };
         Now {
-            agents: vec![found(Agent::Claude, Is::Ready), found(Agent::Codex, Is::SignedOut), found(Agent::OpenCode, Is::Missing), found(Agent::Pi, Is::Checking), found(Agent::Antigravity, Is::Missing)],
+            agents: vec![found(Agent::Claude, Is::Ready), found(Agent::Codex, Is::SignedOut), found(Agent::OpenCode, Is::Missing), found(Agent::Pi, Is::Checking), found(Agent::Antigravity, Is::Missing), found(Agent::Acp(0), Is::Missing), found(Agent::Acp(2), Is::Missing), found(Agent::Acp(5), Is::Found)],
             listing: false,
             settings,
             remembered: (LIGHT, OLED),
