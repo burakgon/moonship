@@ -291,24 +291,25 @@ impl Follow {
             return;
         }
         let (step, until) = (out.step, out.until);
+        // Its Terminal gone and nobody here: what was not typed is not, so
+        // the chat can end, also where Pi asked something when it went.
+        if self.watch.left(now)
+            && self.screen().is_err()
+            && let Some(out) = self.out.pop_front()
+        {
+            if step == Step::Lands {
+                self.events.push(Event::Unsure(out.id));
+            } else {
+                self.failed(out, "The Terminal is gone.");
+            }
+            return self.next_at(now);
+        }
         // Held while it asks: the answer is the person's.
         if step == Step::Waits && self.told.status == "blocked" {
             self.out[0].at = now + EVERY;
             return;
         }
         let Ok(screen) = self.screen() else {
-            // Its Terminal gone and nobody here: what was not typed is not,
-            // so the chat can end.
-            if self.watch.left(now)
-                && let Some(out) = self.out.pop_front()
-            {
-                if step == Step::Lands {
-                    self.events.push(Event::Unsure(out.id));
-                } else {
-                    self.failed(out, "The Terminal is gone.");
-                }
-                return self.next_at(now);
-            }
             self.out[0].at = now + EVERY;
             return;
         };

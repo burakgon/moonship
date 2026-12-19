@@ -508,6 +508,11 @@ impl Follow {
             }
             return;
         }
+        // Its Terminal gone and nobody here: what was not typed is not, so
+        // the chat can end.
+        if self.watch.left(now) && self.screen().is_err() {
+            return self.fail("The Terminal is gone.", now);
+        }
         // Held while it asks: the answer is the person's.
         if step == Step::Waits && self.told.status == "blocked" {
             self.out[0].at = now + EVERY;
