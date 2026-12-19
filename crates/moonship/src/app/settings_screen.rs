@@ -433,7 +433,7 @@ impl Row {
             Row::GoOn => "Chats go on at a reset",
             Row::Writer => "Writes commit messages and pull requests",
             Row::PullWatch => "Watch pull requests",
-            Row::Profiles => "Profiles",
+            Row::Profiles => "Agents",
             Row::Skill => "Moonship's skill and hook",
             Row::Shortcuts => "Keyboard shortcuts",
             Row::Ghostty => "Ghostty's keys",
