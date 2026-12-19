@@ -204,6 +204,8 @@ pub const KEY_HELD: usize = modifiers::SHIFT | modifiers::COMMAND;
 /// The key as the menus and the hints write it.
 pub const KEY_SHOWN: &str = "⇧⌘Space";
 
+/// How long macOS may take to say why it stopped the microphone.
+const TELLS_WHY: Duration = Duration::from_millis(300);
 /// How long a bar of the meter stands for.
 const BAR: Duration = Duration::from_millis(50);
 /// A press shorter than this talks until pressed again; a longer one was
@@ -340,6 +342,10 @@ struct Session {
     /// The recognizer said the last of what it heard; or why it stopped.
     ended: bool,
     failure: Option<Failure>,
+    /// Why the microphone stopped, said once what was heard has landed;
+    /// and when it was first seen stopped.
+    lost: Option<Failure>,
+    stopped: Option<Instant>,
 }
 
 impl Session {
@@ -655,6 +661,8 @@ impl Voice {
                     bar_at: now,
                     ended: false,
                     failure: None,
+                    lost: None,
+                    stopped: None,
                 });
                 self.tick(waker, Duration::from_millis(50), now);
             }
@@ -670,6 +678,8 @@ impl Voice {
             Failure::Language(_) => self.say(format!("Add {language} to Dictation to talk in it on this Mac."), true, Some(("Open Keyboard Settings", DICTATION)), target, now),
             Failure::Unavailable => self.say("Speech recognition is off. Turn on Dictation to talk.", true, Some(("Open Keyboard Settings", DICTATION)), target, now),
             Failure::Microphone => self.say("No sound comes from the microphone.", true, Some(("Open Sound Settings", SOUND)), target, now),
+            Failure::NoMicrophone => self.say("No microphone is connected.", true, Some(("Open Sound Settings", SOUND)), target, now),
+            Failure::Moved => self.say("The microphone changed. Talk again to go on.", true, None, target, now),
             Failure::NoSpeech => self.say("Nothing heard.", false, None, target, now),
             Failure::Other(why) => self.say(format!("Listening stopped: {why}"), true, None, target, now),
         }
@@ -775,6 +785,12 @@ impl Voice {
                         }
                         self.phase = Phase::Finishing(s, now);
                     }
+                    Some(End::Lost(failure)) => {
+                        s.hearing.finish();
+                        s.held = None;
+                        s.lost = Some(failure);
+                        self.phase = Phase::Finishing(s, now);
+                    }
                     Some(End::Fail(failure)) => {
                         let (target, name) = (s.target.clone(), self.name_of(&s.language));
                         // What was heard lands; nothing heard, landing says so.
@@ -790,7 +806,12 @@ impl Voice {
                 self.hear(&mut s, now);
                 let failed = s.failed_or_done();
                 if failed || now.saturating_duration_since(since) >= LAST_WORDS {
+                    let (lost, target, name) = (s.lost.take(), s.target.clone(), self.name_of(&s.language));
                     self.land(s, now);
+                    // Why it stopped, in place of "Nothing heard".
+                    if let Some(lost) = lost {
+                        self.fail(lost, &name, Some(target), now);
+                    }
                 } else {
                     self.tick(waker, Duration::from_millis(100), now);
                     self.phase = Phase::Finishing(s, since);
@@ -859,8 +880,18 @@ impl Voice {
                 return Some(End::Fail(failure));
             }
         }
+        // macOS stopped the microphone: it changed, or went. What was
+        // heard is kept, its last words recognized, as when stopped.
+        if s.hearing.moved() {
+            return Some(End::Lost(Failure::Moved));
+        }
+        // macOS stops the engine a moment before it says why: what it says
+        // is waited for, briefly.
         if !s.hearing.running() {
-            return Some(End::Fail(Failure::Microphone));
+            let since = *s.stopped.get_or_insert(now);
+            if now.saturating_duration_since(since) >= TELLS_WHY {
+                return Some(End::Lost(Failure::Microphone));
+            }
         }
         let elapsed = now.saturating_duration_since(s.began);
         if elapsed >= MOST {
@@ -1143,6 +1174,8 @@ impl Session {
 enum End {
     /// Stops the microphone; the last words come, then land. Said why.
     Finish(Option<String>),
+    /// The microphone stopped: finished as above, then said why.
+    Lost(Failure),
     Fail(Failure),
 }
 

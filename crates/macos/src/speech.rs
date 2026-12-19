@@ -54,6 +54,7 @@ methods! {
     fn start_engine(error: *mut Id) -> bool = Instance c"AVAudioEngine" c"startAndReturnError:";
     fn stop_engine() = Instance c"AVAudioEngine" c"stop";
     fn engine_running() -> bool = Instance c"AVAudioEngine" c"isRunning";
+    fn input_format(bus: usize) -> Id = Instance c"AVAudioNode" c"inputFormatForBus:";
     fn output_format(bus: usize) -> Id = Instance c"AVAudioNode" c"outputFormatForBus:";
     fn install_tap(bus: usize, size: u32, format: Id, block: BlockPtr) = Instance c"AVAudioNode" c"installTapOnBus:bufferSize:format:block:";
     fn remove_tap(bus: usize) = Instance c"AVAudioNode" c"removeTapOnBus:";
@@ -81,6 +82,9 @@ methods! {
     fn best_transcription() -> Id = Instance c"SFSpeechRecognitionResult" c"bestTranscription";
     fn result_is_final() -> bool = Instance c"SFSpeechRecognitionResult" c"isFinal";
     fn formatted_string() -> Id = Instance c"SFTranscription" c"formattedString";
+    fn notification_center() -> Id = Class c"NSNotificationCenter" c"defaultCenter";
+    fn observe(name: Id, object: Id, queue: Id, block: BlockPtr) -> Id = Instance c"NSNotificationCenter" c"addObserverForName:object:queue:usingBlock:";
+    fn remove_observer(observer: Id) = Instance c"NSNotificationCenter" c"removeObserver:";
 }
 
 /// The method that installs a tap and says why it could not, of macOS 27:
@@ -102,6 +106,16 @@ framework! {
     }
     const {
         kTISPropertyInputSourceLanguages: CFTypeRef;
+    }
+}
+
+framework! {
+    /// The name of the notification an engine posts when the microphone it
+    /// listens to changes or goes (`AVAudioEngine.h`).
+    pub struct Audio = c"/System/Library/Frameworks/AVFAudio.framework/AVFAudio";
+    fn {}
+    const {
+        AVAudioEngineConfigurationChangeNotification: CFTypeRef;
     }
 }
 
@@ -371,6 +385,8 @@ struct Shared {
     since: AtomicU64,
     wake_every: u64,
     done: AtomicBool,
+    /// macOS stopped the engine: the microphone changed or went.
+    moved: AtomicBool,
     waker: Waker,
 }
 
@@ -399,6 +415,9 @@ pub struct Listener {
     shared: Arc<Shared>,
     words: Vec<String>,
     tapped: bool,
+    /// What the notification center gave for the engine's change, to be
+    /// taken back when the microphone stops.
+    observer: Option<Retained>,
 }
 
 /// Why listening could not begin.
@@ -409,7 +428,10 @@ pub enum Fault {
     Language(String),
     /// The recognizer cannot be used now (Siri and Dictation turned off).
     Unavailable,
-    /// No microphone, or none that gives sound.
+    /// No microphone is connected: the input's format has no rate or no
+    /// channel (a Mac mini with nothing plugged in).
+    NoMicrophone,
+    /// A microphone that would not start.
     Microphone(String),
     Other(String),
 }
@@ -447,13 +469,18 @@ impl Listener {
                 let engine = Retained::take(init(alloc(engine_class))).ok_or_else(|| other("no audio engine"))?;
                 let input = input_node(engine.id());
                 if input.is_null() {
-                    return Err(Fault::Microphone("no input".into()));
+                    return Err(Fault::NoMicrophone);
                 }
-                let format = output_format(input, 0);
-                if format.is_null() || channel_count(format) == 0 || sample_rate(format) <= 0.0 {
-                    return Err(Fault::Microphone("no microphone".into()));
+                // The hardware's side and the side a tap sees: both must
+                // have a rate and a channel, or installing a tap raises an
+                // exception, which would end the App.
+                let mut rate = 0.0;
+                for format in [input_format(input, 0), output_format(input, 0)] {
+                    if format.is_null() || !usable(sample_rate(format), channel_count(format)) {
+                        return Err(Fault::NoMicrophone);
+                    }
+                    rate = sample_rate(format);
                 }
-                let rate = sample_rate(format);
                 let shared = Arc::new(Shared {
                     heard: Mutex::new(Vec::new()),
                     request: Mutex::new(None),
@@ -464,18 +491,40 @@ impl Listener {
                     // Some twenty times a second.
                     wake_every: (rate / 20.0).max(1.0) as u64,
                     done: AtomicBool::new(false),
+                    moved: AtomicBool::new(false),
                     waker,
                 });
-                let mut listener = Listener { engine, input, recognizer, task: None, shared, words: words.iter().take(100).cloned().collect(), tapped: false };
+                let mut listener = Listener { engine, input, recognizer, task: None, shared, words: words.iter().take(100).cloned().collect(), tapped: false, observer: None };
                 listener.recognize()?;
+                // macOS stops the engine when the microphone changes or
+                // goes, and says so on a queue of its own: the window is
+                // woken to finish, with what was heard kept. Nothing else
+                // is done there (`AVAudioEngine.h`: the engine must not go
+                // from within the handler).
+                if let (Ok(audio), Some(center)) = (Audio::load(), objc::class(c"NSNotificationCenter")) {
+                    let moved = listener.shared.clone();
+                    let block = HeapBlock::new1(move |_note: Id| {
+                        if !moved.done.swap(true, Ordering::AcqRel) {
+                            moved.moved.store(true, Ordering::Release);
+                            moved.waker.wake();
+                        }
+                    });
+                    let name = audio.AVAudioEngineConfigurationChangeNotification as Id;
+                    let token = observe(notification_center(center), name, listener.engine.id(), std::ptr::null_mut(), block.as_ptr());
+                    listener.observer = Retained::retain(token);
+                }
                 let tap_shared = listener.shared.clone();
                 let tap = HeapBlock::new2(move |buffer: Id, _when: Id| tap_shared.feed(buffer));
+                // No format of ours: the bus's own, which cannot disagree
+                // with the hardware's (`AVAudioNode.h`: "If non-nil,
+                // attempts to apply this as the format").
+                let own: Id = std::ptr::null_mut();
                 let tapped = if newer().is_empty() {
-                    install_tap(input, 0, 1024, format, tap.as_ptr());
+                    install_tap(input, 0, 1024, own, tap.as_ptr());
                     true
                 } else {
                     let mut error: Id = std::ptr::null_mut();
-                    let tapped = newer::install_tap_or_fail(input, 0, 1024, format, &mut error, tap.as_ptr());
+                    let tapped = newer::install_tap_or_fail(input, 0, 1024, own, &mut error, tap.as_ptr());
                     if !tapped {
                         return Err(Fault::Microphone(cf::error_text(error)));
                     }
@@ -548,6 +597,13 @@ impl Listener {
         (f32::from_bits(shared.rms.load(Ordering::Acquire)), f32::from_bits(shared.peak.load(Ordering::Acquire)), shared.moments.load(Ordering::Acquire))
     }
 
+    /// Whether macOS stopped listening because the microphone changed or
+    /// went: what was heard is kept, and [`Listener::finish`] recognizes
+    /// the rest.
+    pub fn moved(&self) -> bool {
+        self.shared.moved.load(Ordering::Acquire)
+    }
+
     /// Whether the microphone still gives sound: macOS stops it when the
     /// microphone goes, or another is chosen.
     pub fn running(&self) -> bool {
@@ -587,8 +643,12 @@ impl Listener {
 
     fn stop_microphone(&mut self) {
         self.shared.done.store(true, Ordering::Release);
-        // SAFETY: the engine is live and its input node with it.
+        // SAFETY: the engine is live and its input node with it; the
+        // observer is the center's token, taken back once.
         unsafe {
+            if let (Some(observer), Some(center)) = (self.observer.take(), objc::class(c"NSNotificationCenter")) {
+                remove_observer(notification_center(center), observer.id());
+            }
             if std::mem::take(&mut self.tapped) {
                 remove_tap(self.input, 0);
             }
@@ -599,10 +659,17 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        if !self.shared.done.load(Ordering::Acquire) || self.task.is_some() {
+        if !self.shared.done.load(Ordering::Acquire) || self.task.is_some() || self.tapped || self.observer.is_some() {
             self.cancel();
         }
     }
+}
+
+/// Whether a microphone's format can be listened to: a rate above 0 and at
+/// least one channel. A Mac with no microphone gives 0 Hz and no channel,
+/// and a tap on that raises an exception.
+fn usable(rate: f64, channels: u32) -> bool {
+    rate.is_finite() && rate > 0.0 && channels > 0
 }
 
 impl Shared {
@@ -644,5 +711,22 @@ impl Shared {
             self.since.store(0, Ordering::Release);
             self.waker.wake();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::usable;
+
+    #[test]
+    fn a_format_without_a_rate_or_a_channel_is_no_microphone() {
+        assert!(usable(48_000.0, 1));
+        assert!(usable(44_100.0, 2));
+        assert!(!usable(0.0, 1));
+        assert!(!usable(48_000.0, 0));
+        assert!(!usable(0.0, 0));
+        assert!(!usable(-1.0, 1));
+        assert!(!usable(f64::NAN, 1));
+        assert!(!usable(f64::INFINITY, 1));
     }
 }

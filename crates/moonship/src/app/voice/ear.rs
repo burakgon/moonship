@@ -45,8 +45,12 @@ pub enum Failure {
     /// Speech recognition cannot be used now: Siri and Dictation are off,
     /// or the recognizer is busy.
     Unavailable,
-    /// No microphone, or it went away.
+    /// The microphone would not give sound.
     Microphone,
+    /// No microphone is connected at all.
+    NoMicrophone,
+    /// macOS stopped listening: the microphone changed or went.
+    Moved,
     /// Nothing was said that it could make words of.
     NoSpeech,
     /// Anything else, as the recognizer says it.
@@ -81,6 +85,8 @@ pub trait Hearing {
     fn level(&self) -> (f32, f32, u64);
     /// Whether the microphone still gives sound.
     fn running(&self) -> bool;
+    /// Whether macOS stopped it because the microphone changed or went.
+    fn moved(&self) -> bool;
     /// Hears on, after the recognizer said it heard the last of something.
     fn again(&mut self) -> Result<(), Failure>;
     /// Stops the microphone: the rest is heard to its end, as last words.
@@ -163,6 +169,9 @@ mod mac {
         fn running(&self) -> bool {
             self.0.running()
         }
+        fn moved(&self) -> bool {
+            self.0.moved()
+        }
         fn again(&mut self) -> Result<(), Failure> {
             self.0.again().map_err(fault)
         }
@@ -178,6 +187,7 @@ mod mac {
         match fault {
             speech::Fault::Language(id) => Failure::Language(id),
             speech::Fault::Unavailable => Failure::Unavailable,
+            speech::Fault::NoMicrophone => Failure::NoMicrophone,
             speech::Fault::Microphone(_) => Failure::Microphone,
             speech::Fault::Other(why) => Failure::Other(why),
         }
@@ -243,17 +253,18 @@ impl Ear for Mac {
 /// region TR
 /// language tr-TR Turkish (Türkiye)
 /// language en-US English (United States)
-/// fails language | unavailable | microphone
+/// fails language | unavailable | microphone | no-microphone
 /// 0 level 0.2 0.3
 /// 400 partial Fix the
 /// 900 partial Fix the build
 /// 1500 final Fix the build.
 /// 2000 error no-speech | unavailable | microphone | <words>
-/// 2500 stop
+/// 2500 stop | moved
 /// ```
 ///
 /// Timed lines are milliseconds after listening began; `stop` is the
-/// microphone going away. After the last line it listens on, the level
+/// microphone giving no more sound, `moved` macOS stopping it because the
+/// microphone changed. After the last line it listens on, the level
 /// as the last said, until it is finished: then the last words heard are
 /// the last, a moment later.
 #[derive(Debug)]
@@ -271,6 +282,7 @@ pub enum Step {
     Final(String),
     Error(Failure),
     Stop,
+    Moved,
 }
 
 /// What a script says, read.
@@ -320,6 +332,7 @@ pub fn read(text: &str) -> Said {
                     Some("final") => Step::Final(rest(words)),
                     Some("error") => Step::Error(failure(&rest(words))),
                     Some("stop") => Step::Stop,
+                    Some("moved") => Step::Moved,
                     _ => continue,
                 };
                 said.steps.push((Duration::from_millis(ms.min(3_600_000)), step));
@@ -335,6 +348,7 @@ fn failure(word: &str) -> Failure {
         "language" => Failure::Language(String::new()),
         "unavailable" => Failure::Unavailable,
         "microphone" => Failure::Microphone,
+        "no-microphone" => Failure::NoMicrophone,
         "no-speech" => Failure::NoSpeech,
         other => Failure::Other(other.to_owned()),
     }
@@ -407,7 +421,7 @@ impl Ear for Script {
                 other => other,
             });
         }
-        Ok(Box::new(Played { steps: said.steps, began: Instant::now(), at: 0, level: (0., 0.), moments: 0, heard: String::new(), finished: None, stopped: false, ended: false, waker: waker.clone() }))
+        Ok(Box::new(Played { steps: said.steps, began: Instant::now(), at: 0, level: (0., 0.), moments: 0, heard: String::new(), finished: None, stopped: false, moved: false, ended: false, waker: waker.clone() }))
     }
 }
 
@@ -421,6 +435,8 @@ struct Played {
     heard: String,
     finished: Option<Instant>,
     stopped: bool,
+    /// macOS stopped it: the microphone changed.
+    moved: bool,
     ended: bool,
     waker: Waker,
 }
@@ -456,6 +472,7 @@ impl Hearing for Played {
                     out.push(Heard::Failed(failure));
                 }
                 Step::Stop => self.stopped = true,
+                Step::Moved => (self.stopped, self.moved) = (true, true),
             }
         }
         if let Some(at) = self.finished
@@ -478,6 +495,10 @@ impl Hearing for Played {
 
     fn running(&self) -> bool {
         !self.stopped
+    }
+
+    fn moved(&self) -> bool {
+        self.moved
     }
 
     fn again(&mut self) -> Result<(), Failure> {
