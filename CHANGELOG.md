@@ -82,7 +82,7 @@
 - File ▸ Projects… opens a page for every project of the computer, and All Projects, which each follows unless its own page says otherwise: its name, colour and mark in the list, where its workspaces go, how their branches are named, the branch new work starts from, and what a new workspace brings along, such as node_modules, copied at almost no cost in room where the disk can.
 - Project variables are NAME and value rows given to every Terminal, agent, action and setup of the project, pasted from a .env file if you like. A profile’s value wins, and they stay on that computer. Only you change a project’s settings or read a hidden value, in the window or in a shell outside Moonship.
 - File ▸ Add Project… clones from an address or owner/name, with your GitHub repositories as you type, in the background with its progress and Stop. A clone Git did not finish leaves nothing behind, and one Git finished always stays. New Project makes one with Git, a README, a .gitignore and its repository on GitHub if you like. Clean Up Workspaces… proposes the merged and the untouched ones with their size and what each holds, and deletes only what you tick. Delete by themselves, off until you turn it on, lets merged ones go that hold nothing, have no Terminal open and were left untouched for a day. A project whose folder moved finds it again by its first commit and origin, and asks before it joins a copy.
-- GAP for the last pass: where a project’s own profile and the place its work goes are set, once the look’s second step is joined (the Projects page’s New work, Starts with and Goes in, and Start New Work With… in a project’s menu).
+- A project’s page sets what its new work starts with, first under New workspaces: Agent, The One Used Last or a profile, and Goes in, Where It Went Last, the project’s own folder or a folder of its own. Start New Work With… in a project’s menu sets the same, and another can still be chosen as work starts.
 
 ### The first minutes
 
@@ -106,18 +106,22 @@
 
 ### A new look
 
-- GAP for the last pass: the new look of Settings and of every menu, once the look is joined. Nothing of it is in the joined tree yet.
+- Settings is a page, ⌘, or the gear at the list’s foot, with its sections at the left under Agents, Code and Devices, and opens at the section you left. Search settings finds a setting by its name, by what it does or by the words you would use: “sleep” finds Keep awake while agents work.
+- Every page stands in one frame, with Esc to close it: Agents, Projects, Welcome, Keyboard Shortcuts, Find in Project, Search, a pull request, Scheduled Tasks, Issues and What’s New, with the window’s own fields, buttons, switches and menus. A page with nothing to show says so in one sentence, with at most one button, and only a failure is red.
+- Every menu in the window is Moonship’s own, alike on a Mac and on Linux, with icons on every row or on none. A right click on a link in a Terminal offers Open Link and Copy Link. Undo, Copied and their kin come in one toast at the bottom right, which stays while the pointer is on it.
+- Dark is a neutral grey. The blue-grey dark of before is Slate, in When dark, and OLED stays true black; theme = dark in your settings file takes the new Dark. Chat width, in Chat, makes a chat Narrow, Medium, Wide or Full width, and a chat in a narrow pane folds its model and access into +, as on the phones.
 
 ### Your phone
 
 - The iPhone, iPad and Android apps lay themselves out by the width they have: two columns from 700 points wide, and on a short screen the work first, with one line of tabs, a field of one row that grows to five, denser rows and sheets as tall as what they hold. On a folding iPhone’s cover a terminal shows 17 rows with the keyboard up, where it showed 12.
 - A chat on the phone reads as the window’s: turns folded under “Worked for…”, a running command’s last lines with Stop, the strip of what works in the background, waiting messages as cards, the control of what the agent may do, and the Status, Context, To-dos and MCP Servers panels. Edit from Here with Undo, Fork, Continue with Another Agent, and a plan that ran out going on at its reset are there too.
 - The list puts rows away by a swipe, Done or snoozed, and has a filter and the bell. From the phone: a project’s actions, a pull request’s page with checks, logs, threads and Merge, and Changes’ next steps with conflicts and Discard, with Undo.
-- Scheduled tasks of every computer, with the next run, the last result, Run Now, Stop, the switch, Duplicate, Delete and each run’s history; a project’s issues, with filters, an issue’s page, comments, closing, labels and Start a Workspace. The phones say every new sentence of 0.29 in Turkish too, the computer’s own among them, the same in both apps.
+- Scheduled tasks of every computer, with the next run, the last result, Run Now, Stop, the switch, Duplicate, Delete and each run’s history; a project’s issues, with filters, an issue’s page, comments, closing, labels and Start a Workspace. The phones say every new sentence of 0.29 in Turkish too, the computer’s own among them and who made a task or drafted an issue, the same in both apps, and write a time of day as 14:26, as the window does.
 
 ### Your other computers, and repairs
 
 - A computer with a Moonship before 0.29 works as before: where you ask it for something of this release, the window says to update Moonship there, and a chat there has none of the agent’s panels. If you go back to 0.28 for a while, words you changed or cleared there without sending can show on a phone as they were, until a window of 0.29 opens that chat.
+- Where an update could not bring this computer’s Terminals over, they stayed on the version before until Moonship started again, as it said. Now opening Moonship again brings them forward by itself, with nothing closed and nothing to press, and in the meantime a chat still takes your answers to its questions from the window, a phone or a shell outside Moonship.
 - A chat that follows a Terminal no longer keeps a processor busy while a message waits and no window or phone has it open. A message kept as Not sent is no longer lost when the chat that showed it ends: the next chat of the conversation shows it.
 - Run asked from a phone starts the action and answers with its Terminal, where the phone was told that it failed. A moonship command run at once in a new Terminal is known as that Terminal’s, and a Terminal opened from a shell, an agent or a phone comes to the front among its workspace’s tabs at once.
 
