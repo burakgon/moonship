@@ -117,10 +117,13 @@ pub enum Command {
     /// The card of a new tab: an agent as it was set up, with the options
     /// of this start, a Terminal, a conversation or a page.
     NewTabCard = 84,
+    /// Quote what is selected in front in the field of the chat it is
+    /// about (0.29).
+    AddToChat = 160,
 }
 
 impl Command {
-    const ALL: [Command; 69] = [
+    const ALL: [Command; 70] = [
         Command::Settings,
         Command::NewTerminal,
         Command::NextTerminal,
@@ -190,6 +193,7 @@ impl Command {
         Command::SwitchForm,
         Command::ResumeConversation,
         Command::NewTabCard,
+        Command::AddToChat,
     ];
 
     /// Whether it is the browser's: there is none for a computer elsewhere.
@@ -223,7 +227,7 @@ impl Command {
             CloseTerminal | Find | FindNext | FindPrevious | UseSelectionForFind | SelectAll | ScrollToTop | PageUp
             | PageDown | ScrollToBottom | Quit => Reach::Document,
             Bigger | Smaller | ActualSize | ToggleSidebar | ToggleInspector | Review | SecureKeyboardEntry | Help
-            | CheckForUpdates | WhatsNew => Reach::Window,
+            | CheckForUpdates | WhatsNew | AddToChat => Reach::Window,
             ClearScrollback | ZoomPane | DividerLeft | DividerRight | DividerUp | DividerDown | BalanceSplit => {
                 Reach::Behind
             }
@@ -298,6 +302,8 @@ const EDIT: Menu = Menu {
         Do("Use Selection for Find", Command::UseSelectionForFind as isize, "e", COMMAND),
         Separator,
         Do("Clear Scrollback", Command::ClearScrollback as isize, "k", COMMAND),
+        Separator,
+        Do("Add to Chat", Command::AddToChat as isize, "l", COMMAND | SHIFT),
     ],
 };
 

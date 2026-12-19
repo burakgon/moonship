@@ -1205,9 +1205,10 @@ impl Joined {
             false => "quiet",
         };
         let mut options = items::options(&self.models, &self.model, &self.effort);
-        let choice = |id: &str, name: &str, about: &str| J::obj().with("id", id).with("name", name).with("about", about);
-        let modes = vec![choice("default", "Default", "Does what you ask"), choice("plan", "Plan", "Plans first and changes nothing")];
-        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", self.mode.as_str()).with("shown", if self.mode == "plan" { "Plan" } else { "Default" }).with("choices", J::Arr(modes)));
+        // Planning first is a switch beside the field (0.29): what Codex may
+        // do unasked stays as its own settings say.
+        let modes = vec![J::obj().with("id", "default").with("name", "Default").with("about", "Does what you ask"), crate::chat::drive::plan_choice("plan", "Plans first and changes nothing")];
+        options.push(J::obj().with("id", "mode").with("name", "Mode").with("value", self.mode.as_str()).with("shown", if self.mode == "plan" { "Plan First" } else { "Default" }).with("choices", J::Arr(modes)));
         // The form of a chat's own is its program's to tell.
         let mut state = J::obj().with("phase", phase).with("can", J::Arr(can)).with("options", J::Arr(options));
         if !own {

@@ -271,6 +271,8 @@ pub enum Act {
     SendAgain(String),
     /// Its words, or a step's command, into the clipboard.
     Copy(String),
+    /// Its first lines, quoted in the field (0.29).
+    Reply(String),
 }
 
 #[derive(Debug, Clone)]

@@ -15,7 +15,7 @@ use crate::app::theme::{self, Theme};
 use crate::sys::{EV_ADD, EV_CLEAR, EVFILT_VNODE, Kevent, Kqueue, NOTE_ATTRIB, NOTE_DELETE, NOTE_EXTEND, NOTE_LINK, NOTE_RENAME, NOTE_REVOKE, NOTE_WRITE, O_EVTONLY};
 
 /// Every setting, by name.
-pub const NAMES: [&str; 12] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates"];
+pub const NAMES: [&str; 13] = ["theme", "font", "font-size", "bar", "sounds", "awake", "updates", "option", "command", "folder", "agents-open-as", "agent-updates", "return-while-working"];
 
 /// What Option does, by the names the settings give it, as Rex names
 /// them: Alt on U.S. layouts and typing on the others, typing, Alt, or
@@ -68,6 +68,9 @@ pub struct Settings {
     pub chat: bool,
     /// Whether this computer looks for newer versions of its agents.
     pub agent_updates: bool,
+    /// Whether Return in a chat whose agent works makes the message wait
+    /// its turn, rather than adding it to the turn (0.29).
+    pub return_waits: bool,
 }
 
 impl Default for Settings {
@@ -85,6 +88,7 @@ impl Default for Settings {
             folder: "~".into(),
             chat: false,
             agent_updates: true,
+            return_waits: false,
         }
     }
 }
@@ -218,6 +222,13 @@ impl Settings {
                 }
                 self.folder = value.into();
             }
+            "return-while-working" => {
+                self.return_waits = match value {
+                    "adds" => false,
+                    "waits" => true,
+                    _ => return Err(format!("return-while-working is adds or waits, not {value:?}")),
+                };
+            }
             _ => return Err(format!("no setting called {name:?}; the settings are {}", NAMES.join(", "))),
         }
         Ok(())
@@ -238,6 +249,7 @@ impl Settings {
             "folder" => self.folder.clone_from(&now.folder),
             "agents-open-as" => self.chat = now.chat,
             "agent-updates" => self.agent_updates = now.agent_updates,
+            "return-while-working" => self.return_waits = now.return_waits,
             _ => {}
         }
     }
@@ -266,7 +278,8 @@ impl fmt::Display for Settings {
         }
         writeln!(f, "folder = {}", self.folder)?;
         writeln!(f, "agents-open-as = {}", if self.chat { "chat" } else { "terminal" })?;
-        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })
+        writeln!(f, "agent-updates = {}", if self.agent_updates { "check" } else { "off" })?;
+        writeln!(f, "return-while-working = {}", if self.return_waits { "waits" } else { "adds" })
     }
 }
 
@@ -658,7 +671,18 @@ mod tests {
         assert!(Settings::parse("agent-updates = check\n", &settings).0.agent_updates);
         let (settings, problems) = Settings::parse("agent-updates = never\n", &Settings::default());
         assert!(problems.len() == 1 && settings.agent_updates, "{problems:?}");
-        assert!(Settings::default().to_string().ends_with("agent-updates = check\n"));
+        assert!(Settings::default().to_string().contains("agent-updates = check\n"));
+    }
+
+    #[test]
+    fn return_adds_to_a_working_agents_turn_until_it_is_set_to_wait() {
+        assert!(!Settings::default().return_waits);
+        let (settings, problems) = Settings::parse("return-while-working = waits\n", &Settings::default());
+        assert!(problems.is_empty() && settings.return_waits, "{problems:?}");
+        assert!(settings.to_string().ends_with("return-while-working = waits\n"));
+        let (settings, problems) = Settings::parse("return-while-working = later\n", &settings);
+        assert!(problems.len() == 1 && problems[0].1 == "return-while-working is adds or waits, not \"later\"" && settings.return_waits, "{problems:?}");
+        assert!(!Settings::parse("return-while-working = adds\n", &settings).0.return_waits);
     }
 
     #[test]

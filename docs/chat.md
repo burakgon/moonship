@@ -131,7 +131,8 @@ answers with
     {"hello":1,"version":"0.18.0","chat":"9f…","epoch":"k3…","agent":"claude","name":"Claude Code","folder":"/…/orbit"}
 
 and then either what changed since `n` (a `gone` if anything went, one or more `set` of every item changed since, whole),
-or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`); then the `state`.
+or, when the epoch is another, the last `last` items and every item the state names (`asks`, `queue`); then the `draft`
+where there is one (0.29), then the `state`.
 `{"ready":true,"n":815}` ends this first part. Every line of the first part carries the `n` it brings the client to. An
 epoch is one run of numbering; it changes when the program starts anew or the conversation is cleared. A client with
 another epoch drops what it held. An id is never another item's later, in an epoch to come either: what a client keeps by
@@ -149,6 +150,10 @@ Each carries `n`, rising. A client that holds `n` holds everything up to it.
                                           waited and was taken back, or what came since where the Terminal goes on from
                                           an earlier message (0.22)
     {"n":820,"state":STATE}               whole, each time it changes
+    {"n":821,"draft":{"text","at","by","quotes"?:[QUOTE],"files"?:[FILE]}}   what stands in the field, as a client
+                                          last wrote it (0.29); `at` and `by` say when and who. An empty `text` with no
+                                          quotes or files is a field emptied: a client that holds older words for this
+                                          chat lets them go rather than bring them back
 
 Growth is gathered for 50 ms. What streams is complete in the `set` that ends it.
 
@@ -158,9 +163,18 @@ STATE:
      "turn":{"began":1797…,"doing":"Running cargo bench"},          only while a turn runs
      "options":[{"id":"model","name":"Model","value":"opus","shown":"Opus 5.5","choices":[{"id","name","about"?}]},
                 {"id":"effort",…},{"id":"mode",…},{"id":"fast",…}],  only what this agent has; "locked":true while it can't change
+          A choice of "mode" may carry, since 0.29, "access":"ask|edits|auto|full": what it lets the agent do unasked,
+          the same four for every agent, its `name` "Ask First", "Accept Edits", "Auto", "Full Access" and its `about`
+          what that means for this agent; or "plan":true for the mode that plans first and changes nothing ("Plan
+          First"). While the plan's choice holds, the option has "before": the access choice it goes back to. A client
+          shows the access choices as one control and the plan's as a switch beside it; choices with neither are the
+          agent's own and are shown as they are. A client before 0.29 shows every choice by its name
      "asks":["i40"],                      items that wait for an answer, oldest first
-     "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves
-     "can":["images","steer","queue","terminal","compact","clear","stop"],   "hard" too, ten seconds into a stop;
+     "queue":["i44"],"held":"The last turn failed."?,             waiting messages; `held`: why they don't go by themselves;
+                                          "Paused since you stopped it." after a stop while some waited (0.29): `go`
+                                          sends them, and the pause ends by itself once none waits
+     "can":["images","steer","queue","terminal","compact","clear","stop","move","draft"],   "hard" too, ten seconds into a stop;
+                                          "move" and "draft": it takes the requests of 0.29 below;
                                           no compact or clear while the form is terminal; "terminal": it goes on as
                                           its Terminal at any time and comes back, a turn and all, and what is sent
                                           meanwhile goes on to the agent (Codex, 0.23); without it a client stops a
@@ -284,7 +298,11 @@ A Terminal may show another conversation by the time a request comes there, as a
 in its Terminal (`follows`), a client names the session it means, as the Core tells it of the Terminal, in `"for"`: any
 other conversation there refuses the request (0.19.1). Versions before take it for whatever is there.
 
-    {"key","do":"send","text","files":[FILE_ID],"when":"now|after"}     now: read at the agent's next step; after: in the queue
+    {"key","do":"send","text","files":[FILE_ID],"when":"now|after","place"?}     now: read at the agent's next step; after: in the
+                                                                     queue, at `place` there from 0 where given (0.29),
+                                                                     else last. A person's client may name a file already
+                                                                     on this computer in `files` as {"path","name","type"}
+                                                                     (0.29); a program in a Terminal sends upload ids only
     {"key","do":"stop"}                                              ends the turn; after ten seconds without an end `can` gets
                                                                      "hard", and "stop" with "hard":true ends the process
     {"key","do":"answer","ask":"i40","choice":"allow","words"?}      the first answer counts; the second is told whose did
@@ -292,7 +310,25 @@ other conversation there refuses the request (0.19.1). Versions before take it f
          person's next message, sent as any other. Nothing said is dropped.
     {"key","do":"answer","ask":"i41","answers":{"q":["a"],"r":["own words"]}}
     {"key","do":"option","id":"model","value":"opus"}                from the next turn on, or at once where the agent can
-    {"key","do":"edit","id":"i44","text"} {"do":"drop","id":"i44"} {"do":"go"}        the queue; go: send the held ones
+    {"key","do":"edit","id":"i44","text","files"?} {"do":"drop","id":"i44"} {"do":"go"}   the queue; go: send the held ones;
+                                                                     `files` (0.29) as in `send`, in place of its own
+    {"key","do":"move","id":"i44","place":0}                         (0.29) a waiting message to another place in the queue,
+                                                                     from 0; past the end it goes last
+    {"key","do":"now","id":"i44"}                                    (0.29) a waiting message goes now: into the turn that
+                                                                     runs where `can` has "steer", else as the next turn,
+                                                                     past a held queue. "It is not waiting any more." where
+                                                                     it went meanwhile
+    {"key","do":"draft","text","quotes"?:[QUOTE],"files"?:[FILE]}    (0.29) what stands in the field, as the client has it
+                                                                     now, at most 1 MB; told to every client as `draft` and
+                                                                     kept beside the conversation, so a window, a phone or
+                                                                     the same window after a restart or an update finds it.
+                                                                     A client says it a moment after the person stops
+                                                                     typing, and at once when the field is emptied or sent.
+         QUOTE: {"from":"src/render.rs, lines 12 to 30","text","code"?:"rust"}, where it was taken and what; `code` (a
+         language, or "") where it is code. A message is sent with its quotes in its `text`, each a Markdown quote
+         ("> " lines) whose first line says in bold where it is from, code fenced inside it, then the person's words.
+         FILE: as an item's `files`: {"name","type","bytes","path","w"?,"h"?}, files on this computer; "pasted":412 (its
+         lines) for a long paste kept as a file, which a client may show as words again
     {"key","do":"page","before":"i12","count":40}                    → {"re","items":[…],"more":true}; no `before`: the end;
                                                                      at most 200, and at most about 1 MB of them, the
                                                                      newest: `more` says what is left

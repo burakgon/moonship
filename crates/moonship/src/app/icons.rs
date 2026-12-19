@@ -79,6 +79,8 @@ pub enum Icon {
     Cup,
     /// What shows a value kept out of sight: an eye.
     Eye,
+    /// A message quoted in a reply: an arrow back.
+    Reply,
 }
 
 impl Icon {
@@ -415,6 +417,12 @@ fn shape(icon: Icon) -> Vec<Part> {
             lids.extend(curve((8.0, 12.5), (5.6, 12.5), (3.4, 11.1), (1.5, 8.0)));
             vec![stroke(lids), ring((8.0, 8.0), 1.9)]
         }
+        Icon::Reply => {
+            let mut tail = vec![(2.8, 8.0), (10.2, 8.0)];
+            tail.extend(arc((10.2, 11.0), 3.0, -0.25, 0.0));
+            tail.push((13.2, 12.6));
+            vec![line([(6.4, 4.4), (2.8, 8.0), (6.4, 11.6)]), stroke(tail)]
+        }
     }
 }
 
@@ -422,7 +430,7 @@ fn shape(icon: Icon) -> Vec<Part> {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 50] = [
+    const ALL: [Icon; 51] = [
         Icon::Plus,
         Icon::Close,
         Icon::Check,
@@ -473,6 +481,7 @@ mod tests {
         Icon::Chat,
         Icon::Cup,
         Icon::Eye,
+        Icon::Reply,
     ];
 
     /// The coverage at a point of the icon's box, at two pixels to a point.

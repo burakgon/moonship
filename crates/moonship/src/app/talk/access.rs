@@ -1,0 +1,172 @@
+//! One control for what an agent may do, in the same words for every
+//! agent: Ask First, Accept Edits, Auto, Full Access, those the agent has,
+//! each with a line of what it means for that agent; and beside it Plan
+//! First, a switch, for an agent that plans. Both are the agent's own
+//! modes, as its chat's program names them.
+
+use super::composer::Press;
+use super::text;
+use crate::app::{
+    card::{Paint, tint},
+    glyphs::Style,
+    icons::Icon,
+    renderer::Align,
+    sidebar::Rect,
+    theme::Theme,
+};
+use crate::chat::js::J;
+
+/// Moonship's words, in their order, by what the program calls them.
+pub const WORDS: [(&str, &str); 4] = [("ask", "Ask First"), ("edits", "Accept Edits"), ("auto", "Auto"), ("full", "Full Access")];
+
+/// What the agent may do as its chat tells it now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Access {
+    /// The option they are chosen by.
+    pub option: String,
+    /// Each choice: its id, Moonship's word for it, what it means for
+    /// this agent.
+    pub choices: Vec<(String, &'static str, &'static str, String)>,
+    /// The one in force: its kind ("ask"…), none where the agent's own mode
+    /// is none of them; and while it plans, the one it goes back to.
+    pub current: Option<&'static str>,
+    pub shown: String,
+    /// Planning first: the choice that is, whether it is on, and what
+    /// turning it off chooses.
+    pub plan: Option<(String, bool, String)>,
+    pub locked: bool,
+}
+
+/// The switch's words: shorter where the field is narrow.
+fn plan_words(narrow: bool) -> &'static str {
+    if narrow { "Plan" } else { "Plan First" }
+}
+
+fn word(kind: &str) -> Option<(&'static str, &'static str)> {
+    WORDS.iter().find(|(k, _)| *k == kind).copied()
+}
+
+impl Access {
+    /// From a chat's state; none where its program names no mode in these
+    /// words (one before 0.29 shows its own chip).
+    pub fn of(state: &J) -> Option<Access> {
+        let options = state.arr("options");
+        let mode = options.iter().find(|o| o.str("id") == Some("mode"))?;
+        let mut choices: Vec<(String, &'static str, &'static str, String)> = mode
+            .arr("choices")
+            .iter()
+            .filter_map(|c| {
+                let (kind, name) = word(c.str("access")?)?;
+                Some((c.str("id")?.to_owned(), kind, name, c.str("about").unwrap_or_default().to_owned()))
+            })
+            .collect();
+        choices.sort_by_key(|(_, kind, _, _)| WORDS.iter().position(|(k, _)| k == kind));
+        let plan = mode.arr("choices").iter().find(|c| c.flag("plan"));
+        if choices.is_empty() && plan.is_none() {
+            return None;
+        }
+        let value = mode.str("value").unwrap_or_default();
+        let planning = plan.is_some_and(|p| p.str("id") == Some(value));
+        // While it plans, the one it goes back to after.
+        let held = if planning { mode.str("before").unwrap_or_default() } else { value };
+        let current = choices.iter().find(|(id, ..)| id == held).map(|(_, kind, ..)| *kind);
+        let shown = match current.and_then(word) {
+            Some((_, name)) => name.to_owned(),
+            None if planning => mode.arr("choices").iter().find(|c| c.str("id") == Some(held)).and_then(|c| c.str("name")).unwrap_or_default().to_owned(),
+            None => mode.str("shown").unwrap_or_default().to_owned(),
+        };
+        let back = if held.is_empty() || held == value { choices.first().map(|c| c.0.clone()).unwrap_or_else(|| "default".into()) } else { held.to_owned() };
+        Some(Access {
+            option: "mode".into(),
+            choices,
+            current,
+            shown,
+            plan: plan.and_then(|p| Some((p.str("id")?.to_owned(), planning, back.clone()))),
+            locked: mode.flag("locked"),
+        })
+    }
+
+    /// How wide its chip and switch are, in points.
+    pub fn width(&self, narrow: bool) -> f64 {
+        let chip = if self.choices.is_empty() { 0. } else if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &self.shown) + if self.locked { 0. } else { 7. + 10. } + 8. } + 4.;
+        let plan = if self.plan.is_some() { 8. + 26. + 6. + text::wide(Style::Quiet, plan_words(narrow)) + 8. } else { 0. };
+        chip + plan
+    }
+
+    /// Draws the chip from `chip`'s start and the switch after it; where
+    /// each is.
+    pub fn paint(&self, p: &mut Paint<'_, '_>, t: &Theme, chip: Rect, narrow: bool, hover: Option<&Press>) -> (Rect, Option<Rect>) {
+        let scale = p.scale;
+        let px = |v: f64| (v * scale).round() as i32;
+        let c = &t.chrome;
+        let mut x = chip.x;
+        let mut r = Rect { width: 0, ..chip };
+        if !self.choices.is_empty() {
+            let wide = if narrow { 8. + 9. + 8. + 10. + 8. } else { 8. + 9. + 7. + text::wide(Style::Quiet, &self.shown) + if self.locked { 0. } else { 7. + 10. } + 8. };
+            r = Rect { x, width: px(wide), ..chip };
+            let lit = hover == Some(&Press::Access) && !self.locked;
+            p.fill(r, 8., if lit { tint(c.label, 0x1c) } else { c.tile });
+            // A dot in the colour of how much it may do unasked.
+            let ink = match self.current {
+                Some("full") => c.status[4],
+                Some("auto" | "edits") => c.status[2],
+                _ => c.status[3],
+            };
+            let dot = Rect { x: r.x + px(8.), y: r.y + (r.height - px(9.)) / 2, width: px(9.), height: px(9.) };
+            p.fill(dot, 4.5, tint(ink, 0xff));
+            let mut at = dot.x + dot.width;
+            if !narrow {
+                at += px(7.);
+                let w = px(text::wide(Style::Quiet, &self.shown));
+                p.text(Rect { x: at, width: w + 1, ..r }, &self.shown, Style::Quiet, Align::Start, if self.locked { c.secondary } else { c.label });
+                at += w;
+            }
+            if !self.locked {
+                p.sized(Rect { x: at + px(7.), width: px(10.), ..r }, Icon::Down, 10., c.tertiary);
+            }
+            x = r.x + r.width + px(4.);
+        }
+        let plan = self.plan.as_ref().map(|(_, on, _)| {
+            let words = plan_words(narrow);
+            let w = text::wide(Style::Quiet, words);
+            let s = Rect { x, width: px(8. + 26. + 6. + w + 8.), ..chip };
+            if hover == Some(&Press::Plan) && !self.locked {
+                p.fill(s, 8., tint(c.label, 0x10));
+            }
+            // The switch: a track with its knob at the end it is set to.
+            let track = Rect { x: s.x + px(8.), y: s.y + (s.height - px(16.)) / 2, width: px(26.), height: px(16.) };
+            p.fill(track, 8., if *on { tint(t.accent(), 0xff) } else { tint(c.label, 0x30) });
+            let knob = Rect { x: if *on { track.x + track.width - px(14.) } else { track.x + px(2.) }, y: track.y + px(2.), width: px(12.), height: px(12.) };
+            p.fill(knob, 6., tint([0xff; 3], 0xff));
+            p.text(Rect { x: track.x + track.width + px(6.), width: px(w) + 2, ..s }, words, Style::Quiet, Align::Start, if *on { c.label } else { c.secondary });
+            s
+        });
+        (r, plan)
+    }
+
+    /// The choices of its menu: Moonship's word and what it means here,
+    /// whether it holds, and the choice's id.
+    pub fn menu(&self) -> Vec<(String, bool, String)> {
+        self.choices.iter().map(|(id, kind, name, about)| (if about.is_empty() { (*name).to_owned() } else { format!("{name}: {about}") }, self.current == Some(*kind), id.clone())).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agents_modes_read_in_moonships_words_and_planning_keeps_what_it_goes_back_to() {
+        let state = J::parse(r#"{"options":[{"id":"mode","value":"plan","before":"acceptEdits","choices":[{"id":"default","name":"Ask First","access":"ask","about":"Asks before edits."},{"id":"bypassPermissions","access":"full"},{"id":"acceptEdits","access":"edits"},{"id":"plan","plan":true},{"id":"dontAsk","name":"Don’t Ask"}]}]}"#).unwrap();
+        let access = Access::of(&state).unwrap();
+        assert_eq!(access.choices.iter().map(|c| c.2).collect::<Vec<_>>(), ["Ask First", "Accept Edits", "Full Access"]);
+        assert_eq!((access.current, access.shown.as_str()), (Some("edits"), "Accept Edits"));
+        assert_eq!(access.plan, Some(("plan".into(), true, "acceptEdits".into())));
+        // A mode of the agent's own that is none of them says its name.
+        let state = J::parse(r#"{"options":[{"id":"mode","value":"dontAsk","shown":"Don’t Ask","choices":[{"id":"default","access":"ask"},{"id":"dontAsk","name":"Don’t Ask"}]}]}"#).unwrap();
+        let access = Access::of(&state).unwrap();
+        assert_eq!((access.current, access.shown.as_str(), access.plan.is_none()), (None, "Don’t Ask", true));
+        // A program before 0.29 names none: its own chip shows.
+        assert!(Access::of(&J::parse(r#"{"options":[{"id":"mode","value":"default","choices":[{"id":"default","name":"Ask before edits"}]}]}"#).unwrap()).is_none());
+    }
+}

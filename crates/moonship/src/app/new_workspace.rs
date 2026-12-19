@@ -1905,7 +1905,7 @@ mod tests {
     fn files_wait_for_an_agent_to_go_to_and_count_in_the_first_message() {
         let mut card = card(true, true);
         card.agents = vec!["claude".into()];
-        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None };
+        let file = |name: &str, path: &str| File { name: name.into(), kind: "text/plain".into(), bytes: 3, path: path.into(), id: None, sent: 0, failed: None, asking: None, there: false, pasted: None };
         card.composer.files = vec![file("notes.txt", "/tmp/a b/notes.txt")];
         // The shell takes no first message: the files would go nowhere.
         assert!(!card.ready());
