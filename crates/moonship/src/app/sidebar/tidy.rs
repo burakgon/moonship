@@ -580,6 +580,12 @@ impl Bar {
         self.sidebar.notices
     }
 
+    /// How many the bell counts: the Sidebar's, of the kinds every client
+    /// knows, and the others this window's list has unread.
+    pub fn bell_count(&self) -> u32 {
+        self.sidebar.notices.1.saturating_add(self.notices_more)
+    }
+
     /// The filter's button, for its menu to go under.
     pub fn filter_button(&self) -> Rect {
         self.filter_rect()

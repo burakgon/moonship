@@ -250,7 +250,9 @@ impl Core {
     /// workspaces muted, and the notifications' revision and unread count.
     pub(super) fn with_list(&self, sidebar: layout::Sidebar) -> layout::Sidebar {
         let list = crate::rows::Told::of(&self.list.rows, sidebar.clock);
-        let unread = u32::try_from(self.list.notices.unread()).unwrap_or(u32::MAX);
+        // Of the kinds every client knows: a window of this version adds
+        // the others from its own list (0.31).
+        let unread = u32::try_from(self.list.notices.unread_of(&crate::notifications::FIRST_KINDS)).unwrap_or(u32::MAX);
         let plans = self.terminals.iter().filter_map(|(&id, t)| Some((id, plan_stop(t)?))).collect();
         layout::Sidebar { list, notices: (self.list.notices.revision(), unread), plans, ..sidebar }
     }
@@ -496,8 +498,12 @@ impl Core {
         let result: Result<Reply, String> = (|| {
             Ok(match words.as_slice() {
                 ["rows"] => Reply::Text { text: self.list.rows.json() },
-                ["notifications"] => Reply::Text { text: self.list.notices.json(crate::notifications::MOST) },
-                ["notifications", most] => Reply::Text { text: self.list.notices.json(most.parse().map_err(|_| format!("not a number: {most}"))?) },
+                // A client tells the kinds it knows (0.31); one that does not
+                // is told of the first kinds alone, its count with them.
+                ["notifications"] => Reply::Text { text: self.list.notices.json_of(crate::notifications::MOST, &crate::notifications::known(None)) },
+                ["notifications", "kinds", kinds] => Reply::Text { text: self.list.notices.json_of(crate::notifications::MOST, &crate::notifications::known(Some(kinds))) },
+                ["notifications", most] => Reply::Text { text: self.list.notices.json_of(most.parse().map_err(|_| format!("not a number: {most}"))?, &crate::notifications::known(None)) },
+                ["notifications", most, "kinds", kinds] => Reply::Text { text: self.list.notices.json_of(most.parse().map_err(|_| format!("not a number: {most}"))?, &crate::notifications::known(Some(kinds))) },
                 ["done", id, rest @ ..] => {
                     let why = rest.first().map_or(Some(Why::Person), |word| Why::named(word)).ok_or("why is person, merged, untouched or task")?;
                     let row = self.row_named(id)?;
@@ -593,8 +599,14 @@ impl Core {
                     }
                     done("true")
                 }
+                // What a client was not shown, it does not mark read.
                 ["read", "all"] => {
-                    done(&self.list.notices.read_where(|_| true).to_string())
+                    let known = crate::notifications::known(None);
+                    done(&self.list.notices.read_where(|notice| known.contains(&notice.kind)).to_string())
+                }
+                ["read", "all", "kinds", kinds] => {
+                    let known = crate::notifications::known(Some(kinds));
+                    done(&self.list.notices.read_where(|notice| known.contains(&notice.kind)).to_string())
                 }
                 [how @ ("read" | "unread"), number] => {
                     let number = number.parse().map_err(|_| format!("not a number: {number}"))?;

@@ -16588,3 +16588,30 @@ fn a_kind_not_in_app_is_not_kept_and_a_settings_file_of_before_keeps_every_kind(
     let told = ms.ok(&["list", "notifications", "--json"]);
     assert!(!told.contains("Checks failed again") && told.contains("Nightly tests ran again"), "{told}");
 }
+
+/// A client that does not say which kinds of notification it knows (a
+/// window or phone of before 0.31) is told of the kinds before 0.31 alone,
+/// and counts them alone: its badge and its list agree. Its Mark All Read
+/// leaves what it was not shown unread. One that names the kinds it knows
+/// is told all of them.
+#[test]
+fn a_client_that_names_no_kinds_is_told_and_counts_only_the_kinds_before_0_31() {
+    let ms = Moonship::new();
+    ms.open(&["cat"]);
+    ms.ok(&["list", "notify", "checks", "Checks failed", "", "", "0", "", "pr-1"]);
+    ms.ok(&["list", "notify", "renewed", "Codex can work again", "Its week renewed.", "", "0", "", "r-1"]);
+    ms.ok(&["list", "notify", "resets", "A banked reset of Codex ends today at 18:00", "3 banked. Use it or it is gone.", "", "0", "", "b-1"]);
+    let new = |ms: &Moonship| ms.ok(&["list", "notifications", "kinds", "done,asks,failed,checks,tasks,limit,renewed,resets", "--json"]);
+    // As before 0.31 asks: one, counted alone.
+    let old = ms.ok(&["list", "notifications", "--json"]);
+    assert!(old.contains(r#""unread":1,"#) && old.contains("Checks failed") && !old.contains("can work again") && !old.contains("banked"), "{old}");
+    // As 0.31 asks: all three.
+    let told = new(&ms);
+    assert!(told.contains(r#""unread":3,"#) && told.contains("can work again") && told.contains("banked"), "{told}");
+    // Mark All Read of before: the two it was not shown stay unread.
+    ms.ok(&["list", "read", "all"]);
+    assert!(ms.ok(&["list", "notifications", "--json"]).contains(r#""unread":0,"#));
+    assert!(new(&ms).contains(r#""unread":2,"#), "{}", new(&ms));
+    ms.ok(&["list", "read", "all", "kinds", "done,asks,failed,checks,tasks,limit,renewed,resets"]);
+    assert!(new(&ms).contains(r#""unread":0,"#), "{}", new(&ms));
+}
