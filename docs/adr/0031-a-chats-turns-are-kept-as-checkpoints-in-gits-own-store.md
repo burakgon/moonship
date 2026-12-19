@@ -29,5 +29,5 @@ From 0.29 Moonship keeps a **checkpoint** of a chat's folder at every turn:
 
 - The repository's store grows by the new files turns brought, until a chain is cut and `git gc` runs.
 - The changes of one turn, "Turn N of this chat" in Changes, come from its two checkpoints, so what a shell changed during the turn counts too. Files a pull or a merge brought in meanwhile are left out, and in a folder of a larger repository only that folder's files show.
-- Git LFS files are kept as their pointers, as Git's store holds them, and a fork's workspace has the pointers until `git lfs pull`.
+- A Git LFS file Git's index already holds is kept as the pointer the index has, and a fork's workspace has the pointers until `git lfs pull`.
 - Edit from Here takes the files back only where both checkpoints of its turn exist and no other agent works in the folder; otherwise it says why and keeps the files, and the conversation still goes back. Fork and Continue with Another Agent need no checkpoint.
